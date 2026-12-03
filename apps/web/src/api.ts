@@ -61,6 +61,19 @@ export class Api {
     this.csrf = s.csrfToken;
     return s;
   }
+  /**
+   * Local test sign-in for the local build only (the server refuses it unless test login is on and
+   * the request is local). A refusal here is not a revoked session, so it never signs the app out.
+   */
+  async localTestLogin(): Promise<void> {
+    const res = await this.doFetch("/api/test/login", {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ as: "owner" }),
+    });
+    if (!res.ok) throw new ApiError(res.status);
+    await this.session();
+  }
   async logout(): Promise<void> { await this.call("POST", "/api/session/logout", {}); this.csrf = undefined; }
 
   async conversations(): Promise<readonly ConversationView[]> {

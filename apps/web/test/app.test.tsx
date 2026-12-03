@@ -97,3 +97,28 @@ describe("App", () => {
     expect(await screen.findByTestId("signed-out", {}, { timeout: 2000 })).toBeInTheDocument();
   });
 });
+
+describe("App sign-in (local test)", () => {
+  it("offers a local sign-in on the signed-out screen and loads the chat after it", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    let signedIn = false;
+    const api = fakeApi({
+      session: vi.fn(async () => { if (!signedIn) throw new SignedOutError(); return session; }),
+      localTestLogin: vi.fn(async () => { signedIn = true; }),
+    });
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
+    fireEvent.click(await screen.findByTestId("local-sign-in"));
+    expect(await screen.findByTestId("conversation-list")).toBeInTheDocument();
+    expect(await screen.findByText("hello there")).toBeInTheDocument();
+  });
+  it("says so when local sign-in is not available", async () => {
+    const { ApiError } = await import("../src/api");
+    const api = fakeApi({
+      session: vi.fn(async () => { throw new SignedOutError(); }),
+      localTestLogin: vi.fn(async () => { throw new ApiError(404); }),
+    });
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
+    fireEvent.click(await screen.findByTestId("local-sign-in"));
+    expect(await screen.findByTestId("sign-in-unavailable")).toBeInTheDocument();
+  });
+});

@@ -47,7 +47,9 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
   const selectedId = location.kind === "conversation" ? location.id : undefined;
   const selected = conversations.find((c) => c.id === selectedId);
 
-  // Load the session and the conversation list once.
+  // Load the session and the conversation list once, and again after a local sign-in.
+  const [loadTick, setLoadTick] = useState(0);
+  const [loginMsg, setLoginMsg] = useState<string | undefined>(undefined);
   useEffect(() => {
     let live = true;
     (async () => {
@@ -55,14 +57,21 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
         await api.session();
         const list = await api.conversations();
         if (!live) return;
+        outbox.current = new Outbox();
         setConversations(list);
+        setSignedOut(false);
         setReady(true);
       } catch (e) {
         if (live && e instanceof SignedOutError) goSignedOut();
       }
     })();
     return () => { live = false; };
-  }, [api, goSignedOut]);
+  }, [api, goSignedOut, loadTick]);
+  async function localSignIn() {
+    setLoginMsg(undefined);
+    try { await api.localTestLogin(); setLoginMsg(undefined); setLoadTick((n) => n + 1); }
+    catch { setLoginMsg("unavailable"); }
+  }
 
   // Live stream. A revoke ends everything; a resync means refetch.
   useEffect(() => {
@@ -126,7 +135,16 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
     if (outbox.current.isFrozen()) goSignedOut();
   }
 
-  if (signedOut) return <main className="signed-out" data-testid="signed-out"><h1>Signed out</h1><p>Your session has ended. Sign in again to continue.</p></main>;
+  if (signedOut) {
+    return (
+      <main className="signed-out" data-testid="signed-out">
+        <h1>Signed out</h1>
+        <p>Your session has ended. Sign in again to continue.</p>
+        <button type="button" data-testid="local-sign-in" onClick={() => void localSignIn()}>Sign in (local test)</button>
+        {loginMsg ? <p data-testid="sign-in-unavailable" className="notice">Local sign-in is not turned on for this server.</p> : null}
+      </main>
+    );
+  }
   if (!ready) return <main className="loading"><p>Loading…</p></main>;
 
   const unknown = location.kind === "unknown" || (location.kind === "conversation" && !selected);
