@@ -71,6 +71,27 @@ describe("public surface", () => {
     expect(r2.status).toBe(404);
     expect(r2.headers.get("content-type")).toMatch(/json/);
   });
+  it("rejects dot segments and encoded separators before routing", async () => {
+    const s = await login();
+    const raw = (path: string, cookie?: string) => new Promise<{ status: number; type: string }>((ok, bad) => {
+      const u = new URL(srv.url);
+      const req = httpRequest({ host: u.hostname, port: u.port, path, headers: cookie ? { cookie } : {} }, (res) => {
+        res.resume();
+        ok({ status: res.statusCode ?? 0, type: String(res.headers["content-type"] ?? "") });
+      });
+      req.on("error", bad);
+      req.end();
+    });
+    for (const p of ["/api/%2e%2e/session", "/api/conversations/../session", "/api/conversations/%2e%2e/session",
+      "/api/conversations/x/../../session", "/api/conversations/a%2Fb", "/api/conversations/a%5Cb", "/api/%zz"]) {
+      for (const c of [undefined, s.cookie]) {
+        const r = await raw(p, c);
+        expect(r.status, p).toBe(400);
+        expect(r.type, p).toMatch(/json/);
+      }
+    }
+    expect((await raw("/api/session", s.cookie)).status).toBe(200);
+  });
   it("refuses a non-local Host header", async () => {
     // fetch will not override Host, so speak raw HTTP.
     const status = await new Promise<number>((ok, bad) => {

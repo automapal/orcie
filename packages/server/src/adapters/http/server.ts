@@ -50,6 +50,17 @@ const REPLAY_WINDOW = 1000;
 const agentView = (a: AgentRow): AgentView => ({ id: a.id, name: a.name, kind: "container", providerId: a.providerId, model: a.model, status: "idle", dmId: a.dmId });
 const TEST_LOGIN: RoutePolicy = { method: "POST", pattern: "/api/test/login", access: "local" };
 
+/** Checks the raw request path before URL parsing can normalize it: no dot segments, no encoded separators, no bad escapes. */
+function safeRawPath(target: string): boolean {
+  const raw = target.split(/[?#]/, 1)[0] ?? "";
+  for (const seg of raw.split("/")) {
+    let d: string;
+    try { d = decodeURIComponent(seg); } catch { return false; }
+    if (d === "." || d === ".." || d.includes("/") || d.includes("\\") || d.includes("\0")) return false;
+  }
+  return true;
+}
+
 export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const host = opts.host ?? "127.0.0.1";
   if (!LOOPBACK_BIND.has(host)) throw new Error(`refusing to bind ${host}: only a loopback address is allowed until auth lands (M3)`);
@@ -187,6 +198,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const target = req.url ?? "";
       const hostHeader = req.headers.host ?? "";
       if (!target.startsWith("/") || target.startsWith("//") || !LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, ""))) return send(res, 421, { error: "bad_host" });
+      if (!safeRawPath(target)) return send(res, 400, { error: "bad_path" });
       const url = new URL(target, "http://localhost");
       const path = url.pathname;
       const method = (req.method ?? "GET") as RoutePolicy["method"];
