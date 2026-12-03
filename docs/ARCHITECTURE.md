@@ -1,0 +1,162 @@
+# Architecture and build plan (v0.2)
+
+Written from `docs/spec` v1.1.7 (commit 840f041) only. Section references like "04.5" point into the spec. Reviewed by automapal-lead
+(adopted as the build plan, with the decisions in section 9) and by qa-security.
+
+## 1. Stack choices
+
+| Concern | Choice | Why |
+|---|---|---|
+| Language | TypeScript everywhere (server, CLI, agent service, web) | one language for a small team; shared types for API and events |
+| Server runtime | Node.js current LTS | mature, good subprocess and stream support |
+| HTTP | a small framework with explicit route registration (e.g. Fastify) | the route table is the authorization table (default deny) |
+| Store | SQLite, WAL mode, FTS5 for search | one local file (09.5); transactions give atomic grant redemption and task pull |
+| Live updates | Server-Sent Events, one stream per viewer, filtered server-side | simple, proxy-friendly; the browser-view relay uses its own websocket |
+| Containers | Docker-compatible CLI behind a `ContainerRuntime` interface | macOS and Linux hosts (00.7); runtime choice stays swappable |
+| AI tool | `AiAdapter` interface; v1 adapter drives the Claude CLI headless | spec 00.7; a scripted fake adapter makes every test deterministic |
+| Agent tools | an MCP server inside each container that calls the Agent API with the agent's token | standard tool protocol the AI CLI already speaks |
+| Web | React + Vite single-page app, strict CSP, sanitized markdown only | 08.1 |
+| Tests | Vitest (unit/integration), black-box acceptance suite over HTTP against a real server with the fake adapter | 10, README "tests first" |
+
+## 2. Processes and listeners (09.2)
+
+```
+ owner browser / CLI / tunnel
+          |
+   [UI+API listener, loopback] ----+
+                                   |       core server (one process)
+   [Agent API, loopback/host alias]+--  router · turn scheduler · taint · memory
+                                   |       requests · tasks · budgets · audit
+   [Private API, private net]  ----+       SQLite (WAL, FTS5) + files on disk
+                                   |
+           +-----------------------+------------------+
+           |                       |                  |
+   container agent           host-session agent   external agent
+   (agent service +          (tmux bridge,        (polls private API
+    AI CLI + MCP tools        host tool wrappers)  with own token)
+    + optional browser)
+```
+
+- Watchdog: a separate small process (09.4) installed outside the checkout.
+- CLI: talks to the UI+API listener with the local service token over loopback only (04.4).
+
+## 3. Server modules
+
+Each module owns its tables; other modules call it through a typed interface, never its tables.
+
+1. **store**: schema, migrations, transactions, FTS index. Audit table protected by triggers that block update and delete (04.8).
+2. **identity**: Google OIDC with PKCE, owner binding, people states, sessions (hashed tokens, 10 per person), TOTP 2FA with durable
+   lockouts, recovery codes, native one-time codes (kept for the later iOS app), local owner link.
+3. **policy**: one table mapping every route and every agent tool to who may call it (owner+2FA, member with grant, agent, service
+   token) and whether taint blocks it. Anything not in the table is owner-only. Request guards: Host/Origin, anti-forgery token,
+   JSON-only, security headers, public-mode checks (04.4, 09.3).
+4. **conversations**: owner DMs, rooms (stable id, rename, archive, delete), agent-to-agent DMs, messages, numbering, threads,
+   attachments, unread per viewer, search with visibility filter.
+5. **router**: addressing (asked vs mentioned, "ask only with @"), who is woken, NO_REPLY and acknowledgement dropping, loop guard
+   computed from history, reply-to-thread routing (01.4–01.6).
+6. **scheduler**: one serial queue per (conversation, agent); delivery positions advance only after a successful turn; retry at most
+   twice after restart; draft revision second pass; stop/cancel; pause and budget checks before start and on each action (06.2).
+7. **taint**: decides turn taint from what was delivered; tracks per (agent, conversation) taint until a newer owner message is
+   handled; starts a fresh session when taint ends (04.5). Exposes one `isTainted(turn)` used by policy.
+8. **prompt**: builds the turn prompt: wake reason, memory block, roster, neutralized messages (01.3, 04.6, 04.7). Pure functions,
+   heavily unit-tested.
+9. **memory**: journal derived from history (rebuilt at start, skips tainted), notes, promises, reminders (UTC), relevance and
+   "meanwhile" selection; no owner-private block in conversations others can read (03.2).
+10. **agents**: kinds, hiring (wizard backend, caps, HR rules), profiles, resources, tokens (random, revocable), lay-off with archive,
+    startup reconciliation, health.
+11. **runtime**: `ContainerRuntime` (create, recreate, limits, disk quota enforced on Linux and on macOS a documented limit with usage monitoring, a warning and a hard stop (02.4), logs, exec), host-session bridge, external-agent inbox.
+12. **requests**: requests, answers, snooze, expiry (also checked on read), grants with byte-exact hash and atomic redemption (05).
+13. **autonomy**: levels, pause (agent and global), daily budgets, member budgets, task queue with held tasks (06).
+14. **vault** and **files**: encrypted secrets with per-agent grants; uploads with forced-download serving (03.5, 07.2).
+15. **browser**: per-agent browser control proxy, takeover lock, activity detection, live-view relay (07.1).
+16. **events**: per-viewer SSE fan-out with visibility filter and periodic session recheck (08.1).
+17. **audit**: one `audit.record()` used by every module; actor from session; "on whose request" for agent-caused rows.
+
+## 4. Container agent
+
+- Image: non-root user, agent service, AI CLI, MCP tool server, optional browser. Storage volume per agent (workspace, browser
+  profile, sessions). Published port: agent service only, on loopback, random.
+- The agent service accepts a turn (prompt, session id, model), runs the adapter, streams tool events and the final reply back.
+  Every endpoint except health needs the agent token.
+- The MCP tools (remember, recall, read room, promise, remind, send, DM and wait, ask, files, tasks, vault use, browser help) are thin
+  calls to the Agent API. The server makes every decision about taint, policy and budget. The container is never trusted.
+
+## 5. Key invariants and where they are enforced
+
+| Invariant | Enforced in |
+|---|---|
+| Sender comes from session or token, never body | identity + policy; bodies with sender/taint/role fields rejected (400) |
+| Default deny | policy table; a CI test fails if any route lacks an entry |
+| Taint is server-decided | taint module only; agents cannot pass taint flags |
+| Derived data never drifts | journal, counters and loop guard rebuilt from messages |
+| Single use approvals | one SQL transaction: check and mark used |
+| Audit is append-only | database triggers plus no update/delete code path |
+
+## 6. Build plan
+
+Milestones follow the spec's build order. Each milestone starts with its acceptance scenarios (spec 10) as failing black-box
+tests written by qa-security; developers write the unit and integration tests.
+qa-security reviews every PR for spec conformance and leakage; nothing merges without passing CI and a signed-off commit.
+
+| M | Scope (spec) | Scenarios | Lead |
+|---|---|---|---|
+| M0 | Repo skeleton, CI, DCO check, the four spec 10 Testability hooks (D2), branch protection, lint, test harness, fake AI adapter, shared API types, PROVENANCE template, **default-deny route registry** (every route registered with who may call it; unregistered routes answer owner-only; M3 adds real session and 2FA checks) | – | backend |
+| M1 | store, conversations, messages, SSE, search (01, 03.6) | 3, 39 | backend |
+| M2 | agent service, container runtime, Claude adapter, scheduler with one turn per message, stop, retry, **per-turn record of handled messages and the tool refusal gate** used later by taint (02, 01.3, 01.9) | 4, 5, 38 | backend |
+| M3 | identity, 2FA (no native one-time-code sign-in in v1), policy, request guards (with a Host/Origin guard test), audit, member and viewer visibility, disable cut-off (04.1–04.4, 04.8) | 10, 11, 12, 16, 17 | backend + qa |
+| M4 | rooms, addressing, loop guard, threads, acknowledgements, draft revision (01) | 1, 2, 37 | backend |
+| M5 | memory, prompt building, taint, members, rate limits, neutralizing (03, 04.5–04.7) | 6–9, 13–15, 19, 34–36 | backend + qa |
+| M6 | HR and wizard backend, lifecycle, resources, lay-off, requests and approvals (02, 05) | 20–22, 27–29, 31 | backend |
+| M7 | web client: layout, URLs, messages, threads, wizard, manage, people, Needs you (08) | 32, 33 | frontend |
+| M8 | browser, vault, files, operations (install, CLI, watchdog, public mode) (07, 09) | 18, 30 (status route returns release version and commit id only) | backend + frontend |
+| M9 | autonomy, budgets, tasks, host sessions, external agents (06, 07.4–07.5) | 23–26 | backend |
+
+The web client (M7) is split so the frontend is not blocked behind M3:
+- **M7a** shell and conversations (sidebar, deep links, message list, composer, SSE with resume): starts once the M1 routes and contract drafts exist, against mocks until then.
+- **M7b** sign-in and 2FA screens: with M3.
+- **M7c** remaining panels (hiring wizard, Manage, People and access, Needs you, tasks, browser view): with M6, M8 and M9.
+
+## 7. Rules that hold from M0
+
+- Until M3 lands, the server refuses any non-loopback bind and refuses public mode.
+- The agent service checks the agent token on every route except health, in constant time.
+- Stream resume (`Last-Event-ID`) re-checks the session and current grants and replays only what the viewer may see now.
+- The session ("who am I") route works before the second factor and gives the same 401 for revoked, expired or unknown sessions.
+- Stored message text is raw and never rewritten; clients render it as text or sanitized markdown.
+- The anti-forgery token never appears in a URL.
+- Static serving: only files under the configured build folder, no path traversal, no directory listings, the same security
+  headers as the API. The `index.html` fallback never answers API paths and returns the same shell for any conversation id.
+- The web client runs under a static CSP with no nonces: `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self';
+  connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`. No inline script or style,
+  no eval or `new Function`, no runtime-injected styles; any `blob:` or `data:` use needs qa-security review first.
+- The scenario 30 status route returns only `{version, build}` (D15). It answers without sign-in only to a local request (loopback socket,
+  local Host, no proxy headers: the same test as the service token, 04.4); anything else, including tunnel traffic, needs an owner
+  session. The health endpoint carries no data.
+- Tests that need time or restarts (scenarios 2, 5, 19, 38) use an injectable clock and a harness that kills and restarts a test
+  server by its own PID file (09.4), built in M0.
+
+## 8. Open items
+
+- The developer containers need a GitHub token limited to `automapal/orcie` before they can push. Until then automapal-commander
+  makes the commits.
+- A company commit identity is needed before the first commit lands.
+
+## 9. Decisions
+
+| # | Decision | By |
+|---|---|---|
+| D1 | This document is the build plan, against spec v1.1.7 (commit 840f041). | automapal-lead |
+| D2 | M0 includes the default-deny route registry, the shared TypeScript contract package, and all four Testability hooks from spec 10 as part of M0's definition of done: an injectable clock, a test server restartable on the same data folder (with an abrupt-kill option) through its own PID file, a fake AI adapter that can block mid-turn, and a test-only fake sign-in. The test server serves `apps/web/dist` (path from config) and returns `index.html` for any unknown non-API path; unknown API paths stay default-deny. | automapal-lead |
+| D3 | M2 includes the per-turn handled-messages record and the tool refusal gate. backend-dev builds the agent runtime (container service, AI adapter, MCP tools); it calls the server's taint hooks and holds no taint logic. | automapal-lead |
+| D4 | Scenario 10 (body sets sender, taint or role) is in M3 with the request guards. | automapal-lead |
+| D5 | qa-security writes the black-box acceptance test for each spec 10 scenario at the start of its milestone; developers write unit and integration tests. | automapal-lead |
+| D6 | The native iOS app is out of v1; M3 leaves out native one-time-code sign-in. | automapal-lead |
+| D7 | Test login is local-only and refused in public mode; it mounts only with an explicit test flag. | settled in review |
+| D8 | Push uses SSE; a websocket is used only for the live-browser relay. | settled in review |
+| D9 | Scenarios 11 and 12 are in M3; member sending and taint stay in M5. | automapal-lead |
+| D10 | The web client is split into M7a, M7b and M7c (section 6). | automapal-lead, requested by frontend-dev |
+| D11 | qa-security's acceptance-test PRs are reviewed by a developer, never by qa-security itself. | qa-security |
+| D12 | CI checks model-dependent scenarios (1, 6, 27) with the scripted fake adapter by asserting on prompts and routing; a documented manual smoke test with the real model runs before each release (spec 10). | orcie-commander |
+| D13 | Every number from the spec goes through one config module with the spec value as default (spec 00.4.9). | backend-dev |
+| D14 | Settled by spec v1.1.4: a real-model smoke test before each release; disk quota enforced on Linux, macOS uses a documented limit with usage monitoring and a hard stop (M6); a resumed agent stays quiet in a room until the next post there (M9); the lockout message is fixed, with no countdown (M7b); the CSP is static and `'self'`-only, without nonces. | automapal-lead |
+| D15 | **Status route:** answers without sign-in only when the request comes from a loopback socket, with a local Host header and no proxy or forwarded headers (the 04.4 service-token test); tunnel traffic and everything else falls to default-deny and needs an owner session; health carries no data. **Attachments:** same origin under the API prefix, forced downloads with `nosniff` and a sandbox CSP (`sandbox; default-src 'none'`) on every file response; only a raster allowlist is shown inline, with the type decided from the file's bytes (SVG and mismatched files always download); same grant checks and 404 as their conversation; uploads owner-only, 25 MB default, oversize refused with no partial file; the upload response returns the final URL and content type. **CSP:** no `blob:` or `data:`; if a browser needs an explicit same-origin `ws`/`wss` entry, add exactly that, never a wildcard. | automapal-lead, qa-security |
