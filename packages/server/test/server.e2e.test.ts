@@ -438,6 +438,75 @@ describe("test control surface", () => {
   });
 });
 
+describe("clock control and session expiry", () => {
+  const advance = (ms: number, tok = serviceToken()) =>
+    fetch(`${srv.url}/api/test/clock`, {
+      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tok}` }, body: JSON.stringify({ advanceMs: ms }),
+    });
+  const DAY = 24 * 3600_000;
+  const alive = async (cookie: string) => (await fetch(`${srv.url}/api/session`, { headers: { cookie } })).status === 200;
+
+  it("moves the server clock only through the guarded route", async () => {
+    const a = await j(await advance(0));
+    const b = await j(await advance(DAY));
+    expect(new Date(b.now).getTime() - new Date(a.now).getTime()).toBeGreaterThanOrEqual(DAY - 5000);
+    expect((await advance(1, "nope")).status).toBe(401);
+    expect((await fetch(`${srv.url}/api/test/clock`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(401);
+    for (const bad of [-1, 1.5, 400 * DAY, "5", null]) {
+      const r = await fetch(`${srv.url}/api/test/clock`, {
+        method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${serviceToken()}` }, body: JSON.stringify({ advanceMs: bad }),
+      });
+      expect(r.status, String(bad)).toBe(400);
+    }
+  });
+
+  it("ends a one-time link after ten minutes", async () => {
+    const link = srv.newSignInLink();
+    await advance(11 * 60_000);
+    expect((await fetch(link, { redirect: "manual" })).status).toBe(401);
+    const fresh = srv.newSignInLink();
+    expect((await fetch(fresh, { redirect: "manual" })).status).toBe(303);
+  });
+
+  it("ends a session after 14 days without use", async () => {
+    const s = await login();
+    await advance(13 * DAY);
+    expect(await alive(s.cookie)).toBe(true); // use resets the idle clock
+    await advance(13 * DAY);
+    expect(await alive(s.cookie)).toBe(true);
+    await advance(15 * DAY);
+    expect(await alive(s.cookie)).toBe(false);
+  });
+
+  it("ends a session 30 days after sign-in even if it is used all the time", async () => {
+    const s = await login();
+    for (let i = 0; i < 3; i++) {
+      await advance(9 * DAY);
+      expect(await alive(s.cookie), `day ${(i + 1) * 9}`).toBe(true);
+    }
+    await advance(4 * DAY); // day 31
+    expect(await alive(s.cookie)).toBe(false);
+  });
+
+  it("answers an expired session like an unknown one", async () => {
+    const s = await login();
+    await advance(15 * DAY);
+    const expired = await fetch(`${srv.url}/api/session`, { headers: { cookie: s.cookie } });
+    const unknown = await fetch(`${srv.url}/api/session`, { headers: { cookie: "sid=nope" } });
+    expect(expired.status).toBe(401);
+    expect(await expired.text()).toBe(await unknown.text());
+  });
+
+  it("does not exist without the test flag, and the real clock is untouched", async () => {
+    const off = await startServer({ port: 0, dataDir: dir + "-clk" });
+    const tok = readFileSync(join(dir + "-clk", "service-token"), "utf8").trim();
+    const r = await fetch(`${off.url}/api/test/clock`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tok}` }, body: JSON.stringify({ advanceMs: 1000 }) });
+    expect([401, 404]).toContain(r.status);
+    await off.stop();
+    rmSync(dir + "-clk", { recursive: true, force: true });
+  });
+});
+
 describe("providers list", () => {
   it("lists the registered providers with their login state, owner only", async () => {
     expect((await fetch(`${srv.url}/api/providers`)).status).toBe(401);

@@ -30,6 +30,9 @@ export interface ServerOptions {
   readonly webDir?: string;
   /** Test-only fake sign-in as the owner. Refused in public mode and from non-local requests. */
   readonly testLogin?: boolean;
+  /** Session limits in milliseconds. Defaults: 14 days idle, 30 days after sign-in. */
+  readonly sessionIdleMs?: number;
+  readonly sessionMaxMs?: number;
   readonly publicMode?: boolean;
   /** Providers by id. Defaults to the fake provider only. */
   readonly providers?: ProviderRegistry;
@@ -65,6 +68,8 @@ const MINT_LINK: RoutePolicy = { method: "POST", pattern: "/api/local-signin/new
 const SIGNIN_TTL_MS = 10 * 60_000;
 const MAX_PENDING_LINKS = 20;
 const MAX_SESSIONS = 10; // spec 04 section 1: the oldest end first
+const DEFAULT_SESSION_IDLE_MS = 14 * 24 * 3600_000; // D33 (lead): configurable defaults, 00.4.9
+const DEFAULT_SESSION_MAX_MS = 30 * 24 * 3600_000;
 const TEST_LOGIN: RoutePolicy = { method: "POST", pattern: "/api/test/login", access: "local" };
 /** Test-only control surface for the fake provider (QA's L1 done test). Same guard as test login: local plus the service token. */
 const TEST_CONTROLS: readonly RoutePolicy[] = [
@@ -73,6 +78,7 @@ const TEST_CONTROLS: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/test/block", access: "local" },
   { method: "POST", pattern: "/api/test/release", access: "local" },
   { method: "POST", pattern: "/api/test/reset", access: "local" },
+  { method: "POST", pattern: "/api/test/clock", access: "local" },
 ];
 
 export async function startServer(opts: ServerOptions): Promise<RunningServer> {
@@ -82,7 +88,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (opts.testLogin) throw new Error("refusing to start: test login must be off in public mode");
     throw new Error("refusing to start: public mode is not available before M3");
   }
-  const clock: Clock = opts.clock ?? { now: () => new Date() };
+  // With the test flag and no clock given, the server's clock can be moved from outside (POST /api/test/clock).
+  let clockOffsetMs = 0;
+  const clock: Clock = opts.clock ?? (opts.testLogin ? { now: () => new Date(Date.now() + clockOffsetMs) } : { now: () => new Date() });
+  const sessionIdleMs = opts.sessionIdleMs ?? DEFAULT_SESSION_IDLE_MS;
+  const sessionMaxMs = opts.sessionMaxMs ?? DEFAULT_SESSION_MAX_MS;
   const workspaceId = opts.workspaceId ?? "default";
   const store = openSqliteStore(opts.dataDir, clock, workspaceId);
   const defaultFake = opts.providers ? undefined : new FakeProvider();
@@ -100,7 +110,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   if (opts.testLogin) registry.register(TEST_LOGIN);
   if (opts.testLogin && defaultFake) for (const c of TEST_CONTROLS) registry.register(c);
 
-  const sessions = new Map<string, { csrf: string }>(); // key: sha256 of the cookie token
+  const sessions = new Map<string, { csrf: string; created: number; last: number }>(); // key: sha256 of the cookie token
   const hash = (t: string) => createHash("sha256").update(t).digest("hex");
   // The operator's CLI token (spec 04 section 4): a file in the data folder, mode 600, new at every start.
   mkdirSync(opts.dataDir, { recursive: true, mode: 0o700 });
@@ -134,7 +144,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   };
   const sessionOf = (req: IncomingMessage) => {
     const t = cookieToken(req);
-    return t ? sessions.get(hash(t)) : undefined;
+    if (!t) return undefined;
+    const key = hash(t);
+    const s = sessions.get(key);
+    if (!s) return undefined;
+    const now = clock.now().getTime();
+    // Ends after the idle limit without use, or the absolute limit after sign-in, whichever comes first.
+    if (now - s.last > sessionIdleMs || now - s.created > sessionMaxMs) { sessions.delete(key); return undefined; }
+    s.last = now;
+    return s;
   };
   const sameToken = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
   const readJson = (req: IncomingMessage): Promise<{ ok: true; value: unknown } | { ok: false; status: number }> =>
@@ -205,7 +223,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   }
 
   const addSession = (sid: string, csrf: string) => {
-    sessions.set(hash(sid), { csrf });
+    const now = clock.now().getTime();
+    sessions.set(hash(sid), { csrf, created: now, last: now });
     while (sessions.size > MAX_SESSIONS) sessions.delete(sessions.keys().next().value as string);
   };
   const mintSignInLink = () => {
@@ -285,7 +304,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case "POST /api/test/script":
         case "POST /api/test/block":
         case "POST /api/test/release":
-        case "POST /api/test/reset": {
+        case "POST /api/test/reset":
+        case "POST /api/test/clock": {
           const auth = req.headers.authorization ?? "";
           const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
           if (!local || !given || !sameToken(given, serviceToken) || !defaultFake) { req.resume(); return send(res, 401); }
@@ -304,6 +324,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             }
             defaultFake.script(r as string[]);
             return send(res, 200, { queued: r.length });
+          }
+          if (key === "POST /api/test/clock") {
+            const body = await readJson(req);
+            if (!body.ok) return send(res, body.status, { error: "bad_body" });
+            const b = body.value as Record<string, unknown> | null;
+            const ms = b && typeof b === "object" ? b["advanceMs"] : undefined;
+            if (!b || Object.keys(b).join() !== "advanceMs" || typeof ms !== "number" || !Number.isInteger(ms) || ms < 0 || ms > 366 * 24 * 3600_000) {
+              return send(res, 400, { error: "advanceMs must be an integer from 0 to 366 days" });
+            }
+            clockOffsetMs += ms;
+            return send(res, 200, { now: clock.now().toISOString() });
           }
           req.resume();
           if (key === "POST /api/test/block") defaultFake.blockNext();
