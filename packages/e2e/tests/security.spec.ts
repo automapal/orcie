@@ -93,6 +93,50 @@ test.describe("test-only sign-in", () => {
   });
 });
 
+test.describe("sign-in surfaces (04 section 1, D29)", () => {
+  test("test login refuses a foreign Origin and a non-JSON content type (no login CSRF)", async () => {
+    const body = JSON.stringify({ as: "owner" });
+    const foreign = await raw("POST", "/api/test/login", { origin: "https://evil.example" }, body);
+    expect(DENIED, "foreign origin").toContain(foreign.status);
+    expect(foreign.headers["set-cookie"], "foreign origin").toBeUndefined();
+    const plain = await raw("POST", "/api/test/login", { "content-type": "text/plain" }, body);
+    expect([...DENIED, 400, 415], "text/plain").toContain(plain.status);
+    expect(plain.headers["set-cookie"], "text/plain").toBeUndefined();
+  });
+
+  test("the session cookie is HttpOnly, SameSite=Strict and path-scoped", async () => {
+    const r = await raw("POST", "/api/test/login", {}, JSON.stringify({ as: "owner" }));
+    expect(r.status).toBe(200);
+    const cookie = String([r.headers["set-cookie"]].flat().join(";"));
+    expect(cookie).toMatch(/HttpOnly/i);
+    expect(cookie).toMatch(/SameSite=Strict/i);
+    expect(cookie).toMatch(/Path=\//);
+  });
+
+  test("the one-time sign-in link: a missing, wrong or malformed token all look the same and set no cookie", async () => {
+    const responses = [];
+    for (const q of ["", "?token=", "?token=nope", "?token=" + "a".repeat(2000), "?token[]=x"]) {
+      responses.push(await raw("GET", "/api/local-signin" + q));
+    }
+    for (const r of responses) {
+      expect(r.status).toBe(401);
+      expect(r.headers["set-cookie"]).toBeUndefined();
+      expect(r.body).toBe(responses[0]!.body);
+    }
+  });
+
+  test("the one-time sign-in link is refused for a non-local request even with a token", async () => {
+    const r = await raw("GET", "/api/local-signin?token=anything", { "x-forwarded-for": "203.0.113.9" });
+    expect(r.status).toBe(401);
+    expect(r.headers["set-cookie"]).toBeUndefined();
+  });
+
+  // Needs the mint route and `npm run signin` (D29, backend-dev); then: a fresh link signs in once and
+  // redirects to "/" without the token in the Location header, a second use gets 401, and a link
+  // older than ten minutes (clock advanced) gets 401.
+  test.fixme("a link works once, redirects without the token, and expires", async () => {});
+});
+
 test.describe("request protection (04 section 4) and closed bodies (scenario 10)", () => {
   test("a write needs the anti-forgery token, a matching Origin and a closed body", async ({ request }) => {
     const session = await signInAsOwner(request);
