@@ -7,6 +7,22 @@ export interface MountedRoute {
 
 const key = (m: string, p: string) => `${m} ${p}`;
 
+/** Pattern shape with parameter names erased, so "/a/:id" and "/a/:name" collide. */
+const shape = (pattern: string) =>
+  pattern.split("/").map((s) => (s.startsWith(":") ? ":" : s)).join("/");
+
+/** More literal segments win; on a tie the leftmost literal wins. */
+function compareSpecificity(a: string, b: string): number {
+  const sa = a.split("/");
+  const sb = b.split("/");
+  for (let i = 0; i < sa.length; i++) {
+    const la = !(sa[i] ?? ":").startsWith(":");
+    const lb = !(sb[i] ?? ":").startsWith(":");
+    if (la !== lb) return la ? -1 : 1;
+  }
+  return 0;
+}
+
 function matches(pattern: string, path: string): boolean {
   const a = pattern.split("/");
   const b = path.split("/");
@@ -24,19 +40,25 @@ export interface RouteRegistry {
 
 export function createRouteRegistry(): RouteRegistry {
   const policies = new Map<string, RoutePolicy>();
+  const shapes = new Set<string>();
   return {
     register(policy) {
       const k = key(policy.method, policy.pattern);
       if (policies.has(k)) throw new Error(`duplicate route policy: ${k}`);
+      const sk = key(policy.method, shape(policy.pattern));
+      if (shapes.has(sk)) throw new Error(`ambiguous route policy: ${k}`);
+      shapes.add(sk);
       policies.set(k, policy);
     },
     resolve(method, path) {
+      let best: RoutePolicy | undefined;
       for (const p of policies.values()) {
-        if (p.method === method && matches(p.pattern, path)) {
-          return { access: p.access, registered: true };
-        }
+        if (p.method !== method || !matches(p.pattern, path)) continue;
+        if (!best || compareSpecificity(p.pattern, best.pattern) < 0) best = p;
       }
-      return { access: "owner", registered: false };
+      return best
+        ? { access: best.access, registered: true }
+        : { access: "owner", registered: false };
     },
     assertCovers(mounted) {
       const missing = mounted.filter((r) => !policies.has(key(r.method, r.pattern)));
@@ -61,11 +83,12 @@ const PROXY_HEADERS = [
   "forwarded",
   "via",
   "x-real-ip",
-  "x-forwarded-for",
-  "x-forwarded-host",
-  "x-forwarded-proto",
-  "x-forwarded-port",
+  "cf-connecting-ip",
+  "true-client-ip",
+  "x-original-host",
 ];
+const isProxyHeader = (name: string) =>
+  PROXY_HEADERS.includes(name) || name.startsWith("x-forwarded-");
 
 /** Loopback socket, local Host header, and no proxy or forwarded headers (spec 04 section 4). */
 export function isLocalRequest(req: LocalRequestInfo): boolean {
@@ -73,5 +96,5 @@ export function isLocalRequest(req: LocalRequestInfo): boolean {
   if (!req.host) return false;
   const hostname = req.host.replace(/:\d+$/, "");
   if (!LOCAL_HOSTS.has(hostname)) return false;
-  return !PROXY_HEADERS.some((h) => req.headers[h] !== undefined);
+  return !Object.keys(req.headers).some((h) => isProxyHeader(h.toLowerCase()));
 }

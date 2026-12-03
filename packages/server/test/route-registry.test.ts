@@ -26,6 +26,24 @@ describe("default-deny route registry", () => {
     expect(() => r.register({ method: "GET", pattern: "/api/x", access: "member" })).toThrow();
   });
 
+  it("lets a literal segment win over a parameter, whatever the registration order", () => {
+    const a = createRouteRegistry();
+    a.register({ method: "GET", pattern: "/api/conversations/:id", access: "member" });
+    a.register({ method: "GET", pattern: "/api/conversations/audit", access: "owner" });
+    expect(a.resolve("GET", "/api/conversations/audit").access).toBe("owner");
+    expect(a.resolve("GET", "/api/conversations/7").access).toBe("member");
+    const b = createRouteRegistry();
+    b.register({ method: "GET", pattern: "/api/conversations/audit", access: "owner" });
+    b.register({ method: "GET", pattern: "/api/conversations/:id", access: "member" });
+    expect(b.resolve("GET", "/api/conversations/audit").access).toBe("owner");
+  });
+
+  it("refuses two patterns of the same shape that differ only in parameter names", () => {
+    const r = createRouteRegistry();
+    r.register({ method: "GET", pattern: "/api/rooms/:id", access: "member" });
+    expect(() => r.register({ method: "GET", pattern: "/api/rooms/:name", access: "owner" })).toThrow();
+  });
+
   it("fails the coverage check when a mounted route has no policy entry", () => {
     const r = createRouteRegistry();
     r.register({ method: "GET", pattern: "/api/a", access: "owner" });
@@ -57,7 +75,11 @@ describe("local request test (04 section 4)", () => {
     expect(isLocalRequest({ ...base, host: "chat.example.org" })).toBe(false);
   });
   it("rejects any proxy or forwarded header", () => {
-    for (const h of ["x-forwarded-for", "forwarded", "x-real-ip", "via", "x-forwarded-host"]) {
+    const names = [
+      "x-forwarded-for", "forwarded", "x-real-ip", "via", "x-forwarded-host",
+      "x-forwarded-anything", "cf-connecting-ip", "true-client-ip", "x-original-host",
+    ];
+    for (const h of names) {
       expect(isLocalRequest({ ...base, headers: { [h]: "x" } })).toBe(false);
     }
   });
