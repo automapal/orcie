@@ -26,3 +26,8 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 - Basis: docs/spec 04 sections 3 and 4 (default deny, local request test), 09 section 5b (status route), 03 section 5 (upload response), 04 section 2 (uniform lockout body). Spec content hash as recorded above.
 - Files: `packages/contract/src/index.ts`, `packages/server/src/route-registry.ts`, `packages/server/test/route-registry.test.ts`.
 - Written from the spec only. Layout, names and types are new decisions.
+
+## M1 contract and test harness interface (automapal-backend-dev)
+- Basis: docs/spec 01 (conversations, message numbers), 03 section 5 (files), 04 sections 1, 3, 4 (session, roles, default deny), 08 section 1 (push stream, resume), 10 Testability (harness).
+- Files: `packages/contract/src/{ids,events,session,routes,harness}.ts`, `packages/server/test/contract.test.ts`.
+- Written from the spec only. Id format, event names, route paths and harness method names are new decisions.
