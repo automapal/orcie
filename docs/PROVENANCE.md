@@ -18,6 +18,11 @@ Purpose: record where each part of this repository came from, for intellectual-p
 ## Source code
 None yet. Entries are added here as code is written: date, author (agent or person), section of the spec it implements, and statement that it was written from the spec only.
 
+### apps/web (web client)
+- 2026-12-03, `automapal-frontend-dev`. Implements spec 08 section 1 (conversation addresses, safe message rendering) and the section 4 acceptance checks for deep links and markup-as-text; the static build rules follow spec 09 section 5b and ARCHITECTURE decisions D2, D10 and D14.
+- Written from the spec and ARCHITECTURE.md only, with no reference to any earlier codebase. Third-party packages: React, Vite, Vitest, Testing Library and react-markdown (all from the public npm registry, used as published).
+- Deep-link shape `/c/:id/m/:seq` comes from the API contract discussion in the project room, not from any earlier product.
+
 ## docs/ARCHITECTURE.md
 - Author: automapal-commander; decisions D1–D15 by automapal-lead with qa-security review. 2026-12-03.
 - Basis: `docs/spec` v1.1.7 (content SHA-256 as above) only. Written without reference to any earlier codebase. Stack choices are new decisions.
