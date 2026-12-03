@@ -1,7 +1,7 @@
 import { defineConfig } from "@playwright/test";
 
 // Black-box tests against a locally running server (default 127.0.0.1:8088). Start it with
-// `npm run dev:local`; the web server block below does that when nothing is listening yet.
+// `npm run dev:local`; the web server block below starts a fresh one and fails if the port is busy (ORCIE_E2E_REUSE=1 opts back in).
 const port = process.env.ORCIE_PORT ?? "8088";
 
 export default defineConfig({
@@ -16,7 +16,8 @@ export default defineConfig({
     command: "npm run dev:local",
     cwd: "../..",
     url: `http://127.0.0.1:${port}/api/health`,
-    reuseExistingServer: !process.env.CI,
+    // Never reuse a server already on the port: a stale dev server gives false results. Playwright fails if the port is busy.
+    reuseExistingServer: process.env.ORCIE_E2E_REUSE === "1",
     timeout: 120_000,
     env: { ORCIE_PORT: port, ORCIE_TEST_LOGIN: "1", ORCIE_DATA_DIR: ".data/e2e" },
   },
