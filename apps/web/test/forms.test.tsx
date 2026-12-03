@@ -55,6 +55,20 @@ describe("CreateAgentForm", () => {
     fireEvent.click(screen.getByTestId("agent-create"));
     await waitFor(() => expect(onCreate).toHaveBeenCalledWith({ name: "Ann", providerId: "claude" }));
   });
+  it("shows a provider that is not signed in as unavailable and never sends it", async () => {
+    const onCreate = vi.fn(async () => undefined);
+    render(<CreateAgentForm providers={[{ id: "claude", label: "Claude", ready: false }, { id: "fake", label: "Echo", ready: true }]} onCreate={onCreate} onCancel={() => undefined} />);
+    expect(screen.getByRole("option", { name: /Claude.*sign-in needed/ })).toBeDisabled();
+    fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "Ann" } });
+    fireEvent.click(screen.getByTestId("agent-create"));
+    await waitFor(() => expect(onCreate).toHaveBeenCalledWith({ name: "Ann", providerId: "fake" }));
+  });
+  it("tells the owner how to sign in when no provider is ready", () => {
+    render(<CreateAgentForm providers={[{ id: "claude", label: "Claude", ready: false }]} onCreate={async () => undefined} onCancel={() => undefined} />);
+    fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "Ann" } });
+    expect(screen.getByTestId("no-ready-provider")).toHaveTextContent("npm run setup");
+    expect(screen.getByTestId("agent-create")).toBeDisabled();
+  });
   it("cannot create without any provider", () => {
     render(<CreateAgentForm providers={[]} onCreate={async () => undefined} onCancel={() => undefined} />);
     fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "Ann" } });

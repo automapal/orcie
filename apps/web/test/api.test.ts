@@ -107,24 +107,22 @@ describe("api client", () => {
 });
 
 describe("providers", () => {
-  it("reads the registered providers from the server", async () => {
-    const { f, calls } = fake([{ body: { providers: [{ id: "fake", label: "Echo" }, { id: "claude" }] } }]);
+  it("reads the registered providers and whether each is ready", async () => {
+    const { f, calls } = fake([{ body: { providers: [{ id: "fake", ready: true }, { id: "claude", ready: false }] } }]);
     const list = await new Api({ fetch: f }).providers();
     expect(calls[0]!.url).toBe("/api/providers");
-    expect(list).toEqual([{ id: "fake", label: "Echo" }, { id: "claude", label: "claude" }]);
+    expect(list).toEqual([{ id: "fake", label: "fake", ready: true }, { id: "claude", label: "claude", ready: false }]);
   });
-  it("falls back to the test provider only while the route does not exist yet", async () => {
-    for (const status of [404, 501]) {
-      const { f } = fake([{ status }]);
-      expect(await new Api({ fetch: f }).providers()).toEqual([{ id: "fake", label: "Echo (test provider)" }]);
-    }
+  it("treats a provider with no ready flag as not ready", async () => {
+    const { f } = fake([{ body: { providers: [{ id: "x" }] } }]);
+    expect((await new Api({ fetch: f }).providers())[0]!.ready).toBe(false);
   });
-  it("does not hide other failures", async () => {
-    const { f } = fake([{ status: 500 }]);
-    await expect(new Api({ fetch: f }).providers()).rejects.toMatchObject({ status: 500 });
+  it("does not hide a missing route behind a made-up provider", async () => {
+    const { f } = fake([{ status: 404 }]);
+    await expect(new Api({ fetch: f }).providers()).rejects.toMatchObject({ status: 404 });
   });
   it("drops entries whose id is not a valid id", async () => {
-    const { f } = fake([{ body: { providers: [{ id: "ok" }, { id: "bad/id" }, { id: 5 }] } }]);
+    const { f } = fake([{ body: { providers: [{ id: "ok", ready: true }, { id: "bad/id" }, { id: 5 }] } }]);
     expect((await new Api({ fetch: f }).providers()).map((p) => p.id)).toEqual(["ok"]);
   });
 });

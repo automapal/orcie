@@ -24,7 +24,7 @@ function fakeApi(over: Partial<Record<keyof Api, unknown>> = {}) {
     conversations: vi.fn(async () => convs),
     messages: vi.fn(async () => [m(1, "hello there")]),
     postMessage: vi.fn(async () => ({ message: m(2, "x") })),
-    providers: vi.fn(async () => [{ id: "fake", label: "Echo" }]),
+    providers: vi.fn(async () => [{ id: "fake", label: "Echo", ready: true }]),
     csrfToken: () => "t",
     ...over,
   } as unknown as Api;

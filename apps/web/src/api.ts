@@ -21,7 +21,7 @@ export interface ApiOptions {
   onSignedOut?: () => void;
 }
 
-export interface ProviderInfo { readonly id: string; readonly label: string }
+export interface ProviderInfo { readonly id: string; readonly label: string; readonly ready: boolean }
 export interface PostResult { readonly message: MessageView; readonly thread?: ThreadSummary }
 
 export class Api {
@@ -82,21 +82,16 @@ export class Api {
     return { message: normalizeMessage(r.message), ...(r.thread ? { thread: normalizeThread(r.thread) } : {}) };
   }
 
-  /** Providers the server has registered. The fallback covers only a server without the route yet. */
+  /** Providers the server has registered, and whether each has a working login. */
   async providers(): Promise<readonly ProviderInfo[]> {
-    try {
-      const body = await this.call<{ providers?: unknown }>("GET", "/api/providers");
-      const raw = Array.isArray(body.providers) ? body.providers : [];
-      const out: ProviderInfo[] = [];
-      for (const p of raw as Array<{ id?: unknown; label?: unknown }>) {
-        if (typeof p?.id !== "string" || !isValidId(p.id)) continue;
-        out.push({ id: p.id, label: typeof p.label === "string" && p.label.length > 0 ? p.label : p.id });
-      }
-      return out;
-    } catch (e) {
-      if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return [{ id: "fake", label: "Echo (test provider)" }];
-      throw e;
+    const body = await this.call<{ providers?: unknown }>("GET", "/api/providers");
+    const raw = Array.isArray(body.providers) ? body.providers : [];
+    const out: ProviderInfo[] = [];
+    for (const p of raw as Array<{ id?: unknown; label?: unknown; ready?: unknown }>) {
+      if (typeof p?.id !== "string" || !isValidId(p.id)) continue;
+      out.push({ id: p.id, label: typeof p.label === "string" && p.label.length > 0 ? p.label : p.id, ready: p.ready === true });
     }
+    return out;
   }
   async agents(): Promise<readonly AgentView[]> {
     return (await this.call<{ agents: AgentView[] }>("GET", "/api/agents")).agents;
