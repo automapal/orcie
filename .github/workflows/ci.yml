@@ -15,9 +15,9 @@ jobs:
     name: D16 identity
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { fetch-depth: 0 }
-      - name: Check commit identity, sign-off and trailers
+      - name: Check commit identity and changed-file contents
         env:
           ORCIE_DENY_PATTERNS: ${{ secrets.ORCIE_DENY_PATTERNS }}
           BEFORE: ${{ github.event.before }}
@@ -27,15 +27,16 @@ jobs:
           elif [ -n "${BEFORE:-}" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then base=$BEFORE
           else base=$(git rev-parse HEAD~1); fi
           sh tools/check-identity.sh "$base" HEAD
+          sh tools/check-content.sh "$base" HEAD
 
   build-test:
     name: Build, typecheck, tests, codegen
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: "22", cache: npm }
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm run build
       - run: npm run typecheck
       - run: npm test
@@ -49,7 +50,7 @@ jobs:
         run: |
           npm run gen
           git diff --exit-code -- packages/contract/gen py/orcie_contract/gen
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with: { python-version: "3.12" }
       - name: Python conformance
         working-directory: py
@@ -62,10 +63,10 @@ jobs:
     runs-on: ubuntu-24.04
     needs: build-test
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: "22", cache: npm }
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm run build
       - run: npx playwright install --with-deps chromium
         working-directory: packages/e2e
@@ -78,12 +79,12 @@ jobs:
     runs-on: ubuntu-24.04
     needs: build-test
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: "22", cache: npm }
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm run build
-      - run: docker pull alpine:3.20
+      - run: docker pull alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
       - name: Decoy test must run, not skip
         working-directory: packages/e2e
         env: { ORCIE_E2E_REUSE: "1" }

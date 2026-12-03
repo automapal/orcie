@@ -25,6 +25,8 @@ for c in $(git rev-list "$base..$head"); do
     [ -z "$line" ] && continue
     [ "$(lc "$line")" = "$NAME <$EMAIL>" ] || { echo "$c: Signed-off-by is not the company identity" >&2; exit 1; }
   done || fail=1
+  n=$(printf '%s\n' "$body" | grep -ci '^Co-Authored-By: ' || true)
+  [ "$n" -le 1 ] || bad "more than one Co-Authored-By"
   printf '%s\n' "$body" | sed -n 's/^Co-Authored-By: //Ip' | while IFS= read -r line; do
     printf '%s\n' "$line" | grep -Eq '^Claude [A-Za-z0-9. -]+ <noreply@anthropic\.com>$' \
       || { echo "$c: Co-Authored-By other than Claude" >&2; exit 1; }

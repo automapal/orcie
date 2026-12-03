@@ -35,7 +35,7 @@ test.describe("D34 decoy", () => {
     const workspace = `qadecoy-${tag}`;
     const decoy = `orcie-decoy-${tag}`;
     const ours = `automapal-orcie-${workspace}-agent`;
-    const image = "alpine:3.20";
+    const image = "alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc";
     try {
       docker("run", "--detach", "--name", decoy, "--", image, "sleep", "300");
       docker("run", "--detach", "--name", ours, "--label", `${LABEL}=${workspace}`, "--", image, "sleep", "300");
