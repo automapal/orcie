@@ -168,3 +168,7 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 - Author: automapal-commander, 2026-12-03.
 - Basis: ARCHITECTURE.md D34 and qa-security's finding in the project room (a name prefix can match another product's containers; `--memory-swap` missing at run time).
 - Files: `packages/server/src/adapters/docker-runtime.ts`, `packages/server/src/cli/ops.ts` (`down`, `status`), with tests in `packages/server/test/{docker-runtime,ops}.test.ts`. Written from D34 only.
+## D34 tests: containers are ours only by label (automapal-qa-security)
+- Basis: docs/ARCHITECTURE.md D34 and the Docker runtime's existing scripted-CLI tests; spec 02.4 and 09.
+- Files: `packages/server/test/d34-label.test.ts` (static label coverage, scripted-CLI behaviour, `down`/`status` output; self-enabling once the label constant exists, `ORCIE_D34=1` forces them on), `packages/e2e/tests/decoy.spec.ts` (real-Docker decoy, skipped where unlabeled `orcie-*` containers exist), `packages/e2e/tests/containers.spec.ts` (now selects by label).
+- Written from the decision text and the runtime's public interface only; test names and the decoy procedure are new decisions.

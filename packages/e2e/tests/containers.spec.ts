@@ -5,10 +5,12 @@ import { expect, test } from "@playwright/test";
 // `./orcie up` with agents): inspects every `orcie-*` container the platform started and checks the
 // isolation and resource rules (spec 02.4, 09; D31, D33). Skipped, not failed, anywhere else.
 
+const LABEL = "com.automapal.orcie.workspace";
 const docker = (...args: string[]): string => execFileSync("docker", args, { encoding: "utf8", timeout: 20_000 });
+// Ours only by label (D34), never by name: other platforms may run orcie-* containers on the same machine.
 let names: string[] = [];
 try {
-  names = docker("ps", "--filter", "name=^orcie-", "--format", "{{.Names}}").split("\n").map((s) => s.trim()).filter(Boolean);
+  names = docker("ps", "--filter", `label=${LABEL}`, "--format", "{{.Names}}").split("\n").map((s) => s.trim()).filter(Boolean);
 } catch {
   names = [];
 }
@@ -24,7 +26,7 @@ interface Inspect {
 }
 
 test.describe("agent containers", () => {
-  test.skip(names.length === 0, "no orcie agent containers running (needs Docker and `./orcie up` with agents)");
+  test.skip(names.length === 0, "no labeled orcie agent containers running (needs Docker, D34 and `./orcie up` with agents)");
 
   for (const name of names) {
     test(`${name}: not privileged, not root, read-only, no capabilities, own limits, loopback only`, () => {
