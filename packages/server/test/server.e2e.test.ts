@@ -519,7 +519,7 @@ describe("hiring caps on the web route", () => {
     expect((await make("One")).status).toBe(201);
     expect((await make("Two")).status).toBe(201); // echo + 2 = 3
     const third = await make("Three");
-    expect(third.status).toBe(429);
+    expect(third.status).toBe(409); // the total cap: its own status, distinct from a bad body (400) and the hourly limit (429)
     const list = await j(await fetch(`${capped.url}/api/agents`, { headers: { cookie } }));
     expect(list.agents).toHaveLength(3);
     await capped.stop();

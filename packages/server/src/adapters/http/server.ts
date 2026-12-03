@@ -14,7 +14,7 @@ import { cpus, totalmem } from "node:os";
 import type { HostResources } from "../../domain/resources.js";
 import { agentNameKey, parseAddMember, parseCreateAgent, parseCreateRoom } from "../../domain/agents.js";
 import { createToolHandlers } from "../../domain/agent-tools.js";
-import { checkHireCaps, createHiring, type HireCaps } from "../../domain/hiring.js";
+import { createHiring, hireCapHit, type HireCaps } from "../../domain/hiring.js";
 import { createRouter } from "../../domain/conversation-router.js";
 import { openSqliteAudit } from "../sqlite-audit.js";
 import { openSqliteDelivery } from "../sqlite-delivery.js";
@@ -462,8 +462,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const parsed = parseCreateAgent(body.value, providers.ids(), hostSize);
           if (!parsed.ok) return send(res, 400, { error: parsed.error });
           if (store.agents().some((a) => agentNameKey(a.name) === agentNameKey(parsed.value.name))) return send(res, 409, { error: "an agent with that name exists" });
-          const capped = checkHireCaps(store, clock.now(), opts.hireCaps);
-          if (capped) { audit.record({ kind: "hire.refused", detail: capped }, clock.now()); return send(res, 429, { error: capped }); }
+          // Its own status per cap, so a client can tell "limit reached" from a bad body: 409 full, 429 too many this hour.
+          const capped = hireCapHit(store, clock.now(), opts.hireCaps);
+          if (capped) { audit.record({ kind: "hire.refused", detail: capped.reason }, clock.now()); return send(res, capped.cap === "total" ? 409 : 429, { error: capped.reason }); }
           const created = store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: parsed.value.model ?? parsed.value.providerId, ...(parsed.value.resources ? parsed.value.resources : {}) });
           // Start the container now so the first turn is quick; a failure is retried by the first turn.
           if (opts.containers) {

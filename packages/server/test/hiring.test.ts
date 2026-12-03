@@ -211,3 +211,20 @@ describe("hiring caps (spec 02.3: 40 agents in total, 10 hires an hour, both con
     expect(refusals().some((e) => /hour/.test(e.detail))).toBe(true);
   });
 });
+
+describe("per-turn hire cap", () => {
+  it("allows at most 3 hires in one turn; the 4th is refused and audited, and creates nothing", async () => {
+    const hr = store.ensureHr("fake");
+    script = () => ({ tools: [1, 2, 3, 4].map((i) => ["hire_agent", { name: `T${i}` }] as [string, unknown]), text: "ok" });
+    say(hr.dmId, "hire four"); await router.idle();
+    expect(results.map((r) => r.ok)).toEqual([true, true, true, false]);
+    expect(store.agent("t4")).toBeUndefined();
+    expect(refusals().some((e) => /turn/.test(e.detail))).toBe(true);
+  });
+  it("starts counting again in the next turn", async () => {
+    const hr = store.ensureHr("fake");
+    script = () => ({ tools: [["hire_agent", { name: `N${n}` }]], text: "ok" });
+    for (let i = 0; i < 4; i++) { say(hr.dmId, `hire ${i}`); await router.idle(); }
+    expect(results.filter((r) => r.ok)).toHaveLength(4);
+  });
+});

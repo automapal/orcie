@@ -6,13 +6,18 @@ import { agentNameKey, parseCreateAgent, parseCreateRoom } from "./agents.js";
 import type { HostResources } from "./resources.js";
 
 /** Spec 02.3: a cap on total agents and on hires per hour. Both are configurable defaults (00.4.9). */
-export const HIRE_CAPS = { maxAgents: 40, perHour: 10 } as const;
-export type HireCaps = { maxAgents: number; perHour: number };
+export const HIRE_CAPS = { maxAgents: 40, perHour: 10, perTurn: 3 } as const;
+export type HireCaps = { maxAgents: number; perHour: number; perTurn?: number };
 
 /** Why a hire must be refused now, or undefined. Shared by HR's tool and the web route. */
 export function checkHireCaps(store: Pick<Store, "agents" | "agentsCreatedSince">, now: Date, caps: HireCaps = HIRE_CAPS): string | undefined {
-  if (store.agents().length >= caps.maxAgents) return `this workspace can have at most ${caps.maxAgents} agents`;
-  if (store.agentsCreatedSince(new Date(now.getTime() - 3600_000)) >= caps.perHour) return `at most ${caps.perHour} agents can be hired per hour; try again later`;
+  return hireCapHit(store, now, caps)?.reason;
+}
+
+/** Which cap a hire hits now: "total" (the workspace is full) or "rate" (too many this hour). */
+export function hireCapHit(store: Pick<Store, "agents" | "agentsCreatedSince">, now: Date, caps: HireCaps = HIRE_CAPS): { cap: "total" | "rate"; reason: string } | undefined {
+  if (store.agents().length >= caps.maxAgents) return { cap: "total", reason: `this workspace can have at most ${caps.maxAgents} agents` };
+  if (store.agentsCreatedSince(new Date(now.getTime() - 3600_000)) >= caps.perHour) return { cap: "rate", reason: `at most ${caps.perHour} agents can be hired per hour; try again later` };
   return undefined;
 }
 
@@ -30,6 +35,7 @@ export function createHiring(d: {
     d.audit.record({ kind: "hr.refused", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `${name}: ${reason}` }, d.clock.now());
     throw new Error(reason);
   };
+  const perTurn = new WeakMap<ToolContext, number>(); // each turn has its own context object
   return {
     call(ctx, name, args) {
       const caller = d.store.agent(ctx.agentId);
@@ -43,6 +49,9 @@ export function createHiring(d: {
         if (d.store.agents().some((a) => agentNameKey(a.name) === agentNameKey(parsed.value.name))) return refuse(ctx, name, "an agent with that name exists");
         const capped = checkHireCaps(d.store, d.clock.now(), d.caps);
         if (capped) return refuse(ctx, name, capped);
+        const maxPerTurn = d.caps?.perTurn ?? HIRE_CAPS.perTurn;
+        if ((perTurn.get(ctx) ?? 0) >= maxPerTurn) return refuse(ctx, name, `at most ${maxPerTurn} hires in one turn`);
+        perTurn.set(ctx, (perTurn.get(ctx) ?? 0) + 1);
         const a = d.store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: parsed.value.model ?? caller.model, ...(parsed.value.resources ?? {}) });
         d.audit.record({ kind: "hr.hired", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `hired ${a.id}` }, d.clock.now());
         d.started?.(a.id);
