@@ -83,3 +83,23 @@ test("rooms: closed body, title limit, and an unknown agent creates nothing", as
   expect(unknown.status(), "unknown agent").toBe(404);
   expect(await count(), "no room created by a refused request").toBe(before);
 });
+
+test("providers: owner-only, ids and a ready flag, nothing about logins", async ({ request }) => {
+  const anon = await raw("GET", "/api/providers");
+  expect(anon.status, "signed out").toBe(401);
+  expect(anon.body).not.toMatch(/ready|provider/i);
+
+  await signInAsOwner(request);
+  const res = await request.get("/api/providers");
+  expect(res.status()).toBe(200);
+  const body = (await res.json()) as { providers: Array<Record<string, unknown>> };
+  expect(Object.keys(body)).toEqual(["providers"]);
+  expect(body.providers.length).toBeGreaterThan(0);
+  for (const p of body.providers) {
+    expect(Object.keys(p).sort(), JSON.stringify(p)).toEqual(["id", "ready"]);
+    expect(String(p["id"])).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    expect(typeof p["ready"]).toBe("boolean");
+  }
+  // No credential detail anywhere in the text of the response.
+  expect(JSON.stringify(body)).not.toMatch(/token|secret|expire|login|credential|password|key/i);
+});
