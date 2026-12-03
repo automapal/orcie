@@ -55,11 +55,39 @@ export interface WorkLogEntry {
 
 /**
  * Fixed platform notice codes (spec 01 section 2). A notice is a stored system message that
- * carries one of these codes, so it survives a restart and appears in history. Clients map each
- * code to their own text, show a generic fixed message for an unknown code, and never render
- * server text as HTML.
+ * carries one of these codes, so it survives a restart and appears in history, and it follows
+ * its conversation's grant like any other message. Clients map each code to their own fixed
+ * text, ignore the `text` of a system message, show a generic message for an unknown code, and
+ * never render server text as HTML.
+ *
+ * - `paused-fan-out`, `agent-failed`: posted where they happened, rooms included (01 section 5,
+ *   02 section 7). Members get the code, never the error text.
+ * - `approval-expired`: only posted in the owner's DM with that agent (05 section 3), so it is
+ *   owner-only by where it lives.
+ * - `budget-stop`: owner views only, because budgets are owner-only (04 section 3). In a room,
+ *   members get `agent-unavailable` instead.
  */
-export type NoticeCode = "paused-fan-out" | "budget-stop" | "agent-failed" | "approval-expired";
+export type NoticeCode =
+  | "paused-fan-out"
+  | "agent-failed"
+  | "approval-expired"
+  | "budget-stop"
+  | "agent-unavailable";
+
+/** Codes a member may ever see. Owner-only codes must be replaced or withheld for members. */
+export function noticeVisibleToMembers(code: NoticeCode): boolean {
+  switch (code) {
+    case "paused-fan-out":
+    case "agent-failed":
+    case "agent-unavailable":
+      return true;
+    case "approval-expired":
+    case "budget-stop":
+      return false;
+    default:
+      return assertNever(code);
+  }
+}
 
 interface Base {
   readonly id: number;

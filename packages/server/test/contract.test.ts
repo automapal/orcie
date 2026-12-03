@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { M1_ROUTES, type NoticeCode, countsTowardOwnerUnread, type ConversationView, type ThreadSummary, isValidId, isValidSeq, type StreamEvent, assertNever } from "@orcie/contract";
+import { M1_ROUTES, noticeVisibleToMembers, type NoticeCode, countsTowardOwnerUnread, type ConversationView, type ThreadSummary, isValidId, isValidSeq, type StreamEvent, assertNever } from "@orcie/contract";
 import { createRouteRegistry } from "../src/route-registry.js";
 
 describe("M1 route table", () => {
@@ -129,5 +129,15 @@ describe("notices, work log and typing", () => {
     };
     const t: StreamEvent = { id: 8, type: "typing", conversationId: "c1", agentId: "a1", on: true };
     expect([m.type, t.type]).toEqual(["message", "typing"]);
+  });
+});
+
+describe("notice codes", () => {
+  it("keeps budget and approval notices away from members", () => {
+    expect(noticeVisibleToMembers("budget-stop")).toBe(false);
+    expect(noticeVisibleToMembers("approval-expired")).toBe(false);
+    for (const c of ["paused-fan-out", "agent-failed", "agent-unavailable"] as const) {
+      expect(noticeVisibleToMembers(c), c).toBe(true);
+    }
   });
 });
