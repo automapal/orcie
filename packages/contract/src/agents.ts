@@ -3,6 +3,14 @@ import type { AgentStatus } from "./events.js";
 import type { ConversationView } from "./conversations.js";
 
 export type AgentKind = "container";
+/** `hr` is created by the platform (the owner's hiring agent); every other agent is a `worker`. A request can never set the role. */
+export type AgentRole = "hr" | "worker";
+
+/** A container's own CPU and memory (D33): 1 CPU and 2 GB unless set. */
+export interface AgentResources {
+  readonly cpus: number;
+  readonly memoryMb: number;
+}
 
 export interface AgentView {
   readonly id: string;
@@ -11,6 +19,8 @@ export interface AgentView {
   readonly providerId: string;
   readonly model: string;
   readonly status: AgentStatus;
+  readonly role: AgentRole;
+  readonly resources: AgentResources;
   /** The owner's DM with this agent. */
   readonly dmId: string;
 }
@@ -21,6 +31,8 @@ export interface CreateAgentBody {
   readonly name: string;
   readonly providerId: string;
   readonly model?: string;
+  /** Defaults to 1 CPU and 2 GB. Refused above what the host can give. */
+  readonly resources?: AgentResources;
 }
 
 /** POST /api/rooms. Closed body. */

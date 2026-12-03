@@ -30,6 +30,9 @@ export interface AgentRow {
   readonly providerId: string;
   readonly model: string;
   readonly dmId: string;
+  readonly role: "hr" | "worker";
+  readonly cpus: number;
+  readonly memoryMb: number;
 }
 
 export interface Store {
@@ -37,7 +40,9 @@ export interface Store {
   agent(id: string): AgentRow | undefined;
   agentForDm(conversationId: string): AgentRow | undefined;
   /** Derives a unique id from the name and creates the owner DM. */
-  createAgent(input: { name: string; providerId: string; model: string }): AgentRow;
+  createAgent(input: { name: string; providerId: string; model: string; role?: "hr" | "worker"; cpus?: number; memoryMb?: number }): AgentRow;
+  /** Creates the HR agent (id "hr", DM "dm-hr") once; later calls return it unchanged. */
+  ensureHr(providerId: string): AgentRow;
   createRoom(input: { title: string; agentIds: readonly string[] }): ConversationView | "no-agent";
   addRoomMember(roomId: string, agentId: string): "ok" | "no-room" | "no-agent";
   conversations(): ConversationView[];

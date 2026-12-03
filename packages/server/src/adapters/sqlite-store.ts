@@ -40,6 +40,11 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   `);
   // Databases made before the taint flag existed get the column; rows already stored count as untainted (no member input existed).
   if (!(db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).some((c) => c.name === "tainted")) db.exec("ALTER TABLE messages ADD COLUMN tainted INTEGER NOT NULL DEFAULT 0");
+  // Databases made before roles and resource limits existed: every agent is a worker with the default 1 CPU and 2 GB.
+  const agentCols = (db.prepare("PRAGMA table_info(agents)").all() as Array<{ name: string }>).map((c) => c.name);
+  if (!agentCols.includes("role")) db.exec("ALTER TABLE agents ADD COLUMN role TEXT NOT NULL DEFAULT 'worker'");
+  if (!agentCols.includes("cpus")) db.exec("ALTER TABLE agents ADD COLUMN cpus REAL NOT NULL DEFAULT 1");
+  if (!agentCols.includes("memory_mb")) db.exec("ALTER TABLE agents ADD COLUMN memory_mb INTEGER NOT NULL DEFAULT 2048");
   const seed = db.prepare("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title) VALUES (?, ?, ?, ?)");
   seed.run(workspaceId, "dm-echo", "owner-dm", "echo");
   seed.run(workspaceId, "general", "room", "General");
@@ -81,7 +86,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     for (const l of listeners) l(id0.id, json);
   };
 
-  const agentRow = (r: any): AgentRow => ({ id: r.id, name: r.name, providerId: r.provider_id, model: r.model, dmId: r.dm_id });
+  const agentRow = (r: any): AgentRow => ({ id: r.id, name: r.name, providerId: r.provider_id, model: r.model, dmId: r.dm_id, role: r.role === "hr" ? "hr" : "worker", cpus: Number(r.cpus), memoryMb: Number(r.memory_mb) });
   const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "agent";
   const uniqueId = (table: "agents" | "conversations", base: string, prefix = "") => {
     for (let n = 1; ; n++) {
@@ -103,19 +108,24 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       const r = q("SELECT * FROM agents WHERE workspace_id=? AND dm_id=?").get(workspaceId, cid);
       return r ? agentRow(r) : undefined;
     },
-    createAgent({ name, providerId, model }) {
-      const id = uniqueId("agents", slug(name));
+    createAgent({ name, providerId, model, role = "worker", cpus = 1, memoryMb = 2048 }) {
+      const id = role === "hr" ? "hr" : uniqueId("agents", slug(name));
       const dmId = `dm-${id}`;
       db.exec("BEGIN IMMEDIATE");
       try {
-        q("INSERT INTO agents (workspace_id, id, name, provider_id, model, dm_id) VALUES (?,?,?,?,?,?)").run(workspaceId, id, name, providerId, model, dmId);
+        q("INSERT INTO agents (workspace_id, id, name, provider_id, model, dm_id, role, cpus, memory_mb) VALUES (?,?,?,?,?,?,?,?,?)").run(workspaceId, id, name, providerId, model, dmId, role, cpus, memoryMb);
         q("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title) VALUES (?,?,?,?)").run(workspaceId, dmId, "owner-dm", name);
         db.exec("COMMIT");
       } catch (e) {
         try { db.exec("ROLLBACK"); } catch { /* already rolled back */ }
         throw e;
       }
-      return { id, name, providerId, model, dmId };
+      return { id, name, providerId, model, dmId, role, cpus, memoryMb };
+    },
+    ensureHr(providerId) {
+      const existing = this.agent("hr");
+      if (existing) return existing;
+      return this.createAgent({ name: "HR", providerId, model: providerId, role: "hr" });
     },
     createRoom({ title, agentIds }) {
       for (const a of agentIds) if (!this.agent(a)) return "no-agent";

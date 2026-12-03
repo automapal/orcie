@@ -1,6 +1,7 @@
 // Pure body parsing for agents and rooms. Closed bodies; no I/O.
-import { AGENT_NAME_PATTERN, ROOM_TITLE_MAX, isValidId, type AddRoomMemberBody, type CreateAgentBody, type CreateRoomBody } from "@orcie/contract";
+import { AGENT_NAME_PATTERN, ROOM_TITLE_MAX, isValidId, type AddRoomMemberBody, type AgentResources, type CreateAgentBody, type CreateRoomBody } from "@orcie/contract";
 import type { Parsed } from "./messages.js";
+import { checkResources, type HostResources } from "./resources.js";
 
 /** Control characters, line and paragraph separators and bidi marks: never allowed in a title. */
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
@@ -13,7 +14,7 @@ function closedObject(raw: unknown, allowed: readonly string[]): Record<string, 
 }
 
 /** Names that would let an agent impersonate a speaker tag or a platform voice (QA F1). */
-export const RESERVED_AGENT_NAMES: readonly string[] = ["user", "owner", "system", "platform", "you", "me", "everyone", "here"];
+export const RESERVED_AGENT_NAMES: readonly string[] = ["user", "owner", "system", "platform", "you", "me", "everyone", "here", "hr"];
 
 /** Comparison key: lower case, spaces, hyphens and underscores collapsed. Also used for the per-workspace uniqueness check. */
 export const agentNameKey = (name: string): string => name.toLowerCase().replace(/[\s_-]+/g, " ").trim();
@@ -24,15 +25,21 @@ export const isReservedAgentName = (name: string): boolean => {
   return RESERVED_AGENT_NAMES.includes(k) || RESERVED_AGENT_NAMES.includes(k.replace(/ /g, ""));
 };
 
-export function parseCreateAgent(raw: unknown, providerIds: readonly string[]): Parsed<CreateAgentBody> {
-  const o = closedObject(raw, ["name", "providerId", "model"]);
+export function parseCreateAgent(raw: unknown, providerIds: readonly string[], host: HostResources): Parsed<CreateAgentBody> {
+  const o = closedObject(raw, ["name", "providerId", "model", "resources"]);
   if (typeof o === "string") return { ok: false, error: o };
-  const { name, providerId, model } = o;
+  const { name, providerId, model, resources } = o;
   if (typeof name !== "string" || !AGENT_NAME_PATTERN.test(name) || name.trim() === "") return { ok: false, error: "name must be 1 to 40 letters, digits, spaces, _ or -" };
   if (isReservedAgentName(name)) return { ok: false, error: "that name is reserved" };
   if (typeof providerId !== "string" || !providerIds.includes(providerId)) return { ok: false, error: "unknown providerId" };
   if (model !== undefined && (typeof model !== "string" || model.length < 1 || model.length > 80)) return { ok: false, error: "model must be 1 to 80 characters" };
-  return { ok: true, value: { name, providerId, ...(model !== undefined ? { model } : {}) } };
+  let checked: AgentResources | undefined;
+  if (resources !== undefined) {
+    const r = checkResources(resources, host);
+    if (!r.ok) return { ok: false, error: r.error };
+    checked = r.value;
+  }
+  return { ok: true, value: { name, providerId, ...(model !== undefined ? { model } : {}), ...(checked ? { resources: checked } : {}) } };
 }
 
 export function parseCreateRoom(raw: unknown): Parsed<CreateRoomBody> {

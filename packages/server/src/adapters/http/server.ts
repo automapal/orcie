@@ -10,6 +10,8 @@ import { FakeProvider } from "../fake-provider.js";
 import { openSqliteSessions } from "../sqlite-sessions.js";
 import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
+import { cpus, totalmem } from "node:os";
+import type { HostResources } from "../../domain/resources.js";
 import { agentNameKey, parseAddMember, parseCreateAgent, parseCreateRoom } from "../../domain/agents.js";
 import { createToolHandlers } from "../../domain/agent-tools.js";
 import { createRouter } from "../../domain/conversation-router.js";
@@ -32,6 +34,10 @@ export interface ServerOptions {
   readonly webDir?: string;
   /** Test-only fake sign-in as the owner. Refused in public mode and from non-local requests. */
   readonly testLogin?: boolean;
+  /** The machine's size, for refusing a per-agent request the host cannot give. Defaults to this machine. */
+  readonly hostResources?: HostResources;
+  /** Creates the HR agent on this provider if it does not exist. The provider must be registered. */
+  readonly hrProviderId?: string;
   /** Session limits in milliseconds. Defaults: 14 days idle, 30 days after sign-in. */
   readonly sessionIdleMs?: number;
   readonly sessionMaxMs?: number;
@@ -64,7 +70,7 @@ const MIME: Record<string, string> = {
 };
 const BODY_LIMIT = 64 * 1024;
 const REPLAY_WINDOW = 1000;
-const agentView = (a: AgentRow): AgentView => ({ id: a.id, name: a.name, kind: "container", providerId: a.providerId, model: a.model, status: "idle", dmId: a.dmId });
+const agentView = (a: AgentRow): AgentView => ({ id: a.id, name: a.name, kind: "container", providerId: a.providerId, model: a.model, status: "idle", role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId });
 const LOCAL_SIGNIN: RoutePolicy = { method: "GET", pattern: "/api/local-signin", access: "local" };
 const MINT_LINK: RoutePolicy = { method: "POST", pattern: "/api/local-signin/new", access: "local" };
 const SIGNIN_TTL_MS = 10 * 60_000;
@@ -100,6 +106,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const defaultFake = opts.providers ? undefined : new FakeProvider();
   const providers = opts.providers ?? (() => { const r = createProviderRegistry(); r.register(defaultFake!); return r; })();
   const pending = new Set<Promise<void>>();
+  const hostSize = opts.hostResources ?? { cpus: cpus().length, memoryMb: Math.floor(totalmem() / (1024 * 1024)) };
+  opts.containers?.useLimits((id) => { const a = store.agent(id); return a ? { cpus: a.cpus, memoryMb: a.memoryMb } : undefined; });
+  if (opts.hrProviderId !== undefined) {
+    if (!providers.ids().includes(opts.hrProviderId)) { store.close(); throw new Error(`refusing to start: the HR agent's provider "${opts.hrProviderId}" is not registered`); }
+    const hr = store.ensureHr(opts.hrProviderId);
+    if (opts.containers) {
+      const p = opts.containers.ensure(hr.id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
+      pending.add(p);
+    }
+  }
   if (opts.defaultAgent && !store.agents().some((a) => a.providerId === opts.defaultAgent!.providerId)) {
     const created = store.createAgent(opts.defaultAgent);
     if (opts.containers) {
@@ -423,10 +439,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case "POST /api/agents": {
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
-          const parsed = parseCreateAgent(body.value, providers.ids());
+          const parsed = parseCreateAgent(body.value, providers.ids(), hostSize);
           if (!parsed.ok) return send(res, 400, { error: parsed.error });
           if (store.agents().some((a) => agentNameKey(a.name) === agentNameKey(parsed.value.name))) return send(res, 409, { error: "an agent with that name exists" });
-          const created = store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: parsed.value.model ?? parsed.value.providerId });
+          const created = store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: parsed.value.model ?? parsed.value.providerId, ...(parsed.value.resources ? parsed.value.resources : {}) });
           // Start the container now so the first turn is quick; a failure is retried by the first turn.
           if (opts.containers) {
             const p = opts.containers.ensure(created.id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));

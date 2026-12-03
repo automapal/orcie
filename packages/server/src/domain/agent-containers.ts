@@ -9,6 +9,8 @@ export interface AgentContainers {
   ensure(agentId: string): Promise<ContainerInfo>;
   /** The agent's own platform token, for the provider to call its service. */
   token(agentId: string): string | undefined;
+  /** Where an agent's CPU and memory come from, asked at every start so a recreated container keeps its limits (D33). */
+  useLimits(limitsFor: (agentId: string) => { cpus: number; memoryMb: number } | undefined): void;
 }
 
 /**
@@ -20,8 +22,10 @@ export function createAgentContainers(opts: {
   cpus?: number; memoryMb?: number; user?: string;
 }): AgentContainers {
   const token = (agentId: string) => opts.credentials.get("agent", agentId);
+  let limitsFor: (agentId: string) => { cpus: number; memoryMb: number } | undefined = () => undefined;
   return {
     token,
+    useLimits(fn) { limitsFor = fn; },
     async ensure(agentId) {
       let t = token(agentId);
       if (!t) { t = randomBytes(32).toString("hex"); opts.credentials.put("agent", agentId, t); }
@@ -29,7 +33,7 @@ export function createAgentContainers(opts: {
       mkdirSync(storageDir, { recursive: true, mode: 0o700 });
       return opts.runtime.ensure({
         agentId, image: opts.image, storageDir, env: claudeContainerEnv(opts.credentials, t),
-        cpus: opts.cpus ?? 1, memoryMb: opts.memoryMb ?? 1024, servicePort: 7000,
+        ...(limitsFor(agentId) ?? { cpus: opts.cpus ?? 1, memoryMb: opts.memoryMb ?? 2048 }), servicePort: 7000,
         ...(opts.user ? { user: opts.user } : {}),
       });
     },
