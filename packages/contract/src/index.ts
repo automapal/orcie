@@ -1,0 +1,38 @@
+// Shared wire contract. Written from docs/spec (04 sections 3-4, 09 section 5b, 03 section 5).
+
+/** Who may call a route. Anything not registered is treated as "owner". */
+export type Access =
+  | "owner" // owner session that passed the second factor
+  | "member" // approved person with a grant for the target conversation
+  | "viewer" // read-only member
+  | "session" // any signed-in session (profile, sign-out)
+  | "health" // data-free health check, the only public route
+  | "local"; // loopback socket, local Host, no proxy headers (04 section 4)
+
+export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+export interface RoutePolicy {
+  readonly method: HttpMethod;
+  /** Path pattern such as "/api/conversations/:id/messages". */
+  readonly pattern: string;
+  readonly access: Access;
+}
+
+/** Same body for every locked attempt, whichever scope tripped (spec 04 section 2). */
+export interface TooManyAttempts {
+  readonly error: "too_many_attempts";
+}
+
+/** Status route body: release version and build id, nothing else (scenario 30). */
+export interface StatusBody {
+  readonly version: string;
+  readonly build: string;
+}
+
+/** Upload response: final address and the type the server detected (spec 03 section 5). */
+export interface UploadResponse {
+  readonly url: string;
+  readonly contentType: string;
+  readonly name: string;
+  readonly size: number;
+}

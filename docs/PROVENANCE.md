@@ -26,3 +26,8 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 ## docs/ARCHITECTURE.md
 - Author: automapal-commander; decisions D1–D15 by automapal-lead with qa-security review. 2026-12-03.
 - Basis: `docs/spec` v1.1.7 (content SHA-256 as above) only. Written without reference to any earlier codebase. Stack choices are new decisions.
+
+## M0 skeleton and route registry (automapal-backend-dev)
+- Basis: docs/spec 04 sections 3 and 4 (default deny, local request test), 09 section 5b (status route), 03 section 5 (upload response), 04 section 2 (uniform lockout body). Spec content hash as recorded above.
+- Files: `packages/contract/src/index.ts`, `packages/server/src/route-registry.ts`, `packages/server/test/route-registry.test.ts`.
+- Written from the spec only. Layout, names and types are new decisions.
