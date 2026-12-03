@@ -35,8 +35,8 @@ Nothing else is public. Containers publish no other ports.
 
 ## 5b. Client delivery and status
 - The server serves the built web client as static files from one configured folder: only files under it, no traversal or directory listings; any unmatched non-API GET returns the same shell (so conversation ids are not revealed); API paths never return the shell.
-- Content security policy is static and same-origin only: no inline scripts or styles, no eval, no nonces; images same-origin; attachments are same-origin forced downloads (images inline only).
-- A health endpoint returns no data. A status endpoint reports release version and build identifier only: no sign-in needed from the loopback socket, owner-only on the public name.
+- Content security policy is static and same-origin only: no inline scripts or styles, no eval, no nonces; images same-origin; attachments are same-origin forced downloads. Only a short allowlist of raster image types is shown inline, chosen from the file's actual bytes (never the file name or the declared type); SVG and anything else is a download. Every file response carries no-sniff and a sandbox policy. Uploads are owner-only, size-limited (default 25 MB, configurable), and an oversize upload stores nothing. The upload response returns the final file address, the detected content type, name and size.
+- A health endpoint returns no data. A status endpoint reports release version and build identifier only. It answers without sign-in only to a request that counts as local: a loopback socket, a local Host header and no proxy or forwarded headers (the same test as the local service token in 04.4). Anything else, including tunnel traffic that arrives from loopback, needs an owner session.
 
 ## 6. Audit, logs and observability
 - Server log, per-agent logs, an append-only audit log; no secrets in any log. Health endpoint without data.
