@@ -1,4 +1,5 @@
-import type { AuditLog, Clock, ToolHandler } from "../ports.js";
+import type { AuditLog, Clock, ToolContext, ToolHandler } from "../ports.js";
+import { GATED } from "./agent-tools.js";
 
 /** Defaults for the tool-call budget (D32; spec 00 rule 9: every number is a default, not a constant of the design). */
 export const TOOL_LIMITS = { perTurn: 30, inFlight: 4, rememberPerTurn: 10, perAgentPerMinute: 60, timeoutMs: 10_000, maxArgBytes: 64 * 1024 } as const;
@@ -16,7 +17,7 @@ export interface TurnGate {
  * all its turns. Each call times out after 10 s. A call beyond a limit, or arriving after its turn ended, gets an error and an
  * audit record; a refused call does not count against the budget twice.
  */
-export function createToolGate(deps: { clock: Clock; audit: AuditLog; limits?: Partial<ToolLimits> }): { begin(ctx: { agentId: string; conversationId: string }): TurnGate } {
+export function createToolGate(deps: { clock: Clock; audit: AuditLog; limits?: Partial<ToolLimits>; /** True while any in-flight turn of the agent handles tainted input (D30). */ agentTainted?: (agentId: string) => boolean }): { begin(ctx: ToolContext): TurnGate } {
   const L: ToolLimits = { ...TOOL_LIMITS, ...deps.limits };
   const windows = new Map<string, number[]>(); // agent -> call times (ms) within the last minute
   return {
@@ -30,6 +31,9 @@ export function createToolGate(deps: { clock: Clock; audit: AuditLog; limits?: P
         end: () => { ended = true; },
         wrap: (inner) => async (name, args) => {
           if (ended) return refuse(name, "the turn has ended");
+          // Agent-wide (D30): one container is shared by an agent's turns and its shell can read another turn's token, so a gated
+          // tool is refused while ANY turn of this agent is tainted, not only this one.
+          if (GATED.has(name) && (ctx.tainted || deps.agentTainted?.(ctx.agentId) === true)) return refuse(name, "not available while handling untrusted input");
           let size = 0;
           try { size = Buffer.byteLength(JSON.stringify(args ?? null)); } catch { return refuse(name, "arguments are not valid data"); }
           if (size > L.maxArgBytes) return refuse(name, "arguments too large");

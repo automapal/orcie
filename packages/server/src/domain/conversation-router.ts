@@ -1,4 +1,4 @@
-import type { AgentRow, AuditLog, Clock, DeliveryStore, MemoryStore, ProviderRegistry, SessionStore, Store, ToolHandler } from "../ports.js";
+import type { AgentRow, AuditLog, Clock, DeliveryStore, MemoryStore, ProviderRegistry, SessionStore, Store, ToolContext, ToolHandler } from "../ports.js";
 import type { AgentContainers } from "./agent-containers.js";
 import { wakeTargets } from "./addressing.js";
 import { buildMemoryBlock } from "./memory-block.js";
@@ -14,7 +14,7 @@ export interface RouterDeps {
   store: Store; delivery: DeliveryStore; memory: MemoryStore; sessions: SessionStore; providers: ProviderRegistry; clock: Clock;
   containers?: AgentContainers | undefined;
   /** Builds the tool handler for one turn; its caller (agent and conversation) is fixed by the turn. */
-  toolsFor?: ((ctx: { agentId: string; conversationId: string }) => ToolHandler) | undefined;
+  toolsFor?: ((ctx: ToolContext) => ToolHandler) | undefined;
   audit: AuditLog;
   toolLimits?: Partial<ToolLimits>;
   onError?: (e: unknown) => void;
@@ -24,12 +24,15 @@ export interface Router {
   /** Call for every stored message: decides who is woken, applies the loop guard. */
   onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string }): void;
   /** An agent posts into a conversation it takes part in (the send tool). */
-  post(agentId: string, conversationId: string, text: string): boolean;
+  post(agentId: string, conversationId: string, text: string, tainted?: boolean): boolean;
   idle(): Promise<void>;
 }
 
 export function createRouter(d: RouterDeps): Router {
-  const gate = createToolGate({ clock: d.clock, audit: d.audit, ...(d.toolLimits ? { limits: d.toolLimits } : {}) });
+  // Tainted turns in flight per agent (D30): while any is running, that agent's gated tools are refused in every turn.
+  const taintedInFlight = new Map<string, number>();
+  const agentTainted = (agentId: string) => (taintedInFlight.get(agentId) ?? 0) > 0;
+  const gate = createToolGate({ clock: d.clock, audit: d.audit, agentTainted, ...(d.toolLimits ? { limits: d.toolLimits } : {}) });
   const notice = (conversationId: string, text: string) => {
     if (d.delivery.recentNotices(conversationId, 10).includes(text)) return; // one notice per condition, not one per attempt
     d.store.append({ conversationId, senderId: "system", senderName: "System", senderRole: "system", text });
@@ -42,6 +45,17 @@ export function createRouter(d: RouterDeps): Router {
     if (!d.delivery.members(conversationId).some((m) => m.id === agentId)) return; // left the room since the wake
     const unseen = d.delivery.unseen(agentId, conversationId, BATCH);
     if (unseen.length === 0) return;
+    // Taint is decided here, from what is delivered: a message from a member, or one written while working on tainted input.
+    const tainted = unseen.some((m) => m.tainted);
+    if (tainted) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 0) + 1);
+    try {
+      await turnBody(agent, agentId, conversationId, kind, asked, unseen, tainted);
+    } finally {
+      if (tainted) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
+    }
+  }
+
+  async function turnBody(agent: AgentRow, agentId: string, conversationId: string, kind: "owner-dm" | "room" | "agent-pair", asked: boolean, unseen: ReturnType<DeliveryStore["unseen"]>, tainted: boolean) {
     const found = await d.providers.resolve(agent.providerId);
     if (!found.ok) { // fail closed: no turn, no other provider; say so once (spec 09.1)
       notice(conversationId, `${agent.name} cannot answer: its AI provider is ${found.reason === "unknown-provider" ? "not available" : "not signed in"}.`);
@@ -49,12 +63,13 @@ export function createRouter(d: RouterDeps): Router {
     }
     await d.containers?.ensure(agentId); // recreates a missing or outdated container before the turn (02.4)
     const prior = d.sessions.get(agentId, conversationId);
-    const block = buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew: prior === undefined });
+    const block = tainted ? "" : buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew: prior === undefined });
     d.memory.touch(agentId, conversationId, d.clock.now());
     const prompt = buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked }), memoryBlock: block, messages: unseen });
     let usedTools = false;
-    const turnGate = gate.begin({ agentId, conversationId });
-    const inner = d.toolsFor?.({ agentId, conversationId });
+    const ctx: ToolContext = { agentId, conversationId, tainted };
+    const turnGate = gate.begin(ctx);
+    const inner = d.toolsFor?.(ctx);
     const handler = inner ? turnGate.wrap(inner) : undefined;
     let text = "";
     try {
@@ -67,7 +82,7 @@ export function createRouter(d: RouterDeps): Router {
     } finally { turnGate.end(); }
     d.delivery.advance(agentId, conversationId, unseen[unseen.length - 1]!.seq); // only after a successful turn: nothing is lost
     const out = replyToPost(text, { asked, usedTools });
-    if (out) post(agentId, conversationId, out, agent);
+    if (out) post(agentId, conversationId, out, tainted, agent);
   }
 
   const scheduler: Scheduler = createScheduler(runTurn, (e, agentId, conversationId) => {
@@ -76,9 +91,10 @@ export function createRouter(d: RouterDeps): Router {
     if (agent) notice(conversationId, `${agent.name} could not answer. Send the message again or try later.`);
   });
 
-  function post(agentId: string, conversationId: string, text: string, agent = d.store.agent(agentId)): boolean {
+  function post(agentId: string, conversationId: string, text: string, tainted: boolean, agent = d.store.agent(agentId)): boolean {
     if (!agent) return false;
-    const r = d.store.append({ conversationId, senderId: agent.id, senderName: agent.name, senderRole: "agent", text });
+    // A message written while handling tainted input is itself tainted, in this turn or any other turn of the agent (spec 04.5).
+    const r = d.store.append({ conversationId, senderId: agent.id, senderName: agent.name, senderRole: "agent", text, tainted: tainted || agentTainted(agentId) });
     if (r.status !== "created") return false;
     onMessage(conversationId, { senderId: agent.id, senderRole: "agent", text });
     return true;
@@ -101,9 +117,9 @@ export function createRouter(d: RouterDeps): Router {
 
   return {
     onMessage,
-    post(agentId, conversationId, text) {
+    post(agentId, conversationId, text, tainted = false) {
       if (!d.delivery.members(conversationId).some((a) => a.id === agentId)) return false;
-      return post(agentId, conversationId, text);
+      return post(agentId, conversationId, text, tainted);
     },
     idle: () => scheduler.idle(),
   };

@@ -12,7 +12,7 @@ let dir: string; let audit: ReturnType<typeof openSqliteAudit>; let now: number;
 const clock = { now: () => new Date(now) };
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-")); audit = openSqliteAudit(dir, "w"); now = Date.UTC(2026, 11, 3, 12); });
 afterEach(() => { audit.close(); rmSync(dir, { recursive: true, force: true }); });
-const ctx = { agentId: "ada", conversationId: "dm-ada" };
+const ctx = { agentId: "ada", conversationId: "dm-ada", tainted: false };
 const ok = async () => "done";
 
 describe("tool gate (D32)", () => {
@@ -44,7 +44,7 @@ describe("tool gate (D32)", () => {
     const gate = createToolGate({ clock, audit });
     for (let t = 0; t < 3; t++) { const call = gate.begin(ctx).wrap(ok); for (let i = 0; i < 20; i++) await call("recall", { query: "x" }); }
     await expect(gate.begin(ctx).wrap(ok)("recall", { query: "x" })).rejects.toThrow("too many tool calls this minute");
-    await expect(gate.begin({ agentId: "bo", conversationId: "dm-bo" }).wrap(ok)("recall", { query: "x" })).resolves.toBe("done"); // per agent
+    await expect(gate.begin({ agentId: "bo", conversationId: "dm-bo", tainted: false }).wrap(ok)("recall", { query: "x" })).resolves.toBe("done"); // per agent
     now += 61_000;
     await expect(gate.begin(ctx).wrap(ok)("recall", { query: "x" })).resolves.toBe("done");
   });

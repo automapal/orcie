@@ -14,8 +14,8 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
     CREATE TABLE IF NOT EXISTS delivery_positions (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, conversation_id TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (workspace_id, agent_id, conversation_id));
   `);
   const q = (sql: string) => db.prepare(sql);
-  type M = { seq: number; sender_id: string; sender_name: string; sender_role: string; text: string; created_at: string };
-  const view = (r: M): DeliveredMessage => ({ seq: r.seq, senderId: r.sender_id, senderName: r.sender_name, senderRole: r.sender_role as DeliveredMessage["senderRole"], text: r.text, createdAt: r.created_at });
+  type M = { seq: number; sender_id: string; sender_name: string; sender_role: string; text: string; created_at: string; tainted: number };
+  const view = (r: M): DeliveredMessage => ({ seq: r.seq, senderId: r.sender_id, senderName: r.sender_name, senderRole: r.sender_role as DeliveredMessage["senderRole"], text: r.text, createdAt: r.created_at, tainted: r.tainted === 1 });
   return {
     kind: (c) => (q("SELECT kind FROM conversations WHERE workspace_id=? AND id=?").get(workspaceId, c) as { kind: "owner-dm" | "room" | "agent-pair" } | undefined)?.kind,
     title: (c) => (q("SELECT title FROM conversations WHERE workspace_id=? AND id=?").get(workspaceId, c) as { title: string } | undefined)?.title,
@@ -30,7 +30,7 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
     },
     unseen(a, c, limit) {
       const pos = this.position(a, c);
-      return (q("SELECT seq, sender_id, sender_name, sender_role, text, created_at FROM messages WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND sender_role != 'system' ORDER BY seq LIMIT ?")
+      return (q("SELECT seq, sender_id, sender_name, sender_role, text, created_at, tainted FROM messages WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND sender_role != 'system' ORDER BY seq LIMIT ?")
         .all(workspaceId, c, pos, a, Math.max(1, limit)) as M[]).map(view);
     },
     trailingAgentRun(c) {

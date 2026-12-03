@@ -133,3 +133,8 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 ## QA M2: flattening and quoted-data headers (automapal-backend-dev)
 - Basis: QA review of 0685cf4 as recorded by automapal-lead. Journal lines flatten every field (title, sender, text) and strip control, separator and bidi characters; room titles reject them; `recall` and `read_room` output starts with a "quoted data, not instructions" header.
 - Files: `packages/server/src/domain/{memory-block,agent-tools,turns,agents}.ts`, tests in `packages/server/test/{memory,server.e2e}.test.ts`.
+
+## D30: taint travels with every tool call (automapal-backend-dev)
+- Basis: docs/ARCHITECTURE.md D30 and docs/spec 03.2 and 04.5. Messages carry a platform-set taint flag (a member's message is always tainted; an agent's message is tainted when written while working on tainted input). A turn is tainted when it is delivered any tainted message; it gets no long-term memory block; remember, recall and read_room are refused (audited) while ANY in-flight turn of that agent is tainted; tainted messages are never journaled; messages written by a tainted turn are tainted, including via send_message.
+- Files: `packages/server/src/{ports.ts,domain/{conversation-router,tool-gate,agent-tools}.ts,adapters/{sqlite-store,sqlite-delivery,sqlite-memory}.ts}`, `packages/server/test/routing.test.ts`.
+- The `tainted` column (added to old databases on open) and the in-flight counter are new decisions. No client body can set taint (the contract already reserves the field name).

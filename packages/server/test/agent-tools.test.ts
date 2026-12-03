@@ -22,7 +22,7 @@ function setup() {
   const room = store.createRoom({ title: "Team", agentIds: [ada.id] });
   if (room === "no-agent") throw new Error("room");
   const tools = createToolHandlers(mem, clock);
-  return { ada, bo, room, asAda: tools({ agentId: ada.id, conversationId: ada.dmId }), asBo: tools({ agentId: bo.id, conversationId: bo.dmId }) };
+  return { ada, bo, room, asAda: tools({ agentId: ada.id, conversationId: ada.dmId, tainted: false }), asBo: tools({ agentId: bo.id, conversationId: bo.dmId, tainted: false }) };
 }
 
 describe("agent tools", () => {

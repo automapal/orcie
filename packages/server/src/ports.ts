@@ -8,6 +8,11 @@ export interface NewMessage {
   readonly text: string;
   readonly clientMessageId?: string;
   readonly parentSeq?: number;
+  /**
+   * Set by the platform, never by a client body: the message was written while working on tainted input (spec 04.5). A member's
+   * message is always tainted, whatever is passed here.
+   */
+  readonly tainted?: boolean;
 }
 
 export type AppendResult =
@@ -70,6 +75,9 @@ export type TurnEvent =
 
 /** Runs one tool call an agent made during a turn, in the context of that turn. Throws to refuse; the message reaches the agent. */
 export type ToolHandler = (name: string, args: unknown) => Promise<string>;
+
+/** What a tool call runs in: who and where are fixed by the turn; taint is decided by the server from what the turn was given (D30). */
+export interface ToolContext { readonly agentId: string; readonly conversationId: string; readonly tainted: boolean }
 
 export type LoginState = "ok" | "missing" | "expired";
 
@@ -188,7 +196,7 @@ export interface MemoryStore {
   touch(agentId: string, conversationId: string, at: Date): void;
 }
 
-export interface DeliveredMessage { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly text: string; readonly createdAt: string }
+export interface DeliveredMessage { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly text: string; readonly createdAt: string; readonly tainted: boolean }
 
 /** Who is in a conversation, what each agent has seen, and what the loop guard needs (spec 01 sections 3 and 5). */
 export interface DeliveryStore {
