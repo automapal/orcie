@@ -11,6 +11,8 @@ import { openSqliteSessions } from "../sqlite-sessions.js";
 import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
 import { parseAddMember, parseCreateAgent, parseCreateRoom } from "../../domain/agents.js";
+import { buildMemoryBlock } from "../../domain/memory-block.js";
+import { openSqliteMemory } from "../sqlite-memory.js";
 import type { AgentContainers } from "../../domain/agent-containers.js";
 import type { AgentRow, Clock, ProviderRegistry, Store } from "../../ports.js";
 
@@ -74,6 +76,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const store = openSqliteStore(opts.dataDir, clock, workspaceId);
   const providers = opts.providers ?? (() => { const r = createProviderRegistry(); r.register(new FakeProvider()); return r; })();
   const sessionStore = openSqliteSessions(opts.dataDir, workspaceId);
+  const memory = openSqliteMemory(opts.dataDir, workspaceId);
   const registry = createRouteRegistry();
   for (const p of M1_ROUTES) registry.register(p);
   registry.register(LOCAL_SIGNIN);
@@ -161,7 +164,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (!found.ok) return; // unknown provider or login required: no turn, no fallback (ARCHITECTURE section 13)
       await opts.containers?.ensure(agent.id); // recreates a missing or outdated container before the turn (02.4)
       const prior = sessionStore.get(agent.id, conversationId);
-      const turn = found.provider.runTurn({ agentId: agent.id, sessionRef: prior?.ref, prompt, model: agent.model });
+      const block = buildMemoryBlock(memory, { agentId: agent.id, conversationId, prompt, sessionIsNew: prior === undefined });
+      memory.touch(agent.id, conversationId, clock.now());
+      const turn = found.provider.runTurn({ agentId: agent.id, sessionRef: prior?.ref, prompt: block ? `${block}\n\n${prompt}` : prompt, model: agent.model });
       let text = "";
       for await (const ev of turn) if (ev.type === "text") text += ev.text;
       sessionStore.put(agent.id, conversationId, await turn.session, false);
@@ -391,6 +396,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       await new Promise<void>((ok) => server.close(() => ok()));
       store.close();
       sessionStore.close();
+      memory.close();
     },
   };
 }

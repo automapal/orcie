@@ -155,3 +155,32 @@ export interface ContainerRuntime {
   logs(agentId: string, tail: number): Promise<string>;
   exec(agentId: string, argv: readonly string[]): Promise<{ code: number; stdout: string; stderr: string }>;
 }
+
+export interface JournalMessage {
+  readonly conversationId: string;
+  readonly conversationTitle: string;
+  readonly seq: number;
+  readonly senderName: string;
+  readonly text: string;
+  readonly createdAt: string;
+}
+
+/** Long-term memory (spec 03.2). The journal is derived from the stored messages, never copied, so it cannot drift. */
+export interface MemoryStore {
+  /** Conversations the agent takes part in: its own DM and the rooms it is a member of. */
+  conversationIds(agentId: string): string[];
+  notes(agentId: string): string;
+  /** When the notes last changed (ISO), if ever. */
+  notesUpdatedAt(agentId: string): string | undefined;
+  /** Appends one note; returns false when the agent is unknown or the note is empty. */
+  remember(agentId: string, text: string, at: Date): boolean;
+  /** Keyword search over the notes and the agent's journal. Only the agent's own conversations are searched. */
+  recall(agentId: string, query: string, limit: number): { notes: string[]; messages: JournalMessage[] };
+  /** Recent messages of one conversation, only when the agent takes part in it. */
+  readRoom(agentId: string, conversationId: string, limit: number): JournalMessage[] | undefined;
+  /** Journal messages of the agent's other conversations, newest first. */
+  others(agentId: string, exceptConversationId: string, limit: number): JournalMessage[];
+  /** When the agent last took a turn in this conversation (ISO), set by `touch`. */
+  lastLookedAt(agentId: string, conversationId: string): string | undefined;
+  touch(agentId: string, conversationId: string, at: Date): void;
+}

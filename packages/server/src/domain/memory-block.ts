@@ -1,0 +1,34 @@
+import type { JournalMessage, MemoryStore } from "../ports.js";
+import { keywords } from "../adapters/sqlite-memory.js";
+
+export const MEETWHILE_MAX = 25; // spec 03.2: "meanwhile" shows at most 25 messages
+const RELATED_MAX = 5;
+const CANDIDATES = 400;
+
+const line = (m: JournalMessage) => `[${m.conversationTitle}] ${m.senderName}: ${m.text.replace(/\s+/g, " ").slice(0, 300)}`;
+
+/**
+ * The per-turn memory block (spec 03.2): notes (when the conversation's session is new or the notes changed), possibly related
+ * older messages from other conversations (keyword relevance), and what happened elsewhere since this conversation was last
+ * looked at. Owner-only conversations in v1, so every conversation of the agent may feed the block.
+ */
+export function buildMemoryBlock(memory: MemoryStore, input: { agentId: string; conversationId: string; prompt: string; sessionIsNew: boolean }): string {
+  const parts: string[] = [];
+  const notes = memory.notes(input.agentId);
+  const since = memory.lastLookedAt(input.agentId, input.conversationId);
+  const changed = (memory.notesUpdatedAt(input.agentId) ?? "") > (since ?? "");
+  if (notes && (input.sessionIsNew || changed)) parts.push(`Your notes:\n${notes}`);
+
+  const others = memory.others(input.agentId, input.conversationId, CANDIDATES);
+  const meanwhile = others.filter((m) => since === undefined ? false : m.createdAt > since).slice(0, MEETWHILE_MAX).reverse();
+  const shown = new Set(meanwhile.map((m) => `${m.conversationId}:${m.seq}`));
+
+  const words = keywords(input.prompt);
+  const related = words.length === 0 ? [] : others
+    .filter((m) => !shown.has(`${m.conversationId}:${m.seq}`))
+    .map((m) => ({ m, n: words.filter((w) => m.text.toLowerCase().includes(w)).length }))
+    .filter((x) => x.n > 0).sort((a, b) => b.n - a.n).slice(0, RELATED_MAX).map((x) => x.m);
+  if (related.length) parts.push(`Possibly related, from your other conversations:\n${related.map(line).join("\n")}`);
+  if (meanwhile.length) parts.push(`Meanwhile, in your other conversations:\n${meanwhile.map(line).join("\n")}`);
+  return parts.length ? `<memory>\n${parts.join("\n\n")}\n</memory>` : "";
+}

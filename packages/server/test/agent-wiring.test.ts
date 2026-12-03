@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { createClaudeProvider } from "../src/adapters/claude-provider.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
+import { openSqliteMemory } from "../src/adapters/sqlite-memory.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import { createAgentContainers } from "../src/domain/agent-containers.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
@@ -72,6 +73,18 @@ describe("agents in containers", () => {
     expect((await runtime.inspect("bo")).state).toBe("running");
     expect(runtime.specs.get("bo")!.env["AGENT_TOKEN"]).toBe(token);
     expect(turns).toHaveLength(1);
+  });
+  it("puts the memory block in front of a new session's first turn, notes only once", async () => {
+    const s = await login();
+    const a = await j(await post("/api/agents", { name: "Dee", providerId: "claude", model: "m" }, s));
+    await srv.idle();
+    const mem = openSqliteMemory(dir, "default"); mem.remember("dee", "Owner prefers short answers", new Date()); mem.close();
+    await post(`/api/conversations/${a.dmId}/messages`, { text: "hello", clientMessageId: "m1" }, s);
+    await srv.idle();
+    expect(turns[0]!.body.prompt).toMatch(/^<memory>\nYour notes:\n- \(\d{4}-\d\d-\d\d\) Owner prefers short answers\n<\/memory>\n\nhello$/);
+    await post(`/api/conversations/${a.dmId}/messages`, { text: "again", clientMessageId: "m2" }, s);
+    await srv.idle();
+    expect(turns[1]!.body.prompt).toBe("again");
   });
   it("gives two agents different tokens and separate storage", async () => {
     const s = await login();

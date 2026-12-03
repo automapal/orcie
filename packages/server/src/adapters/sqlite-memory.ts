@@ -1,0 +1,76 @@
+import { createRequire } from "node:module";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import type { JournalMessage, MemoryStore } from "../ports.js";
+
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+
+type Row = { conversation_id: string; title: string; seq: number; sender_name: string; text: string; created_at: string };
+const MAX_NOTES = 20_000; // characters kept in the notes document; the oldest lines drop first
+
+export const keywords = (text: string): string[] =>
+  [...new Set(text.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? [])].slice(0, 30);
+
+export function openSqliteMemory(dataDir: string, workspaceId: string): MemoryStore & { close(): void } {
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA busy_timeout = 5000;
+    CREATE TABLE IF NOT EXISTS agent_notes (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', updated_at TEXT, PRIMARY KEY (workspace_id, agent_id));
+    CREATE TABLE IF NOT EXISTS agent_cursors (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, conversation_id TEXT NOT NULL, looked_at TEXT NOT NULL, PRIMARY KEY (workspace_id, agent_id, conversation_id));
+  `);
+  const q = (sql: string) => db.prepare(sql);
+  const msg = (r: Row): JournalMessage => ({ conversationId: r.conversation_id, conversationTitle: r.title, seq: r.seq, senderName: r.sender_name, text: r.text, createdAt: r.created_at });
+  const agentExists = (id: string) => q("SELECT 1 AS x FROM agents WHERE workspace_id=? AND id=?").get(workspaceId, id) !== undefined;
+  const conversationIds = (agentId: string): string[] => {
+    const dm = q("SELECT dm_id FROM agents WHERE workspace_id=? AND id=?").get(workspaceId, agentId) as { dm_id: string } | undefined;
+    if (!dm) return [];
+    const rooms = q("SELECT room_id FROM room_members WHERE workspace_id=? AND agent_id=?").all(workspaceId, agentId) as Array<{ room_id: string }>;
+    return [dm.dm_id, ...rooms.map((r) => r.room_id)];
+  };
+  // Top-level and thread messages alike; system notices are not journaled.
+  const SELECT = `SELECT m.conversation_id, c.title, m.seq, m.sender_name, m.text, m.created_at FROM messages m
+    JOIN conversations c ON c.workspace_id=m.workspace_id AND c.id=m.conversation_id`;
+  const inList = (ids: string[]) => ids.map(() => "?").join(",");
+
+  return {
+    conversationIds,
+    notes: (agentId) => (q("SELECT notes FROM agent_notes WHERE workspace_id=? AND agent_id=?").get(workspaceId, agentId) as { notes: string } | undefined)?.notes ?? "",
+    notesUpdatedAt: (agentId) => (q("SELECT updated_at FROM agent_notes WHERE workspace_id=? AND agent_id=?").get(workspaceId, agentId) as { updated_at: string | null } | undefined)?.updated_at ?? undefined,
+    remember(agentId, text, at) {
+      const t = text.trim().replace(/\s+/g, " ");
+      if (!t || !agentExists(agentId)) return false;
+      const current = this.notes(agentId);
+      let next = `${current}${current ? "\n" : ""}- (${at.toISOString().slice(0, 10)}) ${t.slice(0, 2000)}`;
+      if (next.length > MAX_NOTES) next = next.slice(next.indexOf("\n", next.length - MAX_NOTES) + 1);
+      q("INSERT INTO agent_notes (workspace_id, agent_id, notes, updated_at) VALUES (?,?,?,?) ON CONFLICT (workspace_id, agent_id) DO UPDATE SET notes=excluded.notes, updated_at=excluded.updated_at").run(workspaceId, agentId, next, at.toISOString());
+      return true;
+    },
+    recall(agentId, query, limit) {
+      const words = keywords(query);
+      const ids = conversationIds(agentId);
+      if (words.length === 0 || ids.length === 0) return { notes: [], messages: [] };
+      const hits = (s: string) => { const l = s.toLowerCase(); return words.filter((w) => l.includes(w)).length; };
+      const notes = this.notes(agentId).split("\n").map((l) => ({ l, n: hits(l) })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n).slice(0, limit).map((x) => x.l);
+      const rows = q(`${SELECT} WHERE m.workspace_id=? AND m.sender_role != 'system' AND m.conversation_id IN (${inList(ids)}) ORDER BY m.created_at DESC LIMIT 2000`).all(workspaceId, ...ids) as Row[];
+      const messages = rows.map((r) => ({ r, n: hits(r.text) })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n || (a.r.created_at < b.r.created_at ? 1 : -1)).slice(0, limit).map((x) => msg(x.r));
+      return { notes, messages };
+    },
+    readRoom(agentId, conversationId, limit) {
+      if (!conversationIds(agentId).includes(conversationId)) return undefined;
+      const rows = q(`${SELECT} WHERE m.workspace_id=? AND m.conversation_id=? AND m.sender_role != 'system' ORDER BY m.seq DESC LIMIT ?`).all(workspaceId, conversationId, Math.max(1, Math.min(100, Math.floor(limit)))) as Row[];
+      return rows.reverse().map(msg);
+    },
+    others(agentId, exceptConversationId, limit) {
+      const ids = conversationIds(agentId).filter((c) => c !== exceptConversationId);
+      if (ids.length === 0) return [];
+      return (q(`${SELECT} WHERE m.workspace_id=? AND m.sender_role != 'system' AND m.conversation_id IN (${inList(ids)}) ORDER BY m.created_at DESC LIMIT ?`).all(workspaceId, ...ids, limit) as Row[]).map(msg);
+    },
+    lastLookedAt: (agentId, conversationId) => (q("SELECT looked_at FROM agent_cursors WHERE workspace_id=? AND agent_id=? AND conversation_id=?").get(workspaceId, agentId, conversationId) as { looked_at: string } | undefined)?.looked_at,
+    touch(agentId, conversationId, at) {
+      q("INSERT INTO agent_cursors (workspace_id, agent_id, conversation_id, looked_at) VALUES (?,?,?,?) ON CONFLICT (workspace_id, agent_id, conversation_id) DO UPDATE SET looked_at=excluded.looked_at").run(workspaceId, agentId, conversationId, at.toISOString());
+    },
+    close: () => db.close(),
+  };
+}
