@@ -5,8 +5,8 @@
   "workspaces": ["packages/*", "apps/*"],
   "scripts": {
     "build": "npm run build --workspaces --if-present",
-    "test": "npm run test --workspaces --if-present",
-    "typecheck": "npm run typecheck --workspaces --if-present"
+    "test": "npm run build -w @orcie/contract && npm run test --workspaces --if-present",
+    "typecheck": "npm run build -w @orcie/contract && npm run typecheck --workspaces --if-present"
   },
   "devDependencies": {
     "typescript": "^5.6.0",

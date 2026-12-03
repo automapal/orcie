@@ -1,0 +1,33 @@
+import type { RoutePolicy } from "./index.js";
+
+/**
+ * M1 route table. Anything not listed is owner-only (default deny, spec 04 section 4).
+ * An owner whose second factor is still pending is refused on every route except `session`
+ * and `health` (spec 04 section 2).
+ * Access meaning:
+ *   health  - data-free, the only public route
+ *   local   - no sign-in only for a local request (loopback socket, local Host, no proxy
+ *             headers); everyone else needs an owner session
+ *   session - any signed-in session
+ *   viewer  - approved person with a grant for the target (read). On list-style routes with no
+ *             single target (events, conversation list, search) any approved person may call
+ *             them and results are filtered by that person's grants.
+ *   member  - approved person with a grant and "can send" (write)
+ *   owner   - owner session that passed the second factor
+ */
+export const M1_ROUTES: readonly RoutePolicy[] = [
+  { method: "GET", pattern: "/api/health", access: "health" },
+  { method: "GET", pattern: "/api/status", access: "local" },
+  { method: "GET", pattern: "/api/session", access: "session" },
+  { method: "POST", pattern: "/api/session/logout", access: "session" },
+  { method: "GET", pattern: "/api/events", access: "viewer" },
+  { method: "GET", pattern: "/api/conversations", access: "viewer" },
+  { method: "GET", pattern: "/api/conversations/:id", access: "viewer" },
+  { method: "GET", pattern: "/api/conversations/:id/messages", access: "viewer" },
+  { method: "POST", pattern: "/api/conversations/:id/messages", access: "member" },
+  /** Parent and its replies. No grant on the conversation means 404, same as the conversation. */
+  { method: "GET", pattern: "/api/conversations/:id/threads/:seq", access: "viewer" },
+  { method: "GET", pattern: "/api/search", access: "viewer" },
+  { method: "POST", pattern: "/api/files", access: "owner" },
+  { method: "GET", pattern: "/api/files/:id", access: "viewer" },
+];

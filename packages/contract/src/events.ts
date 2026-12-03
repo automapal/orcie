@@ -1,0 +1,134 @@
+import type { ThreadSummary } from "./conversations.js";
+import type { UploadResponse } from "./index.js";
+
+// Push stream (SSE). Spec 08 section 1 and 04 section 1. Every event carries an integer id that
+// only grows, also across server restarts: the server keeps a durable high-water mark and starts
+// above it after a restart, so a client's Last-Event-ID is never ahead of a fresh server in a
+// way that hides events.
+//
+// A client that resumes with a Last-Event-ID that is outside the replay window, or higher than
+// anything the server has issued, gets `resync`. A client must act on `resync` and
+// `session-revoked` whatever their id, before any "already seen" check, as a safety net. Ordinary
+// events with an id at or below the last seen one are ignored.
+
+export interface MessageView {
+  readonly conversationId: string;
+  /** Per-conversation message number. */
+  readonly seq: number;
+  /** Real sender, stamped by the platform. */
+  readonly senderId: string;
+  /**
+   * Server-sanitized display name for the author chip (spec 04 section 5): a name equal to the
+   * owner, an agent, a room, "user" or "system" gets " (member)", mixed-script look-alikes are
+   * replaced. Clients render it as plain text and never derive a name from anything else.
+   */
+  readonly senderName: string;
+  readonly senderRole: "owner" | "member" | "agent" | "system";
+  /** Raw markdown. Clients render it as text and sanitize; the server never sends HTML. */
+  readonly text: string;
+  readonly createdAt: string;
+  /**
+   * Owner views only. The server must omit this field for members and viewers; it is never sent
+   * to them (spec 04 section 5).
+   */
+  readonly tainted?: boolean;
+  /**
+   * Echo of the sender's `clientMessageId`, so a client can confirm a pending send from the POST
+   * response or from this event. Included for the sender and the owner only.
+   */
+  readonly clientMessageId?: string;
+  /** Set on system messages (`senderRole: "system"`) that are platform notices. */
+  readonly noticeCode?: NoticeCode;
+  /**
+   * Agent narration and tool calls, shown collapsed. Owner views only: it can hold secrets or
+   * owner-private material, so the server must omit it for members and viewers.
+   */
+  readonly workLog?: readonly WorkLogEntry[];
+  /**
+   * Files attached to this message. Each url is a same-origin path under the API prefix and is
+   * checked against the grant of this message's conversation. Clients choose inline image or
+   * download from contentType.
+   */
+  readonly attachments: readonly UploadResponse[];
+  /** Top-level message number when this is a thread reply (a reply to a reply uses the same one). */
+  readonly parentSeq?: number;
+  /** Top-level messages only: replies so far and the time of the latest. */
+  readonly replyCount?: number;
+  readonly lastReplyAt?: string | null;
+}
+
+export interface WorkLogEntry {
+  readonly kind: "narration" | "tool";
+  /** Tool name when kind is "tool". */
+  readonly tool?: string;
+  /** Raw text; clients render it as text. */
+  readonly text: string;
+}
+
+/**
+ * Fixed platform notice codes (spec 01 section 2). A notice is a stored system message that
+ * carries one of these codes, so it survives a restart and appears in history, and it follows
+ * its conversation's grant like any other message. Clients map each code to their own fixed
+ * text, ignore the `text` of a system message, show a generic message for an unknown code, and
+ * never render server text as HTML.
+ *
+ * - `paused-fan-out`, `agent-failed`: posted where they happened, rooms included (01 section 5,
+ *   02 section 7). Members get the code, never the error text.
+ * - `approval-expired`: only posted in the owner's DM with that agent (05 section 3), so it is
+ *   owner-only by where it lives.
+ * - `budget-stop`: owner views only, because budgets are owner-only (04 section 3). In a room,
+ *   members get `agent-unavailable` instead.
+ */
+export type NoticeCode =
+  | "paused-fan-out"
+  | "agent-failed"
+  | "approval-expired"
+  | "budget-stop"
+  | "agent-unavailable";
+
+/** Codes a member may ever see. Owner-only codes must be replaced or withheld for members. */
+export function noticeVisibleToMembers(code: NoticeCode): boolean {
+  switch (code) {
+    case "paused-fan-out":
+    case "agent-failed":
+    case "agent-unavailable":
+      return true;
+    case "approval-expired":
+    case "budget-stop":
+      return false;
+    default:
+      return assertNever(code);
+  }
+}
+
+interface Base {
+  readonly id: number;
+}
+
+export type StreamEvent =
+  /**
+   * A new message. For a reply, `thread` carries the parent and the updated count. A reply never
+   * produces a `conversation` event, because it changes neither unread nor the last message.
+   */
+  | (Base & { readonly type: "message"; readonly message: MessageView; readonly thread?: ThreadSummary })
+  | (Base & { readonly type: "conversation"; readonly conversationId: string; readonly unread: number })
+  | (Base & { readonly type: "agent"; readonly agentId: string; readonly status: AgentStatus })
+  /**
+   * Typing indicator: an agent started or stopped working in a conversation. Transient, not
+   * stored. Goes through the same per-viewer filter as messages: nobody is told about an
+   * ungranted conversation.
+   */
+  | (Base & { readonly type: "typing"; readonly conversationId: string; readonly agentId: string; readonly on: boolean })
+  /** The session was revoked or the person disabled; the server closes the stream next. */
+  | (Base & { readonly type: "session-revoked" })
+  /** Last-Event-ID is older than the replay window: refetch lists and message tails. */
+  | (Base & { readonly type: "resync" });
+
+export type AgentStatus = "idle" | "working" | "browsing" | "stopped" | "unhealthy";
+
+export type StreamEventType = StreamEvent["type"];
+
+/** Compile-time exhaustiveness helper for clients: `default: return assertNever(ev)`. */
+export function assertNever(value: never): never {
+  throw new Error(`unhandled stream event: ${JSON.stringify(value)}`);
+}

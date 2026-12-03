@@ -1,0 +1,69 @@
+// Conversation views. Spec 01 sections 1, 6 and 8.
+
+export type ConversationKind = "owner-dm" | "room" | "agent-pair";
+
+export interface ConversationView {
+  readonly id: string;
+  readonly kind: ConversationKind;
+  readonly title: string;
+  /** Per viewer. Reply messages never count (01 section 6). */
+  readonly unread: number;
+  /** Number of the last top-level message, or 0 when empty. Replies do not change it. */
+  readonly lastSeq: number;
+  /** Time of the last top-level message. Replies do not change it. */
+  readonly lastMessageAt: string | null;
+}
+
+/**
+ * Agent-to-agent chats are owner-only, shown in a separate "Agent chats" sidebar section,
+ * and do not count toward the owner's unread total (01 section 7b).
+ */
+export function countsTowardOwnerUnread(kind: ConversationKind): boolean {
+  return kind !== "agent-pair";
+}
+
+/** Query for GET /api/conversations/:id/messages. */
+export interface MessagesQuery {
+  /** Hide replies; top-level messages carry replyCount and lastReplyAt. */
+  readonly topOnly?: boolean;
+  /** Return messages with a number below this one (older page). */
+  readonly before?: number;
+  readonly limit?: number;
+}
+
+/** Thread header data carried by a top-level message and by live events for a reply. */
+export interface ThreadSummary {
+  readonly parentSeq: number;
+  readonly replyCount: number;
+  readonly lastReplyAt: string | null;
+}
+
+/**
+ * Body of POST /api/conversations/:id/messages. JSON only. A body that names a sender, taint, role
+ * or any extra field is rejected with 400 (spec 04 section 5): the platform stamps those itself.
+ */
+export interface PostMessageBody {
+  /** 1 to 8000 characters for members; text only. */
+  readonly text: string;
+  /**
+   * Client-generated id (the contract id format). The server dedupes on
+   * (sender, conversation, clientMessageId), so a retry after a lost response stores nothing new
+   * and returns the message that already exists. Messages cannot be deleted in v1.
+   */
+  readonly clientMessageId: string;
+  /** Top-level message number to reply to; a reply to a reply uses the same parent. */
+  readonly parentSeq?: number;
+}
+
+/** Fields a post body may carry. Anything else is a 400. */
+export const POST_MESSAGE_FIELDS: readonly string[] = ["text", "clientMessageId", "parentSeq"];
+
+/** Names that must never appear in a post body, kept for clear error messages and tests. */
+export const FORBIDDEN_POST_FIELDS: readonly string[] = [
+  "sender", "senderId", "senderName", "senderRole", "role", "tainted", "taint", "extras", "seq", "createdAt",
+];
+
+/** Dedupe key for a send: the same sender retrying the same id in the same conversation. */
+export function sendDedupeKey(senderId: string, conversationId: string, clientMessageId: string): string {
+  return JSON.stringify([senderId, conversationId, clientMessageId]);
+}
