@@ -164,3 +164,17 @@ describe("CreateAgentForm resources", () => {
     expect(await screen.findByTestId("form-error")).toHaveTextContent(/CPU|memory/);
   });
 });
+
+describe("hiring limits", () => {
+  const providers = [{ id: "fake", label: "Echo", ready: true }];
+  it.each([
+    [409, /most agents/i],
+    [429, /too many agents in the last hour/i],
+  ])("explains status %i in the client's own words", async (status, text) => {
+    const { ApiError } = await import("../src/api");
+    render(<CreateAgentForm providers={providers} onCreate={async () => { throw new ApiError(status); }} onCancel={() => undefined} />);
+    fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "Ann" } });
+    fireEvent.click(screen.getByTestId("agent-create"));
+    expect(await screen.findByTestId("form-error")).toHaveTextContent(text);
+  });
+});
