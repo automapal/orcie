@@ -142,6 +142,9 @@ The web client (M7) is split so the frontend is not blocked behind M3:
 - **Before launch (hard gate):** recreate the repository from a squashed history before it goes public. qa-security checks the new
   repository: no old refs, PRs or tags; every commit has only the company identity as author, committer and sign-off; no personal
   address anywhere in history; the spec content hash still matches.
+  Committer rule: on normal merges the gate accepts committer "GitHub <noreply@github.com>" only when the author and
+  `Signed-off-by` are the company identity; the pre-launch recreation is rebuilt locally so the company identity is the committer
+  on every commit. Merges to main are squash-only, with a signed-off message under the company identity.
 
 ## 9. Decisions
 
