@@ -37,6 +37,7 @@ const server = await startServer({
   workspaceId,
   dataDir,
   ...(real ?? {}),
+  ...(real ? { defaultAgent: { name: "Assistant", providerId: "claude", model: env["ORCIE_MODEL"] ?? "sonnet" } } : {}),
   ...(env["ORCIE_WEB_DIR"] ? { webDir: resolve(env["ORCIE_WEB_DIR"]) } : {}),
   testLogin: env["ORCIE_TEST_LOGIN"] === "1",
   publicMode: env["ORCIE_PUBLIC_MODE"] === "1",

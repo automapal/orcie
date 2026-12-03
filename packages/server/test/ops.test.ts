@@ -1,0 +1,189 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { checkPrerequisites, down, providerCommand, readSettings, setup, status, up, validPort, type Deps } from "../src/cli/ops.js";
+import { openFileCredentials } from "../src/adapters/file-credentials.js";
+import { FakeRuntime } from "../src/adapters/fake-runtime.js";
+
+let root: string; let dataDir: string;
+beforeEach(() => { root = mkdtempSync(join(tmpdir(), "orcie-root-")); dataDir = join(root, ".data"); mkdirSync(join(root, "packages/server/dist"), { recursive: true }); writeFileSync(join(root, "packages/server/dist/main.js"), ""); });
+afterEach(() => { rmSync(root, { recursive: true, force: true }); });
+
+interface World { deps: Deps; logs: string[]; ran: string[]; spawned: Array<Record<string, string>>; runtime: FakeRuntime; busyPorts: Set<number>; alive: Set<number>; healthy: { value: boolean }; answers: string[]; signIns: number; commands: Record<string, number>; signals: string[] }
+function world(over: Partial<Deps> = {}, o: { signInWorks?: boolean } = {}): World {
+  const logs: string[] = []; const ran: string[] = []; const spawned: Array<Record<string, string>> = []; const busyPorts = new Set<number>(); const alive = new Set<number>();
+  const healthy = { value: false }; const answers: string[] = []; const commands: Record<string, number> = {}; const signals: string[] = [];
+  const credentials = openFileCredentials(dataDir, "default"); const runtime = new FakeRuntime();
+  const w: World = { logs, ran, spawned, runtime, busyPorts, alive, healthy, answers, commands, signals, signIns: 0, deps: undefined as unknown as Deps };
+  w.deps = {
+    root, dataDir, workspaceId: "default", credentials, runtime, nodeVersion: "v22.23.4",
+    log: (l) => logs.push(l), ask: async (_q, f) => answers.shift() ?? f, confirm: async (_q, f) => f,
+    run: async (cmd, args) => { ran.push([cmd, ...args].join(" ")); return { code: commands[cmd] ?? 0, stdout: "1.0.0\n", stderr: "" }; },
+    portFree: async (p) => !busyPorts.has(p),
+    get: async (u) => (u.endsWith("/api/health") ? (healthy.value ? { status: 200, body: { ok: true } } : undefined) : u.endsWith("/api/status") ? { status: 200, body: { version: "0.0.1", build: "abc" } } : undefined),
+    post: async () => ({ status: 200, body: { link: "http://127.0.0.1:8088/api/local-signin?t=x" } }),
+    spawnServer: (env) => { spawned.push(env); mkdirSync(dataDir, { recursive: true }); writeFileSync(join(dataDir, "service-token"), "tok-1234567890\n"); /* the real server writes it at start */ const pid = 4000 + spawned.length; alive.add(pid); healthy.value = true; return pid; },
+    alive: (pid) => alive.has(pid), signal: (pid, sig) => { signals.push(`${sig} ${pid}`); if (sig === "SIGTERM" || sig === "SIGKILL") { alive.delete(pid); healthy.value = false; } },
+    sleep: async () => {},
+    signInClaude: async () => { w.signIns++; if (o.signInWorks !== false) credentials.put("provider", "claude", "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz"); },
+    ...over,
+  };
+  writeFileSync(join(root, "ignore"), "");
+  return w;
+}
+
+describe("prerequisites", () => {
+  it("reports each missing tool with a fix, and never installs anything", async () => {
+    const w = world({ run: async (cmd) => ({ code: cmd === "docker" ? 1 : 0, stdout: "x", stderr: "" }) });
+    const checks = await checkPrerequisites(w.deps, "docker");
+    expect(checks.find((c) => c.name.startsWith("container runtime"))).toMatchObject({ ok: false, required: true });
+    expect(checks.find((c) => c.name.startsWith("container runtime"))!.fix).toMatch(/does not install it/);
+    expect(checks.find((c) => c.name === "git")!.ok).toBe(true);
+  });
+  it("fake mode needs neither Docker nor the Claude tool, and an old Node is refused", async () => {
+    const w = world({ nodeVersion: "v20.1.0" });
+    const c = await checkPrerequisites(w.deps, "fake");
+    expect(c.map((x) => x.name)).toEqual(["Node.js 22 or newer", "git"]);
+    expect(c[0]!.ok).toBe(false);
+  });
+});
+
+describe("setup", () => {
+  it("fake mode: builds, writes settings (mode 600), starts the server on loopback and prints the address and a sign-in link", async () => {
+    const w = world();
+    expect(await setup(w.deps, { fake: true })).toBe(0);
+    const s = readSettings(w.deps)!;
+    expect(s).toMatchObject({ mode: "fake", port: 8088 });
+    expect(statSync(join(dataDir, "settings.json")).mode & 0o777).toBe(0o600);
+    expect(w.ran.filter((c) => c.startsWith("npm run build"))).toEqual(["npm run build -w @orcie/contract", "npm run build -w @orcie/web", "npm run build -w @orcie/server"]);
+    expect(w.ran.some((c) => c.startsWith("docker"))).toBe(false);
+    expect(w.spawned[0]).toMatchObject({ ORCIE_HOST: "127.0.0.1", ORCIE_PORT: "8088" });
+    expect(w.spawned[0]!["ORCIE_AGENT_IMAGE"]).toBeUndefined();
+    expect(w.logs.join("\n")).toContain("http://127.0.0.1:8088");
+    expect(w.logs.join("\n")).toContain("one-time link");
+  });
+  it("docker mode: signs in, builds the agent image, starts with the image set; no provider signed in means no finish", async () => {
+    const w = world();
+    expect(await setup(w.deps)).toBe(0);
+    expect(w.signIns).toBe(1);
+    expect(w.ran).toContain("docker build -f packages/agent/Dockerfile -t orcie-agent:1 .");
+    expect(w.spawned[0]!["ORCIE_AGENT_IMAGE"]).toBe("orcie-agent:1");
+    w.deps.credentials.remove("provider", "claude");
+    rmSync(join(dataDir, "settings.json"));
+    const failing = world({}, { signInWorks: false });
+    expect(await setup(failing.deps)).toBe(1);
+    expect(failing.logs.join("\n")).toMatch(/at least one AI provider/);
+    expect(failing.spawned).toHaveLength(0);
+    expect(readSettings(failing.deps)).toBeUndefined();
+  });
+  it("stops with the fixes when a required tool is missing, before asking or building anything", async () => {
+    const w = world({ run: async (cmd, args) => { w.ran.push([cmd, ...args].join(" ")); return { code: cmd === "docker" ? 1 : 0, stdout: "", stderr: "" }; } });
+    expect(await setup(w.deps)).toBe(1);
+    expect(w.logs.join("\n")).toMatch(/container runtime/);
+    expect(w.ran.some((c) => c.startsWith("npm") || c.startsWith("docker build"))).toBe(false);
+    expect(w.signIns).toBe(0);
+  });
+  it("refuses a busy port and asks again, and refuses ports outside 1024-65535", async () => {
+    const w = world(); w.busyPorts.add(8088); w.answers.push("8088", "80", "9100");
+    expect(await setup(w.deps, { fake: true })).toBe(0);
+    expect(readSettings(w.deps)!.port).toBe(9100);
+    expect(w.logs.join("\n")).toMatch(/Port 8088 is already in use/);
+    expect(w.logs.join("\n")).toMatch(/1024 to 65535/);
+    expect([0, 80, 70000, 1.5, NaN].map(validPort)).toEqual([false, false, false, false, false]);
+  });
+  it("gives up after repeated bad ports", async () => {
+    const w = world(); w.answers.push("1", "2", "3", "4", "5", "6");
+    expect(await setup(w.deps, { fake: true })).toBe(1);
+  });
+  it("is safe to re-run: an already running stack on its own port is not 'busy', and nothing is deleted", async () => {
+    const w = world();
+    expect(await setup(w.deps, { fake: true })).toBe(0);
+    w.busyPorts.add(8088); // the running server itself holds the port
+    const before = readFileSync(join(dataDir, "settings.json"), "utf8");
+    expect(await setup(w.deps, { fake: true })).toBe(0);
+    expect(readFileSync(join(dataDir, "settings.json"), "utf8")).toBe(before);
+    expect(w.spawned).toHaveLength(1); // not started twice
+  });
+  it("reports a failing build and does not start anything", async () => {
+    const w = world(); w.commands["npm"] = 1;
+    expect(await setup(w.deps, { fake: true })).toBe(1);
+    expect(w.logs.join("\n")).toMatch(/Build failed/);
+    expect(w.spawned).toHaveLength(0);
+  });
+});
+
+describe("up, down, status", () => {
+  it("up refuses before setup, starts once, is idempotent, and passes only allow-listed settings", async () => {
+    const w = world();
+    expect(await up(w.deps)).toBe(1); expect(w.logs.at(-1)).toMatch(/npm run setup/);
+    await setup(w.deps, { fake: true });
+    w.logs.length = 0;
+    expect(await up(w.deps)).toBe(0); expect(w.logs.at(-1)).toMatch(/Already running/);
+    expect(w.spawned).toHaveLength(1);
+    expect(Object.keys(w.spawned[0]!).sort()).toEqual(["ORCIE_DATA_DIR", "ORCIE_HOST", "ORCIE_MODEL", "ORCIE_PORT", "ORCIE_WEB_DIR", "ORCIE_WORKSPACE"]);
+  });
+  it("down stops the server and the agent containers, keeps storage and settings, and is safe twice; up brings it back", async () => {
+    const w = world(); await setup(w.deps, { fake: true });
+    expect((await status(w.deps)).running).toBe(true);
+    expect(await down(w.deps)).toBe(0);
+    expect(w.signals).toEqual(["SIGTERM 4001"]);
+    expect((await status(w.deps)).running).toBe(false);
+    expect(existsSync(join(dataDir, "settings.json"))).toBe(true);
+    expect(await down(w.deps)).toBe(0); // again: nothing running, no error
+    expect(await up(w.deps)).toBe(0);
+    expect((await status(w.deps)).running).toBe(true);
+    expect(w.spawned).toHaveLength(2);
+  });
+  it("down in docker mode stops every agent container; and kills a server that ignores SIGTERM after the grace period", async () => {
+    const w = world(); await setup(w.deps);
+    await w.runtime.ensure({ agentId: "ada", image: "i", storageDir: "/s", env: {}, cpus: 1, memoryMb: 1, servicePort: 7000 });
+    w.deps = { ...w.deps, signal: (pid, sig) => { w.signals.push(`${sig} ${pid}`); if (sig === "SIGKILL") w.alive.delete(pid); } };
+    await down(w.deps, 400);
+    expect(w.signals).toEqual(["SIGTERM 4001", "SIGKILL 4001"]);
+    expect((await w.runtime.inspect("ada")).state).toBe("stopped");
+    expect(w.logs.join("\n")).toMatch(/1 agent container stopped/);
+  });
+  it("status shows running/stopped, address, mode, release and providers; unset stack says so", async () => {
+    const w = world();
+    expect(await (await import("../src/cli/ops.js")).printStatus(w.deps)).toBe(1);
+    expect(w.logs.at(-1)).toMatch(/Not set up/);
+    await setup(w.deps, { fake: true });
+    w.logs.length = 0;
+    const code = await (await import("../src/cli/ops.js")).printStatus(w.deps);
+    expect(code).toBe(0);
+    expect(w.logs.join("\n")).toMatch(/running/); expect(w.logs.join("\n")).toContain("0.0.1"); expect(w.logs.join("\n")).toContain("http://127.0.0.1:8088");
+  });
+  it("up refuses when the port is taken by something else, when claude is signed out, and when the server is not built", async () => {
+    const w = world(); await setup(w.deps, { fake: true }); await down(w.deps);
+    w.busyPorts.add(8088); expect(await up(w.deps)).toBe(1); expect(w.logs.at(-1)).toMatch(/in use/); w.busyPorts.clear();
+    rmSync(join(root, "packages/server/dist/main.js")); expect(await up(w.deps)).toBe(1); expect(w.logs.at(-1)).toMatch(/not built/);
+    writeFileSync(join(root, "packages/server/dist/main.js"), "");
+    const d = world(); await setup(d.deps, { fake: false }); await down(d.deps); d.deps.credentials.remove("provider", "claude");
+    expect(await up(d.deps)).toBe(1); expect(d.logs.at(-1)).toMatch(/not signed in/);
+  });
+  it("a re-run keeps the earlier mode unless told otherwise", async () => {
+    const w = world(); await setup(w.deps, { fake: true });
+    await setup(w.deps, {}); expect(readSettings(w.deps)!.mode).toBe("fake");
+    await setup(w.deps, { fake: false }); expect(readSettings(w.deps)!.mode).toBe("docker");
+  });
+  it("up reports a server that dies on start, with the log path", async () => {
+    const w = world(); await setup(w.deps, { fake: true }); await down(w.deps);
+    w.deps = { ...w.deps, spawnServer: () => 4999, get: async () => undefined };
+    expect(await up(w.deps)).toBe(1); expect(w.logs.at(-1)).toMatch(/server\.log/);
+  });
+});
+
+describe("provider command", () => {
+  it("lists, signs in, and removes only after asking", async () => {
+    const w = world();
+    await providerCommand(w.deps, ["list"]); expect(w.logs.at(-1)).toMatch(/No provider/);
+    expect(await providerCommand(w.deps, ["signin", "claude"])).toBe(0);
+    await providerCommand(w.deps, ["list"]); expect(w.logs.at(-1)).toBe("Signed in: claude");
+    expect(await providerCommand(w.deps, ["remove", "claude"])).toBe(0); // confirm defaults to "no"
+    expect(w.deps.credentials.list("provider")).toEqual(["claude"]);
+    w.deps = { ...w.deps, confirm: async () => true };
+    await providerCommand(w.deps, ["remove", "claude"]); expect(w.deps.credentials.list("provider")).toEqual([]);
+    expect(await providerCommand(w.deps, ["signin", "gemini"])).toBe(1);
+  });
+});

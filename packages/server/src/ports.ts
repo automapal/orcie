@@ -162,6 +162,8 @@ export interface ContainerRuntime {
   stop(agentId: string): Promise<void>;
   /** Removes the container only; storage stays. */
   remove(agentId: string): Promise<void>;
+  /** Stops every container of this workspace (for `down`); returns how many were stopped. Storage stays. */
+  stopAll(): Promise<number>;
   setLimits(agentId: string, limits: { cpus: number; memoryMb: number }): Promise<void>;
   logs(agentId: string, tail: number): Promise<string>;
   exec(agentId: string, argv: readonly string[]): Promise<{ code: number; stdout: string; stderr: string }>;

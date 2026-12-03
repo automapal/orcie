@@ -27,6 +27,8 @@ export interface ServerOptions {
   readonly workspaceId?: string;
   /** When set, each agent runs in its own container and turns go through it; otherwise agents are only what `providers` makes of them. */
   readonly containers?: AgentContainers;
+  /** Created at start when no agent runs on its provider yet, so a fresh setup has someone to talk to. */
+  readonly defaultAgent?: { name: string; providerId: string; model: string };
   readonly webDir?: string;
   /** Test-only fake sign-in as the owner. Refused in public mode and from non-local requests. */
   readonly testLogin?: boolean;
@@ -97,6 +99,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const store = openSqliteStore(opts.dataDir, clock, workspaceId);
   const defaultFake = opts.providers ? undefined : new FakeProvider();
   const providers = opts.providers ?? (() => { const r = createProviderRegistry(); r.register(defaultFake!); return r; })();
+  const pending = new Set<Promise<void>>();
+  if (opts.defaultAgent && !store.agents().some((a) => a.providerId === opts.defaultAgent!.providerId)) {
+    const created = store.createAgent(opts.defaultAgent);
+    if (opts.containers) {
+      const p = opts.containers.ensure(created.id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
+      pending.add(p);
+    }
+  }
   const sessionStore = openSqliteSessions(opts.dataDir, workspaceId);
   const memory = openSqliteMemory(opts.dataDir, workspaceId);
   const delivery = openSqliteDelivery(opts.dataDir, workspaceId);
@@ -118,7 +128,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   writeFileSync(join(opts.dataDir, "service-token"), serviceToken + "\n", { mode: 0o600 });
   chmodSync(join(opts.dataDir, "service-token"), 0o600); // writeFileSync keeps the mode of an existing file
   const signInTokens = new Map<string, number>(); // sha256 of the token -> expiry (ms since epoch)
-  const pending = new Set<Promise<void>>();
   const streams = new Set<ServerResponse>();
   const webRoot = opts.webDir && existsSync(opts.webDir) ? realpathSync(opts.webDir) : undefined;
 

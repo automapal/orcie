@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const dataDir = resolve(process.env["ORCIE_DATA_DIR"] ?? ".data/local");
-const port = process.env["ORCIE_PORT"] ?? "8088";
+// The port comes from the environment, else from what `setup` saved for this data folder, else the default.
+const saved = (() => { try { return String((JSON.parse(readFileSync(join(dataDir, "settings.json"), "utf8")) as { port?: number }).port ?? ""); } catch { return ""; } })();
+const port = process.env["ORCIE_PORT"] ?? (saved || "8088");
 
 let token: string;
 try {

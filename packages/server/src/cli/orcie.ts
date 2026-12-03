@@ -1,0 +1,85 @@
+// `npm run setup | up | down | status | provider`: the operator entry point. Thin wiring over ops.ts.
+import { spawn } from "node:child_process";
+import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
+import { fileURLToPath } from "node:url";
+import { createClaudeProvider } from "../adapters/claude-provider.js";
+import { createDockerRuntime } from "../adapters/docker-runtime.js";
+import { openFileCredentials } from "../adapters/file-credentials.js";
+import { down, logFile, printStatus, providerCommand, setup, up, validPort, type Deps } from "./ops.js";
+
+// The server always starts from this checkout, whatever folder the shell is in (spec 09.1).
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
+const workspaceId = process.env["ORCIE_WORKSPACE"] ?? "default";
+const dataDir = resolve(process.env["ORCIE_DATA_DIR"] ?? join(root, ".data/local"));
+const prefix = process.env["ORCIE_PREFIX"]; // reserved for a second isolated stack (spec 09.1); the workspace id already separates containers
+void prefix;
+
+const credentials = openFileCredentials(dataDir, workspaceId);
+const runtime = createDockerRuntime({ workspaceId });
+
+async function http(method: "GET" | "POST", url: string, headers: Record<string, string> = {}) {
+  try {
+    const r = await fetch(url, { method, headers, signal: AbortSignal.timeout(2000) });
+    return { status: r.status, body: await r.json().catch(() => undefined) as unknown };
+  } catch { return undefined; }
+}
+
+const deps: Deps = {
+  root, dataDir, workspaceId, credentials, runtime,
+  log: (l) => console.log(l),
+  ask: async (q, fallback) => { const rl = createInterface({ input: process.stdin, output: process.stdout }); try { return (await rl.question(`${q} [${fallback}]: `)).trim() || fallback; } finally { rl.close(); } },
+  confirm: async (q, fallback) => { const rl = createInterface({ input: process.stdin, output: process.stdout }); try { const a = (await rl.question(`${q} [${fallback ? "Y/n" : "y/N"}]: `)).trim().toLowerCase(); return a === "" ? fallback : a.startsWith("y"); } finally { rl.close(); } },
+  run: (cmd, args, opts = {}) => new Promise((res) => {
+    const child = spawn(cmd, [...args], { cwd: opts.cwd, stdio: opts.inherit ? "inherit" : ["ignore", "pipe", "pipe"] });
+    let stdout = "", stderr = "";
+    child.stdout?.on("data", (d: Buffer) => { stdout = (stdout + d.toString()).slice(-20_000); });
+    child.stderr?.on("data", (d: Buffer) => { stderr = (stderr + d.toString()).slice(-20_000); });
+    child.on("error", () => res({ code: 127, stdout, stderr }));
+    child.on("close", (code) => res({ code: code ?? 1, stdout, stderr }));
+  }),
+  portFree: (port) => new Promise((res) => { const s = createServer(); s.once("error", () => res(false)); s.listen(port, "127.0.0.1", () => s.close(() => res(true))); }),
+  get: (url, headers) => http("GET", url, headers),
+  post: (url, headers) => http("POST", url, headers),
+  spawnServer: (env) => {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    const fd = openSync(logFile(deps), "a", 0o600);
+    const child = spawn(process.execPath, ["--no-warnings", join(root, "packages/server/dist/main.js")], {
+      cwd: root, detached: true, stdio: ["ignore", fd, fd],
+      env: { PATH: process.env["PATH"] ?? "", HOME: process.env["HOME"] ?? "", ...env }, // nothing else from this shell is passed on
+    });
+    child.unref(); closeSync(fd);
+    return child.pid ?? -1;
+  },
+  alive: (pid) => {
+    try { process.kill(pid, 0); } catch { return false; }
+    // A process that has exited but was never reaped (no init to collect it) still answers signal 0: count it as gone.
+    try { return !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8")); } catch { return true; }
+  },
+  signal: (pid, sig) => { try { process.kill(pid, sig); } catch { /* already gone */ } },
+  sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  nodeVersion: process.version,
+  signInClaude: () => createClaudeProvider({ runtime, credentials, agentToken: () => undefined }).signIn(),
+};
+
+const [cmd, ...rest] = process.argv.slice(2);
+const flag = (f: string) => rest.includes(f);
+const portFlag = rest.find((a) => a.startsWith("--port="));
+const portValue = portFlag ? Number(portFlag.slice(7)) : undefined;
+if (portValue !== undefined && !validPort(portValue)) { console.error("--port must be 1024 to 65535"); process.exit(1); }
+
+const run = async (): Promise<number> => {
+  switch (cmd) {
+    case "setup": return setup(deps, { ...(flag("--fake") ? { fake: true } : flag("--docker") ? { fake: false } : {}), yes: flag("--yes"), ...(portValue !== undefined ? { port: portValue } : {}) });
+    case "up": return up(deps);
+    case "down": return down(deps);
+    case "status": return printStatus(deps);
+    case "provider": return providerCommand(deps, rest.filter((a) => !a.startsWith("--")));
+    default:
+      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | down | status | provider list|signin claude|remove claude");
+      return cmd === undefined || cmd === "help" ? 0 : 1;
+  }
+};
+process.exit(await run());

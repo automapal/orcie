@@ -101,6 +101,14 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec }):
       return inspect(spec.agentId);
     },
     async stop(agentId) { await must(["stop", nameOf(agentId)]); },
+    async stopAll() {
+      const prefix = `orcie-${opts.workspaceId}-`.toLowerCase();
+      const r = await exec(["ps", "--filter", `name=^${prefix}`, "--format", "{{.Names}}"]);
+      if (r.code !== 0) return 0;
+      const names = r.stdout.split("\n").map((n) => n.trim()).filter((n) => n.startsWith(prefix) && /^[a-z0-9_.-]+$/.test(n));
+      for (const n of names) await exec(["stop", n]);
+      return names.length;
+    },
     async remove(agentId) { await exec(["rm", "--force", nameOf(agentId)]); },
     async setLimits(agentId, l) { await must(["update", "--cpus", num(l.cpus, "cpus"), "--memory", `${num(l.memoryMb, "memory")}m`, "--memory-swap", `${num(l.memoryMb, "memory")}m`, nameOf(agentId)]); },
     async logs(agentId, tail) { return (await must(["logs", "--tail", String(Math.max(1, Math.floor(tail))), nameOf(agentId)])).stdout; },
