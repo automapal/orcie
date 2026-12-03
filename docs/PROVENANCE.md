@@ -16,6 +16,8 @@ Purpose: record where each part of this repository came from, for intellectual-p
 - History: early history squashed under the company identity on 2026-12-03; files unchanged.
 - v1.1.8 (2026-12-03, `automapal-lead`): adds where platform notices are posted and who sees them (01 section 2), from the team's review of the M1 contract. Written from the spec and that review only. Pending qa-security leakage review; content SHA-256 `5e78c71f6f34efc0e6f2a221a369d3f93f0e67f7abfd405ed5599f0bae3bb138` (same method as above).
 
+- v1.1.9 (2026-12-03, `automapal-lead`): several subscription providers (00, 02, 09), one session per agent per conversation for every kind (00, 03), connected third-party agents (02, 03, 04, 07 section 5b), open-source setup flow and local port (00, 09), scenarios 40–43. Written from the owner's product direction in a direct message and the existing spec only. Pending qa-security leakage review; content SHA-256 `931b246e7ce1d7c30df6633f931af653f25fe3f1967da9fd6af26b57018d815d` (same method as above).
+
 ## Source code
 None yet. Entries are added here as code is written: date, author (agent or person), section of the spec it implements, and statement that it was written from the spec only.
 
@@ -29,6 +31,7 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 - Author: automapal-commander; decisions D1–D15 by automapal-lead with qa-security review. 2026-12-03.
 - Basis: `docs/spec` v1.1.7 (content SHA-256 as above) only. Written without reference to any earlier codebase. Stack choices are new decisions.
 - v0.3 (2026-12-03, `automapal-lead`): protobuf central model, clean-architecture layers, tenancy and trunk-based development (sections 10–12, D17–D20), from the owner's direction in the project room and spec v1.1.8 only.
+- v0.4 (2026-12-03, `automapal-lead`): providers and connected agents (section 13, D21–D24), from spec v1.1.9 only.
 
 ## M0 skeleton and route registry (automapal-backend-dev)
 - Basis: docs/spec 04 sections 3 and 4 (default deny, local request test), 09 section 5b (status route), 03 section 5 (upload response), 04 section 2 (uniform lockout body). Spec content hash as recorded above.
