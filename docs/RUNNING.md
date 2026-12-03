@@ -17,7 +17,7 @@ Setup is safe to re-run. It ends by printing the local address (loopback only, p
 | `npm run up` | starts the server in the background from this checkout |
 | `npm run down` | stops the server and the agent containers (agent storage and conversations are kept) |
 | `npm run signin` | prints a fresh one-time sign-in link |
-| `npm run provider -- list` / `signin claude` / `remove claude` | manage the AI login |
+| `npm run provider -- list` / `signin claude [--paste]` / `remove claude` | manage the AI login. If the Claude tool's output holds no token we recognise, you are asked to paste it (not shown, not logged); `--paste` skips the tool and asks straight away |
 
 Settings and data live in `.data/local` (override with `ORCIE_DATA_DIR`): `settings.json`, the database, one folder per agent,
 `credentials/` (one file per token, mode 600), `server.log`. Containers are named `orcie-<workspace>-<agent>`.

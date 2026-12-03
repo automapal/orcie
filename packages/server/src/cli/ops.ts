@@ -32,7 +32,8 @@ export interface Deps {
   readonly nodeVersion: string;
   readonly credentials: CredentialStore;
   readonly runtime: ContainerRuntime;
-  readonly signInClaude: () => Promise<void>;
+  /** `paste`: skip the Claude tool and ask for the token directly. */
+  readonly signInClaude: (paste?: boolean) => Promise<void>;
 }
 
 export const DEFAULT_PORT = 8088;
@@ -232,7 +233,7 @@ export async function signInLink(d: Deps): Promise<string | undefined> {
 // ---------------------------------------------------------------- providers
 
 export async function providerCommand(d: Deps, args: readonly string[]): Promise<number> {
-  const [sub, name] = args;
+  const [sub, name] = args.filter((a) => !a.startsWith("--"));
   if (sub === "list" || sub === undefined) {
     const have = d.credentials.list("provider");
     d.log(have.length ? `Signed in: ${have.join(", ")}` : "No provider is signed in.");
@@ -240,13 +241,13 @@ export async function providerCommand(d: Deps, args: readonly string[]): Promise
   }
   if (name !== "claude") { d.log("Known provider: claude."); return 1; }
   if (sub === "signin") {
-    try { await d.signInClaude(); } catch (e) { d.log(`Sign-in failed: ${e instanceof Error ? e.message : "unknown error"}`); return 1; }
+    try { await d.signInClaude(args.includes("--paste")); } catch (e) { d.log(`Sign-in failed: ${e instanceof Error ? e.message : "unknown error"}`); return 1; }
     d.log("Claude is signed in."); return 0;
   }
   if (sub === "remove") {
     if (!(await d.confirm("Remove the Claude login? Agents on Claude will stop answering until you sign in again.", false))) { d.log("Nothing changed."); return 0; }
     d.credentials.remove("provider", "claude"); d.log("Removed."); return 0;
   }
-  d.log("Usage: provider list | provider signin claude | provider remove claude");
+  d.log("Usage: provider list | provider signin claude [--paste] | provider remove claude");
   return 1;
 }

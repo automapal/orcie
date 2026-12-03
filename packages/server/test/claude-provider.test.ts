@@ -44,6 +44,32 @@ describe("claude provider", () => {
     await expect(p.signIn()).rejects.toThrow(/no token/);
     expect(credentials.list("provider")).toEqual([]);
   });
+  it("falls back to a pasted token when the sign-in output holds none, or the tool fails", async () => {
+    const mk = (runSignIn: () => Promise<string>, askToken: () => Promise<string | undefined>) => {
+      const credentials = openFileCredentials(tmp(), "default");
+      return { credentials, provider: createClaudeProvider({ runtime: new FakeRuntime(), credentials, agentToken: () => undefined, runSignIn, askToken }) };
+    };
+    const pasted = "sk-ant-oat01-PASTED-abcdefghijklmnop";
+    const a = mk(async () => "no recognisable token in here", async () => ` ${pasted}\n`);
+    await a.provider.signIn(); expect(a.credentials.get("provider", "claude")).toBe(pasted);
+    const b = mk(async () => { throw new Error("claude not found"); }, async () => pasted);
+    await b.provider.signIn(); expect(b.credentials.get("provider", "claude")).toBe(pasted);
+    const c = mk(async () => `Your token: ${OAUTH}`, async () => { throw new Error("must not ask"); });
+    await c.provider.signIn(); expect(c.credentials.get("provider", "claude")).toBe(OAUTH); // recognised token: no prompt
+  });
+  it("rejects a pasted token that is empty, too short, has spaces or line breaks, and stores nothing", async () => {
+    for (const bad of [undefined, "", "short", "has a space in the middle of it 123456", "line1\nline2-abcdefghijklmnopqrstuvwxyz", "tab\tabcdefghijklmnopqrstuvwxyz1234", "x".repeat(2001)]) {
+      const credentials = openFileCredentials(tmp(), "default");
+      const p = createClaudeProvider({ runtime: new FakeRuntime(), credentials, agentToken: () => undefined, runSignIn: async () => "nothing", askToken: async () => bad });
+      await expect(p.signIn(), JSON.stringify(bad)).rejects.toThrow();
+      expect(credentials.list("provider")).toEqual([]);
+    }
+  });
+  it("reports the tool's own failure when there is no paste fallback", async () => {
+    const credentials = openFileCredentials(tmp(), "default");
+    const p = createClaudeProvider({ runtime: new FakeRuntime(), credentials, agentToken: () => undefined, runSignIn: async () => { throw new Error("claude not found"); } });
+    await expect(p.signIn()).rejects.toThrow("claude not found");
+  });
   it("runs a turn through the agent's own container with its own token and resumes the session", async () => {
     const { provider, calls, runtime } = await setup(() => ndjson({ type: "session", id: "s-1" }, { type: "text", text: "hello" }, { type: "usage", inputTokens: 2, outputTokens: 3 }));
     const t = provider.runTurn({ agentId: "alice", sessionRef: { providerId: "claude", value: "s-0" }, prompt: "hi", model: "sonnet" });

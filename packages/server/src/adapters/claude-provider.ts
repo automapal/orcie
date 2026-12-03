@@ -6,6 +6,8 @@ export const CLAUDE_PROVIDER_ID = "claude";
 export const MAX_LINE_BYTES = 1024 * 1024;
 /** What a session id looks like; anything else from a container is refused (D32). */
 export const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
+/** A pasted token: visible characters only, so it can never break the environment file it is mounted from. */
+export const PASTED_TOKEN = /^[\x21-\x7e]{20,2000}$/;
 const TOKEN_PATTERN = /sk-ant-[A-Za-z0-9_-]{20,}/;
 
 /** Pulls the long-lived subscription token out of the CLI's sign-in output. */
@@ -31,6 +33,8 @@ export interface ClaudeProviderOptions {
   fetch?: typeof fetch;
   /** Runs the CLI's interactive sign-in and returns what it printed. Injectable for tests. */
   runSignIn?(): Promise<string>;
+  /** Fallback when the sign-in tool's output holds no recognisable token (or the tool is missing): asks the owner to paste it. */
+  askToken?(): Promise<string | undefined>;
 }
 
 const runCliSignIn = () => new Promise<string>((resolve, reject) => {
@@ -46,8 +50,16 @@ export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
   return {
     id: CLAUDE_PROVIDER_ID,
     async signIn() {
-      const token = extractToken(await (opts.runSignIn ?? runCliSignIn)());
-      if (!token) throw new Error("sign-in finished but no token was found in its output");
+      let found: string | undefined; let failure: unknown;
+      try { found = extractToken(await (opts.runSignIn ?? runCliSignIn)()); } catch (e) { failure = e; }
+      // The real tool's output format is not guaranteed: if no token was recognised, the owner can paste it (never echoed or logged).
+      let token = found;
+      if (!token && opts.askToken) {
+        const pasted = (await opts.askToken())?.trim();
+        if (pasted !== undefined && !PASTED_TOKEN.test(pasted)) throw new Error("that does not look like a token (20 to 2000 visible characters, no spaces)");
+        token = pasted;
+      }
+      if (!token) throw failure instanceof Error ? failure : new Error("sign-in finished but no token was found in its output");
       opts.credentials.put("provider", CLAUDE_PROVIDER_ID, token);
     },
     async checkLogin(): Promise<LoginState> {

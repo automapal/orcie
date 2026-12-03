@@ -10,7 +10,7 @@ let root: string; let dataDir: string;
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), "orcie-root-")); dataDir = join(root, ".data"); mkdirSync(join(root, "packages/server/dist"), { recursive: true }); writeFileSync(join(root, "packages/server/dist/main.js"), ""); });
 afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 
-interface World { deps: Deps; logs: string[]; ran: string[]; spawned: Array<Record<string, string>>; runtime: FakeRuntime; busyPorts: Set<number>; alive: Set<number>; healthy: { value: boolean }; answers: string[]; signIns: number; commands: Record<string, number>; signals: string[] }
+interface World { deps: Deps; logs: string[]; ran: string[]; spawned: Array<Record<string, string>>; runtime: FakeRuntime; busyPorts: Set<number>; alive: Set<number>; healthy: { value: boolean }; answers: string[]; signIns: number; pasted?: boolean; commands: Record<string, number>; signals: string[] }
 function world(over: Partial<Deps> = {}, o: { signInWorks?: boolean } = {}): World {
   const logs: string[] = []; const ran: string[] = []; const spawned: Array<Record<string, string>> = []; const busyPorts = new Set<number>(); const alive = new Set<number>();
   const healthy = { value: false }; const answers: string[] = []; const commands: Record<string, number> = {}; const signals: string[] = [];
@@ -26,7 +26,7 @@ function world(over: Partial<Deps> = {}, o: { signInWorks?: boolean } = {}): Wor
     spawnServer: (env) => { spawned.push(env); mkdirSync(dataDir, { recursive: true }); writeFileSync(join(dataDir, "service-token"), "tok-1234567890\n"); /* the real server writes it at start */ const pid = 4000 + spawned.length; alive.add(pid); healthy.value = true; return pid; },
     alive: (pid) => alive.has(pid), signal: (pid, sig) => { signals.push(`${sig} ${pid}`); if (sig === "SIGTERM" || sig === "SIGKILL") { alive.delete(pid); healthy.value = false; } },
     sleep: async () => {},
-    signInClaude: async () => { w.signIns++; if (o.signInWorks !== false) credentials.put("provider", "claude", "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz"); },
+    signInClaude: async (paste) => { w.signIns++; if (paste) w.pasted = true; if (o.signInWorks !== false) credentials.put("provider", "claude", "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz"); },
     ...over,
   };
   writeFileSync(join(root, "ignore"), "");
@@ -185,5 +185,9 @@ describe("provider command", () => {
     w.deps = { ...w.deps, confirm: async () => true };
     await providerCommand(w.deps, ["remove", "claude"]); expect(w.deps.credentials.list("provider")).toEqual([]);
     expect(await providerCommand(w.deps, ["signin", "gemini"])).toBe(1);
+    expect(w.pasted).toBeUndefined();
+    expect(await providerCommand(w.deps, ["signin", "claude", "--paste"])).toBe(0);
+    expect(w.pasted).toBe(true);
+    expect(await providerCommand(w.deps, ["--paste", "signin", "claude"])).toBe(0);
   });
 });

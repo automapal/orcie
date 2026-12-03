@@ -5,6 +5,7 @@ import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
+import { Writable } from "node:stream";
 import { createClaudeProvider } from "../adapters/claude-provider.js";
 import { createDockerRuntime } from "../adapters/docker-runtime.js";
 import { openFileCredentials } from "../adapters/file-credentials.js";
@@ -25,6 +26,15 @@ async function http(method: "GET" | "POST", url: string, headers: Record<string,
     const r = await fetch(url, { method, headers, signal: AbortSignal.timeout(2000) });
     return { status: r.status, body: await r.json().catch(() => undefined) as unknown };
   } catch { return undefined; }
+}
+
+/** Reads one line without echoing it (a token is typed or pasted here). */
+async function askHidden(): Promise<string | undefined> {
+  if (!process.stdin.isTTY) return undefined; // nothing to ask in a pipe or CI
+  const muted = new Writable({ write(_c, _e, cb) { cb(); } });
+  process.stdout.write("Paste the token printed by the Claude tool, then press Enter (it is not shown): ");
+  const rl = createInterface({ input: process.stdin, output: muted, terminal: true });
+  try { return (await rl.question("")).trim() || undefined; } finally { rl.close(); process.stdout.write("\n"); }
 }
 
 const deps: Deps = {
@@ -61,7 +71,11 @@ const deps: Deps = {
   signal: (pid, sig) => { try { process.kill(pid, sig); } catch { /* already gone */ } },
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   nodeVersion: process.version,
-  signInClaude: () => createClaudeProvider({ runtime, credentials, agentToken: () => undefined }).signIn(),
+  signInClaude: (paste) => createClaudeProvider({
+    runtime, credentials, agentToken: () => undefined,
+    askToken: askHidden,
+    ...(paste ? { runSignIn: async () => "" } : {}), // --paste: do not run the tool, go straight to the prompt
+  }).signIn(),
 };
 
 const [cmd, ...rest] = process.argv.slice(2);
@@ -76,9 +90,9 @@ const run = async (): Promise<number> => {
     case "up": return up(deps);
     case "down": return down(deps);
     case "status": return printStatus(deps);
-    case "provider": return providerCommand(deps, rest.filter((a) => !a.startsWith("--")));
+    case "provider": return providerCommand(deps, rest);
     default:
-      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | down | status | provider list|signin claude|remove claude");
+      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | down | status | provider list|signin claude [--paste]|remove claude");
       return cmd === undefined || cmd === "help" ? 0 : 1;
   }
 };
