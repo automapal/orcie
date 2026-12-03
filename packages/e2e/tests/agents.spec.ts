@@ -103,3 +103,39 @@ test("providers: owner-only, ids and a ready flag, nothing about logins", async 
   // No credential detail anywhere in the text of the response.
   expect(JSON.stringify(body)).not.toMatch(/token|secret|expire|login|credential|password|key/i);
 });
+
+test("D33 resources and role: bounded limits, defaults, no settable role, reserved HR name", async ({ request }) => {
+  const s = await signInAsOwner(request);
+  const headers = { [CSRF]: s.csrfToken };
+  const before = ((await (await request.get("/api/agents")).json()) as { agents: AgentView[] }).agents.length;
+  const name = () => `res${Date.now()}${Math.floor(Math.random() * 1000)}`;
+  const bad: Array<[string, object]> = [
+    ["zero cpu", { cpus: 0, memoryMb: 2048 }],
+    ["negative memory", { cpus: 1, memoryMb: -1 }],
+    ["below 0.25 cpu", { cpus: 0.1, memoryMb: 2048 }],
+    ["below 256 MB", { cpus: 1, memoryMb: 128 }],
+    ["absurd cpu", { cpus: 100000, memoryMb: 2048 }],
+    ["absurd memory", { cpus: 1, memoryMb: 1e12 }],
+    ["string cpu", { cpus: "1", memoryMb: 2048 }],
+    ["extra field", { cpus: 1, memoryMb: 2048, swap: 0 }],
+  ];
+  for (const [label, resources] of bad) {
+    const r = await request.post("/api/agents", { data: { name: name(), providerId: "fake", resources }, headers });
+    expect(r.status(), label).toBe(400);
+  }
+  for (const [label, data] of [
+    ["role in body", { name: name(), providerId: "fake", role: "hr" }],
+    ["reserved name hr", { name: "hr", providerId: "fake" }],
+    ["reserved name HR", { name: "HR", providerId: "fake" }],
+  ] as Array<[string, object]>) {
+    expect((await request.post("/api/agents", { data, headers })).status(), label).toBe(400);
+  }
+  const after = ((await (await request.get("/api/agents")).json()) as { agents: AgentView[] }).agents.length;
+  expect(after, "refused requests create nothing").toBe(before);
+
+  const ok = await request.post("/api/agents", { data: { name: name(), providerId: "fake" }, headers });
+  expect(ok.status()).toBe(201);
+  const a = (await ok.json()) as AgentView & { role: string; resources: { cpus: number; memoryMb: number } };
+  expect(a.role).toBe("worker");
+  expect(a.resources).toEqual({ cpus: 1, memoryMb: 2048 });
+});
