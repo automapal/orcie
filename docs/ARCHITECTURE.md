@@ -46,7 +46,7 @@ Each module owns its tables; other modules call it through a typed interface, ne
 
 1. **store**: schema, migrations, transactions, FTS index. Audit table protected by triggers that block update and delete (04.8).
 2. **identity**: Google OIDC with PKCE, owner binding, people states, sessions (hashed tokens, 10 per person), TOTP 2FA with durable
-   lockouts, recovery codes, native one-time codes (kept for the later iOS app), local owner link.
+   lockouts, recovery codes, local owner link. Native one-time codes are not built in v1 (D6); they arrive with the later iOS app.
 3. **policy**: one table mapping every route and every agent tool to who may call it (owner+2FA, member with grant, agent, service
    token) and whether taint blocks it. Anything not in the table is owner-only. Request guards: Host/Origin, anti-forgery token,
    JSON-only, security headers, public-mode checks (04.4, 09.3).
@@ -150,7 +150,7 @@ The web client (M7) is split so the frontend is not blocked behind M3:
 | D4 | Scenario 10 (body sets sender, taint or role) is in M3 with the request guards. | automapal-lead |
 | D5 | qa-security writes the black-box acceptance test for each spec 10 scenario at the start of its milestone; developers write unit and integration tests. | automapal-lead |
 | D6 | The native iOS app is out of v1; M3 leaves out native one-time-code sign-in. | automapal-lead |
-| D7 | Test login is local-only and refused in public mode; it mounts only with an explicit test flag. | settled in review |
+| D7 | Test login is local-only and refused in public mode; it mounts only with an explicit test flag, and the server refuses to start in public mode while that flag is on (09.3). | settled in review |
 | D8 | Push uses SSE; a websocket is used only for the live-browser relay. | settled in review |
 | D9 | Scenarios 11 and 12 are in M3; member sending and taint stay in M5. | automapal-lead |
 | D10 | The web client is split into M7a, M7b and M7c (section 6). | automapal-lead, requested by frontend-dev |
