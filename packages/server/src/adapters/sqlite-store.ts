@@ -8,14 +8,13 @@ import type { AgentRow, AppendResult, Clock, NewMessage, Store } from "../ports.
 // Loaded through require so test runners that do not know the node:sqlite builtin still work.
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
-const WORKSPACE = "default"; // v1 runs one workspace; every key still carries it (ARCHITECTURE section 12)
 
 type MsgRow = {
   conversation_id: string; seq: number; sender_id: string; sender_name: string; sender_role: string;
   text: string; created_at: string; parent_seq: number | null; client_message_id: string | null;
 };
 
-export function openSqliteStore(dataDir: string, clock: Clock): Store {
+export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: string): Store {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db: Db = new DatabaseSync(join(dataDir, "orcie.db"));
   db.exec(`
@@ -40,10 +39,10 @@ export function openSqliteStore(dataDir: string, clock: Clock): Store {
       id INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT NOT NULL, json TEXT NOT NULL);
   `);
   const seed = db.prepare("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title) VALUES (?, ?, ?, ?)");
-  seed.run(WORKSPACE, "dm-echo", "owner-dm", "echo");
-  seed.run(WORKSPACE, "general", "room", "General");
+  seed.run(workspaceId, "dm-echo", "owner-dm", "echo");
+  seed.run(workspaceId, "general", "room", "General");
   db.prepare("INSERT OR IGNORE INTO agents (workspace_id, id, name, provider_id, model, dm_id) VALUES (?,?,?,?,?,?)")
-    .run(WORKSPACE, "echo", "echo", "fake", "fake", "dm-echo");
+    .run(workspaceId, "echo", "echo", "fake", "fake", "dm-echo");
 
   const listeners = new Set<(id: number, json: string) => void>();
   const view = (r: MsgRow, extra?: { replyCount: number; lastReplyAt: string | null }): MessageView => ({
@@ -57,20 +56,20 @@ export function openSqliteStore(dataDir: string, clock: Clock): Store {
   const q = (sql: string) => db.prepare(sql);
   const counts = (cid: string, seq: number) => {
     const r = q("SELECT COUNT(*) AS n, MAX(created_at) AS last FROM messages WHERE workspace_id=? AND conversation_id=? AND parent_seq=?")
-      .get(WORKSPACE, cid, seq) as { n: number; last: string | null };
+      .get(workspaceId, cid, seq) as { n: number; last: string | null };
     return { replyCount: r.n, lastReplyAt: r.last };
   };
   const convView = (c: { id: string; kind: string; title: string; read_seq: number }): ConversationView => {
     const last = q("SELECT seq, created_at FROM messages WHERE workspace_id=? AND conversation_id=? AND parent_seq IS NULL ORDER BY seq DESC LIMIT 1")
-      .get(WORKSPACE, c.id) as { seq: number; created_at: string } | undefined;
+      .get(workspaceId, c.id) as { seq: number; created_at: string } | undefined;
     const unread = q(
       "SELECT COUNT(*) AS n FROM messages WHERE workspace_id=? AND conversation_id=? AND parent_seq IS NULL AND seq>? AND sender_role NOT IN ('owner','system')",
-    ).get(WORKSPACE, c.id, c.read_seq) as { n: number };
+    ).get(workspaceId, c.id, c.read_seq) as { n: number };
     return { id: c.id, kind: c.kind as ConversationView["kind"], title: c.title, unread: unread.n, lastSeq: last?.seq ?? 0, lastMessageAt: last?.created_at ?? null };
   };
   const emit = (event: object) => {
     const json = JSON.stringify(event);
-    const r = q("INSERT INTO events (workspace_id, json) VALUES (?, ?)").run(WORKSPACE, json);
+    const r = q("INSERT INTO events (workspace_id, json) VALUES (?, ?)").run(workspaceId, json);
     return { id: Number(r.lastInsertRowid), json };
   };
   const publish = (event: Record<string, unknown>) => {
@@ -85,21 +84,21 @@ export function openSqliteStore(dataDir: string, clock: Clock): Store {
   const uniqueId = (table: "agents" | "conversations", base: string, prefix = "") => {
     for (let n = 1; ; n++) {
       const id = n === 1 ? base : `${base}-${n}`.slice(-64);
-      const taken = q(`SELECT 1 FROM ${table} WHERE workspace_id=? AND id=?`).get(WORKSPACE, prefix + id);
+      const taken = q(`SELECT 1 FROM ${table} WHERE workspace_id=? AND id=?`).get(workspaceId, prefix + id);
       if (!taken) return id;
     }
   };
 
   return {
     agents() {
-      return (q("SELECT * FROM agents WHERE workspace_id=? ORDER BY id").all(WORKSPACE) as any[]).map(agentRow);
+      return (q("SELECT * FROM agents WHERE workspace_id=? ORDER BY id").all(workspaceId) as any[]).map(agentRow);
     },
     agent(id) {
-      const r = q("SELECT * FROM agents WHERE workspace_id=? AND id=?").get(WORKSPACE, id);
+      const r = q("SELECT * FROM agents WHERE workspace_id=? AND id=?").get(workspaceId, id);
       return r ? agentRow(r) : undefined;
     },
     agentForDm(cid) {
-      const r = q("SELECT * FROM agents WHERE workspace_id=? AND dm_id=?").get(WORKSPACE, cid);
+      const r = q("SELECT * FROM agents WHERE workspace_id=? AND dm_id=?").get(workspaceId, cid);
       return r ? agentRow(r) : undefined;
     },
     createAgent({ name, providerId, model }) {
@@ -107,8 +106,8 @@ export function openSqliteStore(dataDir: string, clock: Clock): Store {
       const dmId = `dm-${id}`;
       db.exec("BEGIN IMMEDIATE");
       try {
-        q("INSERT INTO agents (workspace_id, id, name, provider_id, model, dm_id) VALUES (?,?,?,?,?,?)").run(WORKSPACE, id, name, providerId, model, dmId);
-        q("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title) VALUES (?,?,?,?)").run(WORKSPACE, dmId, "owner-dm", name);
+        q("INSERT INTO agents (workspace_id, id, name, provider_id, model, dm_id) VALUES (?,?,?,?,?,?)").run(workspaceId, id, name, providerId, model, dmId);
+        q("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title) VALUES (?,?,?,?)").run(workspaceId, dmId, "owner-dm", name);
         db.exec("COMMIT");
       } catch (e) {
         try { db.exec("ROLLBACK"); } catch { /* already rolled back */ }
@@ -121,8 +120,8 @@ export function openSqliteStore(dataDir: string, clock: Clock): Store {
       const id = uniqueId("conversations", slug(title) || "room");
       db.exec("BEGIN IMMEDIATE");
       try {
-        q("INSERT INTO conversations (workspace_id, id, kind, title) VALUES (?,?,?,?)").run(WORKSPACE, id, "room", title);
-        for (const a of new Set(agentIds)) q("INSERT INTO room_members (workspace_id, room_id, agent_id) VALUES (?,?,?)").run(WORKSPACE, id, a);
+        q("INSERT INTO conversations (workspace_id, id, kind, title) VALUES (?,?,?,?)").run(workspaceId, id, "room", title);
+        for (const a of new Set(agentIds)) q("INSERT INTO room_members (workspace_id, room_id, agent_id) VALUES (?,?,?)").run(workspaceId, id, a);
         db.exec("COMMIT");
       } catch (e) {
         try { db.exec("ROLLBACK"); } catch { /* already rolled back */ }
@@ -131,17 +130,17 @@ export function openSqliteStore(dataDir: string, clock: Clock): Store {
       return this.conversation(id)!;
     },
     addRoomMember(roomId, agentId) {
-      const room = q("SELECT 1 FROM conversations WHERE workspace_id=? AND id=? AND kind='room'").get(WORKSPACE, roomId);
+      const room = q("SELECT 1 FROM conversations WHERE workspace_id=? AND id=? AND kind='room'").get(workspaceId, roomId);
       if (!room) return "no-room";
       if (!this.agent(agentId)) return "no-agent";
-      q("INSERT OR IGNORE INTO room_members (workspace_id, room_id, agent_id) VALUES (?,?,?)").run(WORKSPACE, roomId, agentId);
+      q("INSERT OR IGNORE INTO room_members (workspace_id, room_id, agent_id) VALUES (?,?,?)").run(workspaceId, roomId, agentId);
       return "ok";
     },
     conversations() {
-      return (q("SELECT id, kind, title, read_seq FROM conversations WHERE workspace_id=? ORDER BY id").all(WORKSPACE) as any[]).map(convView);
+      return (q("SELECT id, kind, title, read_seq FROM conversations WHERE workspace_id=? ORDER BY id").all(workspaceId) as any[]).map(convView);
     },
     conversation(id) {
-      const c = q("SELECT id, kind, title, read_seq FROM conversations WHERE workspace_id=? AND id=?").get(WORKSPACE, id) as any;
+      const c = q("SELECT id, kind, title, read_seq FROM conversations WHERE workspace_id=? AND id=?").get(workspaceId, id) as any;
       return c ? convView(c) : undefined;
     },
     messages(cid, opts) {
@@ -150,13 +149,13 @@ export function openSqliteStore(dataDir: string, clock: Clock): Store {
       const rows = q(
         `SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? ${opts.topOnly ? "AND parent_seq IS NULL" : ""} ${opts.before ? "AND seq<?" : ""}
          ORDER BY seq DESC LIMIT ?`,
-      ).all(...([WORKSPACE, cid, ...(opts.before ? [opts.before] : []), limit] as any[])) as MsgRow[];
+      ).all(...([workspaceId, cid, ...(opts.before ? [opts.before] : []), limit] as any[])) as MsgRow[];
       return rows.reverse().map((r) => view(r, counts(cid, r.seq)));
     },
     thread(cid, seq) {
-      const p = q("SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=? AND parent_seq IS NULL").get(WORKSPACE, cid, seq) as MsgRow | undefined;
+      const p = q("SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=? AND parent_seq IS NULL").get(workspaceId, cid, seq) as MsgRow | undefined;
       if (!p) return undefined;
-      const replies = q("SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? AND parent_seq=? ORDER BY seq").all(WORKSPACE, cid, seq) as MsgRow[];
+      const replies = q("SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? AND parent_seq=? ORDER BY seq").all(workspaceId, cid, seq) as MsgRow[];
       return { parent: view(p, counts(cid, seq)), replies: replies.map((r) => view(r)) };
     },
     append(m: NewMessage): AppendResult {
@@ -165,20 +164,20 @@ export function openSqliteStore(dataDir: string, clock: Clock): Store {
       try {
         if (m.clientMessageId) {
           const ex = q("SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? AND sender_id=? AND client_message_id=?")
-            .get(WORKSPACE, m.conversationId, m.senderId, m.clientMessageId) as MsgRow | undefined;
+            .get(workspaceId, m.conversationId, m.senderId, m.clientMessageId) as MsgRow | undefined;
           if (ex) { db.exec("COMMIT"); return { status: "existing", message: view(ex, counts(m.conversationId, ex.seq)) }; }
         }
         let parent: number | undefined;
         if (m.parentSeq !== undefined) {
-          const p = q("SELECT parent_seq FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=?").get(WORKSPACE, m.conversationId, m.parentSeq) as { parent_seq: number | null } | undefined;
+          const p = q("SELECT parent_seq FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=?").get(workspaceId, m.conversationId, m.parentSeq) as { parent_seq: number | null } | undefined;
           if (!p) { db.exec("ROLLBACK"); return { status: "no-parent" }; }
           parent = p.parent_seq === null ? m.parentSeq : p.parent_seq;
         }
-        const next = (q("SELECT COALESCE(MAX(seq),0)+1 AS n FROM messages WHERE workspace_id=? AND conversation_id=?").get(WORKSPACE, m.conversationId) as { n: number }).n;
+        const next = (q("SELECT COALESCE(MAX(seq),0)+1 AS n FROM messages WHERE workspace_id=? AND conversation_id=?").get(workspaceId, m.conversationId) as { n: number }).n;
         const createdAt = clock.now().toISOString();
         q("INSERT INTO messages (workspace_id, conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, parent_seq, client_message_id) VALUES (?,?,?,?,?,?,?,?,?,?)")
-          .run(WORKSPACE, m.conversationId, next, m.senderId, m.senderName, m.senderRole, m.text, createdAt, parent ?? null, m.clientMessageId ?? null);
-        const row = q("SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=?").get(WORKSPACE, m.conversationId, next) as MsgRow;
+          .run(workspaceId, m.conversationId, next, m.senderId, m.senderName, m.senderRole, m.text, createdAt, parent ?? null, m.clientMessageId ?? null);
+        const row = q("SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=?").get(workspaceId, m.conversationId, next) as MsgRow;
         const thread: ThreadSummary | undefined = parent !== undefined ? { parentSeq: parent, ...counts(m.conversationId, parent) } : undefined;
         const message = view(row, counts(m.conversationId, next));
         publish({ type: "message", message, ...(thread ? { thread } : {}) });
@@ -195,10 +194,10 @@ export function openSqliteStore(dataDir: string, clock: Clock): Store {
     },
     markRead(cid) {
       q("UPDATE conversations SET read_seq=(SELECT COALESCE(MAX(seq),0) FROM messages WHERE workspace_id=? AND conversation_id=?) WHERE workspace_id=? AND id=?")
-        .run(WORKSPACE, cid, WORKSPACE, cid);
+        .run(workspaceId, cid, workspaceId, cid);
     },
     eventsAfter(after, limit) {
-      return q("SELECT id, json FROM events WHERE workspace_id=? AND id>? ORDER BY id LIMIT ?").all(WORKSPACE, after, limit) as any;
+      return q("SELECT id, json FROM events WHERE workspace_id=? AND id>? ORDER BY id LIMIT ?").all(workspaceId, after, limit) as any;
     },
     maxEventId() {
       // AUTOINCREMENT never reuses an id, so this survives restarts; the table appears with the first insert.
@@ -209,7 +208,7 @@ export function openSqliteStore(dataDir: string, clock: Clock): Store {
       }
     },
     minEventId() {
-      return (q("SELECT COALESCE(MIN(id),0) AS n FROM events WHERE workspace_id=?").get(WORKSPACE) as { n: number }).n;
+      return (q("SELECT COALESCE(MIN(id),0) AS n FROM events WHERE workspace_id=?").get(workspaceId) as { n: number }).n;
     },
     onEvent(l) { listeners.add(l); return () => listeners.delete(l); },
     close() { db.close(); },

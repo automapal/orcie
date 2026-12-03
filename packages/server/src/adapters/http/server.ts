@@ -56,7 +56,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     throw new Error("refusing to start: public mode is not available before M3");
   }
   const clock: Clock = opts.clock ?? { now: () => new Date() };
-  const store = openSqliteStore(opts.dataDir, clock);
+  const store = openSqliteStore(opts.dataDir, clock, "default");
   const providers = opts.providers ?? (() => { const r = createProviderRegistry(); r.register(new FakeProvider()); return r; })();
   const sessions2 = openSqliteSessions(opts.dataDir, "default");
   const registry = createRouteRegistry();
