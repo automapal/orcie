@@ -187,8 +187,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const target = req.url ?? "";
       const hostHeader = req.headers.host ?? "";
       if (!target.startsWith("/") || target.startsWith("//") || !LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, ""))) return send(res, 421, { error: "bad_host" });
-      const url = new URL(target, "http://localhost");
-      const path = url.pathname;
+      // The path used for the policy lookup is the exact path used for dispatch. URL.pathname would
+      // normalise dot segments and route a request differently from how its access was decided.
+      const q = target.indexOf("?");
+      const path = q === -1 ? target : target.slice(0, q);
+      const url = { searchParams: new URLSearchParams(q === -1 ? "" : target.slice(q + 1)) };
       const method = (req.method ?? "GET") as RoutePolicy["method"];
 
       if (!path.startsWith("/api/") && path !== "/api") return serveStatic(req, res, path);

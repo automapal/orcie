@@ -85,3 +85,7 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 - Basis: docs/ARCHITECTURE.md sections 4 (container agent: service accepts a turn, token on every route but health), 7 (constant-time token check), 13 (provider adapter, own token only) and L1.3; docs/spec 02 section 5 (credentials an agent gets; API keys stripped). The Claude CLI's own `--help` output was used for its flags and the shape of its stream-json output.
 - Files: `packages/agent/` (service, runner, Dockerfile, tests), `packages/server/src/adapters/claude-provider.ts`, `packages/server/test/claude-provider.test.ts`.
 - Written from the spec and architecture only. The turn stream format between server and agent service (newline-delimited JSON), the service routes and the environment given to the CLI are new decisions.
+
+## Raw request path dispatch (automapal-backend-dev)
+- Basis: docs/spec 04 section 4 (default deny, unknown routes owner-only) and docs/ARCHITECTURE.md section 7 (path used for lookup is the path used for dispatch). Found by qa-security's end-to-end tests.
+- Files: `packages/server/src/adapters/http/server.ts`, `packages/server/test/server.e2e.test.ts`.

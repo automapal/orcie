@@ -188,6 +188,45 @@ describe("conversations and messages", () => {
   });
 });
 
+describe("raw request paths", () => {
+  // fetch normalises dot segments before sending, so speak raw HTTP.
+  function raw(path: string, cookie?: string): Promise<{ status: number; type: string; body: string }> {
+    return new Promise((ok, bad) => {
+      const u = new URL(srv.url);
+      const req = httpRequest({ host: u.hostname, port: u.port, path, headers: cookie ? { cookie } : {} }, (res) => {
+        let body = "";
+        res.on("data", (c) => (body += c));
+        res.on("end", () => ok({ status: res.statusCode ?? 0, type: String(res.headers["content-type"] ?? ""), body }));
+      });
+      req.on("error", bad);
+      req.end();
+    });
+  }
+
+  it("never routes a dot-segment path differently from how its access was decided", async () => {
+    const s = await login();
+    for (const p of [
+      "/api/conversations/%2e%2e/session", "/api/conversations/../session", "/api/conversations/x/../../session",
+      "/api/%2e%2e/session", "/api/conversations/%2E%2E/session", "/api/./session", "/api/conversations/a%2fb",
+      "/api/conversations/a%5cb", "/api/conversations/a\\b",
+    ]) {
+      const withSession = await raw(p, s.cookie);
+      expect(withSession.status, p).toBe(404);
+      expect(withSession.body, p).not.toContain("csrfToken");
+      expect(withSession.type, p).toMatch(/json/);
+      const without = await raw(p);
+      expect(without.status, p).toBe(401);
+    }
+  });
+
+  it("answers API-prefixed paths with JSON, never the web shell", async () => {
+    for (const p of ["/api/%2e%2e/session", "/api/nope", "/api"]) {
+      const r = await raw(p);
+      expect(r.type, p).not.toMatch(/html/);
+    }
+  });
+});
+
 describe("agents and rooms", () => {
   it("lists the seeded echo agent", async () => {
     const s = await login();
