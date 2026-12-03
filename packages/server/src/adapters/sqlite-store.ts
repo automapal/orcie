@@ -3,7 +3,7 @@ import type { DatabaseSync as Db } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ConversationView, MessageView, ThreadSummary } from "@orcie/contract";
-import type { AppendResult, Clock, NewMessage, Store } from "../ports.js";
+import type { AgentRow, AppendResult, Clock, NewMessage, Store } from "../ports.js";
 
 // Loaded through require so test runners that do not know the node:sqlite builtin still work.
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
@@ -30,12 +30,20 @@ export function openSqliteStore(dataDir: string, clock: Clock): Store {
       PRIMARY KEY (workspace_id, conversation_id, seq));
     CREATE UNIQUE INDEX IF NOT EXISTS messages_dedupe ON messages (workspace_id, conversation_id, sender_id, client_message_id)
       WHERE client_message_id IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS agents (
+      workspace_id TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, provider_id TEXT NOT NULL, model TEXT NOT NULL, dm_id TEXT NOT NULL,
+      PRIMARY KEY (workspace_id, id));
+    CREATE TABLE IF NOT EXISTS room_members (
+      workspace_id TEXT NOT NULL, room_id TEXT NOT NULL, agent_id TEXT NOT NULL,
+      PRIMARY KEY (workspace_id, room_id, agent_id));
     CREATE TABLE IF NOT EXISTS events (
       id INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT NOT NULL, json TEXT NOT NULL);
   `);
   const seed = db.prepare("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title) VALUES (?, ?, ?, ?)");
   seed.run(WORKSPACE, "dm-echo", "owner-dm", "echo");
   seed.run(WORKSPACE, "general", "room", "General");
+  db.prepare("INSERT OR IGNORE INTO agents (workspace_id, id, name, provider_id, model, dm_id) VALUES (?,?,?,?,?,?)")
+    .run(WORKSPACE, "echo", "echo", "fake", "fake", "dm-echo");
 
   const listeners = new Set<(id: number, json: string) => void>();
   const view = (r: MsgRow, extra?: { replyCount: number; lastReplyAt: string | null }): MessageView => ({
@@ -72,7 +80,63 @@ export function openSqliteStore(dataDir: string, clock: Clock): Store {
     for (const l of listeners) l(id0.id, json);
   };
 
+  const agentRow = (r: any): AgentRow => ({ id: r.id, name: r.name, providerId: r.provider_id, model: r.model, dmId: r.dm_id });
+  const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "agent";
+  const uniqueId = (table: "agents" | "conversations", base: string, prefix = "") => {
+    for (let n = 1; ; n++) {
+      const id = n === 1 ? base : `${base}-${n}`.slice(-64);
+      const taken = q(`SELECT 1 FROM ${table} WHERE workspace_id=? AND id=?`).get(WORKSPACE, prefix + id);
+      if (!taken) return id;
+    }
+  };
+
   return {
+    agents() {
+      return (q("SELECT * FROM agents WHERE workspace_id=? ORDER BY id").all(WORKSPACE) as any[]).map(agentRow);
+    },
+    agent(id) {
+      const r = q("SELECT * FROM agents WHERE workspace_id=? AND id=?").get(WORKSPACE, id);
+      return r ? agentRow(r) : undefined;
+    },
+    agentForDm(cid) {
+      const r = q("SELECT * FROM agents WHERE workspace_id=? AND dm_id=?").get(WORKSPACE, cid);
+      return r ? agentRow(r) : undefined;
+    },
+    createAgent({ name, providerId, model }) {
+      const id = uniqueId("agents", slug(name));
+      const dmId = `dm-${id}`;
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        q("INSERT INTO agents (workspace_id, id, name, provider_id, model, dm_id) VALUES (?,?,?,?,?,?)").run(WORKSPACE, id, name, providerId, model, dmId);
+        q("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title) VALUES (?,?,?,?)").run(WORKSPACE, dmId, "owner-dm", name);
+        db.exec("COMMIT");
+      } catch (e) {
+        try { db.exec("ROLLBACK"); } catch { /* already rolled back */ }
+        throw e;
+      }
+      return { id, name, providerId, model, dmId };
+    },
+    createRoom({ title, agentIds }) {
+      for (const a of agentIds) if (!this.agent(a)) return "no-agent";
+      const id = uniqueId("conversations", slug(title) || "room");
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        q("INSERT INTO conversations (workspace_id, id, kind, title) VALUES (?,?,?,?)").run(WORKSPACE, id, "room", title);
+        for (const a of new Set(agentIds)) q("INSERT INTO room_members (workspace_id, room_id, agent_id) VALUES (?,?,?)").run(WORKSPACE, id, a);
+        db.exec("COMMIT");
+      } catch (e) {
+        try { db.exec("ROLLBACK"); } catch { /* already rolled back */ }
+        throw e;
+      }
+      return this.conversation(id)!;
+    },
+    addRoomMember(roomId, agentId) {
+      const room = q("SELECT 1 FROM conversations WHERE workspace_id=? AND id=? AND kind='room'").get(WORKSPACE, roomId);
+      if (!room) return "no-room";
+      if (!this.agent(agentId)) return "no-agent";
+      q("INSERT OR IGNORE INTO room_members (workspace_id, room_id, agent_id) VALUES (?,?,?)").run(WORKSPACE, roomId, agentId);
+      return "ok";
+    },
     conversations() {
       return (q("SELECT id, kind, title, read_seq FROM conversations WHERE workspace_id=? ORDER BY id").all(WORKSPACE) as any[]).map(convView);
     },

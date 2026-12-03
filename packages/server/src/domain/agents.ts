@@ -1,0 +1,36 @@
+// Pure body parsing for agents and rooms. Closed bodies; no I/O.
+import { AGENT_NAME_PATTERN, ROOM_TITLE_MAX, isValidId, type AddRoomMemberBody, type CreateAgentBody, type CreateRoomBody } from "@orcie/contract";
+import type { Parsed } from "./messages.js";
+
+function closedObject(raw: unknown, allowed: readonly string[]): Record<string, unknown> | string {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return "body must be an object";
+  const o = raw as Record<string, unknown>;
+  for (const k of Object.keys(o)) if (!allowed.includes(k)) return `unknown field: ${k}`;
+  return o;
+}
+
+export function parseCreateAgent(raw: unknown, providerIds: readonly string[]): Parsed<CreateAgentBody> {
+  const o = closedObject(raw, ["name", "providerId", "model"]);
+  if (typeof o === "string") return { ok: false, error: o };
+  const { name, providerId, model } = o;
+  if (typeof name !== "string" || !AGENT_NAME_PATTERN.test(name) || name.trim() === "") return { ok: false, error: "name must be 1 to 40 letters, digits, spaces, _ or -" };
+  if (typeof providerId !== "string" || !providerIds.includes(providerId)) return { ok: false, error: "unknown providerId" };
+  if (model !== undefined && (typeof model !== "string" || model.length < 1 || model.length > 80)) return { ok: false, error: "model must be 1 to 80 characters" };
+  return { ok: true, value: { name, providerId, ...(model !== undefined ? { model } : {}) } };
+}
+
+export function parseCreateRoom(raw: unknown): Parsed<CreateRoomBody> {
+  const o = closedObject(raw, ["title", "agentIds"]);
+  if (typeof o === "string") return { ok: false, error: o };
+  const { title, agentIds } = o;
+  if (typeof title !== "string" || title.trim().length < 1 || title.length > ROOM_TITLE_MAX) return { ok: false, error: "title must be 1 to 60 characters" };
+  if (!Array.isArray(agentIds) || agentIds.length > 50 || !agentIds.every(isValidId)) return { ok: false, error: "agentIds must be a list of ids" };
+  return { ok: true, value: { title, agentIds: agentIds as string[] } };
+}
+
+export function parseAddMember(raw: unknown): Parsed<AddRoomMemberBody> {
+  const o = closedObject(raw, ["agentId"]);
+  if (typeof o === "string") return { ok: false, error: o };
+  if (!isValidId(o["agentId"])) return { ok: false, error: "agentId is not a valid id" };
+  return { ok: true, value: { agentId: o["agentId"] } };
+}

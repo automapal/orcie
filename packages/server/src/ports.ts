@@ -19,7 +19,22 @@ export type EventInput =
   | Omit<Extract<StreamEvent, { type: "message" }>, "id">
   | Omit<Extract<StreamEvent, { type: "conversation" }>, "id">;
 
+export interface AgentRow {
+  readonly id: string;
+  readonly name: string;
+  readonly providerId: string;
+  readonly model: string;
+  readonly dmId: string;
+}
+
 export interface Store {
+  agents(): AgentRow[];
+  agent(id: string): AgentRow | undefined;
+  agentForDm(conversationId: string): AgentRow | undefined;
+  /** Derives a unique id from the name and creates the owner DM. */
+  createAgent(input: { name: string; providerId: string; model: string }): AgentRow;
+  createRoom(input: { title: string; agentIds: readonly string[] }): ConversationView | "no-agent";
+  addRoomMember(roomId: string, agentId: string): "ok" | "no-room" | "no-agent";
   conversations(): ConversationView[];
   conversation(id: string): ConversationView | undefined;
   messages(conversationId: string, q: { topOnly?: boolean; before?: number; limit?: number }): MessageView[] | undefined;

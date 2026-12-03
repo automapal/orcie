@@ -188,6 +188,69 @@ describe("conversations and messages", () => {
   });
 });
 
+describe("agents and rooms", () => {
+  it("lists the seeded echo agent", async () => {
+    const s = await login();
+    const r = await j(await fetch(`${srv.url}/api/agents`, { headers: { cookie: s.cookie } }));
+    expect(r.agents.map((a: any) => a.id)).toEqual(["echo"]);
+    expect(r.agents[0]).toMatchObject({ kind: "container", providerId: "fake", dmId: "dm-echo" });
+  });
+
+  it("creates an agent with its own owner DM, and the fake provider answers in it", async () => {
+    const s = await login();
+    const r = await post("/api/agents", { name: "Research Bot", providerId: "fake" }, s);
+    expect(r.status).toBe(201);
+    const a = await j(r);
+    expect(a).toMatchObject({ id: "research-bot", name: "Research Bot", dmId: "dm-research-bot", status: "idle" });
+    const convs = await j(await fetch(`${srv.url}/api/conversations`, { headers: { cookie: s.cookie } }));
+    expect(convs.conversations.some((c: any) => c.id === "dm-research-bot" && c.kind === "owner-dm")).toBe(true);
+    await post("/api/conversations/dm-research-bot/messages", { text: "hi", clientMessageId: "q1" }, s);
+    await srv.idle();
+    const msgs = await j(await fetch(`${srv.url}/api/conversations/dm-research-bot/messages`, { headers: { cookie: s.cookie } }));
+    expect(msgs.messages[1]).toMatchObject({ senderId: "research-bot", senderName: "Research Bot", text: "echo: hi" });
+  });
+
+  it("derives unique ids for equal names", async () => {
+    const s = await login();
+    const a = await j(await post("/api/agents", { name: "Dup", providerId: "fake" }, s));
+    const b = await j(await post("/api/agents", { name: "Dup", providerId: "fake" }, s));
+    expect(a.id).toBe("dup");
+    expect(b.id).not.toBe(a.id);
+  });
+
+  it("rejects bad agent bodies with 400 and creates nothing", async () => {
+    const s = await login();
+    for (const body of [
+      { name: "", providerId: "fake" }, { name: "x".repeat(41), providerId: "fake" }, { name: "a/b", providerId: "fake" },
+      { name: "ok", providerId: "nope" }, { name: "ok", providerId: "fake", role: "owner" }, { providerId: "fake" },
+    ]) {
+      const r = await post("/api/agents", body, s);
+      expect(r.status, JSON.stringify(body)).toBe(400);
+    }
+    const list = await j(await fetch(`${srv.url}/api/agents`, { headers: { cookie: s.cookie } }));
+    expect(list.agents).toHaveLength(1);
+  });
+
+  it("creates a room with agents, adds a member, and refuses unknown agents", async () => {
+    const s = await login();
+    await post("/api/agents", { name: "Bo", providerId: "fake" }, s);
+    const r = await post("/api/rooms", { title: "Plans", agentIds: ["echo"] }, s);
+    expect(r.status).toBe(201);
+    const room = await j(r);
+    expect(room).toMatchObject({ kind: "room", title: "Plans" });
+    const add = await post(`/api/rooms/${room.id}/members`, { agentId: "bo" }, s);
+    expect(add.status).toBe(200);
+    expect((await post(`/api/rooms/${room.id}/members`, { agentId: "ghost" }, s)).status).toBe(404);
+    expect((await post("/api/rooms", { title: "X", agentIds: ["ghost"] }, s)).status).toBe(404);
+    expect((await post("/api/rooms", { title: "", agentIds: [] }, s)).status).toBe(400);
+    expect((await post("/api/rooms/dm-echo/members", { agentId: "bo" }, s)).status).toBe(404);
+  });
+
+  it("needs a session", async () => {
+    expect((await fetch(`${srv.url}/api/agents`)).status).toBe(401);
+  });
+});
+
 describe("stream", () => {
   async function readEvents(headers: Record<string, string>, until: (ev: any[]) => boolean) {
     const ctl = new AbortController();

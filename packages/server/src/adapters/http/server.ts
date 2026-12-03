@@ -3,12 +3,15 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import type { AddressInfo } from "node:net";
-import { M1_ROUTES, isValidId, isValidSeq, type RoutePolicy, type SessionBody } from "@orcie/contract";
+import { M1_ROUTES, isValidId, isValidSeq, type AgentView, type RoutePolicy, type SessionBody } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
-import { FakeAi } from "../fake-ai.js";
+import { FakeProvider } from "../fake-provider.js";
+import { openSqliteSessions } from "../sqlite-sessions.js";
+import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
-import type { AiAdapter, Clock, Store } from "../../ports.js";
+import { parseAddMember, parseCreateAgent, parseCreateRoom } from "../../domain/agents.js";
+import type { AgentRow, Clock, ProviderRegistry, Store } from "../../ports.js";
 
 export interface ServerOptions {
   readonly port: number;
@@ -18,7 +21,8 @@ export interface ServerOptions {
   /** Test-only fake sign-in as the owner. Refused in public mode and from non-local requests. */
   readonly testLogin?: boolean;
   readonly publicMode?: boolean;
-  readonly ai?: AiAdapter;
+  /** Providers by id. Defaults to the fake provider only. */
+  readonly providers?: ProviderRegistry;
   readonly clock?: Clock;
 }
 
@@ -41,6 +45,7 @@ const MIME: Record<string, string> = {
 };
 const BODY_LIMIT = 64 * 1024;
 const REPLAY_WINDOW = 1000;
+const agentView = (a: AgentRow): AgentView => ({ id: a.id, name: a.name, kind: "container", providerId: a.providerId, model: a.model, status: "idle", dmId: a.dmId });
 const TEST_LOGIN: RoutePolicy = { method: "POST", pattern: "/api/test/login", access: "local" };
 
 export async function startServer(opts: ServerOptions): Promise<RunningServer> {
@@ -52,7 +57,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   }
   const clock: Clock = opts.clock ?? { now: () => new Date() };
   const store = openSqliteStore(opts.dataDir, clock);
-  const ai = opts.ai ?? new FakeAi();
+  const providers = opts.providers ?? (() => { const r = createProviderRegistry(); r.register(new FakeProvider()); return r; })();
+  const sessions2 = openSqliteSessions(opts.dataDir);
   const registry = createRouteRegistry();
   for (const p of M1_ROUTES) registry.register(p);
   if (opts.testLogin) registry.register(TEST_LOGIN);
@@ -123,10 +129,19 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     res.end(req.method === "HEAD" ? undefined : data);
   }
 
+  /** A post in an agent's owner DM starts one turn on that agent's provider. Fails closed. */
   function agentReply(conversationId: string, prompt: string) {
+    const agent = store.agentForDm(conversationId);
+    if (!agent) return;
     const p = (async () => {
-      const text = await ai.reply(prompt);
-      store.append({ conversationId, senderId: "echo", senderName: "echo", senderRole: "agent", text });
+      const found = await providers.resolve(agent.providerId);
+      if (!found.ok) return; // unknown provider or login required: no turn, no fallback (ARCHITECTURE section 13)
+      const prior = sessions2.get(agent.id, conversationId);
+      const turn = found.provider.runTurn({ sessionRef: prior?.ref, prompt, model: agent.model });
+      let text = "";
+      for await (const ev of turn) if (ev.type === "text") text += ev.text;
+      sessions2.put(agent.id, conversationId, await turn.session, false);
+      if (text.trim()) store.append({ conversationId, senderId: agent.id, senderName: agent.name, senderRole: "agent", text });
     })().catch(() => undefined).finally(() => pending.delete(p));
     pending.add(p);
   }
@@ -262,6 +277,30 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const t = store.thread(id!, seq);
           return t ? send(res, 200, t) : notFound(res);
         }
+        case "GET /api/agents": return send(res, 200, { agents: store.agents().map(agentView) });
+        case "POST /api/agents": {
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const parsed = parseCreateAgent(body.value, providers.ids());
+          if (!parsed.ok) return send(res, 400, { error: parsed.error });
+          return send(res, 201, agentView(store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: parsed.value.model ?? parsed.value.providerId })));
+        }
+        case "POST /api/rooms": {
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const parsed = parseCreateRoom(body.value);
+          if (!parsed.ok) return send(res, 400, { error: parsed.error });
+          const room = store.createRoom(parsed.value);
+          return room === "no-agent" ? notFound(res) : send(res, 201, room);
+        }
+        case "POST /api/rooms/:id/members": {
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const parsed = parseAddMember(body.value);
+          if (!parsed.ok) return send(res, 400, { error: parsed.error });
+          const r = store.addRoomMember(id!, parsed.value.agentId);
+          return r === "ok" ? send(res, 200, store.conversation(id!)) : notFound(res);
+        }
         default: return send(res, 501, { error: "not_implemented" }); // search and files come later
       }
     } catch {
@@ -281,6 +320,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       server.closeAllConnections();
       await new Promise<void>((ok) => server.close(() => ok()));
       store.close();
+      sessions2.close();
     },
   };
 }

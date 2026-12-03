@@ -69,3 +69,8 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 - Basis: docs/ARCHITECTURE.md section 13 and D25 (platform credentials apart from the vault, one file each, mode 600, outside the repo); docs/spec 07 section 5b and 09 section 1.
 - Files: `packages/server/src/{ports.ts,adapters/file-credentials.ts}`, `packages/server/test/credentials.test.ts`.
 - Written from the spec and architecture only. Folder layout and the permission re-check on read are new decisions.
+
+## Agents, rooms and provider-driven DM turns (automapal-backend-dev)
+- Basis: docs/spec 01 (conversation kinds, rooms), 02 (agent kinds, hiring basics); docs/ARCHITECTURE.md sections 11, 12, 13 and L1.2.
+- Files: `packages/server/src/domain/agents.ts`, agent and room tables in `adapters/sqlite-store.ts`, handlers in `adapters/http/server.ts`, tests in `packages/server/test/server.e2e.test.ts`.
+- Written from the spec only. Id derivation, route bodies and the fail-closed turn are new decisions.
