@@ -507,6 +507,44 @@ describe("clock control and session expiry", () => {
   });
 });
 
+describe("hiring caps on the web route", () => {
+  it("refuses a create past the total cap with 429, creating nothing", async () => {
+    const d = dir + "-cap";
+    const capped = await startServer({ port: 0, dataDir: d, testLogin: true, hireCaps: { maxAgents: 3, perHour: 100 } });
+    const tok = readFileSync(join(d, "service-token"), "utf8").trim();
+    const l = await fetch(`${capped.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tok}` }, body: JSON.stringify({ as: "owner" }) });
+    const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const csrf = (await j(await fetch(`${capped.url}/api/session`, { headers: { cookie } }))).csrfToken;
+    const make = (name: string) => fetch(`${capped.url}/api/agents`, { method: "POST", headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, body: JSON.stringify({ name, providerId: "fake" }) });
+    expect((await make("One")).status).toBe(201);
+    expect((await make("Two")).status).toBe(201); // echo + 2 = 3
+    const third = await make("Three");
+    expect(third.status).toBe(429);
+    const list = await j(await fetch(`${capped.url}/api/agents`, { headers: { cookie } }));
+    expect(list.agents).toHaveLength(3);
+    await capped.stop();
+    rmSync(d, { recursive: true, force: true });
+  });
+
+  it("refuses past the hourly cap, and allows again once the hour has passed", async () => {
+    const d = dir + "-hr";
+    const s2 = await startServer({ port: 0, dataDir: d, testLogin: true, hireCaps: { maxAgents: 40, perHour: 3 } });
+    const tok = readFileSync(join(d, "service-token"), "utf8").trim();
+    const l = await fetch(`${s2.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tok}` }, body: JSON.stringify({ as: "owner" }) });
+    const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const csrf = (await j(await fetch(`${s2.url}/api/session`, { headers: { cookie } }))).csrfToken;
+    const make = (name: string) => fetch(`${s2.url}/api/agents`, { method: "POST", headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, body: JSON.stringify({ name, providerId: "fake" }) });
+    expect((await make("H1")).status).toBe(201);
+    expect((await make("H2")).status).toBe(201); // echo + 2 this hour = 3
+    expect((await make("H3")).status).toBe(429);
+    await fetch(`${s2.url}/api/test/clock`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tok}` }, body: JSON.stringify({ advanceMs: 61 * 60_000 }) });
+    const cookie2 = cookie; // a session survives an hour
+    expect((await fetch(`${s2.url}/api/agents`, { method: "POST", headers: { "content-type": "application/json", cookie: cookie2, "x-csrf-token": csrf }, body: JSON.stringify({ name: "H3", providerId: "fake" }) })).status).toBe(201);
+    await s2.stop();
+    rmSync(d, { recursive: true, force: true });
+  });
+});
+
 describe("providers list", () => {
   it("lists the registered providers with their login state, owner only", async () => {
     expect((await fetch(`${srv.url}/api/providers`)).status).toBe(401);

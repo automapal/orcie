@@ -5,6 +5,17 @@ import type { HiringTools } from "./agent-tools.js";
 import { agentNameKey, parseCreateAgent, parseCreateRoom } from "./agents.js";
 import type { HostResources } from "./resources.js";
 
+/** Spec 02.3: a cap on total agents and on hires per hour. Both are configurable defaults (00.4.9). */
+export const HIRE_CAPS = { maxAgents: 40, perHour: 10 } as const;
+export type HireCaps = { maxAgents: number; perHour: number };
+
+/** Why a hire must be refused now, or undefined. Shared by HR's tool and the web route. */
+export function checkHireCaps(store: Pick<Store, "agents" | "agentsCreatedSince">, now: Date, caps: HireCaps = HIRE_CAPS): string | undefined {
+  if (store.agents().length >= caps.maxAgents) return `this workspace can have at most ${caps.maxAgents} agents`;
+  if (store.agentsCreatedSince(new Date(now.getTime() - 3600_000)) >= caps.perHour) return `at most ${caps.perHour} agents can be hired per hour; try again later`;
+  return undefined;
+}
+
 export function createHiring(d: {
   store: Store;
   providerIds: () => readonly string[];
@@ -13,6 +24,7 @@ export function createHiring(d: {
   clock: Clock;
   /** Starts a hired agent's container (fire and forget). */
   started?: (agentId: string) => void;
+  caps?: HireCaps;
 }): HiringTools {
   const refuse = (ctx: ToolContext, name: string, reason: string): never => {
     d.audit.record({ kind: "hr.refused", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `${name}: ${reason}` }, d.clock.now());
@@ -29,6 +41,8 @@ export function createHiring(d: {
         const parsed = parseCreateAgent(raw, d.providerIds(), d.host);
         if (!parsed.ok) return refuse(ctx, name, parsed.error);
         if (d.store.agents().some((a) => agentNameKey(a.name) === agentNameKey(parsed.value.name))) return refuse(ctx, name, "an agent with that name exists");
+        const capped = checkHireCaps(d.store, d.clock.now(), d.caps);
+        if (capped) return refuse(ctx, name, capped);
         const a = d.store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: parsed.value.model ?? caller.model, ...(parsed.value.resources ?? {}) });
         d.audit.record({ kind: "hr.hired", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `hired ${a.id}` }, d.clock.now());
         d.started?.(a.id);

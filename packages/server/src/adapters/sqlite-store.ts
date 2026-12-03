@@ -45,11 +45,13 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   if (!agentCols.includes("role")) db.exec("ALTER TABLE agents ADD COLUMN role TEXT NOT NULL DEFAULT 'worker'");
   if (!agentCols.includes("cpus")) db.exec("ALTER TABLE agents ADD COLUMN cpus REAL NOT NULL DEFAULT 1");
   if (!agentCols.includes("memory_mb")) db.exec("ALTER TABLE agents ADD COLUMN memory_mb INTEGER NOT NULL DEFAULT 2048");
+  // When an agent was created, for the hourly hiring cap (spec 02.3). Older rows have none and never count as recent.
+  if (!agentCols.includes("created_at")) db.exec("ALTER TABLE agents ADD COLUMN created_at TEXT NOT NULL DEFAULT ''");
   const seed = db.prepare("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title) VALUES (?, ?, ?, ?)");
   seed.run(workspaceId, "dm-echo", "owner-dm", "echo");
   seed.run(workspaceId, "general", "room", "General");
-  db.prepare("INSERT OR IGNORE INTO agents (workspace_id, id, name, provider_id, model, dm_id) VALUES (?,?,?,?,?,?)")
-    .run(workspaceId, "echo", "echo", "fake", "fake", "dm-echo");
+  db.prepare("INSERT OR IGNORE INTO agents (workspace_id, id, name, provider_id, model, dm_id, created_at) VALUES (?,?,?,?,?,?,?)")
+    .run(workspaceId, "echo", "echo", "fake", "fake", "dm-echo", clock.now().toISOString());
 
   const listeners = new Set<(id: number, json: string) => void>();
   const view = (r: MsgRow, extra?: { replyCount: number; lastReplyAt: string | null }): MessageView => ({
@@ -113,7 +115,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       const dmId = `dm-${id}`;
       db.exec("BEGIN IMMEDIATE");
       try {
-        q("INSERT INTO agents (workspace_id, id, name, provider_id, model, dm_id, role, cpus, memory_mb) VALUES (?,?,?,?,?,?,?,?,?)").run(workspaceId, id, name, providerId, model, dmId, role, cpus, memoryMb);
+        q("INSERT INTO agents (workspace_id, id, name, provider_id, model, dm_id, role, cpus, memory_mb, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)").run(workspaceId, id, name, providerId, model, dmId, role, cpus, memoryMb, clock.now().toISOString());
         q("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title) VALUES (?,?,?,?)").run(workspaceId, dmId, "owner-dm", name);
         db.exec("COMMIT");
       } catch (e) {
@@ -121,6 +123,9 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
         throw e;
       }
       return { id, name, providerId, model, dmId, role, cpus, memoryMb };
+    },
+    agentsCreatedSince(since) {
+      return (q("SELECT COUNT(*) AS n FROM agents WHERE workspace_id=? AND created_at >= ?").get(workspaceId, since.toISOString()) as { n: number }).n;
     },
     ensureHr(providerId, model) {
       const existing = this.agent("hr");

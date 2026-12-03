@@ -185,3 +185,29 @@ describe("HR hiring: each guard holds on its own (QA)", () => {
     expect(store.conversations().some((c) => c.title === "t")).toBe(false);
   });
 });
+
+describe("hiring caps (spec 02.3: 40 agents in total, 10 hires an hour, both configurable)", () => {
+  it("refuses a hire past the hourly cap and audits it, then allows it an hour later", async () => {
+    const { checkHireCaps } = await import("../src/domain/hiring.js");
+    const now = new Date("2026-12-03T12:00:00Z");
+    for (let i = 0; i < 9; i++) store.createAgent({ name: `A${i}`, providerId: "fake", model: "m" });
+    // echo (seeded) + 9 just now: the seeded agent counts too, so 10 creations in the last hour
+    expect(checkHireCaps(store, now, { maxAgents: 40, perHour: 10 })).toMatch(/hour/);
+    expect(checkHireCaps(store, new Date(now.getTime() + 61 * 60_000 + 1), { maxAgents: 40, perHour: 10 })).toBeUndefined();
+  });
+  it("refuses past the total cap whatever the time", async () => {
+    const { checkHireCaps } = await import("../src/domain/hiring.js");
+    for (let i = 0; i < 4; i++) store.createAgent({ name: `B${i}`, providerId: "fake", model: "m" });
+    const later = new Date("2027-01-01T00:00:00Z");
+    expect(checkHireCaps(store, later, { maxAgents: 5, perHour: 100 })).toMatch(/at most 5/);
+    expect(checkHireCaps(store, later, { maxAgents: 6, perHour: 100 })).toBeUndefined();
+  });
+  it("HR's hire_agent hits the same cap and writes an hr.refused row", async () => {
+    const hr = store.ensureHr("fake");
+    for (let i = 0; i < 8; i++) store.createAgent({ name: `C${i}`, providerId: "fake", model: "m" });
+    script = hire({ name: "OneTooMany" }); // echo + hr + 8 = 10 this hour
+    say(hr.dmId, "hire one more"); await router.idle();
+    expect(store.agent("onetoomany")).toBeUndefined();
+    expect(refusals().some((e) => /hour/.test(e.detail))).toBe(true);
+  });
+});

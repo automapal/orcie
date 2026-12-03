@@ -14,7 +14,7 @@ import { cpus, totalmem } from "node:os";
 import type { HostResources } from "../../domain/resources.js";
 import { agentNameKey, parseAddMember, parseCreateAgent, parseCreateRoom } from "../../domain/agents.js";
 import { createToolHandlers } from "../../domain/agent-tools.js";
-import { createHiring } from "../../domain/hiring.js";
+import { checkHireCaps, createHiring, type HireCaps } from "../../domain/hiring.js";
 import { createRouter } from "../../domain/conversation-router.js";
 import { openSqliteAudit } from "../sqlite-audit.js";
 import { openSqliteDelivery } from "../sqlite-delivery.js";
@@ -41,6 +41,8 @@ export interface ServerOptions {
   readonly hrProviderId?: string;
   /** The HR agent's model; defaults to the provider id (right for the fake provider only). */
   readonly hrModel?: string;
+  /** Spec 02.3 hiring caps; defaults 40 agents in total and 10 hires an hour. */
+  readonly hireCaps?: HireCaps;
   /** Session limits in milliseconds. Defaults: 14 days idle, 30 days after sign-in. */
   readonly sessionIdleMs?: number;
   readonly sessionMaxMs?: number;
@@ -131,7 +133,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const delivery = openSqliteDelivery(opts.dataDir, workspaceId);
   const audit = openSqliteAudit(opts.dataDir, workspaceId);
   const hiring = createHiring({
-    store, providerIds: () => providers.ids(), host: hostSize, audit, clock,
+    store, providerIds: () => providers.ids(), host: hostSize, audit, clock, ...(opts.hireCaps ? { caps: opts.hireCaps } : {}),
     started: (id) => {
       if (!opts.containers) return;
       const p = opts.containers.ensure(id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
@@ -453,6 +455,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const parsed = parseCreateAgent(body.value, providers.ids(), hostSize);
           if (!parsed.ok) return send(res, 400, { error: parsed.error });
           if (store.agents().some((a) => agentNameKey(a.name) === agentNameKey(parsed.value.name))) return send(res, 409, { error: "an agent with that name exists" });
+          const capped = checkHireCaps(store, clock.now(), opts.hireCaps);
+          if (capped) { audit.record({ kind: "hire.refused", detail: capped }, clock.now()); return send(res, 429, { error: capped }); }
           const created = store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: parsed.value.model ?? parsed.value.providerId, ...(parsed.value.resources ? parsed.value.resources : {}) });
           // Start the container now so the first turn is quick; a failure is retried by the first turn.
           if (opts.containers) {

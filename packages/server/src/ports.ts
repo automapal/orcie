@@ -43,6 +43,8 @@ export interface Store {
   createAgent(input: { name: string; providerId: string; model: string; role?: "hr" | "worker"; cpus?: number; memoryMb?: number }): AgentRow;
   /** Creates the HR agent (id "hr", DM "dm-hr") once; later calls return it unchanged. */
   ensureHr(providerId: string, model?: string): AgentRow;
+  /** Agents created at or after this time (for the hourly hiring cap). */
+  agentsCreatedSince(since: Date): number;
   createRoom(input: { title: string; agentIds: readonly string[] }): ConversationView | "no-agent";
   addRoomMember(roomId: string, agentId: string): "ok" | "no-room" | "no-agent";
   conversations(): ConversationView[];
