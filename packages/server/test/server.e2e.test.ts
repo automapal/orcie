@@ -240,7 +240,7 @@ describe("stream", () => {
     const all = await readEvents({ cookie: s.cookie, "last-event-id": "0" }, (e) => e.filter((x) => x.type === "message").length >= 2);
     const msgs = all.filter((x) => x.type === "message");
     expect(msgs.map((x) => x.message.text)).toEqual(["one", "two"]);
-    const rest = await readEvents({ cookie: s.cookie, "last-event-id": String(msgs[0].id) }, (e) => e.length >= 1);
+    const rest = await readEvents({ cookie: s.cookie, "last-event-id": String(msgs[0].id) }, (e) => e.some((x) => x.type === "message"));
     expect(rest.filter((x) => x.type === "message").map((x) => x.message.text)).toEqual(["two"]);
   });
 
