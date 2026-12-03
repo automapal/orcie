@@ -102,7 +102,4 @@ test("separate sessions, memory only through the block, addressing, and no secre
   }
 });
 
-// Needs `npm run down` / `up` on one data folder (L1.5): after a restart, the conversations, sessions (a
-// resumed DM turn has sessionIn equal to its earlier sessionOut), memory and notes are all still there, and
-// a resume with an old Last-Event-ID gets resync or skips no event.
-test.fixme("everything survives down and up on the same data folder", async () => {});
+// Restart (down and up, memory, sessions, event replay) is covered in restart.spec.ts.
