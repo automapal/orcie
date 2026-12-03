@@ -1,13 +1,15 @@
 import type { ThreadSummary } from "./conversations.js";
 import type { UploadResponse } from "./index.js";
 
-// Push stream (SSE). Spec 08 section 1 and 04 section 1. Every event carries an id that is
-// monotonic within one server run, so a client can resume with Last-Event-ID.
+// Push stream (SSE). Spec 08 section 1 and 04 section 1. Every event carries an integer id that
+// only grows, also across server restarts: the server keeps a durable high-water mark and starts
+// above it after a restart, so a client's Last-Event-ID is never ahead of a fresh server in a
+// way that hides events.
 //
-// Ids may restart lower after a server restart. The server therefore sends `resync` itself when a
-// client's Last-Event-ID is older than the replay window or does not belong to this run, and a
-// client must act on `resync` and `session-revoked` whatever their id, before any "already seen"
-// check. Ordinary events with an id at or below the last seen one are ignored.
+// A client that resumes with a Last-Event-ID that is outside the replay window, or higher than
+// anything the server has issued, gets `resync`. A client must act on `resync` and
+// `session-revoked` whatever their id, before any "already seen" check, as a safety net. Ordinary
+// events with an id at or below the last seen one are ignored.
 
 export interface MessageView {
   readonly conversationId: string;
