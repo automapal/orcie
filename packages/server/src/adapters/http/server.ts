@@ -34,6 +34,8 @@ export interface ServerOptions {
 export interface RunningServer {
   readonly url: string;
   readonly store: Store;
+  /** A one-time owner sign-in link for this machine (spec 04 section 1). Valid for ten minutes, once. */
+  newSignInLink(): string;
   stop(): Promise<void>;
   /** Waits for background work (the fake agent's replies). */
   idle(): Promise<void>;
@@ -51,6 +53,8 @@ const MIME: Record<string, string> = {
 const BODY_LIMIT = 64 * 1024;
 const REPLAY_WINDOW = 1000;
 const agentView = (a: AgentRow): AgentView => ({ id: a.id, name: a.name, kind: "container", providerId: a.providerId, model: a.model, status: "idle", dmId: a.dmId });
+const LOCAL_SIGNIN: RoutePolicy = { method: "GET", pattern: "/api/local-signin", access: "local" };
+const SIGNIN_TTL_MS = 10 * 60_000;
 const TEST_LOGIN: RoutePolicy = { method: "POST", pattern: "/api/test/login", access: "local" };
 
 export async function startServer(opts: ServerOptions): Promise<RunningServer> {
@@ -67,10 +71,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const sessionStore = openSqliteSessions(opts.dataDir, workspaceId);
   const registry = createRouteRegistry();
   for (const p of M1_ROUTES) registry.register(p);
+  registry.register(LOCAL_SIGNIN);
   if (opts.testLogin) registry.register(TEST_LOGIN);
 
   const sessions = new Map<string, { csrf: string }>(); // key: sha256 of the cookie token
   const hash = (t: string) => createHash("sha256").update(t).digest("hex");
+  const signInTokens = new Map<string, number>(); // sha256 of the token -> expiry (ms since epoch)
   const pending = new Set<Promise<void>>();
   const streams = new Set<ServerResponse>();
   const webRoot = opts.webDir && existsSync(opts.webDir) ? realpathSync(opts.webDir) : undefined;
@@ -228,6 +234,19 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       switch (key) {
         case "GET /api/health": return send(res, 200, { ok: true });
         case "GET /api/status": return send(res, 200, { version: process.env["ORCIE_VERSION"] ?? "0.0.0", build: process.env["ORCIE_BUILD"] ?? "dev" });
+        case "GET /api/local-signin": {
+          // Local requests only; a session cookie alone is not enough. Wrong, expired and reused tokens look the same.
+          if (!local) return send(res, 401);
+          const token = url.searchParams.get("token") ?? "";
+          const key = hash(token);
+          const expiry = signInTokens.get(key);
+          if (token === "" || expiry === undefined || expiry < clock.now().getTime()) return send(res, 401);
+          signInTokens.delete(key);
+          const sid = randomBytes(32).toString("base64url");
+          sessions.set(hash(sid), { csrf: randomBytes(24).toString("base64url") });
+          res.writeHead(303, { Location: "/", "Set-Cookie": `sid=${sid}; Path=/; HttpOnly; SameSite=Strict`, "Content-Length": 0 });
+          return res.end();
+        }
         case "POST /api/test/login": {
           if (!local) return send(res, 401);
           const body = await readJson(req);
@@ -330,6 +349,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   return {
     url: `http://${urlHost}:${addr.port}`,
     store,
+    newSignInLink() {
+      const token = randomBytes(32).toString("base64url");
+      signInTokens.set(hash(token), clock.now().getTime() + SIGNIN_TTL_MS);
+      return `http://${urlHost}:${addr.port}/api/local-signin?token=${token}`;
+    },
     async idle() { while (pending.size > 0) await Promise.allSettled([...pending]); },
     async stop() {
       for (const s of streams) s.end();

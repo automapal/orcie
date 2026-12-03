@@ -98,3 +98,8 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 - Basis: docs/ARCHITECTURE.md section 13 and L1.2, L1.3 (create agent starts its container, turns run through the provider, session per conversation); docs/spec 02 sections 4 to 5 (recreate on missing or outdated container, each agent's own unique token, only its own provider's token).
 - Files: `packages/server/src/domain/agent-containers.ts`, `packages/server/src/main.ts`, `packages/server/src/adapters/http/server.ts`, `packages/server/test/agent-wiring.test.ts`.
 - Written from the spec and architecture only. The `ORCIE_AGENT_IMAGE` switch, the `agent` credential kind and the lazy ensure before each turn are new decisions.
+
+## Local owner sign-in link (automapal-backend-dev)
+- Basis: docs/spec 04 section 1 ("a local-only owner sign-in link (command line) exists for first setup and recovery; it works only from the same machine, never through the public tunnel"); docs/ARCHITECTURE.md L1.2.
+- Files: `GET /api/local-signin` and `newSignInLink()` in `packages/server/src/adapters/http/server.ts`, the printed link in `src/main.ts`, tests in `test/server.e2e.test.ts`.
+- Written from the spec only. Token lifetime (10 minutes), single use and the 303 redirect are new decisions.

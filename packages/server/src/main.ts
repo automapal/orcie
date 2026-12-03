@@ -36,6 +36,7 @@ const server = await startServer({
   publicMode: env["ORCIE_PUBLIC_MODE"] === "1",
 });
 console.log(`orcie listening on ${server.url}`);
+console.log(`Open this one-time sign-in link in your browser (valid for 10 minutes, works once, this machine only):\n${server.newSignInLink()}`);
 const stop = () => void server.stop().then(() => process.exit(0));
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);

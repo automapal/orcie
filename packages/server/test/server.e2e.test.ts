@@ -227,6 +227,59 @@ describe("raw request paths", () => {
   });
 });
 
+describe("local sign-in link", () => {
+  const link = (t: string, h: Record<string, string> = {}) =>
+    fetch(`${srv.url}/api/local-signin?token=${encodeURIComponent(t)}`, { redirect: "manual", headers: h });
+  const tokenOf = (url: string) => new URL(url).searchParams.get("token")!;
+
+  it("signs in once from a local request and redirects to the app", async () => {
+    const url = srv.newSignInLink();
+    expect(url.startsWith(srv.url)).toBe(true);
+    const r = await link(tokenOf(url));
+    expect(r.status).toBe(303);
+    expect(r.headers.get("location")).toBe("/");
+    const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    expect((r.headers.get("set-cookie") ?? "")).toMatch(/HttpOnly/i);
+    const me = await fetch(`${srv.url}/api/session`, { headers: { cookie } });
+    expect(me.status).toBe(200);
+    const again = await link(tokenOf(url));
+    expect(again.status).toBe(401);
+    expect(again.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("works without the test-login flag", async () => {
+    const off = await startServer({ port: 0, dataDir: dir + "-sl" });
+    const t = tokenOf(off.newSignInLink());
+    const r = await fetch(`${off.url}/api/local-signin?token=${t}`, { redirect: "manual" });
+    expect(r.status).toBe(303);
+    await off.stop();
+    rmSync(dir + "-sl", { recursive: true, force: true });
+  });
+
+  it("refuses a wrong, missing or forwarded request, and an expired token", async () => {
+    expect((await link("nope")).status).toBe(401);
+    expect((await fetch(`${srv.url}/api/local-signin`, { redirect: "manual" })).status).toBe(401);
+    const t = tokenOf(srv.newSignInLink());
+    expect((await link(t, { "x-forwarded-for": "1.2.3.4" })).status).toBe(401);
+    // the forwarded attempt must not have used the token up
+    expect((await link(t)).status).toBe(303);
+    let now = new Date("2026-12-03T10:00:00Z");
+    const timed = await startServer({ port: 0, dataDir: dir + "-t", clock: { now: () => now } });
+    const tt = tokenOf(timed.newSignInLink());
+    now = new Date(now.getTime() + 11 * 60_000);
+    expect((await fetch(`${timed.url}/api/local-signin?token=${tt}`, { redirect: "manual" })).status).toBe(401);
+    await timed.stop();
+    rmSync(dir + "-t", { recursive: true, force: true });
+  });
+
+  it("is not a way to sign in with a session cookie alone, and carries no token in responses", async () => {
+    const s = await login();
+    const r = await fetch(`${srv.url}/api/local-signin?token=x`, { redirect: "manual", headers: { cookie: s.cookie, "x-forwarded-for": "9.9.9.9" } });
+    expect(r.status).toBe(401);
+    expect(await r.text()).not.toContain("x");
+  });
+});
+
 describe("agents and rooms", () => {
   it("lists the seeded echo agent", async () => {
     const s = await login();
