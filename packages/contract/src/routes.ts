@@ -2,6 +2,8 @@ import type { RoutePolicy } from "./index.js";
 
 /**
  * M1 route table. Anything not listed is owner-only (default deny, spec 04 section 4).
+ * An owner whose second factor is still pending is refused on every route except `session`
+ * and `health` (spec 04 section 2).
  * Access meaning:
  *   health  - data-free, the only public route
  *   local   - no sign-in only for a local request (loopback socket, local Host, no proxy

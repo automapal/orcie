@@ -10,33 +10,33 @@ export interface MessageView {
   readonly seq: number;
   /** Real sender, stamped by the platform. */
   readonly senderId: string;
-  /** Sanitized display name for the author chip (spec 04 section 5). */
+  /**
+   * Server-sanitized display name for the author chip (spec 04 section 5): a name equal to the
+   * owner, an agent, a room, "user" or "system" gets " (member)", mixed-script look-alikes are
+   * replaced. Clients render it as plain text and never derive a name from anything else.
+   */
   readonly senderName: string;
   readonly senderRole: "owner" | "member" | "agent" | "system";
   /** Raw markdown. Clients render it as text and sanitize; the server never sends HTML. */
   readonly text: string;
   readonly createdAt: string;
-  readonly tainted: boolean;
-  /** Files attached to this message. Clients choose inline image or download from contentType. */
+  /**
+   * Owner views only. The server must omit this field for members and viewers; it is never sent
+   * to them (spec 04 section 5).
+   */
+  readonly tainted?: boolean;
+  /**
+   * Files attached to this message. Each url is a same-origin path under the API prefix and is
+   * checked against the grant of this message's conversation. Clients choose inline image or
+   * download from contentType.
+   */
   readonly attachments: readonly UploadResponse[];
-  /** Agent narration and tool calls, shown collapsed. Raw text; clients render it as text. */
-  readonly workLog?: readonly WorkLogEntry[];
   /** Top-level message number when this is a thread reply (a reply to a reply uses the same one). */
   readonly parentSeq?: number;
   /** Top-level messages only: replies so far and the time of the latest. */
   readonly replyCount?: number;
   readonly lastReplyAt?: string | null;
 }
-
-export interface WorkLogEntry {
-  readonly kind: "narration" | "tool";
-  /** Tool name when kind is "tool". */
-  readonly tool?: string;
-  readonly text: string;
-}
-
-/** Fixed notice codes. Clients map a code to their own text and never render server text as HTML. */
-export type NoticeCode = "paused-fan-out" | "budget-stop" | "agent-failed" | "approval-expired";
 
 interface Base {
   readonly id: number;
@@ -50,10 +50,6 @@ export type StreamEvent =
   | (Base & { readonly type: "message"; readonly message: MessageView; readonly thread?: ThreadSummary })
   | (Base & { readonly type: "conversation"; readonly conversationId: string; readonly unread: number })
   | (Base & { readonly type: "agent"; readonly agentId: string; readonly status: AgentStatus })
-  /** Typing indicator: an agent started or stopped working in a conversation. Transient, not stored. */
-  | (Base & { readonly type: "typing"; readonly conversationId: string; readonly agentId: string; readonly on: boolean })
-  /** Platform notice such as a paused fan-out. Carries a code, not text. */
-  | (Base & { readonly type: "notice"; readonly conversationId: string; readonly code: NoticeCode })
   /** The session was revoked or the person disabled; the server closes the stream next. */
   | (Base & { readonly type: "session-revoked" })
   /** Last-Event-ID is older than the replay window: refetch lists and message tails. */

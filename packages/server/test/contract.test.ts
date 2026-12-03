@@ -50,8 +50,6 @@ describe("stream events", () => {
         case "message": return `m${ev.message.seq}`;
         case "conversation": return `c${ev.unread}`;
         case "agent": return ev.status;
-        case "typing": return ev.on ? "typing" : "idle";
-        case "notice": return ev.code;
         case "session-revoked": return "revoked";
         case "resync": return "resync";
         default: return assertNever(ev);
@@ -84,7 +82,7 @@ describe("conversations and threads", () => {
       thread,
       message: {
         conversationId: "c1", seq: 8, senderId: "u", senderName: "Owner", senderRole: "owner", text: "hi", attachments: [],
-        createdAt: "2026-12-03T10:00:00Z", tainted: false, parentSeq: 3,
+        createdAt: "2026-12-03T10:00:00Z", parentSeq: 3,
       },
     };
     expect(ev.type === "message" && ev.thread?.replyCount).toBe(2);
@@ -93,22 +91,17 @@ describe("conversations and threads", () => {
   });
 });
 
-describe("message view and transient events", () => {
-  it("carries author name, attachments and a work log", () => {
+describe("message view", () => {
+  it("carries author name and attachments; tainted is optional (owner views only)", () => {
     const ev: StreamEvent = {
       id: 3, type: "message",
       message: {
         conversationId: "c1", seq: 1, senderId: "a1", senderName: "Ada", senderRole: "agent", text: "done",
-        createdAt: "2026-12-03T10:00:00Z", tainted: false,
+        createdAt: "2026-12-03T10:00:00Z",
         attachments: [{ url: "/api/files/f1", contentType: "image/png", name: "x.png", size: 10 }],
-        workLog: [{ kind: "tool", tool: "search", text: "searched" }],
       },
     };
     expect(ev.type === "message" && ev.message.attachments[0]?.contentType).toBe("image/png");
-  });
-  it("has typing and notice events with fixed codes", () => {
-    const t: StreamEvent = { id: 4, type: "typing", conversationId: "c1", agentId: "a1", on: true };
-    const n: StreamEvent = { id: 5, type: "notice", conversationId: "c1", code: "paused-fan-out" };
-    expect([t.type, n.type]).toEqual(["typing", "notice"]);
+    expect(ev.type === "message" && ev.message.tainted).toBeUndefined();
   });
 });
