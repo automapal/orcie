@@ -6,6 +6,7 @@ on:
   pull_request:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: false
@@ -22,10 +23,24 @@ jobs:
           ORCIE_DENY_PATTERNS: ${{ secrets.ORCIE_DENY_PATTERNS }}
           BEFORE: ${{ github.event.before }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
+          # Check everything since the last commit that passed CI on main, so commits whose own run
+          # was cancelled or never started are still checked (qa-security).
+          head=$(git rev-parse HEAD)
           if [ -n "${BASE_SHA:-}" ]; then base=$BASE_SHA
-          elif [ -n "${BEFORE:-}" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then base=$BEFORE
-          else base=$(git rev-parse HEAD~1); fi
+          else
+            base=""
+            for s in $(gh run list --workflow ci.yml --branch main --event push --status success --limit 30 --json headSha --jq '.[].headSha'); do
+              if [ "$s" != "$head" ] && git merge-base --is-ancestor "$s" HEAD 2>/dev/null; then base=$s; break; fi
+            done
+            if [ -z "$base" ]; then
+              if [ -n "${BEFORE:-}" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then base=$BEFORE
+              else base=$(git rev-parse HEAD~1); fi
+            fi
+          fi
+          echo "Checking $base..HEAD"
           sh tools/check-identity.sh "$base" HEAD
           bash tools/check-content.sh "$base" HEAD
 
