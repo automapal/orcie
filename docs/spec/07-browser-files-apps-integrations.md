@@ -14,8 +14,8 @@
 ## 3. Apps / connectors
 - Per-agent optional apps installed into that agent's storage (never the shared image): a desktop environment, a chat app on the live display, a browser extension. The owner logs in by scanning a QR code in the live view. Apps are read-only for the agent by explicit rules in its instructions (never send, reply, delete, pay, add contacts). Registry with install/start/stop actions in the owner's Manage panel.
 
-## 4. Host (Mac) session agents
-- Link an existing tmux-hosted AI session as an agent: the platform types messages in (long text by file pointer), reads the reply and tool activity from the session transcript once idle; falls back to the screen. Tag shown as "MAC". Only explicitly linked sessions are touched; a configurable deny list names host sessions that can never be linked (the owner fills it; the default is empty).
+## 4. Host session agents
+- Link an existing AI session running in a terminal multiplexer as an agent: the platform types messages in (long text by file pointer), reads the reply and tool activity from the session transcript once idle; falls back to the screen. Shown with a neutral "HOST" tag. Only explicitly linked sessions are touched; a configurable deny list names host sessions that can never be linked (the owner fills it; the default is empty).
 - Risk: it runs as the owner with no sandbox. The UI must stay bound to loopback or behind the authenticated tunnel; the product warns clearly. A message from another agent is typed like a user message.
 - Each linked agent gets host-side tool wrappers (remember, recall, read room, send, promise, share/fetch file, DM another agent) using its own platform token.
 

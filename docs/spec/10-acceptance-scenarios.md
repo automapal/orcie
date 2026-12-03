@@ -45,6 +45,14 @@ Format: Given / When / Then. Implementers write these as automated tests first.
 30. Start the server from any folder: it runs the code of its own checkout.
 31. A hire request relayed by another agent (not a human turn) is refused.
 
+## v1.1 decisions
+34. When an owner message ends taint, the agent continues in a fresh session in that conversation; the earlier member text is not in its context except as tagged, neutralized recent history.
+35. A turn in a conversation that anyone but the owner can read gets no memory block from owner-only conversations, and recall is limited to that conversation.
+36. A member sees only rooms explicitly granted; an agent grant alone shows nothing; a room the agent joins later stays hidden until granted.
+37. A room reply that was not asked for, with no tool work, and is at most five words from the configured list is dropped; a longer or asked reply is posted.
+38. A turn interrupted by a restart is retried at most twice, and the agent is told it is a retry.
+39. Messages in agent-to-agent chats do not change the owner's unread total.
+
 ## Clients
 32. A deep link opens the right conversation after reload.
 33. Markup in message text renders as text.

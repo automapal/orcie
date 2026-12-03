@@ -5,7 +5,7 @@ Agents ask the owner for decisions, approvals and input through a dedicated tool
 ## 1. Request
 Fields: id, agent, kind (decision | approval | input | status/fyi), state (open | snoozed | answered | dismissed | expired | fyi), urgency (low | normal | high),
 title (max 120), body (max 4000), options (2 to 6 labelled choices; ids by position), action (approvals: the exact action text, max 500), optional reference to a task or
-conversation of that agent, source (v1: agent only; later: schedule, ci), created time, expiry (open approvals: 24 hours), answer, taint flag, source. The server sets agent, source, taint, created, state, expiry, id; a
+conversation of that agent, source (v1: agent only; later: schedule, ci), created time, expiry (open approvals: 24 hours), answer, taint flag. The server sets agent, source, taint, created, state, expiry, id; a
 request body naming any of them is rejected. A request's text never changes after creation.
 
 ## 2. Agent side
