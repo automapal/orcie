@@ -136,7 +136,7 @@ export async function up(d: Deps): Promise<number> {
   // Only these settings reach the server (an allow-list, spec 09.1).
   const env: Record<string, string> = {
     ORCIE_PORT: String(s.port), ORCIE_HOST: "127.0.0.1", ORCIE_DATA_DIR: d.dataDir, ORCIE_WORKSPACE: d.workspaceId,
-    ORCIE_WEB_DIR: join(d.root, "apps/web/dist"), ORCIE_MODEL: s.model, ...(s.mode === "docker" ? { ORCIE_AGENT_IMAGE: s.image } : {}),
+    ORCIE_WEB_DIR: join(d.root, "apps/web/dist"), ORCIE_MODEL: s.model, ORCIE_HR: "1", ...(s.mode === "docker" ? { ORCIE_AGENT_IMAGE: s.image } : {}),
   };
   const pid = d.spawnServer(env);
   writeFileSync(pidFile(d), `${pid}\n`, { mode: 0o600 });

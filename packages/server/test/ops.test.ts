@@ -60,6 +60,7 @@ describe("setup", () => {
     expect(w.ran.some((c) => c.startsWith("docker"))).toBe(false);
     expect(w.spawned[0]).toMatchObject({ ORCIE_HOST: "127.0.0.1", ORCIE_PORT: "8088" });
     expect(w.spawned[0]!["ORCIE_AGENT_IMAGE"]).toBeUndefined();
+    expect(w.spawned[0]!["ORCIE_HR"]).toBe("1"); // the platform starts with its HR agent (D33)
     expect(w.logs.join("\n")).toContain("http://127.0.0.1:8088");
     expect(w.logs.join("\n")).toContain("one-time link");
   });
@@ -69,6 +70,7 @@ describe("setup", () => {
     expect(w.signIns).toBe(1);
     expect(w.ran).toContain("docker build -f packages/agent/Dockerfile -t orcie-agent:1 .");
     expect(w.spawned[0]!["ORCIE_AGENT_IMAGE"]).toBe("orcie-agent:1");
+    expect(w.spawned[0]!["ORCIE_HR"]).toBe("1");
     w.deps.credentials.remove("provider", "claude");
     rmSync(join(dataDir, "settings.json"));
     const failing = world({}, { signInWorks: false });
@@ -121,7 +123,7 @@ describe("up, down, status", () => {
     w.logs.length = 0;
     expect(await up(w.deps)).toBe(0); expect(w.logs.at(-1)).toMatch(/Already running/);
     expect(w.spawned).toHaveLength(1);
-    expect(Object.keys(w.spawned[0]!).sort()).toEqual(["ORCIE_DATA_DIR", "ORCIE_HOST", "ORCIE_MODEL", "ORCIE_PORT", "ORCIE_WEB_DIR", "ORCIE_WORKSPACE"]);
+    expect(Object.keys(w.spawned[0]!).sort()).toEqual(["ORCIE_DATA_DIR", "ORCIE_HOST", "ORCIE_HR", "ORCIE_MODEL", "ORCIE_PORT", "ORCIE_WEB_DIR", "ORCIE_WORKSPACE"]);
   });
   it("down stops the server and the agent containers, keeps storage and settings, and is safe twice; up brings it back", async () => {
     const w = world(); await setup(w.deps, { fake: true });
