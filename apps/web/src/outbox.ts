@@ -3,6 +3,8 @@
 export type OutboxState = "sending" | "failed";
 export interface Pending {
   readonly clientId: string;
+  /** Sent with every attempt; the server dedupes on it, so a retry never stores a second copy. */
+  readonly clientMessageId: string;
   readonly conversationId: string;
   readonly text: string;
   state: OutboxState;
@@ -25,11 +27,17 @@ export class Outbox {
   add(conversationId: string, text: string): string {
     if (this.frozen) throw new Error("signed out: nothing can be sent");
     const clientId = `local-${++this.counter}`;
-    this.items.push({ clientId, conversationId, text, state: "sending" });
+    this.items.push({ clientId, clientMessageId: crypto.randomUUID(), conversationId, text, state: "sending" });
     return clientId;
   }
   confirm(clientId: string): void {
     this.items = this.items.filter((p) => p.clientId !== clientId);
+  }
+  /** Confirm from the echoed id on a live message. Returns false for an id this outbox did not send. */
+  confirmByClientMessageId(clientMessageId: string): boolean {
+    const before = this.items.length;
+    this.items = this.items.filter((p) => p.clientMessageId !== clientMessageId);
+    return this.items.length < before;
   }
   fail(clientId: string, error: string): void {
     const p = this.items.find((x) => x.clientId === clientId);
