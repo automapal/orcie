@@ -35,6 +35,17 @@ test.describe("default deny", () => {
     }
   });
 
+  test("with a valid session, dot-segment paths still do not reach another route (policy path = dispatch path)", async ({ request }) => {
+    await signInAsOwner(request);
+    const cookie = (await request.storageState()).cookies.map((c) => `${c.name}=${c.value}`).join("; ");
+    for (const path of ["/api/conversations/../session", "/api/conversations/%2e%2e/session", "/api/conversations/x/../../session", "/api/conversations/dm-echo/../../conversations", "/api/%2e%2e/session"]) {
+      // Sent exactly as written: a client library would tidy the dot segments away.
+      const r = await raw("GET", path, { cookie });
+      expect(r.status, path).not.toBe(200);
+      expect(isHtml(r), path).toBe(false);
+    }
+  });
+
   test("an unknown, a garbage and a missing session look the same", async () => {
     const none = await raw("GET", "/api/session");
     const garbage = await raw("GET", "/api/session", { cookie: "session=not-a-real-token; sid=abc" });
@@ -68,7 +79,8 @@ test.describe("status route (09 5b)", () => {
     };
     for (const [name, headers] of Object.entries(cases)) {
       const r = await raw("GET", "/api/status", headers);
-      expect(DENIED, name).toContain(r.status);
+      expect([...DENIED, 421], name).toContain(r.status); // 421: Host refused outright
+      expect(r.body, name).not.toMatch(/"version"|"build"/);
     }
   });
 });
@@ -103,8 +115,9 @@ test.describe("request protection (04 section 4) and closed bodies (scenario 10)
     const first = await request.post(url, { data, headers: { [CSRF]: session.csrfToken } });
     const second = await request.post(url, { data, headers: { [CSRF]: session.csrfToken } });
     expect(first.ok() && second.ok()).toBe(true);
-    const a = (await first.json()) as MessageView;
-    const b = (await second.json()) as MessageView;
+    const unwrap = (j: { message?: MessageView } & Partial<MessageView>) => (j.message ?? j) as MessageView;
+    const a = unwrap(await first.json());
+    const b = unwrap(await second.json());
     expect(b.seq).toBe(a.seq);
     expect(a.senderRole).toBe("owner");
   });
