@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { MessageText } from "../src/MessageText";
+import { MessageText, safeUrl } from "../src/MessageText";
 
 describe("message text rendering (spec 08: never raw HTML)", () => {
   it("renders markup in a message as text", () => {
@@ -67,5 +67,32 @@ describe("obfuscated script links", () => {
     const href = container.querySelector("a")?.getAttribute("href") ?? "";
     expect(href).not.toMatch(/^\s*(javascript|data|vbscript):/i);
     expect(href.replace(/[\s\u0000-\u001f]/g, "")).not.toMatch(/^(javascript|data|vbscript):/i);
+  });
+});
+
+describe("control characters browsers strip from URLs", () => {
+  it.each(["/\t/evil.example", "/\n/evil.example", "/\r/evil.example", "/\u0000/evil.example", "/\u007f/evil.example", "/\u0001\t/evil.example"])(
+    "never leaves a link that becomes another host (%j)",
+    (target) => {
+      const { container } = render(<MessageText text={`[x](<${target}>)`} />);
+      const href = container.querySelector("a")?.getAttribute("href");
+      if (href !== null && href !== undefined) {
+        // Mimic the browser: ASCII tab, LF and CR are removed before parsing.
+        const seen = href.replace(/[\t\n\r]/g, "");
+        expect(new URL(seen, "https://app.example").origin).toBe("https://app.example");
+      }
+    },
+  );
+  // The markdown parser already percent-encodes control characters, so the check in safeUrl is a
+  // second layer. It is tested directly, because the parser never hands it a raw control character.
+  it.each(["/\t/evil.example", "/\n/evil.example", "/\r/evil.example", "/\u0000/x", "/\u007f/x", "https://example.org/a\tb"])(
+    "safeUrl refuses %j",
+    (target) => {
+      expect(safeUrl(target)).toBe("");
+    },
+  );
+  it("safeUrl still accepts ordinary targets", () => {
+    expect(safeUrl("https://example.org/a?b=c")).toBe("https://example.org/a?b=c");
+    expect(safeUrl("/c/room-1/m/3")).toBe("/c/room-1/m/3");
   });
 });

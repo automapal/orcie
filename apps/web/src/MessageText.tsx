@@ -3,7 +3,12 @@ import Markdown from "react-markdown";
 // Raw HTML in message text is never rendered: react-markdown ignores it, so markup shows as text.
 // Live links are limited to http(s), mailto, in-page anchors and same-origin paths. A path that
 // starts with "//" or "/\" is a different host to a browser, so it is not accepted as relative.
-function safeUrl(url: string): string {
+// Browsers strip ASCII tab, LF and CR from a URL before parsing it, so "/<TAB>/host" would become
+// "//host". Any control character in a target is therefore a reason to drop the link entirely.
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+export function safeUrl(url: string): string {
+  if (CONTROL_CHARS.test(url)) return "";
   const u = url.trim();
   if (/^(https?:|mailto:)/i.test(u)) return u;
   if (u.startsWith("#")) return u;
