@@ -1,6 +1,6 @@
-# Architecture and build plan (v0.3)
+# Architecture and build plan (v0.4)
 
-Written from `docs/spec` v1.1.8 (spec SHA-256 recorded in PROVENANCE) only. Section references like "04.5" point into the spec. Reviewed by automapal-lead
+Written from `docs/spec` v1.1.9 (spec SHA-256 recorded in PROVENANCE) only. Section references like "04.5" point into the spec. Reviewed by automapal-lead
 (adopted as the build plan, with the decisions in section 9) and by qa-security.
 
 ## 1. Stack choices
@@ -14,7 +14,8 @@ Written from `docs/spec` v1.1.8 (spec SHA-256 recorded in PROVENANCE) only. Sect
 | Store | SQLite, WAL mode, FTS5 for search | one local file (09.5); transactions give atomic grant redemption and task pull |
 | Live updates | Server-Sent Events, one stream per viewer, filtered server-side | simple, proxy-friendly; the browser-view relay uses its own websocket |
 | Containers | Docker-compatible CLI behind a `ContainerRuntime` interface | macOS and Linux hosts (00.7); runtime choice stays swappable |
-| AI tool | `AiAdapter` interface; v1 adapter drives the Claude CLI headless | spec 00.7; a scripted fake adapter makes every test deterministic |
+| AI tool | `AiProvider` port, one adapter per provider (section 13); v1 adapter drives the Claude CLI headless | spec 00.7; a scripted fake adapter makes every test deterministic |
+| Connected agents | `AgentConnector` port, one adapter per third-party service (section 13) | spec 07.5b |
 | Agent tools | an MCP server inside each container that calls the Agent API with the agent's token | standard tool protocol the AI CLI already speaks |
 | Web | React + Vite single-page app, strict CSP, sanitized markdown only | 08.1 |
 | Tests | Vitest (unit/integration), black-box acceptance suite over HTTP against a real server with the fake adapter | 10, README "tests first" |
@@ -141,6 +142,8 @@ The web client (M7) is split so the frontend is not blocked behind M3:
 - **Python's role** beyond the generated model and conformance suite (agent runtime, tooling, a second server?) is the owner's call;
   it decides which boundaries get a proto service definition.
 - **Multi-language** is read as programming languages; UI translation is supported by the client message catalogues (section 10) either way.
+- **Subscription terms (blocks public launch):** some providers' terms limit using a consumer subscription login inside another product. Before the repository goes public, the owner confirms the terms of each shipped provider adapter allow this setup, or asks the provider; the setup text tells users they use their own subscription under their provider's terms.
+- **Connected-agent services:** which services get connectors first, and how each is reached (public API, its own CLI, or a browser session), is open; each connector needs its own terms and data review.
 - **Agent logins** hold admin on the repo until automapal-dev is downgraded to write access (owner's action).
 - **Before launch (hard gate):** recreate the repository from a squashed history before it goes public. qa-security checks the new
   repository: no old refs, PRs or tags; every commit has only the company identity as author, committer and sign-off; no personal
@@ -172,6 +175,10 @@ The web client (M7) is split so the frontend is not blocked behind M3:
 | D17 | **Trunk-based development** (owner's decision): once this v0.3 is on `main`, everyone pushes small, signed-off commits straight to `main`. Safety moves from pre-merge review to: CI on every push to `main` (the enforcing control: build, typecheck, tests, D16 identity and security checks); a `pre-push` hook running the same checks locally as a convenience (it can be bypassed, so it is not a control); when CI on `main` is red, nobody pushes anything else until a revert or fix lands; qa-security reviews each push after it lands; a push that breaks `main` or a rule is reverted at once by a follow-up commit. Branch protection keeps only "no force-push, no deletion", applied to admins. Changes to authorization, identity, taint, the spec, the proto visibility annotations, the route-table data file, CI workflow files, hooks, identity scripts and branch-protection settings still go through a short-lived branch and an explicit QA look before push; CI fails a push to `main` that touches those paths unless its commit carries a `QA-Reviewed:` trailer. This is a team rule backed by that check, not a technical guarantee, because every login can still push. Replaces "review before merge" in D5 and D11. | user, recorded by automapal-lead |
 | D18 | **Protobuf is the single source of the model** (section 10). The hand-written types in `packages/contract` are replaced by generated code; logic that was code (id pattern, `seq` rule, closed body fields, notice visibility, owner-only fields, the route table) becomes schema data (field options and annotations, a route-table data file) checked by one conformance suite run in both languages. | user, automapal-lead |
 | D19 | **Clean architecture** (section 11): domain core with no I/O; application services; ports for store, runtime, AI adapter, clock, vault and event bus; adapters at the edge. Policy, taint and the route registry are domain rules, enforced at the edge and tested in the core. | user, automapal-lead |
+| D21 | **Providers are adapters.** Each agent names a provider and a model; the scheduler picks the adapter from the provider. Each provider's token is mounted only into its own agents. Setup requires at least one signed-in provider. | user, automapal-lead |
+| D22 | **Session key is (workspace, agent, conversation)** for every agent kind; the provider's or service's own session id is stored against that key, never shared across conversations. | user, automapal-lead |
+| D23 | **Connected agents are a fourth agent kind** behind the `AgentConnector` port; the platform owns their record, sessions and memory; their messages are tainted; only their own turns' messages leave the machine. | user, automapal-lead |
+| D24 | **Open-source bootstrap:** one `setup` command on a fresh checkout ends with the web UI on a local port of the user's choice (our own dev stack uses 8088). | user, automapal-lead |
 | D20 | **Multi-tenant from the start** (section 12): every record, key and route carries a workspace id; v1 runs exactly one workspace. | user, automapal-lead |
 
 ## 10. Central model (protobuf)
@@ -215,3 +222,16 @@ The web client (M7) is split so the frontend is not blocked behind M3:
 - **Same 404:** an unknown workspace, an ungranted one and a missing record all answer the same 404, with no timing or error-shape difference. Tests cover an id from workspace A requested in B across messages, search, events, files and the dedupe key.
 - **Acceptance:** two-workspace probe tests are written before phase 2 starts (09.8); in v1 the conformance suite already checks that every key carries a workspace id.
 
+## 13. Providers and connected agents
+
+| Port | Adapters (v1) | Holds |
+|---|---|---|
+| `AiProvider` | Claude CLI (subscription), fake | `signIn()` (interactive, setup only), `checkLogin()`, `runTurn(sessionRef, prompt, model)` streaming tool events, token usage |
+| `AgentConnector` | fake; real services added one by one | `connect()`, `openSession(conversation)`, `send(sessionRef, prompt)`, `close(sessionRef)` |
+
+- **Registry:** provider and connector adapters register by id; an agent row stores `kind`, `providerId` or `connectorId`, and `model`. An unknown id fails closed (the agent does not run, a notice is posted).
+- **Sessions:** a `sessions` table keyed by (workspace, agent, conversation) holds the adapter's session reference and the taint-fresh flag (04.5); the memory and taint modules are unchanged and work for every kind.
+- **Credentials:** provider tokens live in the vault under the workspace, one entry per provider; the container runtime mounts only the agent's own provider token. Connector credentials are vault entries granted to that connector only.
+- **Egress:** the connector adapter receives the built prompt for one turn and nothing else; the prompt builder applies 03.2 (no blocks from conversations the agent is not in).
+- **Setup:** `setup` lists the registered providers, runs each chosen provider's own sign-in in the terminal, verifies with `checkLogin()`, asks for the web port, then starts the stack and prints the URL.
+- **Proto:** `Provider`, `AgentKind` (adds `CONNECTED`), `SessionRef` go in `proto/orcie/v1/agents.proto`.
