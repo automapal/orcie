@@ -88,3 +88,12 @@ export interface SessionStore {
   /** Ends every session of an agent that ran on the provider. */
   endForProvider(providerId: string): number;
 }
+
+/** Platform credentials (provider tokens, connector credentials); not the owner's vault (D25). */
+export interface CredentialStore {
+  /** kind and name are ids; each credential is its own file. */
+  put(kind: "provider" | "connector", name: string, secret: string): void;
+  get(kind: "provider" | "connector", name: string): string | undefined;
+  remove(kind: "provider" | "connector", name: string): boolean;
+  list(kind: "provider" | "connector"): string[];
+}
