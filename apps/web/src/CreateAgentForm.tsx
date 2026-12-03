@@ -32,7 +32,7 @@ export function CreateAgentForm({ providers, onCreate, onCancel }: { providers: 
           {providers.map((p) => <option key={p.id} value={p.id} disabled={p.ready === false}>{p.ready === false ? `${p.label} (sign-in needed)` : p.label}</option>)}
         </select>
       </label>
-      {providers.length > 0 && usable.length === 0 ? <p data-testid="no-ready-provider" className="hint">No provider is signed in yet. Run <code>npm run setup</code> to sign in.</p> : null}
+      {providers.length > 0 && usable.length === 0 ? <p data-testid="no-ready-provider" className="hint">No provider is signed in yet. Run <code>./orcie setup</code> to sign in.</p> : null}
       {error ? <p data-testid="form-error" role="alert" className="error">{error}</p> : null}
       <div className="actions">
         <button type="button" data-testid="agent-create" disabled={!valid || busy} onClick={() => void submit()}>Create</button>

@@ -66,7 +66,7 @@ describe("CreateAgentForm", () => {
   it("tells the owner how to sign in when no provider is ready", () => {
     render(<CreateAgentForm providers={[{ id: "claude", label: "Claude", ready: false }]} onCreate={async () => undefined} onCancel={() => undefined} />);
     fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "Ann" } });
-    expect(screen.getByTestId("no-ready-provider")).toHaveTextContent("npm run setup");
+    expect(screen.getByTestId("no-ready-provider")).toHaveTextContent("./orcie setup");
     expect(screen.getByTestId("agent-create")).toBeDisabled();
   });
   it("cannot create without any provider", () => {

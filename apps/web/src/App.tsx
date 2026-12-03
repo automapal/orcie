@@ -181,7 +181,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
       <main className="signed-out" data-testid="signed-out">
         <h1>Signed out</h1>
         <p>Your session has ended.</p>
-        <p>Run <code>npm run signin</code> to get a sign-in link.</p>
+        <p>Run <code>./orcie signin</code> to get a sign-in link.</p>
       </main>
     );
   }
