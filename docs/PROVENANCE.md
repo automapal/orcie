@@ -59,3 +59,7 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 - Author: automapal-commander, 2026-12-03.
 - Basis: ARCHITECTURE.md section 10 and the hand-written contract in `packages/contract/src` (itself written from the spec). The protos in `proto/orcie/v1` mirror the hand-written wire types; the golden JSON files in `golden/v1` were written from those types with made-up values.
 - Generated code (`packages/contract/gen`, `py/orcie_contract/gen`) is produced by `tools/gen.sh` with the pinned versions in `tools/versions.env`; do not edit it by hand. The validators (`packages/contract/rules/validate.ts`, `py/orcie_contract/validate.py`) are hand-written and apply the generated rules data.
+## Provider registry, session table, fake provider (automapal-backend-dev)
+- Basis: docs/ARCHITECTURE.md section 13 and D21, D22 (provider adapters, session key (workspace, agent, conversation), fail closed on unknown id or missing login); docs/spec 00 (providers), 02, 03 section 1 (one session per agent and conversation), 09 section 1 (removal and expired logins).
+- Files: `packages/server/src/{ports.ts,domain/provider-registry.ts,adapters/sqlite-sessions.ts,adapters/fake-provider.ts}`, `packages/server/test/providers.test.ts`.
+- Written from the spec and architecture only. Interface shapes, table layout and the fake provider's behaviour are new decisions.

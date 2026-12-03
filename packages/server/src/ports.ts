@@ -41,3 +41,50 @@ export interface AiAdapter {
 export interface Clock {
   now(): Date;
 }
+
+/** Opaque reference to a provider's own session; stored against (workspace, agent, conversation). */
+export interface SessionRef {
+  readonly providerId: string;
+  readonly value: string;
+}
+
+export type TurnEvent =
+  | { type: "text"; text: string }
+  | { type: "tool"; name: string; summary: string }
+  | { type: "usage"; inputTokens: number; outputTokens: number };
+
+export type LoginState = "ok" | "missing" | "expired";
+
+/** One AI provider (ARCHITECTURE section 13). Adapters register by id. */
+export interface AiProvider {
+  readonly id: string;
+  /** Interactive sign-in, run by setup and the provider commands. */
+  signIn(): Promise<void>;
+  checkLogin(): Promise<LoginState>;
+  runTurn(input: { sessionRef: SessionRef | undefined; prompt: string; model: string }): AsyncIterable<TurnEvent> & {
+    /** Resolves after the stream ends with the session to resume next time. */
+    readonly session: Promise<SessionRef>;
+  };
+}
+
+export type ProviderLookup =
+  | { ok: true; provider: AiProvider }
+  | { ok: false; reason: "unknown-provider" | "login-required" };
+
+export interface ProviderRegistry {
+  register(provider: AiProvider): void;
+  ids(): string[];
+  /** Fails closed: an unknown id or a login that is not "ok" gives no provider and never another one. */
+  resolve(providerId: string): Promise<ProviderLookup>;
+  remove(providerId: string): void;
+}
+
+/** Session table keyed by (workspace, agent, conversation); never shared across conversations (D22). */
+export interface SessionStore {
+  get(agentId: string, conversationId: string): { ref: SessionRef; taintFresh: boolean } | undefined;
+  put(agentId: string, conversationId: string, ref: SessionRef, taintFresh: boolean): void;
+  /** Ends one conversation's session (for example when an agent leaves a room). */
+  end(agentId: string, conversationId: string): void;
+  /** Ends every session of an agent that ran on the provider. */
+  endForProvider(providerId: string): number;
+}
