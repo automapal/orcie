@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { M1_ROUTES, isValidId, isValidSeq, type AgentView, type RoutePolicy, type SessionBody } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
-import { FakeProvider } from "../fake-provider.js";
+import { FakeProvider, type ScriptedReply } from "../fake-provider.js";
 import { openSqliteSessions } from "../sqlite-sessions.js";
 import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
@@ -349,7 +349,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!local || !given || !sameToken(given, serviceToken) || !defaultFake) { req.resume(); return send(res, 401); }
           if (key === "GET /api/test/turns") {
             return send(res, 200, { turns: defaultFake.turns.map((t) => ({
-              agentId: t.agentId, model: t.model, prompt: t.prompt, sessionIn: t.sessionRef?.value ?? null, sessionOut: t.sessionOut,
+              agentId: t.agentId, model: t.model, prompt: t.prompt, sessionIn: t.sessionRef?.value ?? null, sessionOut: t.sessionOut, toolResults: t.toolResults,
             })) });
           }
           if (key === "POST /api/test/script") {
@@ -357,10 +357,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             if (!body.ok) return send(res, body.status, { error: "bad_body" });
             const b = body.value as Record<string, unknown> | null;
             const r = b && typeof b === "object" ? b["replies"] : undefined;
-            if (!b || Object.keys(b).join() !== "replies" || !Array.isArray(r) || r.length > 20 || !r.every((x) => typeof x === "string" && x.length >= 1 && x.length <= 8000)) {
-              return send(res, 400, { error: "replies must be up to 20 strings" });
+            const okText = (x: unknown) => typeof x === "string" && x.length >= 1 && x.length <= 8000;
+            const okCall = (c: unknown) => typeof c === "object" && c !== null && !Array.isArray(c) && Object.keys(c).sort().join() === "args,name"
+              && typeof (c as { name: unknown }).name === "string" && /^[a-z_]{1,40}$/.test((c as { name: string }).name)
+              && typeof (c as { args: unknown }).args === "object" && (c as { args: unknown }).args !== null && !Array.isArray((c as { args: unknown }).args);
+            const okReply = (x: unknown) => okText(x) || (typeof x === "object" && x !== null && !Array.isArray(x)
+              && Object.keys(x).every((k) => k === "text" || k === "tools") && ((x as { text?: unknown }).text === undefined || okText((x as { text?: unknown }).text))
+              && Array.isArray((x as { tools?: unknown }).tools) && (x as { tools: unknown[] }).tools.length >= 1 && (x as { tools: unknown[] }).tools.length <= 5 && (x as { tools: unknown[] }).tools.every(okCall));
+            if (!b || Object.keys(b).join() !== "replies" || !Array.isArray(r) || r.length > 20 || !r.every(okReply)) {
+              return send(res, 400, { error: "replies must be up to 20 entries: a string, or { text?, tools: [{ name, args }] } with 1 to 5 calls" });
             }
-            defaultFake.script(r as string[]);
+            defaultFake.script(r as ScriptedReply[]);
             return send(res, 200, { queued: r.length });
           }
           if (key === "POST /api/test/clock") {

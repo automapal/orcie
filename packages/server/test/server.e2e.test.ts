@@ -545,6 +545,39 @@ describe("hiring caps on the web route", () => {
   });
 });
 
+describe("scripted tool calls (test control surface)", () => {
+  it("lets a scripted reply call a tool, so HR can be driven over HTTP", async () => {
+    const d = dir + "-tool";
+    const s3 = await startServer({ port: 0, dataDir: d, testLogin: true, hrProviderId: "fake" });
+    const tok = readFileSync(join(d, "service-token"), "utf8").trim();
+    const auth = { "content-type": "application/json", authorization: `Bearer ${tok}` };
+    const l = await fetch(`${s3.url}/api/test/login`, { method: "POST", headers: auth, body: JSON.stringify({ as: "owner" }) });
+    const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const csrf = (await j(await fetch(`${s3.url}/api/session`, { headers: { cookie } }))).csrfToken;
+    const script = await fetch(`${s3.url}/api/test/script`, { method: "POST", headers: auth, body: JSON.stringify({ replies: [{ text: "hired", tools: [{ name: "hire_agent", args: { name: "Scripted" } }] }] }) });
+    expect(script.status).toBe(200);
+    await fetch(`${s3.url}/api/conversations/dm-hr/messages`, { method: "POST", headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, body: JSON.stringify({ text: "hire Scripted", clientMessageId: "h1" }) });
+    await s3.idle();
+    const agents = (await j(await fetch(`${s3.url}/api/agents`, { headers: { cookie } }))).agents.map((a: any) => a.id);
+    expect(agents).toContain("scripted");
+    const turns = (await j(await fetch(`${s3.url}/api/test/turns`, { headers: auth }))).turns;
+    expect(turns.at(-1).toolResults).toEqual([{ name: "hire_agent", ok: true, out: expect.stringContaining("Scripted") }]);
+    await s3.stop();
+    rmSync(d, { recursive: true, force: true });
+  });
+
+  it("closes the tool-call shape", async () => {
+    const auth = { "content-type": "application/json", authorization: `Bearer ${serviceToken()}` };
+    for (const bad of [
+      [{ tools: [{ name: "x", args: {} }], extra: 1 }], [{ tools: [{ name: "x" }] }], [{ tools: [{ name: "x", args: [] }] }],
+      [{ tools: [] }], [{ tools: Array(6).fill({ name: "x", args: {} }) }], [{ tools: [{ name: "Bad Name", args: {} }] }], [{ text: 5, tools: [{ name: "x", args: {} }] }],
+    ]) {
+      const r = await fetch(`${srv.url}/api/test/script`, { method: "POST", headers: auth, body: JSON.stringify({ replies: bad }) });
+      expect(r.status, JSON.stringify(bad)).toBe(400);
+    }
+  });
+});
+
 describe("providers list", () => {
   it("lists the registered providers with their login state, owner only", async () => {
     expect((await fetch(`${srv.url}/api/providers`)).status).toBe(401);

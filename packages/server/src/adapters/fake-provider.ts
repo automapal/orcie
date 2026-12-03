@@ -7,16 +7,19 @@ export function lastMessageText(prompt: string): string {
   return last ? last[1]!.replace(/\n {4}\| /g, "\n") : prompt;
 }
 
+/** A scripted reply: plain text, or text plus tool calls made during the turn (test control surface only). */
+export type ScriptedReply = string | { text?: string; tools: Array<{ name: string; args: Record<string, unknown> }> };
+
 /** Scripted provider for CI: no Docker, no token. Replies "echo: <prompt>" and numbers its sessions. */
 export class FakeProvider implements AiProvider {
   login: LoginState = "ok";
-  readonly turns: Array<{ agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; sessionOut: string; onToolCall?: ToolHandler }> = [];
+  readonly turns: Array<{ agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; sessionOut: string; onToolCall?: ToolHandler; toolResults: Array<{ name: string; ok: boolean; out: string }> }> = [];
   /** Test control surface (served over HTTP only with the test flag): scripted replies and a gate for the next turn. */
-  private scripted: string[] = [];
+  private scripted: ScriptedReply[] = [];
   private gate: { promise: Promise<void>; open: () => void } | undefined;
   private waiting: { promise: Promise<void>; open: () => void } | undefined;
   private n = 0;
-  script(replies: readonly string[]) { this.scripted.push(...replies); }
+  script(replies: readonly ScriptedReply[]) { this.scripted.push(...replies); }
   blockNext() {
     if (this.gate) return;
     let open!: () => void;
@@ -29,8 +32,11 @@ export class FakeProvider implements AiProvider {
   async checkLogin() { return this.login; }
   runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler }) {
     const session: SessionRef = input.sessionRef ?? { providerId: this.id, value: `fake-session-${++this.n}` };
-    this.turns.push({ ...input, sessionOut: session.value });
-    const reply = this.scripted.shift() ?? `echo: ${lastMessageText(input.prompt)}`;
+    const toolResults: Array<{ name: string; ok: boolean; out: string }> = [];
+    this.turns.push({ ...input, sessionOut: session.value, toolResults });
+    const next = this.scripted.shift();
+    const reply = typeof next === "string" ? next : next?.text ?? `echo: ${lastMessageText(input.prompt)}`;
+    const calls = typeof next === "object" ? next.tools : [];
     const gate = this.gate;
     this.gate = undefined; // only the next turn waits
     if (gate) this.waiting = gate;
@@ -40,7 +46,16 @@ export class FakeProvider implements AiProvider {
     ];
     return {
       session: Promise.resolve(session),
-      async *[Symbol.asyncIterator]() { if (gate) await gate.promise; yield* events; },
+      async *[Symbol.asyncIterator]() {
+        if (gate) await gate.promise;
+        // Scripted tool calls go through the same handler a real provider would use, so the platform's checks apply.
+        for (const c of calls) {
+          if (!input.onToolCall) { toolResults.push({ name: c.name, ok: false, out: "no tools in this turn" }); continue; }
+          try { toolResults.push({ name: c.name, ok: true, out: String(await input.onToolCall(c.name, c.args)) }); }
+          catch (e) { toolResults.push({ name: c.name, ok: false, out: e instanceof Error ? e.message : "error" }); }
+        }
+        yield* events;
+      },
     };
   }
 }
