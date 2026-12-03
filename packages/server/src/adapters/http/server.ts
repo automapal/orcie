@@ -334,6 +334,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const t = store.thread(id!, seq);
           return t ? send(res, 200, t) : notFound(res);
         }
+        case "GET /api/providers": {
+          // Only the id and whether it can run a turn; never why a login failed.
+          const list = await Promise.all(providers.ids().map(async (pid) => ({ id: pid, ready: (await providers.resolve(pid)).ok })));
+          return send(res, 200, { providers: list });
+        }
         case "GET /api/agents": return send(res, 200, { agents: store.agents().map(agentView) });
         case "POST /api/agents": {
           const body = await readJson(req);

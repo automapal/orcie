@@ -40,3 +40,10 @@ export const ROOM_TITLE_MAX = 60;
 
 export interface AgentListBody { readonly agents: readonly AgentView[] }
 export type RoomView = ConversationView;
+
+/** GET /api/providers: the providers the server has registered. `ready` is false when sign-in is missing or expired. */
+export interface ProviderView {
+  readonly id: string;
+  readonly ready: boolean;
+}
+export interface ProviderListBody { readonly providers: readonly ProviderView[] }

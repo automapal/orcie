@@ -3,6 +3,8 @@ import { request as httpRequest } from "node:http";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { FakeProvider } from "../src/adapters/fake-provider.js";
+import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 
 let dir: string;
@@ -353,6 +355,34 @@ describe("session and token hygiene", () => {
     expect(statSync(join(dir, "service-token")).mode & 0o777).toBe(0o600);
     const old = await fetch(`${srv.url}/api/local-signin/new`, { method: "POST", headers: { authorization: `Bearer ${before}` } });
     expect(old.status).toBe(401);
+  });
+});
+
+describe("providers list", () => {
+  it("lists the registered providers with their login state, owner only", async () => {
+    expect((await fetch(`${srv.url}/api/providers`)).status).toBe(401);
+    const s = await login();
+    const r = await j(await fetch(`${srv.url}/api/providers`, { headers: { cookie: s.cookie } }));
+    expect(r).toEqual({ providers: [{ id: "fake", ready: true }] });
+  });
+
+  it("reports a provider that is signed out as not ready, without leaking why", async () => {
+    const off = await startServer({ port: 0, dataDir: dir + "-pv" });
+    await off.stop();
+    const reg = createProviderRegistry();
+    const fake = new FakeProvider();
+    fake.login = "expired";
+    reg.register(fake);
+    const d2 = dir + "-pv2";
+    const srv2 = await startServer({ port: 0, dataDir: d2, testLogin: true, providers: reg });
+    const tok = readFileSync(join(d2, "service-token"), "utf8").trim();
+    const l = await fetch(`${srv2.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tok}` }, body: JSON.stringify({ as: "owner" }) });
+    const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const r = await j(await fetch(`${srv2.url}/api/providers`, { headers: { cookie } }));
+    expect(r).toEqual({ providers: [{ id: "fake", ready: false }] });
+    await srv2.stop();
+    rmSync(d2, { recursive: true, force: true });
+    rmSync(dir + "-pv", { recursive: true, force: true });
   });
 });
 
