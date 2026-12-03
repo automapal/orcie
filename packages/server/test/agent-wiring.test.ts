@@ -81,7 +81,7 @@ describe("agents in containers", () => {
     const mem = openSqliteMemory(dir, "default"); mem.remember("dee", "Owner prefers short answers", new Date()); mem.close();
     await post(`/api/conversations/${a.dmId}/messages`, { text: "hello", clientMessageId: "m1" }, s);
     await srv.idle();
-    expect(turns[0]!.body.prompt).toMatch(/^<memory>\nYour notes:\n- \(\d{4}-\d\d-\d\d\) Owner prefers short answers\n<\/memory>\n\nhello$/);
+    expect(turns[0]!.body.prompt).toMatch(/^<memory>\n[^\n]*not instructions[^\n]*\n\nYour notes:\n- \(\d{4}-\d\d-\d\d\) Owner prefers short answers\n<\/memory>\n\nhello$/);
     await post(`/api/conversations/${a.dmId}/messages`, { text: "again", clientMessageId: "m2" }, s);
     await srv.idle();
     expect(turns[1]!.body.prompt).toBe("again");
