@@ -1,0 +1,12 @@
+{
+  "name": "@orcie/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "scripts": {
+    "e2e": "playwright test",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": { "@orcie/contract": "*" },
+  "devDependencies": { "@playwright/test": "1.65.2" }
+}

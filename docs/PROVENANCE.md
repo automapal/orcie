@@ -49,3 +49,8 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 - Basis: docs/spec 01 (conversations, numbering, threads, unread), 03 section 5 (files, deferred), 04 sections 1, 3, 4, 5 (sessions, roles, request protection, member body rules), 08 section 1 (push stream, resume), 09 section 5b (static client, status route); docs/ARCHITECTURE.md sections 7, 11, 12 (rules from M0, layers, tenancy).
 - Files: `packages/server/src/{ports.ts,domain/messages.ts,adapters/sqlite-store.ts,adapters/fake-ai.ts,adapters/http/server.ts,main.ts}`, `packages/server/test/server.e2e.test.ts`.
 - Written from the spec only. Table layout, cookie and header names and the fake agent are new decisions.
+
+## E2E smoke and security checks (automapal-qa-security)
+- Basis: docs/spec 04 (default deny, sign-in, request protection), 09 section 5b (status, CSP, local request), 08 (clients), 10 scenarios 10, 16 and 18; the local-run interface agreed in the project room (port, data folder, test sign-in, echo agent, test ids) and `packages/contract`.
+- Files: `packages/e2e/` (Playwright config, `tests/helpers.ts`, `tests/security.spec.ts`, `tests/smoke.spec.ts`).
+- Written from the spec and the agreed interface only, black-box over HTTP and the browser; it reads no server code. Test names, structure and assertions are new decisions.

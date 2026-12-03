@@ -1,0 +1,139 @@
+import os from "node:os";
+import { expect, test } from "@playwright/test";
+import type { MessageView } from "@orcie/contract";
+import { CSRF, DENIED, ECHO_DM, PORT, isHtml, raw, signInAsOwner } from "./helpers";
+
+// Spec 04 (default deny, request protection, sign-in), 09 5b (status, CSP) and 10 scenarios 10, 16 and 18
+// as black-box checks. Everything here talks HTTP to a running server and assumes nothing about its code.
+
+test.describe("exposure", () => {
+  test("the server answers on loopback only", async ({ request }) => {
+    const external = Object.values(os.networkInterfaces())
+      .flat()
+      .find((i) => i && !i.internal && i.family === "IPv4");
+    test.skip(!external, "no non-loopback IPv4 interface on this machine");
+    const outcome = await request
+      .get(`http://${external!.address}:${PORT}/api/health`, { timeout: 3000 })
+      .then(() => "answered")
+      .catch(() => "no answer");
+    expect(outcome).toBe("no answer");
+  });
+
+  test("health carries no data", async () => {
+    const r = await raw("GET", "/api/health");
+    expect(r.status).toBe(200);
+    expect(r.body).not.toMatch(/version|build|person|conversation/i);
+  });
+});
+
+test.describe("default deny", () => {
+  test("unregistered routes never answer 200 or HTML, and dot-segment paths do not reach another route", async () => {
+    for (const path of ["/api/does-not-exist", "/api/conversations/%2e%2e", "/api/conversations/../session", "/api/%2e%2e/session", "/api/conversations/a%2fb"]) {
+      const r = await raw("GET", path);
+      expect(DENIED, path).toContain(r.status);
+      expect(isHtml(r), path).toBe(false);
+    }
+  });
+
+  test("an unknown, a garbage and a missing session look the same", async () => {
+    const none = await raw("GET", "/api/session");
+    const garbage = await raw("GET", "/api/session", { cookie: "session=not-a-real-token; sid=abc" });
+    expect(none.status).toBe(401);
+    expect(garbage.status).toBe(none.status);
+    expect(garbage.body).toBe(none.body);
+    expect(none.body).toBe("");
+  });
+
+  test("a signed-out request cannot read a conversation, search or events", async () => {
+    for (const path of [`/api/conversations/${ECHO_DM}`, `/api/conversations/${ECHO_DM}/messages`, "/api/conversations", "/api/search?q=echo", "/api/events"]) {
+      const r = await raw("GET", path);
+      expect(r.status, path).toBe(401);
+    }
+  });
+});
+
+test.describe("status route (09 5b)", () => {
+  test("a local request gets version and build and nothing else", async () => {
+    const r = await raw("GET", "/api/status");
+    expect(r.status).toBe(200);
+    expect(Object.keys(JSON.parse(r.body)).sort()).toEqual(["build", "version"]);
+  });
+
+  test("a forwarded, a tunnel-header or a public-Host request is not treated as local (scenario 18)", async () => {
+    const cases: Record<string, Record<string, string>> = {
+      forwarded: { "x-forwarded-for": "203.0.113.9" },
+      "forwarded header": { forwarded: "for=203.0.113.9" },
+      "tunnel header": { "cf-connecting-ip": "203.0.113.9" },
+      "public host": { host: "chat.example.org" },
+    };
+    for (const [name, headers] of Object.entries(cases)) {
+      const r = await raw("GET", "/api/status", headers);
+      expect(DENIED, name).toContain(r.status);
+    }
+  });
+});
+
+test.describe("test-only sign-in", () => {
+  test("is refused for a request that is not local", async () => {
+    const r = await raw("POST", "/api/test/login", { "x-forwarded-for": "203.0.113.9" }, JSON.stringify({ as: "owner" }));
+    expect(DENIED).toContain(r.status);
+    expect(r.headers["set-cookie"]).toBeUndefined();
+  });
+});
+
+test.describe("request protection (04 section 4) and closed bodies (scenario 10)", () => {
+  test("a write needs the anti-forgery token, a matching Origin and a closed body", async ({ request }) => {
+    const session = await signInAsOwner(request);
+    const url = `/api/conversations/${ECHO_DM}/messages`;
+    const body = (extra: object = {}) => ({ text: "hello", clientMessageId: `q-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, ...extra });
+
+    expect((await request.post(url, { data: body() })).status(), "no token").toBe(403);
+    expect((await request.post(url, { data: body(), headers: { [CSRF]: "wrong" } })).status(), "wrong token").toBe(403);
+    expect((await request.post(url, { data: body(), headers: { [CSRF]: session.csrfToken, origin: "https://evil.example" } })).status(), "foreign origin").toBe(403);
+    for (const extra of [{ sender: "someone" }, { senderId: "x" }, { role: "owner" }, { tainted: false }, { seq: 1 }, { createdAt: "2020-01-01T00:00:00Z" }, { surprise: 1 }]) {
+      const r = await request.post(url, { data: body(extra), headers: { [CSRF]: session.csrfToken } });
+      expect(r.status(), JSON.stringify(extra)).toBe(400);
+    }
+  });
+
+  test("a retry with the same clientMessageId returns the same message and stores nothing new", async ({ request }) => {
+    const session = await signInAsOwner(request);
+    const url = `/api/conversations/${ECHO_DM}/messages`;
+    const data = { text: `retry ${Date.now()}`, clientMessageId: `retry-${Date.now()}` };
+    const first = await request.post(url, { data, headers: { [CSRF]: session.csrfToken } });
+    const second = await request.post(url, { data, headers: { [CSRF]: session.csrfToken } });
+    expect(first.ok() && second.ok()).toBe(true);
+    const a = (await first.json()) as MessageView;
+    const b = (await second.json()) as MessageView;
+    expect(b.seq).toBe(a.seq);
+    expect(a.senderRole).toBe("owner");
+  });
+
+  test("ids outside the contract pattern look the same as an unknown conversation", async ({ request }) => {
+    await signInAsOwner(request);
+    const unknown = await request.get("/api/conversations/never-existed-1");
+    const odd = await request.get("/api/conversations/" + encodeURIComponent("bad id!"));
+    expect(unknown.status()).toBe(404);
+    expect(odd.status()).toBe(unknown.status());
+    expect(await odd.text()).toBe(await unknown.text());
+  });
+});
+
+test.describe("response headers", () => {
+  test("the shell has a strict CSP, no CORS, and the usual hardening headers", async () => {
+    const shell = await raw("GET", "/");
+    const csp = String(shell.headers["content-security-policy"] ?? "");
+    for (const part of ["default-src 'self'", "script-src 'self'", "style-src 'self'", "frame-ancestors 'none'", "base-uri 'none'", "object-src 'none'"]) {
+      expect(csp, part).toContain(part);
+    }
+    expect(csp).not.toMatch(/unsafe-inline|unsafe-eval|\sdata:|\sblob:|\*/);
+    expect(shell.headers["x-content-type-options"]).toBe("nosniff");
+    const api = await raw("GET", "/api/health", { origin: "https://evil.example" });
+    expect(api.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+
+  test("an unknown path under the API prefix never returns the web shell", async () => {
+    const r = await raw("GET", "/api/anything/at/all");
+    expect(isHtml(r)).toBe(false);
+  });
+});
