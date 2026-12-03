@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { applyEvent, initialState } from "../src/stream-state";
-import type { MessageView, StreamEvent } from "../src/stream-types";
+import type { MessageView, StreamEvent } from "../src/contract";
 
 const msg = (conversationId: string, seq: number, extra: Partial<MessageView> = {}): MessageView => ({
   conversationId, seq, senderId: "p1", senderName: "Ann", senderRole: "member",
-  text: `m${seq}`, createdAt: "2026-12-03T10:00:00Z", ...extra,
+  text: `m${seq}`, createdAt: "2026-12-03T10:00:00Z", attachments: [], ...extra,
 });
 const ev = (id: number, message: MessageView): StreamEvent => ({ id, type: "message", message });
 
@@ -83,5 +83,59 @@ describe("control events are not subject to the id check", () => {
     s = applyEvent(s, { id: 3, type: "resync" });
     s = applyEvent(s, ev(4, msg("r", 2)));
     expect(s.messages["r"]!.map((m) => m.seq)).toEqual([1, 2]);
+  });
+});
+
+describe("threads (scenario 3: a reply changes the parent's count, not the top level)", () => {
+  const thread = (parentSeq: number, replyCount: number) => ({ parentSeq, replyCount, lastReplyAt: "2026-12-03T10:05:00Z" });
+  it("updates the parent's replyCount and lastReplyAt from the thread summary", () => {
+    let s = applyEvent(initialState(), ev(1, msg("r", 1, { replyCount: 0, lastReplyAt: null })));
+    s = applyEvent(s, { id: 2, type: "message", message: msg("r", 2, { parentSeq: 1 }), thread: thread(1, 1) });
+    const parent = s.messages["r"]!.find((m) => m.seq === 1)!;
+    expect(parent.replyCount).toBe(1);
+    expect(parent.lastReplyAt).toBe("2026-12-03T10:05:00Z");
+  });
+  it("keeps the reply out of the top-level list", () => {
+    let s = applyEvent(initialState(), ev(1, msg("r", 1)));
+    s = applyEvent(s, { id: 2, type: "message", message: msg("r", 2, { parentSeq: 1 }), thread: thread(1, 1) });
+    expect(s.messages["r"]!.filter((m) => m.parentSeq === undefined).map((m) => m.seq)).toEqual([1]);
+  });
+  it("applies the summary even when the reply itself is a duplicate seq", () => {
+    let s = applyEvent(initialState(), ev(1, msg("r", 1)));
+    s = applyEvent(s, { id: 2, type: "message", message: msg("r", 2, { parentSeq: 1 }), thread: thread(1, 1) });
+    s = applyEvent(s, { id: 3, type: "message", message: msg("r", 2, { parentSeq: 1 }), thread: thread(1, 2) });
+    expect(s.messages["r"]!.find((m) => m.seq === 1)!.replyCount).toBe(2);
+    expect(s.messages["r"]!.filter((m) => m.seq === 2)).toHaveLength(1);
+  });
+  it("never lowers a reply count", () => {
+    let s = applyEvent(initialState(), ev(1, msg("r", 1)));
+    s = applyEvent(s, { id: 2, type: "message", message: msg("r", 3, { parentSeq: 1 }), thread: thread(1, 2) });
+    s = applyEvent(s, { id: 3, type: "message", message: msg("r", 2, { parentSeq: 1 }), thread: thread(1, 1) });
+    expect(s.messages["r"]!.find((m) => m.seq === 1)!.replyCount).toBe(2);
+  });
+  it("does not add a conversation unread change for a reply", () => {
+    let s = applyEvent(initialState(), ev(1, msg("r", 1)));
+    const before = s.unread;
+    s = applyEvent(s, { id: 2, type: "message", message: msg("r", 2, { parentSeq: 1 }), thread: thread(1, 1) });
+    expect(s.unread).toEqual(before);
+  });
+});
+
+describe("typing indicators", () => {
+  it("tracks who is typing per conversation and clears on off", () => {
+    let s = applyEvent(initialState(), { id: 1, type: "typing", conversationId: "r", agentId: "a1", on: true });
+    expect(s.typing["r"]).toEqual(["a1"]);
+    s = applyEvent(s, { id: 2, type: "typing", conversationId: "r", agentId: "a1", on: false });
+    expect(s.typing["r"] ?? []).toEqual([]);
+  });
+  it("does not list the same agent twice", () => {
+    let s = applyEvent(initialState(), { id: 1, type: "typing", conversationId: "r", agentId: "a1", on: true });
+    s = applyEvent(s, { id: 2, type: "typing", conversationId: "r", agentId: "a1", on: true });
+    expect(s.typing["r"]).toEqual(["a1"]);
+  });
+  it("clears typing for an agent when its message arrives", () => {
+    let s = applyEvent(initialState(), { id: 1, type: "typing", conversationId: "r", agentId: "a1", on: true });
+    s = applyEvent(s, ev(2, msg("r", 1, { senderId: "a1", senderRole: "agent" })));
+    expect(s.typing["r"] ?? []).toEqual([]);
   });
 });

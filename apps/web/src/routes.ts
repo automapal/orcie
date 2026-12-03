@@ -1,15 +1,16 @@
 // Conversation addresses: /c/:id and /c/:id/m/:seq (spec 08, URLs).
 // The id from the address ends up in API request paths, so it is validated here before any use.
+import { isValidId, isValidSeq } from "./contract";
+
 export type Location =
   | { kind: "home" }
   | { kind: "conversation"; id: string; seq: number | undefined }
   | { kind: "unknown" };
 
-const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const UNKNOWN: Location = { kind: "unknown" };
 
 export function isValidConversationId(id: string): boolean {
-  return ID_PATTERN.test(id);
+  return isValidId(id);
 }
 
 export function parseLocation(pathname: string): Location {
@@ -30,7 +31,7 @@ export function parseLocation(pathname: string): Location {
   if (parts.length === 2) return { kind: "conversation", id, seq: undefined };
   if (parts.length === 4 && parts[2] === "m" && /^[1-9][0-9]*$/.test(parts[3]!)) {
     const seq = Number(parts[3]);
-    if (!Number.isSafeInteger(seq)) return UNKNOWN;
+    if (!isValidSeq(seq)) return UNKNOWN;
     return { kind: "conversation", id, seq };
   }
   return UNKNOWN;

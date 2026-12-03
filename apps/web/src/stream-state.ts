@@ -1,10 +1,12 @@
-import { assertNever, type AgentStatus, type MessageView, type StreamEvent } from "./stream-types";
+import { assertNever, type AgentStatus, type MessageView, type StreamEvent, type ThreadSummary } from "./contract";
 
 export interface StreamState {
   /** Messages per conversation, unique by seq and sorted ascending. Thread replies are included. */
   readonly messages: Readonly<Record<string, readonly MessageView[]>>;
   readonly unread: Readonly<Record<string, number>>;
   readonly agents: Readonly<Record<string, AgentStatus>>;
+  /** Agent ids currently typing, per conversation. */
+  readonly typing: Readonly<Record<string, readonly string[]>>;
   /** Sent as Last-Event-ID when the stream reconnects. */
   readonly lastEventId: number;
   /** The server said the replay window was missed: refetch lists and message tails. */
@@ -14,12 +16,22 @@ export interface StreamState {
 }
 
 export function initialState(): StreamState {
-  return { messages: {}, unread: {}, agents: {}, lastEventId: 0, needsResync: false, revoked: false };
+  return { messages: {}, unread: {}, agents: {}, typing: {}, lastEventId: 0, needsResync: false, revoked: false };
 }
 
 function insertMessage(list: readonly MessageView[], m: MessageView): readonly MessageView[] {
   if (list.some((x) => x.seq === m.seq)) return list; // delivered twice: harmless
   return [...list, m].sort((a, b) => a.seq - b.seq);
+}
+
+/** A reply changes its parent's count and latest-reply time, and never lowers a count. */
+function applyThread(list: readonly MessageView[], t: ThreadSummary): readonly MessageView[] {
+  return list.map((m) => {
+    if (m.seq !== t.parentSeq) return m;
+    const count = Math.max(m.replyCount ?? 0, t.replyCount);
+    const last = t.replyCount >= (m.replyCount ?? 0) ? t.lastReplyAt : (m.lastReplyAt ?? null);
+    return { ...m, replyCount: count, lastReplyAt: last };
+  });
 }
 
 export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
@@ -33,12 +45,20 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
   switch (ev.type) {
     case "message": {
       const id = ev.message.conversationId;
-      return { ...base, messages: { ...state.messages, [id]: insertMessage(state.messages[id] ?? [], ev.message) } };
+      let list = insertMessage(state.messages[id] ?? [], ev.message);
+      if (ev.thread) list = applyThread(list, ev.thread); // applies even if the reply was a duplicate
+      // An agent's message ends its typing indicator.
+      const typingHere = (state.typing[id] ?? []).filter((a) => a !== ev.message.senderId);
+      return { ...base, messages: { ...state.messages, [id]: list }, typing: { ...state.typing, [id]: typingHere } };
     }
     case "conversation":
       return { ...base, unread: { ...state.unread, [ev.conversationId]: ev.unread } };
     case "agent":
       return { ...base, agents: { ...state.agents, [ev.agentId]: ev.status } };
+    case "typing": {
+      const now = (state.typing[ev.conversationId] ?? []).filter((a) => a !== ev.agentId);
+      return { ...base, typing: { ...state.typing, [ev.conversationId]: ev.on ? [...now, ev.agentId] : now } };
+    }
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.
       return assertNever(ev);

@@ -62,3 +62,40 @@ describe("outbox after the session is revoked", () => {
     expect(o.ready()).toHaveLength(0);
   });
 });
+
+describe("outbox with clientMessageId (retry never duplicates)", () => {
+  it("keeps the same clientMessageId across retries", () => {
+    const o = new Outbox();
+    const id = o.add("r", "hello");
+    const first = o.pending("r")[0]!.clientMessageId;
+    o.fail(id, "network");
+    o.retry(id);
+    expect(o.pending("r")[0]!.clientMessageId).toBe(first);
+  });
+  it("makes a clientMessageId that fits the contract id format", async () => {
+    const { isValidId } = await import("@orcie/contract");
+    const o = new Outbox();
+    o.add("r", "a");
+    expect(isValidId(o.pending("r")[0]!.clientMessageId)).toBe(true);
+  });
+  it("gives each message its own id", () => {
+    const o = new Outbox();
+    o.add("r", "a");
+    o.add("r", "b");
+    const ids = o.pending("r").map((p) => p.clientMessageId);
+    expect(new Set(ids).size).toBe(2);
+  });
+  it("confirms a pending message from the matching echoed clientMessageId", () => {
+    const o = new Outbox();
+    o.add("r", "a");
+    const cmid = o.pending("r")[0]!.clientMessageId;
+    expect(o.confirmByClientMessageId(cmid)).toBe(true);
+    expect(o.pending("r")).toEqual([]);
+  });
+  it("ignores an echo it does not know", () => {
+    const o = new Outbox();
+    o.add("r", "a");
+    expect(o.confirmByClientMessageId("someone-elses")).toBe(false);
+    expect(o.pending("r")).toHaveLength(1);
+  });
+});
