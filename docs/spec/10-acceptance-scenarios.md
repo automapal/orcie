@@ -63,4 +63,5 @@ Format: Given / When / Then. Implementers write these as automated tests first.
 - **Mid-turn kill:** the fake AI adapter can be told to block, so a test can kill the server while a turn is running (scenarios 5 and 38).
 - **Fake AI adapter:** scripted replies, tool calls and delays, deterministic, used by every scenario that involves an agent.
 - **Test-mode sign-in:** a fake Google sign-in exists only when an explicit test flag is set, and the server refuses to start in public mode with it on.
+- **Real-model checks:** scenarios that depend on a model's behavior (1, 6, 27) are automated against the scripted fake adapter by asserting on prompt contents and routing; a documented manual smoke test with the real model runs before each release.
 - **Configurable defaults:** every limit in the spec can be set low in tests.

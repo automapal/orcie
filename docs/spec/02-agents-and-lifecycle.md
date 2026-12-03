@@ -25,7 +25,7 @@ short identifier of the AI model (validated against a safe pattern).
 - After hiring, the owner can edit role, skills, team, manager, memory seed (applied at once) and tools/resources (need a recreate).
 - **Stop** (cancel running turn, clear queue), **Restart** (the agent process), **change model live** (sent with every turn, no recreate), **Recreate** (new container, same storage).
 - **Startup reconciliation:** any container agent whose container is missing or built from an older image is recreated on its storage.
-- **Resources panel:** CPU, memory, disk and model in one place. CPU and memory change live; disk is a real, enforced per-agent quota; changes that need a restart ask for confirmation and happen only when the agent is idle. Values persist and are re-applied on every recreate.
+- **Resources panel:** CPU, memory, disk and model in one place. CPU and memory change live; disk is a real, enforced per-agent quota on Linux hosts (on macOS v1 may use a documented limit plus usage monitoring with a warning and a hard stop); changes that need a restart ask for confirmation and happen only when the agent is idle. Values persist and are re-applied on every recreate.
 - **Lay off:** needs the agent's name typed as confirmation; offers a workspace archive first and aborts if the archive fails; removes container, storage, disk image; removes it from all rooms; keeps its notes in a retired area; **keeps all conversation history**.
 
 ## 5. Credentials an agent gets

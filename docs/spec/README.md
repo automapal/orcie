@@ -24,7 +24,8 @@ Read in order. This describes what the platform does, not how to build it. Choos
 5. Memory and tools (03), then taint and member sending (04).
 6. HR, resources, lay-off, fleet commands (02), requests and approvals (05).
 7. Web client (08), browser (07), operations and public mode (09).
-8. Autonomy, budgets, tasks (06), mobile client (08), host sessions and external agents (07).
+8. Autonomy, budgets, tasks (06), host sessions and external agents (07).
+9. Later phases, not v1: the native mobile client (08), further sign-in providers, multiple workspaces (09).
 
 ## Rules for implementers
 - Work from this spec only. If it is unclear or missing something, ask the spec owner; do not look for the answer in any other product's code.
