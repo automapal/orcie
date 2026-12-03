@@ -82,7 +82,16 @@ export type TurnEvent =
 export type ToolHandler = (name: string, args: unknown) => Promise<string>;
 
 /** What a tool call runs in: who and where are fixed by the turn; taint is decided by the server from what the turn was given (D30). */
-export interface ToolContext { readonly agentId: string; readonly conversationId: string; readonly tainted: boolean }
+export interface ToolContext {
+  readonly agentId: string;
+  readonly conversationId: string;
+  readonly tainted: boolean;
+  /**
+   * Set by the router from what it delivered, never by the agent: the turn runs in the agent's own owner DM and every message
+   * delivered into it was written by the owner. Hiring and room creation need it (spec 02.3, scenario 31).
+   */
+  readonly ownerOnly?: boolean;
+}
 
 export type LoginState = "ok" | "missing" | "expired";
 

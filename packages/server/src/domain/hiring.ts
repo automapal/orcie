@@ -1,0 +1,45 @@
+// HR's hire_agent and create_room (D33, spec 02.3, scenario 31). Only the HR agent may use them, and only in a turn the router
+// marked ownerOnly: its own owner DM, every delivered message written by the owner, nothing tainted. The agent cannot claim it.
+import type { AuditLog, Clock, Store, ToolContext } from "../ports.js";
+import type { HiringTools } from "./agent-tools.js";
+import { agentNameKey, parseCreateAgent, parseCreateRoom } from "./agents.js";
+import type { HostResources } from "./resources.js";
+
+export function createHiring(d: {
+  store: Store;
+  providerIds: () => readonly string[];
+  host: HostResources;
+  audit: AuditLog;
+  clock: Clock;
+  /** Starts a hired agent's container (fire and forget). */
+  started?: (agentId: string) => void;
+}): HiringTools {
+  const refuse = (ctx: ToolContext, name: string, reason: string): never => {
+    d.audit.record({ kind: "hr.refused", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `${name}: ${reason}` }, d.clock.now());
+    throw new Error(reason);
+  };
+  return {
+    call(ctx, name, args) {
+      const caller = d.store.agent(ctx.agentId);
+      if (caller?.role !== "hr") return refuse(ctx, name, "only the HR agent can do that");
+      if (ctx.conversationId !== caller.dmId || ctx.ownerOnly !== true) return refuse(ctx, name, "only for a request in the owner's own message in HR's direct message");
+      if (name === "hire_agent") {
+        // Same closed body and bounds as POST /api/agents; the provider defaults to HR's own.
+        const raw = typeof args === "object" && args !== null && !Array.isArray(args) ? { providerId: caller.providerId, ...(args as Record<string, unknown>) } : args;
+        const parsed = parseCreateAgent(raw, d.providerIds(), d.host);
+        if (!parsed.ok) return refuse(ctx, name, parsed.error);
+        if (d.store.agents().some((a) => agentNameKey(a.name) === agentNameKey(parsed.value.name))) return refuse(ctx, name, "an agent with that name exists");
+        const a = d.store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: parsed.value.model ?? caller.model, ...(parsed.value.resources ?? {}) });
+        d.audit.record({ kind: "hr.hired", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `hired ${a.id}` }, d.clock.now());
+        d.started?.(a.id);
+        return `hired ${a.name} (id ${a.id}, ${a.cpus} CPU, ${a.memoryMb} MB); the owner can talk to it in its direct message ${a.dmId}`;
+      }
+      const parsed = parseCreateRoom(args);
+      if (!parsed.ok) return refuse(ctx, name, parsed.error);
+      const room = d.store.createRoom(parsed.value);
+      if (room === "no-agent") return refuse(ctx, name, "an agent in agentIds does not exist");
+      d.audit.record({ kind: "hr.room_created", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `created ${room.id}` }, d.clock.now());
+      return `created room ${room.title} (id ${room.id})`;
+    },
+  };
+}

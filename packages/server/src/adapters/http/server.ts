@@ -14,6 +14,7 @@ import { cpus, totalmem } from "node:os";
 import type { HostResources } from "../../domain/resources.js";
 import { agentNameKey, parseAddMember, parseCreateAgent, parseCreateRoom } from "../../domain/agents.js";
 import { createToolHandlers } from "../../domain/agent-tools.js";
+import { createHiring } from "../../domain/hiring.js";
 import { createRouter } from "../../domain/conversation-router.js";
 import { openSqliteAudit } from "../sqlite-audit.js";
 import { openSqliteDelivery } from "../sqlite-delivery.js";
@@ -127,7 +128,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const memory = openSqliteMemory(opts.dataDir, workspaceId);
   const delivery = openSqliteDelivery(opts.dataDir, workspaceId);
   const audit = openSqliteAudit(opts.dataDir, workspaceId);
-  const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted));
+  const hiring = createHiring({
+    store, providerIds: () => providers.ids(), host: hostSize, audit, clock,
+    started: (id) => {
+      if (!opts.containers) return;
+      const p = opts.containers.ensure(id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
+      pending.add(p);
+    },
+  });
+  const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring);
   const router = createRouter({ store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
   const registry = createRouteRegistry();
   for (const p of M1_ROUTES) registry.register(p);

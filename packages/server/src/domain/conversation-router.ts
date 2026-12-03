@@ -66,7 +66,8 @@ export function createRouter(d: RouterDeps): Router {
     const block = tainted ? "" : buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew: prior === undefined });
     const prompt = buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked }), memoryBlock: block, messages: unseen });
     let usedTools = false;
-    const ctx: ToolContext = { agentId, conversationId, tainted };
+    const ownerOnly = kind === "owner-dm" && !tainted && unseen.length > 0 && unseen.every((m) => m.senderRole === "owner" && !m.tainted);
+    const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly };
     const turnGate = gate.begin(ctx);
     const inner = d.toolsFor?.(ctx);
     const handler = inner ? turnGate.wrap(inner) : undefined;

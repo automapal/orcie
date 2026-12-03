@@ -4,7 +4,12 @@ import { flatten, line, neutralize, QUOTED_DATA_HEADER } from "./memory-block.js
 
 
 /** Tools refused during a tainted turn (spec 04.5): they read or write the owner's private memory and conversations. */
-export const GATED: ReadonlySet<string> = new Set(["remember", "recall", "read_room"]);
+export const GATED: ReadonlySet<string> = new Set(["remember", "recall", "read_room", "hire_agent", "create_room"]);
+
+/** HR's tools (spec 02.3): the platform decides who may use them; see domain/hiring.ts. */
+export interface HiringTools {
+  call(ctx: ToolContext, name: "hire_agent" | "create_room", args: unknown): string;
+}
 
 const obj = (v: unknown, keys: readonly string[]): Record<string, unknown> => {
   if (typeof v !== "object" || v === null || Array.isArray(v)) throw new Error("arguments must be an object");
@@ -25,7 +30,7 @@ const count = (v: unknown, def: number, max: number): number => {
  * Executes the agent's tool calls (D29 allowlist, default deny). The caller is fixed by the running turn, never by an argument,
  * so an agent can only reach its own notes and its own conversations. Unknown tools and extra arguments are refused.
  */
-export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean): (ctx: ToolContext) => ToolHandler {
+export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean, hiring?: HiringTools): (ctx: ToolContext) => ToolHandler {
   return (ctx) => async (name, args) => {
     // Defence in depth (D30): the gate already refuses these while any turn of the agent is tainted; refuse here too.
     if (ctx.tainted && GATED.has(name)) throw new Error("not available while handling untrusted input");
@@ -55,6 +60,10 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         if (!ok) throw new Error("not a conversation you are part of");
         return "sent";
       }
+      case "hire_agent":
+      case "create_room":
+        if (!hiring) throw new Error("unknown tool");
+        return hiring.call(ctx, name, args);
       default:
         throw new Error("unknown tool");
     }
