@@ -10,6 +10,7 @@ import { parseLocation, formatLocation } from "./routes";
 import { resend, sendMessage } from "./send";
 import { Sidebar } from "./Sidebar";
 import { ThreadPanel } from "./ThreadPanel";
+import { TypingIndicator, liveTyping } from "./TypingIndicator";
 import { applyEvent, initialState, resyncDone, type StreamState } from "./stream-state";
 import { openStream } from "./stream-client";
 import type { AgentView, ConversationView, CreateAgentBody, CreateRoomBody, MessageView, StreamEvent } from "./contract";
@@ -19,6 +20,8 @@ export interface AppProps {
   EventSourceImpl?: new (url: string) => never;
   /** How often to recheck the session as a fallback to the stream. 0 turns it off. */
   pollMs?: number;
+  /** A typing indicator with no "off" is dropped after this long. */
+  typingTimeoutMs?: number;
 }
 
 type Action = { type: "event"; ev: StreamEvent } | { type: "load"; id: string; messages: readonly MessageView[] } | { type: "resync-done" } | { type: "reset" };
@@ -38,7 +41,7 @@ function reducer(s: StreamState, a: Action): StreamState {
   }
 }
 
-export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
+export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 10000 }: AppProps) {
   const [signedOut, setSignedOut] = useState(false);
   const [ready, setReady] = useState(false);
   const [conversations, setConversations] = useState<readonly ConversationView[]>([]);
@@ -46,6 +49,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
   const [location, setLocation] = useState(() => parseLocation(window.location.pathname));
   const [, bump] = useState(0);
   const [panel, setPanel] = useState<"none" | "agent" | "room">("none");
+  const [typingSeen, setTypingSeen] = useState<Readonly<Record<string, number>>>({});
+  const [now, setNow] = useState(() => Date.now());
   const [thread, setThread] = useState<{ seq: number; error?: string } | undefined>(undefined);
   const [agents, setAgents] = useState<readonly AgentView[]>([]);
   const [allAgents, setAllAgents] = useState<readonly AgentView[]>([]);
@@ -138,6 +143,21 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
     }
   }, [api, selectedId, goSignedOut]);
   useEffect(() => { setThread(undefined); }, [selectedId]);
+  // Remember when each agent was last reported typing in the open conversation, and tick so stale ones drop.
+  const typingHere = selectedId ? state.typing[selectedId] ?? [] : [];
+  useEffect(() => {
+    if (typingHere.length === 0) return;
+    const t = Date.now();
+    setTypingSeen((prev) => { const next = { ...prev }; for (const id of typingHere) next[id] = t; return next; });
+    setNow(t);
+  }, [typingHere.join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (typingHere.length === 0) return;
+    const tick = setInterval(() => setNow(Date.now()), Math.max(50, Math.min(1000, typingTimeoutMs / 2)));
+    return () => clearInterval(tick);
+  }, [typingHere.length, typingTimeoutMs]);
+  const typingNow = liveTyping(typingHere, typingSeen, now, typingTimeoutMs);
+  const agentNames = useMemo(() => Object.fromEntries(allAgents.map((a) => [a.id, a.name])), [allAgents]);
   const hrDmId = allAgents.find((a) => agentRole(a) === "hr")?.dmId;
   const openAgent = selected?.kind === "owner-dm" ? allAgents.find((a) => a.dmId === selected.id) : undefined;
   const openResources = openAgent ? resourcesOf(openAgent) : undefined;
@@ -217,6 +237,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
             {outbox.current.pending(selected.id).some((p) => p.state === "failed") ? (
               <button type="button" className="retry" onClick={() => { const f = outbox.current.pending(selected.id).find((p) => p.state === "failed"); if (f) void resend(api, outbox.current, f.clientId).then(() => bump((n) => n + 1)); }}>Retry sending</button>
             ) : null}
+            <TypingIndicator agentIds={typingNow} names={agentNames} />
             <Composer onSend={(t) => void send(t)} />
           </>
         ) : null}

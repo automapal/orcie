@@ -301,3 +301,41 @@ describe("App threads", () => {
     await waitFor(() => expect(screen.queryByTestId("thread-panel")).toBeNull());
   });
 });
+
+describe("App typing indicators", () => {
+  const echo = { id: "echo", name: "echo", kind: "container", providerId: "fake", model: "m", status: "idle", dmId: "dm-echo" };
+  it("shows who is typing in the open conversation and hides it on off", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    render(<App api={fakeApi({ agents: vi.fn(async () => [echo]) })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await screen.findByText("hello there");
+    FakeES.last.emit({ id: 1, type: "typing", conversationId: "dm-echo", agentId: "echo", on: true });
+    expect(await screen.findByTestId("typing")).toHaveTextContent("echo is typing");
+    FakeES.last.emit({ id: 2, type: "typing", conversationId: "dm-echo", agentId: "echo", on: false });
+    await waitFor(() => expect(screen.queryByTestId("typing")).toBeNull());
+  });
+  it("does not show typing from another conversation", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    render(<App api={fakeApi()} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await screen.findByText("hello there");
+    FakeES.last.emit({ id: 1, type: "typing", conversationId: "room1", agentId: "echo", on: true });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByTestId("typing")).toBeNull();
+  });
+  it("hides the indicator when the agent's message arrives", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    render(<App api={fakeApi()} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await screen.findByText("hello there");
+    FakeES.last.emit({ id: 1, type: "typing", conversationId: "dm-echo", agentId: "echo", on: true });
+    await screen.findByTestId("typing");
+    FakeES.last.emit({ id: 2, type: "message", message: m(2, "done", { senderId: "echo", senderName: "echo", senderRole: "agent" }) });
+    await waitFor(() => expect(screen.queryByTestId("typing")).toBeNull());
+  });
+  it("drops a stale indicator after the timeout even without an off event", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    render(<App api={fakeApi()} EventSourceImpl={FakeES as never} pollMs={0} typingTimeoutMs={50} />);
+    await screen.findByText("hello there");
+    FakeES.last.emit({ id: 1, type: "typing", conversationId: "dm-echo", agentId: "echo", on: true });
+    await screen.findByTestId("typing");
+    await waitFor(() => expect(screen.queryByTestId("typing")).toBeNull(), { timeout: 1500 });
+  });
+});
