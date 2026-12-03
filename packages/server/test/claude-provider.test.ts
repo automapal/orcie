@@ -1,0 +1,91 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { claudeContainerEnv, createClaudeProvider, extractToken } from "../src/adapters/claude-provider.js";
+import { openFileCredentials } from "../src/adapters/file-credentials.js";
+import { FakeRuntime } from "../src/adapters/fake-runtime.js";
+import { createProviderRegistry } from "../src/domain/provider-registry.js";
+import type { ContainerSpec } from "../src/ports.js";
+
+const dirs: string[] = [];
+const tmp = () => { const d = mkdtempSync(join(tmpdir(), "orcie-")); dirs.push(d); return d; };
+afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+
+const OAUTH = "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz";
+const spec: ContainerSpec = { agentId: "alice", image: "orcie-agent:1", storageDir: "/srv/a", env: {}, cpus: 1, memoryMb: 512, servicePort: 7000 };
+const ndjson = (...l: object[]) => new Response(l.map((x) => JSON.stringify(x) + "\n").join(""));
+
+async function setup(respond: (url: string, init: RequestInit) => Response | Promise<Response>) {
+  const credentials = openFileCredentials(tmp(), "default");
+  const runtime = new FakeRuntime(); await runtime.ensure(spec);
+  const calls: Array<{ url: string; init: RequestInit }> = [];
+  const provider = createClaudeProvider({
+    runtime, credentials, agentToken: (id) => (id === "alice" ? "agent-token-1234567890" : undefined),
+    fetch: (async (url: string, init: RequestInit) => { calls.push({ url, init }); return respond(url, init); }) as unknown as typeof fetch,
+    runSignIn: async () => `Your token: ${OAUTH}\n`,
+  });
+  return { credentials, runtime, provider, calls };
+}
+const drain = async (t: AsyncIterable<unknown>) => { const out: unknown[] = []; for await (const e of t) out.push(e); return out; };
+
+describe("claude provider", () => {
+  it("signs in by storing the token, and reports the login state", async () => {
+    const { provider, credentials } = await setup(() => ndjson());
+    expect(await provider.checkLogin()).toBe("missing");
+    await provider.signIn();
+    expect(credentials.get("provider", "claude")).toBe(OAUTH);
+    expect(await provider.checkLogin()).toBe("ok");
+    expect(extractToken("nothing here")).toBeUndefined();
+  });
+  it("fails sign-in when no token appears in the output", async () => {
+    const credentials = openFileCredentials(tmp(), "default");
+    const p = createClaudeProvider({ runtime: new FakeRuntime(), credentials, agentToken: () => undefined, runSignIn: async () => "done" });
+    await expect(p.signIn()).rejects.toThrow(/no token/);
+    expect(credentials.list("provider")).toEqual([]);
+  });
+  it("runs a turn through the agent's own container with its own token and resumes the session", async () => {
+    const { provider, calls, runtime } = await setup(() => ndjson({ type: "session", id: "s-1" }, { type: "text", text: "hello" }, { type: "usage", inputTokens: 2, outputTokens: 3 }));
+    const t = provider.runTurn({ agentId: "alice", sessionRef: { providerId: "claude", value: "s-0" }, prompt: "hi", model: "sonnet" });
+    expect(await drain(t)).toEqual([{ type: "text", text: "hello" }, { type: "usage", inputTokens: 2, outputTokens: 3 }]);
+    expect(await t.session).toEqual({ providerId: "claude", value: "s-1" });
+    const port = (await runtime.inspect("alice")).hostPort;
+    expect(calls[0]!.url).toBe(`http://127.0.0.1:${port}/turn`);
+    expect((calls[0]!.init.headers as Record<string, string>)["Authorization"]).toBe("Bearer agent-token-1234567890");
+    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ prompt: "hi", model: "sonnet", sessionId: "s-0" });
+  });
+  it("handles lines split across chunks", async () => {
+    const enc = new TextEncoder(); const line = JSON.stringify({ type: "text", text: "split" }) + "\n" + JSON.stringify({ type: "session", id: "s-2" }) + "\n";
+    const body = new ReadableStream({ start(c) { c.enqueue(enc.encode(line.slice(0, 10))); c.enqueue(enc.encode(line.slice(10))); c.close(); } });
+    const { provider } = await setup(() => new Response(body));
+    const t = provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "x", model: "m" });
+    expect(await drain(t)).toEqual([{ type: "text", text: "split" }]);
+    expect((await t.session).value).toBe("s-2");
+  });
+  it("fails the turn and the session promise when the service reports an error, is down, or answers non-200", async () => {
+    const err = (await setup(() => ndjson({ type: "error", message: "bad login" }))).provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "x", model: "m" });
+    await expect(drain(err)).rejects.toThrow(/bad login/);
+    await expect(err.session).rejects.toThrow();
+    const s = await setup(() => new Response("no", { status: 401 }));
+    await expect(drain(s.provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "x", model: "m" }))).rejects.toThrow(/401/);
+    await s.runtime.stop("alice");
+    await expect(drain(s.provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "x", model: "m" }))).rejects.toThrow(/not running/);
+    await expect(drain(s.provider.runTurn({ agentId: "nobody", sessionRef: undefined, prompt: "x", model: "m" }))).rejects.toThrow();
+    expect(s.calls).toHaveLength(1);
+  });
+  it("mounts only the claude token plus the agent's own token into a container", async () => {
+    const { credentials } = await setup(() => ndjson());
+    expect(() => claudeContainerEnv(credentials, "tok")).toThrow(/not signed in/);
+    credentials.put("provider", "claude", OAUTH); credentials.put("provider", "other", "other-secret");
+    const env = claudeContainerEnv(credentials, "agent-token-1234567890");
+    expect(Object.keys(env).sort()).toEqual(["AGENT_PORT", "AGENT_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]);
+    expect(JSON.stringify(env)).not.toContain("other-secret");
+  });
+  it("fails closed in the registry until signed in, with no other provider used", async () => {
+    const { provider, credentials } = await setup(() => ndjson());
+    const r = createProviderRegistry(); r.register(provider);
+    expect(await r.resolve("claude")).toEqual({ ok: false, reason: "login-required" });
+    credentials.put("provider", "claude", OAUTH);
+    expect((await r.resolve("claude")).ok).toBe(true);
+  });
+});

@@ -79,3 +79,8 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 - Basis: docs/ARCHITECTURE.md sections 3 (runtime), 4 (container agent), 13 (provider token mounted only into its own agent) and L1.3; docs/spec 02 sections 3 to 6 (resources, recreate, credentials an agent gets).
 - Files: `packages/server/src/{ports.ts,adapters/docker-runtime.ts,adapters/fake-runtime.ts}`, `packages/server/test/docker-runtime.test.ts`.
 - Written from the spec and architecture only. The container naming, hardening flags (non-root, no capabilities, no-new-privileges, loopback-only publish) and the private env file for secrets are new decisions.
+
+## Agent service, agent image and Claude provider (automapal-backend-dev)
+- Basis: docs/ARCHITECTURE.md sections 4 (container agent: service accepts a turn, token on every route but health), 7 (constant-time token check), 13 (provider adapter, own token only) and L1.3; docs/spec 02 section 5 (credentials an agent gets; API keys stripped). The Claude CLI's own `--help` output was used for its flags and the shape of its stream-json output.
+- Files: `packages/agent/` (service, runner, Dockerfile, tests), `packages/server/src/adapters/claude-provider.ts`, `packages/server/test/claude-provider.test.ts`.
+- Written from the spec and architecture only. The turn stream format between server and agent service (newline-delimited JSON), the service routes and the environment given to the CLI are new decisions.

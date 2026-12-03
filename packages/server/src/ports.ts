@@ -76,7 +76,7 @@ export interface AiProvider {
   /** Interactive sign-in, run by setup and the provider commands. */
   signIn(): Promise<void>;
   checkLogin(): Promise<LoginState>;
-  runTurn(input: { sessionRef: SessionRef | undefined; prompt: string; model: string }): AsyncIterable<TurnEvent> & {
+  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string }): AsyncIterable<TurnEvent> & {
     /** Resolves after the stream ends with the session to resume next time. */
     readonly session: Promise<SessionRef>;
   };

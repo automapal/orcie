@@ -140,7 +140,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const found = await providers.resolve(agent.providerId);
       if (!found.ok) return; // unknown provider or login required: no turn, no fallback (ARCHITECTURE section 13)
       const prior = sessionStore.get(agent.id, conversationId);
-      const turn = found.provider.runTurn({ sessionRef: prior?.ref, prompt, model: agent.model });
+      const turn = found.provider.runTurn({ agentId: agent.id, sessionRef: prior?.ref, prompt, model: agent.model });
       let text = "";
       for await (const ev of turn) if (ev.type === "text") text += ev.text;
       sessionStore.put(agent.id, conversationId, await turn.session, false);

@@ -75,10 +75,10 @@ describe("session store workspaces", () => {
 describe("fake provider", () => {
   it("runs a turn and resumes its own session", async () => {
     const p = new FakeProvider(); const out: string[] = [];
-    const t1 = p.runTurn({ sessionRef: undefined, prompt: "hi", model: "m" });
+    const t1 = p.runTurn({ agentId: "a", sessionRef: undefined, prompt: "hi", model: "m" });
     for await (const e of t1) if (e.type === "text") out.push(e.text);
     const ref = await t1.session;
-    const t2 = p.runTurn({ sessionRef: ref, prompt: "again", model: "m" });
+    const t2 = p.runTurn({ agentId: "a", sessionRef: ref, prompt: "again", model: "m" });
     for await (const _ of t2) { /* drain */ }
     expect(out).toEqual(["echo: hi"]);
     expect(await t2.session).toEqual(ref);

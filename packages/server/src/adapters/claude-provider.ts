@@ -1,0 +1,95 @@
+import { spawn } from "node:child_process";
+import type { AiProvider, ContainerRuntime, CredentialStore, LoginState, SessionRef, TurnEvent } from "../ports.js";
+
+export const CLAUDE_PROVIDER_ID = "claude";
+const TOKEN_PATTERN = /sk-ant-[A-Za-z0-9_-]{20,}/;
+
+/** Pulls the long-lived subscription token out of the CLI's sign-in output. */
+export const extractToken = (output: string): string | undefined => TOKEN_PATTERN.exec(output)?.[0];
+
+/**
+ * Environment for an agent's container: its own platform token and the Claude subscription token, nothing else.
+ * Only this provider's token is mounted, so an agent never sees another provider's token (D21, D25).
+ */
+export function claudeContainerEnv(credentials: CredentialStore, agentToken: string): Record<string, string> {
+  const token = credentials.get("provider", CLAUDE_PROVIDER_ID);
+  if (!token) throw new Error("claude is not signed in");
+  return { AGENT_TOKEN: agentToken, AGENT_PORT: "7000", CLAUDE_CODE_OAUTH_TOKEN: token };
+}
+
+type Line = { type: string; [k: string]: unknown };
+
+export interface ClaudeProviderOptions {
+  runtime: ContainerRuntime;
+  credentials: CredentialStore;
+  /** The agent's own platform token, which the service in its container checks on every turn. */
+  agentToken(agentId: string): string | undefined;
+  fetch?: typeof fetch;
+  /** Runs the CLI's interactive sign-in and returns what it printed. Injectable for tests. */
+  runSignIn?(): Promise<string>;
+}
+
+const runCliSignIn = () => new Promise<string>((resolve, reject) => {
+  const child = spawn("claude", ["setup-token"], { stdio: ["inherit", "pipe", "inherit"] });
+  let out = "";
+  child.stdout.on("data", (d: Buffer) => { out += d.toString(); process.stdout.write(d); });
+  child.on("error", reject);
+  child.on("close", (code) => (code === 0 ? resolve(out) : reject(new Error(`claude sign-in exited with code ${code}`))));
+});
+
+export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
+  const doFetch = opts.fetch ?? fetch;
+  return {
+    id: CLAUDE_PROVIDER_ID,
+    async signIn() {
+      const token = extractToken(await (opts.runSignIn ?? runCliSignIn)());
+      if (!token) throw new Error("sign-in finished but no token was found in its output");
+      opts.credentials.put("provider", CLAUDE_PROVIDER_ID, token);
+    },
+    async checkLogin(): Promise<LoginState> {
+      return opts.credentials.get("provider", CLAUDE_PROVIDER_ID) ? "ok" : "missing";
+    },
+    runTurn(input) {
+      let resolveSession!: (s: SessionRef) => void; let rejectSession!: (e: unknown) => void;
+      const session = new Promise<SessionRef>((res, rej) => { resolveSession = res; rejectSession = rej; });
+      session.catch(() => {}); // the stream's own error is the one the caller sees
+      async function* events(): AsyncGenerator<TurnEvent> {
+        try {
+          const info = await opts.runtime.inspect(input.agentId);
+          if (info.state !== "running" || !info.hostPort) throw new Error("agent container is not running");
+          const token = opts.agentToken(input.agentId);
+          if (!token) throw new Error("agent has no token");
+          const r = await doFetch(`http://127.0.0.1:${info.hostPort}/turn`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ prompt: input.prompt, model: input.model, ...(input.sessionRef ? { sessionId: input.sessionRef.value } : {}) }),
+          });
+          if (!r.ok || !r.body) throw new Error(`agent service answered ${r.status}`);
+          let sessionValue = input.sessionRef?.value;
+          const decoder = new TextDecoder(); let buf = "";
+          const handle = function* (raw: string): Generator<TurnEvent> {
+            let l: Line;
+            try { l = JSON.parse(raw) as Line; } catch { return; }
+            if (l.type === "session" && typeof l["id"] === "string") sessionValue = l["id"];
+            else if (l.type === "text" && typeof l["text"] === "string") yield { type: "text", text: l["text"] };
+            else if (l.type === "tool" && typeof l["name"] === "string") yield { type: "tool", name: l["name"], summary: typeof l["summary"] === "string" ? l["summary"] : "" };
+            else if (l.type === "usage") yield { type: "usage", inputTokens: Number(l["inputTokens"]) || 0, outputTokens: Number(l["outputTokens"]) || 0 };
+            else if (l.type === "error") throw new Error(typeof l["message"] === "string" ? l["message"] : "turn failed");
+          };
+          for await (const chunk of r.body as unknown as AsyncIterable<Uint8Array>) {
+            buf += decoder.decode(chunk, { stream: true });
+            let nl: number;
+            while ((nl = buf.indexOf("\n")) >= 0) { const raw = buf.slice(0, nl); buf = buf.slice(nl + 1); if (raw) yield* handle(raw); }
+          }
+          if (buf.trim()) yield* handle(buf);
+          if (!sessionValue) throw new Error("turn ended without a session");
+          resolveSession({ providerId: CLAUDE_PROVIDER_ID, value: sessionValue });
+        } catch (e) {
+          rejectSession(e);
+          throw e;
+        }
+      }
+      return Object.assign(events(), { session });
+    },
+  };
+}

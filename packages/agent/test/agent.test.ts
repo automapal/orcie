@@ -1,0 +1,88 @@
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
+import { afterEach, describe, expect, it } from "vitest";
+import { claudeArgs, claudeEnv, parseClaudeLine, validModel, validSession, type Runner, type TurnLine } from "../src/claude.js";
+import { createAgentService, tokenMatches } from "../src/service.js";
+
+const TOKEN = "t".repeat(32);
+
+describe("claude stream parsing", () => {
+  it("maps init, assistant text, tool use and result lines", () => {
+    expect(parseClaudeLine(JSON.stringify({ type: "system", subtype: "init", session_id: "abc-123" }))).toEqual([{ type: "session", id: "abc-123" }]);
+    expect(parseClaudeLine(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "hi" }, { type: "tool_use", name: "Read", input: {} }] } })))
+      .toEqual([{ type: "text", text: "hi" }, { type: "tool", name: "Read", summary: "" }]);
+    expect(parseClaudeLine(JSON.stringify({ type: "result", is_error: false, session_id: "abc-123", usage: { input_tokens: 3, output_tokens: 4 } })))
+      .toEqual([{ type: "session", id: "abc-123" }, { type: "usage", inputTokens: 3, outputTokens: 4 }]);
+    expect(parseClaudeLine(JSON.stringify({ type: "result", is_error: true, result: "bad login" }))).toEqual([{ type: "error", message: "bad login" }]);
+  });
+  it("ignores junk and unsafe session ids", () => {
+    for (const l of ["", "not json", "[]", "null", JSON.stringify({ type: "system", subtype: "init", session_id: "--x" })]) expect(parseClaudeLine(l)).toEqual([]);
+  });
+});
+
+describe("claude invocation", () => {
+  it("passes the prompt by stdin and validates model and session against flag injection", () => {
+    expect(claudeArgs({ prompt: "p", model: "sonnet" })).not.toContain("p");
+    expect(claudeArgs({ prompt: "p", model: "sonnet", sessionId: "s-1" }).slice(-2)).toEqual(["--resume", "s-1"]);
+    expect(validModel("--dangerously-skip-permissions")).toBe(false);
+    expect(validModel("claude-sonnet-5-5")).toBe(true);
+    expect(validSession("-x")).toBe(false);
+    expect(() => claudeArgs({ prompt: "p", model: "--x" })).toThrow();
+    expect(() => claudeArgs({ prompt: "p", model: "m", sessionId: "--resume" })).toThrow();
+  });
+  it("gives the CLI its own token only: API keys and other secrets are stripped", () => {
+    const env = claudeEnv({ PATH: "/bin", HOME: "/data", CLAUDE_CODE_OAUTH_TOKEN: "oauth", ANTHROPIC_API_KEY: "k", AGENT_TOKEN: "a", OPENAI_API_KEY: "o" });
+    expect(env).toEqual({ PATH: "/bin", HOME: "/data", CLAUDE_CODE_OAUTH_TOKEN: "oauth" });
+  });
+});
+
+describe("agent service", () => {
+  let server: ReturnType<typeof createAgentService> | undefined;
+  afterEach(() => { server?.close(); server = undefined; });
+  async function start(runner: Runner) {
+    server = createAgentService({ token: TOKEN, runner }); server.listen(0, "127.0.0.1"); await once(server, "listening");
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  }
+  const post = (url: string, body: unknown, headers: Record<string, string> = { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }) =>
+    fetch(`${url}/turn`, { method: "POST", headers, body: typeof body === "string" ? body : JSON.stringify(body) });
+  const echo: Runner = async function* (i) { yield { type: "session", id: i.sessionId ?? "new-1" }; yield { type: "text", text: `echo: ${i.prompt}` }; };
+
+  it("answers health without a token and nothing else", async () => {
+    const url = await start(echo);
+    expect((await fetch(`${url}/health`)).status).toBe(200);
+    expect((await fetch(`${url}/turn`, { method: "POST" })).status).toBe(401);
+    expect((await post(url, {}, { Authorization: "Bearer wrong", "Content-Type": "application/json" })).status).toBe(401);
+    expect((await fetch(`${url}/other`, { headers: { Authorization: `Bearer ${TOKEN}` } })).status).toBe(404);
+  });
+  it("streams a turn as newline-delimited json and resumes the given session", async () => {
+    const url = await start(echo);
+    const r = await post(url, { prompt: "hi", model: "sonnet", sessionId: "s-9" });
+    expect(r.status).toBe(200);
+    const lines = (await r.text()).trim().split("\n").map((l) => JSON.parse(l) as TurnLine);
+    expect(lines).toEqual([{ type: "session", id: "s-9" }, { type: "text", text: "echo: hi" }]);
+  });
+  it("rejects bad requests, wrong content type and a runner that throws", async () => {
+    const url = await start(async function* () { throw new Error("boom"); });
+    expect((await post(url, "{")).status).toBe(400);
+    expect((await post(url, { prompt: "", model: "m" })).status).toBe(400);
+    expect((await post(url, { prompt: "x", model: "--bad" })).status).toBe(400);
+    expect((await post(url, { prompt: "x", model: "m", sessionId: "--x" })).status).toBe(400);
+    expect((await post(url, { prompt: "x", model: "m" }, { Authorization: `Bearer ${TOKEN}`, "Content-Type": "text/plain" })).status).toBe(415);
+    const r = await post(url, { prompt: "x", model: "m" });
+    expect(JSON.parse((await r.text()).trim())).toEqual({ type: "error", message: "boom" });
+  });
+  it("aborts the runner when the caller goes away", async () => {
+    let aborted: Promise<void>; let mark!: () => void; aborted = new Promise((r) => (mark = r));
+    const url = await start(async function* (_i, signal) { yield { type: "text", text: "start" }; signal.addEventListener("abort", mark); await new Promise(() => {}); });
+    const ac = new AbortController();
+    const r = await fetch(`${url}/turn`, { method: "POST", signal: ac.signal, headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ prompt: "x", model: "m" }) });
+    await r.body!.getReader().read(); ac.abort();
+    await aborted;
+  });
+  it("compares tokens without prefix matching and refuses short tokens", () => {
+    expect(tokenMatches(`Bearer ${TOKEN}`, TOKEN)).toBe(true);
+    expect(tokenMatches(`Bearer ${TOKEN}x`, TOKEN)).toBe(false);
+    expect(tokenMatches(undefined, TOKEN)).toBe(false);
+    expect(() => createAgentService({ token: "short", runner: echo })).toThrow();
+  });
+});

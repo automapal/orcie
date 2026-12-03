@@ -3,12 +3,12 @@ import type { AiProvider, LoginState, SessionRef, TurnEvent } from "../ports.js"
 /** Scripted provider for CI: no Docker, no token. Replies "echo: <prompt>" and numbers its sessions. */
 export class FakeProvider implements AiProvider {
   login: LoginState = "ok";
-  readonly turns: Array<{ sessionRef: SessionRef | undefined; prompt: string; model: string }> = [];
+  readonly turns: Array<{ agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string }> = [];
   private n = 0;
   constructor(readonly id = "fake") {}
   async signIn() { this.login = "ok"; }
   async checkLogin() { return this.login; }
-  runTurn(input: { sessionRef: SessionRef | undefined; prompt: string; model: string }) {
+  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string }) {
     this.turns.push(input);
     const session: SessionRef = input.sessionRef ?? { providerId: this.id, value: `fake-session-${++this.n}` };
     const events: TurnEvent[] = [
