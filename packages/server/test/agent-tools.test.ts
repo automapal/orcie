@@ -53,7 +53,7 @@ describe("agent tools", () => {
   });
   it("refuses unknown tools and bad arguments (default deny)", async () => {
     const { asAda } = setup();
-    for (const name of ["send_message", "rm_rf", "__proto__", ""]) await expect(asAda(name, {})).rejects.toThrow("unknown tool");
+    for (const name of ["dm_agent", "rm_rf", "__proto__", ""]) await expect(asAda(name, {})).rejects.toThrow("unknown tool");
     await expect(asAda("remember", null)).rejects.toThrow(/object/);
     await expect(asAda("remember", [])).rejects.toThrow(/object/);
     await expect(asAda("remember", { text: "" })).rejects.toThrow(/text/);

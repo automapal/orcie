@@ -1,0 +1,48 @@
+import { createRequire } from "node:module";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import type { DeliveredMessage, DeliveryStore } from "../ports.js";
+
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+
+export function openSqliteDelivery(dataDir: string, workspaceId: string): DeliveryStore & { close(): void } {
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA busy_timeout = 5000;
+    CREATE TABLE IF NOT EXISTS delivery_positions (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, conversation_id TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (workspace_id, agent_id, conversation_id));
+  `);
+  const q = (sql: string) => db.prepare(sql);
+  type M = { seq: number; sender_id: string; sender_name: string; sender_role: string; text: string; created_at: string };
+  const view = (r: M): DeliveredMessage => ({ seq: r.seq, senderId: r.sender_id, senderName: r.sender_name, senderRole: r.sender_role as DeliveredMessage["senderRole"], text: r.text, createdAt: r.created_at });
+  return {
+    kind: (c) => (q("SELECT kind FROM conversations WHERE workspace_id=? AND id=?").get(workspaceId, c) as { kind: "owner-dm" | "room" | "agent-pair" } | undefined)?.kind,
+    title: (c) => (q("SELECT title FROM conversations WHERE workspace_id=? AND id=?").get(workspaceId, c) as { title: string } | undefined)?.title,
+    members(c) {
+      const dm = q("SELECT id, name FROM agents WHERE workspace_id=? AND dm_id=?").all(workspaceId, c) as Array<{ id: string; name: string }>;
+      if (dm.length) return dm;
+      return q("SELECT a.id, a.name FROM room_members r JOIN agents a ON a.workspace_id=r.workspace_id AND a.id=r.agent_id WHERE r.workspace_id=? AND r.room_id=? ORDER BY a.id").all(workspaceId, c) as Array<{ id: string; name: string }>;
+    },
+    position: (a, c) => (q("SELECT seq FROM delivery_positions WHERE workspace_id=? AND agent_id=? AND conversation_id=?").get(workspaceId, a, c) as { seq: number } | undefined)?.seq ?? 0,
+    advance(a, c, seq) {
+      q("INSERT INTO delivery_positions (workspace_id, agent_id, conversation_id, seq) VALUES (?,?,?,?) ON CONFLICT (workspace_id, agent_id, conversation_id) DO UPDATE SET seq=MAX(seq, excluded.seq)").run(workspaceId, a, c, seq);
+    },
+    unseen(a, c, limit) {
+      const pos = this.position(a, c);
+      return (q("SELECT seq, sender_id, sender_name, sender_role, text, created_at FROM messages WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND sender_role != 'system' ORDER BY seq LIMIT ?")
+        .all(workspaceId, c, pos, a, Math.max(1, limit)) as M[]).map(view);
+    },
+    trailingAgentRun(c) {
+      const rows = q("SELECT sender_role FROM messages WHERE workspace_id=? AND conversation_id=? AND sender_role != 'system' ORDER BY seq DESC LIMIT 100").all(workspaceId, c) as Array<{ sender_role: string }>;
+      let n = 0;
+      for (const r of rows) { if (r.sender_role !== "agent") break; n++; }
+      return n;
+    },
+    recentNotices(c, window) {
+      const rows = q("SELECT sender_role, text FROM messages WHERE workspace_id=? AND conversation_id=? ORDER BY seq DESC LIMIT ?").all(workspaceId, c, Math.max(1, window)) as Array<{ sender_role: string; text: string }>;
+      return rows.filter((r) => r.sender_role === "system").map((r) => r.text);
+    },
+    close: () => db.close(),
+  };
+}

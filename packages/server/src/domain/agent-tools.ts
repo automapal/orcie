@@ -23,7 +23,7 @@ const count = (v: unknown, def: number, max: number): number => {
  * Executes the agent's tool calls (D29 allowlist, default deny). The caller is fixed by the running turn, never by an argument,
  * so an agent can only reach its own notes and its own conversations. Unknown tools and extra arguments are refused.
  */
-export function createToolHandlers(memory: MemoryStore, clock: Clock): (ctx: ToolContext) => ToolHandler {
+export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string) => boolean): (ctx: ToolContext) => ToolHandler {
   return (ctx) => async (name, args) => {
     switch (name) {
       case "remember": {
@@ -42,6 +42,14 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock): (ctx: Too
         const msgs = isValidId(id) ? memory.readRoom(ctx.agentId, id, count(a["limit"], 20, 50)) : undefined;
         if (!msgs) throw new Error("not a conversation you are part of"); // same answer for unknown and for not yours
         return msgs.length ? msgs.map(line).join("\n") : "no messages";
+      }
+      case "send_message": {
+        // Async, fire and forget: to the agent's own owner DM or to a room it is in. Same refusal for "unknown" and "not yours".
+        const a = obj(args, ["conversationId", "text"]);
+        const id = a["conversationId"]; const body = text(a["text"], "text", 8000);
+        const ok = send !== undefined && isValidId(id) && memory.conversationIds(ctx.agentId).includes(id) && send(ctx.agentId, id, body);
+        if (!ok) throw new Error("not a conversation you are part of");
+        return "sent";
       }
       default:
         throw new Error("unknown tool");

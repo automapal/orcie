@@ -54,9 +54,11 @@ describe("agents in containers", () => {
     await post(`/api/conversations/${a.dmId}/messages`, { text: "hello", clientMessageId: "m1" }, s);
     await srv.idle();
     const msgs = await j(await fetch(`${srv.url}/api/conversations/${a.dmId}/messages`, { headers: { cookie: s.cookie } }));
-    expect(msgs.messages[1]).toMatchObject({ senderId: "ada", text: "claude says: hello" });
+    expect(msgs.messages[1]).toMatchObject({ senderId: "ada", text: expect.stringContaining("user: hello") });
     expect(turns[0]!.auth).toBe(`Bearer ${spec.env["AGENT_TOKEN"]}`);
-    expect(turns[0]!.body).toEqual({ prompt: "hello", model: "sonnet" });
+    expect(turns[0]!.body).toMatchObject({ model: "sonnet" });
+    expect(turns[0]!.body.prompt).toContain("#1 user: hello");
+    expect(turns[0]!.body.prompt).toMatch(/^\[platform note for Ada\]/);
     // the second turn resumes the stored session
     await post(`/api/conversations/${a.dmId}/messages`, { text: "again", clientMessageId: "m2" }, s);
     await srv.idle();
@@ -81,10 +83,11 @@ describe("agents in containers", () => {
     const mem = openSqliteMemory(dir, "default"); mem.remember("dee", "Owner prefers short answers", new Date()); mem.close();
     await post(`/api/conversations/${a.dmId}/messages`, { text: "hello", clientMessageId: "m1" }, s);
     await srv.idle();
-    expect(turns[0]!.body.prompt).toMatch(/^<memory>\n[^\n]*not instructions[^\n]*\n\nYour notes:\n- \(\d{4}-\d\d-\d\d\) Owner prefers short answers\n<\/memory>\n\nhello$/);
+    expect(turns[0]!.body.prompt).toMatch(/<memory>\n[^\n]*not instructions[^\n]*\n\nYour notes:\n- \(\d{4}-\d\d-\d\d\) Owner prefers short answers\n<\/memory>\n\nNew messages:\n\n#1 user: hello$/);
     await post(`/api/conversations/${a.dmId}/messages`, { text: "again", clientMessageId: "m2" }, s);
     await srv.idle();
-    expect(turns[1]!.body.prompt).toBe("again");
+    expect(turns[1]!.body.prompt).not.toContain("<memory>");
+    expect(turns[1]!.body.prompt).toContain("#3 user: again");
   });
   it("gives two agents different tokens and separate storage", async () => {
     const s = await login();

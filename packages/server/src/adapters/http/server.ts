@@ -12,7 +12,8 @@ import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
 import { parseAddMember, parseCreateAgent, parseCreateRoom } from "../../domain/agents.js";
 import { createToolHandlers } from "../../domain/agent-tools.js";
-import { buildMemoryBlock } from "../../domain/memory-block.js";
+import { createRouter } from "../../domain/conversation-router.js";
+import { openSqliteDelivery } from "../sqlite-delivery.js";
 import { openSqliteMemory } from "../sqlite-memory.js";
 import type { AgentContainers } from "../../domain/agent-containers.js";
 import type { AgentRow, Clock, ProviderRegistry, Store } from "../../ports.js";
@@ -78,7 +79,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const providers = opts.providers ?? (() => { const r = createProviderRegistry(); r.register(new FakeProvider()); return r; })();
   const sessionStore = openSqliteSessions(opts.dataDir, workspaceId);
   const memory = openSqliteMemory(opts.dataDir, workspaceId);
-  const toolsFor = createToolHandlers(memory, clock);
+  const delivery = openSqliteDelivery(opts.dataDir, workspaceId);
+  const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text) => router.post(agentId, conversationId, text));
+  const router = createRouter({ store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
   const registry = createRouteRegistry();
   for (const p of M1_ROUTES) registry.register(p);
   registry.register(LOCAL_SIGNIN);
@@ -155,26 +158,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const data = readFileSync(file);
     res.writeHead(200, { "Content-Type": MIME[extname(file)] ?? "application/octet-stream", "Content-Length": data.length });
     res.end(req.method === "HEAD" ? undefined : data);
-  }
-
-  /** A post in an agent's owner DM starts one turn on that agent's provider. Fails closed. */
-  function agentReply(conversationId: string, prompt: string) {
-    const agent = store.agentForDm(conversationId);
-    if (!agent) return;
-    const p = (async () => {
-      const found = await providers.resolve(agent.providerId);
-      if (!found.ok) return; // unknown provider or login required: no turn, no fallback (ARCHITECTURE section 13)
-      await opts.containers?.ensure(agent.id); // recreates a missing or outdated container before the turn (02.4)
-      const prior = sessionStore.get(agent.id, conversationId);
-      const block = buildMemoryBlock(memory, { agentId: agent.id, conversationId, prompt, sessionIsNew: prior === undefined });
-      memory.touch(agent.id, conversationId, clock.now());
-      const turn = found.provider.runTurn({ agentId: agent.id, sessionRef: prior?.ref, prompt: block ? `${block}\n\n${prompt}` : prompt, model: agent.model, onToolCall: toolsFor({ agentId: agent.id, conversationId }) });
-      let text = "";
-      for await (const ev of turn) if (ev.type === "text") text += ev.text;
-      sessionStore.put(agent.id, conversationId, await turn.session, false);
-      if (text.trim()) store.append({ conversationId, senderId: agent.id, senderName: agent.name, senderRole: "agent", text });
-    })().catch((e: unknown) => { console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
-    pending.add(p);
   }
 
   function sse(req: IncomingMessage, res: ServerResponse) {
@@ -336,7 +319,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             ...(parsed.value.parentSeq !== undefined ? { parentSeq: parsed.value.parentSeq } : {}),
           });
           if (r.status === "no-conversation" || r.status === "no-parent") return notFound(res);
-          if (r.status === "created" && store.conversation(id!)?.kind === "owner-dm" && r.message.parentSeq === undefined) agentReply(id!, parsed.value.text);
+          if (r.status === "created" && r.message.parentSeq === undefined) router.onMessage(id!, { senderId: r.message.senderId, senderRole: "owner", text: parsed.value.text });
           return send(res, r.status === "created" ? 201 : 200, { message: r.message, ...(r.thread ? { thread: r.thread } : {}) });
         }
         case "GET /api/conversations/:id/threads/:seq": {
@@ -391,7 +374,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     store,
     newSignInLink: () => mintSignInLink(),
     pendingSignInLinks: () => signInTokens.size,
-    async idle() { while (pending.size > 0) await Promise.allSettled([...pending]); },
+    async idle() { do { while (pending.size > 0) await Promise.allSettled([...pending]); await router.idle(); } while (pending.size > 0); },
     async stop() {
       for (const s of streams) s.end();
       server.closeAllConnections();
@@ -399,6 +382,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       store.close();
       sessionStore.close();
       memory.close();
+      delivery.close();
     },
   };
 }

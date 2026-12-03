@@ -187,3 +187,23 @@ export interface MemoryStore {
   lastLookedAt(agentId: string, conversationId: string): string | undefined;
   touch(agentId: string, conversationId: string, at: Date): void;
 }
+
+export interface DeliveredMessage { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly text: string; readonly createdAt: string }
+
+/** Who is in a conversation, what each agent has seen, and what the loop guard needs (spec 01 sections 3 and 5). */
+export interface DeliveryStore {
+  kind(conversationId: string): "owner-dm" | "room" | "agent-pair" | undefined;
+  title(conversationId: string): string | undefined;
+  /** Agent members: a room's members, or the one agent of an owner DM. */
+  members(conversationId: string): Array<{ id: string; name: string }>;
+  /** Last message number the agent has seen in the conversation (0 if none). */
+  position(agentId: string, conversationId: string): number;
+  /** Moves the position forward, never back. */
+  advance(agentId: string, conversationId: string, seq: number): void;
+  /** Messages after the agent's position from others (not its own, not system notices), oldest first. */
+  unseen(agentId: string, conversationId: string, limit: number): DeliveredMessage[];
+  /** Consecutive agent messages at the end of the conversation with no person in between; system notices neither count nor reset. */
+  trailingAgentRun(conversationId: string): number;
+  /** Texts of the newest system notices among the last `window` messages, to avoid repeating a notice. */
+  recentNotices(conversationId: string, window: number): string[];
+}
