@@ -5,3 +5,4 @@ export { ID_PATTERN, isValidId, isValidSeq, assertNever, noticeVisibleToMembers,
 export type { SessionBody, PostMessageBody, MessagesQuery, AgentView, CreateAgentBody, CreateRoomBody } from "@orcie/contract";
 export { AGENT_NAME_PATTERN, ROOM_TITLE_MAX } from "@orcie/contract";
 export type { AgentRole, AgentResources } from "@orcie/contract";
+export type { AgentCreateRefusal } from "@orcie/contract";

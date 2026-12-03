@@ -161,3 +161,22 @@ describe("create agent resources", () => {
     expect(calls).toHaveLength(1);
   });
 });
+
+describe("error codes", () => {
+  it("keeps a well-formed code from the error body", async () => {
+    const { f } = fake([{ body: session }, { status: 409, body: { code: "name_taken", error: "Name taken" } }]);
+    const api = new Api({ fetch: f });
+    await api.session();
+    await expect(api.createAgent({ name: "Ann", providerId: "fake" })).rejects.toMatchObject({ status: 409, code: "name_taken" });
+  });
+  it("ignores a malformed code and never keeps the server's text", async () => {
+    const { f } = fake([{ status: 400, body: { code: "<b>x</b>", error: "something" } }]);
+    const err = await new Api({ fetch: f }).conversations().catch((e) => e);
+    expect(err.code).toBeUndefined();
+    expect(String(err.message)).not.toContain("something");
+  });
+  it("copes with an error body that is not JSON", async () => {
+    const f = (async () => new Response("oops", { status: 500 })) as unknown as typeof fetch;
+    await expect(new Api({ fetch: f }).conversations()).rejects.toMatchObject({ status: 500, code: undefined });
+  });
+});

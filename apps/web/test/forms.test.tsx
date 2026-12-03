@@ -165,16 +165,24 @@ describe("CreateAgentForm resources", () => {
   });
 });
 
-describe("hiring limits", () => {
+describe("hiring limits and refusals, chosen by the server's code", () => {
   const providers = [{ id: "fake", label: "Echo", ready: true }];
   it.each([
-    [409, /most agents/i],
-    [429, /too many agents in the last hour/i],
-  ])("explains status %i in the client's own words", async (status, text) => {
+    [409, "name_taken", /already used/i],
+    [409, "agent_limit", /most agents/i],
+    [429, "hire_rate", /too many agents in the last hour/i],
+  ])("status %i with code %s shows its own text", async (status, code, text) => {
     const { ApiError } = await import("../src/api");
-    render(<CreateAgentForm providers={providers} onCreate={async () => { throw new ApiError(status); }} onCancel={() => undefined} />);
+    render(<CreateAgentForm providers={providers} onCreate={async () => { throw new ApiError(status, code); }} onCancel={() => undefined} />);
     fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "Ann" } });
     fireEvent.click(screen.getByTestId("agent-create"));
     expect(await screen.findByTestId("form-error")).toHaveTextContent(text);
+  });
+  it("never shows the full-workspace text for a 409 without that code", async () => {
+    const { ApiError } = await import("../src/api");
+    render(<CreateAgentForm providers={providers} onCreate={async () => { throw new ApiError(409); }} onCancel={() => undefined} />);
+    fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "Ann" } });
+    fireEvent.click(screen.getByTestId("agent-create"));
+    expect(await screen.findByTestId("form-error")).not.toHaveTextContent(/most agents/i);
   });
 });

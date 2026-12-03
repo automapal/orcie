@@ -12,7 +12,15 @@ export class SignedOutError extends Error {
   constructor() { super("signed out"); }
 }
 export class ApiError extends Error {
-  constructor(readonly status: number) { super(`request failed (${status})`); }
+  /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
+  constructor(readonly status: number, readonly code?: string) { super(`request failed (${status})`); }
+}
+
+async function errorCode(res: Response): Promise<string | undefined> {
+  try {
+    const body = (await res.json()) as { code?: unknown };
+    return typeof body?.code === "string" && /^[a-z_]{1,40}$/.test(body.code) ? body.code : undefined;
+  } catch { return undefined; }
 }
 
 export interface ApiOptions {
@@ -48,7 +56,7 @@ export class Api {
     if (body !== undefined) init.body = JSON.stringify(body);
     const res = await this.doFetch(path, init);
     if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
-    if (!res.ok) throw new ApiError(res.status);
+    if (!res.ok) throw new ApiError(res.status, await errorCode(res));
     if (res.status === 204) return undefined as T;
     return (await res.json()) as T;
   }
