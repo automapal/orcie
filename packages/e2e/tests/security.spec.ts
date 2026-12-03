@@ -1,4 +1,6 @@
+import fs from "node:fs";
 import os from "node:os";
+import path from "node:path";
 import { expect, test } from "@playwright/test";
 import type { MessageView } from "@orcie/contract";
 import { CSRF, DENIED, ECHO_DM, PORT, isHtml, raw, signInAsOwner } from "./helpers";
@@ -131,10 +133,31 @@ test.describe("sign-in surfaces (04 section 1, D29)", () => {
     expect(r.headers["set-cookie"]).toBeUndefined();
   });
 
-  // Needs the mint route and `npm run signin` (D29, backend-dev); then: a fresh link signs in once and
-  // redirects to "/" without the token in the Location header, a second use gets 401, and a link
-  // older than ten minutes (clock advanced) gets 401.
-  test.fixme("a link works once, redirects without the token, and expires", async () => {});
+  test("minting a link needs the service token and a local request; a link works once and redirects without the token", async () => {
+    const dir = process.env.ORCIE_DATA_DIR ?? ".data/e2e";
+    const tokenFile = path.resolve(__dirname, "../../..", dir, "service-token");
+    const token = fs.readFileSync(tokenFile, "utf8").trim();
+    expect(fs.statSync(tokenFile).mode & 0o777, "service token file mode").toBe(0o600);
+
+    for (const [name, headers] of Object.entries({ none: {}, wrong: { authorization: "Bearer nope" }, "wrong scheme": { authorization: `Basic ${token}` }, forwarded: { authorization: `Bearer ${token}`, "x-forwarded-for": "203.0.113.9" } })) {
+      const r = await raw("POST", "/api/local-signin/new", headers as Record<string, string>);
+      expect(r.status, name).toBe(401);
+      expect(r.body, name).not.toContain("link");
+    }
+
+    const minted = await raw("POST", "/api/local-signin/new", { authorization: `Bearer ${token}` });
+    expect(minted.status).toBe(200);
+    const link = new URL(JSON.parse(minted.body).link as string);
+    const tokenQuery = link.search;
+    const first = await raw("GET", link.pathname + tokenQuery);
+    expect(first.status).toBe(303);
+    expect(first.headers.location).toBe("/");
+    expect(String(first.headers.location)).not.toContain("token");
+    expect(String([first.headers["set-cookie"]].flat().join(";"))).toMatch(/HttpOnly/i);
+    const second = await raw("GET", link.pathname + tokenQuery);
+    expect(second.status).toBe(401);
+    expect(second.headers["set-cookie"]).toBeUndefined();
+  });
 });
 
 test.describe("request protection (04 section 4) and closed bodies (scenario 10)", () => {
