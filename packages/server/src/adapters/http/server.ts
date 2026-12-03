@@ -39,6 +39,8 @@ export interface ServerOptions {
   readonly hostResources?: HostResources;
   /** Creates the HR agent on this provider if it does not exist. The provider must be registered. */
   readonly hrProviderId?: string;
+  /** The HR agent's model; defaults to the provider id (right for the fake provider only). */
+  readonly hrModel?: string;
   /** Session limits in milliseconds. Defaults: 14 days idle, 30 days after sign-in. */
   readonly sessionIdleMs?: number;
   readonly sessionMaxMs?: number;
@@ -111,7 +113,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   opts.containers?.useLimits((id) => { const a = store.agent(id); return a ? { cpus: a.cpus, memoryMb: a.memoryMb } : undefined; });
   if (opts.hrProviderId !== undefined) {
     if (!providers.ids().includes(opts.hrProviderId)) { store.close(); throw new Error(`refusing to start: the HR agent's provider "${opts.hrProviderId}" is not registered`); }
-    const hr = store.ensureHr(opts.hrProviderId);
+    const hr = store.ensureHr(opts.hrProviderId, opts.hrModel);
     if (opts.containers) {
       const p = opts.containers.ensure(hr.id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
       pending.add(p);

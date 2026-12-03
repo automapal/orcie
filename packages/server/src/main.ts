@@ -38,8 +38,8 @@ const server = await startServer({
   dataDir,
   ...(real ?? {}),
   // ORCIE_HR=1 (set by `orcie up`): the platform starts with its HR agent, on Claude in Docker mode and on the fake provider otherwise (D33).
-  ...(env["ORCIE_HR"] === "1" ? { hrProviderId: real ? "claude" : "fake" } : {}),
-  ...(real ? { defaultAgent: { name: "Assistant", providerId: "claude", model: env["ORCIE_MODEL"] ?? "sonnet" } } : {}),
+  // Docker mode starts with HR only (lead's decision); the owner hires everyone else through HR or the form.
+  ...(env["ORCIE_HR"] === "1" ? { hrProviderId: real ? "claude" : "fake", ...(real ? { hrModel: env["ORCIE_MODEL"] ?? "sonnet" } : {}) } : {}),
   ...(env["ORCIE_WEB_DIR"] ? { webDir: resolve(env["ORCIE_WEB_DIR"]) } : {}),
   testLogin: env["ORCIE_TEST_LOGIN"] === "1",
   publicMode: env["ORCIE_PUBLIC_MODE"] === "1",

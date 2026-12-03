@@ -126,6 +126,12 @@ describe("the HR agent", () => {
     await b.stop();
   });
 
+  it("runs on the model it is given, not on the provider's name", async () => {
+    const a = await startServer({ port: 0, dataDir: dir, testLogin: true, hrProviderId: "fake", hrModel: "sonnet" });
+    expect((await list(a)).find((x) => x.role === "hr")).toMatchObject({ providerId: "fake", model: "sonnet" });
+    await a.stop();
+  });
+
   it("is absent by default, so a plain test server has only the echo agent", async () => {
     const a = await startServer({ port: 0, dataDir: dir, testLogin: true });
     expect((await list(a)).map((x) => x.id)).toEqual(["echo"]);

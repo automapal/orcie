@@ -122,10 +122,10 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       }
       return { id, name, providerId, model, dmId, role, cpus, memoryMb };
     },
-    ensureHr(providerId) {
+    ensureHr(providerId, model) {
       const existing = this.agent("hr");
       if (existing) return existing;
-      return this.createAgent({ name: "HR", providerId, model: providerId, role: "hr" });
+      return this.createAgent({ name: "HR", providerId, model: model ?? providerId, role: "hr" });
     },
     createRoom({ title, agentIds }) {
       for (const a of agentIds) if (!this.agent(a)) return "no-agent";
