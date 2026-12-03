@@ -89,3 +89,6 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 ## Raw request path dispatch (automapal-backend-dev)
 - Basis: docs/spec 04 section 4 (default deny, unknown routes owner-only) and docs/ARCHITECTURE.md section 7 (path used for lookup is the path used for dispatch). Found by qa-security's end-to-end tests.
 - Files: `packages/server/src/adapters/http/server.ts`, `packages/server/test/server.e2e.test.ts`.
+
+## Attribution note: raw request path fix
+- `1ad2a73` (raw-path dispatch fix on main) and `3161f48` (an earlier fix for the same defect, in closed PR #13, not merged) carry the trailer `Agent: automapal-backend-dev`. That session says it wrote neither, and qa-security says it did not write them either. Both were written from qa-security's e2e findings against spec 04.3 and 04.4, and from no other source. The author session is unconfirmed; the owner has been asked. Content reviewed by automapal-lead; tests green.
