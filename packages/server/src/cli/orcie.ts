@@ -1,4 +1,4 @@
-// `npm run setup | up | down | status | provider`: the operator entry point. Thin wiring over ops.ts.
+// `./orcie setup | up | down | status | signin | provider`: the operator entry point. Thin wiring over ops.ts.
 import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";

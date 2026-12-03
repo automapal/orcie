@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# orcie: the operator command. After cloning, run `./orcie setup`.
+#   ./orcie setup | up | down | status | signin | provider ... | help
+# setup and up install dependencies and build first; the other commands use what is already built.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+
+usage() {
+  cat <<'USAGE'
+Usage: ./orcie <command>
+  setup [--fake|--docker] [--yes] [--port=N]   install, sign in to an AI provider, build, start, print the URL
+  up                                            start the platform (prints the URL and a sign-in link)
+  down                                          stop the platform and the agent containers
+  status                                        show what is running
+  signin                                        print a fresh one-time sign-in link
+  provider list | signin claude [--paste] | remove claude
+  help                                          this text
+USAGE
+}
+
+cmd="${1:-help}"
+case "$cmd" in
+  help|-h|--help) usage; exit 0 ;;
+  setup|up|down|status|signin|provider) ;;
+  *) echo "orcie: unknown command '$cmd'" >&2; usage >&2; exit 2 ;;
+esac
+
+if ! command -v node >/dev/null 2>&1; then echo "orcie: Node.js 22.5 or newer is required (node not found)." >&2; exit 1; fi
+node_ok=$(node -e 'const [a,b]=process.versions.node.split(".").map(Number);console.log(a>22||(a===22&&b>=5)?"yes":"no")')
+if [ "$node_ok" != "yes" ]; then echo "orcie: Node.js 22.5 or newer is required (found $(node -v))." >&2; exit 1; fi
+
+# Only setup and up install and build; a stale build after `git pull` is fixed by running either again.
+if [ "$cmd" = "setup" ] || [ "$cmd" = "up" ]; then
+  if [ ! -d node_modules ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then
+    echo "orcie: installing dependencies ..."
+    npm install --no-audit --no-fund --loglevel=error || { echo "orcie: 'npm install' failed" >&2; exit 1; }
+  fi
+  echo "orcie: building ..."
+  npm run --silent build -w @orcie/contract && npm run --silent build -w @orcie/server && npm run --silent build -w @orcie/web \
+    || { echo "orcie: the build failed" >&2; exit 1; }
+fi
+
+if [ ! -f packages/server/dist/cli/orcie.js ]; then
+  echo "orcie: not built yet. Run './orcie setup' first." >&2
+  exit 1
+fi
+
+if [ "$cmd" = "signin" ]; then
+  exec node --no-warnings packages/server/dist/cli/signin.js
+fi
+exec node --no-warnings packages/server/dist/cli/orcie.js "$@"

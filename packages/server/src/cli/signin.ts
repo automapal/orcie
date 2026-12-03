@@ -1,4 +1,4 @@
-// `npm run signin`: asks the running server on this machine for a fresh one-time sign-in link.
+// `./orcie signin`: asks the running server on this machine for a fresh one-time sign-in link.
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -11,7 +11,7 @@ let token: string;
 try {
   token = readFileSync(join(dataDir, "service-token"), "utf8").trim();
 } catch {
-  console.error(`No service token in ${dataDir}. Is the server set up? Run \`npm run up\` first.`);
+  console.error(`No service token in ${dataDir}. Is the server set up? Run \`./orcie up\` first.`);
   process.exit(1);
 }
 try {
@@ -23,6 +23,6 @@ try {
   const { link } = (await res.json()) as { link: string };
   console.log(`One-time sign-in link (valid for 10 minutes, works once, this machine only):\n${link}`);
 } catch {
-  console.error(`Could not reach the server on 127.0.0.1:${port}. Is it running? Start it with \`npm run up\`.`);
+  console.error(`Could not reach the server on 127.0.0.1:${port}. Is it running? Start it with \`./orcie up\`.`);
   process.exit(1);
 }

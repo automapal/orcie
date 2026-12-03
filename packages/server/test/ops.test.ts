@@ -116,7 +116,7 @@ describe("setup", () => {
 describe("up, down, status", () => {
   it("up refuses before setup, starts once, is idempotent, and passes only allow-listed settings", async () => {
     const w = world();
-    expect(await up(w.deps)).toBe(1); expect(w.logs.at(-1)).toMatch(/npm run setup/);
+    expect(await up(w.deps)).toBe(1); expect(w.logs.at(-1)).toMatch(/\.\/orcie setup/);
     await setup(w.deps, { fake: true });
     w.logs.length = 0;
     expect(await up(w.deps)).toBe(0); expect(w.logs.at(-1)).toMatch(/Already running/);

@@ -159,3 +159,4 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 ## F6: queued turns in the agent service (automapal-backend-dev)
 - Basis: QA review of f5e1dd1 (F6) as recorded by automapal-lead; docs/spec 01 section 3 (messages arriving during a turn wait for the next turn; turns are never lost). The agent service now queues turns beyond its running limit (default 4) in arrival order, answers busy (429) only when 64 are already waiting, and drops a queued turn whose caller left without leaking a slot.
 - Files: `packages/agent/src/service.ts`, `packages/agent/test/tools.test.ts`.
+- `./orcie` entry point (automapal-backend-dev): D33 and docs/spec 09 section 1 (setup, up, down, status). File: `orcie` (bash bootstrap: checks Node, installs and builds for setup and up, then runs `packages/server/dist/cli/orcie.js`; `signin` runs `signin.js`), `packages/server/test/orcie-wrapper.test.ts`. User-facing hints in the CLI now say `./orcie ...`.

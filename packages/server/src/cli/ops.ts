@@ -112,7 +112,7 @@ export async function status(d: Deps): Promise<Status> {
 
 export async function printStatus(d: Deps): Promise<number> {
   const st = await status(d);
-  if (!st.setUp) { d.log("Not set up yet. Run `npm run setup`."); return 1; }
+  if (!st.setUp) { d.log("Not set up yet. Run `./orcie setup`."); return 1; }
   d.log(`Stack:     ${st.running ? "running" : "stopped"}${st.pid ? ` (pid ${st.pid})` : ""}`);
   d.log(`Address:   ${st.url ?? `http://127.0.0.1:${st.port} (not running)`}`);
   d.log(`Mode:      ${st.mode === "fake" ? "fake provider (no Docker, no AI account)" : "real agents in containers"}`);
@@ -126,11 +126,11 @@ export async function printStatus(d: Deps): Promise<number> {
 /** Starts the server in the background from this checkout and waits until it answers. Idempotent. */
 export async function up(d: Deps): Promise<number> {
   const s = readSettings(d);
-  if (!s) { d.log("Not set up yet. Run `npm run setup` first."); return 1; }
+  if (!s) { d.log("Not set up yet. Run `./orcie setup` first."); return 1; }
   if ((await status(d)).running) { d.log(`Already running at ${url(s.port)}`); return 0; }
-  if (s.mode === "docker" && (await d.credentials.get("provider", "claude")) === undefined) { d.log("Claude is not signed in. Run `npm run setup` (or `npm run provider -- signin claude`)."); return 1; }
-  if (!(await d.portFree(s.port))) { d.log(`Port ${s.port} is in use by something else. Run \`npm run setup\` to choose another port.`); return 1; }
-  if (!existsSync(join(d.root, "packages/server/dist/main.js"))) { d.log("The server is not built. Run `npm run setup`."); return 1; }
+  if (s.mode === "docker" && (await d.credentials.get("provider", "claude")) === undefined) { d.log("Claude is not signed in. Run `./orcie setup` (or `./orcie provider signin claude`)."); return 1; }
+  if (!(await d.portFree(s.port))) { d.log(`Port ${s.port} is in use by something else. Run \`./orcie setup\` to choose another port.`); return 1; }
+  if (!existsSync(join(d.root, "packages/server/dist/main.js"))) { d.log("The server is not built. Run `./orcie setup`."); return 1; }
   mkdirSync(d.dataDir, { recursive: true, mode: 0o700 });
   // Only these settings reach the server (an allow-list, spec 09.1).
   const env: Record<string, string> = {
@@ -215,7 +215,7 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   const link = await signInLink(d);
   d.log(`\nOrcie is running: ${url(port)}`);
   if (link) d.log(`Sign in with this one-time link (works once, within 10 minutes, on this machine only):\n${link}`);
-  d.log("Later: `npm run status`, `npm run down`, `npm run up`, `npm run signin`.");
+  d.log("Later: `./orcie status`, `./orcie down`, `./orcie up`, `./orcie signin`.");
   return 0;
 }
 
