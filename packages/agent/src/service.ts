@@ -4,6 +4,7 @@ import { validModel, validSession, type Runner } from "./claude.js";
 
 const MAX_BODY = 1024 * 1024;
 const MAX_TURNS = 4;
+const MAX_QUEUED = 64; // turns waiting for a free slot; beyond this the service says busy
 const MAX_TOOL_BYTES = 64 * 1024;
 const TOOL_TIMEOUT_MS = 120_000;
 
@@ -25,9 +26,13 @@ function readBody(req: IncomingMessage, max = MAX_BODY): Promise<string | undefi
 }
 
 /** The agent service: health without a token, everything else needs the agent token. */
-export function createAgentService(opts: { token: string; runner: Runner; toolUrl?: string; toolTimeoutMs?: number }): Server {
+export function createAgentService(opts: { token: string; runner: Runner; toolUrl?: string; toolTimeoutMs?: number; maxTurns?: number; maxQueued?: number }): Server {
   if (opts.token.length < 16) throw new Error("agent token too short");
   let active = 0;
+  const maxTurns = opts.maxTurns ?? MAX_TURNS, maxQueued = opts.maxQueued ?? MAX_QUEUED;
+  // Turns beyond the running limit wait their turn in arrival order instead of being refused (F6); a caller that goes away leaves the queue.
+  const queue: Array<() => void> = [];
+  const release = () => { active--; const next = queue.shift(); if (next) { active++; next(); } };
   // Tool calls: the MCP process in this container posts a call here with its per-turn token; the call goes out on that turn's
   // stream, the server runs it and posts the answer back to /toolresult (agent token). No listener on the host is needed.
   const turns = new Map<string, { emit: (line: object) => void; pending: Set<string> }>();
@@ -74,10 +79,19 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
     try { body = JSON.parse(raw); } catch { return json(400, { error: "bad json" }); }
     const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
     if (typeof b["prompt"] !== "string" || b["prompt"] === "" || !validModel(b["model"]) || (b["sessionId"] !== undefined && !validSession(b["sessionId"]))) return json(400, { error: "bad request" });
-    if (active >= MAX_TURNS) return json(429, { error: "busy" });
-    active++;
     const ac = new AbortController();
-    res.on("close", () => { if (!res.writableEnded) ac.abort(); }); // the caller went away or pressed stop
+    let gone = false;
+    res.on("close", () => { gone = true; if (!res.writableEnded) ac.abort(); }); // the caller went away or pressed stop
+    if (active >= maxTurns) {
+      if (queue.length >= maxQueued) return json(429, { error: "busy" });
+      let handedOver = false; // release() gave this turn a slot
+      await new Promise<void>((go) => {
+        const slot = () => { handedOver = true; go(); };
+        queue.push(slot);
+        res.on("close", () => { const i = queue.indexOf(slot); if (i >= 0) { queue.splice(i, 1); go(); } });
+      });
+      if (gone) { if (handedOver) release(); return; } // left while waiting: give a handed-over slot straight back
+    } else active++;
     res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
     const turnToken = randomBytes(24).toString("hex");
     const mine = { emit: (line: object) => { if (!res.writableEnded) res.write(`${JSON.stringify(line)}\n`); }, pending: new Set<string>() };
@@ -90,7 +104,7 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
     } finally {
       turns.delete(turnToken);
       for (const id of mine.pending) { pending.get(id)?.resolve({ ok: false, error: "turn ended" }); pending.delete(id); }
-      active--;
+      release();
       res.end();
     }
   });

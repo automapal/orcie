@@ -98,3 +98,46 @@ describe("mcp server process", () => {
     child.kill(); svc.close();
   }, 30_000);
 });
+
+describe("queued turns (F6)", () => {
+  let server: ReturnType<typeof createAgentService> | undefined;
+  afterEach(() => { server?.close(); server?.closeAllConnections(); server = undefined; });
+  async function start(runner: Runner, o: { maxTurns: number; maxQueued?: number }) {
+    server = createAgentService({ token: TOKEN, runner, ...o }); server.listen(0, "127.0.0.1"); await once(server, "listening");
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  }
+  const turn = (url: string, prompt: string, signal?: AbortSignal) => fetch(`${url}/turn`, { method: "POST", headers: auth, signal, body: JSON.stringify({ prompt, model: "m" }) });
+  const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+
+  it("runs turns beyond the limit one after another in arrival order instead of refusing them", async () => {
+    const started: string[] = []; const gates = new Map<string, () => void>();
+    const url = await start(async function* (i) { started.push(i.prompt); await new Promise<void>((r) => gates.set(i.prompt, r)); yield { type: "text", text: `done ${i.prompt}` }; }, { maxTurns: 1 });
+    const replies = ["a", "b", "c"].map((p) => turn(url, p).then((r) => r.text()));
+    await tick();
+    expect(started).toEqual(["a"]);                       // b and c wait; nobody got a 429
+    gates.get("a")!(); await tick(); expect(started).toEqual(["a", "b"]);
+    gates.get("b")!(); await tick(); expect(started).toEqual(["a", "b", "c"]);
+    gates.get("c")!();
+    const out = await Promise.all(replies);
+    expect(out.map((t) => JSON.parse(t.trim()).text)).toEqual(["done a", "done b", "done c"]);
+  });
+  it("answers busy only when the queue itself is full", async () => {
+    const gates: Array<() => void> = [];
+    const url = await start(async function* () { await new Promise<void>((r) => gates.push(r)); yield { type: "text", text: "x" }; }, { maxTurns: 1, maxQueued: 1 });
+    const first = turn(url, "1"); await tick(); const second = turn(url, "2"); await tick();
+    expect((await turn(url, "3")).status).toBe(429);
+    gates.shift()!(); await first; await tick(); gates.shift()!(); await second;
+  });
+  it("drops a queued turn whose caller went away, without leaking a slot", async () => {
+    const started: string[] = []; const gates = new Map<string, () => void>();
+    const url = await start(async function* (i) { started.push(i.prompt); await new Promise<void>((r) => gates.set(i.prompt, r)); yield { type: "text", text: i.prompt }; }, { maxTurns: 1 });
+    const first = turn(url, "a").then((r) => r.text()); await tick();
+    const ac = new AbortController(); const waiting = turn(url, "b", ac.signal).catch(() => "aborted"); await tick();
+    ac.abort(); await waiting; await tick();
+    gates.get("a")!(); await first; await tick();
+    expect(started).toEqual(["a"]);                       // b never ran
+    const later = turn(url, "c").then((r) => r.text()); await tick();
+    expect(started).toEqual(["a", "c"]);                  // the slot is free again
+    gates.get("c")!(); await later;
+  });
+});

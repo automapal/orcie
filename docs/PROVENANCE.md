@@ -155,3 +155,7 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 ## Claude sign-in: paste-the-token fallback (automapal-backend-dev)
 - Basis: lead's request after review of ce9112a (the real output of `claude setup-token` is unverified); docs/spec 09 section 1 (sign-in is the provider's own interactive login, token stored as a mode-600 file, never in the vault). When no token is recognised in the tool's output, or the tool fails, the owner is asked to paste it (hidden input); it must be 20 to 2000 visible characters without spaces. `provider signin claude --paste` skips the tool.
 - Files: `packages/server/src/adapters/claude-provider.ts`, `packages/server/src/cli/{ops,orcie}.ts`, tests in `claude-provider.test.ts` and `ops.test.ts`.
+
+## F6: queued turns in the agent service (automapal-backend-dev)
+- Basis: QA review of f5e1dd1 (F6) as recorded by automapal-lead; docs/spec 01 section 3 (messages arriving during a turn wait for the next turn; turns are never lost). The agent service now queues turns beyond its running limit (default 4) in arrival order, answers busy (429) only when 64 are already waiting, and drops a queued turn whose caller left without leaking a slot.
+- Files: `packages/agent/src/service.ts`, `packages/agent/test/tools.test.ts`.
