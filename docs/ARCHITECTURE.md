@@ -139,7 +139,6 @@ The web client (M7) is split so the frontend is not blocked behind M3:
 
 - The developer containers need a GitHub token limited to `automapal/orcie` before they can push. Until then automapal-commander
   makes the commits.
-- A company commit identity is needed before the first commit lands.
 
 ## 9. Decisions
 
