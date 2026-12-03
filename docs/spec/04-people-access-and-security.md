@@ -4,18 +4,19 @@
 - Sign-in with a Google account (authorization code + PKCE, state and nonce, verified email required, ID-token signature, issuer, audience, expiry all checked). Never take a redirect target from the request.
 - The **owner** is the account whose verified email matches the configured owner email on first sign-in, then bound to that account's stable subject id. Nobody becomes owner if the owner email is unset.
 - Everyone else starts **pending** (sees only their own profile). The owner approves, disables, or sets rights. States: pending, approved, disabled.
+- Live streams are cut within 5 seconds of a session revoke or account disable (a hard bound used by tests).
 - Sessions: random token in a secure, http-only cookie (hash stored, raw token only in the cookie). Up to 10 live sessions per person; the oldest end first. Disabling a person revokes sessions and cuts open live streams within a few seconds.
 - A local-only owner sign-in link (command line) exists for first setup and recovery. It works only from the same machine, never through the public tunnel.
 - Native app sign-in: same flow, but ends in a one-time code (60 s, bound to a verifier) the app exchanges for a session; the code is single use and burned on any attempt.
-- Rate limits on sign-in attempts per client and per email; the client address is trusted from the tunnel only when explicitly enabled.
+- Rate limits (v1 values): 10 sign-in starts per 5 minutes per client; 5 failed callbacks per 15 minutes per client and 5 per email; excess gets 429 with a retry-after value. Counters may be in memory (reset on restart); the client address is trusted from the tunnel only when explicitly enabled.
 
 ## 2. Owner two-factor (TOTP)
 - 6-digit, 30-second codes, previous/current/next window; a used step cannot be reused.
 - **Required** whenever the instance is public, when configured, and always once the owner enrolled; it cannot be switched off from the product (no disable route).
 - Before the second factor: every route except the profile, 2FA routes and sign-out answers "2FA required" with no data; live streams are refused.
 - Enrollment shows the secret once; confirming returns 10 one-time recovery codes once, rotates the session, signs out other sessions.
-- Verify rotates the session. Lockout: 5 failures per account / 5 per session / 10 per client in 15 minutes; stored durably.
-- The secret is encrypted at rest with a key outside the database; recovery codes stored only as keyed hashes. Neither appears in logs.
+- Verify rotates the session. Lockout: 5 failures per account, 5 per session and 10 per client within 15 minutes; stored durably. Each scope locks independently: reaching the account limit locks verification for that account (including for a correct code), the session limit locks that session, the client limit locks that client address. A locked attempt gets 429 with a retry-after value (time until the oldest counted failure leaves the window).
+- The secret is encrypted at rest with a key held outside the database: a randomly generated key file created on first start (owner-only permissions, outside the data and repository folders), overridable by an environment variable; an OS keystore may be added later. The same file holds the server secret; recovery codes stored only as keyed hashes. Neither appears in logs.
 - Lost phone: a local command on the machine resets 2FA (signs the owner out everywhere, audited).
 - Several devices can be signed in at once; passing 2FA ends only the owner's other sessions that have not passed it.
 
@@ -39,6 +40,7 @@
 - A member's message is stored with the real sender stamped by the platform. Body fields naming the sender, taint or extras are rejected (400). Members: text only, 1 to 8000 characters, 20 per minute and 200 per hour, counted durably.
 - Display names are sanitized: look-alike characters are mapped for comparison; a name equal to the owner, an agent, a room, "user" or "system" gets " (member)"; mixed-script look-alikes are replaced.
 - **Taint:** a message is tainted if a member wrote it, or an agent wrote it while working on something tainted (replies, sends, agent-to-agent). While an agent works on tainted input the platform refuses it: secrets access, hiring/edit tools, reminders and promises, browser help requests, file upload, memory remember/recall, room reading, approvals and any grant redemption. Every refusal is audited.
+- **Scope of the work:** the platform-side taint decision (record of messages delivered into each turn), the refusal hooks on every agent-facing tool, the session rule and the audit are core server work; the agent runtime that runs turns must call them and carries no taint logic of its own.
 - **Server-decided:** the platform decides taint from what it delivered into the turn; the agent cannot declare a turn clean (a forged or missing conversation hint changes nothing). A turn is tainted if its handled messages include a member's. Taint lasts for the rest of that conversation's session for that agent. When an owner message ends it, the platform starts a **fresh** session for that agent in that conversation (the earlier context, which holds the member text, is dropped), seeded with recent history in which member messages stay tagged and neutralized. Other conversations are unaffected.
 - **Ends only by the owner:** a conversation stays tainted for an agent until an owner message newer than the latest tainted one has been handled by that agent. Acknowledgements, agent chatter, time and restarts change nothing.
 - Host-session and external agents are conservative: refused while any of their conversations holds an unhandled member message.

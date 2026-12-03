@@ -1,6 +1,6 @@
 # 00 Overview: what the product is
 
-Status: behavior specification, v1.1 (after first review). It says WHAT the product does and what must hold, never how it is coded.
+Status: behavior specification, v1.1.2. It says WHAT the product does and what must hold, never how it is coded.
 Implementers choose their own architecture, names, schemas, wire formats and file layout. Where this spec shows a name, it is a
 suggestion unless it says "must".
 
