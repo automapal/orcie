@@ -1,0 +1,107 @@
+import { describe, expect, it, vi } from "vitest";
+import { Api, ApiError, SignedOutError } from "../src/api";
+
+type Call = { url: string; init: RequestInit };
+function fake(responses: Array<{ status?: number; body?: unknown } | Error>) {
+  const calls: Call[] = [];
+  const f = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(url), init: init ?? {} });
+    const r = responses.shift();
+    if (r === undefined) throw new Error("unexpected request");
+    if (r instanceof Error) throw r;
+    const status = r.status ?? 200;
+    return new Response(r.body === undefined ? null : JSON.stringify(r.body), { status, headers: { "Content-Type": "application/json" } });
+  });
+  return { f: f as unknown as typeof fetch, calls };
+}
+const session = { personId: "owner", displayName: "Owner", role: "owner", secondFactorPassed: true, csrfToken: "tok_1" };
+
+describe("api client", () => {
+  it("loads the session and keeps the csrf token", async () => {
+    const { f, calls } = fake([{ body: session }]);
+    const api = new Api({ fetch: f });
+    expect((await api.session()).role).toBe("owner");
+    expect(calls[0]!.url).toBe("/api/session");
+    expect(api.csrfToken()).toBe("tok_1");
+  });
+  it("treats a 401 from any call as signed out", async () => {
+    const { f } = fake([{ status: 401 }]);
+    await expect(new Api({ fetch: f }).session()).rejects.toBeInstanceOf(SignedOutError);
+  });
+  it("calls onSignedOut on a 401 so the app can freeze the outbox", async () => {
+    const { f } = fake([{ body: session }, { status: 401 }]);
+    const onSignedOut = vi.fn();
+    const api = new Api({ fetch: f, onSignedOut });
+    await api.session();
+    await expect(api.conversations()).rejects.toBeInstanceOf(SignedOutError);
+    expect(onSignedOut).toHaveBeenCalledTimes(1);
+  });
+  it("sends the csrf token on writes and never in the URL", async () => {
+    const { f, calls } = fake([{ body: session }, { status: 201, body: { message: { seq: 1 } } }]);
+    const api = new Api({ fetch: f });
+    await api.session();
+    await api.postMessage("dm-echo", { text: "hi", clientMessageId: "c1" });
+    expect(calls[1]!.url).toBe("/api/conversations/dm-echo/messages");
+    expect((calls[1]!.init.headers as Record<string, string>)["X-CSRF-Token"]).toBe("tok_1");
+    expect(calls[1]!.url).not.toContain("tok_1");
+    expect(calls[1]!.init.method).toBe("POST");
+  });
+  it("refuses to write before the session is loaded", async () => {
+    const { f, calls } = fake([]);
+    await expect(new Api({ fetch: f }).postMessage("r", { text: "x", clientMessageId: "c" })).rejects.toThrow();
+    expect(calls).toHaveLength(0);
+  });
+  it("sends no body fields beyond the closed post body", async () => {
+    const { f, calls } = fake([{ body: session }, { status: 201, body: { message: {} } }]);
+    const api = new Api({ fetch: f });
+    await api.session();
+    await api.postMessage("r", { text: "x", clientMessageId: "c", parentSeq: 2 });
+    expect(Object.keys(JSON.parse(String(calls[1]!.init.body))).sort()).toEqual(["clientMessageId", "parentSeq", "text"]);
+  });
+  it("refuses an invalid conversation id before making any request", async () => {
+    const { f, calls } = fake([]);
+    const api = new Api({ fetch: f });
+    await expect(api.messages("../x")).rejects.toThrow();
+    await expect(api.messages("a/b")).rejects.toThrow();
+    expect(calls).toHaveLength(0);
+  });
+  it("asks for top-level messages with the topOnly query", async () => {
+    const { f, calls } = fake([{ body: { messages: [] } }]);
+    await new Api({ fetch: f }).messages("r", { topOnly: true, before: 10, limit: 50 });
+    expect(calls[0]!.url).toBe("/api/conversations/r/messages?topOnly=1&before=10&limit=50");
+  });
+  it("returns the lists the server wraps in an object", async () => {
+    const { f } = fake([{ body: { conversations: [{ id: "a" }] } }, { body: { messages: [{ seq: 1 }] } }, { body: { agents: [{ id: "x" }] } }]);
+    const api = new Api({ fetch: f });
+    expect(await api.conversations()).toEqual([{ id: "a" }]);
+    expect(await api.messages("a")).toEqual([{ seq: 1 }]);
+    expect(await api.agents()).toEqual([{ id: "x" }]);
+  });
+  it("surfaces a non-401 error with its status", async () => {
+    const { f } = fake([{ status: 404 }]);
+    await expect(new Api({ fetch: f }).messages("nope")).rejects.toMatchObject({ status: 404 });
+    expect(ApiError).toBeDefined();
+  });
+  it("lets a network failure through as an error the outbox can retry", async () => {
+    const { f } = fake([new TypeError("network")]);
+    await expect(new Api({ fetch: f }).conversations()).rejects.toBeInstanceOf(TypeError);
+  });
+  it("validates create-agent and create-room input before sending", async () => {
+    const { f, calls } = fake([{ body: session }]);
+    const api = new Api({ fetch: f });
+    await api.session();
+    await expect(api.createAgent({ name: "bad/name", providerId: "claude" })).rejects.toThrow();
+    await expect(api.createRoom({ title: "x".repeat(61), agentIds: [] })).rejects.toThrow();
+    expect(calls).toHaveLength(1);
+  });
+  it("posts create-agent and create-room as closed bodies", async () => {
+    const { f, calls } = fake([{ body: session }, { status: 201, body: { id: "a" } }, { status: 201, body: { id: "r" } }]);
+    const api = new Api({ fetch: f });
+    await api.session();
+    await api.createAgent({ name: "Ann", providerId: "claude" });
+    await api.createRoom({ title: "Team", agentIds: ["a"] });
+    expect(calls[1]!.url).toBe("/api/agents");
+    expect(calls[2]!.url).toBe("/api/rooms");
+    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ name: "Ann", providerId: "claude" });
+  });
+});
