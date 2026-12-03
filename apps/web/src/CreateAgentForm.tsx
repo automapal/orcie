@@ -2,11 +2,21 @@ import { useState, type FormEvent } from "react";
 import { AGENT_NAME_PATTERN, type CreateAgentBody } from "./contract";
 import { createErrorText } from "./formError";
 
+// Choices stay within the server's lower bounds (0.25 CPU, 256 MB); the server refuses anything
+// above what the host can give. Leaving both on "default" sends no resources (1 CPU, 2 GB).
+const CPU_CHOICES = [0.5, 1, 2, 4, 8] as const;
+const MEMORY_CHOICES = [512, 1024, 2048, 4096, 8192] as const;
+const DEFAULT_CPUS = 1;
+const DEFAULT_MEMORY_MB = 2048;
+const memLabel = (mb: number) => (mb >= 1024 ? `${mb / 1024} GB` : `${mb} MB`);
+
 export function CreateAgentForm({ providers, onCreate, onCancel }: { providers: readonly { id: string; label: string; ready?: boolean }[]; onCreate: (body: CreateAgentBody) => Promise<void>; onCancel: () => void }) {
   const [name, setName] = useState("");
   const [chosen, setChosen] = useState<string | undefined>(undefined);
   const usable = providers.filter((p) => p.ready !== false);
   const providerId = chosen !== undefined && usable.some((p) => p.id === chosen) ? chosen : usable[0]?.id ?? "";
+  const [cpus, setCpus] = useState("");
+  const [memoryMb, setMemoryMb] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const valid = AGENT_NAME_PATTERN.test(name) && providerId !== "";
@@ -16,7 +26,10 @@ export function CreateAgentForm({ providers, onCreate, onCancel }: { providers: 
     if (!valid || busy) return;
     setBusy(true);
     setError(undefined);
-    try { await onCreate({ name, providerId }); }
+    const body: CreateAgentBody = cpus === "" && memoryMb === ""
+      ? { name, providerId }
+      : { name, providerId, resources: { cpus: cpus === "" ? DEFAULT_CPUS : Number(cpus), memoryMb: memoryMb === "" ? DEFAULT_MEMORY_MB : Number(memoryMb) } };
+    try { await onCreate(body); }
     catch (err) { setError(createErrorText(err, "agent")); }
     finally { setBusy(false); }
   }
@@ -32,6 +45,21 @@ export function CreateAgentForm({ providers, onCreate, onCancel }: { providers: 
           {providers.map((p) => <option key={p.id} value={p.id} disabled={p.ready === false}>{p.ready === false ? `${p.label} (sign-in needed)` : p.label}</option>)}
         </select>
       </label>
+      <fieldset className="resources">
+        <legend>Resources</legend>
+        <label>CPU
+          <select data-testid="agent-cpus" value={cpus} onChange={(e) => setCpus(e.target.value)}>
+            <option value="">Default (1 CPU)</option>
+            {CPU_CHOICES.map((c) => <option key={c} value={String(c)}>{c} {c === 1 ? "CPU" : "CPUs"}</option>)}
+          </select>
+        </label>
+        <label>Memory
+          <select data-testid="agent-memory" value={memoryMb} onChange={(e) => setMemoryMb(e.target.value)}>
+            <option value="">Default (2 GB)</option>
+            {MEMORY_CHOICES.map((m) => <option key={m} value={String(m)}>{memLabel(m)}</option>)}
+          </select>
+        </label>
+      </fieldset>
       {providers.length > 0 && usable.length === 0 ? <p data-testid="no-ready-provider" className="hint">No provider is signed in yet. Run <code>./orcie setup</code> to sign in.</p> : null}
       {error ? <p data-testid="form-error" role="alert" className="error">{error}</p> : null}
       <div className="actions">

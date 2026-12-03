@@ -143,3 +143,21 @@ describe("thread", () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe("create agent resources", () => {
+  it("sends resources inside the closed body", async () => {
+    const { f, calls } = fake([{ body: session }, { status: 201, body: { id: "a" } }]);
+    const api = new Api({ fetch: f });
+    await api.session();
+    await api.createAgent({ name: "Ann", providerId: "fake", resources: { cpus: 2, memoryMb: 4096 } });
+    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ name: "Ann", providerId: "fake", resources: { cpus: 2, memoryMb: 4096 } });
+  });
+  it("refuses non-positive or non-finite resources before sending", async () => {
+    const { f, calls } = fake([{ body: session }]);
+    const api = new Api({ fetch: f });
+    await api.session();
+    await expect(api.createAgent({ name: "Ann", providerId: "fake", resources: { cpus: 0, memoryMb: 2048 } })).rejects.toThrow();
+    await expect(api.createAgent({ name: "Ann", providerId: "fake", resources: { cpus: 1, memoryMb: Number.NaN } })).rejects.toThrow();
+    expect(calls).toHaveLength(1);
+  });
+});

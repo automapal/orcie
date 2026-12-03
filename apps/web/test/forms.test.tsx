@@ -117,3 +117,46 @@ describe("CreateRoomForm", () => {
     expect(await screen.findByTestId("form-error")).toHaveTextContent(/agent/i);
   });
 });
+
+describe("CreateAgentForm resources", () => {
+  const providers = [{ id: "fake", label: "Echo", ready: true }];
+  it("sends no resources unless the owner picks them, so the server default applies", async () => {
+    const onCreate = vi.fn(async () => undefined);
+    render(<CreateAgentForm providers={providers} onCreate={onCreate} onCancel={() => undefined} />);
+    fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "Ann" } });
+    fireEvent.click(screen.getByTestId("agent-create"));
+    await waitFor(() => expect(onCreate).toHaveBeenCalledWith({ name: "Ann", providerId: "fake" }));
+  });
+  it("sends the chosen CPU and memory", async () => {
+    const onCreate = vi.fn(async () => undefined);
+    render(<CreateAgentForm providers={providers} onCreate={onCreate} onCancel={() => undefined} />);
+    fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "Ann" } });
+    fireEvent.change(screen.getByTestId("agent-cpus"), { target: { value: "2" } });
+    fireEvent.change(screen.getByTestId("agent-memory"), { target: { value: "4096" } });
+    fireEvent.click(screen.getByTestId("agent-create"));
+    await waitFor(() => expect(onCreate).toHaveBeenCalledWith({ name: "Ann", providerId: "fake", resources: { cpus: 2, memoryMb: 4096 } }));
+  });
+  it("fills in the default for the other value when only one is chosen", async () => {
+    const onCreate = vi.fn(async () => undefined);
+    render(<CreateAgentForm providers={providers} onCreate={onCreate} onCancel={() => undefined} />);
+    fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "Ann" } });
+    fireEvent.change(screen.getByTestId("agent-cpus"), { target: { value: "0.5" } });
+    fireEvent.click(screen.getByTestId("agent-create"));
+    await waitFor(() => expect(onCreate).toHaveBeenCalledWith({ name: "Ann", providerId: "fake", resources: { cpus: 0.5, memoryMb: 2048 } }));
+  });
+  it("offers only values within the server's lower bounds", () => {
+    render(<CreateAgentForm providers={providers} onCreate={async () => undefined} onCancel={() => undefined} />);
+    const cpus = Array.from(screen.getByTestId("agent-cpus").querySelectorAll("option")).map((o) => o.getAttribute("value")).filter((v) => v !== "");
+    const mem = Array.from(screen.getByTestId("agent-memory").querySelectorAll("option")).map((o) => o.getAttribute("value")).filter((v) => v !== "");
+    expect(cpus.every((v) => Number(v) >= 0.25)).toBe(true);
+    expect(mem.every((v) => Number(v) >= 256)).toBe(true);
+  });
+  it("explains a refusal that may be about the host's limits", async () => {
+    const { ApiError } = await import("../src/api");
+    render(<CreateAgentForm providers={providers} onCreate={async () => { throw new ApiError(400); }} onCancel={() => undefined} />);
+    fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "Ann" } });
+    fireEvent.change(screen.getByTestId("agent-cpus"), { target: { value: "8" } });
+    fireEvent.click(screen.getByTestId("agent-create"));
+    expect(await screen.findByTestId("form-error")).toHaveTextContent(/CPU|memory/);
+  });
+});

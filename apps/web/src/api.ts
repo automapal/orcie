@@ -107,6 +107,11 @@ export class Api {
     if (!AGENT_NAME_PATTERN.test(body.name)) throw new Error("invalid agent name");
     const closed: Record<string, unknown> = { name: body.name, providerId: body.providerId };
     if (body.model !== undefined) closed["model"] = body.model;
+    if (body.resources !== undefined) {
+      const { cpus, memoryMb } = body.resources;
+      if (!Number.isFinite(cpus) || !Number.isFinite(memoryMb) || cpus <= 0 || memoryMb <= 0) throw new Error("invalid resources");
+      closed["resources"] = { cpus, memoryMb };
+    }
     return this.call("POST", "/api/agents", closed);
   }
   async createRoom(body: CreateRoomBody): Promise<ConversationView> {

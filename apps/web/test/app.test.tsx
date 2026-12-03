@@ -152,7 +152,7 @@ describe("App create agent and room", () => {
     });
     render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
     fireEvent.click(await screen.findByTestId("new-agent"));
-    await screen.findByRole("option"); // the provider list comes from the server
+    await screen.findByRole("option", { name: "Echo" }); // the provider list comes from the server
     fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "Ann" } });
     fireEvent.click(screen.getByTestId("agent-create"));
     await waitFor(() => expect(window.location.pathname).toBe("/c/dm-ann"));
@@ -181,7 +181,7 @@ describe("App create agent and room", () => {
     const api = fakeApi({ createAgent: vi.fn(async () => { throw new ApiError(400); }) });
     render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
     fireEvent.click(await screen.findByTestId("new-agent"));
-    await screen.findByRole("option");
+    await screen.findByRole("option", { name: "Echo" });
     fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "Ann" } });
     fireEvent.click(screen.getByTestId("agent-create"));
     expect(await screen.findByTestId("form-error")).toBeInTheDocument();
