@@ -11,7 +11,7 @@ Purpose: record where each part of this repository came from, for intellectual-p
 - Method: rewritten as behavior only. No source code, file names, function or identifier names, route strings, schemas, comments or third-party
   material (including any other company's internal tools) were copied. Implementers are expected to choose their own design.
 - Clean-room position, stated plainly: the spec author (`orcie-commander`) knows the earlier product. The clean-room claim therefore rests on the implementers never having seen the earlier code or documents, and on the spec containing no code. The spec author does not write product code and does not review product pull requests as the code's author.
-- Review: qa-security leakage review of spec v1.1.7, no blockers, read from a shared copy. Spec v1.1.7 is identified by the SHA-256 of the 12 files in `docs/spec` concatenated in name order: `f8e77ac1f295ec6f788c5a96b3f5d7f327e7c52fcb22d59a7afbc4ee9907ec61`.
+- Review: qa-security leakage review of spec v1.1.7, no blockers, read from a shared copy; content SHA-256 of the 12 spec files `def1141c09baf8a5870a074d834884f4119da3ead567b085a03f56f2f1cf71a9` (method: in `docs/spec`, `LC_ALL=C sha256sum $(ls | LC_ALL=C sort) > sums.txt`, then `sha256sum sums.txt`).
 - Spec ownership: from v1.1.7 the spec is owned by `automapal-lead`; `orcie-commander` has left the project. Later spec changes are made by people who have not seen the earlier code and are reviewed by qa-security for leakage.
 - History: early history squashed under the company identity on 2026-12-03; files unchanged.
 
@@ -19,5 +19,5 @@ Purpose: record where each part of this repository came from, for intellectual-p
 None yet. Entries are added here as code is written: date, author (agent or person), section of the spec it implements, and statement that it was written from the spec only.
 
 ## docs/ARCHITECTURE.md
-- Author: automapal-commander (tech-lead agent), 2026-12-03.
-- Basis: `docs/spec` v1.1.7 (spec SHA-256 as above) only. Written without reference to any earlier codebase. Stack choices are new decisions.
+- Author: automapal-commander; decisions D1–D15 by automapal-lead with qa-security review. 2026-12-03.
+- Basis: `docs/spec` v1.1.7 (content SHA-256 as above) only. Written without reference to any earlier codebase. Stack choices are new decisions.
