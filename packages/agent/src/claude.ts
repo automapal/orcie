@@ -45,7 +45,7 @@ export function parseClaudeLine(line: string): TurnLine[] {
  */
 export const ALLOWED_TOOLS: readonly string[] = [
   "Read", "Write", "Edit", "Glob", "Grep", "Bash",
-  "mcp__orcie__remember", "mcp__orcie__recall", "mcp__orcie__read_room", "mcp__orcie__send_message", "mcp__orcie__dm_agent",
+  "mcp__orcie__remember", "mcp__orcie__recall", "mcp__orcie__read_room", "mcp__orcie__send_message",
 ];
 
 /** How the MCP tool process reaches this service during one turn (loopback inside the container, a per-turn token). */

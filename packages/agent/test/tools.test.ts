@@ -16,6 +16,11 @@ describe("tool catalogue", () => {
   it("every tool is on the allowlist under the orcie server name", () => {
     for (const t of TOOLS) expect(ALLOWED_TOOLS).toContain(`mcp__orcie__${t.name}`);
   });
+  it("allowlists no tool that does not exist yet: every mcp__orcie__ entry is in the catalogue (default deny)", () => {
+    const entries = ALLOWED_TOOLS.filter((t) => t.startsWith("mcp__orcie__")).map((t) => t.slice("mcp__orcie__".length));
+    expect(entries.sort()).toEqual(TOOLS.map((t) => t.name).sort());
+    expect(ALLOWED_TOOLS).not.toContain("mcp__orcie__dm_agent");
+  });
   it("is passed to the CLI as an mcp config with the per-turn token", () => {
     const args = claudeArgs({ prompt: "p", model: "m", tools: { url: "http://127.0.0.1:7000/tool", token: "turn-tok" } });
     const cfg = JSON.parse(args[args.indexOf("--mcp-config") + 1]!);
