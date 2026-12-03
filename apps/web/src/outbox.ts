@@ -48,6 +48,8 @@ export class Outbox {
     const p = this.items.find((x) => x.clientId === clientId);
     if (p) { p.state = "sending"; delete p.error; }
   }
+  /** Every pending message, across conversations (used by the sender to find one by id). */
+  all(): readonly Pending[] { return this.items; }
   pending(conversationId: string): readonly Pending[] {
     return this.items.filter((p) => p.conversationId === conversationId);
   }

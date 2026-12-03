@@ -1,0 +1,99 @@
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { App } from "../src/App";
+import { SignedOutError, type Api } from "../src/api";
+
+class FakeES {
+  static last: FakeES;
+  onmessage: ((e: { data: string }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  constructor(public url: string) { FakeES.last = this; }
+  close() { /* */ }
+  emit(o: unknown) { this.onmessage?.({ data: JSON.stringify(o) }); }
+}
+const session = { personId: "owner", displayName: "Owner", role: "owner", secondFactorPassed: true, csrfToken: "t" };
+const convs = [
+  { id: "dm-echo", kind: "owner-dm", title: "echo", unread: 0, lastSeq: 1, lastMessageAt: null },
+  { id: "room1", kind: "room", title: "Team", unread: 0, lastSeq: 0, lastMessageAt: null },
+];
+const m = (seq: number, text: string, extra = {}) => ({ conversationId: "dm-echo", seq, senderId: "owner", senderName: "Owner", senderRole: "owner", text, createdAt: "2026-12-03T10:00:00Z", attachments: [], lastReplyAt: null, ...extra });
+
+function fakeApi(over: Partial<Record<keyof Api, unknown>> = {}) {
+  return {
+    session: vi.fn(async () => session),
+    conversations: vi.fn(async () => convs),
+    messages: vi.fn(async () => [m(1, "hello there")]),
+    postMessage: vi.fn(async () => ({ message: m(2, "x") })),
+    csrfToken: () => "t",
+    ...over,
+  } as unknown as Api;
+}
+
+describe("App", () => {
+  it("shows the signed-out screen when there is no session", async () => {
+    const api = fakeApi({ session: vi.fn(async () => { throw new SignedOutError(); }) });
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
+    expect(await screen.findByTestId("signed-out")).toBeInTheDocument();
+    expect(screen.queryByTestId("conversation-list")).toBeNull();
+  });
+  it("loads conversations and shows the messages of the one in the address", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    render(<App api={fakeApi()} EventSourceImpl={FakeES as never} pollMs={0} />);
+    expect(await screen.findByTestId("conversation-list")).toBeInTheDocument();
+    expect(await screen.findByText("hello there")).toBeInTheDocument();
+  });
+  it("falls back with a notice for an unknown conversation in the address", async () => {
+    window.history.pushState({}, "", "/c/nope");
+    render(<App api={fakeApi()} EventSourceImpl={FakeES as never} pollMs={0} />);
+    expect(await screen.findByTestId("unknown-conversation")).toBeInTheDocument();
+  });
+  it("opens a conversation when it is picked and puts it in the address", async () => {
+    window.history.pushState({}, "", "/");
+    const api = fakeApi();
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
+    fireEvent.click((await screen.findAllByTestId("conversation-item"))[0]!);
+    await waitFor(() => expect(window.location.pathname).toBe("/c/dm-echo"));
+  });
+  it("sends a message through the outbox and posts it to the open conversation", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    const api = fakeApi();
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await screen.findByText("hello there");
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "ping" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(api.postMessage).toHaveBeenCalled());
+    expect((api.postMessage as unknown as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toBe("dm-echo");
+  });
+  it("shows a live message from the stream", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    render(<App api={fakeApi()} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await screen.findByText("hello there");
+    FakeES.last.emit({ id: 1, type: "message", message: m(2, "from the agent", { senderRole: "agent", senderName: "echo", senderId: "echo" }) });
+    expect(await screen.findByText("from the agent")).toBeInTheDocument();
+  });
+  it("signs out and freezes sending when the stream reports a revoke", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    const api = fakeApi();
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await screen.findByText("hello there");
+    FakeES.last.emit({ id: 5, type: "session-revoked" });
+    expect(await screen.findByTestId("signed-out")).toBeInTheDocument();
+    expect(screen.queryByText("hello there")).toBeNull();
+  });
+  it("refetches after a resync", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    const api = fakeApi();
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await screen.findByText("hello there");
+    const before = (api.messages as unknown as ReturnType<typeof vi.fn>).mock.calls.length;
+    FakeES.last.emit({ id: 9, type: "resync" });
+    await waitFor(() => expect((api.messages as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(before));
+  });
+  it("signs out when the session poll gets a 401", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    let n = 0;
+    const api = fakeApi({ session: vi.fn(async () => { if (++n > 1) throw new SignedOutError(); return session; }) });
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={20} />);
+    expect(await screen.findByTestId("signed-out", {}, { timeout: 2000 })).toBeInTheDocument();
+  });
+});

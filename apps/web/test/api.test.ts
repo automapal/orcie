@@ -73,8 +73,8 @@ describe("api client", () => {
   it("returns the lists the server wraps in an object", async () => {
     const { f } = fake([{ body: { conversations: [{ id: "a" }] } }, { body: { messages: [{ seq: 1 }] } }, { body: { agents: [{ id: "x" }] } }]);
     const api = new Api({ fetch: f });
-    expect(await api.conversations()).toEqual([{ id: "a" }]);
-    expect(await api.messages("a")).toEqual([{ seq: 1 }]);
+    expect(await api.conversations()).toMatchObject([{ id: "a", lastMessageAt: null }]);
+    expect(await api.messages("a")).toMatchObject([{ seq: 1, lastReplyAt: null, attachments: [] }]);
     expect(await api.agents()).toEqual([{ id: "x" }]);
   });
   it("surfaces a non-401 error with its status", async () => {

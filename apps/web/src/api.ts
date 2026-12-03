@@ -6,6 +6,7 @@ import {
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
   type MessageView, type MessagesQuery, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
+import { normalizeConversation, normalizeMessage, normalizeThread } from "./normalize";
 
 export class SignedOutError extends Error {
   constructor() { super("signed out"); }
@@ -63,7 +64,7 @@ export class Api {
   async logout(): Promise<void> { await this.call("POST", "/api/session/logout", {}); this.csrf = undefined; }
 
   async conversations(): Promise<readonly ConversationView[]> {
-    return (await this.call<{ conversations: ConversationView[] }>("GET", "/api/conversations")).conversations;
+    return (await this.call<{ conversations: ConversationView[] }>("GET", "/api/conversations")).conversations.map(normalizeConversation);
   }
   async messages(conversationId: string, q: MessagesQuery = {}): Promise<readonly MessageView[]> {
     const params: string[] = [];
@@ -71,12 +72,13 @@ export class Api {
     if (q.before !== undefined) { if (!isValidSeq(q.before)) throw new Error("invalid message number"); params.push(`before=${q.before}`); }
     if (q.limit !== undefined) params.push(`limit=${Math.min(Math.max(Math.trunc(q.limit), 1), 200)}`);
     const qs = params.length ? `?${params.join("&")}` : "";
-    return (await this.call<{ messages: MessageView[] }>("GET", `/api/conversations/${Api.id(conversationId)}/messages${qs}`)).messages;
+    return (await this.call<{ messages: MessageView[] }>("GET", `/api/conversations/${Api.id(conversationId)}/messages${qs}`)).messages.map(normalizeMessage);
   }
   async postMessage(conversationId: string, body: PostMessageBody): Promise<PostResult> {
     const closed: Record<string, unknown> = { text: body.text, clientMessageId: body.clientMessageId };
     if (body.parentSeq !== undefined) closed["parentSeq"] = body.parentSeq;
-    return this.call("POST", `/api/conversations/${Api.id(conversationId)}/messages`, closed);
+    const r = await this.call<PostResult>("POST", `/api/conversations/${Api.id(conversationId)}/messages`, closed);
+    return { message: normalizeMessage(r.message), ...(r.thread ? { thread: normalizeThread(r.thread) } : {}) };
   }
 
   async agents(): Promise<readonly AgentView[]> {
