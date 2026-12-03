@@ -1,17 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { agentRole, formatResources, resourcesOf } from "../src/agentInfo";
 
-describe("agent info (role and resources arrive from the server as optional fields)", () => {
+describe("agent info (typed role and resources, values still checked)", () => {
   it("recognises the HR agent only by the server's role field", () => {
     expect(agentRole({ role: "hr" })).toBe("hr");
     expect(agentRole({ role: "worker" })).toBe("worker");
-    expect(agentRole({ name: "HR" })).toBe("worker"); // a name never makes an agent HR
-    expect(agentRole({ role: "<b>hr</b>" })).toBe("worker");
+    expect(agentRole({ name: "HR" } as never)).toBe("worker"); // a name never makes an agent HR
+    expect(agentRole({ role: "<b>hr</b>" } as never)).toBe("worker");
     expect(agentRole({})).toBe("worker");
   });
   it("reads cpu and memory only when they are sane numbers", () => {
     expect(resourcesOf({ resources: { cpus: 1, memoryMb: 2048 } })).toEqual({ cpus: 1, memoryMb: 2048 });
-    expect(resourcesOf({ resources: { cpus: "1", memoryMb: 2048 } })).toBeUndefined();
+    expect(resourcesOf({ resources: { cpus: "1", memoryMb: 2048 } } as never)).toBeUndefined();
     expect(resourcesOf({ resources: { cpus: -1, memoryMb: 2048 } })).toBeUndefined();
     expect(resourcesOf({ resources: { cpus: 1, memoryMb: Number.NaN } })).toBeUndefined();
     expect(resourcesOf({})).toBeUndefined();

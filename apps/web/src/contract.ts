@@ -4,3 +4,4 @@ export type { MessageView, StreamEvent, AgentStatus, NoticeCode, ConversationVie
 export { ID_PATTERN, isValidId, isValidSeq, assertNever, noticeVisibleToMembers, countsTowardOwnerUnread, CSRF_HEADER } from "@orcie/contract";
 export type { SessionBody, PostMessageBody, MessagesQuery, AgentView, CreateAgentBody, CreateRoomBody } from "@orcie/contract";
 export { AGENT_NAME_PATTERN, ROOM_TITLE_MAX } from "@orcie/contract";
+export type { AgentRole, AgentResources } from "@orcie/contract";
