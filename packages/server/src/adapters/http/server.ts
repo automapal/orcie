@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import type { AddressInfo } from "node:net";
 import { M1_ROUTES, isValidId, isValidSeq, type AgentView, type RoutePolicy, type SessionBody } from "@orcie/contract";
@@ -54,6 +54,7 @@ const BODY_LIMIT = 64 * 1024;
 const REPLAY_WINDOW = 1000;
 const agentView = (a: AgentRow): AgentView => ({ id: a.id, name: a.name, kind: "container", providerId: a.providerId, model: a.model, status: "idle", dmId: a.dmId });
 const LOCAL_SIGNIN: RoutePolicy = { method: "GET", pattern: "/api/local-signin", access: "local" };
+const MINT_LINK: RoutePolicy = { method: "POST", pattern: "/api/local-signin/new", access: "local" };
 const SIGNIN_TTL_MS = 10 * 60_000;
 const TEST_LOGIN: RoutePolicy = { method: "POST", pattern: "/api/test/login", access: "local" };
 
@@ -72,10 +73,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const registry = createRouteRegistry();
   for (const p of M1_ROUTES) registry.register(p);
   registry.register(LOCAL_SIGNIN);
+  registry.register(MINT_LINK);
   if (opts.testLogin) registry.register(TEST_LOGIN);
 
   const sessions = new Map<string, { csrf: string }>(); // key: sha256 of the cookie token
   const hash = (t: string) => createHash("sha256").update(t).digest("hex");
+  // The operator's CLI token (spec 04 section 4): a file in the data folder, mode 600, new at every start.
+  mkdirSync(opts.dataDir, { recursive: true, mode: 0o700 });
+  const serviceToken = randomBytes(32).toString("base64url");
+  writeFileSync(join(opts.dataDir, "service-token"), serviceToken + "\n", { mode: 0o600 });
   const signInTokens = new Map<string, number>(); // sha256 of the token -> expiry (ms since epoch)
   const pending = new Set<Promise<void>>();
   const streams = new Set<ServerResponse>();
@@ -191,6 +197,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     req.on("close", () => { off(); streams.delete(res); });
   }
 
+  const mintSignInLink = () => {
+    const token = randomBytes(32).toString("base64url");
+    signInTokens.set(hash(token), clock.now().getTime() + SIGNIN_TTL_MS);
+    return `http://${linkHost()}/api/local-signin?token=${token}`;
+  };
+  let linkHost = () => "127.0.0.1";
   const server = createServer(async (req, res) => {
     baseHeaders(res);
     try {
@@ -222,7 +234,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         const allowed = access === "local" ? local || !!session : !!session;
         if (!allowed) return send(res, 401);
       }
-      if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy.pattern !== "/api/test/login") {
+      if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy !== MINT_LINK) {
         const tok = req.headers["x-csrf-token"];
         if (!session || typeof tok !== "string" || !sameToken(tok, session.csrf)) return send(res, 403, { error: "csrf" });
       }
@@ -246,6 +258,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           sessions.set(hash(sid), { csrf: randomBytes(24).toString("base64url") });
           res.writeHead(303, { Location: "/", "Set-Cookie": `sid=${sid}; Path=/; HttpOnly; SameSite=Strict`, "Content-Length": 0 });
           return res.end();
+        }
+        case "POST /api/local-signin/new": {
+          // Service token plus a local request. A session cookie alone is not enough.
+          const auth = req.headers.authorization ?? "";
+          const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+          if (!local || !given || !sameToken(given, serviceToken)) return send(res, 401);
+          req.resume();
+          return send(res, 200, { link: mintSignInLink() });
         }
         case "POST /api/test/login": {
           if (!local) return send(res, 401);
@@ -346,14 +366,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   await new Promise<void>((ok, bad) => { server.once("error", bad); server.listen(opts.port, host, ok); });
   const addr = server.address() as AddressInfo;
   const urlHost = host === "::1" ? "[::1]" : host;
+  linkHost = () => `${urlHost}:${addr.port}`;
   return {
     url: `http://${urlHost}:${addr.port}`,
     store,
-    newSignInLink() {
-      const token = randomBytes(32).toString("base64url");
-      signInTokens.set(hash(token), clock.now().getTime() + SIGNIN_TTL_MS);
-      return `http://${urlHost}:${addr.port}/api/local-signin?token=${token}`;
-    },
+    newSignInLink: () => mintSignInLink(),
     async idle() { while (pending.size > 0) await Promise.allSettled([...pending]); },
     async stop() {
       for (const s of streams) s.end();

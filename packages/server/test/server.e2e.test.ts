@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { request as httpRequest } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
@@ -277,6 +277,40 @@ describe("local sign-in link", () => {
     const r = await fetch(`${srv.url}/api/local-signin?token=x`, { redirect: "manual", headers: { cookie: s.cookie, "x-forwarded-for": "9.9.9.9" } });
     expect(r.status).toBe(401);
     expect(await r.text()).not.toContain("x");
+  });
+});
+
+describe("service token and fresh sign-in links", () => {
+  const mint = (headers: Record<string, string>) =>
+    fetch(`${srv.url}/api/local-signin/new`, { method: "POST", headers });
+  const serviceToken = () => readFileSync(join(dir, "service-token"), "utf8").trim();
+
+  it("keeps the service token in a 0600 file in the data folder", () => {
+    const t = serviceToken();
+    expect(t.length).toBeGreaterThanOrEqual(32);
+    expect(statSync(join(dir, "service-token")).mode & 0o777).toBe(0o600);
+  });
+
+  it("mints a fresh link for the operator's CLI, and the link works once", async () => {
+    const r = await mint({ authorization: `Bearer ${serviceToken()}` });
+    expect(r.status).toBe(200);
+    const { link } = await j(r);
+    const first = await fetch(link, { redirect: "manual" });
+    expect(first.status).toBe(303);
+    expect((await fetch(link, { redirect: "manual" })).status).toBe(401);
+  });
+
+  it("refuses a missing or wrong token, a forwarded request and a session cookie alone", async () => {
+    expect((await mint({})).status).toBe(401);
+    expect((await mint({ authorization: "Bearer nope" })).status).toBe(401);
+    expect((await mint({ authorization: `Bearer ${serviceToken()}`, "x-forwarded-for": "1.2.3.4" })).status).toBe(401);
+    const s = await login();
+    expect((await mint({ cookie: s.cookie, "x-csrf-token": s.csrf })).status).toBe(401);
+  });
+
+  it("does not accept the service token on other routes", async () => {
+    const r = await fetch(`${srv.url}/api/conversations`, { headers: { authorization: `Bearer ${serviceToken()}` } });
+    expect(r.status).toBe(401);
   });
 });
 

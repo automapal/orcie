@@ -103,3 +103,4 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 - Basis: docs/spec 04 section 1 ("a local-only owner sign-in link (command line) exists for first setup and recovery; it works only from the same machine, never through the public tunnel"); docs/ARCHITECTURE.md L1.2.
 - Files: `GET /api/local-signin` and `newSignInLink()` in `packages/server/src/adapters/http/server.ts`, the printed link in `src/main.ts`, tests in `test/server.e2e.test.ts`.
 - Written from the spec only. Token lifetime (10 minutes), single use and the 303 redirect are new decisions.
+- Service token and `npm run signin` (automapal-backend-dev): spec 04 section 4 (local service token for the operator's CLI, loopback and local Host only) and D29. Files: `packages/server/src/cli/signin.ts`, `POST /api/local-signin/new` in `server.ts`, tests in `test/server.e2e.test.ts`. The token is a mode-600 file in the data folder, new at every start.
