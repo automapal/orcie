@@ -41,18 +41,26 @@ Format: Given / When / Then. Implementers write these as automated tests first.
 ## Agents and operations
 27. Hire via the wizard; the agent answers a DM and survives a restart with memory.
 28. Lay off keeps history readable.
-29. An agent excluded from the code credential has no credential available.
-30. Start the server from any folder: it runs the code of its own checkout.
+29. An agent the owner excluded from receiving a code-hosting credential cannot authenticate to the code host from inside its container.
+30. Starting the server from a different working folder does not change which version of the code runs: it always reports the version of the installation it belongs to.
 31. A hire request relayed by another agent (not a human turn) is refused.
 
 ## v1.1 decisions
 34. When an owner message ends taint, the agent continues in a fresh session in that conversation; the earlier member text is not in its context except as tagged, neutralized recent history.
 35. A turn in a conversation that anyone but the owner can read gets no memory block from owner-only conversations, and recall is limited to that conversation.
 36. A member sees only rooms explicitly granted; an agent grant alone shows nothing; a room the agent joins later stays hidden until granted.
-37. A room reply that was not asked for, with no tool work, and is at most five words from the configured list is dropped; a longer or asked reply is posted.
+37. A room reply that was not asked for, with no tool work, and is at most five words from the configured list (default list: ok, okay, thanks, thank you, got it, noted, will do, sounds good, agreed) is dropped; a longer or asked reply is posted.
 38. A turn interrupted by a restart is retried at most twice, and the agent is told it is a retry.
 39. Messages in agent-to-agent chats do not change the owner's unread total.
 
 ## Clients
 32. A deep link opens the right conversation after reload.
 33. Markup in message text renders as text.
+
+## Testability requirements (needed so the scenarios above can be automated)
+- **Controllable clock:** every time-dependent rule (rate windows, lockouts, expiries, loop windows, reminders, budgets) reads time from one source a test can set and advance.
+- **Restart hook:** the test harness can stop and restart the server (including an abrupt kill) against the same data, to test scenarios 2, 5, 17, 19 and 38.
+- **Mid-turn kill:** the fake AI adapter can be told to block, so a test can kill the server while a turn is running (scenarios 5 and 38).
+- **Fake AI adapter:** scripted replies, tool calls and delays, deterministic, used by every scenario that involves an agent.
+- **Test-mode sign-in:** a fake Google sign-in exists only when an explicit test flag is set, and the server refuses to start in public mode with it on.
+- **Configurable defaults:** every limit in the spec can be set low in tests.

@@ -1,6 +1,6 @@
 # 00 Overview: what the product is
 
-Status: behavior specification, v1.1.2. It says WHAT the product does and what must hold, never how it is coded.
+Status: behavior specification, v1.1.3. It says WHAT the product does and what must hold, never how it is coded.
 Implementers choose their own architecture, names, schemas, wire formats and file layout. Where this spec shows a name, it is a
 suggestion unless it says "must".
 
@@ -37,7 +37,8 @@ one machine the owner controls, be reachable safely over the internet, and be op
 6. **The record is the source of truth.** Derived data (memory journals, counters, indexes) is rebuilt from stored history and can never drift.
 7. **Nothing blocks the owner.** The owner's interface stays responsive; long work runs in the background.
 8. **Local first.** All data lives on the owner's machine. Nothing leaves it except what agents or the owner deliberately send.
-9. **Subscription auth only.** Agents use the owner's AI subscription login. API keys are unsupported and stripped from environments.
+9. **Every number is a default.** All numeric limits, windows, counts and sizes in this spec (loop counts, rate limits, budgets, expiries, retry counts, watchdog timings, token estimates) are default values and must be configurable. Tests assert behavior at the configured values.
+10. **Subscription auth only.** Agents use the owner's AI subscription login. API keys are unsupported and stripped from environments.
 
 ## 5. Capability map (each is specified in a numbered document)
 
