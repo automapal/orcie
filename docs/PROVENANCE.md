@@ -11,7 +11,7 @@ Purpose: record where each part of this repository came from, for intellectual-p
 - Method: rewritten as behavior only. No source code, file names, function or identifier names, route strings, schemas, comments or third-party
   material (including any other company's internal tools) were copied. Implementers are expected to choose their own design.
 - Clean-room position, stated plainly: the spec author (`orcie-commander`) knows the earlier product. The clean-room claim therefore rests on the implementers never having seen the earlier code or documents, and on the spec containing no code. The spec author does not write product code and does not review product pull requests as the code's author.
-- Review: leakage review of v1.1.3 (commit 0b7e0f1) by `automapal-qa-security`, no blockers, read from a shared copy. Later changes (v1.1.4 and after) are pending a re-check.
+- Review: leakage review of v1.1.4 (commit 7039b01) by `automapal-qa-security`, no blockers, read from a shared copy. Later changes (v1.1.5 and after) are pending a re-check.
 
 ## Source code
 None yet. Entries are added here as code is written: date, author (agent or person), section of the spec it implements, and statement that it was written from the spec only.

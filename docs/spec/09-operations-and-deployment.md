@@ -33,6 +33,11 @@ Nothing else is public. Containers publish no other ports.
 ## 5. Data and backups
 - One local database file (write-ahead log, full-text index), message files, notes, archives, per-agent storage volumes. Directories mode 700. A documented backup and restore procedure and a per-agent archive on lay-off. The database is unencrypted at rest in v1 (documented).
 
+## 5b. Client delivery and status
+- The server serves the built web client as static files from one configured folder: only files under it, no traversal or directory listings; any unmatched non-API GET returns the same shell (so conversation ids are not revealed); API paths never return the shell.
+- Content security policy is static and same-origin only: no inline scripts or styles, no eval, no nonces; images same-origin; attachments are same-origin forced downloads (images inline only).
+- A health endpoint returns no data. A status endpoint reports release version and build identifier only: no sign-in needed from the loopback socket, owner-only on the public name.
+
 ## 6. Audit, logs and observability
 - Server log, per-agent logs, an append-only audit log; no secrets in any log. Health endpoint without data.
 
