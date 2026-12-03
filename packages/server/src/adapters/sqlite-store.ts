@@ -1,0 +1,153 @@
+import { createRequire } from "node:module";
+import type { DatabaseSync as Db } from "node:sqlite";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import type { ConversationView, MessageView, ThreadSummary } from "@orcie/contract";
+import type { AppendResult, Clock, NewMessage, Store } from "../ports.js";
+
+// Loaded through require so test runners that do not know the node:sqlite builtin still work.
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+
+const WORKSPACE = "default"; // v1 runs one workspace; every key still carries it (ARCHITECTURE section 12)
+
+type MsgRow = {
+  conversation_id: string; seq: number; sender_id: string; sender_name: string; sender_role: string;
+  text: string; created_at: string; parent_seq: number | null; client_message_id: string | null;
+};
+
+export function openSqliteStore(dataDir: string, clock: Clock): Store {
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const db: Db = new DatabaseSync(join(dataDir, "orcie.db"));
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE IF NOT EXISTS conversations (
+      workspace_id TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, read_seq INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (workspace_id, id));
+    CREATE TABLE IF NOT EXISTS messages (
+      workspace_id TEXT NOT NULL, conversation_id TEXT NOT NULL, seq INTEGER NOT NULL,
+      sender_id TEXT NOT NULL, sender_name TEXT NOT NULL, sender_role TEXT NOT NULL, text TEXT NOT NULL,
+      created_at TEXT NOT NULL, parent_seq INTEGER, client_message_id TEXT,
+      PRIMARY KEY (workspace_id, conversation_id, seq));
+    CREATE UNIQUE INDEX IF NOT EXISTS messages_dedupe ON messages (workspace_id, conversation_id, sender_id, client_message_id)
+      WHERE client_message_id IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT NOT NULL, json TEXT NOT NULL);
+  `);
+  const seed = db.prepare("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title) VALUES (?, ?, ?, ?)");
+  seed.run(WORKSPACE, "dm-echo", "owner-dm", "echo");
+  seed.run(WORKSPACE, "general", "room", "General");
+
+  const listeners = new Set<(id: number, json: string) => void>();
+  const view = (r: MsgRow, extra?: { replyCount: number; lastReplyAt: string | null }): MessageView => ({
+    conversationId: r.conversation_id, seq: r.seq, senderId: r.sender_id, senderName: r.sender_name,
+    senderRole: r.sender_role as MessageView["senderRole"], text: r.text, createdAt: r.created_at,
+    attachments: [],
+    ...(r.parent_seq !== null ? { parentSeq: r.parent_seq } : {}),
+    ...(r.client_message_id !== null ? { clientMessageId: r.client_message_id } : {}),
+    ...(extra && r.parent_seq === null ? extra : {}),
+  });
+  const q = (sql: string) => db.prepare(sql);
+  const counts = (cid: string, seq: number) => {
+    const r = q("SELECT COUNT(*) AS n, MAX(created_at) AS last FROM messages WHERE workspace_id=? AND conversation_id=? AND parent_seq=?")
+      .get(WORKSPACE, cid, seq) as { n: number; last: string | null };
+    return { replyCount: r.n, lastReplyAt: r.last };
+  };
+  const convView = (c: { id: string; kind: string; title: string; read_seq: number }): ConversationView => {
+    const last = q("SELECT seq, created_at FROM messages WHERE workspace_id=? AND conversation_id=? AND parent_seq IS NULL ORDER BY seq DESC LIMIT 1")
+      .get(WORKSPACE, c.id) as { seq: number; created_at: string } | undefined;
+    const unread = q(
+      "SELECT COUNT(*) AS n FROM messages WHERE workspace_id=? AND conversation_id=? AND parent_seq IS NULL AND seq>? AND sender_role NOT IN ('owner','system')",
+    ).get(WORKSPACE, c.id, c.read_seq) as { n: number };
+    return { id: c.id, kind: c.kind as ConversationView["kind"], title: c.title, unread: unread.n, lastSeq: last?.seq ?? 0, lastMessageAt: last?.created_at ?? null };
+  };
+  const emit = (event: object) => {
+    const json = JSON.stringify(event);
+    const r = q("INSERT INTO events (workspace_id, json) VALUES (?, ?)").run(WORKSPACE, json);
+    return { id: Number(r.lastInsertRowid), json };
+  };
+  const publish = (event: Record<string, unknown>) => {
+    const id0 = emit({ ...event, id: 0 }); // reserve the id, then store the final json
+    const json = JSON.stringify({ ...event, id: id0.id });
+    q("UPDATE events SET json=? WHERE id=?").run(json, id0.id);
+    for (const l of listeners) l(id0.id, json);
+  };
+
+  return {
+    conversations() {
+      return (q("SELECT id, kind, title, read_seq FROM conversations WHERE workspace_id=? ORDER BY id").all(WORKSPACE) as any[]).map(convView);
+    },
+    conversation(id) {
+      const c = q("SELECT id, kind, title, read_seq FROM conversations WHERE workspace_id=? AND id=?").get(WORKSPACE, id) as any;
+      return c ? convView(c) : undefined;
+    },
+    messages(cid, opts) {
+      if (!this.conversation(cid)) return undefined;
+      const limit = Math.min(Math.max(opts.limit ?? 100, 1), 500);
+      const rows = q(
+        `SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? ${opts.topOnly ? "AND parent_seq IS NULL" : ""} ${opts.before ? "AND seq<?" : ""}
+         ORDER BY seq DESC LIMIT ?`,
+      ).all(...([WORKSPACE, cid, ...(opts.before ? [opts.before] : []), limit] as any[])) as MsgRow[];
+      return rows.reverse().map((r) => view(r, counts(cid, r.seq)));
+    },
+    thread(cid, seq) {
+      const p = q("SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=? AND parent_seq IS NULL").get(WORKSPACE, cid, seq) as MsgRow | undefined;
+      if (!p) return undefined;
+      const replies = q("SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? AND parent_seq=? ORDER BY seq").all(WORKSPACE, cid, seq) as MsgRow[];
+      return { parent: view(p, counts(cid, seq)), replies: replies.map((r) => view(r)) };
+    },
+    append(m: NewMessage): AppendResult {
+      if (!this.conversation(m.conversationId)) return { status: "no-conversation" };
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        if (m.clientMessageId) {
+          const ex = q("SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? AND sender_id=? AND client_message_id=?")
+            .get(WORKSPACE, m.conversationId, m.senderId, m.clientMessageId) as MsgRow | undefined;
+          if (ex) { db.exec("COMMIT"); return { status: "existing", message: view(ex, counts(m.conversationId, ex.seq)) }; }
+        }
+        let parent: number | undefined;
+        if (m.parentSeq !== undefined) {
+          const p = q("SELECT parent_seq FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=?").get(WORKSPACE, m.conversationId, m.parentSeq) as { parent_seq: number | null } | undefined;
+          if (!p) { db.exec("ROLLBACK"); return { status: "no-parent" }; }
+          parent = p.parent_seq === null ? m.parentSeq : p.parent_seq;
+        }
+        const next = (q("SELECT COALESCE(MAX(seq),0)+1 AS n FROM messages WHERE workspace_id=? AND conversation_id=?").get(WORKSPACE, m.conversationId) as { n: number }).n;
+        const createdAt = clock.now().toISOString();
+        q("INSERT INTO messages (workspace_id, conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, parent_seq, client_message_id) VALUES (?,?,?,?,?,?,?,?,?,?)")
+          .run(WORKSPACE, m.conversationId, next, m.senderId, m.senderName, m.senderRole, m.text, createdAt, parent ?? null, m.clientMessageId ?? null);
+        const row = q("SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=?").get(WORKSPACE, m.conversationId, next) as MsgRow;
+        const thread: ThreadSummary | undefined = parent !== undefined ? { parentSeq: parent, ...counts(m.conversationId, parent) } : undefined;
+        const message = view(row, counts(m.conversationId, next));
+        publish({ type: "message", message, ...(thread ? { thread } : {}) });
+        if (parent === undefined) {
+          const c = this.conversation(m.conversationId)!;
+          publish({ type: "conversation", conversationId: c.id, unread: c.unread });
+        }
+        db.exec("COMMIT");
+        return { status: "created", message, ...(thread ? { thread } : {}) };
+      } catch (e) {
+        try { db.exec("ROLLBACK"); } catch { /* already rolled back */ }
+        throw e;
+      }
+    },
+    markRead(cid) {
+      q("UPDATE conversations SET read_seq=(SELECT COALESCE(MAX(seq),0) FROM messages WHERE workspace_id=? AND conversation_id=?) WHERE workspace_id=? AND id=?")
+        .run(WORKSPACE, cid, WORKSPACE, cid);
+    },
+    eventsAfter(after, limit) {
+      return q("SELECT id, json FROM events WHERE workspace_id=? AND id>? ORDER BY id LIMIT ?").all(WORKSPACE, after, limit) as any;
+    },
+    maxEventId() {
+      // AUTOINCREMENT never reuses an id, so this survives restarts; the table appears with the first insert.
+      try {
+        return (q("SELECT seq AS n FROM sqlite_sequence WHERE name='events'").get() as { n: number } | undefined)?.n ?? 0;
+      } catch {
+        return 0;
+      }
+    },
+    minEventId() {
+      return (q("SELECT COALESCE(MIN(id),0) AS n FROM events WHERE workspace_id=?").get(WORKSPACE) as { n: number }).n;
+    },
+    onEvent(l) { listeners.add(l); return () => listeners.delete(l); },
+    close() { db.close(); },
+  };
+}

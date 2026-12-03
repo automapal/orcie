@@ -2,11 +2,15 @@
   "name": "orcie",
   "private": true,
   "license": "Apache-2.0",
-  "workspaces": ["packages/*", "apps/*"],
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
   "scripts": {
     "build": "npm run build --workspaces --if-present",
     "test": "npm run build -w @orcie/contract && npm run test --workspaces --if-present",
-    "typecheck": "npm run build -w @orcie/contract && npm run typecheck --workspaces --if-present"
+    "typecheck": "npm run build -w @orcie/contract && npm run typecheck --workspaces --if-present",
+    "dev:local": "node scripts/dev-local.mjs"
   },
   "devDependencies": {
     "typescript": "^5.6.0",

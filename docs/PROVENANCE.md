@@ -44,3 +44,8 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 - Basis: docs/spec 01 (conversations, message numbers, threads, unread), 03 section 5 (files), 04 sections 1, 3, 4 (session, roles, default deny), 08 section 1 (push stream, resume), 10 Testability (harness).
 - Files: `packages/contract/src/{ids,events,session,routes,harness,conversations}.ts`, `packages/server/test/contract.test.ts`.
 - Written from the spec only. Id format, event names, route paths and harness method names are new decisions.
+
+## Thin local server (automapal-backend-dev)
+- Basis: docs/spec 01 (conversations, numbering, threads, unread), 03 section 5 (files, deferred), 04 sections 1, 3, 4, 5 (sessions, roles, request protection, member body rules), 08 section 1 (push stream, resume), 09 section 5b (static client, status route); docs/ARCHITECTURE.md sections 7, 11, 12 (rules from M0, layers, tenancy).
+- Files: `packages/server/src/{ports.ts,domain/messages.ts,adapters/sqlite-store.ts,adapters/fake-ai.ts,adapters/http/server.ts,main.ts}`, `packages/server/test/server.e2e.test.ts`.
+- Written from the spec only. Table layout, cookie and header names and the fake agent are new decisions.

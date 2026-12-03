@@ -20,6 +20,16 @@ describe("default-deny route registry", () => {
     expect(r.resolve("POST", "/api/conversations/42").access).toBe("owner");
   });
 
+  it("looks up the matching policy with its path parameters", () => {
+    const r = createRouteRegistry();
+    r.register({ method: "GET", pattern: "/api/conversations/:id/threads/:seq", access: "viewer" });
+    const hit = r.lookup("GET", "/api/conversations/c1/threads/4");
+    expect(hit?.params).toEqual({ id: "c1", seq: "4" });
+    expect(hit?.policy.access).toBe("viewer");
+    expect(r.lookup("GET", "/api/other")).toBeUndefined();
+    expect(r.lookup("GET", "/api/conversations/../threads/4")).toBeUndefined();
+  });
+
   it("refuses duplicate registrations", () => {
     const r = createRouteRegistry();
     r.register({ method: "GET", pattern: "/api/x", access: "owner" });
