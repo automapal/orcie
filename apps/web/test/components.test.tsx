@@ -132,3 +132,28 @@ describe("Composer", () => {
     expect(screen.getByTestId("composer-input").getAttribute("maxlength")).toBe("8000");
   });
 });
+
+describe("Sidebar HR pin", () => {
+  const list = [conv("dm-bob", "owner-dm", 0, "Bob"), conv("dm-hr", "owner-dm", 0, "HR"), conv("dm-ann", "owner-dm", 0, "Ann")];
+  it("puts the HR direct message first and marks it", () => {
+    render(<Sidebar conversations={list} selectedId={undefined} onSelect={() => undefined} hrDmId="dm-hr" />);
+    const items = within(screen.getByTestId("section-direct")).getAllByTestId("conversation-item");
+    expect(items[0]).toHaveAttribute("data-id", "dm-hr");
+    expect(items[0]).toHaveAttribute("data-pinned", "true");
+    expect(items[1]).not.toHaveAttribute("data-pinned");
+  });
+  it("keeps the order of the rest", () => {
+    render(<Sidebar conversations={list} selectedId={undefined} onSelect={() => undefined} hrDmId="dm-hr" />);
+    const ids = within(screen.getByTestId("section-direct")).getAllByTestId("conversation-item").map((i) => i.getAttribute("data-id"));
+    expect(ids).toEqual(["dm-hr", "dm-bob", "dm-ann"]);
+  });
+  it("changes nothing when there is no HR agent", () => {
+    render(<Sidebar conversations={list} selectedId={undefined} onSelect={() => undefined} />);
+    const ids = within(screen.getByTestId("section-direct")).getAllByTestId("conversation-item").map((i) => i.getAttribute("data-id"));
+    expect(ids).toEqual(["dm-bob", "dm-hr", "dm-ann"]);
+  });
+  it("never pins a conversation that is not a direct message", () => {
+    render(<Sidebar conversations={[conv("room1", "room", 0, "Team")]} selectedId={undefined} onSelect={() => undefined} hrDmId="room1" />);
+    expect(screen.getByTestId("conversation-item")).not.toHaveAttribute("data-pinned");
+  });
+});

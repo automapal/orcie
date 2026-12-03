@@ -25,6 +25,7 @@ function fakeApi(over: Partial<Record<keyof Api, unknown>> = {}) {
     messages: vi.fn(async () => [m(1, "hello there")]),
     postMessage: vi.fn(async () => ({ message: m(2, "x") })),
     providers: vi.fn(async () => [{ id: "fake", label: "Echo", ready: true }]),
+    agents: vi.fn(async () => []),
     csrfToken: () => "t",
     ...over,
   } as unknown as Api;
@@ -193,5 +194,38 @@ describe("App create agent and room", () => {
     expect(screen.getByTestId("agent-name")).toBeInTheDocument();
     fireEvent.click(screen.getAllByTestId("conversation-item")[0]!);
     await waitFor(() => expect(screen.queryByTestId("agent-name")).toBeNull());
+  });
+});
+
+describe("App agent details", () => {
+  const hr = { id: "hr", name: "HR", kind: "container", role: "hr", providerId: "fake", model: "m", status: "idle", dmId: "dm-hr", resources: { cpus: 1, memoryMb: 2048 } };
+  const bob = { id: "bob", name: "Bob", kind: "container", role: "worker", providerId: "fake", model: "m", status: "working", dmId: "dm-bob", resources: { cpus: 2, memoryMb: 4096 } };
+  const list = [
+    { id: "dm-bob", kind: "owner-dm", title: "Bob", unread: 0, lastSeq: 0, lastMessageAt: null },
+    { id: "dm-hr", kind: "owner-dm", title: "HR", unread: 0, lastSeq: 0, lastMessageAt: null },
+  ];
+  it("pins the HR direct message at the top of the sidebar", async () => {
+    window.history.pushState({}, "", "/");
+    render(<App api={fakeApi({ conversations: vi.fn(async () => list), agents: vi.fn(async () => [bob, hr]) })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await screen.findByTestId("conversation-list");
+    await waitFor(() => expect(screen.getAllByTestId("conversation-item")[0]).toHaveAttribute("data-id", "dm-hr"));
+  });
+  it("shows the agent's cpu and memory in its direct message", async () => {
+    window.history.pushState({}, "", "/c/dm-bob");
+    render(<App api={fakeApi({ conversations: vi.fn(async () => list), agents: vi.fn(async () => [bob, hr]), messages: vi.fn(async () => []) })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    expect(await screen.findByTestId("agent-resources")).toHaveTextContent("2 CPUs, 4 GB memory");
+  });
+  it("shows nothing about resources in a room or when the server sends none", async () => {
+    window.history.pushState({}, "", "/c/dm-hr");
+    const noRes = { ...hr, resources: undefined };
+    render(<App api={fakeApi({ conversations: vi.fn(async () => list), agents: vi.fn(async () => [noRes]), messages: vi.fn(async () => []) })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await screen.findByTestId("conversation-list");
+    expect(screen.queryByTestId("agent-resources")).toBeNull();
+  });
+  it("still works when the agent list cannot be loaded", async () => {
+    window.history.pushState({}, "", "/c/dm-bob");
+    const { ApiError } = await import("../src/api");
+    render(<App api={fakeApi({ conversations: vi.fn(async () => list), agents: vi.fn(async () => { throw new ApiError(500); }), messages: vi.fn(async () => []) })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    expect(await screen.findByTestId("conversation-list")).toBeInTheDocument();
   });
 });

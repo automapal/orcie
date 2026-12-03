@@ -47,3 +47,6 @@ body { font: 15px/1.45 system-ui, sans-serif; background: var(--bg); color: var(
 .create-form .actions button:disabled { opacity: .5; cursor: default; }
 .create-form .error { color: #c0392b; margin: 0; }
 .create-form .hint { color: var(--muted); font-size: 13px; margin: 0; }
+.agent-resources { margin-left: 10px; font-size: 12px; font-weight: 400; color: var(--muted); }
+.sidebar button[data-pinned="true"] .title::after { content: " · HR"; color: var(--muted); }
+.sidebar button[aria-current="page"][data-pinned="true"] .title::after { color: #fff; }

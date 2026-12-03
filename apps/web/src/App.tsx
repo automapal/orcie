@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { SignedOutError, type Api, type ProviderInfo } from "./api";
+import { agentRole, formatResources, resourcesOf } from "./agentInfo";
 import { Composer } from "./Composer";
 import { CreateAgentForm } from "./CreateAgentForm";
 import { CreateRoomForm } from "./CreateRoomForm";
@@ -45,6 +46,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
   const [, bump] = useState(0);
   const [panel, setPanel] = useState<"none" | "agent" | "room">("none");
   const [agents, setAgents] = useState<readonly AgentView[]>([]);
+  const [allAgents, setAllAgents] = useState<readonly AgentView[]>([]);
   const [providers, setProviders] = useState<readonly ProviderInfo[]>([]);
   const outbox = useRef(new Outbox());
   const goSignedOut = useCallback(() => { outbox.current.freeze(); dispatch({ type: "reset" }); setConversations([]); setSignedOut(true); }, []);
@@ -62,6 +64,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
         if (!live) return;
         outbox.current = new Outbox();
         setConversations(list);
+        // Agent details (HR pin, resources) are nice to have; the app works without them.
+        void loadAgents();
         setSignedOut(false);
         setReady(true);
       } catch (e) {
@@ -119,6 +123,9 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
     }
   }, [state.messages]);
 
+  const hrDmId = allAgents.find((a) => agentRole(a) === "hr")?.dmId;
+  const openAgent = selected?.kind === "owner-dm" ? allAgents.find((a) => a.dmId === selected.id) : undefined;
+  const openResources = openAgent ? resourcesOf(openAgent) : undefined;
   const messages = useMemo(() => (selectedId ? state.messages[selectedId] ?? [] : []), [state.messages, selectedId]);
   // The conversation that is open counts as read: the server marks it read when its messages are fetched.
   const unreadFromStream = (c: ConversationView): ConversationView => ({ ...c, unread: c.id === selectedId ? 0 : (state.unread[c.id] ?? c.unread) });
@@ -127,6 +134,10 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
   function openById(id: string) {
     window.history.pushState({}, "", formatLocation({ kind: "conversation", id, seq: undefined }));
     setLocation({ kind: "conversation", id, seq: undefined });
+  }
+  async function loadAgents() {
+    try { setAllAgents(await api.agents()); }
+    catch (e) { if (e instanceof SignedOutError) goSignedOut(); }
   }
   async function showAgentForm() {
     setPanel("agent");
@@ -140,6 +151,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
     try {
       const a = await api.createAgent(body);
       setConversations(await api.conversations());
+      void loadAgents();
       setPanel("none");
       openById(a.dmId);
     } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
@@ -178,14 +190,14 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
   const unknown = location.kind === "unknown" || (location.kind === "conversation" && !selected);
   return (
     <div className="app">
-      <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} onNewAgent={() => void showAgentForm()} onNewRoom={() => void showRoomForm()} />
+      <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} onNewAgent={() => void showAgentForm()} onNewRoom={() => void showRoomForm()} />
       <main className="chat">
         {panel === "agent" ? <CreateAgentForm providers={providers} onCreate={createAgent} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {panel === "none" && unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}
         {panel === "none" && selected ? (
           <>
-            <h1 className="chat-title">{selected.title}</h1>
+            <h1 className="chat-title">{selected.title}{openResources ? <span className="agent-resources" data-testid="agent-resources">{formatResources(openResources)}</span> : null}</h1>
             <MessageList messages={messages} isOwner pending={outbox.current.pending(selected.id)} />
             {outbox.current.pending(selected.id).some((p) => p.state === "failed") ? (
               <button type="button" className="retry" onClick={() => { const f = outbox.current.pending(selected.id).find((p) => p.state === "failed"); if (f) void resend(api, outbox.current, f.clientId).then(() => bump((n) => n + 1)); }}>Retry sending</button>
