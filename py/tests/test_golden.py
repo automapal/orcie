@@ -1,6 +1,6 @@
 """Golden-file conformance (ARCHITECTURE section 10). Mirrors packages/contract/test/golden.test.ts:
-ok files pass the rules, decode and re-encode unchanged (null values dropped, since proto3 JSON has
-no explicit null); bad files fail the rules or the decode. Both languages must agree."""
+ok files pass the rules, decode and re-encode unchanged (they contain no null, since proto3 JSON has
+none); bad files fail the rules or the decode. Both languages must agree."""
 import json
 from pathlib import Path
 
@@ -20,14 +20,6 @@ CLASSES = [
 ]
 
 
-def drop_nulls(v):
-    if isinstance(v, list):
-        return [drop_nulls(x) for x in v]
-    if isinstance(v, dict):
-        return {k: drop_nulls(x) for k, x in v.items() if x is not None}
-    return v
-
-
 def cases(kind):
     for cls in CLASSES:
         name = cls.DESCRIPTOR.name
@@ -44,7 +36,7 @@ def test_every_golden_type_has_a_class():
 def test_ok(cls, data):
     assert validate(cls.DESCRIPTOR.full_name, data) == []
     msg = json_format.ParseDict(data, cls(), ignore_unknown_fields=False)
-    assert json_format.MessageToDict(msg, always_print_fields_with_no_presence=True) == drop_nulls(data)
+    assert json_format.MessageToDict(msg, always_print_fields_with_no_presence=True) == data
 
 
 @pytest.mark.parametrize("cls,data", cases("bad"))

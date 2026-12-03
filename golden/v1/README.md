@@ -17,8 +17,8 @@ Python (`py/tests/test_golden.py`). An ok file must pass the rules data generate
 field options and round-trip through the generated code; a bad file must fail one of the two.
 
 Two wire details follow from proto3 JSON and differ from the hand-written types:
-- there is no explicit `null`: an absent optional field is left out (`lastMessageAt`,
-  `lastReplyAt`), and decoders accept `null` as absent;
+- there is no explicit `null`: a field with no value is left out (`lastMessageAt`, `lastReplyAt`),
+  and every client treats a missing field the same as `null`. Ok files never contain `null`;
 - repeated fields are always written, so owner views always carry `workLog` (`[]` when empty),
   as members' views always carry `attachments`.
 
