@@ -24,13 +24,22 @@ const PIDS_LIMIT = 256; // processes per container (D31); a fork bomb stops here
 const USER_SPEC = /^\d{1,10}:\d{1,10}$/;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+/**
+ * D34: a container is ours only if it carries this label with our workspace id. Names can collide with
+ * other software on the same machine (another product's `orcie-*` containers), so no call ever selects a
+ * container by name prefix, and every call on a single container checks the label first.
+ */
+export const WORKSPACE_LABEL = "com.automapal.orcie.workspace";
+export const containerName = (workspaceId: string, agentId: string) => `automapal-orcie-${workspaceId}-${agentId}`.toLowerCase();
+
 export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec }): ContainerRuntime {
   if (!isValidId(opts.workspaceId)) throw new Error("invalid workspace id");
   const exec = opts.exec ?? cliExec();
   const nameOf = (agentId: string) => {
     if (!isValidId(agentId)) throw new Error("invalid agent id");
-    return `orcie-${opts.workspaceId}-${agentId}`.toLowerCase();
+    return containerName(opts.workspaceId, agentId);
   };
+  const label = `${WORKSPACE_LABEL}=${opts.workspaceId}`;
   const must = async (argv: string[]) => {
     const r = await exec(argv);
     if (r.code !== 0) throw new Error(`container runtime failed: ${argv[0]} (${r.stderr.trim().split("\n")[0] ?? ""})`);
@@ -41,10 +50,30 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec }):
     return String(n);
   };
 
+  type Inspected = {
+    State?: { Running?: boolean }; Config?: { Image?: string; Labels?: Record<string, string> | null }; Image?: string;
+    NetworkSettings?: { Ports?: Record<string, Array<{ HostIp?: string; HostPort?: string }> | null> };
+  };
+  /** The container with this agent's name: ours (labelled for this workspace), foreign (same name, not ours) or absent. */
+  async function lookup(agentId: string): Promise<{ kind: "ours"; j: Inspected } | { kind: "foreign" } | { kind: "absent" }> {
+    const r = await exec(["container", "inspect", "--format", "{{json .}}", nameOf(agentId)]);
+    if (r.code !== 0) return { kind: "absent" };
+    let j: Inspected;
+    try { j = JSON.parse(r.stdout) as Inspected; } catch { return { kind: "foreign" }; }
+    return j.Config?.Labels?.[WORKSPACE_LABEL] === opts.workspaceId ? { kind: "ours", j } : { kind: "foreign" };
+  }
+  /** The name of this agent's container, only if it is ours; anything else is refused before Docker is asked to act. */
+  async function owned(agentId: string): Promise<string> {
+    const l = await lookup(agentId);
+    if (l.kind === "absent") throw new Error("container runtime failed: no such agent container");
+    if (l.kind === "foreign") throw new Error("container runtime refused: a container with this name is not ours (D34)");
+    return nameOf(agentId);
+  }
+
   async function inspect(agentId: string): Promise<ContainerInfo> {
-    const r = await exec(["inspect", "--format", "{{json .}}", nameOf(agentId)]);
-    if (r.code !== 0) return { state: "missing" };
-    const j = JSON.parse(r.stdout) as {
+    const l = await lookup(agentId);
+    if (l.kind !== "ours") return { state: "missing" };
+    const j = l.j as {
       State?: { Running?: boolean }; Config?: { Image?: string }; Image?: string;
       NetworkSettings?: { Ports?: Record<string, Array<{ HostIp?: string; HostPort?: string }> | null> };
     };
@@ -71,6 +100,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec }):
       if (user.split(":").some((n) => Number(n) === 0)) throw new Error("containers must not run as root (uid or gid 0)");
       const cpus = num(spec.cpus, "cpus"), mem = num(spec.memoryMb, "memory");
       const port = Number(num(spec.servicePort, "port"));
+      if ((await lookup(spec.agentId)).kind === "foreign") throw new Error("container runtime refused: a container with this name is not ours (D34)");
       const current = await inspect(spec.agentId);
       // Compare image ids, not tags: rebuilding the same tag must recreate the container (02.4).
       const want = await exec(["image", "inspect", "--format", "{{.Id}}", spec.image]);
@@ -85,9 +115,9 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec }):
         writeFileSync(envFile, Object.entries(spec.env).map(([k, v]) => `${k}=${v}\n`).join(""), { mode: 0o600 });
         chmodSync(envFile, 0o600);
         await must([
-          "run", "--detach", "--name", name, "--env-file", envFile,
+          "run", "--detach", "--name", name, "--label", label, "--env-file", envFile,
           "--user", user, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-          "--cpus", cpus, "--memory", `${mem}m`, "--pids-limit", String(PIDS_LIMIT),
+          "--cpus", cpus, "--memory", `${mem}m`, "--memory-swap", `${mem}m`, "--pids-limit", String(PIDS_LIMIT),
           // The root filesystem is read-only; scratch space is a size-limited tmpfs, and /data (the agent's storage) is the only other writable place.
           "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m",
           "--publish", `127.0.0.1::${port}`,
@@ -100,18 +130,26 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec }):
       }
       return inspect(spec.agentId);
     },
-    async stop(agentId) { await must(["stop", nameOf(agentId)]); },
+    async stop(agentId) { await must(["stop", await owned(agentId)]); },
     async stopAll() {
-      const prefix = `orcie-${opts.workspaceId}-`.toLowerCase();
-      const r = await exec(["ps", "--filter", `name=^${prefix}`, "--format", "{{.Names}}"]);
+      // Selected by our label only (D34). Each is acted on by id, and the label is checked again on the id.
+      const r = await exec(["ps", "--filter", `label=${label}`, "--format", "{{.ID}}"]);
       if (r.code !== 0) return 0;
-      const names = r.stdout.split("\n").map((n) => n.trim()).filter((n) => n.startsWith(prefix) && /^[a-z0-9_.-]+$/.test(n));
-      for (const n of names) await exec(["stop", n]);
-      return names.length;
+      let n = 0;
+      for (const id of r.stdout.split("\n").map((x) => x.trim()).filter((x) => /^[a-f0-9]{12,64}$/.test(x))) {
+        const l = await exec(["container", "inspect", "--format", `{{index .Config.Labels "${WORKSPACE_LABEL}"}}`, id]);
+        if (l.code !== 0 || l.stdout.trim() !== opts.workspaceId) continue;
+        if ((await exec(["stop", id])).code === 0) n++;
+      }
+      return n;
     },
-    async remove(agentId) { await exec(["rm", "--force", nameOf(agentId)]); },
-    async setLimits(agentId, l) { await must(["update", "--cpus", num(l.cpus, "cpus"), "--memory", `${num(l.memoryMb, "memory")}m`, "--memory-swap", `${num(l.memoryMb, "memory")}m`, nameOf(agentId)]); },
-    async logs(agentId, tail) { return (await must(["logs", "--tail", String(Math.max(1, Math.floor(tail))), nameOf(agentId)])).stdout; },
-    exec: (agentId, argv) => exec(["exec", nameOf(agentId), ...argv]),
+    async remove(agentId) {
+      const l = await lookup(agentId);
+      if (l.kind === "foreign") throw new Error("container runtime refused: a container with this name is not ours (D34)");
+      if (l.kind === "ours") await exec(["rm", "--force", nameOf(agentId)]);
+    },
+    async setLimits(agentId, l) { const name = await owned(agentId); await must(["update", "--cpus", num(l.cpus, "cpus"), "--memory", `${num(l.memoryMb, "memory")}m`, "--memory-swap", `${num(l.memoryMb, "memory")}m`, name]); },
+    async logs(agentId, tail) { return (await must(["logs", "--tail", String(Math.max(1, Math.floor(tail))), await owned(agentId)])).stdout; },
+    exec: async (agentId, argv) => exec(["exec", await owned(agentId), ...argv]),
   };
 }

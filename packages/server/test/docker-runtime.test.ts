@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { createDockerRuntime, type Exec } from "../src/adapters/docker-runtime.js";
+import { containerName, createDockerRuntime, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import type { ContainerSpec } from "../src/ports.js";
 
 const spec: ContainerSpec = { agentId: "alice", image: "orcie-agent:1", storageDir: "/srv/a", env: { AGENT_TOKEN: "tok-secret", CLAUDE_CODE_OAUTH_TOKEN: "oauth-secret" }, cpus: 1, memoryMb: 512, servicePort: 7000 };
-const inspectJson = (running: boolean, imageId = "sha256:aaa") => JSON.stringify({ State: { Running: running }, Image: imageId, Config: { Image: "orcie-agent:1" }, NetworkSettings: { Ports: { "7000/tcp": [{ HostIp: "127.0.0.1", HostPort: "49152" }] } } });
+const inspectJson = (running: boolean, imageId = "sha256:aaa", labels: Record<string, string> = { [WORKSPACE_LABEL]: "default" }) => JSON.stringify({ State: { Running: running }, Image: imageId, Config: { Image: "orcie-agent:1", Labels: labels }, NetworkSettings: { Ports: { "7000/tcp": [{ HostIp: "127.0.0.1", HostPort: "49152" }] } } });
 
 function script(handlers: Array<(a: readonly string[]) => { code: number; stdout?: string; stderr?: string }>) {
   const calls: string[][] = []; const envFiles: Array<{ mode: number; body: string }> = [];
@@ -21,10 +21,11 @@ function script(handlers: Array<(a: readonly string[]) => { code: number; stdout
 }
 
 /** Answers by subcommand: container inspect, image inspect, rm, run. */
-function docker(o: { container?: { running: boolean; id?: string }; imageId?: string; runCode?: number; runErr?: string }) {
+function docker(o: { container?: { running: boolean; id?: string; labels?: Record<string, string> }; imageId?: string; runCode?: number; runErr?: string; ws?: string }) {
   let created = false;
+  const ours = { [WORKSPACE_LABEL]: o.ws ?? "default" };
   return script([(a) => {
-    if (a[0] === "inspect") return o.container || created ? { code: 0, stdout: inspectJson(o.container?.running ?? true, created ? (o.imageId ?? "sha256:aaa") : o.container?.id) } : { code: 1 };
+    if (a[0] === "container" && a[1] === "inspect") return o.container || created ? { code: 0, stdout: inspectJson(o.container?.running ?? true, created ? (o.imageId ?? "sha256:aaa") : o.container?.id, created ? ours : (o.container?.labels ?? ours)) } : { code: 1 };
     if (a[0] === "image") return o.imageId === "" ? { code: 1 } : { code: 0, stdout: `${o.imageId ?? "sha256:aaa"}\n` };
     if (a[0] === "run") { created = true; return { code: o.runCode ?? 0, stderr: o.runErr }; }
     return { code: 0 };
@@ -51,12 +52,12 @@ describe("docker runtime", () => {
   it("keeps a running container with the current image id", async () => {
     const s = docker({ container: { running: true, id: "sha256:aaa" } });
     await createDockerRuntime({ workspaceId: "default", exec: s.exec }).ensure(spec);
-    expect(s.calls.map((c) => c[0])).toEqual(["inspect", "image"]);
+    expect(s.calls.map((c) => c[0])).toEqual(["container", "container", "image"]);
   });
   it("recreates when the same tag now points at a rebuilt image", async () => {
     const s = docker({ container: { running: true, id: "sha256:old" }, imageId: "sha256:new" });
     await createDockerRuntime({ workspaceId: "default", exec: s.exec }).ensure(spec);
-    expect(s.calls.map((c) => c[0])).toEqual(["inspect", "image", "rm", "run", "inspect"]);
+    expect(s.calls.map((c) => c[0])).toEqual(["container", "container", "image", "rm", "run", "container"]);
   });
   it("fails clearly when the image is not built", async () => {
     const s = docker({ imageId: "" });
@@ -88,13 +89,68 @@ describe("docker runtime", () => {
     }
   });
   it("reports missing and stopped, and failure messages carry no secrets", async () => {
-    expect(await createDockerRuntime({ workspaceId: "w", exec: docker({}).exec }).inspect("alice")).toEqual({ state: "missing" });
-    const stopped = createDockerRuntime({ workspaceId: "w", exec: docker({ container: { running: false, id: "sha256:aaa" } }).exec });
+    expect(await createDockerRuntime({ workspaceId: "w", exec: docker({ ws: "w" }).exec }).inspect("alice")).toEqual({ state: "missing" });
+    const stopped = createDockerRuntime({ workspaceId: "w", exec: docker({ ws: "w", container: { running: false, id: "sha256:aaa" } }).exec });
     expect(await stopped.inspect("alice")).toEqual({ state: "stopped", image: "orcie-agent:1", imageId: "sha256:aaa" });
-    const failing = createDockerRuntime({ workspaceId: "w", exec: docker({ runCode: 125, runErr: "boom" }).exec });
+    const failing = createDockerRuntime({ workspaceId: "w", exec: docker({ ws: "w", runCode: 125, runErr: "boom" }).exec });
     const err = await failing.ensure(spec).catch((e: Error) => e.message);
     expect(err).toMatch(/boom/);
     expect(err).not.toMatch(/tok-secret|oauth-secret/);
+  });
+});
+
+describe("docker runtime: containers are ours only by label (D34)", () => {
+  const foreign = { [WORKSPACE_LABEL]: "other" };
+  it("names and labels every container it starts, and makes memory a hard limit", async () => {
+    const s = docker({});
+    await createDockerRuntime({ workspaceId: "default", exec: s.exec }).ensure(spec);
+    const run = s.calls.find((c) => c[0] === "run")!;
+    expect(run[run.indexOf("--name") + 1]).toBe("automapal-orcie-default-alice");
+    expect(run[run.indexOf("--label") + 1]).toBe(`${WORKSPACE_LABEL}=default`);
+    expect(run[run.indexOf("--memory") + 1]).toBe("512m");
+    expect(run[run.indexOf("--memory-swap") + 1]).toBe("512m");
+    expect(containerName("W", "Bob")).toBe("automapal-orcie-w-bob");
+  });
+  it("never replaces, stops, removes, updates, reads or execs a same-named container without our label", async () => {
+    for (const labels of [foreign, {}]) {
+      const s = docker({ container: { running: true, id: "sha256:aaa", labels } });
+      const rt = createDockerRuntime({ workspaceId: "default", exec: s.exec });
+      expect(await rt.inspect("alice")).toEqual({ state: "missing" });
+      await expect(rt.ensure(spec)).rejects.toThrow(/not ours/);
+      await expect(rt.stop("alice")).rejects.toThrow(/not ours/);
+      await expect(rt.remove("alice")).rejects.toThrow(/not ours/);
+      await expect(rt.setLimits("alice", { cpus: 1, memoryMb: 512 })).rejects.toThrow(/not ours/);
+      await expect(rt.logs("alice", 10)).rejects.toThrow(/not ours/);
+      await expect(rt.exec("alice", ["true"])).rejects.toThrow(/not ours/);
+      expect(s.calls.filter((c) => !(c[0] === "container" && c[1] === "inspect")).map((c) => c[0])).toEqual([]);
+    }
+  });
+  it("acts on its own container after checking the label", async () => {
+    const s = docker({ container: { running: true, id: "sha256:aaa" } });
+    const rt = createDockerRuntime({ workspaceId: "default", exec: s.exec });
+    await rt.stop("alice"); await rt.setLimits("alice", { cpus: 2, memoryMb: 1024 }); await rt.remove("alice");
+    expect(s.calls.find((c) => c[0] === "stop")).toEqual(["stop", "automapal-orcie-default-alice"]);
+    expect(s.calls.find((c) => c[0] === "update")).toEqual(["update", "--cpus", "2", "--memory", "1024m", "--memory-swap", "1024m", "automapal-orcie-default-alice"]);
+    expect(s.calls.find((c) => c[0] === "rm")).toEqual(["rm", "--force", "automapal-orcie-default-alice"]);
+  });
+  it("stopAll lists by our label only, rechecks each container's label, and leaves decoys alone", async () => {
+    const labelOf: Record<string, string> = { aaaaaaaaaaaa: "default", bbbbbbbbbbbb: "other", cccccccccccc: "" };
+    const s = script([(a) => {
+      if (a[0] === "ps") return { code: 0, stdout: "aaaaaaaaaaaa\nbbbbbbbbbbbb\ncccccccccccc\n--all\n" };
+      if (a[0] === "container" && a[1] === "inspect") return { code: 0, stdout: `${labelOf[a.at(-1)!] ?? ""}\n` };
+      return { code: 0 };
+    }]);
+    const n = await createDockerRuntime({ workspaceId: "default", exec: s.exec }).stopAll();
+    expect(n).toBe(1);
+    const ps = s.calls.find((c) => c[0] === "ps")!;
+    expect(ps).toEqual(["ps", "--filter", `label=${WORKSPACE_LABEL}=default`, "--format", "{{.ID}}"]);
+    expect(ps.join(" ")).not.toMatch(/name=/);
+    expect(s.calls.filter((c) => c[0] === "stop")).toEqual([["stop", "aaaaaaaaaaaa"]]);
+  });
+  it("no docker call in the runtime selects containers by name prefix", () => {
+    const src = readFileSync(new URL("../src/adapters/docker-runtime.ts", import.meta.url), "utf8");
+    expect(src).not.toMatch(/name=\^/);
+    expect(src).not.toMatch(/startsWith\(prefix\)/);
   });
 });
 

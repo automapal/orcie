@@ -112,7 +112,8 @@ export async function status(d: Deps): Promise<Status> {
 
 export async function printStatus(d: Deps): Promise<number> {
   const st = await status(d);
-  if (!st.setUp) { d.log("Not set up yet. Run `./orcie setup`."); return 1; }
+  if (!st.setUp) { d.log(`Not set up yet in ${d.dataDir}. Run \`./orcie setup\`.`); return 1; }
+  d.log(`Data:      ${d.dataDir}`);
   d.log(`Stack:     ${st.running ? "running" : "stopped"}${st.pid ? ` (pid ${st.pid})` : ""}`);
   d.log(`Address:   ${st.url ?? `http://127.0.0.1:${st.port} (not running)`}`);
   d.log(`Mode:      ${st.mode === "fake" ? "fake provider (no Docker, no AI account)" : "real agents in containers"}`);
@@ -148,20 +149,27 @@ export async function up(d: Deps): Promise<number> {
   return 1;
 }
 
-/** Stops the server (letting it finish: SIGTERM, then SIGKILL after the grace period) and every agent container. Idempotent. */
+/**
+ * Stops the server (letting it finish: SIGTERM, then SIGKILL after the grace period) and this workspace's agent containers.
+ * Says which data folder and port it acted on, and exits 1 when nothing was running there (D34), so a `down`
+ * aimed at the wrong folder never looks like success.
+ */
 export async function down(d: Deps, graceMs = 15_000): Promise<number> {
+  const s = readSettings(d);
+  const where = `${d.dataDir}${s ? `, port ${s.port}` : ""}`;
   const pid = readPid(d);
-  if (pid !== undefined && d.alive(pid)) {
+  const serverRan = pid !== undefined && d.alive(pid);
+  if (serverRan) {
     d.signal(pid, "SIGTERM");
     let waited = 0;
     while (d.alive(pid) && waited < graceMs) { await d.sleep(200); waited += 200; }
     if (d.alive(pid)) { d.signal(pid, "SIGKILL"); d.log("The server did not stop in time and was killed."); }
   }
   rmSync(pidFile(d), { force: true });
-  const s = readSettings(d);
   let stopped = 0;
   if (s?.mode === "docker") stopped = await d.runtime.stopAll().catch(() => 0);
-  d.log(`Stopped.${stopped ? ` ${stopped} agent container${stopped === 1 ? "" : "s"} stopped; their storage is kept.` : ""}`);
+  if (!serverRan && stopped === 0) { d.log(`Nothing was running for ${where}.`); return 1; }
+  d.log(`Stopped (${where}).${stopped ? ` ${stopped} agent container${stopped === 1 ? "" : "s"} stopped; their storage is kept.` : ""}`);
   return 0;
 }
 

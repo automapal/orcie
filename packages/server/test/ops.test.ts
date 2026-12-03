@@ -130,7 +130,9 @@ describe("up, down, status", () => {
     expect(w.signals).toEqual(["SIGTERM 4001"]);
     expect((await status(w.deps)).running).toBe(false);
     expect(existsSync(join(dataDir, "settings.json"))).toBe(true);
-    expect(await down(w.deps)).toBe(0); // again: nothing running, no error
+    expect(w.logs.at(-1)).toBe(`Stopped (${dataDir}, port 8088).`);
+    expect(await down(w.deps)).toBe(1); // again: nothing running here, and it says so (D34)
+    expect(w.logs.at(-1)).toBe(`Nothing was running for ${dataDir}, port 8088.`);
     expect(await up(w.deps)).toBe(0);
     expect((await status(w.deps)).running).toBe(true);
     expect(w.spawned).toHaveLength(2);
@@ -147,12 +149,12 @@ describe("up, down, status", () => {
   it("status shows running/stopped, address, mode, release and providers; unset stack says so", async () => {
     const w = world();
     expect(await (await import("../src/cli/ops.js")).printStatus(w.deps)).toBe(1);
-    expect(w.logs.at(-1)).toMatch(/Not set up/);
+    expect(w.logs.at(-1)).toMatch(/Not set up/); expect(w.logs.at(-1)).toContain(dataDir);
     await setup(w.deps, { fake: true });
     w.logs.length = 0;
     const code = await (await import("../src/cli/ops.js")).printStatus(w.deps);
     expect(code).toBe(0);
-    expect(w.logs.join("\n")).toMatch(/running/); expect(w.logs.join("\n")).toContain("0.0.1"); expect(w.logs.join("\n")).toContain("http://127.0.0.1:8088");
+    expect(w.logs.join("\n")).toMatch(/running/); expect(w.logs.join("\n")).toContain("0.0.1"); expect(w.logs.join("\n")).toContain(`Data:      ${dataDir}`); expect(w.logs.join("\n")).toContain("http://127.0.0.1:8088");
   });
   it("up refuses when the port is taken by something else, when claude is signed out, and when the server is not built", async () => {
     const w = world(); await setup(w.deps, { fake: true }); await down(w.deps);

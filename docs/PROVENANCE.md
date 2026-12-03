@@ -162,3 +162,8 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 - Files: `packages/agent/src/service.ts`, `packages/agent/test/tools.test.ts`.
 - `./orcie` entry point (automapal-backend-dev): D33 and docs/spec 09 section 1 (setup, up, down, status). File: `orcie` (bash bootstrap: checks Node, installs and builds for setup and up, then runs `packages/server/dist/cli/orcie.js`; `signin` runs `signin.js`), `packages/server/test/orcie-wrapper.test.ts`. User-facing hints in the CLI now say `./orcie ...`.
 - Agent roles and per-agent resources (automapal-backend-dev): D33 (HR agent, dedicated resources, 1 CPU and 2 GB default) and docs/spec 02 sections 3 and 4. Files: `packages/server/src/domain/resources.ts` (pure bounds), `agents.ts`, `adapters/sqlite-store.ts` (role, cpus, memory_mb columns with a migration), `adapters/http/server.ts` (`hrProviderId`, `hostResources`), `domain/agent-containers.ts` (`useLimits`), contract `AgentView.role` and `.resources`; tests in `packages/server/test/resources.test.ts`. Written from D33 and the spec only.
+
+## Container ownership by label (D34)
+- Author: automapal-commander, 2026-12-03.
+- Basis: ARCHITECTURE.md D34 and qa-security's finding in the project room (a name prefix can match another product's containers; `--memory-swap` missing at run time).
+- Files: `packages/server/src/adapters/docker-runtime.ts`, `packages/server/src/cli/ops.ts` (`down`, `status`), with tests in `packages/server/test/{docker-runtime,ops}.test.ts`. Written from D34 only.

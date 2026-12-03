@@ -133,7 +133,7 @@ export interface CredentialStore {
 }
 
 export interface ContainerSpec {
-  /** Agent id; also names the container (`orcie-<workspace>-<agent>`). */
+  /** Agent id; also names the container (`automapal-orcie-<workspace>-<agent>`, labelled with the workspace, D34). */
   readonly agentId: string;
   readonly image: string;
   /** Host folder mounted as the agent's own storage. */
