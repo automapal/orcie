@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { SignedOutError, type Api } from "./api";
+import { SignedOutError, type Api, type ProviderInfo } from "./api";
 import { Composer } from "./Composer";
 import { CreateAgentForm } from "./CreateAgentForm";
 import { CreateRoomForm } from "./CreateRoomForm";
@@ -45,6 +45,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
   const [, bump] = useState(0);
   const [panel, setPanel] = useState<"none" | "agent" | "room">("none");
   const [agents, setAgents] = useState<readonly AgentView[]>([]);
+  const [providers, setProviders] = useState<readonly ProviderInfo[]>([]);
   const outbox = useRef(new Outbox());
   const goSignedOut = useCallback(() => { outbox.current.freeze(); dispatch({ type: "reset" }); setConversations([]); setSignedOut(true); }, []);
 
@@ -127,6 +128,10 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
     window.history.pushState({}, "", formatLocation({ kind: "conversation", id, seq: undefined }));
     setLocation({ kind: "conversation", id, seq: undefined });
   }
+  async function showAgentForm() {
+    setPanel("agent");
+    try { setProviders(await api.providers()); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); }
+  }
   async function showRoomForm() {
     setPanel("room");
     try { setAgents(await api.agents()); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); }
@@ -173,9 +178,9 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
   const unknown = location.kind === "unknown" || (location.kind === "conversation" && !selected);
   return (
     <div className="app">
-      <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} onNewAgent={() => setPanel("agent")} onNewRoom={() => void showRoomForm()} />
+      <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} onNewAgent={() => void showAgentForm()} onNewRoom={() => void showRoomForm()} />
       <main className="chat">
-        {panel === "agent" ? <CreateAgentForm onCreate={createAgent} onCancel={() => setPanel("none")} /> : null}
+        {panel === "agent" ? <CreateAgentForm providers={providers} onCreate={createAgent} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {panel === "none" && unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}
         {panel === "none" && selected ? (

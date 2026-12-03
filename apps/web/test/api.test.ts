@@ -105,3 +105,26 @@ describe("api client", () => {
     expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ name: "Ann", providerId: "claude" });
   });
 });
+
+describe("providers", () => {
+  it("reads the registered providers from the server", async () => {
+    const { f, calls } = fake([{ body: { providers: [{ id: "fake", label: "Echo" }, { id: "claude" }] } }]);
+    const list = await new Api({ fetch: f }).providers();
+    expect(calls[0]!.url).toBe("/api/providers");
+    expect(list).toEqual([{ id: "fake", label: "Echo" }, { id: "claude", label: "claude" }]);
+  });
+  it("falls back to the test provider only while the route does not exist yet", async () => {
+    for (const status of [404, 501]) {
+      const { f } = fake([{ status }]);
+      expect(await new Api({ fetch: f }).providers()).toEqual([{ id: "fake", label: "Echo (test provider)" }]);
+    }
+  });
+  it("does not hide other failures", async () => {
+    const { f } = fake([{ status: 500 }]);
+    await expect(new Api({ fetch: f }).providers()).rejects.toMatchObject({ status: 500 });
+  });
+  it("drops entries whose id is not a valid id", async () => {
+    const { f } = fake([{ body: { providers: [{ id: "ok" }, { id: "bad/id" }, { id: 5 }] } }]);
+    expect((await new Api({ fetch: f }).providers()).map((p) => p.id)).toEqual(["ok"]);
+  });
+});

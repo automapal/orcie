@@ -10,14 +10,14 @@ const agent = (id: string, name: string): AgentView => ({ id, name, kind: "conta
 describe("CreateAgentForm", () => {
   it("submits the closed body with the chosen provider", async () => {
     const onCreate = vi.fn(async () => undefined);
-    render(<CreateAgentForm onCreate={onCreate} onCancel={() => undefined} />);
+    render(<CreateAgentForm providers={[{ id: "fake", label: "Echo" }]} onCreate={onCreate} onCancel={() => undefined} />);
     fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "Ann the helper" } });
     fireEvent.click(screen.getByTestId("agent-create"));
     await waitFor(() => expect(onCreate).toHaveBeenCalledWith({ name: "Ann the helper", providerId: "fake" }));
   });
   it("blocks a name the contract would refuse, before any request", () => {
     const onCreate = vi.fn(async () => undefined);
-    render(<CreateAgentForm onCreate={onCreate} onCancel={() => undefined} />);
+    render(<CreateAgentForm providers={[{ id: "fake", label: "Echo" }]} onCreate={onCreate} onCancel={() => undefined} />);
     fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "bad/name" } });
     expect(screen.getByTestId("agent-create")).toBeDisabled();
     fireEvent.click(screen.getByTestId("agent-create"));
@@ -25,14 +25,14 @@ describe("CreateAgentForm", () => {
     expect(screen.getByTestId("agent-name-hint")).toBeInTheDocument();
   });
   it("blocks an empty name and one longer than 40 characters", () => {
-    render(<CreateAgentForm onCreate={async () => undefined} onCancel={() => undefined} />);
+    render(<CreateAgentForm providers={[{ id: "fake", label: "Echo" }]} onCreate={async () => undefined} onCancel={() => undefined} />);
     expect(screen.getByTestId("agent-create")).toBeDisabled();
     fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "x".repeat(41) } });
     expect(screen.getByTestId("agent-create")).toBeDisabled();
   });
   it("shows its own text for a refused request, never the server's reason", async () => {
     const onCreate = vi.fn(async () => { throw new ApiError(400); });
-    render(<CreateAgentForm onCreate={onCreate} onCancel={() => undefined} />);
+    render(<CreateAgentForm providers={[{ id: "fake", label: "Echo" }]} onCreate={onCreate} onCancel={() => undefined} />);
     fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "Ann" } });
     fireEvent.click(screen.getByTestId("agent-create"));
     expect(await screen.findByTestId("form-error")).toHaveTextContent(/name|provider/i);
@@ -40,16 +40,29 @@ describe("CreateAgentForm", () => {
   it("does not submit twice while a request is running", async () => {
     let release!: () => void;
     const onCreate = vi.fn(() => new Promise<void>((r) => { release = r; }));
-    render(<CreateAgentForm onCreate={onCreate} onCancel={() => undefined} />);
+    render(<CreateAgentForm providers={[{ id: "fake", label: "Echo" }]} onCreate={onCreate} onCancel={() => undefined} />);
     fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "Ann" } });
     fireEvent.click(screen.getByTestId("agent-create"));
     fireEvent.click(screen.getByTestId("agent-create"));
     expect(onCreate).toHaveBeenCalledTimes(1);
     release();
   });
+  it("offers the providers it is given and sends the chosen one", async () => {
+    const onCreate = vi.fn(async () => undefined);
+    render(<CreateAgentForm providers={[{ id: "fake", label: "Echo" }, { id: "claude", label: "Claude" }]} onCreate={onCreate} onCancel={() => undefined} />);
+    fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "Ann" } });
+    fireEvent.change(screen.getByTestId("agent-provider"), { target: { value: "claude" } });
+    fireEvent.click(screen.getByTestId("agent-create"));
+    await waitFor(() => expect(onCreate).toHaveBeenCalledWith({ name: "Ann", providerId: "claude" }));
+  });
+  it("cannot create without any provider", () => {
+    render(<CreateAgentForm providers={[]} onCreate={async () => undefined} onCancel={() => undefined} />);
+    fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "Ann" } });
+    expect(screen.getByTestId("agent-create")).toBeDisabled();
+  });
   it("cancels", () => {
     const onCancel = vi.fn();
-    render(<CreateAgentForm onCreate={async () => undefined} onCancel={onCancel} />);
+    render(<CreateAgentForm providers={[{ id: "fake", label: "Echo" }]} onCreate={async () => undefined} onCancel={onCancel} />);
     fireEvent.click(screen.getByTestId("form-cancel"));
     expect(onCancel).toHaveBeenCalled();
   });

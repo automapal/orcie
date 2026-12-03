@@ -2,15 +2,13 @@ import { useState, type FormEvent } from "react";
 import { AGENT_NAME_PATTERN, type CreateAgentBody } from "./contract";
 import { createErrorText } from "./formError";
 
-// Providers the server has registered. Only the test provider exists until the Claude provider lands.
-export const PROVIDERS: readonly { id: string; label: string }[] = [{ id: "fake", label: "Echo (test provider)" }];
-
-export function CreateAgentForm({ onCreate, onCancel }: { onCreate: (body: CreateAgentBody) => Promise<void>; onCancel: () => void }) {
+export function CreateAgentForm({ providers, onCreate, onCancel }: { providers: readonly { id: string; label: string }[]; onCreate: (body: CreateAgentBody) => Promise<void>; onCancel: () => void }) {
   const [name, setName] = useState("");
-  const [providerId, setProviderId] = useState(PROVIDERS[0]!.id);
+  const [chosen, setChosen] = useState<string | undefined>(undefined);
+  const providerId = chosen ?? providers[0]?.id ?? "";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
-  const valid = AGENT_NAME_PATTERN.test(name);
+  const valid = AGENT_NAME_PATTERN.test(name) && providerId !== "";
 
   async function submit(e?: FormEvent) {
     e?.preventDefault();
@@ -29,8 +27,8 @@ export function CreateAgentForm({ onCreate, onCancel }: { onCreate: (body: Creat
       </label>
       {name.length > 0 && !valid ? <p data-testid="agent-name-hint" className="hint">Use 1 to 40 letters, digits, spaces, dashes or underscores.</p> : null}
       <label>Provider
-        <select data-testid="agent-provider" value={providerId} onChange={(e) => setProviderId(e.target.value)}>
-          {PROVIDERS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+        <select data-testid="agent-provider" value={providerId} onChange={(e) => setChosen(e.target.value)}>
+          {providers.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
         </select>
       </label>
       {error ? <p data-testid="form-error" role="alert" className="error">{error}</p> : null}
