@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { request as httpRequest } from "node:http";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
@@ -311,6 +311,47 @@ describe("service token and fresh sign-in links", () => {
   it("does not accept the service token on other routes", async () => {
     const r = await fetch(`${srv.url}/api/conversations`, { headers: { authorization: `Bearer ${serviceToken()}` } });
     expect(r.status).toBe(401);
+  });
+});
+
+describe("session and token hygiene", () => {
+  it("keeps at most ten live sessions, ending the oldest first", async () => {
+    const first = await login();
+    for (let i = 0; i < 10; i++) await login();
+    const old = await fetch(`${srv.url}/api/session`, { headers: { cookie: first.cookie } });
+    expect(old.status).toBe(401);
+    const newest = await login();
+    expect((await fetch(`${srv.url}/api/session`, { headers: { cookie: newest.cookie } })).status).toBe(200);
+  });
+
+  it("purges expired link tokens when a new one is minted", async () => {
+    let now = new Date("2026-12-03T10:00:00Z");
+    const d = mkdtempSync(join(tmpdir(), "orcie-purge-"));
+    const timed = await startServer({ port: 0, dataDir: d, clock: { now: () => now } });
+    for (let i = 0; i < 5; i++) timed.newSignInLink();
+    expect(timed.pendingSignInLinks()).toBe(5);
+    now = new Date(now.getTime() + 11 * 60_000);
+    timed.newSignInLink();
+    expect(timed.pendingSignInLinks()).toBe(1);
+    await timed.stop();
+    rmSync(d, { recursive: true, force: true });
+  });
+
+  it("caps pending link tokens", async () => {
+    for (let i = 0; i < 100; i++) srv.newSignInLink();
+    expect(srv.pendingSignInLinks()).toBeLessThanOrEqual(20);
+  });
+
+  it("replaces the service token at every start, and fixes a wide file mode", async () => {
+    const before = readFileSync(join(dir, "service-token"), "utf8").trim();
+    await srv.stop();
+    chmodSync(join(dir, "service-token"), 0o644);
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true });
+    const after = readFileSync(join(dir, "service-token"), "utf8").trim();
+    expect(after).not.toBe(before);
+    expect(statSync(join(dir, "service-token")).mode & 0o777).toBe(0o600);
+    const old = await fetch(`${srv.url}/api/local-signin/new`, { method: "POST", headers: { authorization: `Bearer ${before}` } });
+    expect(old.status).toBe(401);
   });
 });
 
