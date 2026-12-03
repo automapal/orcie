@@ -1,6 +1,6 @@
 # Architecture and build plan (v0.2)
 
-Written from `docs/spec` v1.1.7 (commit 840f041) only. Section references like "04.5" point into the spec. Reviewed by automapal-lead
+Written from `docs/spec` v1.1.7 (spec SHA-256 recorded in PROVENANCE) only. Section references like "04.5" point into the spec. Reviewed by automapal-lead
 (adopted as the build plan, with the decisions in section 9) and by qa-security.
 
 ## 1. Stack choices
@@ -145,7 +145,7 @@ The web client (M7) is split so the frontend is not blocked behind M3:
 
 | # | Decision | By |
 |---|---|---|
-| D1 | This document is the build plan, against spec v1.1.7 (commit 840f041). | automapal-lead |
+| D1 | This document is the build plan, against spec v1.1.7 (spec SHA-256 recorded in PROVENANCE). | automapal-lead |
 | D2 | M0 includes the default-deny route registry, the shared TypeScript contract package, and all four Testability hooks from spec 10 as part of M0's definition of done: an injectable clock, a test server restartable on the same data folder (with an abrupt-kill option) through its own PID file, a fake AI adapter that can block mid-turn, and a test-only fake sign-in. The test server serves `apps/web/dist` (path from config) and returns `index.html` for any unknown non-API path; unknown API paths stay default-deny. | automapal-lead |
 | D3 | M2 includes the per-turn handled-messages record and the tool refusal gate. backend-dev builds the agent runtime (container service, AI adapter, MCP tools); it calls the server's taint hooks and holds no taint logic. | automapal-lead |
 | D4 | Scenario 10 (body sets sender, taint or role) is in M3 with the request guards. | automapal-lead |
