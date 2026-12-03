@@ -148,3 +148,40 @@ describe("HR hiring", () => {
     expect(rooms).not.toContain("Ghost");
   });
 });
+
+// QA additions: the guard's checks must each hold on their own (found by breaking them one at a time).
+describe("HR hiring: each guard holds on its own (QA)", () => {
+  it("each bad hire body is refused with a reason and one hr.refused row, never by a crash", async () => {
+    const hr = store.ensureHr("fake");
+    const bad: unknown[] = [{ name: "Boss", role: "hr" }, { name: "X", extra: 1 }, { name: "HR" }, { name: "Y", providerId: "nope" }, "Z", { name: "Huge", resources: { cpus: 64, memoryMb: 4096 } }];
+    script = () => ({ tools: bad.map((b) => ["hire_agent", b] as [string, unknown]), text: "ok" });
+    say(hr.dmId, "hire some people"); await router.idle();
+    expect(results.length).toBe(bad.length);
+    for (const r of results) {
+      expect(r.ok).toBe(false);
+      expect(r.out).not.toMatch(/Cannot read|of undefined|TypeError|is not a function/);
+    }
+    expect(refusals().length).toBe(bad.length);
+    expect(store.agents().map((a) => a.id).sort()).toEqual(["echo", "hr"]);
+  });
+
+  it("the guard refuses HR outside its own DM even when a turn is marked owner-only", () => {
+    const hr = store.ensureHr("fake");
+    const other = store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
+    const hiring = createHiring({ store, providerIds: () => ["fake"], host: HOST, audit, clock });
+    const call = (conversationId: string) => hiring.call({ agentId: hr.id, conversationId, tainted: false, ownerOnly: true }, "hire_agent", { name: "Nope" });
+    expect(() => call(other.dmId)).toThrow();
+    expect(store.agent("nope")).toBeUndefined();
+    expect(() => call(hr.dmId)).not.toThrow();
+    expect(store.agent("nope")).toBeDefined();
+  });
+
+  it("the guard refuses a turn not marked owner-only, whatever the caller passes", () => {
+    const hr = store.ensureHr("fake");
+    const hiring = createHiring({ store, providerIds: () => ["fake"], host: HOST, audit, clock });
+    for (const ctx of [{ ownerOnly: false }, {}, { ownerOnly: "true" as unknown as boolean }]) {
+      expect(() => hiring.call({ agentId: hr.id, conversationId: hr.dmId, tainted: false, ...ctx }, "create_room", { title: "t", agentIds: [] })).toThrow();
+    }
+    expect(store.conversations().some((c) => c.title === "t")).toBe(false);
+  });
+});
