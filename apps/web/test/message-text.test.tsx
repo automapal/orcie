@@ -53,3 +53,19 @@ describe("links and images stay inside the CSP", () => {
     expect(container.querySelector("a")?.getAttribute("href")).toBe("/c/room-1/m/3");
   });
 });
+
+describe("obfuscated script links", () => {
+  it.each([
+    "JaVaScRiPt:alert(1)",
+    " javascript:alert(1)",
+    "java&#x09;script:alert(1)",
+    "&#106;avascript:alert(1)",
+    "data:text/html,<b>x</b>",
+    "vbscript:x",
+  ])("never leaves a live link for %s", (target) => {
+    const { container } = render(<MessageText text={`[x](<${target}>)`} />);
+    const href = container.querySelector("a")?.getAttribute("href") ?? "";
+    expect(href).not.toMatch(/^\s*(javascript|data|vbscript):/i);
+    expect(href.replace(/[\s\u0000-\u001f]/g, "")).not.toMatch(/^(javascript|data|vbscript):/i);
+  });
+});
