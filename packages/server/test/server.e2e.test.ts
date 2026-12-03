@@ -358,6 +358,86 @@ describe("session and token hygiene", () => {
   });
 });
 
+describe("test control surface", () => {
+  const ctl = (method: string, path: string, body?: unknown, tok = serviceToken(), extra: Record<string, string> = {}) =>
+    fetch(`${srv.url}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${tok}`, ...(body !== undefined ? { "content-type": "application/json" } : {}), ...extra },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+
+  it("shows each turn's prompt, agent and session ids, and a second turn reuses the session", async () => {
+    const s = await login();
+    await post("/api/conversations/dm-echo/messages", { text: "first", clientMessageId: "t1" }, s);
+    await srv.idle();
+    await post("/api/conversations/dm-echo/messages", { text: "second", clientMessageId: "t2" }, s);
+    await srv.idle();
+    const { turns } = await j(await ctl("GET", "/api/test/turns"));
+    expect(turns).toHaveLength(2);
+    expect(turns[0]).toMatchObject({ agentId: "echo", sessionIn: null });
+    expect(turns[0].prompt).toContain("first");
+    expect(turns[1].sessionIn).toBe(turns[0].sessionOut);
+    expect(turns[1].prompt).toContain("second");
+  });
+
+  it("scripts the next replies", async () => {
+    const s = await login();
+    expect((await ctl("POST", "/api/test/script", { replies: ["scripted one"] })).status).toBe(200);
+    await post("/api/conversations/dm-echo/messages", { text: "hi", clientMessageId: "sc1" }, s);
+    await srv.idle();
+    const msgs = await j(await fetch(`${srv.url}/api/conversations/dm-echo/messages`, { headers: { cookie: s.cookie } }));
+    expect(msgs.messages[1].text).toBe("scripted one");
+  });
+
+  it("blocks a turn until released", async () => {
+    const s = await login();
+    expect((await ctl("POST", "/api/test/block")).status).toBe(200);
+    await post("/api/conversations/dm-echo/messages", { text: "wait", clientMessageId: "b1" }, s);
+    await new Promise((r) => setTimeout(r, 200));
+    const during = await j(await fetch(`${srv.url}/api/conversations/dm-echo/messages`, { headers: { cookie: s.cookie } }));
+    expect(during.messages).toHaveLength(1);
+    expect((await ctl("POST", "/api/test/release")).status).toBe(200);
+    await srv.idle();
+    const after = await j(await fetch(`${srv.url}/api/conversations/dm-echo/messages`, { headers: { cookie: s.cookie } }));
+    expect(after.messages).toHaveLength(2);
+  });
+
+  it("resets the recorded turns and the script", async () => {
+    await ctl("POST", "/api/test/script", { replies: ["x"] });
+    expect((await ctl("POST", "/api/test/reset")).status).toBe(200);
+    expect((await j(await ctl("GET", "/api/test/turns"))).turns).toEqual([]);
+  });
+
+  it("needs the service token and a local request; a session cookie alone is not enough", async () => {
+    const s = await login();
+    expect((await fetch(`${srv.url}/api/test/turns`)).status).toBe(401);
+    expect((await ctl("GET", "/api/test/turns", undefined, "nope")).status).toBe(401);
+    expect((await ctl("GET", "/api/test/turns", undefined, serviceToken(), { "x-forwarded-for": "1.2.3.4" })).status).toBe(401);
+    expect((await fetch(`${srv.url}/api/test/turns`, { headers: { cookie: s.cookie } })).status).toBe(401);
+  });
+
+  it("closes the script body and does not exist without the test flag", async () => {
+    expect((await ctl("POST", "/api/test/script", { replies: ["a"], extra: 1 })).status).toBe(400);
+    expect((await ctl("POST", "/api/test/script", { replies: [1] })).status).toBe(400);
+    expect((await ctl("POST", "/api/test/script", { replies: Array(21).fill("a") })).status).toBe(400);
+    const off = await startServer({ port: 0, dataDir: dir + "-off" });
+    const tok = readFileSync(join(dir + "-off", "service-token"), "utf8").trim();
+    const r = await fetch(`${off.url}/api/test/turns`, { headers: { authorization: `Bearer ${tok}` } });
+    expect([401, 404]).toContain(r.status);
+    await off.stop();
+    rmSync(dir + "-off", { recursive: true, force: true });
+  });
+
+  it("never records the service token or a session secret in a turn prompt", async () => {
+    const s = await login();
+    await post("/api/conversations/dm-echo/messages", { text: "hello", clientMessageId: "sec1" }, s);
+    await srv.idle();
+    const body = JSON.stringify(await j(await ctl("GET", "/api/test/turns")));
+    expect(body).not.toContain(serviceToken());
+    expect(body).not.toContain(s.csrf);
+  });
+});
+
 describe("providers list", () => {
   it("lists the registered providers with their login state, owner only", async () => {
     expect((await fetch(`${srv.url}/api/providers`)).status).toBe(401);

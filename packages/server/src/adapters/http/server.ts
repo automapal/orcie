@@ -66,6 +66,14 @@ const SIGNIN_TTL_MS = 10 * 60_000;
 const MAX_PENDING_LINKS = 20;
 const MAX_SESSIONS = 10; // spec 04 section 1: the oldest end first
 const TEST_LOGIN: RoutePolicy = { method: "POST", pattern: "/api/test/login", access: "local" };
+/** Test-only control surface for the fake provider (QA's L1 done test). Same guard as test login: local plus the service token. */
+const TEST_CONTROLS: readonly RoutePolicy[] = [
+  { method: "GET", pattern: "/api/test/turns", access: "local" },
+  { method: "POST", pattern: "/api/test/script", access: "local" },
+  { method: "POST", pattern: "/api/test/block", access: "local" },
+  { method: "POST", pattern: "/api/test/release", access: "local" },
+  { method: "POST", pattern: "/api/test/reset", access: "local" },
+];
 
 export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const host = opts.host ?? "127.0.0.1";
@@ -77,7 +85,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const clock: Clock = opts.clock ?? { now: () => new Date() };
   const workspaceId = opts.workspaceId ?? "default";
   const store = openSqliteStore(opts.dataDir, clock, workspaceId);
-  const providers = opts.providers ?? (() => { const r = createProviderRegistry(); r.register(new FakeProvider()); return r; })();
+  const defaultFake = opts.providers ? undefined : new FakeProvider();
+  const providers = opts.providers ?? (() => { const r = createProviderRegistry(); r.register(defaultFake!); return r; })();
   const sessionStore = openSqliteSessions(opts.dataDir, workspaceId);
   const memory = openSqliteMemory(opts.dataDir, workspaceId);
   const delivery = openSqliteDelivery(opts.dataDir, workspaceId);
@@ -89,6 +98,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   registry.register(LOCAL_SIGNIN);
   registry.register(MINT_LINK);
   if (opts.testLogin) registry.register(TEST_LOGIN);
+  if (opts.testLogin && defaultFake) for (const c of TEST_CONTROLS) registry.register(c);
 
   const sessions = new Map<string, { csrf: string }>(); // key: sha256 of the cookie token
   const hash = (t: string) => createHash("sha256").update(t).digest("hex");
@@ -238,7 +248,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         const allowed = access === "local" ? local || !!session : !!session;
         if (!allowed) return send(res, 401);
       }
-      if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy !== MINT_LINK) {
+      if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy !== MINT_LINK && !TEST_CONTROLS.includes(hit.policy)) {
         const tok = req.headers["x-csrf-token"];
         if (!session || typeof tok !== "string" || !sameToken(tok, session.csrf)) return send(res, 403, { error: "csrf" });
       }
@@ -270,6 +280,36 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!local || !given || !sameToken(given, serviceToken)) return send(res, 401);
           req.resume();
           return send(res, 200, { link: mintSignInLink() });
+        }
+        case "GET /api/test/turns":
+        case "POST /api/test/script":
+        case "POST /api/test/block":
+        case "POST /api/test/release":
+        case "POST /api/test/reset": {
+          const auth = req.headers.authorization ?? "";
+          const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+          if (!local || !given || !sameToken(given, serviceToken) || !defaultFake) { req.resume(); return send(res, 401); }
+          if (key === "GET /api/test/turns") {
+            return send(res, 200, { turns: defaultFake.turns.map((t) => ({
+              agentId: t.agentId, model: t.model, prompt: t.prompt, sessionIn: t.sessionRef?.value ?? null, sessionOut: t.sessionOut,
+            })) });
+          }
+          if (key === "POST /api/test/script") {
+            const body = await readJson(req);
+            if (!body.ok) return send(res, body.status, { error: "bad_body" });
+            const b = body.value as Record<string, unknown> | null;
+            const r = b && typeof b === "object" ? b["replies"] : undefined;
+            if (!b || Object.keys(b).join() !== "replies" || !Array.isArray(r) || r.length > 20 || !r.every((x) => typeof x === "string" && x.length >= 1 && x.length <= 8000)) {
+              return send(res, 400, { error: "replies must be up to 20 strings" });
+            }
+            defaultFake.script(r as string[]);
+            return send(res, 200, { queued: r.length });
+          }
+          req.resume();
+          if (key === "POST /api/test/block") defaultFake.blockNext();
+          else if (key === "POST /api/test/release") defaultFake.release();
+          else defaultFake.reset();
+          return send(res, 200, { ok: true });
         }
         case "POST /api/test/login": {
           // A local request is not enough (a container could forge the Host header): the caller must also hold the one-time
