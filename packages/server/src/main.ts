@@ -1,12 +1,36 @@
 import { resolve } from "node:path";
+import { createClaudeProvider } from "./adapters/claude-provider.js";
+import { openFileCredentials } from "./adapters/file-credentials.js";
+import { createDockerRuntime } from "./adapters/docker-runtime.js";
+import { createAgentContainers } from "./domain/agent-containers.js";
+import { createProviderRegistry } from "./domain/provider-registry.js";
 import { startServer } from "./adapters/http/server.js";
 
 const env = process.env;
+const dataDir = resolve(env["ORCIE_DATA_DIR"] ?? ".data/local");
+const workspaceId = env["ORCIE_WORKSPACE"] ?? "default";
+
+// ORCIE_AGENT_IMAGE turns on real agents: one container per agent on the Docker CLI, the Claude provider with the
+// owner's subscription token. Without it the server keeps the fake provider (no Docker, no token), as CI does.
+const image = env["ORCIE_AGENT_IMAGE"];
+let real: { providers: ReturnType<typeof createProviderRegistry>; containers: ReturnType<typeof createAgentContainers> } | undefined;
+if (image) {
+  const credentials = openFileCredentials(dataDir, workspaceId);
+  const runtime = createDockerRuntime({ workspaceId });
+  const containers = createAgentContainers({
+    runtime, credentials, image, dataDir,
+    ...(typeof process.getuid === "function" && typeof process.getgid === "function" ? { user: `${process.getuid()}:${process.getgid()}` } : {}),
+  });
+  const providers = createProviderRegistry();
+  providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token }));
+  real = { providers, containers };
+}
 const server = await startServer({
   port: Number(env["ORCIE_PORT"] ?? 8088),
   host: env["ORCIE_HOST"] ?? "127.0.0.1",
-  workspaceId: env["ORCIE_WORKSPACE"] ?? "default",
-  dataDir: resolve(env["ORCIE_DATA_DIR"] ?? ".data/local"),
+  workspaceId,
+  dataDir,
+  ...(real ?? {}),
   ...(env["ORCIE_WEB_DIR"] ? { webDir: resolve(env["ORCIE_WEB_DIR"]) } : {}),
   testLogin: env["ORCIE_TEST_LOGIN"] === "1",
   publicMode: env["ORCIE_PUBLIC_MODE"] === "1",

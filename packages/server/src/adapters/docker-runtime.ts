@@ -20,6 +20,7 @@ export const cliExec = (bin = "docker"): Exec => (argv) =>
 const IMAGE_REF = /^[a-z0-9][a-z0-9._\-/:@]{0,254}$/i;
 // Absolute host path; ":" and "," would change a mount option, control characters and ".." are never needed.
 const STORAGE_DIR = /^\/[^:,\0\r\n]*$/;
+const USER_SPEC = /^\d{1,10}:\d{1,10}$/;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec }): ContainerRuntime {
@@ -64,6 +65,8 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec }):
       for (const v of Object.values(spec.env)) if (/[\r\n]/.test(v)) throw new Error("invalid environment value");
       if (!IMAGE_REF.test(spec.image)) throw new Error("invalid image reference");
       if (!STORAGE_DIR.test(spec.storageDir) || spec.storageDir.split("/").includes("..")) throw new Error("invalid storage folder");
+      const user = spec.user ?? "1000:1000";
+      if (!USER_SPEC.test(user)) throw new Error("invalid user");
       const cpus = num(spec.cpus, "cpus"), mem = num(spec.memoryMb, "memory");
       const port = Number(num(spec.servicePort, "port"));
       const current = await inspect(spec.agentId);
@@ -81,7 +84,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec }):
         chmodSync(envFile, 0o600);
         await must([
           "run", "--detach", "--name", name, "--env-file", envFile,
-          "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+          "--user", user, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
           "--cpus", cpus, "--memory", `${mem}m`,
           "--publish", `127.0.0.1::${port}`,
           "--mount", `type=bind,src=${spec.storageDir},dst=/data`,

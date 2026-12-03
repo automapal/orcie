@@ -7,7 +7,7 @@ import type { CredentialStore } from "../ports.js";
 export function openFileCredentials(dataDir: string, workspaceId: string): CredentialStore {
   if (!isValidId(workspaceId)) throw new Error("invalid workspace id");
   const root = join(dataDir, "credentials", workspaceId);
-  const KINDS = new Set(["provider", "connector"]);
+  const KINDS = new Set(["provider", "connector", "agent"]);
   const dirFor = (kind: string) => {
     if (!KINDS.has(kind)) throw new Error("invalid credential kind");
     const d = join(root, kind);

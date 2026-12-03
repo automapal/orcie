@@ -1,0 +1,95 @@
+import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { createClaudeProvider } from "../src/adapters/claude-provider.js";
+import { openFileCredentials } from "../src/adapters/file-credentials.js";
+import { FakeRuntime } from "../src/adapters/fake-runtime.js";
+import { createAgentContainers } from "../src/domain/agent-containers.js";
+import { createProviderRegistry } from "../src/domain/provider-registry.js";
+
+let dir: string; let srv: RunningServer; let runtime: FakeRuntime;
+let turns: Array<{ auth: string; body: any }>;
+const OAUTH = "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz";
+const j = (r: Response) => r.json() as Promise<any>;
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "orcie-")); turns = [];
+  const credentials = openFileCredentials(dir, "default"); credentials.put("provider", "claude", OAUTH);
+  runtime = new FakeRuntime();
+  const containers = createAgentContainers({ runtime, credentials, image: "orcie-agent:1", dataDir: dir });
+  const providers = createProviderRegistry();
+  // The agent service is stubbed at the HTTP boundary: it answers like the real one would.
+  const fakeService = (async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(init.body as string);
+    turns.push({ auth: (init.headers as Record<string, string>)["Authorization"]!, body });
+    return new Response([{ type: "session", id: "sess-1" }, { type: "text", text: `claude says: ${body.prompt}` }].map((l) => JSON.stringify(l) + "\n").join(""));
+  }) as unknown as typeof fetch;
+  providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token, fetch: fakeService }));
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, containers });
+});
+afterEach(async () => { await srv.stop(); rmSync(dir, { recursive: true, force: true }); });
+
+async function login() {
+  const r = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ as: "owner" }) });
+  const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+  const me = await j(await fetch(`${srv.url}/api/session`, { headers: { cookie } }));
+  return { cookie, csrf: me.csrfToken as string };
+}
+const post = (path: string, body: unknown, s: { cookie: string; csrf: string }) =>
+  fetch(`${srv.url}${path}`, { method: "POST", headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, body: JSON.stringify(body) });
+
+describe("agents in containers", () => {
+  it("starts the agent's container on creation and answers its DM through the claude provider", async () => {
+    const s = await login();
+    const a = await j(await post("/api/agents", { name: "Ada", providerId: "claude", model: "sonnet" }, s));
+    await srv.idle();
+    expect((await runtime.inspect("ada")).state).toBe("running");
+    const spec = runtime.specs.get("ada")!;
+    expect(statSync(spec.storageDir).isDirectory()).toBe(true);
+    expect(Object.keys(spec.env).sort()).toEqual(["AGENT_PORT", "AGENT_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]);
+    expect(spec.env["AGENT_TOKEN"]).toMatch(/^[0-9a-f]{64}$/);
+    await post(`/api/conversations/${a.dmId}/messages`, { text: "hello", clientMessageId: "m1" }, s);
+    await srv.idle();
+    const msgs = await j(await fetch(`${srv.url}/api/conversations/${a.dmId}/messages`, { headers: { cookie: s.cookie } }));
+    expect(msgs.messages[1]).toMatchObject({ senderId: "ada", text: "claude says: hello" });
+    expect(turns[0]!.auth).toBe(`Bearer ${spec.env["AGENT_TOKEN"]}`);
+    expect(turns[0]!.body).toEqual({ prompt: "hello", model: "sonnet" });
+    // the second turn resumes the stored session
+    await post(`/api/conversations/${a.dmId}/messages`, { text: "again", clientMessageId: "m2" }, s);
+    await srv.idle();
+    expect(turns[1]!.body.sessionId).toBe("sess-1");
+  });
+  it("recreates a stopped container before a turn, and keeps one token per agent", async () => {
+    const s = await login();
+    const a = await j(await post("/api/agents", { name: "Bo", providerId: "claude", model: "sonnet" }, s));
+    await srv.idle();
+    const token = runtime.specs.get("bo")!.env["AGENT_TOKEN"];
+    await runtime.stop("bo");
+    await post(`/api/conversations/${a.dmId}/messages`, { text: "wake", clientMessageId: "m1" }, s);
+    await srv.idle();
+    expect((await runtime.inspect("bo")).state).toBe("running");
+    expect(runtime.specs.get("bo")!.env["AGENT_TOKEN"]).toBe(token);
+    expect(turns).toHaveLength(1);
+  });
+  it("gives two agents different tokens and separate storage", async () => {
+    const s = await login();
+    await post("/api/agents", { name: "One", providerId: "claude", model: "m" }, s);
+    await post("/api/agents", { name: "Two", providerId: "claude", model: "m" }, s);
+    await srv.idle();
+    const [a, b] = [runtime.specs.get("one")!, runtime.specs.get("two")!];
+    expect(a.env["AGENT_TOKEN"]).not.toBe(b.env["AGENT_TOKEN"]);
+    expect(a.storageDir).not.toBe(b.storageDir);
+  });
+  it("takes no turn and starts no turn container when claude is signed out", async () => {
+    const s = await login();
+    openFileCredentials(dir, "default").remove("provider", "claude");
+    const a = await j(await post("/api/agents", { name: "Cy", providerId: "claude", model: "m" }, s));
+    await srv.idle();
+    await post(`/api/conversations/${a.dmId}/messages`, { text: "hi", clientMessageId: "m1" }, s);
+    await srv.idle();
+    expect(turns).toHaveLength(0);
+    expect((await runtime.inspect("cy")).state).toBe("missing");
+  });
+});

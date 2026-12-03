@@ -11,6 +11,7 @@ import { openSqliteSessions } from "../sqlite-sessions.js";
 import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
 import { parseAddMember, parseCreateAgent, parseCreateRoom } from "../../domain/agents.js";
+import type { AgentContainers } from "../../domain/agent-containers.js";
 import type { AgentRow, Clock, ProviderRegistry, Store } from "../../ports.js";
 
 export interface ServerOptions {
@@ -19,6 +20,8 @@ export interface ServerOptions {
   readonly dataDir: string;
   /** Workspace every stored key carries (D20); one workspace in v1. */
   readonly workspaceId?: string;
+  /** When set, each agent runs in its own container and turns go through it; otherwise agents are only what `providers` makes of them. */
+  readonly containers?: AgentContainers;
   readonly webDir?: string;
   /** Test-only fake sign-in as the owner. Refused in public mode and from non-local requests. */
   readonly testLogin?: boolean;
@@ -139,6 +142,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const p = (async () => {
       const found = await providers.resolve(agent.providerId);
       if (!found.ok) return; // unknown provider or login required: no turn, no fallback (ARCHITECTURE section 13)
+      await opts.containers?.ensure(agent.id); // recreates a missing or outdated container before the turn (02.4)
       const prior = sessionStore.get(agent.id, conversationId);
       const turn = found.provider.runTurn({ agentId: agent.id, sessionRef: prior?.ref, prompt, model: agent.model });
       let text = "";
@@ -289,7 +293,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
           const parsed = parseCreateAgent(body.value, providers.ids());
           if (!parsed.ok) return send(res, 400, { error: parsed.error });
-          return send(res, 201, agentView(store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: parsed.value.model ?? parsed.value.providerId })));
+          const created = store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: parsed.value.model ?? parsed.value.providerId });
+          // Start the container now so the first turn is quick; a failure is retried by the first turn.
+          if (opts.containers) {
+            const p = opts.containers.ensure(created.id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
+            pending.add(p);
+          }
+          return send(res, 201, agentView(created));
         }
         case "POST /api/rooms": {
           const body = await readJson(req);

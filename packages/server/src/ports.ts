@@ -104,13 +104,16 @@ export interface SessionStore {
   endForProvider(providerId: string): number;
 }
 
+/** "agent" holds each agent's own platform token (spec 02.5); it is not a provider token and never leaves its own container. */
+export type CredentialKind = "provider" | "connector" | "agent";
+
 /** Platform credentials (provider tokens, connector credentials); not the owner's vault (D25). */
 export interface CredentialStore {
   /** kind and name are ids; each credential is its own file. */
-  put(kind: "provider" | "connector", name: string, secret: string): void;
-  get(kind: "provider" | "connector", name: string): string | undefined;
-  remove(kind: "provider" | "connector", name: string): boolean;
-  list(kind: "provider" | "connector"): string[];
+  put(kind: CredentialKind, name: string, secret: string): void;
+  get(kind: CredentialKind, name: string): string | undefined;
+  remove(kind: CredentialKind, name: string): boolean;
+  list(kind: CredentialKind): string[];
 }
 
 export interface ContainerSpec {
@@ -123,6 +126,8 @@ export interface ContainerSpec {
   readonly env: Readonly<Record<string, string>>;
   readonly cpus: number;
   readonly memoryMb: number;
+  /** uid:gid the container runs as; defaults to 1000:1000. Match the server's own so it can write the storage folder. */
+  readonly user?: string;
   /** Port the agent service listens on inside the container; published on loopback only, random host port. */
   readonly servicePort: number;
 }

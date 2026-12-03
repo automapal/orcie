@@ -93,3 +93,8 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 
 ## Attribution note: raw request path fix
 - `1ad2a73` (raw-path dispatch fix on main) and `3161f48` (an earlier fix for the same defect, in closed PR #13, not merged) carry the trailer `Agent: automapal-backend-dev`. That session says it wrote neither, and qa-security says it did not write them either. Both were written from qa-security's e2e findings against spec 04.3 and 04.4, and from no other source. The author session is unconfirmed; the owner has been asked. Content reviewed by automapal-lead; tests green.
+
+## Agent containers wired into the server (automapal-backend-dev)
+- Basis: docs/ARCHITECTURE.md section 13 and L1.2, L1.3 (create agent starts its container, turns run through the provider, session per conversation); docs/spec 02 sections 4 to 5 (recreate on missing or outdated container, each agent's own unique token, only its own provider's token).
+- Files: `packages/server/src/domain/agent-containers.ts`, `packages/server/src/main.ts`, `packages/server/src/adapters/http/server.ts`, `packages/server/test/agent-wiring.test.ts`.
+- Written from the spec and architecture only. The `ORCIE_AGENT_IMAGE` switch, the `agent` credential kind and the lazy ensure before each turn are new decisions.
