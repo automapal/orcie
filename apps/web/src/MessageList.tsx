@@ -36,19 +36,23 @@ function Body({ m, isOwner }: { m: MessageView; isOwner: boolean }) {
   );
 }
 
-export function MessageList({ messages, isOwner, pending = [] }: { messages: readonly MessageView[]; isOwner: boolean; pending?: readonly Pending[] }) {
+export function MessageList({ messages, isOwner, pending = [], highlightSeq, onOpenThread }: { messages: readonly MessageView[]; isOwner: boolean; pending?: readonly Pending[]; highlightSeq?: number | undefined; onOpenThread?: (seq: number) => void }) {
   const top = messages.filter((m) => m.parentSeq === undefined);
   return (
     <ol className="messages" data-testid="message-list">
       {top.map((m) => (
-        <li key={m.seq} data-testid="message" data-seq={m.seq} className={`message role-${m.senderRole}`}>
+        <li key={m.seq} data-testid="message" data-seq={m.seq} data-highlighted={m.seq === highlightSeq ? "true" : undefined} className={`message role-${m.senderRole}${m.seq === highlightSeq ? " highlighted" : ""}`} ref={m.seq === highlightSeq ? (el) => el?.scrollIntoView?.({ block: "center" }) : undefined}>
           <header>
             <span className="author">{m.senderName}</span>
             <time dateTime={m.createdAt}>{m.createdAt}</time>
             {isOwner && m.tainted ? <span className="tainted">tainted</span> : null}
           </header>
           <Body m={m} isOwner={isOwner} />
-          {m.replyCount ? <span className="replies">{m.replyCount} {m.replyCount === 1 ? "reply" : "replies"}</span> : null}
+          {onOpenThread && m.senderRole !== "system" ? (
+            <button type="button" className="replies" data-testid="open-thread" onClick={() => onOpenThread(m.seq)}>
+              {m.replyCount ? `${m.replyCount} ${m.replyCount === 1 ? "reply" : "replies"}` : "Reply"}
+            </button>
+          ) : m.replyCount ? <span className="replies">{m.replyCount} {m.replyCount === 1 ? "reply" : "replies"}</span> : null}
         </li>
       ))}
       {pending.map((p) => (

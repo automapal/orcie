@@ -7,6 +7,8 @@ export interface Pending {
   readonly clientMessageId: string;
   readonly conversationId: string;
   readonly text: string;
+  /** Set for a thread reply. */
+  readonly parentSeq?: number;
   state: OutboxState;
   error?: string;
 }
@@ -24,10 +26,10 @@ export class Outbox {
     return this.frozen ? [] : this.items.filter((p) => p.state === "sending");
   }
 
-  add(conversationId: string, text: string): string {
+  add(conversationId: string, text: string, parentSeq?: number): string {
     if (this.frozen) throw new Error("signed out: nothing can be sent");
     const clientId = `local-${++this.counter}`;
-    this.items.push({ clientId, clientMessageId: crypto.randomUUID(), conversationId, text, state: "sending" });
+    this.items.push({ clientId, clientMessageId: crypto.randomUUID(), conversationId, text, ...(parentSeq !== undefined ? { parentSeq } : {}), state: "sending" });
     return clientId;
   }
   confirm(clientId: string): void {

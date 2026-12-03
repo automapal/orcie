@@ -22,6 +22,7 @@ export interface ApiOptions {
 }
 
 export interface ProviderInfo { readonly id: string; readonly label: string; readonly ready: boolean }
+export interface ThreadView { readonly parent: MessageView; readonly replies: readonly MessageView[] }
 export interface PostResult { readonly message: MessageView; readonly thread?: ThreadSummary }
 
 export class Api {
@@ -92,6 +93,12 @@ export class Api {
       out.push({ id: p.id, label: typeof p.label === "string" && p.label.length > 0 ? p.label : p.id, ready: p.ready === true });
     }
     return out;
+  }
+  /** A top-level message and its replies. No grant on the conversation means 404, like the conversation. */
+  async thread(conversationId: string, seq: number): Promise<ThreadView> {
+    if (!isValidSeq(seq)) throw new Error("invalid message number");
+    const t = await this.call<ThreadView>("GET", `/api/conversations/${Api.id(conversationId)}/threads/${seq}`);
+    return { parent: normalizeMessage(t.parent), replies: (t.replies ?? []).map(normalizeMessage) };
   }
   async agents(): Promise<readonly AgentView[]> {
     return (await this.call<{ agents: AgentView[] }>("GET", "/api/agents")).agents;

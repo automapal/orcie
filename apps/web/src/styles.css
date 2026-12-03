@@ -3,7 +3,7 @@
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
 body { font: 15px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--fg); }
-.app { display: grid; grid-template-columns: 260px 1fr; height: 100%; }
+.app { display: grid; grid-template-columns: 260px 1fr auto; height: 100%; }
 .sidebar { background: var(--side); border-right: 1px solid var(--line); padding: 12px; overflow-y: auto; }
 .sidebar h2 { font-size: 12px; text-transform: uppercase; color: var(--muted); margin: 16px 0 4px; }
 .sidebar ul { list-style: none; margin: 0; padding: 0; }
@@ -50,3 +50,15 @@ body { font: 15px/1.45 system-ui, sans-serif; background: var(--bg); color: var(
 .agent-resources { margin-left: 10px; font-size: 12px; font-weight: 400; color: var(--muted); }
 .sidebar button[data-pinned="true"] .title::after { content: " · HR"; color: var(--muted); }
 .sidebar button[aria-current="page"][data-pinned="true"] .title::after { color: #fff; }
+.thread { width: 360px; border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.thread-header { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.thread-header h2 { font-size: 15px; margin: 0; }
+.thread-header button, .thread .error { font: inherit; }
+.thread-header button { border: 1px solid var(--line); background: var(--bg); color: inherit; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+.thread-parent { padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--side); }
+.thread-replies { list-style: none; margin: 0; padding: 8px 16px; overflow-y: auto; flex: 1; }
+.thread .error { color: #c0392b; margin: 0; padding: 8px 16px; }
+button.replies { border: 0; background: none; color: var(--accent); padding: 0; cursor: pointer; font: inherit; font-size: 12px; }
+.message.highlighted { background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 6px; }
+@media (max-width: 900px) { .app { grid-template-columns: 260px 1fr; } .thread { position: fixed; inset: 0; width: auto; background: var(--bg); z-index: 2; } }
+@media (max-width: 640px) { .app { grid-template-columns: 1fr; } }

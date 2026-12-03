@@ -7,7 +7,7 @@ async function attempt(api: Api, outbox: Outbox, clientId: string): Promise<void
   const p = findPending(outbox, clientId);
   if (!p) return;
   try {
-    await api.postMessage(p.conversationId, { text: p.text, clientMessageId: p.clientMessageId });
+    await api.postMessage(p.conversationId, { text: p.text, clientMessageId: p.clientMessageId, ...(p.parentSeq !== undefined ? { parentSeq: p.parentSeq } : {}) });
     outbox.confirm(clientId);
   } catch (e) {
     if (e instanceof SignedOutError) { outbox.fail(clientId, "signed out"); outbox.freeze(); return; }
@@ -19,9 +19,9 @@ function findPending(outbox: Outbox, clientId: string) {
   return outbox.all().find((x) => x.clientId === clientId);
 }
 
-export async function sendMessage(api: Api, outbox: Outbox, conversationId: string, text: string): Promise<void> {
+export async function sendMessage(api: Api, outbox: Outbox, conversationId: string, text: string, parentSeq?: number): Promise<void> {
   if (outbox.isFrozen()) return;
-  const clientId = outbox.add(conversationId, text);
+  const clientId = outbox.add(conversationId, text, parentSeq);
   await attempt(api, outbox, clientId);
 }
 

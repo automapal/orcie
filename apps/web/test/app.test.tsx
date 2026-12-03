@@ -229,3 +229,75 @@ describe("App agent details", () => {
     expect(await screen.findByTestId("conversation-list")).toBeInTheDocument();
   });
 });
+
+describe("App threads", () => {
+  const parent = m(1, "parent text", { replyCount: 1, lastReplyAt: "2026-12-03T10:05:00Z" });
+  const reply = m(2, "reply text", { parentSeq: 1, senderName: "echo", senderId: "echo", senderRole: "agent" });
+  function threadApi(over: Partial<Record<keyof Api, unknown>> = {}) {
+    return fakeApi({
+      messages: vi.fn(async () => [parent, reply]),
+      thread: vi.fn(async () => ({ parent, replies: [reply] })),
+      ...over,
+    });
+  }
+  it("opens the thread panel from a message's replies link and keeps replies out of the main list", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    const api = threadApi();
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await screen.findByText("parent text");
+    expect(screen.queryByText("reply text")).toBeNull();
+    fireEvent.click(screen.getByTestId("open-thread"));
+    expect(await screen.findByTestId("thread-panel")).toBeInTheDocument();
+    expect(await screen.findByText("reply text")).toBeInTheDocument();
+    expect((api.thread as unknown as ReturnType<typeof vi.fn>).mock.calls[0]).toEqual(["dm-echo", 1]);
+  });
+  it("posts a reply with the parent's number", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    const api = threadApi();
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await screen.findByText("parent text");
+    fireEvent.click(screen.getByTestId("open-thread"));
+    await screen.findByTestId("thread-panel");
+    fireEvent.change(screen.getByTestId("thread-composer-input"), { target: { value: "my reply" } });
+    fireEvent.click(screen.getByTestId("thread-composer-send"));
+    await waitFor(() => expect(api.postMessage).toHaveBeenCalled());
+    const [cid, body] = (api.postMessage as unknown as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    expect(cid).toBe("dm-echo");
+    expect(body).toMatchObject({ text: "my reply", parentSeq: 1 });
+  });
+  it("shows a live reply in the open thread and bumps the parent's count", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    render(<App api={threadApi()} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await screen.findByText("parent text");
+    fireEvent.click(screen.getByTestId("open-thread"));
+    await screen.findByTestId("thread-panel");
+    FakeES.last.emit({ id: 9, type: "message", message: m(3, "live reply", { parentSeq: 1, senderId: "echo", senderName: "echo", senderRole: "agent" }), thread: { parentSeq: 1, replyCount: 2, lastReplyAt: "2026-12-03T10:06:00Z" } });
+    expect(await screen.findByText("live reply")).toBeInTheDocument();
+    expect(screen.getByTestId("open-thread")).toHaveTextContent("2 replies");
+  });
+  it("keeps the panel open with an error notice when the thread cannot be refreshed", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    const { ApiError } = await import("../src/api");
+    render(<App api={threadApi({ thread: vi.fn(async () => { throw new ApiError(500); }) })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await screen.findByText("parent text");
+    fireEvent.click(screen.getByTestId("open-thread"));
+    expect(await screen.findByTestId("thread-panel")).toBeInTheDocument();
+    expect(await screen.findByTestId("thread-error")).toBeInTheDocument();
+    expect(screen.getByTestId("thread-composer-input")).toBeInTheDocument();
+  });
+  it("highlights the message named in the address", async () => {
+    window.history.pushState({}, "", "/c/dm-echo/m/1");
+    render(<App api={threadApi()} EventSourceImpl={FakeES as never} pollMs={0} />);
+    const el = await screen.findByText("parent text");
+    expect(el.closest("[data-testid=message]")).toHaveAttribute("data-highlighted", "true");
+  });
+  it("closes the thread panel when another conversation opens", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    render(<App api={threadApi()} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await screen.findByText("parent text");
+    fireEvent.click(screen.getByTestId("open-thread"));
+    await screen.findByTestId("thread-panel");
+    fireEvent.click(screen.getAllByTestId("conversation-item").find((i) => i.getAttribute("data-id") === "room1")!);
+    await waitFor(() => expect(screen.queryByTestId("thread-panel")).toBeNull());
+  });
+});

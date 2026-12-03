@@ -126,3 +126,20 @@ describe("providers", () => {
     expect((await new Api({ fetch: f }).providers()).map((p) => p.id)).toEqual(["ok"]);
   });
 });
+
+describe("thread", () => {
+  it("fetches the parent and its replies, normalised", async () => {
+    const { f, calls } = fake([{ body: { parent: { conversationId: "r", seq: 1, text: "p" }, replies: [{ conversationId: "r", seq: 2, text: "a", parentSeq: 1 }] } }]);
+    const t = await new Api({ fetch: f }).thread("r", 1);
+    expect(calls[0]!.url).toBe("/api/conversations/r/threads/1");
+    expect(t.parent.lastReplyAt).toBeNull();
+    expect(t.parent.attachments).toEqual([]);
+    expect(t.replies[0]!.attachments).toEqual([]);
+  });
+  it("refuses a bad id or message number before any request", async () => {
+    const { f, calls } = fake([]);
+    await expect(new Api({ fetch: f }).thread("../x", 1)).rejects.toThrow();
+    await expect(new Api({ fetch: f }).thread("r", 0)).rejects.toThrow();
+    expect(calls).toHaveLength(0);
+  });
+});

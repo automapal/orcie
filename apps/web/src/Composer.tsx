@@ -2,7 +2,7 @@ import { useState, type KeyboardEvent } from "react";
 
 const MAX_TEXT = 8000; // the contract's limit for a post body
 
-export function Composer({ onSend, disabled = false }: { onSend: (text: string) => void; disabled?: boolean }) {
+export function Composer({ onSend, disabled = false, testIdPrefix = "composer" }: { onSend: (text: string) => void; disabled?: boolean; testIdPrefix?: string }) {
   const [value, setValue] = useState("");
   function send() {
     const text = value.trim();
@@ -15,8 +15,8 @@ export function Composer({ onSend, disabled = false }: { onSend: (text: string) 
   }
   return (
     <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
-      <textarea data-testid="composer-input" value={value} maxLength={MAX_TEXT} disabled={disabled} onChange={(e) => setValue(e.target.value)} onKeyDown={onKeyDown} aria-label="Message" rows={2} />
-      <button type="button" data-testid="composer-send" disabled={disabled} onClick={send}>Send</button>
+      <textarea data-testid={`${testIdPrefix}-input`} value={value} maxLength={MAX_TEXT} disabled={disabled} onChange={(e) => setValue(e.target.value)} onKeyDown={onKeyDown} aria-label="Message" rows={2} />
+      <button type="button" data-testid={`${testIdPrefix}-send`} disabled={disabled} onClick={send}>Send</button>
     </form>
   );
 }

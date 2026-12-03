@@ -9,6 +9,7 @@ import { Outbox } from "./outbox";
 import { parseLocation, formatLocation } from "./routes";
 import { resend, sendMessage } from "./send";
 import { Sidebar } from "./Sidebar";
+import { ThreadPanel } from "./ThreadPanel";
 import { applyEvent, initialState, resyncDone, type StreamState } from "./stream-state";
 import { openStream } from "./stream-client";
 import type { AgentView, ConversationView, CreateAgentBody, CreateRoomBody, MessageView, StreamEvent } from "./contract";
@@ -45,6 +46,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
   const [location, setLocation] = useState(() => parseLocation(window.location.pathname));
   const [, bump] = useState(0);
   const [panel, setPanel] = useState<"none" | "agent" | "room">("none");
+  const [thread, setThread] = useState<{ seq: number; error?: string } | undefined>(undefined);
   const [agents, setAgents] = useState<readonly AgentView[]>([]);
   const [allAgents, setAllAgents] = useState<readonly AgentView[]>([]);
   const [providers, setProviders] = useState<readonly ProviderInfo[]>([]);
@@ -123,6 +125,19 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
     }
   }, [state.messages]);
 
+  // Open a thread: fetch the parent and its replies into state; a failure keeps the panel open with a notice.
+  const openThread = useCallback(async (seq: number) => {
+    if (!selectedId) return;
+    setThread({ seq });
+    try {
+      const t = await api.thread(selectedId, seq);
+      dispatch({ type: "load", id: selectedId, messages: [t.parent, ...t.replies] });
+    } catch (e) {
+      if (e instanceof SignedOutError) { goSignedOut(); return; }
+      setThread({ seq, error: "refresh failed" });
+    }
+  }, [api, selectedId, goSignedOut]);
+  useEffect(() => { setThread(undefined); }, [selectedId]);
   const hrDmId = allAgents.find((a) => agentRole(a) === "hr")?.dmId;
   const openAgent = selected?.kind === "owner-dm" ? allAgents.find((a) => a.dmId === selected.id) : undefined;
   const openResources = openAgent ? resourcesOf(openAgent) : undefined;
@@ -169,9 +184,9 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
     window.history.pushState({}, "", formatLocation({ kind: "conversation", id: c.id, seq: undefined }));
     setLocation({ kind: "conversation", id: c.id, seq: undefined });
   }
-  async function send(text: string) {
+  async function send(text: string, parentSeq?: number) {
     if (!selectedId) return;
-    await sendMessage(api, outbox.current, selectedId, text);
+    await sendMessage(api, outbox.current, selectedId, text, parentSeq);
     bump((n) => n + 1);
     if (outbox.current.isFrozen()) goSignedOut();
   }
@@ -198,7 +213,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
         {panel === "none" && selected ? (
           <>
             <h1 className="chat-title">{selected.title}{openResources ? <span className="agent-resources" data-testid="agent-resources">{formatResources(openResources)}</span> : null}</h1>
-            <MessageList messages={messages} isOwner pending={outbox.current.pending(selected.id)} />
+            <MessageList messages={messages} isOwner pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)} highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)} />
             {outbox.current.pending(selected.id).some((p) => p.state === "failed") ? (
               <button type="button" className="retry" onClick={() => { const f = outbox.current.pending(selected.id).find((p) => p.state === "failed"); if (f) void resend(api, outbox.current, f.clientId).then(() => bump((n) => n + 1)); }}>Retry sending</button>
             ) : null}
@@ -206,6 +221,17 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
           </>
         ) : null}
       </main>
+      {panel === "none" && selected && thread && messages.find((x) => x.seq === thread.seq) ? (
+        <ThreadPanel
+          parent={messages.find((x) => x.seq === thread.seq)!}
+          replies={messages.filter((x) => x.parentSeq === thread.seq)}
+          isOwner
+          pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === thread.seq)}
+          error={thread.error}
+          onReply={(t) => void send(t, thread.seq)}
+          onClose={() => setThread(undefined)}
+        />
+      ) : null}
     </div>
   );
 }
