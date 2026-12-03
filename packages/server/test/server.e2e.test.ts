@@ -520,6 +520,10 @@ describe("hiring caps on the web route", () => {
     expect((await make("Two")).status).toBe(201); // echo + 2 = 3
     const third = await make("Three");
     expect(third.status).toBe(409); // the total cap: its own status, distinct from a bad body (400) and the hourly limit (429)
+    expect((await j(third)).code).toBe("agent_limit");
+    const dup = await make("One");
+    expect(dup.status).toBe(409); // a taken name shares 409, so clients read the code
+    expect((await j(dup)).code).toBe("name_taken"); // the name is checked first
     const list = await j(await fetch(`${capped.url}/api/agents`, { headers: { cookie } }));
     expect(list.agents).toHaveLength(3);
     await capped.stop();
@@ -536,7 +540,9 @@ describe("hiring caps on the web route", () => {
     const make = (name: string) => fetch(`${s2.url}/api/agents`, { method: "POST", headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, body: JSON.stringify({ name, providerId: "fake" }) });
     expect((await make("H1")).status).toBe(201);
     expect((await make("H2")).status).toBe(201); // echo + 2 this hour = 3
-    expect((await make("H3")).status).toBe(429);
+    const limited = await make("H3");
+    expect(limited.status).toBe(429);
+    expect((await j(limited)).code).toBe("hire_rate");
     await fetch(`${s2.url}/api/test/clock`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tok}` }, body: JSON.stringify({ advanceMs: 61 * 60_000 }) });
     const cookie2 = cookie; // a session survives an hour
     expect((await fetch(`${s2.url}/api/agents`, { method: "POST", headers: { "content-type": "application/json", cookie: cookie2, "x-csrf-token": csrf }, body: JSON.stringify({ name: "H3", providerId: "fake" }) })).status).toBe(201);
@@ -575,6 +581,16 @@ describe("scripted tool calls (test control surface)", () => {
       const r = await fetch(`${srv.url}/api/test/script`, { method: "POST", headers: auth, body: JSON.stringify({ replies: bad }) });
       expect(r.status, JSON.stringify(bad)).toBe(400);
     }
+  });
+});
+
+describe("agent create refusal codes", () => {
+  it("tells a taken name apart from the workspace being full", async () => {
+    const s = await login();
+    await post("/api/agents", { name: "Same", providerId: "fake" }, s);
+    const dup = await post("/api/agents", { name: "Same", providerId: "fake" }, s);
+    expect(dup.status).toBe(409);
+    expect((await j(dup)).code).toBe("name_taken");
   });
 });
 

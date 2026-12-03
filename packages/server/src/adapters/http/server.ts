@@ -461,10 +461,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
           const parsed = parseCreateAgent(body.value, providers.ids(), hostSize);
           if (!parsed.ok) return send(res, 400, { error: parsed.error });
-          if (store.agents().some((a) => agentNameKey(a.name) === agentNameKey(parsed.value.name))) return send(res, 409, { error: "an agent with that name exists" });
+          if (store.agents().some((a) => agentNameKey(a.name) === agentNameKey(parsed.value.name))) return send(res, 409, { error: "an agent with that name exists", code: "name_taken" });
           // Its own status per cap, so a client can tell "limit reached" from a bad body: 409 full, 429 too many this hour.
           const capped = hireCapHit(store, clock.now(), opts.hireCaps);
-          if (capped) { audit.record({ kind: "hire.refused", detail: capped.reason }, clock.now()); return send(res, capped.cap === "total" ? 409 : 429, { error: capped.reason }); }
+          if (capped) { audit.record({ kind: "hire.refused", detail: capped.reason }, clock.now()); return send(res, capped.cap === "total" ? 409 : 429, { error: capped.reason, code: capped.cap === "total" ? "agent_limit" : "hire_rate" }); }
           const created = store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: parsed.value.model ?? parsed.value.providerId, ...(parsed.value.resources ? parsed.value.resources : {}) });
           // Start the container now so the first turn is quick; a failure is retried by the first turn.
           if (opts.containers) {

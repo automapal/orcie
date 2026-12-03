@@ -59,3 +59,9 @@ export interface ProviderView {
   readonly ready: boolean;
 }
 export interface ProviderListBody { readonly providers: readonly ProviderView[] }
+
+/**
+ * Stable reason codes on a refused POST /api/agents. 409 is shared by name_taken and agent_limit, so read the code, not the
+ * status; 429 is hire_rate. The `error` text next to it is for people and may change.
+ */
+export type AgentCreateRefusal = "name_taken" | "agent_limit" | "hire_rate";
