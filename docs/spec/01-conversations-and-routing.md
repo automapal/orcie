@@ -15,6 +15,10 @@ messages in a row), an optional **work log** (the agent's narration and tool cal
 who was mentioned), attachments, a taint flag, and an optional parent number (threads, section 6).
 - Text limit for members: 8000 characters, text only. Owner may attach files (see 07).
 - System messages are platform notices (paused fan-out, budget stop, agent failed, approval expired). They never carry authority.
+- Where notices go, and who sees them (v1.1.8): a notice is a stored message and follows its conversation's visibility.
+  - Paused fan-out and agent failed are posted in the conversation where they happened, rooms included. Members see that the agent failed, never the error detail.
+  - Approval expired is posted only in the owner's direct message with that agent.
+  - Budget stop is shown only to the owner. In a conversation a member can read, members see a generic "agent unavailable" notice instead, so budgets stay owner-only (04.3).
 
 ## 3. Delivery and turns
 - Every agent member of a conversation has its own session for that conversation and a **delivery position** (the last message it has seen).

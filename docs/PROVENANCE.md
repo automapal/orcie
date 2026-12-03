@@ -14,6 +14,7 @@ Purpose: record where each part of this repository came from, for intellectual-p
 - Review: qa-security leakage review of spec v1.1.7, no blockers, read from a shared copy; content SHA-256 `f8e77ac1f295ec6f788c5a96b3f5d7f327e7c52fcb22d59a7afbc4ee9907ec61` (method: the 12 files in `docs/spec` concatenated in name order, then SHA-256 of the result: `cd docs/spec && cat $(ls | LC_ALL=C sort) | sha256sum`).
 - Spec ownership: from v1.1.7 the spec is owned by `automapal-lead`; `orcie-commander` has left the project. Later spec changes are made by people who have not seen the earlier code and are reviewed by qa-security for leakage.
 - History: early history squashed under the company identity on 2026-12-03; files unchanged.
+- v1.1.8 (2026-12-03, `automapal-lead`): adds where platform notices are posted and who sees them (01 section 2), from the team's review of the M1 contract. Written from the spec and that review only. Pending qa-security leakage review; content SHA-256 `5e78c71f6f34efc0e6f2a221a369d3f93f0e67f7abfd405ed5599f0bae3bb138` (same method as above).
 
 ## Source code
 None yet. Entries are added here as code is written: date, author (agent or person), section of the spec it implements, and statement that it was written from the spec only.
