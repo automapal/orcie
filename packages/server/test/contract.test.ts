@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { M1_ROUTES, countsTowardOwnerUnread, type ConversationView, type ThreadSummary, isValidId, isValidSeq, type StreamEvent, assertNever } from "@orcie/contract";
+import { M1_ROUTES, type NoticeCode, countsTowardOwnerUnread, type ConversationView, type ThreadSummary, isValidId, isValidSeq, type StreamEvent, assertNever } from "@orcie/contract";
 import { createRouteRegistry } from "../src/route-registry.js";
 
 describe("M1 route table", () => {
@@ -50,6 +50,7 @@ describe("stream events", () => {
         case "message": return `m${ev.message.seq}`;
         case "conversation": return `c${ev.unread}`;
         case "agent": return ev.status;
+        case "typing": return ev.on ? "typing" : "idle";
         case "session-revoked": return "revoked";
         case "resync": return "resync";
         default: return assertNever(ev);
@@ -103,5 +104,30 @@ describe("message view", () => {
     };
     expect(ev.type === "message" && ev.message.attachments[0]?.contentType).toBe("image/png");
     expect(ev.type === "message" && ev.message.tainted).toBeUndefined();
+  });
+});
+
+describe("notices, work log and typing", () => {
+  it("stores a platform notice as a system message with a fixed code", () => {
+    const code: NoticeCode = "paused-fan-out";
+    const ev: StreamEvent = {
+      id: 6, type: "message",
+      message: {
+        conversationId: "c1", seq: 9, senderId: "system", senderName: "system", senderRole: "system",
+        text: "Fan-out paused", createdAt: "2026-12-03T10:00:00Z", attachments: [], noticeCode: code,
+      },
+    };
+    expect(ev.type === "message" && ev.message.noticeCode).toBe("paused-fan-out");
+  });
+  it("has an optional owner-only work log and a typing event", () => {
+    const m: StreamEvent = {
+      id: 7, type: "message",
+      message: {
+        conversationId: "c1", seq: 10, senderId: "a1", senderName: "Ada", senderRole: "agent", text: "x",
+        createdAt: "2026-12-03T10:00:00Z", attachments: [], workLog: [{ kind: "tool", tool: "search", text: "ok" }],
+      },
+    };
+    const t: StreamEvent = { id: 8, type: "typing", conversationId: "c1", agentId: "a1", on: true };
+    expect([m.type, t.type]).toEqual(["message", "typing"]);
   });
 });

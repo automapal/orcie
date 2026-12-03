@@ -25,6 +25,13 @@ export interface MessageView {
    * to them (spec 04 section 5).
    */
   readonly tainted?: boolean;
+  /** Set on system messages (`senderRole: "system"`) that are platform notices. */
+  readonly noticeCode?: NoticeCode;
+  /**
+   * Agent narration and tool calls, shown collapsed. Owner views only: it can hold secrets or
+   * owner-private material, so the server must omit it for members and viewers.
+   */
+  readonly workLog?: readonly WorkLogEntry[];
   /**
    * Files attached to this message. Each url is a same-origin path under the API prefix and is
    * checked against the grant of this message's conversation. Clients choose inline image or
@@ -38,6 +45,22 @@ export interface MessageView {
   readonly lastReplyAt?: string | null;
 }
 
+export interface WorkLogEntry {
+  readonly kind: "narration" | "tool";
+  /** Tool name when kind is "tool". */
+  readonly tool?: string;
+  /** Raw text; clients render it as text. */
+  readonly text: string;
+}
+
+/**
+ * Fixed platform notice codes (spec 01 section 2). A notice is a stored system message that
+ * carries one of these codes, so it survives a restart and appears in history. Clients map each
+ * code to their own text, show a generic fixed message for an unknown code, and never render
+ * server text as HTML.
+ */
+export type NoticeCode = "paused-fan-out" | "budget-stop" | "agent-failed" | "approval-expired";
+
 interface Base {
   readonly id: number;
 }
@@ -50,6 +73,12 @@ export type StreamEvent =
   | (Base & { readonly type: "message"; readonly message: MessageView; readonly thread?: ThreadSummary })
   | (Base & { readonly type: "conversation"; readonly conversationId: string; readonly unread: number })
   | (Base & { readonly type: "agent"; readonly agentId: string; readonly status: AgentStatus })
+  /**
+   * Typing indicator: an agent started or stopped working in a conversation. Transient, not
+   * stored. Goes through the same per-viewer filter as messages: nobody is told about an
+   * ungranted conversation.
+   */
+  | (Base & { readonly type: "typing"; readonly conversationId: string; readonly agentId: string; readonly on: boolean })
   /** The session was revoked or the person disabled; the server closes the stream next. */
   | (Base & { readonly type: "session-revoked" })
   /** Last-Event-ID is older than the replay window: refetch lists and message tails. */
