@@ -83,7 +83,13 @@ describe("default-deny route registry", () => {
 });
 
 describe("local request test (04 section 4)", () => {
-  const base = { remoteAddress: "127.0.0.1", host: "localhost:8080", headers: {} };
+  const base = {
+    remoteAddress: "127.0.0.1",
+    host: "localhost:8080",
+    headers: {},
+    rawHeaders: ["Host", "localhost:8080"],
+    requestTarget: "/api/status",
+  };
   it("accepts loopback socket, local host, no proxy headers", () => {
     expect(isLocalRequest(base)).toBe(true);
     expect(isLocalRequest({ ...base, remoteAddress: "::1", host: "127.0.0.1" })).toBe(true);
@@ -112,6 +118,12 @@ describe("local request test (04 section 4)", () => {
   it("rejects an absolute-URI request target", () => {
     expect(isLocalRequest({ ...base, requestTarget: "http://chat.example.org/api/status" })).toBe(false);
     expect(isLocalRequest({ ...base, requestTarget: "/api/status" })).toBe(true);
+  });
+  it("fails closed when the request target or raw headers are not supplied", () => {
+    const { requestTarget: _t, ...noTarget } = base;
+    const { rawHeaders: _r, ...noRaw } = base;
+    expect(isLocalRequest(noTarget as never)).toBe(false);
+    expect(isLocalRequest(noRaw as never)).toBe(false);
   });
   it("rejects a missing Host header", () => {
     expect(isLocalRequest({ ...base, host: undefined })).toBe(false);

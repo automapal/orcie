@@ -98,9 +98,9 @@ export interface LocalRequestInfo {
   readonly host: string | undefined;
   readonly headers: Readonly<Record<string, string | string[] | undefined>>;
   /** Node's flat [name, value, ...] list; needed because duplicates collapse in `headers`. */
-  readonly rawHeaders?: readonly string[];
+  readonly rawHeaders: readonly string[];
   /** The request target as sent (origin-form is expected). */
-  readonly requestTarget?: string;
+  readonly requestTarget: string;
 }
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
@@ -120,14 +120,14 @@ const isProxyHeader = (name: string) =>
 export function isLocalRequest(req: LocalRequestInfo): boolean {
   if (!req.remoteAddress || !LOOPBACK.has(req.remoteAddress)) return false;
   if (!req.host) return false;
-  if (req.requestTarget !== undefined && !req.requestTarget.startsWith("/")) return false;
-  if (req.rawHeaders) {
-    let hosts = 0;
-    for (let i = 0; i < req.rawHeaders.length; i += 2) {
-      if ((req.rawHeaders[i] ?? "").toLowerCase() === "host") hosts++;
-    }
-    if (hosts > 1) return false;
+  // Fail closed: a caller that cannot supply the raw request line and headers is not local.
+  if (typeof req.requestTarget !== "string" || !req.requestTarget.startsWith("/")) return false;
+  if (!Array.isArray(req.rawHeaders)) return false;
+  let hosts = 0;
+  for (let i = 0; i < req.rawHeaders.length; i += 2) {
+    if ((req.rawHeaders[i] ?? "").toLowerCase() === "host") hosts++;
   }
+  if (hosts > 1) return false;
   const hostname = req.host.replace(/:\d+$/, "");
   if (!LOCAL_HOSTS.has(hostname)) return false;
   return !Object.keys(req.headers).some((h) => isProxyHeader(h.toLowerCase()));
