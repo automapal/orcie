@@ -30,6 +30,27 @@ function matches(pattern: string, path: string): boolean {
   return a.every((seg, i) => seg.startsWith(":") ? (b[i] ?? "") !== "" : seg === b[i]);
 }
 
+/**
+ * True when every segment is a plain segment. Dot segments, encoded dots, encoded or
+ * literal backslashes, encoded slashes, NUL and malformed escapes are refused, so the
+ * path used for the policy lookup is the exact path used for dispatch.
+ */
+export function isSafePath(path: string): boolean {
+  if (!path.startsWith("/") || path.includes("\\") || path.includes("\0")) return false;
+  for (const seg of path.split("/").slice(1)) {
+    if (/%(?![0-9a-fA-F]{2})/.test(seg)) return false;
+    if (/%(2f|5c|00)/i.test(seg)) return false;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(seg);
+    } catch {
+      return false;
+    }
+    if (decoded === "." || decoded === ".." || decoded.includes("\\") || decoded.includes("\0")) return false;
+  }
+  return true;
+}
+
 export interface RouteRegistry {
   register(policy: RoutePolicy): void;
   /** Unregistered routes resolve to owner-only (default deny). */
@@ -51,6 +72,7 @@ export function createRouteRegistry(): RouteRegistry {
       policies.set(k, policy);
     },
     resolve(method, path) {
+      if (!isSafePath(path)) return { access: "owner", registered: false };
       let best: RoutePolicy | undefined;
       for (const p of policies.values()) {
         if (p.method !== method || !matches(p.pattern, path)) continue;
@@ -75,6 +97,10 @@ export interface LocalRequestInfo {
   readonly remoteAddress: string | undefined;
   readonly host: string | undefined;
   readonly headers: Readonly<Record<string, string | string[] | undefined>>;
+  /** Node's flat [name, value, ...] list; needed because duplicates collapse in `headers`. */
+  readonly rawHeaders?: readonly string[];
+  /** The request target as sent (origin-form is expected). */
+  readonly requestTarget?: string;
 }
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
@@ -94,6 +120,14 @@ const isProxyHeader = (name: string) =>
 export function isLocalRequest(req: LocalRequestInfo): boolean {
   if (!req.remoteAddress || !LOOPBACK.has(req.remoteAddress)) return false;
   if (!req.host) return false;
+  if (req.requestTarget !== undefined && !req.requestTarget.startsWith("/")) return false;
+  if (req.rawHeaders) {
+    let hosts = 0;
+    for (let i = 0; i < req.rawHeaders.length; i += 2) {
+      if ((req.rawHeaders[i] ?? "").toLowerCase() === "host") hosts++;
+    }
+    if (hosts > 1) return false;
+  }
   const hostname = req.host.replace(/:\d+$/, "");
   if (!LOCAL_HOSTS.has(hostname)) return false;
   return !Object.keys(req.headers).some((h) => isProxyHeader(h.toLowerCase()));

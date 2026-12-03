@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createRouteRegistry, isLocalRequest } from "../src/route-registry.js";
+import { createRouteRegistry, isLocalRequest, isSafePath } from "../src/route-registry.js";
 
 describe("default-deny route registry", () => {
   it("answers owner-only for a route nobody registered", () => {
@@ -44,6 +44,26 @@ describe("default-deny route registry", () => {
     expect(() => r.register({ method: "GET", pattern: "/api/rooms/:name", access: "owner" })).toThrow();
   });
 
+  it("treats dot segments and encoded separators as unregistered, never as a parameter", () => {
+    const r = createRouteRegistry();
+    r.register({ method: "GET", pattern: "/api/conversations/:id", access: "member" });
+    for (const bad of [
+      "/api/conversations/..",
+      "/api/conversations/.",
+      "/api/conversations/%2e%2e",
+      "/api/conversations/%2E%2e",
+      "/api/conversations/a%2fb",
+      "/api/conversations/a%5cb",
+      "/api/conversations/a\\b",
+      "/api/conversations/a%00b",
+      "/api/conversations/%zz",
+    ]) {
+      expect(isSafePath(bad), bad).toBe(false);
+      expect(r.resolve("GET", bad), bad).toEqual({ access: "owner", registered: false });
+    }
+    expect(isSafePath("/api/conversations/abc-123")).toBe(true);
+  });
+
   it("fails the coverage check when a mounted route has no policy entry", () => {
     const r = createRouteRegistry();
     r.register({ method: "GET", pattern: "/api/a", access: "owner" });
@@ -82,6 +102,16 @@ describe("local request test (04 section 4)", () => {
     for (const h of names) {
       expect(isLocalRequest({ ...base, headers: { [h]: "x" } })).toBe(false);
     }
+  });
+  it("rejects a duplicate Host header, read from the raw headers", () => {
+    expect(
+      isLocalRequest({ ...base, rawHeaders: ["Host", "localhost", "Accept", "*/*", "host", "chat.example.org"] }),
+    ).toBe(false);
+    expect(isLocalRequest({ ...base, rawHeaders: ["Host", "localhost"] })).toBe(true);
+  });
+  it("rejects an absolute-URI request target", () => {
+    expect(isLocalRequest({ ...base, requestTarget: "http://chat.example.org/api/status" })).toBe(false);
+    expect(isLocalRequest({ ...base, requestTarget: "/api/status" })).toBe(true);
   });
   it("rejects a missing Host header", () => {
     expect(isLocalRequest({ ...base, host: undefined })).toBe(false);
