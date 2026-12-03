@@ -108,3 +108,33 @@ describe("App signed-out screen", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 });
+
+describe("App unread badges", () => {
+  const withUnread = [
+    { id: "dm-echo", kind: "owner-dm", title: "echo", unread: 3, lastSeq: 1, lastMessageAt: null },
+    { id: "room1", kind: "room", title: "Team", unread: 2, lastSeq: 0, lastMessageAt: null },
+  ];
+  it("shows no unread badge on the conversation that is open", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    render(<App api={fakeApi({ conversations: vi.fn(async () => withUnread) })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await screen.findByText("hello there");
+    const open = screen.getAllByTestId("conversation-item").find((i) => i.getAttribute("aria-current") === "page")!;
+    expect(open.querySelector(".badge")).toBeNull();
+    const other = screen.getAllByTestId("conversation-item").find((i) => i.getAttribute("data-id") === "room1")!;
+    expect(other.querySelector(".badge")).toHaveTextContent("2");
+  });
+  it("keeps the open conversation at zero when a live unread count arrives for it", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    render(<App api={fakeApi({ conversations: vi.fn(async () => withUnread) })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await screen.findByText("hello there");
+    FakeES.last.emit({ id: 1, type: "conversation", conversationId: "dm-echo", unread: 4 });
+    const open = screen.getAllByTestId("conversation-item").find((i) => i.getAttribute("aria-current") === "page")!;
+    expect(open.querySelector(".badge")).toBeNull();
+  });
+  it("does not count the open conversation in the unread total", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    render(<App api={fakeApi({ conversations: vi.fn(async () => withUnread) })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await screen.findByText("hello there");
+    expect(screen.getByTestId("unread-total")).toHaveTextContent("2");
+  });
+});

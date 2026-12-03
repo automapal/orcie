@@ -115,8 +115,9 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
   }, [state.messages]);
 
   const messages = useMemo(() => (selectedId ? state.messages[selectedId] ?? [] : []), [state.messages, selectedId]);
-  const unreadFromStream = (c: ConversationView): ConversationView => ({ ...c, unread: state.unread[c.id] ?? c.unread });
-  const shown = useMemo(() => conversations.map(unreadFromStream), [conversations, state.unread]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The conversation that is open counts as read: the server marks it read when its messages are fetched.
+  const unreadFromStream = (c: ConversationView): ConversationView => ({ ...c, unread: c.id === selectedId ? 0 : (state.unread[c.id] ?? c.unread) });
+  const shown = useMemo(() => conversations.map(unreadFromStream), [conversations, state.unread, selectedId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function open(c: ConversationView) {
     window.history.pushState({}, "", formatLocation({ kind: "conversation", id: c.id, seq: undefined }));
