@@ -1,15 +1,28 @@
-import { flatten, neutralize } from "./memory-block.js";
+import { flatten, neutralize, normalizeText } from "./memory-block.js";
 
 export const NO_REPLY = "NO_REPLY";
 const ACK_PHRASES = ["ok", "okay", "thanks", "thank you", "got it", "noted", "will do", "sounds good", "agreed"];
 
 export interface Delivered { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly text: string }
 
-/** A message as the agent sees it: the real author tag (the owner is `user`), text neutralised so it cannot imitate a speaker line. */
+const RESERVED = ["user", "owner", "system", "platform", "you", "me", "everyone", "here"];
+const nameKey = (n: string) => n.toLowerCase().replace(/[\s_-]+/g, " ").trim();
+export const IMITATION_PLACEHOLDER = "[line removed: it imitated a speaker tag]";
+/** A line that looks like one of our speaker tags: "#12 name: ..." or a bare role label, even indented or with invisible characters. */
+const IMITATES = /^\s*(#\s*\d+\b|\[?\s*(user|owner|system|platform|assistant|human|you|me)\s*\]?\s*:|\[platform note)/i;
+
+/**
+ * A message as the agent sees it: the real author tag (the owner is `user`; an agent whose name collides with a reserved word is
+ * tagged by id). Owner text goes in as written (spec 04.7: only member and agent text is neutralised). Other text is normalised
+ * (every line-break kind, no control or invisible characters), neutralised, and any line imitating a speaker tag is replaced.
+ * Continuation lines carry a visible marker so no line of text can start like a speaker line.
+ */
 export function messageLine(m: Delivered): string {
-  const who = m.senderRole === "owner" ? "user" : neutralize(flatten(m.senderName)).slice(0, 60);
-  const body = neutralize(m.text).replace(/\r?\n/g, "\n    "); // continuation lines are indented: no line of text can start like a speaker line
-  return `#${m.seq} ${who}: ${body}`;
+  const reserved = RESERVED.includes(nameKey(m.senderName)) || RESERVED.includes(nameKey(m.senderName).replace(/ /g, ""));
+  const who = m.senderRole === "owner" ? "user" : reserved ? `agent:${flatten(m.senderId).slice(0, 40)}` : neutralize(flatten(m.senderName)).slice(0, 60);
+  const text = normalizeText(m.text);
+  const lines = text.split("\n").map((l) => (m.senderRole === "owner" ? l : IMITATES.test(l) ? IMITATION_PLACEHOLDER : neutralize(l)));
+  return `#${m.seq} ${who}: ${lines.join("\n    | ")}`;
 }
 
 /** The platform's note at the top of every turn: why the agent was woken and where its answer goes (spec 01.3). */

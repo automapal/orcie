@@ -12,11 +12,24 @@ function closedObject(raw: unknown, allowed: readonly string[]): Record<string, 
   return o;
 }
 
+/** Names that would let an agent impersonate a speaker tag or a platform voice (QA F1). */
+export const RESERVED_AGENT_NAMES: readonly string[] = ["user", "owner", "system", "platform", "you", "me", "everyone", "here"];
+
+/** Comparison key: lower case, spaces, hyphens and underscores collapsed. Also used for the per-workspace uniqueness check. */
+export const agentNameKey = (name: string): string => name.toLowerCase().replace(/[\s_-]+/g, " ").trim();
+
+/** Reserved after trimming and collapsing separators, and also with every separator removed ("U-s_e r" is still "user"). */
+export const isReservedAgentName = (name: string): boolean => {
+  const k = agentNameKey(name);
+  return RESERVED_AGENT_NAMES.includes(k) || RESERVED_AGENT_NAMES.includes(k.replace(/ /g, ""));
+};
+
 export function parseCreateAgent(raw: unknown, providerIds: readonly string[]): Parsed<CreateAgentBody> {
   const o = closedObject(raw, ["name", "providerId", "model"]);
   if (typeof o === "string") return { ok: false, error: o };
   const { name, providerId, model } = o;
   if (typeof name !== "string" || !AGENT_NAME_PATTERN.test(name) || name.trim() === "") return { ok: false, error: "name must be 1 to 40 letters, digits, spaces, _ or -" };
+  if (isReservedAgentName(name)) return { ok: false, error: "that name is reserved" };
   if (typeof providerId !== "string" || !providerIds.includes(providerId)) return { ok: false, error: "unknown providerId" };
   if (model !== undefined && (typeof model !== "string" || model.length < 1 || model.length > 80)) return { ok: false, error: "model must be 1 to 80 characters" };
   return { ok: true, value: { name, providerId, ...(model !== undefined ? { model } : {}) } };

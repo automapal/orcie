@@ -64,7 +64,6 @@ export function createRouter(d: RouterDeps): Router {
     await d.containers?.ensure(agentId); // recreates a missing or outdated container before the turn (02.4)
     const prior = d.sessions.get(agentId, conversationId);
     const block = tainted ? "" : buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew: prior === undefined });
-    d.memory.touch(agentId, conversationId, d.clock.now());
     const prompt = buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked }), memoryBlock: block, messages: unseen });
     let usedTools = false;
     const ctx: ToolContext = { agentId, conversationId, tainted };
@@ -81,6 +80,7 @@ export function createRouter(d: RouterDeps): Router {
       d.sessions.put(agentId, conversationId, await turn.session, false);
     } finally { turnGate.end(); }
     d.delivery.advance(agentId, conversationId, unseen[unseen.length - 1]!.seq); // only after a successful turn: nothing is lost
+    d.memory.touch(agentId, conversationId, d.clock.now()); // "last looked at" moves only with the position, so a failed turn loses no 'meanwhile' lines
     const out = replyToPost(text, { asked, usedTools });
     if (out) post(agentId, conversationId, out, tainted, agent);
   }

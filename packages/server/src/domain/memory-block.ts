@@ -7,8 +7,13 @@ const CANDIDATES = 400;
 
 /** Makes text inert inside the block: no markup can close it or open another one (a message is data, never structure). */
 export const neutralize = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-/** Flattens to one line: every control character (newlines, escapes, bidi marks, line separators) becomes a space. */
-export const flatten = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g, " ").replace(/\s+/g, " ").trim();
+/** Characters that never belong in text shown to a model: C0 and C1 controls, line and paragraph separators, bidi marks, zero-width and soft-hyphen characters. */
+const INVISIBLE = /[\u0000-\u0009\u000e-\u001f\u007f-\u0084\u0086-\u009f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/g;
+const BREAKS = /\r\n|[\r\n\v\f\u0085\u2028\u2029]/g;
+/** Every kind of line break becomes "\n", and every other control or invisible character is removed. */
+export const normalizeText = (s: string): string => s.replace(BREAKS, "\n").replace(INVISIBLE, "");
+/** Flattens to one line: every line break and control character becomes a space. */
+export const flatten = (s: string): string => normalizeText(s).replace(/\s+/g, " ").trim();
 /** One journal line, with every field (title, sender, text) flattened and neutralised so none can start a new line or a tag. */
 export const line = (m: JournalMessage) => neutralize(`[${flatten(m.conversationTitle).slice(0, 80)}] ${flatten(m.senderName).slice(0, 60)}: ${flatten(m.text).slice(0, 300)}`);
 /** Tool output that quotes stored text starts with this, like the memory block (D30 hardening, QA M2). */

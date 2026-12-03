@@ -378,12 +378,15 @@ describe("agents and rooms", () => {
     expect(msgs.messages[1]).toMatchObject({ senderId: "research-bot", senderName: "Research Bot", text: "echo: hi" });
   });
 
-  it("derives unique ids for equal names", async () => {
+  it("QA F1: refuses reserved agent names (any case, spacing, hyphens, underscores) and duplicate names", async () => {
     const s = await login();
-    const a = await j(await post("/api/agents", { name: "Dup", providerId: "fake" }, s));
-    const b = await j(await post("/api/agents", { name: "Dup", providerId: "fake" }, s));
-    expect(a.id).toBe("dup");
-    expect(b.id).not.toBe(a.id);
+    for (const name of ["user", "User", "OWNER", "system", "Platform", "you", "me", "Everyone", "here", " u s e r", "us_er", "sys-tem", "Here "]) {
+      expect((await post("/api/agents", { name, providerId: "fake" }, s)).status, name).toBe(400);
+    }
+    expect((await post("/api/agents", { name: "Dup", providerId: "fake" }, s)).status).toBe(201);
+    for (const name of ["Dup", "dup", "DUP ", "d-u-p".replace(/-/g, ""), "  dup"]) expect((await post("/api/agents", { name, providerId: "fake" }, s)).status, name).toBe(409);
+    expect((await post("/api/agents", { name: "Dup-2", providerId: "fake" }, s)).status).toBe(201);
+    expect((await j(await fetch(`${srv.url}/api/agents`, { headers: { cookie: s.cookie } }))).agents.filter((a: any) => /^dup/i.test(a.name))).toHaveLength(2);
   });
 
   it("rejects bad agent bodies with 400 and creates nothing", async () => {

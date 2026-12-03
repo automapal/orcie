@@ -4,7 +4,7 @@ import type { AiProvider, LoginState, SessionRef, ToolHandler, TurnEvent } from 
 export function lastMessageText(prompt: string): string {
   const ms = [...prompt.matchAll(/^#\d+ [^:\n]*: ([\s\S]*?)(?=\n#\d+ [^:\n]*: |$)/gm)];
   const last = ms[ms.length - 1];
-  return last ? last[1]!.replace(/\n {4}/g, "\n") : prompt;
+  return last ? last[1]!.replace(/\n {4}\| /g, "\n") : prompt;
 }
 
 /** Scripted provider for CI: no Docker, no token. Replies "echo: <prompt>" and numbers its sessions. */

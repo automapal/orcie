@@ -10,7 +10,7 @@ import { FakeProvider } from "../fake-provider.js";
 import { openSqliteSessions } from "../sqlite-sessions.js";
 import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
-import { parseAddMember, parseCreateAgent, parseCreateRoom } from "../../domain/agents.js";
+import { agentNameKey, parseAddMember, parseCreateAgent, parseCreateRoom } from "../../domain/agents.js";
 import { createToolHandlers } from "../../domain/agent-tools.js";
 import { createRouter } from "../../domain/conversation-router.js";
 import { openSqliteAudit } from "../sqlite-audit.js";
@@ -340,6 +340,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
           const parsed = parseCreateAgent(body.value, providers.ids());
           if (!parsed.ok) return send(res, 400, { error: parsed.error });
+          if (store.agents().some((a) => agentNameKey(a.name) === agentNameKey(parsed.value.name))) return send(res, 409, { error: "an agent with that name exists" });
           const created = store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: parsed.value.model ?? parsed.value.providerId });
           // Start the container now so the first turn is quick; a failure is retried by the first turn.
           if (opts.containers) {
