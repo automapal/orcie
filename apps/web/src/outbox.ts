@@ -1,0 +1,35 @@
+// Messages the user sent that the server has not confirmed yet. Only a confirmation removes one,
+// so a failed send, a reconnect or a resync never loses what the user typed (spec 08).
+export type OutboxState = "sending" | "failed";
+export interface Pending {
+  readonly clientId: string;
+  readonly conversationId: string;
+  readonly text: string;
+  state: OutboxState;
+  error?: string;
+}
+
+export class Outbox {
+  private items: Pending[] = [];
+  private counter = 0;
+
+  add(conversationId: string, text: string): string {
+    const clientId = `local-${++this.counter}`;
+    this.items.push({ clientId, conversationId, text, state: "sending" });
+    return clientId;
+  }
+  confirm(clientId: string): void {
+    this.items = this.items.filter((p) => p.clientId !== clientId);
+  }
+  fail(clientId: string, error: string): void {
+    const p = this.items.find((x) => x.clientId === clientId);
+    if (p) { p.state = "failed"; p.error = error; }
+  }
+  retry(clientId: string): void {
+    const p = this.items.find((x) => x.clientId === clientId);
+    if (p) { p.state = "sending"; delete p.error; }
+  }
+  pending(conversationId: string): readonly Pending[] {
+    return this.items.filter((p) => p.conversationId === conversationId);
+  }
+}
