@@ -1,0 +1,20 @@
+{
+  "id": 102,
+  "type": "message",
+  "message": {
+    "conversationId": "c_room1",
+    "seq": 44,
+    "senderId": "a_hr",
+    "senderName": "hr",
+    "senderRole": "agent",
+    "text": "**hi** <b>x</b>",
+    "createdAt": "2026-12-03T15:04:05.000Z",
+    "attachments": [],
+    "parentSeq": 43
+  },
+  "thread": {
+    "parentSeq": 43,
+    "replyCount": 1,
+    "lastReplyAt": "2026-12-03T15:04:05.000Z"
+  }
+}

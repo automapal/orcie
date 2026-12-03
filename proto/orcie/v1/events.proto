@@ -1,0 +1,39 @@
+syntax = "proto3";
+
+package orcie.v1;
+
+import "orcie/v1/conversations.proto";
+import "orcie/v1/messages.proto";
+import "orcie/v1/options.proto";
+
+// Push stream (SSE). One flat message per audience with an explicit `type`, not a oneof, so the
+// wire stays { id, type, ... } (ARCHITECTURE section 10). Ids only grow, also across restarts.
+// Clients act on `resync` and `session-revoked` whatever their id.
+
+// What members and viewers receive; it cannot hold an owner view.
+message MemberStreamEvent {
+  uint32 id = 1 [(rules) = {min: 1, required: true}];
+  string type = 2 [(rules) = {allowed: ["message", "conversation", "agent", "typing", "session-revoked", "resync"], required: true}];
+  optional MessageMemberView message = 3;
+  // For a reply: the parent and its updated count.
+  optional ThreadSummary thread = 4;
+  optional string conversation_id = 5 [(rules).pattern = "^[A-Za-z0-9_-]{1,64}$"];
+  optional uint32 unread = 6;
+  optional string agent_id = 7 [(rules).pattern = "^[A-Za-z0-9_-]{1,64}$"];
+  optional string status = 8 [(rules) = {allowed: ["idle", "working", "browsing", "stopped", "unhealthy"]}];
+  // Typing indicator on or off.
+  optional bool on = 9;
+}
+
+// Owner stream.
+message OwnerStreamEvent {
+  uint32 id = 1 [(rules) = {min: 1, required: true}];
+  string type = 2 [(rules) = {allowed: ["message", "conversation", "agent", "typing", "session-revoked", "resync"], required: true}];
+  optional MessageOwnerView message = 3;
+  optional ThreadSummary thread = 4;
+  optional string conversation_id = 5 [(rules).pattern = "^[A-Za-z0-9_-]{1,64}$"];
+  optional uint32 unread = 6;
+  optional string agent_id = 7 [(rules).pattern = "^[A-Za-z0-9_-]{1,64}$"];
+  optional string status = 8 [(rules) = {allowed: ["idle", "working", "browsing", "stopped", "unhealthy"]}];
+  optional bool on = 9;
+}

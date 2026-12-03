@@ -1,0 +1,14 @@
+[project]
+name = "orcie-contract"
+version = "0.0.0"
+description = "Generated Python model for Orcie (from proto/) and its conformance tests"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = ["protobuf==7.36.2"]
+
+[dependency-groups]
+dev = ["pytest==8.4.2"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "orcie_contract/gen"]

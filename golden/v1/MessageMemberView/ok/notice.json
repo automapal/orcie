@@ -1,0 +1,11 @@
+{
+  "conversationId": "c_room1",
+  "seq": 45,
+  "senderId": "system",
+  "senderName": "system",
+  "senderRole": "system",
+  "text": "",
+  "createdAt": "2026-12-03T15:04:05.000Z",
+  "attachments": [],
+  "noticeCode": "paused-fan-out"
+}

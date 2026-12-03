@@ -54,3 +54,8 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 - Basis: docs/spec 04 (default deny, sign-in, request protection), 09 section 5b (status, CSP, local request), 08 (clients), 10 scenarios 10, 16 and 18; the local-run interface agreed in the project room (port, data folder, test sign-in, echo agent, test ids) and `packages/contract`.
 - Files: `packages/e2e/` (Playwright config, `tests/helpers.ts`, `tests/security.spec.ts`, `tests/smoke.spec.ts`).
 - Written from the spec and the agreed interface only, black-box over HTTP and the browser; it reads no server code. Test names, structure and assertions are new decisions.
+
+## Proto toolchain, rules and golden files (M0, D18, D28)
+- Author: automapal-commander, 2026-12-03.
+- Basis: ARCHITECTURE.md section 10 and the hand-written contract in `packages/contract/src` (itself written from the spec). The protos in `proto/orcie/v1` mirror the hand-written wire types; the golden JSON files in `golden/v1` were written from those types with made-up values.
+- Generated code (`packages/contract/gen`, `py/orcie_contract/gen`) is produced by `tools/gen.sh` with the pinned versions in `tools/versions.env`; do not edit it by hand. The validators (`packages/contract/rules/validate.ts`, `py/orcie_contract/validate.py`) are hand-written and apply the generated rules data.

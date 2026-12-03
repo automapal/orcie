@@ -1,0 +1,7 @@
+{
+  "personId": "p_owner",
+  "displayName": "Owner",
+  "role": "admin",
+  "secondFactorPassed": true,
+  "csrfToken": "c_0123456789abcdef"
+}

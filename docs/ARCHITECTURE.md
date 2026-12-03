@@ -199,6 +199,7 @@ Done when: two agents in a room answer an @-mention, each keeps a separate sessi
 | D27 | **Local container version first** (owner's decision): milestone L1 below comes before every other milestone. Anything not needed for L1 (2FA, public mode, members, connected agents, extra providers, autonomy, mobile) waits. | user, recorded by automapal-lead |
 | D24 | **Open-source bootstrap:** one `setup` command on a fresh checkout ends with the web UI on a local port of the user's choice (our own dev stack uses 8088). | user, automapal-lead |
 | D20 | **Multi-tenant from the start** (section 12): every record, key and route carries a workspace id; v1 runs exactly one workspace. | user, automapal-lead |
+| D28 | **Wire strings, not proto enums, for values that appear on the wire** (`"owner-dm"`, `"session-revoked"`, `"paused-fan-out"`): such fields are `string` in proto with the allowed values in a field option (`orcie.v1.rules`). `npm run gen` turns the options into TypeScript string-literal unions, Python `Literal` types and rules data that both languages validate against before decoding; the conformance suite runs every golden file through both. Proto enums are kept for values that never appear on the wire. | automapal-lead |
 
 ## 10. Central model (protobuf)
 

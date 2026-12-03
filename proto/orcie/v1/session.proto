@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package orcie.v1;
+
+import "orcie/v1/options.proto";
+
+// GET /api/session: who am I. Callable before the second factor. A revoked, expired or unknown
+// session gets the same 401 with no body (spec 04 sections 1 and 4).
+message SessionBody {
+  string person_id = 1 [(rules) = {pattern: "^[A-Za-z0-9_-]{1,64}$", required: true}];
+  string display_name = 2 [(rules).required = true];
+  string role = 3 [(rules) = {allowed: ["owner", "member", "viewer"], required: true}];
+  // False until the owner passes the second factor.
+  bool second_factor_passed = 4 [(rules).required = true];
+  // Per-session anti-forgery token, sent as X-CSRF-Token on every write; never in a URL.
+  string csrf_token = 5 [(rules).required = true];
+}
+
+// Same body for every locked attempt, whichever scope tripped (spec 04 section 2).
+message TooManyAttempts {
+  string error = 1 [(rules) = {allowed: ["too_many_attempts"], required: true}];
+}

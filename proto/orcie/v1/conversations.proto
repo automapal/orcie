@@ -1,0 +1,36 @@
+syntax = "proto3";
+
+package orcie.v1;
+
+import "orcie/v1/options.proto";
+
+// A conversation as one viewer sees it (spec 01 sections 1, 6 and 8).
+message ConversationView {
+  string id = 1 [(rules) = {pattern: "^[A-Za-z0-9_-]{1,64}$", required: true}];
+  // Agent-pair chats are owner-only and never count toward the owner's unread total.
+  string kind = 2 [(rules) = {allowed: ["owner-dm", "room", "agent-pair"], required: true}];
+  string title = 3 [(rules).required = true];
+  // Per viewer. Replies never count.
+  uint32 unread = 4 [(rules).required = true];
+  // Number of the last top-level message, or 0 when empty.
+  uint32 last_seq = 5 [(rules).required = true];
+  // Absent when the conversation is empty.
+  optional string last_message_at = 6;
+}
+
+// Thread header data carried by a top-level message and by live events for a reply.
+message ThreadSummary {
+  uint32 parent_seq = 1 [(rules) = {min: 1, required: true}];
+  uint32 reply_count = 2 [(rules).required = true];
+  optional string last_reply_at = 3;
+}
+
+// Body of POST /api/conversations/:id/messages. Closed: sender, role, taint and every other field
+// are rejected (400); the platform stamps those itself (spec 04 section 5).
+message PostMessageBody {
+  string text = 1 [(rules).required = true];
+  // Client-generated; the server dedupes on (workspace, sender, conversation, client_message_id).
+  string client_message_id = 2 [(rules) = {pattern: "^[A-Za-z0-9_-]{1,64}$", required: true}];
+  // Top-level message number to reply to.
+  optional uint32 parent_seq = 3 [(rules).min = 1];
+}

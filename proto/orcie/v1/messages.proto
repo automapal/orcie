@@ -1,0 +1,55 @@
+syntax = "proto3";
+
+package orcie.v1;
+
+import "orcie/v1/files.proto";
+import "orcie/v1/options.proto";
+
+// What members and viewers receive. It cannot carry owner-only data by construction: no taint flag,
+// no work log, and only notice codes a member may see (spec 04 section 5, ARCHITECTURE section 10).
+message MessageMemberView {
+  string conversation_id = 1 [(rules) = {pattern: "^[A-Za-z0-9_-]{1,64}$", required: true}];
+  uint32 seq = 2 [(rules) = {min: 1, required: true}];
+  string sender_id = 3 [(rules).required = true];
+  // Server-sanitized display name; clients render it as plain text.
+  string sender_name = 4 [(rules).required = true];
+  string sender_role = 5 [(rules) = {allowed: ["owner", "member", "agent", "system"], required: true}];
+  // Raw markdown; never HTML.
+  string text = 6 [(rules).required = true];
+  string created_at = 7 [(rules).required = true];
+  // Echo of the reader's own send only.
+  optional string client_message_id = 8 [(rules).pattern = "^[A-Za-z0-9_-]{1,64}$"];
+  // Platform notice on a system message. Owner-only codes are never sent to members.
+  optional string notice_code = 9 [(rules) = {allowed: ["paused-fan-out", "agent-failed", "agent-unavailable"]}];
+  repeated UploadResponse attachments = 10;
+  optional uint32 parent_seq = 11 [(rules).min = 1];
+  optional uint32 reply_count = 12;
+  optional string last_reply_at = 13;
+}
+
+// Owner views only.
+message MessageOwnerView {
+  string conversation_id = 1 [(rules) = {pattern: "^[A-Za-z0-9_-]{1,64}$", required: true}];
+  uint32 seq = 2 [(rules) = {min: 1, required: true}];
+  string sender_id = 3 [(rules).required = true];
+  string sender_name = 4 [(rules).required = true];
+  string sender_role = 5 [(rules) = {allowed: ["owner", "member", "agent", "system"], required: true}];
+  string text = 6 [(rules).required = true];
+  string created_at = 7 [(rules).required = true];
+  optional string client_message_id = 8 [(rules).pattern = "^[A-Za-z0-9_-]{1,64}$"];
+  optional string notice_code = 9 [(rules) = {allowed: ["paused-fan-out", "agent-failed", "agent-unavailable", "approval-expired", "budget-stop"]}];
+  repeated UploadResponse attachments = 10;
+  optional uint32 parent_seq = 11 [(rules).min = 1];
+  optional uint32 reply_count = 12;
+  optional string last_reply_at = 13;
+  // Set when a member influenced the message (spec 04 section 5).
+  optional bool tainted = 14;
+  // Agent narration and tool calls, shown collapsed. Can hold secrets.
+  repeated WorkLogEntry work_log = 15;
+}
+
+message WorkLogEntry {
+  string kind = 1 [(rules) = {allowed: ["narration", "tool"], required: true}];
+  optional string tool = 2;
+  string text = 3 [(rules).required = true];
+}
