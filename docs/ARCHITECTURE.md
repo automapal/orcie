@@ -1,13 +1,14 @@
-# Architecture and build plan (v0.2)
+# Architecture and build plan (v0.3)
 
-Written from `docs/spec` v1.1.7 (spec SHA-256 recorded in PROVENANCE) only. Section references like "04.5" point into the spec. Reviewed by automapal-lead
+Written from `docs/spec` v1.1.8 (spec SHA-256 recorded in PROVENANCE) only. Section references like "04.5" point into the spec. Reviewed by automapal-lead
 (adopted as the build plan, with the decisions in section 9) and by qa-security.
 
 ## 1. Stack choices
 
 | Concern | Choice | Why |
 |---|---|---|
-| Language | TypeScript everywhere (server, CLI, agent service, web) | one language for a small team; shared types for API and events |
+| Central model | Protocol Buffers (`proto/`), linted and breaking-change checked with `buf`; TypeScript (protobuf-es, no `eval`) and Python generated from it (section 10) | one model for every language and platform; other languages can be added later without rewriting the contract |
+| Language | TypeScript for the server, CLI, agent service and web in v1; Python gets the generated model and the conformance suite | one implementation language for v1, the model stays language-neutral |
 | Server runtime | Node.js current LTS | mature, good subprocess and stream support |
 | HTTP | a small framework with explicit route registration (e.g. Fastify) | the route table is the authorization table (default deny) |
 | Store | SQLite, WAL mode, FTS5 for search | one local file (09.5); transactions give atomic grant redemption and task pull |
@@ -100,7 +101,7 @@ qa-security reviews every PR for spec conformance and leakage; nothing merges wi
 
 | M | Scope (spec) | Scenarios | Lead |
 |---|---|---|---|
-| M0 | Repo skeleton, CI, DCO check, the four spec 10 Testability hooks (D2), branch protection, lint, test harness, fake AI adapter, shared API types, PROVENANCE template, **default-deny route registry** (every route registered with who may call it; unregistered routes answer owner-only; M3 adds real session and 2FA checks) | – | backend |
+| M0 | Repo skeleton, **proto toolchain (buf, TypeScript and Python codegen, conformance suite; D18)**, CI, DCO check, the four spec 10 Testability hooks (D2), branch protection, lint, test harness, fake AI adapter, shared API types, PROVENANCE template, **default-deny route registry** (every route registered with who may call it; unregistered routes answer owner-only; M3 adds real session and 2FA checks) | – | backend |
 | M1 | store, conversations, messages, SSE, search (01, 03.6) | 3, 39 | backend |
 | M2 | agent service, container runtime, Claude adapter, scheduler with one turn per message, stop, retry, **per-turn record of handled messages and the tool refusal gate** used later by taint (02, 01.3, 01.9) | 4, 5, 38 | backend |
 | M3 | identity, 2FA (no native one-time-code sign-in in v1), policy, request guards (with a Host/Origin guard test), audit, member and viewer visibility, disable cut-off (04.1–04.4, 04.8) | 10, 11, 12, 16, 17 | backend + qa |
@@ -137,8 +138,10 @@ The web client (M7) is split so the frontend is not blocked behind M3:
 
 ## 8. Open items
 
-- The developer containers need a GitHub token limited to `automapal/orcie` before they can push. Until then automapal-commander
-  makes the commits.
+- **Python's role** beyond the generated model and conformance suite (agent runtime, tooling, a second server?) is the owner's call;
+  it decides which boundaries get a proto service definition.
+- **Multi-language** is read as programming languages; UI translation is supported by the client message catalogues (section 10) either way.
+- **Agent logins** hold admin on the repo until automapal-dev is downgraded to write access (owner's action).
 - **Before launch (hard gate):** recreate the repository from a squashed history before it goes public. qa-security checks the new
   repository: no old refs, PRs or tags; every commit has only the company identity as author, committer and sign-off; no personal
   address anywhere in history; the spec content hash still matches.
@@ -165,4 +168,44 @@ The web client (M7) is split so the frontend is not blocked behind M3:
 | D13 | Every number from the spec goes through one config module with the spec value as default (spec 00.4.9). | backend-dev |
 | D14 | Settled by spec v1.1.4: a real-model smoke test before each release; disk quota enforced on Linux, macOS uses a documented limit with usage monitoring and a hard stop (M6); a resumed agent stays quiet in a room until the next post there (M9); the lockout message is fixed, with no countdown (M7b); the CSP is static and `'self'`-only, without nonces. | automapal-lead |
 | D15 | **Status route:** answers without sign-in only when the request comes from a loopback socket, with a local Host header and no proxy or forwarded headers (the 04.4 service-token test); tunnel traffic and everything else falls to default-deny and needs an owner session; health carries no data. **Attachments:** same origin under the API prefix, forced downloads with `nosniff` and a sandbox CSP (`sandbox; default-src 'none'`) on every file response; only a raster allowlist is shown inline, with the type decided from the file's bytes (SVG and mismatched files always download); same grant checks and 404 as their conversation; uploads owner-only, 25 MB default, oversize refused with no partial file; the upload response returns the final URL and content type. **CSP:** no `blob:` or `data:`; if a browser needs an explicit same-origin `ws`/`wss` entry, add exactly that, never a wildcard. | automapal-lead, qa-security |
-| D16 | M0 CI identity check, with the DCO job and a local `commit-msg` hook, on PR ranges only (commits already on main are fixed only by a history rewrite). Pre-launch rule, behind a config switch that stays on until launch: author, committer and `Signed-off-by` all equal the company identity (name compared case-insensitively, email exactly). Always: `Signed-off-by` matches the author, and a deny-list rejects listed names and addresses; name-specific patterns live in a CI variable or as hashes, never as literals in the repo; `@orcie.local` and generic personal-path shapes may stay in code. Wrong-identity test cases are generated at test time, so no fixture holds a real address. `Co-Authored-By` trailers are allowed only in the form `Claude <model> <noreply@anthropic.com>` (an honest record of AI assistance that names no person); any other co-author fails until launch, and the recreated history keeps these trailers. | automapal-lead, qa-security, backend-dev |
+| D16 | M0 CI identity check, with the DCO job and a local `commit-msg` hook, on every push to `main` (D17) and on any PR range (commits already on main are fixed only by a history rewrite). Pre-launch rule, behind a config switch that stays on until launch: author, committer and `Signed-off-by` all equal the company identity (name compared case-insensitively, email exactly). Always: `Signed-off-by` matches the author, and a deny-list rejects listed names and addresses; name-specific patterns live in a CI variable or as hashes, never as literals in the repo; `@orcie.local` and generic personal-path shapes may stay in code. Wrong-identity test cases are generated at test time, so no fixture holds a real address. `Co-Authored-By` trailers are allowed only in the form `Claude <model> <noreply@anthropic.com>` (an honest record of AI assistance that names no person); any other co-author fails until launch, and the recreated history keeps these trailers. | automapal-lead, qa-security, backend-dev |
+| D17 | **Trunk-based development** (owner's decision): once this v0.3 is on `main`, everyone pushes small, signed-off commits straight to `main`. Safety moves from pre-merge review to: a `pre-push` hook (build, typecheck, tests, D16 identity check); CI on every push to `main`; qa-security reviews each push after it lands; a push that breaks `main` or a rule is reverted at once by a follow-up commit. Branch protection keeps only "no force-push, no deletion", applied to admins. Changes to authorization, identity, taint, the spec or the proto schema's visibility rules still go through a short-lived branch and an explicit QA look before push. Replaces "review before merge" in D5 and D11. | user, recorded by automapal-lead |
+| D18 | **Protobuf is the single source of the model** (section 10). The hand-written types in `packages/contract` are replaced by generated code; logic that was code (id pattern, `seq` rule, closed body fields, notice visibility, owner-only fields, the route table) becomes schema data (field options and annotations, a route-table data file) checked by one conformance suite run in both languages. | user, automapal-lead |
+| D19 | **Clean architecture** (section 11): domain core with no I/O; application services; ports for store, runtime, AI adapter, clock, vault and event bus; adapters at the edge. Policy, taint and the route registry are domain rules, enforced at the edge and tested in the core. | user, automapal-lead |
+| D20 | **Multi-tenant from the start** (section 12): every record, key and route carries a workspace id; v1 runs exactly one workspace. | user, automapal-lead |
+
+## 10. Central model (protobuf)
+
+- **Layout:** `proto/orcie/v1/*.proto` (ids, conversations, messages, events, session, files, notices, routes). Package `orcie.v1`; breaking changes need `orcie.v2`.
+- **Toolchain:** `buf lint` and `buf breaking` against `main` in CI. Generated code is committed and CI regenerates and diffs it, so a stale build fails.
+  - TypeScript: protobuf-es into `packages/contract/gen` (plain code, no `eval`/`new Function`, fits the CSP).
+  - Python: into `py/orcie_contract`. In v1 Python holds only the model and the conformance suite; what runs in Python later is an open item.
+- **Wire format:** proto3 JSON over HTTP and SSE, unchanged for the browser. Fixed rules so the JSON stays as agreed:
+  - ids are `string` with the `[A-Za-z0-9_-]{1,64}` pattern as a field option; `seq` and event ids are `uint32`, so they stay JSON numbers (64-bit integers would become JSON strings);
+  - the stream event is a `oneof`, serialized with a `type` discriminator so the client's union and `assertNever` stay as they are;
+  - proto3 `optional` wherever absence matters.
+- **Audience views, not optional fields:** owner-only data gets separate view messages (`MessageOwnerView` extends what `MessageMemberView` has), so a member view cannot carry `tainted`, `workLog` or another sender's `clientMessageId` by construction.
+- **Closed requests:** request messages never contain sender, taint, role or tenant fields; unknown JSON fields are rejected (400), not ignored.
+- **Annotations as data:** id pattern, `seq` range, notice visibility, owner-only fields, and the access level of each route live in the schema or the route-table data file. Both languages load the same data; the conformance suite checks both implementations against it.
+- **Display text never crosses the wire:** codes only (notice codes, error codes); each client keeps its own message catalogue, so the UI can be translated without touching the model.
+
+## 11. Layers (clean architecture)
+
+| Layer | Holds | May depend on |
+|---|---|---|
+| Domain | entities and rules: conversations, addressing, loop guard, taint, grants, approvals, budgets; pure functions, no I/O, no clock | the generated model |
+| Application | use cases (post message, run turn, answer request …), each a function of ports | domain |
+| Ports | interfaces: `Store`, `EventBus`, `AgentRuntime`, `AiAdapter`, `Clock`, `Vault`, `FileStore`, `Audit` | domain types |
+| Adapters | SQLite store, SSE bus, container runtime, Claude adapter, fake adapter, test clock, HTTP routes, CLI | everything above |
+
+- Dependencies point inward only; a lint rule fails the build if the domain imports an adapter.
+- The access table, taint decision and visibility filter are domain functions; the HTTP edge calls them and holds no rules of its own.
+- Section 3's modules map onto these layers; the module list stays the work breakdown.
+
+## 12. Tenancy
+
+- **Workspace id everywhere:** every record, key and index includes `workspaceId`: dedupe keys, event-id counters, grants, sessions, audit rows, notes and files. The request's workspace comes from the session or token, never from the body.
+- **Isolation:** one database file and one vault key per workspace, opened through the `Store` and `Vault` ports (spec 09.8 phase 2). v1 runs one workspace, created at install.
+- **Same 404:** an unknown workspace, an ungranted one and a missing record all answer the same 404.
+- **Acceptance:** two-workspace probe tests are written before phase 2 starts (09.8); in v1 the conformance suite already checks that every key carries a workspace id.
+
