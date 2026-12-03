@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { M1_ROUTES, isValidId, isValidSeq, type StreamEvent, assertNever } from "@orcie/contract";
+import { M1_ROUTES, countsTowardOwnerUnread, type ConversationView, type ThreadSummary, isValidId, isValidSeq, type StreamEvent, assertNever } from "@orcie/contract";
 import { createRouteRegistry } from "../src/route-registry.js";
 
 describe("M1 route table", () => {
@@ -56,5 +56,37 @@ describe("stream events", () => {
       }
     };
     expect(describeEvent({ id: 1, type: "resync" })).toBe("resync");
+  });
+});
+
+describe("conversations and threads", () => {
+  it("agent-to-agent chats do not count toward the owner's unread total", () => {
+    expect(countsTowardOwnerUnread("agent-pair")).toBe(false);
+    expect(countsTowardOwnerUnread("room")).toBe(true);
+    expect(countsTowardOwnerUnread("owner-dm")).toBe(true);
+  });
+
+  it("has a thread route readable by viewers, owner-only when nothing else matches", () => {
+    const r = createRouteRegistry();
+    for (const p of M1_ROUTES) r.register(p);
+    expect(r.resolve("GET", "/api/conversations/abc/threads/4").access).toBe("viewer");
+    expect(r.resolve("POST", "/api/conversations/abc/threads/4").access).toBe("owner");
+    expect(r.resolve("GET", "/api/conversations/abc/threads/..").registered).toBe(false);
+  });
+
+  it("types a reply event with the parent and updated count", () => {
+    const thread: ThreadSummary = { parentSeq: 3, replyCount: 2, lastReplyAt: "2026-12-03T10:00:00Z" };
+    const ev: StreamEvent = {
+      id: 9,
+      type: "message",
+      thread,
+      message: {
+        conversationId: "c1", seq: 8, senderId: "u", senderRole: "owner", text: "hi",
+        createdAt: "2026-12-03T10:00:00Z", tainted: false, parentSeq: 3,
+      },
+    };
+    expect(ev.type === "message" && ev.thread?.replyCount).toBe(2);
+    const view: ConversationView = { id: "c1", kind: "room", title: "t", unread: 0, lastSeq: 7, lastMessageAt: null };
+    expect(view.lastSeq).toBe(7);
   });
 });

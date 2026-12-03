@@ -7,7 +7,9 @@ import type { RoutePolicy } from "./index.js";
  *   local   - no sign-in only for a local request (loopback socket, local Host, no proxy
  *             headers); everyone else needs an owner session
  *   session - any signed-in session
- *   viewer  - approved person with a grant for the target (read)
+ *   viewer  - approved person with a grant for the target (read). On list-style routes with no
+ *             single target (events, conversation list, search) any approved person may call
+ *             them and results are filtered by that person's grants.
  *   member  - approved person with a grant and "can send" (write)
  *   owner   - owner session that passed the second factor
  */
@@ -21,6 +23,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/conversations/:id", access: "viewer" },
   { method: "GET", pattern: "/api/conversations/:id/messages", access: "viewer" },
   { method: "POST", pattern: "/api/conversations/:id/messages", access: "member" },
+  /** Parent and its replies. No grant on the conversation means 404, same as the conversation. */
+  { method: "GET", pattern: "/api/conversations/:id/threads/:seq", access: "viewer" },
   { method: "GET", pattern: "/api/search", access: "viewer" },
   { method: "POST", pattern: "/api/files", access: "owner" },
   { method: "GET", pattern: "/api/files/:id", access: "viewer" },
