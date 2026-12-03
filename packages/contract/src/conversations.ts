@@ -37,3 +37,33 @@ export interface ThreadSummary {
   readonly replyCount: number;
   readonly lastReplyAt: string | null;
 }
+
+/**
+ * Body of POST /api/conversations/:id/messages. JSON only. A body that names a sender, taint, role
+ * or any extra field is rejected with 400 (spec 04 section 5): the platform stamps those itself.
+ */
+export interface PostMessageBody {
+  /** 1 to 8000 characters for members; text only. */
+  readonly text: string;
+  /**
+   * Client-generated id (the contract id format). The server dedupes on
+   * (sender, conversation, clientMessageId), so a retry after a lost response stores nothing new
+   * and returns the message that already exists. Messages cannot be deleted in v1.
+   */
+  readonly clientMessageId: string;
+  /** Top-level message number to reply to; a reply to a reply uses the same parent. */
+  readonly parentSeq?: number;
+}
+
+/** Fields a post body may carry. Anything else is a 400. */
+export const POST_MESSAGE_FIELDS: readonly string[] = ["text", "clientMessageId", "parentSeq"];
+
+/** Names that must never appear in a post body, kept for clear error messages and tests. */
+export const FORBIDDEN_POST_FIELDS: readonly string[] = [
+  "sender", "senderId", "senderName", "senderRole", "role", "tainted", "taint", "extras", "seq", "createdAt",
+];
+
+/** Dedupe key for a send: the same sender retrying the same id in the same conversation. */
+export function sendDedupeKey(senderId: string, conversationId: string, clientMessageId: string): string {
+  return JSON.stringify([senderId, conversationId, clientMessageId]);
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { M1_ROUTES, noticeVisibleToMembers, type NoticeCode, countsTowardOwnerUnread, type ConversationView, type ThreadSummary, isValidId, isValidSeq, type StreamEvent, assertNever } from "@orcie/contract";
+import { M1_ROUTES, FORBIDDEN_POST_FIELDS, POST_MESSAGE_FIELDS, sendDedupeKey, type PostMessageBody, noticeVisibleToMembers, type NoticeCode, countsTowardOwnerUnread, type ConversationView, type ThreadSummary, isValidId, isValidSeq, type StreamEvent, assertNever } from "@orcie/contract";
 import { createRouteRegistry } from "../src/route-registry.js";
 
 describe("M1 route table", () => {
@@ -139,5 +139,23 @@ describe("notice codes", () => {
     for (const c of ["paused-fan-out", "agent-failed", "agent-unavailable"] as const) {
       expect(noticeVisibleToMembers(c), c).toBe(true);
     }
+  });
+});
+
+describe("post body and retry dedupe", () => {
+  it("allows only text, clientMessageId and parentSeq", () => {
+    expect([...POST_MESSAGE_FIELDS].sort()).toEqual(["clientMessageId", "parentSeq", "text"]);
+    for (const f of FORBIDDEN_POST_FIELDS) expect(POST_MESSAGE_FIELDS.includes(f), f).toBe(false);
+  });
+  it("uses the contract id format for clientMessageId", () => {
+    const body: PostMessageBody = { text: "hi", clientMessageId: "m-1_a" };
+    expect(isValidId(body.clientMessageId)).toBe(true);
+    expect(isValidId("a/b")).toBe(false);
+  });
+  it("dedupes on sender, conversation and client id, with no key collisions", () => {
+    expect(sendDedupeKey("u1", "c1", "m1")).toBe(sendDedupeKey("u1", "c1", "m1"));
+    expect(sendDedupeKey("u1", "c1", "m1")).not.toBe(sendDedupeKey("u2", "c1", "m1"));
+    expect(sendDedupeKey("u1", "c1", "m1")).not.toBe(sendDedupeKey("u1", "c2", "m1"));
+    expect(sendDedupeKey("a", "b-c", "d")).not.toBe(sendDedupeKey("a-b", "c", "d"));
   });
 });

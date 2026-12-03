@@ -25,6 +25,11 @@ export interface MessageView {
    * to them (spec 04 section 5).
    */
   readonly tainted?: boolean;
+  /**
+   * Echo of the sender's `clientMessageId`, so a client can confirm a pending send from the POST
+   * response or from this event. Included for the sender and the owner only.
+   */
+  readonly clientMessageId?: string;
   /** Set on system messages (`senderRole: "system"`) that are platform notices. */
   readonly noticeCode?: NoticeCode;
   /**
