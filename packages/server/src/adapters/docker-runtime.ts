@@ -67,6 +67,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec }):
       if (!STORAGE_DIR.test(spec.storageDir) || spec.storageDir.split("/").includes("..")) throw new Error("invalid storage folder");
       const user = spec.user ?? "1000:1000";
       if (!USER_SPEC.test(user)) throw new Error("invalid user");
+      if (user.split(":").some((n) => Number(n) === 0)) throw new Error("containers must not run as root (uid or gid 0)");
       const cpus = num(spec.cpus, "cpus"), mem = num(spec.memoryMb, "memory");
       const port = Number(num(spec.servicePort, "port"));
       const current = await inspect(spec.agentId);

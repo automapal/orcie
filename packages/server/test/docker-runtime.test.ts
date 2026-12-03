@@ -78,6 +78,7 @@ describe("docker runtime", () => {
     expect(s.calls.find((c) => c[0] === "run")!).toEqual(expect.arrayContaining(["--user", "1001:1002"]));
     const rt = createDockerRuntime({ workspaceId: "default", exec: docker({}).exec });
     for (const user of ["root", "0:0 --privileged", "1000", "-1:5"]) await expect(rt.ensure({ ...spec, user })).rejects.toThrow(/invalid user/);
+    for (const user of ["0:0", "0:1000", "1000:0", "00:5", "1000:000"]) await expect(rt.ensure({ ...spec, user })).rejects.toThrow(/as root/);
   });
   it("accepts normal image references", async () => {
     for (const image of ["orcie-agent:1", "registry.local:5000/team/orcie-agent:1.2", "orcie-agent@sha256:abc123"]) {

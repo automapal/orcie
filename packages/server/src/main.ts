@@ -16,10 +16,16 @@ const image = env["ORCIE_AGENT_IMAGE"];
 let real: { providers: ReturnType<typeof createProviderRegistry>; containers: ReturnType<typeof createAgentContainers> } | undefined;
 if (image) {
   const credentials = openFileCredentials(dataDir, workspaceId);
+  const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+  const gid = typeof process.getgid === "function" ? process.getgid() : undefined;
+  if (uid === 0 || gid === 0) {
+    console.error("orcie: refusing to start agent containers as root. Run the server as a normal user (no sudo): agent containers run as the server's own user.");
+    process.exit(1);
+  }
   const runtime = createDockerRuntime({ workspaceId });
   const containers = createAgentContainers({
     runtime, credentials, image, dataDir,
-    ...(typeof process.getuid === "function" && typeof process.getgid === "function" ? { user: `${process.getuid()}:${process.getgid()}` } : {}),
+    ...(uid !== undefined && gid !== undefined ? { user: `${uid}:${gid}` } : {}),
   });
   const providers = createProviderRegistry();
   providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token }));
