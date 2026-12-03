@@ -143,7 +143,7 @@ The web client (M7) is split so the frontend is not blocked behind M3:
   it decides which boundaries get a proto service definition.
 - **Multi-language** is read as programming languages; UI translation is supported by the client message catalogues (section 10) either way.
 - **Subscription terms (blocks public launch):** some providers' terms limit using a consumer subscription login inside another product. Before the repository goes public, the owner confirms the terms of each shipped provider adapter allow this setup, or asks the provider; the setup text tells users they use their own subscription under their provider's terms.
-- **Connected-agent services:** which services get connectors first, and how each is reached (public API, its own CLI, or a browser session), is open; each connector needs its own terms and data review.
+- **Connected-agent services:** which services get connectors first, and how each is reached (public API or its own CLI; browser-session connectors are out of v1), is open; each connector needs its own terms and data review.
 - **Agent logins** hold admin on the repo until automapal-dev is downgraded to write access (owner's action).
 - **Before launch (hard gate):** recreate the repository from a squashed history before it goes public. qa-security checks the new
   repository: no old refs, PRs or tags; every commit has only the company identity as author, committer and sign-off; no personal
@@ -178,6 +178,7 @@ The web client (M7) is split so the frontend is not blocked behind M3:
 | D21 | **Providers are adapters.** Each agent names a provider and a model; the scheduler picks the adapter from the provider. Each provider's token is mounted only into its own agents. Setup requires at least one signed-in provider. | user, automapal-lead |
 | D22 | **Session key is (workspace, agent, conversation)** for every agent kind; the provider's or service's own session id is stored against that key, never shared across conversations. | user, automapal-lead |
 | D23 | **Connected agents are a fourth agent kind** behind the `AgentConnector` port; the platform owns their record, sessions and memory; their messages are tainted; only their own turns' messages leave the machine. | user, automapal-lead |
+| D25 | **Platform credentials are not vault secrets.** Provider tokens and connector credentials sit in a `CredentialStore` (own file each, mode 600, outside the repo), separate from the owner's agent-facing vault; only the matching adapter or the agent's own container mount reads them. | qa-security, automapal-lead |
 | D24 | **Open-source bootstrap:** one `setup` command on a fresh checkout ends with the web UI on a local port of the user's choice (our own dev stack uses 8088). | user, automapal-lead |
 | D20 | **Multi-tenant from the start** (section 12): every record, key and route carries a workspace id; v1 runs exactly one workspace. | user, automapal-lead |
 
@@ -208,7 +209,7 @@ The web client (M7) is split so the frontend is not blocked behind M3:
 |---|---|---|
 | Domain | entities and rules: conversations, addressing, loop guard, taint, grants, approvals, budgets; pure functions, no I/O, no clock | the generated model |
 | Application | use cases (post message, run turn, answer request …), each a function of ports | domain |
-| Ports | interfaces: `Store`, `EventBus`, `AgentRuntime`, `AiAdapter`, `Clock`, `Vault`, `FileStore`, `Audit` | domain types |
+| Ports | interfaces: `Store`, `EventBus`, `AgentRuntime`, `AiAdapter`, `Clock`, `Vault`, `CredentialStore`, `FileStore`, `Audit` | domain types |
 | Adapters | SQLite store, SSE bus, container runtime, Claude adapter, fake adapter, test clock, HTTP routes, CLI | everything above |
 
 - Dependencies point inward only; a lint rule fails the build if the domain imports an adapter.
@@ -226,12 +227,14 @@ The web client (M7) is split so the frontend is not blocked behind M3:
 
 | Port | Adapters (v1) | Holds |
 |---|---|---|
-| `AiProvider` | Claude CLI (subscription), fake | `signIn()` (interactive, setup only), `checkLogin()`, `runTurn(sessionRef, prompt, model)` streaming tool events, token usage |
+| `AiProvider` | Claude CLI (subscription), fake | `signIn()` (interactive; run by `setup` and by the `provider add` / `provider signin` commands), `checkLogin()`, `runTurn(sessionRef, prompt, model)` streaming tool events, token usage |
 | `AgentConnector` | fake; real services added one by one | `connect()`, `openSession(conversation)`, `send(sessionRef, prompt)`, `close(sessionRef)` |
 
 - **Registry:** provider and connector adapters register by id; an agent row stores `kind`, `providerId` or `connectorId`, and `model`. An unknown id fails closed (the agent does not run, a notice is posted).
 - **Sessions:** a `sessions` table keyed by (workspace, agent, conversation) holds the adapter's session reference and the taint-fresh flag (04.5); the memory and taint modules are unchanged and work for every kind.
-- **Credentials:** provider tokens live in the vault under the workspace, one entry per provider; the container runtime mounts only the agent's own provider token. Connector credentials are vault entries granted to that connector only.
+- **Credentials:** provider tokens and connector credentials live in a `CredentialStore` port (adapter: one file per credential, mode 600, in the product's data folder outside the repo, per workspace), kept apart from the owner's agent-facing `Vault` (07.2): no vault grant or vault tool can reach them. The container runtime mounts only the agent's own provider token; a connector credential is read only by its own adapter.
+- **Provider removal:** removing a provider or an expired login makes its agents fail closed (no turns, no fallback to another provider, a notice per 09.1).
+- **Connected-agent egress rules:** the owner confirms once when creating the agent (its direct message) and once per room join; a room's delivery position for it starts at the join, so no earlier history is sent; it writes no notes (no tools, tainted); browser-session connectors are out of v1.
 - **Egress:** the connector adapter receives the built prompt for one turn and nothing else; the prompt builder applies 03.2 (no blocks from conversations the agent is not in).
 - **Setup:** `setup` lists the registered providers, runs each chosen provider's own sign-in in the terminal, verifies with `checkLogin()`, asks for the web port, then starts the stack and prints the URL.
 - **Proto:** `Provider`, `AgentKind` (adds `CONNECTED`), `SessionRef` go in `proto/orcie/v1/agents.proto`.

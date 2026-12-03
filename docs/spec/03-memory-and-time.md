@@ -11,7 +11,7 @@
   - the notes and open promises (when the conversation's session is new, or they changed);
   - **possibly related** older messages from other conversations (keyword relevance);
   - **meanwhile** messages from other conversations since this one was last looked at (max 25).
-- **Connected agents:** their journal holds only conversations they took part in; their memory block never draws on conversations they are not in, because the block leaves the machine.
+- **Connected agents:** their journal holds only conversations they took part in; their memory block never draws on conversations they are not in, because the block leaves the machine. They cannot call remember (no platform tools, and their turns are tainted), so their notes are only what the owner writes; the platform derives the rest of the block from the record.
 - **Shared rooms get no private memory:** a turn in any conversation that someone other than the owner can read gets no memory block drawn from owner-only conversations, and recall there is limited to that conversation.
 - **Not given to tainted turns:** a turn handling a member's message gets no long-term block, so the owner's private material cannot leak to a member through the agent.
 

@@ -42,7 +42,7 @@ The owner can also bring third-party (commercial) agents into the team; they tak
 7. **Nothing blocks the owner.** The owner's interface stays responsive; long work runs in the background.
 8. **Local first.** All data lives on the owner's machine. Nothing leaves it except what agents or the owner deliberately send.
 9. **Every number is a default.** All numeric limits, windows, counts and sizes in this spec (loop counts, rate limits, budgets, expiries, retry counts, watchdog timings, token estimates) are default values and must be configurable. Tests assert behavior at the configured values.
-10. **Subscription auth only, per provider.** Each agent runs on one AI provider and uses the owner's subscription login for that provider. The owner may sign in to several providers. API keys are unsupported and stripped from environments.
+10. **Subscription auth only, per provider.** Each agent the platform runs uses one AI provider and the owner's subscription login for that provider. The owner may sign in to several providers. AI-provider API keys are unsupported and stripped from every agent environment. This rule covers AI-provider sign-in only; a connector's own credential is defined in 07.5b.
 11. **One session per agent per conversation.** Every agent, of every kind, has a separate short-term session for each direct message and each room it is in, plus one long-term memory across all of them (03).
 
 ## 5. Capability map (each is specified in a numbered document)
