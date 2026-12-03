@@ -64,6 +64,25 @@ describe("default-deny route registry", () => {
     expect(isSafePath("/api/conversations/abc-123")).toBe(true);
   });
 
+  it("refuses crossing patterns with different access, in either order", () => {
+    const owner = { method: "GET", pattern: "/a/:x/audit", access: "owner" } as const;
+    const member = { method: "GET", pattern: "/a/mine/:y", access: "member" } as const;
+    const r1 = createRouteRegistry();
+    r1.register(owner);
+    expect(() => r1.register(member)).toThrow(/crossing/);
+    const r2 = createRouteRegistry();
+    r2.register(member);
+    expect(() => r2.register(owner)).toThrow(/crossing/);
+  });
+
+  it("allows crossing patterns that grant the same access, and nested ones", () => {
+    const r = createRouteRegistry();
+    r.register({ method: "GET", pattern: "/a/:x/audit", access: "member" });
+    expect(() => r.register({ method: "GET", pattern: "/a/mine/:y", access: "member" })).not.toThrow();
+    r.register({ method: "GET", pattern: "/b/:x", access: "member" });
+    expect(() => r.register({ method: "GET", pattern: "/b/audit", access: "owner" })).not.toThrow();
+  });
+
   it("fails the coverage check when a mounted route has no policy entry", () => {
     const r = createRouteRegistry();
     r.register({ method: "GET", pattern: "/api/a", access: "owner" });

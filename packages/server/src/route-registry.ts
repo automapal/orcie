@@ -11,6 +11,23 @@ const key = (m: string, p: string) => `${m} ${p}`;
 const shape = (pattern: string) =>
   pattern.split("/").map((s) => (s.startsWith(":") ? ":" : s)).join("/");
 
+const isParam = (seg: string | undefined) => (seg ?? "").startsWith(":");
+
+/** Some path matches both patterns. */
+function overlaps(a: string, b: string): boolean {
+  const sa = a.split("/");
+  const sb = b.split("/");
+  if (sa.length !== sb.length) return false;
+  return sa.every((x, i) => isParam(x) || isParam(sb[i]) || x === sb[i]);
+}
+
+/** `a` is at least as specific as `b` in every position, so `a` can safely win. */
+function dominates(a: string, b: string): boolean {
+  const sa = a.split("/");
+  const sb = b.split("/");
+  return sa.every((x, i) => x === sb[i] || (!isParam(x) && isParam(sb[i])) || (isParam(x) && isParam(sb[i])));
+}
+
 /** More literal segments win; on a tie the leftmost literal wins. */
 function compareSpecificity(a: string, b: string): number {
   const sa = a.split("/");
@@ -68,6 +85,12 @@ export function createRouteRegistry(): RouteRegistry {
       if (policies.has(k)) throw new Error(`duplicate route policy: ${k}`);
       const sk = key(policy.method, shape(policy.pattern));
       if (shapes.has(sk)) throw new Error(`ambiguous route policy: ${k}`);
+      for (const other of policies.values()) {
+        if (other.method !== policy.method || other.access === policy.access) continue;
+        if (!overlaps(other.pattern, policy.pattern)) continue;
+        if (dominates(other.pattern, policy.pattern) || dominates(policy.pattern, other.pattern)) continue;
+        throw new Error(`crossing route policies: ${k} and ${key(other.method, other.pattern)}`);
+      }
       shapes.add(sk);
       policies.set(k, policy);
     },
