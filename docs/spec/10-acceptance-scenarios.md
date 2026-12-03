@@ -42,7 +42,7 @@ Format: Given / When / Then. Implementers write these as automated tests first.
 27. Hire via the wizard; the agent answers a DM and survives a restart with memory.
 28. Lay off keeps history readable.
 29. An agent the owner excluded from receiving a code-hosting credential cannot authenticate to the code host from inside its container.
-30. Starting the server from a different working folder does not change which version of the code runs: it always reports the version of the installation it belongs to.
+30. Starting the server from a different working folder does not change which version of the code runs: it always reports the version of the installation it belongs to. The server exposes one status endpoint that reports the release version and the build (commit) identifier and nothing else (no host, path or person); the test asserts those two values.
 31. A hire request relayed by another agent (not a human turn) is refused.
 
 ## v1.1 decisions
