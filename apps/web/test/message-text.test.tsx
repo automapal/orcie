@@ -27,3 +27,29 @@ describe("message text rendering (spec 08: never raw HTML)", () => {
     expect(a.getAttribute("rel")).toContain("noreferrer");
   });
 });
+
+describe("links and images stay inside the CSP", () => {
+  it("never renders a markdown image as an img element", () => {
+    const { container } = render(<MessageText text={"![tracker](https://tracker.example/p.png)"} />);
+    expect(container.querySelector("img")).toBeNull();
+  });
+  it("keeps the image alt text visible", () => {
+    const { container } = render(<MessageText text={"![the alt text](https://tracker.example/p.png)"} />);
+    expect(container.textContent).toContain("the alt text");
+  });
+  // Whatever href survives must resolve to the page's own origin, never to another host.
+  it.each(["//evil.example/x", "/\\evil.example/x", "/\\\\evil.example", "\\\\evil.example"])(
+    "never lets %s point at another host",
+    (target) => {
+      const { container } = render(<MessageText text={`[x](<${target}>)`} />);
+      const href = container.querySelector("a")?.getAttribute("href");
+      if (href !== null && href !== undefined) {
+        expect(new URL(href, "https://app.example").origin).toBe("https://app.example");
+      }
+    },
+  );
+  it("still allows a plain relative link", () => {
+    const { container } = render(<MessageText text={"[x](/c/room-1/m/3)"} />);
+    expect(container.querySelector("a")?.getAttribute("href")).toBe("/c/room-1/m/3");
+  });
+});
