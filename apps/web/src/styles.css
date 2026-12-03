@@ -63,3 +63,5 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 @media (max-width: 900px) { .app { grid-template-columns: 260px 1fr; } .thread { position: fixed; inset: 0; width: auto; background: var(--bg); z-index: 2; } }
 @media (max-width: 640px) { .app { grid-template-columns: 1fr; } }
 .typing { margin: 0; padding: 4px 16px; font-size: 13px; color: var(--muted); }
+.create-form details.resources { border: 1px solid var(--line); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+.create-form details.resources summary { cursor: pointer; font-size: 13px; }

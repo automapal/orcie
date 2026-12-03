@@ -144,6 +144,10 @@ describe("CreateAgentForm resources", () => {
     fireEvent.click(screen.getByTestId("agent-create"));
     await waitFor(() => expect(onCreate).toHaveBeenCalledWith({ name: "Ann", providerId: "fake", resources: { cpus: 0.5, memoryMb: 2048 } }));
   });
+  it("keeps the resources section collapsed by default", () => {
+    render(<CreateAgentForm providers={providers} onCreate={async () => undefined} onCancel={() => undefined} />);
+    expect(screen.getByTestId("agent-resources-section")).not.toHaveAttribute("open");
+  });
   it("offers only values within the server's lower bounds", () => {
     render(<CreateAgentForm providers={providers} onCreate={async () => undefined} onCancel={() => undefined} />);
     const cpus = Array.from(screen.getByTestId("agent-cpus").querySelectorAll("option")).map((o) => o.getAttribute("value")).filter((v) => v !== "");

@@ -45,8 +45,8 @@ export function CreateAgentForm({ providers, onCreate, onCancel }: { providers: 
           {providers.map((p) => <option key={p.id} value={p.id} disabled={p.ready === false}>{p.ready === false ? `${p.label} (sign-in needed)` : p.label}</option>)}
         </select>
       </label>
-      <fieldset className="resources">
-        <legend>Resources</legend>
+      <details className="resources" data-testid="agent-resources-section">
+        <summary>Resources (optional)</summary>
         <label>CPU
           <select data-testid="agent-cpus" value={cpus} onChange={(e) => setCpus(e.target.value)}>
             <option value="">Default (1 CPU)</option>
@@ -59,7 +59,7 @@ export function CreateAgentForm({ providers, onCreate, onCancel }: { providers: 
             {MEMORY_CHOICES.map((m) => <option key={m} value={String(m)}>{memLabel(m)}</option>)}
           </select>
         </label>
-      </fieldset>
+      </details>
       {providers.length > 0 && usable.length === 0 ? <p data-testid="no-ready-provider" className="hint">No provider is signed in yet. Run <code>./orcie setup</code> to sign in.</p> : null}
       {error ? <p data-testid="form-error" role="alert" className="error">{error}</p> : null}
       <div className="actions">
