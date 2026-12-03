@@ -159,3 +159,13 @@ describe("post body and retry dedupe", () => {
     expect(sendDedupeKey("a", "b-c", "d")).not.toBe(sendDedupeKey("a-b", "c", "d"));
   });
 });
+
+describe("agent and room routes", () => {
+  it("are owner-only and registered without crossing patterns", () => {
+    const r = createRouteRegistry();
+    for (const p of M1_ROUTES) r.register(p);
+    for (const [m, path] of [["GET", "/api/agents"], ["POST", "/api/agents"], ["POST", "/api/rooms"], ["POST", "/api/rooms/g1/members"]] as const) {
+      expect(r.resolve(m, path), `${m} ${path}`).toEqual({ access: "owner", registered: true });
+    }
+  });
+});

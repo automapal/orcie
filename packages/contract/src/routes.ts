@@ -28,6 +28,10 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   /** Parent and its replies. No grant on the conversation means 404, same as the conversation. */
   { method: "GET", pattern: "/api/conversations/:id/threads/:seq", access: "viewer" },
   { method: "GET", pattern: "/api/search", access: "viewer" },
+  { method: "GET", pattern: "/api/agents", access: "owner" },
+  { method: "POST", pattern: "/api/agents", access: "owner" },
+  { method: "POST", pattern: "/api/rooms", access: "owner" },
+  { method: "POST", pattern: "/api/rooms/:id/members", access: "owner" },
   { method: "POST", pattern: "/api/files", access: "owner" },
   { method: "GET", pattern: "/api/files/:id", access: "viewer" },
 ];
