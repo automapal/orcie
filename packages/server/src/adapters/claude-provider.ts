@@ -66,6 +66,14 @@ export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
           });
           if (!r.ok || !r.body) throw new Error(`agent service answered ${r.status}`);
           let sessionValue = input.sessionRef?.value;
+          const base = `http://127.0.0.1:${info.hostPort}`;
+          const answer = (id: string, body: { ok: boolean; result?: string; error?: string }) =>
+            doFetch(`${base}/toolresult`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ id, ...body }) }).catch(() => undefined);
+          // A tool call runs beside the stream (the CLI waits for the answer while the stream stays open); it is refused unless the caller gave a handler.
+          const runCall = (id: string, name: string, args: unknown) => {
+            if (!input.onToolCall) { void answer(id, { ok: false, error: "tools are not available" }); return; }
+            input.onToolCall(name, args).then((result) => answer(id, { ok: true, result }), (e: unknown) => answer(id, { ok: false, error: e instanceof Error ? e.message.slice(0, 300) : "tool failed" }));
+          };
           const decoder = new TextDecoder(); let buf = "";
           const handle = function* (raw: string): Generator<TurnEvent> {
             let l: Line;
@@ -74,6 +82,7 @@ export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
             else if (l.type === "text" && typeof l["text"] === "string") yield { type: "text", text: l["text"] };
             else if (l.type === "tool" && typeof l["name"] === "string") yield { type: "tool", name: l["name"], summary: typeof l["summary"] === "string" ? l["summary"] : "" };
             else if (l.type === "usage") yield { type: "usage", inputTokens: Number(l["inputTokens"]) || 0, outputTokens: Number(l["outputTokens"]) || 0 };
+            else if (l.type === "toolcall" && typeof l["id"] === "string" && typeof l["name"] === "string") runCall(l["id"], l["name"], l["args"]);
             else if (l.type === "error") throw new Error(typeof l["message"] === "string" ? l["message"] : "turn failed");
           };
           for await (const chunk of r.body as unknown as AsyncIterable<Uint8Array>) {

@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 
 /** One line of the agent service's turn stream (newline-delimited JSON). */
 export type TurnLine =
+  | { type: "toolcall"; id: string; name: string; args: unknown }
   | { type: "session"; id: string }
   | { type: "text"; text: string }
   | { type: "tool"; name: string; summary: string }
@@ -47,7 +48,9 @@ export const ALLOWED_TOOLS: readonly string[] = [
   "mcp__orcie__remember", "mcp__orcie__recall", "mcp__orcie__read_room", "mcp__orcie__send_message", "mcp__orcie__dm_agent",
 ];
 
-export interface RunInput { prompt: string; model: string; sessionId?: string | undefined }
+/** How the MCP tool process reaches this service during one turn (loopback inside the container, a per-turn token). */
+export interface ToolAccess { url: string; token: string }
+export interface RunInput { prompt: string; model: string; sessionId?: string | undefined; tools?: ToolAccess | undefined }
 export type Runner = (input: RunInput, signal: AbortSignal) => AsyncIterable<TurnLine>;
 
 /** The environment the CLI gets: its own subscription token only. API keys and everything else are dropped. */
@@ -57,12 +60,15 @@ export function claudeEnv(src: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return env;
 }
 
+export const MCP_SERVER_PATH = "/app/dist/mcp.js";
+
 export function claudeArgs(input: RunInput): string[] {
   if (!validModel(input.model)) throw new Error("invalid model");
   if (input.sessionId !== undefined && !validSession(input.sessionId)) throw new Error("invalid session");
   // The prompt goes through stdin, never argv. Headless runs cannot ask for permission, so the tools are an explicit allowlist (D29).
   return ["-p", "--output-format", "stream-json", "--verbose", "--allowedTools", ALLOWED_TOOLS.join(","), "--model", input.model,
-    ...(input.sessionId ? ["--resume", input.sessionId] : [])];
+    ...(input.sessionId ? ["--resume", input.sessionId] : []),
+    ...(input.tools ? ["--mcp-config", JSON.stringify({ mcpServers: { orcie: { command: "node", args: [MCP_SERVER_PATH], env: { ORCIE_TOOL_URL: input.tools.url, ORCIE_TURN_TOKEN: input.tools.token } } } })] : [])];
 }
 
 export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: NodeJS.ProcessEnv } = {}): Runner {

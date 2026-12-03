@@ -68,6 +68,9 @@ export type TurnEvent =
   | { type: "tool"; name: string; summary: string }
   | { type: "usage"; inputTokens: number; outputTokens: number };
 
+/** Runs one tool call an agent made during a turn, in the context of that turn. Throws to refuse; the message reaches the agent. */
+export type ToolHandler = (name: string, args: unknown) => Promise<string>;
+
 export type LoginState = "ok" | "missing" | "expired";
 
 /** One AI provider (ARCHITECTURE section 13). Adapters register by id. */
@@ -76,7 +79,7 @@ export interface AiProvider {
   /** Interactive sign-in, run by setup and the provider commands. */
   signIn(): Promise<void>;
   checkLogin(): Promise<LoginState>;
-  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string }): AsyncIterable<TurnEvent> & {
+  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler }): AsyncIterable<TurnEvent> & {
     /** Resolves after the stream ends with the session to resume next time. */
     readonly session: Promise<SessionRef>;
   };

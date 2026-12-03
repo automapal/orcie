@@ -8,8 +8,9 @@ const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof
 type Row = { conversation_id: string; title: string; seq: number; sender_name: string; text: string; created_at: string };
 const MAX_NOTES = 20_000; // characters kept in the notes document; the oldest lines drop first
 
-export const keywords = (text: string): string[] =>
-  [...new Set(text.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? [])].slice(0, 30);
+/** Words worth matching on. The per-turn block skips short words (noise); an explicit recall query keeps 3-letter ones. */
+export const keywords = (text: string, minLength = 4): string[] =>
+  [...new Set(text.toLowerCase().match(new RegExp(`[\\p{L}\\p{N}]{${minLength},}`, "gu")) ?? [])].slice(0, 30);
 
 export function openSqliteMemory(dataDir: string, workspaceId: string): MemoryStore & { close(): void } {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -48,7 +49,7 @@ export function openSqliteMemory(dataDir: string, workspaceId: string): MemorySt
       return true;
     },
     recall(agentId, query, limit) {
-      const words = keywords(query);
+      const words = keywords(query, 3);
       const ids = conversationIds(agentId);
       if (words.length === 0 || ids.length === 0) return { notes: [], messages: [] };
       const hits = (s: string) => { const l = s.toLowerCase(); return words.filter((w) => l.includes(w)).length; };

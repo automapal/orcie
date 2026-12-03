@@ -1,0 +1,95 @@
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeAll, afterAll, describe, expect, it } from "vitest";
+import { ALLOWED_TOOLS, claudeArgs, type Runner } from "../src/claude.js";
+import { createAgentService } from "../src/service.js";
+import { TOOLS } from "../src/tools.js";
+
+const TOKEN = "t".repeat(32);
+const auth = { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" };
+
+describe("tool catalogue", () => {
+  it("every tool is on the allowlist under the orcie server name", () => {
+    for (const t of TOOLS) expect(ALLOWED_TOOLS).toContain(`mcp__orcie__${t.name}`);
+  });
+  it("is passed to the CLI as an mcp config with the per-turn token", () => {
+    const args = claudeArgs({ prompt: "p", model: "m", tools: { url: "http://127.0.0.1:7000/tool", token: "turn-tok" } });
+    const cfg = JSON.parse(args[args.indexOf("--mcp-config") + 1]!);
+    expect(cfg.mcpServers.orcie.env).toEqual({ ORCIE_TOOL_URL: "http://127.0.0.1:7000/tool", ORCIE_TURN_TOKEN: "turn-tok" });
+    expect(claudeArgs({ prompt: "p", model: "m" })).not.toContain("--mcp-config");
+  });
+});
+
+describe("tool calls through the service", () => {
+  let server: ReturnType<typeof createAgentService> | undefined;
+  afterEach(() => { server?.close(); server = undefined; });
+  async function start(runner: Runner, extra: { toolTimeoutMs?: number } = {}) {
+    server = createAgentService({ token: TOKEN, runner, toolUrl: "http://127.0.0.1:1/tool", ...extra }); server.listen(0, "127.0.0.1"); await once(server, "listening");
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  }
+  // A runner that behaves like the MCP process: it calls /tool with the turn token it was given, then reports the answer.
+  const toolRunner = (url: () => string): Runner => async function* (input) {
+    yield { type: "text", text: "calling" };
+    const r = await fetch(`${url()}/tool`, { method: "POST", headers: { Authorization: `Bearer ${input.tools!.token}`, "Content-Type": "application/json" }, body: JSON.stringify({ name: "remember", args: { text: "x" } }) });
+    yield { type: "text", text: `answer: ${JSON.stringify(await r.json())}` };
+  };
+
+  it("sends the call out on the turn stream and returns the server's answer to the caller", async () => {
+    let url = "";
+    url = await start(toolRunner(() => url));
+    const r = await fetch(`${url}/turn`, { method: "POST", headers: auth, body: JSON.stringify({ prompt: "p", model: "m" }) });
+    const reader = r.body!.getReader(); const dec = new TextDecoder(); let buf = ""; let call: any;
+    while (!call) { buf += dec.decode((await reader.read()).value); call = buf.split("\n").filter(Boolean).map((l) => JSON.parse(l)).find((l) => l.type === "toolcall"); }
+    expect(call).toMatchObject({ type: "toolcall", name: "remember", args: { text: "x" } });
+    expect((await fetch(`${url}/toolresult`, { method: "POST", headers: auth, body: JSON.stringify({ id: call.id, ok: true, result: "saved" }) })).status).toBe(200);
+    for (;;) { const x = await reader.read(); if (x.done) break; buf += dec.decode(x.value); }
+    expect(buf).toContain('answer: {\\"ok\\":true,\\"result\\":\\"saved\\"}');
+  });
+  it("refuses tool calls without a live turn token and results without the agent token", async () => {
+    const url = await start(async function* () { yield { type: "text", text: "x" }; });
+    expect((await fetch(`${url}/tool`, { method: "POST", headers: { Authorization: "Bearer nope", "Content-Type": "application/json" }, body: "{}" })).status).toBe(401);
+    expect((await fetch(`${url}/tool`, { method: "POST", body: "{}" })).status).toBe(401);
+    expect((await fetch(`${url}/toolresult`, { method: "POST", body: JSON.stringify({ id: "a", ok: true }) })).status).toBe(401);
+    expect((await fetch(`${url}/toolresult`, { method: "POST", headers: auth, body: JSON.stringify({ id: "unknown", ok: true }) })).status).toBe(404);
+  });
+  it("fails a call that gets no answer, and a turn token stops working when the turn ends", async () => {
+    let seen = ""; let url = "";
+    url = await start(async function* (input) {
+      seen = input.tools!.token;
+      const r = await fetch(`${url}/tool`, { method: "POST", headers: { Authorization: `Bearer ${seen}`, "Content-Type": "application/json" }, body: JSON.stringify({ name: "recall", args: {} }) });
+      yield { type: "text", text: JSON.stringify(await r.json()) };
+    }, { toolTimeoutMs: 100 });
+    const r = await fetch(`${url}/turn`, { method: "POST", headers: auth, body: JSON.stringify({ prompt: "p", model: "m" }) });
+    expect(await r.text()).toContain("tool timed out");
+    expect((await fetch(`${url}/tool`, { method: "POST", headers: { Authorization: `Bearer ${seen}`, "Content-Type": "application/json" }, body: JSON.stringify({ name: "recall", args: {} }) })).status).toBe(401);
+  });
+});
+
+describe("mcp server process", () => {
+  let out: string;
+  beforeAll(() => { out = mkdtempSync(join(tmpdir(), "orcie-mcp-")); execFileSync("npx", ["tsc", "-p", "tsconfig.build.json", "--outDir", out], { cwd: join(import.meta.dirname, "..") }); }, 60_000);
+  afterAll(() => rmSync(out, { recursive: true, force: true }));
+
+  it("speaks MCP: lists the tools and forwards a call to the service", async () => {
+    const seen: any[] = [];
+    const { createServer } = await import("node:http");
+    const svc = createServer((req, res) => { let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => { seen.push({ auth: req.headers.authorization, body: JSON.parse(b) }); res.end(JSON.stringify({ ok: true, result: "saved" })); }); });
+    svc.listen(0, "127.0.0.1"); await once(svc, "listening");
+    const child = spawn("node", [join(out, "mcp.js")], { env: { ORCIE_TOOL_URL: `http://127.0.0.1:${(svc.address() as AddressInfo).port}/tool`, ORCIE_TURN_TOKEN: "turn-1", PATH: process.env["PATH"]! } });
+    const lines: any[] = []; let buf = "";
+    child.stdout.on("data", (d) => { buf += d; let i; while ((i = buf.indexOf("\n")) >= 0) { lines.push(JSON.parse(buf.slice(0, i))); buf = buf.slice(i + 1); } });
+    const ask = async (m: object, n: number) => { child.stdin.write(JSON.stringify(m) + "\n"); while (lines.length < n) await new Promise((r) => setTimeout(r, 10)); return lines[n - 1]; };
+    expect((await ask({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } }, 1)).result.serverInfo.name).toBe("orcie");
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+    expect((await ask({ jsonrpc: "2.0", id: 2, method: "tools/list" }, 2)).result.tools.map((t: any) => t.name)).toEqual(TOOLS.map((t) => t.name));
+    const call = await ask({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "remember", arguments: { text: "hi" } } }, 3);
+    expect(call.result).toEqual({ content: [{ type: "text", text: "saved" }], isError: false });
+    expect(seen[0]).toEqual({ auth: "Bearer turn-1", body: { name: "remember", args: { text: "hi" } } });
+    expect((await ask({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "rm_rf", arguments: {} } }, 4)).error.message).toBe("unknown tool");
+    child.kill(); svc.close();
+  }, 30_000);
+});

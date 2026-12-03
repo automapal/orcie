@@ -1,0 +1,50 @@
+import type { Clock, MemoryStore, ToolHandler } from "../ports.js";
+import { isValidId } from "@orcie/contract";
+import { line, neutralize } from "./memory-block.js";
+
+export interface ToolContext { readonly agentId: string; readonly conversationId: string }
+
+const obj = (v: unknown, keys: readonly string[]): Record<string, unknown> => {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) throw new Error("arguments must be an object");
+  for (const k of Object.keys(v)) if (!keys.includes(k)) throw new Error(`unexpected argument: ${k.slice(0, 40)}`);
+  return v as Record<string, unknown>;
+};
+const text = (v: unknown, what: string, max: number): string => {
+  if (typeof v !== "string" || v.trim() === "" || v.length > max) throw new Error(`${what} must be a non-empty string of at most ${max} characters`);
+  return v;
+};
+const count = (v: unknown, def: number, max: number): number => {
+  if (v === undefined) return def;
+  if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > max) throw new Error(`limit must be a whole number from 1 to ${max}`);
+  return v;
+};
+
+/**
+ * Executes the agent's tool calls (D29 allowlist, default deny). The caller is fixed by the running turn, never by an argument,
+ * so an agent can only reach its own notes and its own conversations. Unknown tools and extra arguments are refused.
+ */
+export function createToolHandlers(memory: MemoryStore, clock: Clock): (ctx: ToolContext) => ToolHandler {
+  return (ctx) => async (name, args) => {
+    switch (name) {
+      case "remember": {
+        const a = obj(args, ["text"]);
+        return memory.remember(ctx.agentId, text(a["text"], "text", 2000), clock.now()) ? "saved" : (() => { throw new Error("could not save"); })();
+      }
+      case "recall": {
+        const a = obj(args, ["query", "limit"]);
+        const r = memory.recall(ctx.agentId, text(a["query"], "query", 200), count(a["limit"], 5, 20));
+        const out = [...r.notes.map((n) => `note: ${neutralize(n)}`), ...r.messages.map(line)];
+        return out.length ? out.join("\n") : "nothing found";
+      }
+      case "read_room": {
+        const a = obj(args, ["conversationId", "limit"]);
+        const id = a["conversationId"];
+        const msgs = isValidId(id) ? memory.readRoom(ctx.agentId, id, count(a["limit"], 20, 50)) : undefined;
+        if (!msgs) throw new Error("not a conversation you are part of"); // same answer for unknown and for not yours
+        return msgs.length ? msgs.map(line).join("\n") : "no messages";
+      }
+      default:
+        throw new Error("unknown tool");
+    }
+  };
+}

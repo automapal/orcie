@@ -11,6 +11,7 @@ import { openSqliteSessions } from "../sqlite-sessions.js";
 import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
 import { parseAddMember, parseCreateAgent, parseCreateRoom } from "../../domain/agents.js";
+import { createToolHandlers } from "../../domain/agent-tools.js";
 import { buildMemoryBlock } from "../../domain/memory-block.js";
 import { openSqliteMemory } from "../sqlite-memory.js";
 import type { AgentContainers } from "../../domain/agent-containers.js";
@@ -77,6 +78,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const providers = opts.providers ?? (() => { const r = createProviderRegistry(); r.register(new FakeProvider()); return r; })();
   const sessionStore = openSqliteSessions(opts.dataDir, workspaceId);
   const memory = openSqliteMemory(opts.dataDir, workspaceId);
+  const toolsFor = createToolHandlers(memory, clock);
   const registry = createRouteRegistry();
   for (const p of M1_ROUTES) registry.register(p);
   registry.register(LOCAL_SIGNIN);
@@ -166,7 +168,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const prior = sessionStore.get(agent.id, conversationId);
       const block = buildMemoryBlock(memory, { agentId: agent.id, conversationId, prompt, sessionIsNew: prior === undefined });
       memory.touch(agent.id, conversationId, clock.now());
-      const turn = found.provider.runTurn({ agentId: agent.id, sessionRef: prior?.ref, prompt: block ? `${block}\n\n${prompt}` : prompt, model: agent.model });
+      const turn = found.provider.runTurn({ agentId: agent.id, sessionRef: prior?.ref, prompt: block ? `${block}\n\n${prompt}` : prompt, model: agent.model, onToolCall: toolsFor({ agentId: agent.id, conversationId }) });
       let text = "";
       for await (const ev of turn) if (ev.type === "text") text += ev.text;
       sessionStore.put(agent.id, conversationId, await turn.session, false);
