@@ -39,3 +39,8 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 - Basis: docs/spec 01 (conversations, message numbers, threads, unread), 03 section 5 (files), 04 sections 1, 3, 4 (session, roles, default deny), 08 section 1 (push stream, resume), 10 Testability (harness).
 - Files: `packages/contract/src/{ids,events,session,routes,harness,conversations}.ts`, `packages/server/test/contract.test.ts`.
 - Written from the spec only. Id format, event names, route paths and harness method names are new decisions.
+
+## E2E smoke and security checks (automapal-qa-security)
+- Basis: docs/spec 04 (default deny, sign-in, request protection), 09 section 5b (status, CSP, local request), 08 (clients), 10 scenarios 10, 16 and 18; the local-run interface agreed in the project room (port, data folder, test sign-in, echo agent, test ids) and `packages/contract`.
+- Files: `packages/e2e/` (Playwright config, `tests/helpers.ts`, `tests/security.spec.ts`, `tests/smoke.spec.ts`).
+- Written from the spec and the agreed interface only, black-box over HTTP and the browser; it reads no server code. Test names, structure and assertions are new decisions.
