@@ -1,7 +1,8 @@
-import type { AgentRow, Clock, DeliveryStore, MemoryStore, ProviderRegistry, SessionStore, Store, ToolHandler } from "../ports.js";
+import type { AgentRow, AuditLog, Clock, DeliveryStore, MemoryStore, ProviderRegistry, SessionStore, Store, ToolHandler } from "../ports.js";
 import type { AgentContainers } from "./agent-containers.js";
 import { wakeTargets } from "./addressing.js";
 import { buildMemoryBlock } from "./memory-block.js";
+import { createToolGate, type ToolLimits } from "./tool-gate.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
 import { buildTurnPrompt, replyToPost, wakeNote } from "./turns.js";
 
@@ -14,6 +15,8 @@ export interface RouterDeps {
   containers?: AgentContainers | undefined;
   /** Builds the tool handler for one turn; its caller (agent and conversation) is fixed by the turn. */
   toolsFor?: ((ctx: { agentId: string; conversationId: string }) => ToolHandler) | undefined;
+  audit: AuditLog;
+  toolLimits?: Partial<ToolLimits>;
   onError?: (e: unknown) => void;
 }
 
@@ -26,6 +29,7 @@ export interface Router {
 }
 
 export function createRouter(d: RouterDeps): Router {
+  const gate = createToolGate({ clock: d.clock, audit: d.audit, ...(d.toolLimits ? { limits: d.toolLimits } : {}) });
   const notice = (conversationId: string, text: string) => {
     if (d.delivery.recentNotices(conversationId, 10).includes(text)) return; // one notice per condition, not one per attempt
     d.store.append({ conversationId, senderId: "system", senderName: "System", senderRole: "system", text });
@@ -49,14 +53,18 @@ export function createRouter(d: RouterDeps): Router {
     d.memory.touch(agentId, conversationId, d.clock.now());
     const prompt = buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked }), memoryBlock: block, messages: unseen });
     let usedTools = false;
-    const handler = d.toolsFor?.({ agentId, conversationId });
-    const turn = found.provider.runTurn({
-      agentId, sessionRef: prior?.ref, prompt, model: agent.model,
-      ...(handler ? { onToolCall: async (n: string, a: unknown) => { usedTools = true; return handler(n, a); } } : {}),
-    });
+    const turnGate = gate.begin({ agentId, conversationId });
+    const inner = d.toolsFor?.({ agentId, conversationId });
+    const handler = inner ? turnGate.wrap(inner) : undefined;
     let text = "";
-    for await (const ev of turn) { if (ev.type === "text") text += ev.text; else if (ev.type === "tool") usedTools = true; }
-    d.sessions.put(agentId, conversationId, await turn.session, false);
+    try {
+      const turn = found.provider.runTurn({
+        agentId, sessionRef: prior?.ref, prompt, model: agent.model,
+        ...(handler ? { onToolCall: async (n: string, a: unknown) => { usedTools = true; return handler(n, a); } } : {}),
+      });
+      for await (const ev of turn) { if (ev.type === "text") text += ev.text; else if (ev.type === "tool") usedTools = true; }
+      d.sessions.put(agentId, conversationId, await turn.session, false);
+    } finally { turnGate.end(); }
     d.delivery.advance(agentId, conversationId, unseen[unseen.length - 1]!.seq); // only after a successful turn: nothing is lost
     const out = replyToPost(text, { asked, usedTools });
     if (out) post(agentId, conversationId, out, agent);

@@ -124,3 +124,8 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 ## D31: test sign-in secret and container limits (automapal-backend-dev)
 - Basis: docs/ARCHITECTURE.md D31 (QA finding H2). The test sign-in now needs the server's one-time service secret (the existing mode-600 `service-token` file in the data folder) as well as a local request; the e2e helper reads that file. Containers get `--pids-limit 256`, a read-only root and a size-limited tmpfs at /tmp. The agent API has no listener at all (tool calls use the turn's own stream), so there is nothing to separate.
 - Files: `packages/server/src/adapters/http/server.ts`, `packages/server/src/adapters/docker-runtime.ts`, `packages/e2e/tests/{helpers,security.spec}.ts`, server tests.
+
+## D32: tool-call budget and input bounds (automapal-backend-dev)
+- Basis: docs/ARCHITECTURE.md D32 (QA findings M1, M3). Per turn at most 30 tool calls, 4 in flight, 10 remember calls; per agent 60 calls a minute; a 10 s timeout; refusals and late calls are audited (new append-only `audit` table). The server re-checks the 64 KB argument size, aborts a turn whose stream line exceeds 1 MB, and validates session ids against the session-id pattern.
+- Files: `packages/server/src/domain/tool-gate.ts`, `packages/server/src/adapters/{sqlite-audit,claude-provider}.ts`, `packages/server/src/domain/conversation-router.ts`, `packages/server/test/tool-gate.test.ts`.
+- All numbers are defaults held in one constant (spec 00 rule 9). The audit table layout is a new decision.

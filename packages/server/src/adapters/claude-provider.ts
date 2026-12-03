@@ -2,6 +2,10 @@ import { spawn } from "node:child_process";
 import type { AiProvider, ContainerRuntime, CredentialStore, LoginState, SessionRef, TurnEvent } from "../ports.js";
 
 export const CLAUDE_PROVIDER_ID = "claude";
+/** One NDJSON line from a container is at most this long; longer aborts the turn (D32). */
+export const MAX_LINE_BYTES = 1024 * 1024;
+/** What a session id looks like; anything else from a container is refused (D32). */
+export const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
 const TOKEN_PATTERN = /sk-ant-[A-Za-z0-9_-]{20,}/;
 
 /** Pulls the long-lived subscription token out of the CLI's sign-in output. */
@@ -54,6 +58,7 @@ export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
       const session = new Promise<SessionRef>((res, rej) => { resolveSession = res; rejectSession = rej; });
       session.catch(() => {}); // the stream's own error is the one the caller sees
       async function* events(): AsyncGenerator<TurnEvent> {
+        const abort = new AbortController(); // stops the request when a stream breaks a limit or the caller stops reading
         try {
           const info = await opts.runtime.inspect(input.agentId);
           if (info.state !== "running" || !info.hostPort) throw new Error("agent container is not running");
@@ -62,6 +67,7 @@ export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
           const r = await doFetch(`http://127.0.0.1:${info.hostPort}/turn`, {
             method: "POST",
             headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+            signal: abort.signal,
             body: JSON.stringify({ prompt: input.prompt, model: input.model, ...(input.sessionRef ? { sessionId: input.sessionRef.value } : {}) }),
           });
           if (!r.ok || !r.body) throw new Error(`agent service answered ${r.status}`);
@@ -78,22 +84,31 @@ export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
           const handle = function* (raw: string): Generator<TurnEvent> {
             let l: Line;
             try { l = JSON.parse(raw) as Line; } catch { return; }
-            if (l.type === "session" && typeof l["id"] === "string") sessionValue = l["id"];
+            if (l.type === "session") {
+              if (typeof l["id"] !== "string" || !SESSION_ID.test(l["id"])) throw new Error("agent service sent an invalid session id");
+              sessionValue = l["id"];
+            }
             else if (l.type === "text" && typeof l["text"] === "string") yield { type: "text", text: l["text"] };
             else if (l.type === "tool" && typeof l["name"] === "string") yield { type: "tool", name: l["name"], summary: typeof l["summary"] === "string" ? l["summary"] : "" };
             else if (l.type === "usage") yield { type: "usage", inputTokens: Number(l["inputTokens"]) || 0, outputTokens: Number(l["outputTokens"]) || 0 };
-            else if (l.type === "toolcall" && typeof l["id"] === "string" && typeof l["name"] === "string") runCall(l["id"], l["name"], l["args"]);
+            else if (l.type === "toolcall" && typeof l["id"] === "string" && l["id"].length <= 64 && typeof l["name"] === "string" && l["name"].length <= 40) runCall(l["id"], l["name"], l["args"]);
             else if (l.type === "error") throw new Error(typeof l["message"] === "string" ? l["message"] : "turn failed");
           };
           for await (const chunk of r.body as unknown as AsyncIterable<Uint8Array>) {
             buf += decoder.decode(chunk, { stream: true });
             let nl: number;
-            while ((nl = buf.indexOf("\n")) >= 0) { const raw = buf.slice(0, nl); buf = buf.slice(nl + 1); if (raw) yield* handle(raw); }
+            while ((nl = buf.indexOf("\n")) >= 0) {
+              const raw = buf.slice(0, nl); buf = buf.slice(nl + 1);
+              if (Buffer.byteLength(raw) > MAX_LINE_BYTES) throw new Error("agent stream line too large");
+              if (raw) yield* handle(raw);
+            }
+            if (Buffer.byteLength(buf) > MAX_LINE_BYTES) throw new Error("agent stream line too large"); // no newline in sight: stop buffering
           }
           if (buf.trim()) yield* handle(buf);
           if (!sessionValue) throw new Error("turn ended without a session");
           resolveSession({ providerId: CLAUDE_PROVIDER_ID, value: sessionValue });
         } catch (e) {
+          abort.abort();
           rejectSession(e);
           throw e;
         }

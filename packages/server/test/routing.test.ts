@@ -11,6 +11,7 @@ import { createToolHandlers } from "../src/domain/agent-tools.js";
 import { openSqliteStore } from "../src/adapters/sqlite-store.js";
 import { openSqliteMemory } from "../src/adapters/sqlite-memory.js";
 import { openSqliteSessions } from "../src/adapters/sqlite-sessions.js";
+import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
 import { openSqliteDelivery } from "../src/adapters/sqlite-delivery.js";
 import type { AiProvider, SessionRef, Store, TurnEvent, ToolHandler } from "../src/ports.js";
 
@@ -101,14 +102,15 @@ type Ctx = { agentId: string; prompt: string; session: SessionRef | undefined };
 type Script = (c: Ctx) => string | { text: string; tools: Array<[string, unknown]> } | Error;
 
 let dir: string; let store: Store; let router: Router; let script: Script; let calls: Ctx[]; let tools: ReturnType<typeof createToolHandlers>;
-let handles: { close(): void }[]; let providerLogin: "ok" | "missing"; let n: number;
+let audit: ReturnType<typeof openSqliteAudit>; let handles: { close(): void }[]; let providerLogin: "ok" | "missing"; let n: number;
 const clock = { now: () => new Date(Date.UTC(2026, 11, 3, 12, 0, n++)) };
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "orcie-")); n = 0; calls = []; script = () => "NO_REPLY"; providerLogin = "ok";
   store = openSqliteStore(dir, clock, "w");
   const memory = openSqliteMemory(dir, "w"), sessions = openSqliteSessions(dir, "w"), delivery = openSqliteDelivery(dir, "w");
-  handles = [memory, sessions, delivery];
+  audit = openSqliteAudit(dir, "w");
+  handles = [memory, sessions, delivery, audit];
   let sessionN = 0;
   const provider: AiProvider = {
     id: "scripted", signIn: async () => {}, checkLogin: async () => providerLogin,
@@ -129,7 +131,7 @@ beforeEach(() => {
   };
   const providers = createProviderRegistry(); providers.register(provider);
   tools = createToolHandlers(memory, clock, (a, c, t) => router.post(a, c, t));
-  router = createRouter({ store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), onError: () => {} });
+  router = createRouter({ store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, onError: () => {} });
 });
 afterEach(() => { for (const h of handles) h.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
 

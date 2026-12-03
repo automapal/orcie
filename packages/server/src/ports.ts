@@ -207,3 +207,18 @@ export interface DeliveryStore {
   /** Texts of the newest system notices among the last `window` messages, to avoid repeating a notice. */
   recentNotices(conversationId: string, window: number): string[];
 }
+
+export interface AuditEvent {
+  /** Short dotted name, for example "tool.refused". */
+  readonly kind: string;
+  readonly agentId?: string;
+  readonly conversationId?: string;
+  /** Plain reason or detail; never a secret or message text. */
+  readonly detail: string;
+}
+
+/** Append-only record of refusals and other security-relevant events (spec 04). */
+export interface AuditLog {
+  record(e: AuditEvent, at: Date): void;
+  recent(limit: number): Array<AuditEvent & { at: string }>;
+}

@@ -1,0 +1,27 @@
+import { createRequire } from "node:module";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import type { AuditEvent, AuditLog } from "../ports.js";
+
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+
+export function openSqliteAudit(dataDir: string, workspaceId: string): AuditLog & { close(): void } {
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA busy_timeout = 5000;
+    CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL, agent_id TEXT, conversation_id TEXT, detail TEXT NOT NULL);
+  `);
+  return {
+    record(e, at) {
+      db.prepare("INSERT INTO audit (workspace_id, at, kind, agent_id, conversation_id, detail) VALUES (?,?,?,?,?,?)")
+        .run(workspaceId, at.toISOString(), e.kind.slice(0, 80), e.agentId ?? null, e.conversationId ?? null, e.detail.slice(0, 300));
+    },
+    recent(limit) {
+      return (db.prepare("SELECT at, kind, agent_id, conversation_id, detail FROM audit WHERE workspace_id=? ORDER BY id DESC LIMIT ?").all(workspaceId, Math.max(1, limit)) as Array<{ at: string; kind: string; agent_id: string | null; conversation_id: string | null; detail: string }>)
+        .map((r) => ({ at: r.at, kind: r.kind, detail: r.detail, ...(r.agent_id ? { agentId: r.agent_id } : {}), ...(r.conversation_id ? { conversationId: r.conversation_id } : {}) }));
+    },
+    close: () => db.close(),
+  };
+}

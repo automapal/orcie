@@ -13,6 +13,7 @@ import { parsePostBody } from "../../domain/messages.js";
 import { parseAddMember, parseCreateAgent, parseCreateRoom } from "../../domain/agents.js";
 import { createToolHandlers } from "../../domain/agent-tools.js";
 import { createRouter } from "../../domain/conversation-router.js";
+import { openSqliteAudit } from "../sqlite-audit.js";
 import { openSqliteDelivery } from "../sqlite-delivery.js";
 import { openSqliteMemory } from "../sqlite-memory.js";
 import type { AgentContainers } from "../../domain/agent-containers.js";
@@ -80,8 +81,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const sessionStore = openSqliteSessions(opts.dataDir, workspaceId);
   const memory = openSqliteMemory(opts.dataDir, workspaceId);
   const delivery = openSqliteDelivery(opts.dataDir, workspaceId);
+  const audit = openSqliteAudit(opts.dataDir, workspaceId);
   const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text) => router.post(agentId, conversationId, text));
-  const router = createRouter({ store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
+  const router = createRouter({ store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
   const registry = createRouteRegistry();
   for (const p of M1_ROUTES) registry.register(p);
   registry.register(LOCAL_SIGNIN);
@@ -387,6 +389,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       sessionStore.close();
       memory.close();
       delivery.close();
+      audit.close();
     },
   };
 }
