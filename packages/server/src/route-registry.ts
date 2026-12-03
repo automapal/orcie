@@ -68,8 +68,15 @@ export function isSafePath(path: string): boolean {
   return true;
 }
 
+export interface RouteHit {
+  readonly policy: RoutePolicy;
+  readonly params: Readonly<Record<string, string>>;
+}
+
 export interface RouteRegistry {
   register(policy: RoutePolicy): void;
+  /** The most specific matching policy and its path parameters, or undefined. Unsafe paths never match. */
+  lookup(method: HttpMethod, path: string): RouteHit | undefined;
   /** Unregistered routes resolve to owner-only (default deny). */
   resolve(method: HttpMethod, path: string): { access: Access; registered: boolean };
   /** Throws if any mounted route has no policy entry. */
@@ -93,6 +100,22 @@ export function createRouteRegistry(): RouteRegistry {
       }
       shapes.add(sk);
       policies.set(k, policy);
+    },
+    lookup(method, path) {
+      if (!isSafePath(path)) return undefined;
+      let best: RoutePolicy | undefined;
+      for (const p of policies.values()) {
+        if (p.method !== method || !matches(p.pattern, path)) continue;
+        if (!best || compareSpecificity(p.pattern, best.pattern) < 0) best = p;
+      }
+      if (!best) return undefined;
+      const params: Record<string, string> = {};
+      const pp = best.pattern.split("/");
+      const ps = path.split("/");
+      pp.forEach((seg, i) => {
+        if (seg.startsWith(":")) params[seg.slice(1)] = decodeURIComponent(ps[i] ?? "");
+      });
+      return { policy: best, params };
     },
     resolve(method, path) {
       if (!isSafePath(path)) return { access: "owner", registered: false };

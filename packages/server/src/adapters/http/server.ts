@@ -1,0 +1,291 @@
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { extname, join, resolve, sep } from "node:path";
+import type { AddressInfo } from "node:net";
+import { M1_ROUTES, isValidId, isValidSeq, type RoutePolicy, type SessionBody } from "@orcie/contract";
+import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
+import { openSqliteStore } from "../sqlite-store.js";
+import { FakeAi } from "../fake-ai.js";
+import { parsePostBody } from "../../domain/messages.js";
+import type { AiAdapter, Clock, Store } from "../../ports.js";
+
+export interface ServerOptions {
+  readonly port: number;
+  readonly host?: string;
+  readonly dataDir: string;
+  readonly webDir?: string;
+  /** Test-only fake sign-in as the owner. Refused in public mode and from non-local requests. */
+  readonly testLogin?: boolean;
+  readonly publicMode?: boolean;
+  readonly ai?: AiAdapter;
+  readonly clock?: Clock;
+}
+
+export interface RunningServer {
+  readonly url: string;
+  readonly store: Store;
+  stop(): Promise<void>;
+  /** Waits for background work (the fake agent's replies). */
+  idle(): Promise<void>;
+}
+
+const LOOPBACK_BIND = new Set(["127.0.0.1", "::1", "localhost"]);
+const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
+  "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+  ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".webmanifest": "application/manifest+json",
+};
+const BODY_LIMIT = 64 * 1024;
+const REPLAY_WINDOW = 1000;
+const TEST_LOGIN: RoutePolicy = { method: "POST", pattern: "/api/test-login", access: "local" };
+
+export async function startServer(opts: ServerOptions): Promise<RunningServer> {
+  const host = opts.host ?? "127.0.0.1";
+  if (!LOOPBACK_BIND.has(host)) throw new Error(`refusing to bind ${host}: only a loopback address is allowed until auth lands (M3)`);
+  if (opts.publicMode) {
+    if (opts.testLogin) throw new Error("refusing to start: test login must be off in public mode");
+    throw new Error("refusing to start: public mode is not available before M3");
+  }
+  const clock: Clock = opts.clock ?? { now: () => new Date() };
+  const store = openSqliteStore(opts.dataDir, clock);
+  const ai = opts.ai ?? new FakeAi();
+  const registry = createRouteRegistry();
+  for (const p of M1_ROUTES) registry.register(p);
+  if (opts.testLogin) registry.register(TEST_LOGIN);
+
+  const sessions = new Map<string, { csrf: string }>(); // key: sha256 of the cookie token
+  const hash = (t: string) => createHash("sha256").update(t).digest("hex");
+  const pending = new Set<Promise<void>>();
+  const streams = new Set<ServerResponse>();
+  const webRoot = opts.webDir && existsSync(opts.webDir) ? realpathSync(opts.webDir) : undefined;
+
+  const baseHeaders = (res: ServerResponse) => {
+    res.setHeader("Content-Security-Policy", CSP);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Cache-Control", "no-store");
+  };
+  const send = (res: ServerResponse, status: number, body?: unknown) => {
+    if (body === undefined) { res.writeHead(status, { "Content-Length": 0 }); res.end(); return; }
+    const data = JSON.stringify(body);
+    res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Content-Length": Buffer.byteLength(data) });
+    res.end(data);
+  };
+  const cookieToken = (req: IncomingMessage) => {
+    for (const part of (req.headers.cookie ?? "").split(";")) {
+      const [k, ...v] = part.trim().split("=");
+      if (k === "sid") return v.join("=");
+    }
+    return undefined;
+  };
+  const sessionOf = (req: IncomingMessage) => {
+    const t = cookieToken(req);
+    return t ? sessions.get(hash(t)) : undefined;
+  };
+  const sameToken = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+  const readJson = (req: IncomingMessage): Promise<{ ok: true; value: unknown } | { ok: false; status: number }> =>
+    new Promise((done) => {
+      if (!/^application\/json(\s*;|$)/i.test(req.headers["content-type"] ?? "")) { req.resume(); return done({ ok: false, status: 415 }); }
+      const chunks: Buffer[] = [];
+      let size = 0;
+      req.on("data", (c: Buffer) => {
+        size += c.length;
+        if (size > BODY_LIMIT) { req.destroy(); done({ ok: false, status: 413 }); } else chunks.push(c);
+      });
+      req.on("end", () => {
+        try { done({ ok: true, value: JSON.parse(Buffer.concat(chunks).toString("utf8")) }); } catch { done({ ok: false, status: 400 }); }
+      });
+      req.on("error", () => done({ ok: false, status: 400 }));
+    });
+
+  const notFound = (res: ServerResponse) => send(res, 404, { error: "not_found" });
+
+  function serveStatic(req: IncomingMessage, res: ServerResponse, path: string) {
+    if (!webRoot || (req.method !== "GET" && req.method !== "HEAD")) return notFound(res);
+    let file: string | undefined;
+    if (isSafeStaticPath(path)) {
+      const candidate = resolve(join(webRoot, decodeURIComponent(path)));
+      if (candidate.startsWith(webRoot + sep) && existsSync(candidate) && statSync(candidate).isFile()) {
+        const real = realpathSync(candidate);
+        if (real.startsWith(webRoot + sep)) file = real;
+      }
+    }
+    // Unknown non-API paths get the same shell for every id, so ids are not revealed.
+    file ??= join(webRoot, "index.html");
+    if (!existsSync(file)) return notFound(res);
+    const data = readFileSync(file);
+    res.writeHead(200, { "Content-Type": MIME[extname(file)] ?? "application/octet-stream", "Content-Length": data.length });
+    res.end(req.method === "HEAD" ? undefined : data);
+  }
+
+  function agentReply(conversationId: string, prompt: string) {
+    const p = (async () => {
+      const text = await ai.reply(prompt);
+      store.append({ conversationId, senderId: "ada", senderName: "Ada", senderRole: "agent", text });
+    })().catch(() => undefined).finally(() => pending.delete(p));
+    pending.add(p);
+  }
+
+  function sse(req: IncomingMessage, res: ServerResponse) {
+    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
+    res.write(": ok\n\n");
+    const frame = (id: number, json: string) => `id: ${id}\ndata: ${json}\n\n`;
+    const lastRaw = req.headers["last-event-id"];
+    const last = typeof lastRaw === "string" && /^\d{1,15}$/.test(lastRaw) ? Number(lastRaw) : undefined;
+    let live = true;
+    const queue: Array<[number, string]> = [];
+    const off = store.onEvent((id, json) => { if (live) res.write(frame(id, json)); else queue.push([id, json]); });
+    live = false;
+    const max = store.maxEventId();
+    if (last !== undefined) {
+      const tooNew = last > max;
+      const tooOld = max > 0 && last < store.minEventId() - 1 && max - last > REPLAY_WINDOW;
+      if (tooNew || tooOld) {
+        res.write(frame(max, JSON.stringify({ id: max, type: "resync" })));
+      } else {
+        let cursor = last;
+        for (;;) {
+          const batch = store.eventsAfter(cursor, 200);
+          if (batch.length === 0) break;
+          for (const e of batch) { res.write(frame(e.id, e.json)); cursor = e.id; }
+        }
+        for (const [id, json] of queue) if (id > cursor) res.write(frame(id, json));
+      }
+    }
+    queue.length = 0;
+    live = true;
+    streams.add(res);
+    req.on("close", () => { off(); streams.delete(res); });
+  }
+
+  const server = createServer(async (req, res) => {
+    baseHeaders(res);
+    try {
+      const target = req.url ?? "";
+      const hostHeader = req.headers.host ?? "";
+      if (!target.startsWith("/") || target.startsWith("//") || !LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, ""))) return send(res, 421, { error: "bad_host" });
+      const url = new URL(target, "http://localhost");
+      const path = url.pathname;
+      const method = (req.method ?? "GET") as RoutePolicy["method"];
+
+      if (!path.startsWith("/api/") && path !== "/api") return serveStatic(req, res, path);
+
+      const origin = req.headers.origin;
+      if (origin !== undefined && origin !== `http://${hostHeader}`) return send(res, 403, { error: "bad_origin" });
+
+      const hit = registry.lookup(method, path);
+      const session = sessionOf(req);
+      if (!hit) return session ? notFound(res) : send(res, 401);
+
+      const local = isLocalRequest({
+        remoteAddress: req.socket.remoteAddress, host: hostHeader, headers: req.headers,
+        rawHeaders: req.rawHeaders, requestTarget: target,
+      });
+      const { access } = hit.policy;
+      if (access !== "health") {
+        const allowed = access === "local" ? local || !!session : !!session;
+        if (!allowed) return send(res, 401);
+      }
+      if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy.pattern !== "/api/test-login") {
+        const tok = req.headers["x-csrf-token"];
+        if (!session || typeof tok !== "string" || !sameToken(tok, session.csrf)) return send(res, 403, { error: "csrf" });
+      }
+
+      const key = `${method} ${hit.policy.pattern}`;
+      const id = hit.params["id"];
+      if (id !== undefined && !isValidId(id)) return notFound(res);
+
+      switch (key) {
+        case "GET /api/health": return send(res, 200, { ok: true });
+        case "GET /api/status": return send(res, 200, { version: process.env["ORCIE_VERSION"] ?? "0.0.0", build: process.env["ORCIE_BUILD"] ?? "dev" });
+        case "POST /api/test-login": {
+          if (!local) return send(res, 401);
+          const token = randomBytes(32).toString("base64url");
+          sessions.set(hash(token), { csrf: randomBytes(24).toString("base64url") });
+          res.setHeader("Set-Cookie", `sid=${token}; Path=/; HttpOnly; SameSite=Strict`);
+          return send(res, 200, { ok: true });
+        }
+        case "GET /api/session": {
+          const body: SessionBody = { personId: "owner", displayName: "Owner", role: "owner", secondFactorPassed: true, csrfToken: session!.csrf };
+          return send(res, 200, body);
+        }
+        case "POST /api/session/logout": {
+          const t = cookieToken(req);
+          if (t) sessions.delete(hash(t));
+          res.setHeader("Set-Cookie", "sid=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");
+          return send(res, 204);
+        }
+        case "GET /api/events": return sse(req, res);
+        case "GET /api/conversations": return send(res, 200, { conversations: store.conversations() });
+        case "GET /api/conversations/:id": {
+          const c = store.conversation(id!);
+          return c ? send(res, 200, c) : notFound(res);
+        }
+        case "GET /api/conversations/:id/messages": {
+          const before = url.searchParams.get("before");
+          const limit = url.searchParams.get("limit");
+          const msgs = store.messages(id!, {
+            topOnly: url.searchParams.get("topOnly") === "1",
+            ...(before && isValidSeq(Number(before)) ? { before: Number(before) } : {}),
+            ...(limit && /^\d{1,3}$/.test(limit) ? { limit: Number(limit) } : {}),
+          });
+          if (!msgs) return notFound(res);
+          store.markRead(id!);
+          return send(res, 200, { messages: msgs });
+        }
+        case "POST /api/conversations/:id/messages": {
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const parsed = parsePostBody(body.value);
+          if (!parsed.ok) return send(res, 400, { error: parsed.error });
+          const r = store.append({
+            conversationId: id!, senderId: "owner", senderName: "Owner", senderRole: "owner",
+            text: parsed.value.text, clientMessageId: parsed.value.clientMessageId,
+            ...(parsed.value.parentSeq !== undefined ? { parentSeq: parsed.value.parentSeq } : {}),
+          });
+          if (r.status === "no-conversation" || r.status === "no-parent") return notFound(res);
+          if (r.status === "created" && store.conversation(id!)?.kind === "owner-dm" && r.message.parentSeq === undefined) agentReply(id!, parsed.value.text);
+          return send(res, r.status === "created" ? 201 : 200, { message: r.message, ...(r.thread ? { thread: r.thread } : {}) });
+        }
+        case "GET /api/conversations/:id/threads/:seq": {
+          const seq = Number(hit.params["seq"]);
+          if (!isValidSeq(seq)) return notFound(res);
+          const t = store.thread(id!, seq);
+          return t ? send(res, 200, t) : notFound(res);
+        }
+        default: return send(res, 501, { error: "not_implemented" }); // search and files come later
+      }
+    } catch {
+      if (!res.headersSent) send(res, 500, { error: "internal" });
+    }
+  });
+
+  await new Promise<void>((ok, bad) => { server.once("error", bad); server.listen(opts.port, host, ok); });
+  const addr = server.address() as AddressInfo;
+  const urlHost = host === "::1" ? "[::1]" : host;
+  return {
+    url: `http://${urlHost}:${addr.port}`,
+    store,
+    async idle() { while (pending.size > 0) await Promise.allSettled([...pending]); },
+    async stop() {
+      for (const s of streams) s.end();
+      server.closeAllConnections();
+      await new Promise<void>((ok) => server.close(() => ok()));
+      store.close();
+    },
+  };
+}
+
+function isSafeStaticPath(path: string): boolean {
+  if (path === "/" || path === "") return false;
+  return !path.split("/").slice(1).some((s) => {
+    let d: string;
+    try { d = decodeURIComponent(s); } catch { return true; }
+    return d === ".." || d === "." || d.includes("\\") || d.includes("\0") || d.includes("/") || d.startsWith(".");
+  });
+}

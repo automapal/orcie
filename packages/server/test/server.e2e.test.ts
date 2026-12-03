@@ -1,0 +1,280 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { request as httpRequest } from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+
+let dir: string;
+let srv: RunningServer;
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "orcie-"));
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true });
+});
+afterEach(async () => {
+  await srv.stop();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const j = (r: Response) => r.json() as Promise<any>;
+
+async function login(): Promise<{ cookie: string; csrf: string }> {
+  const r = await fetch(`${srv.url}/api/test-login`, { method: "POST" });
+  expect(r.status).toBe(200);
+  const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+  const me = await j(await fetch(`${srv.url}/api/session`, { headers: { cookie } }));
+  return { cookie, csrf: me.csrfToken };
+}
+const post = (path: string, body: unknown, s: { cookie: string; csrf: string }) =>
+  fetch(`${srv.url}${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf },
+    body: JSON.stringify(body),
+  });
+
+describe("public surface", () => {
+  it("serves health without data and without sign-in", async () => {
+    const r = await fetch(`${srv.url}/api/health`);
+    expect(r.status).toBe(200);
+    expect(await j(r)).toEqual({ ok: true });
+  });
+  it("answers status to a local request, version and build only", async () => {
+    const r = await fetch(`${srv.url}/api/status`);
+    expect(r.status).toBe(200);
+    expect(Object.keys(await j(r)).sort()).toEqual(["build", "version"]);
+  });
+  it("refuses a forwarded status request", async () => {
+    const r = await fetch(`${srv.url}/api/status`, { headers: { "x-forwarded-for": "1.2.3.4" } });
+    expect(r.status).toBe(401);
+  });
+  it("sends the security headers and a static CSP on every response", async () => {
+    const r = await fetch(`${srv.url}/api/health`);
+    expect(r.headers.get("content-security-policy")).toContain("default-src 'self'");
+    expect(r.headers.get("content-security-policy")).not.toMatch(/unsafe-/);
+    expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(r.headers.get("access-control-allow-origin")).toBeNull();
+  });
+  it("answers 401 without a session and the same 401 for a bogus one", async () => {
+    const a = await fetch(`${srv.url}/api/session`);
+    const b = await fetch(`${srv.url}/api/session`, { headers: { cookie: "sid=nope" } });
+    expect(a.status).toBe(401);
+    expect(b.status).toBe(401);
+    expect(await a.text()).toBe(await b.text());
+  });
+  it("treats unregistered routes as owner-only, never a page", async () => {
+    const r = await fetch(`${srv.url}/api/vault`);
+    expect(r.status).toBe(401);
+    const s = await login();
+    const r2 = await fetch(`${srv.url}/api/vault`, { headers: { cookie: s.cookie } });
+    expect(r2.status).toBe(404);
+    expect(r2.headers.get("content-type")).toMatch(/json/);
+  });
+  it("refuses a non-local Host header", async () => {
+    // fetch will not override Host, so speak raw HTTP.
+    const status = await new Promise<number>((ok, bad) => {
+      const u = new URL(srv.url);
+      const req = httpRequest({ host: u.hostname, port: u.port, path: "/api/health", headers: { host: "chat.example.org" } }, (res) => {
+        res.resume();
+        ok(res.statusCode ?? 0);
+      });
+      req.on("error", bad);
+      req.end();
+    });
+    expect([400, 421]).toContain(status);
+  });
+});
+
+describe("conversations and messages", () => {
+  it("lists the seeded conversations for the owner", async () => {
+    const s = await login();
+    const list = await j(await fetch(`${srv.url}/api/conversations`, { headers: { cookie: s.cookie } }));
+    expect(list.conversations.map((c: any) => c.kind).sort()).toEqual(["owner-dm", "room"]);
+  });
+
+  it("stores a post, numbers it, and the fake agent replies in the DM", async () => {
+    const s = await login();
+    const r = await post("/api/conversations/dm-ada/messages", { text: "hello", clientMessageId: "m1" }, s);
+    expect(r.status).toBe(201);
+    const m = await j(r);
+    expect(m.message.seq).toBe(1);
+    expect(m.message.senderRole).toBe("owner");
+    await srv.idle();
+    const msgs = await j(await fetch(`${srv.url}/api/conversations/dm-ada/messages`, { headers: { cookie: s.cookie } }));
+    expect(msgs.messages.map((x: any) => x.seq)).toEqual([1, 2]);
+    expect(msgs.messages[1].senderRole).toBe("agent");
+    expect(msgs.messages[1].text).toContain("hello");
+  });
+
+  it("dedupes a retry with the same clientMessageId and stores one message", async () => {
+    const s = await login();
+    const a = await j(await post("/api/conversations/general/messages", { text: "x", clientMessageId: "dup" }, s));
+    const r = await post("/api/conversations/general/messages", { text: "x", clientMessageId: "dup" }, s);
+    const b = await j(r);
+    expect(r.status).toBe(200);
+    expect(b.message.seq).toBe(a.message.seq);
+    const msgs = await j(await fetch(`${srv.url}/api/conversations/general/messages`, { headers: { cookie: s.cookie } }));
+    expect(msgs.messages).toHaveLength(1);
+  });
+
+  it("rejects forbidden and unknown body fields with 400 and stores nothing", async () => {
+    const s = await login();
+    for (const extra of [{ sender: "x" }, { tainted: false }, { role: "owner" }, { whatever: 1 }]) {
+      const r = await post("/api/conversations/general/messages", { text: "x", clientMessageId: "c1", ...extra }, s);
+      expect(r.status, JSON.stringify(extra)).toBe(400);
+    }
+    const msgs = await j(await fetch(`${srv.url}/api/conversations/general/messages`, { headers: { cookie: s.cookie } }));
+    expect(msgs.messages).toHaveLength(0);
+  });
+
+  it("requires the anti-forgery token on writes and JSON bodies", async () => {
+    const s = await login();
+    const noCsrf = await fetch(`${srv.url}/api/conversations/general/messages`, {
+      method: "POST", headers: { "content-type": "application/json", cookie: s.cookie },
+      body: JSON.stringify({ text: "x", clientMessageId: "c2" }),
+    });
+    expect(noCsrf.status).toBe(403);
+    const notJson = await fetch(`${srv.url}/api/conversations/general/messages`, {
+      method: "POST", headers: { "content-type": "text/plain", cookie: s.cookie, "x-csrf-token": s.csrf }, body: "x",
+    });
+    expect(notJson.status).toBe(415);
+  });
+
+  it("gives the same 404 for a missing, malformed and unsafe conversation id", async () => {
+    const s = await login();
+    const get = (p: string) => fetch(`${srv.url}${p}`, { headers: { cookie: s.cookie } });
+    const a = await get("/api/conversations/nope");
+    const b = await get("/api/conversations/a%20b");
+    const c = await get("/api/conversations/..");
+    expect([a.status, b.status, c.status]).toEqual([404, 404, 404]);
+    expect(await a.text()).toBe(await b.text());
+  });
+
+  it("threads: a reply leaves unread and the last message alone and bumps the parent's count", async () => {
+    const s = await login();
+    const p = await j(await post("/api/conversations/general/messages", { text: "parent", clientMessageId: "p" }, s));
+    const before = await j(await fetch(`${srv.url}/api/conversations`, { headers: { cookie: s.cookie } }));
+    const rr = await post("/api/conversations/general/messages", { text: "reply", clientMessageId: "r", parentSeq: p.message.seq }, s);
+    expect(rr.status).toBe(201);
+    const rep = await j(rr);
+    expect(rep.message.parentSeq).toBe(p.message.seq);
+    const after = await j(await fetch(`${srv.url}/api/conversations`, { headers: { cookie: s.cookie } }));
+    const pick = (l: any) => l.conversations.find((c: any) => c.id === "general");
+    expect(pick(after).lastSeq).toBe(pick(before).lastSeq);
+    expect(pick(after).unread).toBe(pick(before).unread);
+    const top = await j(await fetch(`${srv.url}/api/conversations/general/messages?topOnly=1`, { headers: { cookie: s.cookie } }));
+    expect(top.messages).toHaveLength(1);
+    expect(top.messages[0].replyCount).toBe(1);
+    const th = await j(await fetch(`${srv.url}/api/conversations/general/threads/${p.message.seq}`, { headers: { cookie: s.cookie } }));
+    expect(th.parent.seq).toBe(p.message.seq);
+    expect(th.replies.map((m: any) => m.text)).toEqual(["reply"]);
+  });
+
+  it("refuses a reply whose parent is not in the conversation, storing nothing", async () => {
+    const s = await login();
+    const r = await post("/api/conversations/general/messages", { text: "x", clientMessageId: "o", parentSeq: 99 }, s);
+    expect(r.status).toBe(404);
+    const msgs = await j(await fetch(`${srv.url}/api/conversations/general/messages`, { headers: { cookie: s.cookie } }));
+    expect(msgs.messages).toHaveLength(0);
+  });
+
+  it("keeps stored text raw", async () => {
+    const s = await login();
+    const t = "<img src=x onerror=alert(1)> **b**";
+    await post("/api/conversations/general/messages", { text: t, clientMessageId: "raw" }, s);
+    const msgs = await j(await fetch(`${srv.url}/api/conversations/general/messages`, { headers: { cookie: s.cookie } }));
+    expect(msgs.messages[0].text).toBe(t);
+  });
+});
+
+describe("stream", () => {
+  async function readEvents(headers: Record<string, string>, until: (ev: any[]) => boolean) {
+    const ctl = new AbortController();
+    const r = await fetch(`${srv.url}/api/events`, { headers, signal: ctl.signal });
+    expect(r.headers.get("content-type")).toContain("text/event-stream");
+    const dec = new TextDecoder();
+    const events: any[] = [];
+    let buf = "";
+    const reader = r.body!.getReader();
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline && !until(events)) {
+      const { value, done } = await Promise.race([
+        reader.read(),
+        new Promise<{ value: undefined; done: true }>((res) => setTimeout(() => res({ value: undefined, done: true }), 500)),
+      ]);
+      if (done) break;
+      buf += dec.decode(value);
+      let i: number;
+      while ((i = buf.indexOf("\n\n")) >= 0) {
+        const chunk = buf.slice(0, i);
+        buf = buf.slice(i + 2);
+        const line = chunk.split("\n").find((l) => l.startsWith("data: "));
+        if (line) events.push(JSON.parse(line.slice(6)));
+      }
+    }
+    ctl.abort();
+    return events;
+  }
+
+  it("requires a session", async () => {
+    const r = await fetch(`${srv.url}/api/events`);
+    expect(r.status).toBe(401);
+  });
+
+  it("pushes a message event live, with a growing id", async () => {
+    const s = await login();
+    const got = readEvents({ cookie: s.cookie }, (e) => e.some((x) => x.type === "message"));
+    await new Promise((r) => setTimeout(r, 100));
+    await post("/api/conversations/general/messages", { text: "live", clientMessageId: "l1" }, s);
+    const ev = await got;
+    const m = ev.find((x) => x.type === "message");
+    expect(m.message.text).toBe("live");
+    expect(typeof m.id).toBe("number");
+  });
+
+  it("resumes from Last-Event-ID and replays only what is newer", async () => {
+    const s = await login();
+    await post("/api/conversations/general/messages", { text: "one", clientMessageId: "a" }, s);
+    await post("/api/conversations/general/messages", { text: "two", clientMessageId: "b" }, s);
+    const all = await readEvents({ cookie: s.cookie, "last-event-id": "0" }, (e) => e.filter((x) => x.type === "message").length >= 2);
+    const msgs = all.filter((x) => x.type === "message");
+    expect(msgs.map((x) => x.message.text)).toEqual(["one", "two"]);
+    const rest = await readEvents({ cookie: s.cookie, "last-event-id": String(msgs[0].id) }, (e) => e.length >= 1);
+    expect(rest.filter((x) => x.type === "message").map((x) => x.message.text)).toEqual(["two"]);
+  });
+
+  it("sends resync for an id higher than anything issued", async () => {
+    const s = await login();
+    const ev = await readEvents({ cookie: s.cookie, "last-event-id": "999999" }, (e) => e.length >= 1);
+    expect(ev[0].type).toBe("resync");
+  });
+
+  it("keeps ids growing across a restart on the same data folder", async () => {
+    const s = await login();
+    const first = await j(await post("/api/conversations/general/messages", { text: "a", clientMessageId: "x1" }, s));
+    const before = await readEvents({ cookie: s.cookie, "last-event-id": "0" }, (e) => e.length >= 1);
+    const maxBefore = Math.max(...before.map((e) => e.id));
+    await srv.stop();
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true });
+    const s2 = await login();
+    await post("/api/conversations/general/messages", { text: "b", clientMessageId: "x2" }, s2);
+    const after = await readEvents({ cookie: s2.cookie, "last-event-id": String(maxBefore) }, (e) => e.length >= 1);
+    expect(after.every((e) => e.id > maxBefore)).toBe(true);
+    expect(first.message.seq).toBe(1);
+  });
+});
+
+describe("startup rules", () => {
+  it("refuses test login in public mode", async () => {
+    await expect(startServer({ port: 0, dataDir: dir + "-x", testLogin: true, publicMode: true })).rejects.toThrow(/test login/i);
+  });
+  it("refuses a non-loopback bind", async () => {
+    await expect(startServer({ port: 0, dataDir: dir + "-y", host: "0.0.0.0" })).rejects.toThrow(/loopback/i);
+  });
+  it("has no test-login route when the flag is off", async () => {
+    const off = await startServer({ port: 0, dataDir: dir + "-z" });
+    const r = await fetch(`${off.url}/api/test-login`, { method: "POST" });
+    expect([401, 404]).toContain(r.status);
+    await off.stop();
+    rmSync(dir + "-z", { recursive: true, force: true });
+  });
+});
