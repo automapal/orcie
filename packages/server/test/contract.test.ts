@@ -50,6 +50,8 @@ describe("stream events", () => {
         case "message": return `m${ev.message.seq}`;
         case "conversation": return `c${ev.unread}`;
         case "agent": return ev.status;
+        case "typing": return ev.on ? "typing" : "idle";
+        case "notice": return ev.code;
         case "session-revoked": return "revoked";
         case "resync": return "resync";
         default: return assertNever(ev);
@@ -81,12 +83,32 @@ describe("conversations and threads", () => {
       type: "message",
       thread,
       message: {
-        conversationId: "c1", seq: 8, senderId: "u", senderRole: "owner", text: "hi",
+        conversationId: "c1", seq: 8, senderId: "u", senderName: "Owner", senderRole: "owner", text: "hi", attachments: [],
         createdAt: "2026-12-03T10:00:00Z", tainted: false, parentSeq: 3,
       },
     };
     expect(ev.type === "message" && ev.thread?.replyCount).toBe(2);
     const view: ConversationView = { id: "c1", kind: "room", title: "t", unread: 0, lastSeq: 7, lastMessageAt: null };
     expect(view.lastSeq).toBe(7);
+  });
+});
+
+describe("message view and transient events", () => {
+  it("carries author name, attachments and a work log", () => {
+    const ev: StreamEvent = {
+      id: 3, type: "message",
+      message: {
+        conversationId: "c1", seq: 1, senderId: "a1", senderName: "Ada", senderRole: "agent", text: "done",
+        createdAt: "2026-12-03T10:00:00Z", tainted: false,
+        attachments: [{ url: "/api/files/f1", contentType: "image/png", name: "x.png", size: 10 }],
+        workLog: [{ kind: "tool", tool: "search", text: "searched" }],
+      },
+    };
+    expect(ev.type === "message" && ev.message.attachments[0]?.contentType).toBe("image/png");
+  });
+  it("has typing and notice events with fixed codes", () => {
+    const t: StreamEvent = { id: 4, type: "typing", conversationId: "c1", agentId: "a1", on: true };
+    const n: StreamEvent = { id: 5, type: "notice", conversationId: "c1", code: "paused-fan-out" };
+    expect([t.type, n.type]).toEqual(["typing", "notice"]);
   });
 });
