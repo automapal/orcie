@@ -138,3 +138,57 @@ describe("App unread badges", () => {
     expect(screen.getByTestId("unread-total")).toHaveTextContent("2");
   });
 });
+
+describe("App create agent and room", () => {
+  const agentView = { id: "ann", name: "Ann", kind: "container", providerId: "fake", model: "m", status: "idle", dmId: "dm-ann" };
+  it("creates an agent from the form, then opens its direct message", async () => {
+    window.history.pushState({}, "", "/");
+    const list = [...convs];
+    const api = fakeApi({
+      conversations: vi.fn(async () => list),
+      createAgent: vi.fn(async () => { list.push({ id: "dm-ann", kind: "owner-dm", title: "Ann", unread: 0, lastSeq: 0, lastMessageAt: null }); return agentView; }),
+    });
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
+    fireEvent.click(await screen.findByTestId("new-agent"));
+    fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "Ann" } });
+    fireEvent.click(screen.getByTestId("agent-create"));
+    await waitFor(() => expect(window.location.pathname).toBe("/c/dm-ann"));
+    expect((api.createAgent as unknown as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toEqual({ name: "Ann", providerId: "fake" });
+    expect(screen.queryByTestId("agent-name")).toBeNull();
+  });
+  it("creates a room with the chosen agents, then opens it", async () => {
+    window.history.pushState({}, "", "/");
+    const list = [...convs];
+    const api = fakeApi({
+      conversations: vi.fn(async () => list),
+      agents: vi.fn(async () => [agentView]),
+      createRoom: vi.fn(async () => { const c = { id: "room-new", kind: "room", title: "Crew", unread: 0, lastSeq: 0, lastMessageAt: null }; list.push(c); return c; }),
+    });
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
+    fireEvent.click(await screen.findByTestId("new-room"));
+    fireEvent.click(await screen.findByLabelText("Ann"));
+    fireEvent.change(screen.getByTestId("room-title"), { target: { value: "Crew" } });
+    fireEvent.click(screen.getByTestId("room-create"));
+    await waitFor(() => expect(window.location.pathname).toBe("/c/room-new"));
+    expect((api.createRoom as unknown as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toEqual({ title: "Crew", agentIds: ["ann"] });
+  });
+  it("keeps the form open and shows an error when creation fails", async () => {
+    window.history.pushState({}, "", "/");
+    const { ApiError } = await import("../src/api");
+    const api = fakeApi({ createAgent: vi.fn(async () => { throw new ApiError(400); }) });
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
+    fireEvent.click(await screen.findByTestId("new-agent"));
+    fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "Ann" } });
+    fireEvent.click(screen.getByTestId("agent-create"));
+    expect(await screen.findByTestId("form-error")).toBeInTheDocument();
+    expect(screen.getByTestId("agent-name")).toBeInTheDocument();
+  });
+  it("closes the form when a conversation is picked", async () => {
+    window.history.pushState({}, "", "/");
+    render(<App api={fakeApi()} EventSourceImpl={FakeES as never} pollMs={0} />);
+    fireEvent.click(await screen.findByTestId("new-agent"));
+    expect(screen.getByTestId("agent-name")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByTestId("conversation-item")[0]!);
+    await waitFor(() => expect(screen.queryByTestId("agent-name")).toBeNull());
+  });
+});

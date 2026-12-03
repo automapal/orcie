@@ -33,3 +33,17 @@ body { font: 15px/1.45 system-ui, sans-serif; background: var(--bg); color: var(
   .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .sidebar { border-right: 0; border-bottom: 1px solid var(--line); max-height: 40vh; }
 }
+.new-actions { display: flex; gap: 6px; margin: 8px 0; }
+.sidebar .new { justify-content: center; width: auto; flex: 1; border: 1px solid var(--line); }
+.create-form { max-width: 460px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.create-form h1 { font-size: 16px; margin: 0; }
+.create-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.create-form input[type="text"], .create-form input:not([type]), .create-form select { padding: 8px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.create-form fieldset { border: 1px solid var(--line); border-radius: 6px; }
+.create-form .check { flex-direction: row; align-items: center; gap: 8px; }
+.create-form .actions { display: flex; gap: 8px; }
+.create-form .actions button { padding: 8px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; cursor: pointer; }
+.create-form .actions button:first-child { background: var(--accent); color: #fff; border-color: var(--accent); }
+.create-form .actions button:disabled { opacity: .5; cursor: default; }
+.create-form .error { color: #c0392b; margin: 0; }
+.create-form .hint { color: var(--muted); font-size: 13px; margin: 0; }

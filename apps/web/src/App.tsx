@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { SignedOutError, type Api } from "./api";
 import { Composer } from "./Composer";
+import { CreateAgentForm } from "./CreateAgentForm";
+import { CreateRoomForm } from "./CreateRoomForm";
 import { MessageList } from "./MessageList";
 import { Outbox } from "./outbox";
 import { parseLocation, formatLocation } from "./routes";
@@ -8,7 +10,7 @@ import { resend, sendMessage } from "./send";
 import { Sidebar } from "./Sidebar";
 import { applyEvent, initialState, resyncDone, type StreamState } from "./stream-state";
 import { openStream } from "./stream-client";
-import type { ConversationView, MessageView, StreamEvent } from "./contract";
+import type { AgentView, ConversationView, CreateAgentBody, CreateRoomBody, MessageView, StreamEvent } from "./contract";
 
 export interface AppProps {
   api: Api;
@@ -41,6 +43,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
   const [state, dispatch] = useReducer(reducer, undefined, initialState);
   const [location, setLocation] = useState(() => parseLocation(window.location.pathname));
   const [, bump] = useState(0);
+  const [panel, setPanel] = useState<"none" | "agent" | "room">("none");
+  const [agents, setAgents] = useState<readonly AgentView[]>([]);
   const outbox = useRef(new Outbox());
   const goSignedOut = useCallback(() => { outbox.current.freeze(); dispatch({ type: "reset" }); setConversations([]); setSignedOut(true); }, []);
 
@@ -119,7 +123,32 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
   const unreadFromStream = (c: ConversationView): ConversationView => ({ ...c, unread: c.id === selectedId ? 0 : (state.unread[c.id] ?? c.unread) });
   const shown = useMemo(() => conversations.map(unreadFromStream), [conversations, state.unread, selectedId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  function openById(id: string) {
+    window.history.pushState({}, "", formatLocation({ kind: "conversation", id, seq: undefined }));
+    setLocation({ kind: "conversation", id, seq: undefined });
+  }
+  async function showRoomForm() {
+    setPanel("room");
+    try { setAgents(await api.agents()); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); }
+  }
+  async function createAgent(body: CreateAgentBody) {
+    try {
+      const a = await api.createAgent(body);
+      setConversations(await api.conversations());
+      setPanel("none");
+      openById(a.dmId);
+    } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
+  }
+  async function createRoom(body: CreateRoomBody) {
+    try {
+      const r = await api.createRoom(body);
+      setConversations(await api.conversations());
+      setPanel("none");
+      openById(r.id);
+    } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
+  }
   function open(c: ConversationView) {
+    setPanel("none");
     window.history.pushState({}, "", formatLocation({ kind: "conversation", id: c.id, seq: undefined }));
     setLocation({ kind: "conversation", id: c.id, seq: undefined });
   }
@@ -144,10 +173,12 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
   const unknown = location.kind === "unknown" || (location.kind === "conversation" && !selected);
   return (
     <div className="app">
-      <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} />
+      <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} onNewAgent={() => setPanel("agent")} onNewRoom={() => void showRoomForm()} />
       <main className="chat">
-        {unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}
-        {selected ? (
+        {panel === "agent" ? <CreateAgentForm onCreate={createAgent} onCancel={() => setPanel("none")} /> : null}
+        {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
+        {panel === "none" && unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}
+        {panel === "none" && selected ? (
           <>
             <h1 className="chat-title">{selected.title}</h1>
             <MessageList messages={messages} isOwner pending={outbox.current.pending(selected.id)} />

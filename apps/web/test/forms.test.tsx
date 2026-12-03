@@ -1,0 +1,92 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { ApiError } from "../src/api";
+import { CreateAgentForm } from "../src/CreateAgentForm";
+import { CreateRoomForm } from "../src/CreateRoomForm";
+import type { AgentView } from "../src/contract";
+
+const agent = (id: string, name: string): AgentView => ({ id, name, kind: "container", providerId: "fake", model: "m", status: "idle", dmId: `dm-${id}` });
+
+describe("CreateAgentForm", () => {
+  it("submits the closed body with the chosen provider", async () => {
+    const onCreate = vi.fn(async () => undefined);
+    render(<CreateAgentForm onCreate={onCreate} onCancel={() => undefined} />);
+    fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "Ann the helper" } });
+    fireEvent.click(screen.getByTestId("agent-create"));
+    await waitFor(() => expect(onCreate).toHaveBeenCalledWith({ name: "Ann the helper", providerId: "fake" }));
+  });
+  it("blocks a name the contract would refuse, before any request", () => {
+    const onCreate = vi.fn(async () => undefined);
+    render(<CreateAgentForm onCreate={onCreate} onCancel={() => undefined} />);
+    fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "bad/name" } });
+    expect(screen.getByTestId("agent-create")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("agent-create"));
+    expect(onCreate).not.toHaveBeenCalled();
+    expect(screen.getByTestId("agent-name-hint")).toBeInTheDocument();
+  });
+  it("blocks an empty name and one longer than 40 characters", () => {
+    render(<CreateAgentForm onCreate={async () => undefined} onCancel={() => undefined} />);
+    expect(screen.getByTestId("agent-create")).toBeDisabled();
+    fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "x".repeat(41) } });
+    expect(screen.getByTestId("agent-create")).toBeDisabled();
+  });
+  it("shows its own text for a refused request, never the server's reason", async () => {
+    const onCreate = vi.fn(async () => { throw new ApiError(400); });
+    render(<CreateAgentForm onCreate={onCreate} onCancel={() => undefined} />);
+    fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "Ann" } });
+    fireEvent.click(screen.getByTestId("agent-create"));
+    expect(await screen.findByTestId("form-error")).toHaveTextContent(/name|provider/i);
+  });
+  it("does not submit twice while a request is running", async () => {
+    let release!: () => void;
+    const onCreate = vi.fn(() => new Promise<void>((r) => { release = r; }));
+    render(<CreateAgentForm onCreate={onCreate} onCancel={() => undefined} />);
+    fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "Ann" } });
+    fireEvent.click(screen.getByTestId("agent-create"));
+    fireEvent.click(screen.getByTestId("agent-create"));
+    expect(onCreate).toHaveBeenCalledTimes(1);
+    release();
+  });
+  it("cancels", () => {
+    const onCancel = vi.fn();
+    render(<CreateAgentForm onCreate={async () => undefined} onCancel={onCancel} />);
+    fireEvent.click(screen.getByTestId("form-cancel"));
+    expect(onCancel).toHaveBeenCalled();
+  });
+});
+
+describe("CreateRoomForm", () => {
+  const agents = [agent("a1", "Ann"), agent("b1", "Bob")];
+  it("submits the title and the chosen agents", async () => {
+    const onCreate = vi.fn(async () => undefined);
+    render(<CreateRoomForm agents={agents} onCreate={onCreate} onCancel={() => undefined} />);
+    fireEvent.change(screen.getByTestId("room-title"), { target: { value: "Team" } });
+    fireEvent.click(screen.getByLabelText("Ann"));
+    fireEvent.click(screen.getByTestId("room-create"));
+    await waitFor(() => expect(onCreate).toHaveBeenCalledWith({ title: "Team", agentIds: ["a1"] }));
+  });
+  it("allows a room with no agents", async () => {
+    const onCreate = vi.fn(async () => undefined);
+    render(<CreateRoomForm agents={agents} onCreate={onCreate} onCancel={() => undefined} />);
+    fireEvent.change(screen.getByTestId("room-title"), { target: { value: "Empty" } });
+    fireEvent.click(screen.getByTestId("room-create"));
+    await waitFor(() => expect(onCreate).toHaveBeenCalledWith({ title: "Empty", agentIds: [] }));
+  });
+  it("blocks an empty title and one over 60 characters", () => {
+    render(<CreateRoomForm agents={agents} onCreate={async () => undefined} onCancel={() => undefined} />);
+    expect(screen.getByTestId("room-create")).toBeDisabled();
+    fireEvent.change(screen.getByTestId("room-title"), { target: { value: "x".repeat(61) } });
+    expect(screen.getByTestId("room-create")).toBeDisabled();
+  });
+  it("renders agent names as plain text", () => {
+    render(<CreateRoomForm agents={[agent("a1", "<b>x</b>")]} onCreate={async () => undefined} onCancel={() => undefined} />);
+    expect(document.querySelector("form b")).toBeNull();
+  });
+  it("shows its own text when an agent was not found", async () => {
+    const onCreate = vi.fn(async () => { throw new ApiError(404); });
+    render(<CreateRoomForm agents={agents} onCreate={onCreate} onCancel={() => undefined} />);
+    fireEvent.change(screen.getByTestId("room-title"), { target: { value: "Team" } });
+    fireEvent.click(screen.getByTestId("room-create"));
+    expect(await screen.findByTestId("form-error")).toHaveTextContent(/agent/i);
+  });
+});
