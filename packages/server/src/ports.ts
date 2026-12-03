@@ -112,3 +112,39 @@ export interface CredentialStore {
   remove(kind: "provider" | "connector", name: string): boolean;
   list(kind: "provider" | "connector"): string[];
 }
+
+export interface ContainerSpec {
+  /** Agent id; also names the container (`orcie-<workspace>-<agent>`). */
+  readonly agentId: string;
+  readonly image: string;
+  /** Host folder mounted as the agent's own storage. */
+  readonly storageDir: string;
+  /** Environment for the container, for example the agent token and its own provider's token. Never put on a command line. */
+  readonly env: Readonly<Record<string, string>>;
+  readonly cpus: number;
+  readonly memoryMb: number;
+  /** Port the agent service listens on inside the container; published on loopback only, random host port. */
+  readonly servicePort: number;
+}
+
+export type ContainerState = "running" | "stopped" | "missing";
+
+export interface ContainerInfo {
+  readonly state: ContainerState;
+  readonly image?: string;
+  /** Loopback host port of the agent service, when running. */
+  readonly hostPort?: number;
+}
+
+/** Container runtime behind a swappable port (ARCHITECTURE section 3, item 11). */
+export interface ContainerRuntime {
+  /** Creates and starts the agent's container, replacing a stale one; storage is kept. */
+  ensure(spec: ContainerSpec): Promise<ContainerInfo>;
+  inspect(agentId: string): Promise<ContainerInfo>;
+  stop(agentId: string): Promise<void>;
+  /** Removes the container only; storage stays. */
+  remove(agentId: string): Promise<void>;
+  setLimits(agentId: string, limits: { cpus: number; memoryMb: number }): Promise<void>;
+  logs(agentId: string, tail: number): Promise<string>;
+  exec(agentId: string, argv: readonly string[]): Promise<{ code: number; stdout: string; stderr: string }>;
+}

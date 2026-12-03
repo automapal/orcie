@@ -74,3 +74,8 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 - Basis: docs/spec 01 (conversation kinds, rooms), 02 (agent kinds, hiring basics); docs/ARCHITECTURE.md sections 11, 12, 13 and L1.2.
 - Files: `packages/server/src/domain/agents.ts`, agent and room tables in `adapters/sqlite-store.ts`, handlers in `adapters/http/server.ts`, tests in `packages/server/test/server.e2e.test.ts`.
 - Written from the spec only. Id derivation, route bodies and the fail-closed turn are new decisions.
+
+## ContainerRuntime: Docker CLI adapter and fake (automapal-backend-dev)
+- Basis: docs/ARCHITECTURE.md sections 3 (runtime), 4 (container agent), 13 (provider token mounted only into its own agent) and L1.3; docs/spec 02 sections 3 to 6 (resources, recreate, credentials an agent gets).
+- Files: `packages/server/src/{ports.ts,adapters/docker-runtime.ts,adapters/fake-runtime.ts}`, `packages/server/test/docker-runtime.test.ts`.
+- Written from the spec and architecture only. The container naming, hardening flags (non-root, no capabilities, no-new-privileges, loopback-only publish) and the private env file for secrets are new decisions.

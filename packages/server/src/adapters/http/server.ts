@@ -58,7 +58,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const clock: Clock = opts.clock ?? { now: () => new Date() };
   const store = openSqliteStore(opts.dataDir, clock);
   const providers = opts.providers ?? (() => { const r = createProviderRegistry(); r.register(new FakeProvider()); return r; })();
-  const sessions2 = openSqliteSessions(opts.dataDir);
+  const sessions2 = openSqliteSessions(opts.dataDir, "default");
   const registry = createRouteRegistry();
   for (const p of M1_ROUTES) registry.register(p);
   if (opts.testLogin) registry.register(TEST_LOGIN);
