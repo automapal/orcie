@@ -5,7 +5,7 @@ Agents ask the owner for decisions, approvals and input through a dedicated tool
 ## 1. Request
 Fields: id, agent, kind (decision | approval | input | status/fyi), state (open | snoozed | answered | dismissed | expired | fyi), urgency (low | normal | high),
 title (max 120), body (max 4000), options (2 to 6 labelled choices; ids by position), action (approvals: the exact action text, max 500), optional reference to a task or
-conversation of that agent, created time, expiry (open approvals: 24 hours), answer, taint flag, source. The server sets agent, source, taint, created, state, expiry, id; a
+conversation of that agent, source (v1: agent only; later: schedule, ci), created time, expiry (open approvals: 24 hours), answer, taint flag, source. The server sets agent, source, taint, created, state, expiry, id; a
 request body naming any of them is rejected. A request's text never changes after creation.
 
 ## 2. Agent side
@@ -24,7 +24,7 @@ request body naming any of them is rejected. A request's text never changes afte
 - The answer is delivered as one message into the request's conversation (else the owner's DM with the agent), from the owner, with a tag built by the server naming the request id, title and chosen option; free text goes in raw. If the request was tainted, the answer message is tainted too. Dismiss and expiry post a one-line system notice to the agent.
 
 ## 4. Approvals for hard stops
-Hard stops: spending money; deleting data, repos or accounts; access, permissions or secrets changes; messages to people outside the team.
+**The hard-stop list (single source, referenced from 06):** spending money; deleting data, repositories or accounts; changes to access, permissions, billing or secrets; messages to people outside the team; and, for supervised agents, any action outside their own repositories.
 - Approve creates a **grant** bound to the request id, the agent and the hash of the exact action text. Single use, expires 24 hours after being granted. An open approval expires 24 hours after creation and cannot then be answered.
 - The agent redeems the grant, giving the exact action text. The platform checks: own request, approved, unused, unexpired, hash equal (byte-exact), then marks it used atomically (two concurrent redemptions cannot both succeed). Any other result: refused with a reason.
 - Nothing is ever auto-approved: no default option, no timeout approval, no agent-side approval. A tainted approval can only be approved by the owner tapping it and shows a warning.

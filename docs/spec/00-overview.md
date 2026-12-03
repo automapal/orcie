@@ -1,6 +1,6 @@
 # 00 Overview: what the product is
 
-Status: behavior specification, v1 draft. It says WHAT the product does and what must hold, never how it is coded.
+Status: behavior specification, v1.1 (after first review). It says WHAT the product does and what must hold, never how it is coded.
 Implementers choose their own architecture, names, schemas, wire formats and file layout. Where this spec shows a name, it is a
 suggestion unless it says "must".
 
@@ -59,6 +59,12 @@ one machine the owner controls, be reachable safely over the internet, and be op
 Hosting strangers' workspaces on one process, per-tenant billing, egress filtering of agent traffic, end-to-end encryption of the local
 database, non-subscription AI providers. These are listed as later phases in 09.
 
-## 7. Compatibility
+## 7. Decisions fixed for v1 (from review)
+- **AI tool:** tool-agnostic behind an adapter; v1 ships one adapter for Anthropic's Claude command-line tool with subscription login. Model identifiers are validated strings.
+- **Sign-in:** Google only in v1; a self-hoster registers their own OAuth client (documented). Other providers or passkeys later.
+- **Platforms:** the server and container agents run on macOS and Linux hosts; host-session agents need a terminal multiplexer and are optional. The stack (language, database, container runtime) is the implementers' choice.
+- **Clients:** the web app (installable, phone-friendly) is v1. The native iOS app is a later phase.
+
+## 8. Compatibility
 
 No compatibility with any earlier product is required: no wire format, database or file layout. A migration tool is a separate, later item.

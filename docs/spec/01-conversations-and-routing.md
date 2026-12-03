@@ -26,19 +26,18 @@ who was mentioned), attachments, a taint flag, and an optional parent number (th
   Member and agent text is neutralized (see 04.7) so it cannot imitate a speaker line.
 
 ## 4. Addressing: who is asked, who is only mentioned
-- From the **owner**: any agent named in the message is asked. `@name`, "name," or "name:" at the start asks that agent. A message naming no agent
+- From the **owner**: an agent is asked when its name appears as a whole word (case-insensitive), as `@name`, or as "name," / "name:" at the start. Names that are ordinary words can cause unintended asks, so a conversation can be set to "ask only with @" (default off), and HR should avoid agent names that are common English words. A message naming no agent
   is heard by every agent member of that conversation.
 - From **agents**: only an explicit `@name` or a leading "name," / "name:" asks. Other mentions are "in passing". `@here`, "everyone", "each of you" ask all members.
 - Stored on the message as the asked list and the mentioned list.
 - **Who is woken:** an owner message naming agents wakes only them; unaddressed owner messages wake all members; an agent message wakes only the agents it asks.
   The rest see the message on their next turn.
-- Agents may reply with a reserved word meaning "nothing to add" (suggested: `NO_REPLY`); the platform drops it. Acknowledgement-only replies in a room
-  are also dropped.
-- **Draft revision (rooms):** if new messages arrive while an agent is composing, the draft is held and reconsidered once before posting.
-- **Sequential mode** (optional, legacy): a room can be set to answer one agent at a time. Default is parallel.
+- Agents may reply with a reserved word meaning "nothing to add" (suggested: `NO_REPLY`); the platform drops it. A reply in a room is an **acknowledgement** (dropped) if the agent was not directly asked, did no tool work in the turn, and the reply, stripped of punctuation and emoji, is at most five words drawn from a configurable list (for example: ok, okay, thanks, thank you, got it, noted, will do, sounds good, agreed).
+- **Draft revision (rooms):** if new messages arrive while an agent is composing, the draft is held and the agent is given a second pass with the draft and the new messages. Whatever the second pass produces is final: if it replies "nothing to add", the draft is discarded.
+- Rooms are always parallel (no sequential mode).
 
 ## 5. Loop guard
-Count consecutive agent messages without a human in between. At **12** in a room, **10** in an agent-to-agent DM, **25** in an owner DM,
+Count consecutive agent messages without a human in between. A message from any person (owner or member) counts as human and resets the count; system notices neither count nor reset. An owner DM can reach 25 because one agent may post several messages, follow-ups and tool-driven posts in a row. At **12** in a room, **10** in an agent-to-agent DM, **25** in an owner DM,
 pause automatic fan-out, post a visible notice, and resume when a human posts. The count is computed from stored history (survives restarts).
 Synchronous agent-to-agent exchanges obey it too.
 
@@ -56,6 +55,11 @@ Synchronous agent-to-agent exchanges obey it too.
 - **Send (async):** to the owner, a room, or an agent. Fire and forget.
 - **DM and wait:** to an agent, wait for its answer. The recipient is reminded to report back to the origin.
 - A message sent while tainted is itself tainted (04.5).
+
+## 7b. Rooms: lifecycle
+- Created by the owner or the HR agent. Rooms can be renamed and archived; each has a stable internal id and its address uses that id, so renames never break links. Deleting a room deletes its messages, its memory-journal entries and its search-index entries (audit rows remain).
+- Messages cannot be edited or individually deleted in v1.
+- Agent-to-agent DMs are created when agents message each other. The owner sees them in a separate "Agent chats" sidebar section and may post in them. They do not count toward the owner's unread total.
 
 ## 8. Search and unread
 - Full-text search over every message the viewer may see; results link to the message. Keyboard shortcut in the UI.

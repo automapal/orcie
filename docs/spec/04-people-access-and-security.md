@@ -25,7 +25,7 @@
 | owner | everything | yes | |
 | contributor (member) | granted agents' rooms and granted rooms | text only, only if the owner granted "can send" | anything owner-only |
 | viewer (read-only member) | granted rooms | no | everything owner-only |
-- Grants are per agent and per room. An agent grant gives access to that agent **in rooms only**; the owner's DM with an agent and agent-to-agent DMs are owner-only and look like they do not exist (404) to members.
+- Grants are per room (access) and per agent (may address that agent). An agent grant alone gives nothing: a member sees only rooms explicitly granted, and a room the agent is added to later stays hidden until the owner grants it. Agent grants apply **in granted rooms only**; the owner's DM with an agent and agent-to-agent DMs are owner-only and look like they do not exist (404) to members.
 - "Can send" is a per-person grant, default off; effective only if the server's member-sending switch is on, the person is not read-only, and the conversation is granted.
 - The owner's own record cannot be edited. Role can never be set through the API. Unknown or non-existent ids and ungranted ids give the same 404.
 - Owner-only (never reachable by a member, an agent, or the service token): secrets vault, resources, apps, restart, delete/lay-off, manage panel, live browser control, files outside granted conversations, access management, autonomy, budgets, tasks, requests, audit.
@@ -39,11 +39,11 @@
 - A member's message is stored with the real sender stamped by the platform. Body fields naming the sender, taint or extras are rejected (400). Members: text only, 1 to 8000 characters, 20 per minute and 200 per hour, counted durably.
 - Display names are sanitized: look-alike characters are mapped for comparison; a name equal to the owner, an agent, a room, "user" or "system" gets " (member)"; mixed-script look-alikes are replaced.
 - **Taint:** a message is tainted if a member wrote it, or an agent wrote it while working on something tainted (replies, sends, agent-to-agent). While an agent works on tainted input the platform refuses it: secrets access, hiring/edit tools, reminders and promises, browser help requests, file upload, memory remember/recall, room reading, approvals and any grant redemption. Every refusal is audited.
-- **Server-decided:** the platform decides taint from what it delivered into the turn; the agent cannot declare a turn clean (a forged or missing conversation hint changes nothing). A turn is tainted if its handled messages include a member's. Taint lasts for the rest of that conversation's session. Other conversations are unaffected.
+- **Server-decided:** the platform decides taint from what it delivered into the turn; the agent cannot declare a turn clean (a forged or missing conversation hint changes nothing). A turn is tainted if its handled messages include a member's. Taint lasts for the rest of that conversation's session for that agent. When an owner message ends it, the platform starts a **fresh** session for that agent in that conversation (the earlier context, which holds the member text, is dropped), seeded with recent history in which member messages stay tagged and neutralized. Other conversations are unaffected.
 - **Ends only by the owner:** a conversation stays tainted for an agent until an owner message newer than the latest tainted one has been handled by that agent. Acknowledgements, agent chatter, time and restarts change nothing.
 - Host-session and external agents are conservative: refused while any of their conversations holds an unhandled member message.
 - A member's request can create a **held** task or an owner request; it can never act with owner authority.
-- Each message that a member starts counts against a separate member budget so it cannot consume the owner's budget for that agent.
+- Each turn a member starts counts against a separate per-person member budget (defaults: 100 member-started turns and 1,000,000 tokens per day per person, owner-configurable). It applies whatever the agent's autonomy level.
 
 ## 6. Agent-facing prompt rules
 - The platform writes a **roster** block per conversation (id, sanitized name, role per person), outside any message text.

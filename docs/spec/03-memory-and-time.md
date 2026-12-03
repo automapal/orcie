@@ -6,11 +6,12 @@
 
 ## 2. Long-term memory components
 - **Journal:** every message of every conversation the agent takes part in, including its own replies. It is derived from stored history (rebuilt at startup, appended on every post) so it can never drift from the record. **Tainted messages are never journaled.**
-- **Notes:** a notes document per agent, written by the agent on purpose. Stored on the host, outside the agent's container.
+- **Notes:** a notes document per agent, written by the agent on purpose. Stored where the agent cannot edit them except through the memory tool.
 - **Per-turn memory block** put in front of each turn:
   - the notes and open promises (when the conversation's session is new, or they changed);
   - **possibly related** older messages from other conversations (keyword relevance);
   - **meanwhile** messages from other conversations since this one was last looked at (max 25).
+- **Shared rooms get no private memory:** a turn in any conversation that someone other than the owner can read gets no memory block drawn from owner-only conversations, and recall there is limited to that conversation.
 - **Not given to tainted turns:** a turn handling a member's message gets no long-term block, so the owner's private material cannot leak to a member through the agent.
 
 ## 3. Agent tools for memory (all scoped to the calling agent's own conversations)
@@ -20,7 +21,7 @@
 
 ## 4. Reminders (agent tools)
 - An agent can schedule a reminder to itself: after a delay or at a time, with a note. When due, the platform posts a system message into the agent's DM and wakes it with the note.
-- Reminders survive restarts. The owner can see and cancel them. Refused during a tainted turn.
+- Times are stored in UTC; display and natural-language times use the owner's timezone setting. When a reminder fires for an agent above autonomy "off" it also creates a task with source "reminder". Reminders survive restarts. The owner can see and cancel them. Refused during a tainted turn.
 
 ## 5. Files in conversations
 - The owner can attach files (size limit 25 MB per upload). Members: text only.

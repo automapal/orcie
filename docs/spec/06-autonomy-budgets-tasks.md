@@ -4,7 +4,7 @@
 - Values: **off** (default), **supervised**, **autonomous** (later). Unknown or corrupt values read as off. Stored separately so profile and resource edits can never change it; a re-created agent starts off; only the owner sees it.
 - Only an owner session that passed 2FA can set it. Each real change is audited (from, to); a no-op is not.
 - **off:** nothing in this document applies; the agent only reacts to messages.
-- **supervised:** the agent may work its own task queue, commit, merge its own pull requests and deploy in its own repositories without per-action approval. Hard stops always require owner approval: spending money; deleting data, repos or accounts; access, billing or secrets changes; messages to people outside the team; anything outside its own repositories.
+- **supervised:** the agent may work its own task queue, commit, merge its own pull requests and deploy in its own repositories without per-action approval. Hard stops (the list in 05.4) always require owner approval.
 - **autonomous (later):** supervised plus changing its own prompts and runbooks. Same hard stops.
 - Platform-enforced where possible (secrets, resources, delete stay owner-only whatever the level); otherwise by the agent's instructions.
 

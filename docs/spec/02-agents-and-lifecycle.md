@@ -25,23 +25,23 @@ short identifier of the AI model (validated against a safe pattern).
 - After hiring, the owner can edit role, skills, team, manager, memory seed (applied at once) and tools/resources (need a recreate).
 - **Stop** (cancel running turn, clear queue), **Restart** (the agent process), **change model live** (sent with every turn, no recreate), **Recreate** (new container, same storage).
 - **Startup reconciliation:** any container agent whose container is missing or built from an older image is recreated on its storage.
-- **Resources panel:** CPU, memory, disk and model in one place. CPU and memory change live; disk is a real quota (an image per agent); changes that need a restart ask for confirmation and happen only when the agent is idle. Values persist and are re-applied on every recreate.
+- **Resources panel:** CPU, memory, disk and model in one place. CPU and memory change live; disk is a real, enforced per-agent quota; changes that need a restart ask for confirmation and happen only when the agent is idle. Values persist and are re-applied on every recreate.
 - **Lay off:** needs the agent's name typed as confirmation; offers a workspace archive first and aborts if the archive fails; removes container, storage, disk image; removes it from all rooms; keeps its notes in a retired area; **keeps all conversation history**.
 
 ## 5. Credentials an agent gets
-- Its own platform token (derived from a server secret and its name; invalid after removal). The server derives the sender from it; a spoofed sender field is ignored.
+- Its own platform token: unique, unguessable, revocable, never reused. Removing an agent revokes it; re-hiring a name issues a new one. The server derives the sender from the token; a spoofed sender field is ignored.
 - The owner's AI subscription token (environment variable). API keys are stripped everywhere.
-- Optionally a shared code-hosting credential (read-only mount, read at use time). **Per-agent control:** the owner can exclude agents (for example by name prefix) from receiving it. External and host-session agents never get it.
+- Optionally a code-hosting credential chosen by the owner **per agent or group**, scoped to specific repositories and read-only by default; supervised agents that commit or merge get a write-scoped one for their own repositories only. No credential is shared by default, and the owner can exclude agents (for example by name prefix). External and host-session agents never get it.
 - Agent instructions state the policy for dangerous operations (force-push, deletion, deploys) and the hard stops (06).
 
 ## 6. Health and fleet operations
 - Per-agent health (container running, service answering, last seen, last reply), fleet status and statistics, log access, a shell into a container, a check that every agent can reach its code host, and a doctor command that diagnoses the whole stack.
-- Fleet commands: create, list, send, DM as another agent, log, shell, search, recreate, recreate-all, lay off (with confirmation, no force flag), restart (whole stack, server only, or agents), check, stats, attach, link a host session, status, up, down, autostart.
+- Operator command-line behaviors needed: create and list agents, send a message as the owner, read an agent's log, open a shell in a container, search history, recreate one or all agents, lay off (typed confirmation, no force flag), restart (stack, server only, or agents), health check and statistics, link a host session, status, up, down, autostart. Nothing can post as another agent.
 
 ## 7. Failure behavior
 - A failed turn posts a visible system notice naming the agent and the error; the conversation continues.
 - A turn never loses messages: delivery positions advance only after a successful turn.
-- A turn running when the server restarts is retried from stored state.
+- A turn interrupted by a restart is retried at most twice from stored state. A retry may repeat tool side effects; the agent is told it is a retry and must check before repeating actions.
 
 ## 8. Acceptance (examples)
 - Hire an agent through the wizard; it appears in the sidebar, answers a DM, and survives a restart with memory intact.

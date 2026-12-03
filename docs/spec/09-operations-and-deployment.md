@@ -2,7 +2,7 @@
 
 ## 1. Install and setup (macOS first)
 - **One-command install:** a script that prints what it will do, puts the product in a home folder (overridable), then runs setup.
-- **Setup (idempotent, safe to re-run):** checks prerequisites (git, tmux, Node 22.13+, container runtime, the AI command-line tool), explains each missing one with a fix, asks before installing anything, starts the container runtime, helps the owner save a long-lived subscription token (stored mode 600, outside the repo), optionally shares a code-host login, builds the agent image, starts the server, creates the HR agent. No sudo, nothing deleted.
+- **Setup (idempotent, safe to re-run):** checks prerequisites (git, a container runtime, the AI command-line tool, and a terminal multiplexer only if host sessions are wanted), explains each missing one with a fix, asks before installing anything, starts the container runtime, helps the owner save a long-lived subscription token (stored mode 600, outside the repo), optionally shares a code-host login, builds the agent image, starts the server, creates the HR agent. No sudo, nothing deleted.
 - Commands: status, up, down, restart (whole stack or server only, waits for idle agents unless forced), logs, autostart on/off (login launch), setup (recreate HR if missing), owner sign-in link, 2FA reset.
 - Settings live in one environment file with an allow-list of keys passed to the server and containers. A second isolated stack (trial/tests) uses its own directory, prefix and ports; containers are named with the prefix.
 - The server must always start from its own checkout regardless of the shell's folder (guard against running stale code).
