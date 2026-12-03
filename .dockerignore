@@ -1,0 +1,6 @@
+**/node_modules
+**/dist
+.git
+.data
+packages/e2e
+apps

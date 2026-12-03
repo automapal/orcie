@@ -38,6 +38,15 @@ export function parseClaudeLine(line: string): TurnLine[] {
   return out;
 }
 
+/**
+ * Tools an agent may use in a headless turn (D29, default deny): the built-in file and shell tools it needs inside its own
+ * container, plus the platform's MCP tools by exact name. Anything else is refused. Never a bypass or skip-permissions flag.
+ */
+export const ALLOWED_TOOLS: readonly string[] = [
+  "Read", "Write", "Edit", "Glob", "Grep", "Bash",
+  "mcp__orcie__remember", "mcp__orcie__recall", "mcp__orcie__read_room", "mcp__orcie__send_message", "mcp__orcie__dm_agent",
+];
+
 export interface RunInput { prompt: string; model: string; sessionId?: string | undefined }
 export type Runner = (input: RunInput, signal: AbortSignal) => AsyncIterable<TurnLine>;
 
@@ -51,9 +60,8 @@ export function claudeEnv(src: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 export function claudeArgs(input: RunInput): string[] {
   if (!validModel(input.model)) throw new Error("invalid model");
   if (input.sessionId !== undefined && !validSession(input.sessionId)) throw new Error("invalid session");
-  // The prompt goes through stdin, never argv. Headless runs cannot ask for permission, so edits are pre-approved
-  // inside the container, which is the sandbox boundary.
-  return ["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits", "--model", input.model,
+  // The prompt goes through stdin, never argv. Headless runs cannot ask for permission, so the tools are an explicit allowlist (D29).
+  return ["-p", "--output-format", "stream-json", "--verbose", "--allowedTools", ALLOWED_TOOLS.join(","), "--model", input.model,
     ...(input.sessionId ? ["--resume", input.sessionId] : [])];
 }
 
