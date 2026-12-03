@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, lstatSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isValidId } from "@orcie/contract";
 import type { CredentialStore } from "../ports.js";
@@ -7,7 +7,9 @@ import type { CredentialStore } from "../ports.js";
 export function openFileCredentials(dataDir: string, workspaceId: string): CredentialStore {
   if (!isValidId(workspaceId)) throw new Error("invalid workspace id");
   const root = join(dataDir, "credentials", workspaceId);
+  const KINDS = new Set(["provider", "connector"]);
   const dirFor = (kind: string) => {
+    if (!KINDS.has(kind)) throw new Error("invalid credential kind");
     const d = join(root, kind);
     mkdirSync(d, { recursive: true, mode: 0o700 });
     for (const p of [join(dataDir, "credentials"), root, d]) chmodSync(p, 0o700);
@@ -27,8 +29,10 @@ export function openFileCredentials(dataDir: string, workspaceId: string): Crede
     },
     get(kind, name) {
       const f = fileFor(kind, name);
-      if (!existsSync(f)) return undefined;
-      if ((statSync(f).mode & 0o077) !== 0) throw new Error("credential file permissions too open");
+      let st;
+      try { st = lstatSync(f); } catch { return undefined; }
+      if (!st.isFile()) throw new Error("credential is not a regular file");
+      if ((st.mode & 0o077) !== 0) throw new Error("credential file permissions too open");
       return readFileSync(f, "utf8");
     },
     remove(kind, name) {

@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { chmodSync, symlinkSync, writeFileSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -37,6 +37,21 @@ describe("credential store", () => {
   it("rejects names that could escape the folder", () => {
     const c = openFileCredentials(tmp(), "default");
     for (const n of ["../x", "a/b", "", ".", ".."]) expect(() => c.put("provider", n, "x")).toThrow();
+  });
+  it("accepts only the fixed kinds, so a crafted kind cannot escape the folder", () => {
+    const d = tmp(); const c = openFileCredentials(d, "default"); const bad = "../../x" as any;
+    expect(() => c.put(bad, "n", "s")).toThrow(/kind/);
+    expect(() => c.get(bad, "n")).toThrow(/kind/);
+    expect(() => c.remove(bad, "n")).toThrow(/kind/);
+    expect(() => c.list(bad)).toThrow(/kind/);
+    expect(() => c.put("other" as any, "n", "s")).toThrow(/kind/);
+  });
+  it("refuses a symlink in place of a credential file", () => {
+    const d = tmp(); const c = openFileCredentials(d, "default");
+    c.put("provider", "real", "x");
+    const outside = join(d, "outside"); writeFileSync(outside, "secret", { mode: 0o600 });
+    symlinkSync(outside, join(d, "credentials", "default", "provider", "link"));
+    expect(() => c.get("provider", "link")).toThrow(/regular file/);
   });
   it("refuses to read a file whose mode was loosened", () => {
     const d = tmp(); const c = openFileCredentials(d, "default");
