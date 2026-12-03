@@ -1,6 +1,6 @@
 # 00 Overview: what the product is
 
-Status: behavior specification, v1.1.8. It says WHAT the product does and what must hold, never how it is coded.
+Status: behavior specification, v1.1.9. It says WHAT the product does and what must hold, never how it is coded.
 Implementers choose their own architecture, names, schemas, wire formats and file layout. Where this spec shows a name, it is a
 suggestion unless it says "must".
 
@@ -8,9 +8,11 @@ suggestion unless it says "must".
 
 A self-hosted platform where one operator (the owner) runs a team of AI agents. The owner talks to the agents in a Slack-like chat
 (direct messages, shared rooms, agent-to-agent messages). Each agent is a long-running, sandboxed worker with its own workspace, its own
-long-term memory, optionally its own browser, and the owner's AI-subscription login. The platform keeps the full conversation record,
+long-term memory, optionally its own browser, and the owner's subscription login to the AI provider it runs on. The platform keeps the full conversation record,
 decides who hears what, enforces who may do what, and lets the owner invite a few other people with limited rights. It is meant to run on
-one machine the owner controls, be reachable safely over the internet, and be open source.
+one machine the owner controls, be reachable safely over the internet, and be open source: anyone can check out the repository, run one
+setup command, sign in to at least one AI provider, and get a working platform with its web interface served locally on a port they choose.
+The owner can also bring third-party (commercial) agents into the team; they take part in direct messages and rooms like the owner's own agents.
 
 ## 2. Who uses it
 
@@ -25,6 +27,8 @@ one machine the owner controls, be reachable safely over the internet, and be op
 - **Turn:** one run of an agent that reads the messages it has not seen, may use tools, and produces at most one reply.
 - **Taint:** a flag meaning "this work was influenced by someone without owner authority" (see 04).
 - **Hard stop:** an action an agent must never take without explicit owner approval (see 05, 06).
+- **Provider:** an AI service the owner has a subscription with, reached through its own command-line tool and login (for example Anthropic's Claude). Each provider is one adapter.
+- **Connected agent:** a third-party agent run by another company, reached through a connector; it joins conversations like any other agent (02, 07).
 - **Instance:** one installation. **Workspace** (future): a tenant inside an instance.
 
 ## 4. Design principles (must hold everywhere)
@@ -38,7 +42,8 @@ one machine the owner controls, be reachable safely over the internet, and be op
 7. **Nothing blocks the owner.** The owner's interface stays responsive; long work runs in the background.
 8. **Local first.** All data lives on the owner's machine. Nothing leaves it except what agents or the owner deliberately send.
 9. **Every number is a default.** All numeric limits, windows, counts and sizes in this spec (loop counts, rate limits, budgets, expiries, retry counts, watchdog timings, token estimates) are default values and must be configurable. Tests assert behavior at the configured values.
-10. **Subscription auth only.** Agents use the owner's AI subscription login. API keys are unsupported and stripped from environments.
+10. **Subscription auth only, per provider.** Each agent the platform runs uses one AI provider and the owner's subscription login for that provider. The owner may sign in to several providers. AI-provider API keys are unsupported and stripped from every agent environment. This rule covers AI-provider sign-in only; a connector's own credential is defined in 07.5b.
+11. **One session per agent per conversation.** Every agent, of every kind, has a separate short-term session for each direct message and each room it is in, plus one long-term memory across all of them (03).
 
 ## 5. Capability map (each is specified in a numbered document)
 
@@ -61,7 +66,8 @@ Hosting strangers' workspaces on one process, per-tenant billing, egress filteri
 database, non-subscription AI providers. These are listed as later phases in 09.
 
 ## 7. Decisions fixed for v1 (from review)
-- **AI tool:** tool-agnostic behind an adapter; v1 ships one adapter for Anthropic's Claude command-line tool with subscription login. Model identifiers are validated strings.
+- **AI tool:** provider-agnostic behind an adapter. Setup needs at least one provider; each agent names its provider and model. v1 ships the adapter for Anthropic's Claude command-line tool with subscription login; further subscription providers are added as adapters without changes to conversations, routing or memory. Model identifiers are validated strings.
+- **Connected agents:** a connector interface ships in v1; individual third-party connectors are added one by one (07.5b).
 - **Sign-in:** Google only in v1; a self-hoster registers their own OAuth client (documented). Other providers or passkeys later.
 - **Platforms:** the server and container agents run on macOS and Linux hosts; host-session agents need a terminal multiplexer and are optional. The stack (language, database, container runtime) is the implementers' choice.
 - **Clients:** the web app (installable, phone-friendly) is v1. The native iOS app is a later phase.
