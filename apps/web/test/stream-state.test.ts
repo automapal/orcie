@@ -60,3 +60,28 @@ describe("stream state", () => {
     expect(s.messages["r"]!.filter((m) => m.parentSeq === undefined).map((m) => m.seq)).toEqual([1]);
   });
 });
+
+describe("control events are not subject to the id check", () => {
+  it("honours a resync whose id is below lastEventId (ids may restart after a server restart)", () => {
+    let s = applyEvent(initialState(), ev(500, msg("r", 1)));
+    s = applyEvent(s, { id: 3, type: "resync" });
+    expect(s.needsResync).toBe(true);
+    expect(s.lastEventId).toBe(3); // resume from the server's new numbering
+  });
+  it("honours session-revoked whose id is below lastEventId", () => {
+    let s = applyEvent(initialState(), ev(500, msg("r", 1)));
+    s = applyEvent(s, { id: 2, type: "session-revoked" });
+    expect(s.revoked).toBe(true);
+    expect(s.messages["r"]).toBeUndefined();
+  });
+  it("still ignores an ordinary event with a lower id", () => {
+    const s = applyEvent(initialState(), ev(500, msg("r", 1)));
+    expect(applyEvent(s, ev(2, msg("r", 2)))).toBe(s);
+  });
+  it("takes events with the new numbering after a resync", () => {
+    let s = applyEvent(initialState(), ev(500, msg("r", 1)));
+    s = applyEvent(s, { id: 3, type: "resync" });
+    s = applyEvent(s, ev(4, msg("r", 2)));
+    expect(s.messages["r"]!.map((m) => m.seq)).toEqual([1, 2]);
+  });
+});

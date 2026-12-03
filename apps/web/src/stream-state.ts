@@ -24,6 +24,10 @@ function insertMessage(list: readonly MessageView[], m: MessageView): readonly M
 
 export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
   if (state.revoked) return state; // nothing after a revoke is trusted
+  // Control events act whatever their id: after a server restart the ids can restart lower, and
+  // ignoring a resync or a revoke because of that would leave stale data on screen.
+  if (ev.type === "session-revoked") return { ...initialState(), lastEventId: ev.id, revoked: true };
+  if (ev.type === "resync") return { ...state, lastEventId: ev.id, needsResync: true };
   if (ev.id <= state.lastEventId) return state; // already seen
   const base = { ...state, lastEventId: ev.id };
   switch (ev.type) {
@@ -35,11 +39,8 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
       return { ...base, unread: { ...state.unread, [ev.conversationId]: ev.unread } };
     case "agent":
       return { ...base, agents: { ...state.agents, [ev.agentId]: ev.status } };
-    case "session-revoked":
-      return { ...initialState(), lastEventId: ev.id, revoked: true };
-    case "resync":
-      return { ...base, needsResync: true };
     default:
+      // session-revoked and resync returned above, so only the cases above can reach here.
       return assertNever(ev);
   }
 }

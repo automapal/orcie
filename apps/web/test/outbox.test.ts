@@ -38,3 +38,27 @@ describe("outbox (a message the user sent is never lost)", () => {
     expect(o.pending("r")).toHaveLength(1);
   });
 });
+
+describe("outbox after the session is revoked", () => {
+  it("keeps the text visible but sends nothing", () => {
+    const o = new Outbox();
+    const id = o.add("r", "keep me");
+    o.fail(id, "network");
+    o.freeze();
+    o.retry(id);
+    expect(o.pending("r")[0]).toMatchObject({ text: "keep me", state: "failed" });
+    expect(o.isFrozen()).toBe(true);
+  });
+  it("refuses new messages while frozen", () => {
+    const o = new Outbox();
+    o.freeze();
+    expect(() => o.add("r", "x")).toThrow();
+  });
+  it("lists nothing as ready to send while frozen", () => {
+    const o = new Outbox();
+    o.add("r", "a");
+    expect(o.ready()).toHaveLength(1);
+    o.freeze();
+    expect(o.ready()).toHaveLength(0);
+  });
+});

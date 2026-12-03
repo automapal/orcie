@@ -12,8 +12,18 @@ export interface Pending {
 export class Outbox {
   private items: Pending[] = [];
   private counter = 0;
+  private frozen = false;
+
+  /** After a revoked session: keep the text visible for copying, but never send it. */
+  freeze(): void { this.frozen = true; }
+  isFrozen(): boolean { return this.frozen; }
+  /** Messages that may be sent now. Nothing while frozen. */
+  ready(): readonly Pending[] {
+    return this.frozen ? [] : this.items.filter((p) => p.state === "sending");
+  }
 
   add(conversationId: string, text: string): string {
+    if (this.frozen) throw new Error("signed out: nothing can be sent");
     const clientId = `local-${++this.counter}`;
     this.items.push({ clientId, conversationId, text, state: "sending" });
     return clientId;
@@ -26,6 +36,7 @@ export class Outbox {
     if (p) { p.state = "failed"; p.error = error; }
   }
   retry(clientId: string): void {
+    if (this.frozen) return;
     const p = this.items.find((x) => x.clientId === clientId);
     if (p) { p.state = "sending"; delete p.error; }
   }
