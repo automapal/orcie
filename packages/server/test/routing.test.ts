@@ -401,3 +401,36 @@ describe("taint (D30, spec 04.5)", () => {
     dl.close(); s2.close(); rmSync(d2, { recursive: true, force: true });
   });
 });
+
+describe("typing events (web-ui design §8.1)", () => {
+  const events = () => {
+    const seen: any[] = [];
+    store.onEvent((_id, json) => seen.push(JSON.parse(json)));
+    return seen;
+  };
+  it("brackets every turn with typing on and off, around the reply", async () => {
+    const { ada } = world();
+    const seen = events();
+    script = () => "hello";
+    owner(ada.dmId, "hi"); await router.idle();
+    const kinds = seen.filter((e) => e.type === "typing" || (e.type === "message" && e.message.senderId === "ada"))
+      .map((e) => (e.type === "typing" ? `typing:${e.on}` : "reply"));
+    expect(kinds).toEqual(["typing:true", "reply", "typing:false"]);
+    expect(seen.find((e) => e.type === "typing")).toMatchObject({ conversationId: ada.dmId, agentId: "ada" });
+  });
+  it("sends typing off when the turn fails", async () => {
+    const { ada } = world();
+    const seen = events();
+    script = () => new Error("provider broke");
+    owner(ada.dmId, "hi"); await router.idle();
+    const t = seen.filter((e) => e.type === "typing").map((e) => e.on);
+    expect(t).toEqual([true, false]);
+  });
+  it("sends no typing when the agent stays silent and nothing ran", async () => {
+    const { ada } = world();
+    const seen = events();
+    providerLogin = "missing"; // fail closed before any turn
+    owner(ada.dmId, "hi"); await router.idle();
+    expect(seen.filter((e) => e.type === "typing")).toEqual([]);
+  });
+});

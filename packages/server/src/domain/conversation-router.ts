@@ -61,29 +61,35 @@ export function createRouter(d: RouterDeps): Router {
       notice(conversationId, `${agent.name} cannot answer: its AI provider is ${found.reason === "unknown-provider" ? "not available" : "not signed in"}.`);
       return;
     }
-    await d.containers?.ensure(agentId); // recreates a missing or outdated container before the turn (02.4)
-    const prior = d.sessions.get(agentId, conversationId);
-    const block = tainted ? "" : buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew: prior === undefined });
-    const prompt = buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked }), memoryBlock: block, messages: unseen });
-    let usedTools = false;
-    const ownerOnly = kind === "owner-dm" && !tainted && unseen.length > 0 && unseen.every((m) => m.senderRole === "owner" && !m.tainted);
-    const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly };
-    const turnGate = gate.begin(ctx);
-    const inner = d.toolsFor?.(ctx);
-    const handler = inner ? turnGate.wrap(inner) : undefined;
-    let text = "";
+    // The UI's "working" line (web-ui design §8.1): on for every turn that runs, off however it ends.
+    d.store.publishEvent({ type: "typing", conversationId, agentId, on: true });
     try {
-      const turn = found.provider.runTurn({
-        agentId, sessionRef: prior?.ref, prompt, model: agent.model,
-        ...(handler ? { onToolCall: async (n: string, a: unknown) => { usedTools = true; return handler(n, a); } } : {}),
-      });
-      for await (const ev of turn) { if (ev.type === "text") text += ev.text; else if (ev.type === "tool") usedTools = true; }
-      d.sessions.put(agentId, conversationId, await turn.session, false);
-    } finally { turnGate.end(); }
-    d.delivery.advance(agentId, conversationId, unseen[unseen.length - 1]!.seq); // only after a successful turn: nothing is lost
-    d.memory.touch(agentId, conversationId, d.clock.now()); // "last looked at" moves only with the position, so a failed turn loses no 'meanwhile' lines
-    const out = replyToPost(text, { asked, usedTools });
-    if (out) post(agentId, conversationId, out, tainted, agent);
+      await d.containers?.ensure(agentId); // recreates a missing or outdated container before the turn (02.4)
+      const prior = d.sessions.get(agentId, conversationId);
+      const block = tainted ? "" : buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew: prior === undefined });
+      const prompt = buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked }), memoryBlock: block, messages: unseen });
+      let usedTools = false;
+      const ownerOnly = kind === "owner-dm" && !tainted && unseen.length > 0 && unseen.every((m) => m.senderRole === "owner" && !m.tainted);
+      const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly };
+      const turnGate = gate.begin(ctx);
+      const inner = d.toolsFor?.(ctx);
+      const handler = inner ? turnGate.wrap(inner) : undefined;
+      let text = "";
+      try {
+        const turn = found.provider.runTurn({
+          agentId, sessionRef: prior?.ref, prompt, model: agent.model,
+          ...(handler ? { onToolCall: async (n: string, a: unknown) => { usedTools = true; return handler(n, a); } } : {}),
+        });
+        for await (const ev of turn) { if (ev.type === "text") text += ev.text; else if (ev.type === "tool") usedTools = true; }
+        d.sessions.put(agentId, conversationId, await turn.session, false);
+      } finally { turnGate.end(); }
+      d.delivery.advance(agentId, conversationId, unseen[unseen.length - 1]!.seq); // only after a successful turn: nothing is lost
+      d.memory.touch(agentId, conversationId, d.clock.now()); // "last looked at" moves only with the position, so a failed turn loses no 'meanwhile' lines
+      const out = replyToPost(text, { asked, usedTools });
+      if (out) post(agentId, conversationId, out, tainted, agent);
+    } finally {
+      d.store.publishEvent({ type: "typing", conversationId, agentId, on: false });
+    }
   }
 
   const scheduler: Scheduler = createScheduler(runTurn, (e, agentId, conversationId) => {

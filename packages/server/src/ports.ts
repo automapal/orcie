@@ -58,6 +58,8 @@ export interface Store {
   maxEventId(): number;
   minEventId(): number;
   onEvent(listener: (id: number, json: string) => void): () => void;
+  /** Puts a platform event (typing, agent status, activity) on the stream, with the next event id. */
+  publishEvent(event: { type: "typing" | "agent" | "activity"; [k: string]: unknown }): void;
   close(): void;
 }
 

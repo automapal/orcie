@@ -227,6 +227,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     minEventId() {
       return (q("SELECT COALESCE(MIN(id),0) AS n FROM events WHERE workspace_id=?").get(workspaceId) as { n: number }).n;
     },
+    publishEvent(event) { publish(event); },
     onEvent(l) { listeners.add(l); return () => listeners.delete(l); },
     close() { db.close(); },
   };
