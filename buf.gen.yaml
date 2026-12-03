@@ -1,0 +1,16 @@
+# Code generation for the central model (ARCHITECTURE section 10, D18).
+# Local plugins only: remote plugins are forbidden (they send the schema out and run unpinned code).
+# Pinned versions: buf and protoc-gen-es come from the root package-lock (exact versions in
+# package.json); the Python output comes from protoc's built-in generator, pinned in tools/versions.env.
+version: v2
+inputs:
+  - directory: proto
+clean: true
+plugins:
+  - local: node_modules/.bin/protoc-gen-es
+    out: packages/contract/gen
+    opt:
+      - target=ts
+      - import_extension=js
+  - protoc_builtin: python
+    out: py/orcie_contract/gen

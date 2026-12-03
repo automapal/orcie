@@ -1,0 +1,9 @@
+syntax = "proto3";
+
+package orcie.v1;
+
+// Status route body: release version and build id, nothing else (spec 10 scenario 30, D15).
+message StatusBody {
+  string version = 1;
+  string build = 2;
+}

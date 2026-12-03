@@ -1,0 +1,7 @@
+{
+  "personId": "p_m1",
+  "displayName": "Ada (member)",
+  "role": "member",
+  "secondFactorPassed": false,
+  "csrfToken": "c_0123456789abcdef"
+}

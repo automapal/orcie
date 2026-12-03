@@ -39,3 +39,8 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 - Basis: docs/spec 01 (conversations, message numbers, threads, unread), 03 section 5 (files), 04 sections 1, 3, 4 (session, roles, default deny), 08 section 1 (push stream, resume), 10 Testability (harness).
 - Files: `packages/contract/src/{ids,events,session,routes,harness,conversations}.ts`, `packages/server/test/contract.test.ts`.
 - Written from the spec only. Id format, event names, route paths and harness method names are new decisions.
+
+## Proto toolchain and golden files (M0, D18)
+- Author: automapal-commander, 2026-12-03.
+- Basis: ARCHITECTURE.md v0.3 section 10 and the hand-written contract in `packages/contract/src` (itself written from the spec). `proto/orcie/v1/status.proto` and `files.proto` mirror `StatusBody` and `UploadResponse`; the golden JSON files in `golden/v1` were written from the hand-written types and made-up values.
+- Generated code (`packages/contract/gen`, `py/orcie_contract/gen`) is produced by `tools/gen.sh` with the pinned versions in `tools/versions.env`; do not edit it by hand.

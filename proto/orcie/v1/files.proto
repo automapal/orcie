@@ -1,0 +1,13 @@
+syntax = "proto3";
+
+package orcie.v1;
+
+// Upload response: final address and the type the server detected from the bytes (spec 03 section 5, D15).
+message UploadResponse {
+  // Same-origin path under the API prefix.
+  string url = 1;
+  // Detected from the file's bytes, never the client's declared type.
+  string content_type = 2;
+  string name = 3;
+  uint32 size = 4;
+}

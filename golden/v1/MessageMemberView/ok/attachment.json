@@ -1,0 +1,17 @@
+{
+  "conversationId": "c_room1",
+  "seq": 46,
+  "senderId": "p_owner",
+  "senderName": "Owner",
+  "senderRole": "owner",
+  "text": "**hi** <b>x</b>",
+  "createdAt": "2026-12-03T15:04:05.000Z",
+  "attachments": [
+    {
+      "url": "/api/files/f_01",
+      "contentType": "image/png",
+      "name": "chart.png",
+      "size": 20480
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "conversationId": "c_room1",
+  "seq": 43,
+  "senderId": "a_hr",
+  "senderName": "hr",
+  "senderRole": "agent",
+  "text": "**hi** <b>x</b>",
+  "createdAt": "2026-12-03T15:04:05.000Z",
+  "attachments": [],
+  "tainted": false,
+  "clientMessageId": "0b6f8a52-3c1d-4e8a-9f20-6d1b2c3a4e5f",
+  "workLog": [
+    {
+      "kind": "shell",
+      "text": "x"
+    }
+  ]
+}

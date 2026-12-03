@@ -1,0 +1,11 @@
+{
+  "conversationId": "c_room1",
+  "seq": 43,
+  "senderId": "a_hr",
+  "senderName": "hr",
+  "senderRole": "system",
+  "text": "**hi** <b>x</b>",
+  "createdAt": "2026-12-03T15:04:05.000Z",
+  "attachments": [],
+  "noticeCode": "budget-stop"
+}
