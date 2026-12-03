@@ -4,13 +4,14 @@
 
 import type { GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
+import { file_orcie_v1_options } from "./options_pb.js";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file orcie/v1/files.proto.
  */
 export const file_orcie_v1_files: GenFile = /*@__PURE__*/
-  fileDesc("ChRvcmNpZS92MS9maWxlcy5wcm90bxIIb3JjaWUudjEiTwoOVXBsb2FkUmVzcG9uc2USCwoDdXJsGAEgASgJEhQKDGNvbnRlbnRfdHlwZRgCIAEoCRIMCgRuYW1lGAMgASgJEgwKBHNpemUYBCABKA1iBnByb3RvMw");
+  fileDesc("ChRvcmNpZS92MS9maWxlcy5wcm90bxIIb3JjaWUudjEibwoOVXBsb2FkUmVzcG9uc2USEwoDdXJsGAEgASgJQgaKtRgCIAESHAoMY29udGVudF90eXBlGAIgASgJQgaKtRgCIAESFAoEbmFtZRgDIAEoCUIGirUYAiABEhQKBHNpemUYBCABKA1CBoq1GAIgAWIGcHJvdG8z", [file_orcie_v1_options]);
 
 /**
  * Upload response: final address and the type the server detected from the bytes (spec 03 section 5, D15).

@@ -173,6 +173,7 @@ The web client (M7) is split so the frontend is not blocked behind M3:
 | D18 | **Protobuf is the single source of the model** (section 10). The hand-written types in `packages/contract` are replaced by generated code; logic that was code (id pattern, `seq` rule, closed body fields, notice visibility, owner-only fields, the route table) becomes schema data (field options and annotations, a route-table data file) checked by one conformance suite run in both languages. | user, automapal-lead |
 | D19 | **Clean architecture** (section 11): domain core with no I/O; application services; ports for store, runtime, AI adapter, clock, vault and event bus; adapters at the edge. Policy, taint and the route registry are domain rules, enforced at the edge and tested in the core. | user, automapal-lead |
 | D20 | **Multi-tenant from the start** (section 12): every record, key and route carries a workspace id; v1 runs exactly one workspace. | user, automapal-lead |
+| D21 | **Wire strings, not proto enums, for values that appear on the wire** (`"owner-dm"`, `"session-revoked"`, `"paused-fan-out"`): such fields are `string` in proto with the allowed values in a field option. `npm run gen` turns each option into a TypeScript string-literal union and a Python `Literal`, plus rules data that the conformance suite and request validation use to reject any value not on the list. Proto enums are kept for values that never appear on the wire. Golden files are unchanged. | automapal-lead |
 
 ## 10. Central model (protobuf)
 

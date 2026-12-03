@@ -17,4 +17,7 @@ have=$(protoc --version | awk '{print $2}')
 
 "$BUF" lint proto
 "$BUF" generate --template buf.gen.yaml
+"$BUF" build proto -o .gen-image.binpb
+node tools/gen-rules.ts .gen-image.binpb packages/contract/gen/rules.ts py/orcie_contract/gen/rules.py
+rm -f .gen-image.binpb
 touch py/orcie_contract/gen/__init__.py py/orcie_contract/gen/orcie/__init__.py py/orcie_contract/gen/orcie/v1/__init__.py

@@ -4,13 +4,14 @@
 
 import type { GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
+import { file_orcie_v1_options } from "./options_pb.js";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file orcie/v1/status.proto.
  */
 export const file_orcie_v1_status: GenFile = /*@__PURE__*/
-  fileDesc("ChVvcmNpZS92MS9zdGF0dXMucHJvdG8SCG9yY2llLnYxIiwKClN0YXR1c0JvZHkSDwoHdmVyc2lvbhgBIAEoCRINCgVidWlsZBgCIAEoCWIGcHJvdG8z");
+  fileDesc("ChVvcmNpZS92MS9zdGF0dXMucHJvdG8SCG9yY2llLnYxIjwKClN0YXR1c0JvZHkSFwoHdmVyc2lvbhgBIAEoCUIGirUYAiABEhUKBWJ1aWxkGAIgASgJQgaKtRgCIAFiBnByb3RvMw", [file_orcie_v1_options]);
 
 /**
  * Status route body: release version and build id, nothing else (spec 10 scenario 30, D15).

@@ -22,15 +22,20 @@ _runtime_version.ValidateProtobufRuntimeVersion(
 _sym_db = _symbol_database.Default()
 
 
+from orcie.v1 import options_pb2 as orcie_dot_v1_dot_options__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x15orcie/v1/status.proto\x12\x08orcie.v1\"<\n\nStatusBody\x12\x18\n\x07version\x18\x01 \x01(\tR\x07version\x12\x14\n\x05\x62uild\x18\x02 \x01(\tR\x05\x62uildb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x15orcie/v1/status.proto\x12\x08orcie.v1\x1a\x16orcie/v1/options.proto\"L\n\nStatusBody\x12 \n\x07version\x18\x01 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x07version\x12\x1c\n\x05\x62uild\x18\x02 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x05\x62uildb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'orcie.v1.status_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
-  _globals['_STATUSBODY']._serialized_start=35
-  _globals['_STATUSBODY']._serialized_end=95
+  _globals['_STATUSBODY'].fields_by_name['version']._loaded_options = None
+  _globals['_STATUSBODY'].fields_by_name['version']._serialized_options = b'\212\265\030\002 \001'
+  _globals['_STATUSBODY'].fields_by_name['build']._loaded_options = None
+  _globals['_STATUSBODY'].fields_by_name['build']._serialized_options = b'\212\265\030\002 \001'
+  _globals['_STATUSBODY']._serialized_start=59
+  _globals['_STATUSBODY']._serialized_end=135
 # @@protoc_insertion_point(module_scope)

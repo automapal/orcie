@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package orcie.v1;
+
+import "google/protobuf/descriptor.proto";
+
+// Wire rules carried as schema data (ARCHITECTURE section 10, D18, D21). `npm run gen` turns them
+// into TypeScript and Python types and into rules data that both languages validate against.
+message FieldRules {
+  // The field is a string on the wire and must be one of these values (D21).
+  repeated string allowed = 1;
+  // The string must match this regular expression (full match).
+  string pattern = 2;
+  // Integer fields: smallest allowed value.
+  optional uint32 min = 3;
+  // Must be present on the wire.
+  bool required = 4;
+}
+
+extend google.protobuf.FieldOptions {
+  FieldRules rules = 50001;
+}
