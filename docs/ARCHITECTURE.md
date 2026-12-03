@@ -209,7 +209,7 @@ The web client (M7) is split so the frontend is not blocked behind M3:
 |---|---|---|
 | Domain | entities and rules: conversations, addressing, loop guard, taint, grants, approvals, budgets; pure functions, no I/O, no clock | the generated model |
 | Application | use cases (post message, run turn, answer request …), each a function of ports | domain |
-| Ports | interfaces: `Store`, `EventBus`, `AgentRuntime`, `AiAdapter`, `Clock`, `Vault`, `CredentialStore`, `FileStore`, `Audit` | domain types |
+| Ports | interfaces: `Store`, `EventBus`, `AgentRuntime`, `AiProvider`, `AgentConnector`, `Clock`, `Vault`, `CredentialStore`, `FileStore`, `Audit` | domain types |
 | Adapters | SQLite store, SSE bus, container runtime, Claude adapter, fake adapter, test clock, HTTP routes, CLI | everything above |
 
 - Dependencies point inward only; a lint rule fails the build if the domain imports an adapter.
