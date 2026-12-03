@@ -32,6 +32,7 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 - Basis: `docs/spec` v1.1.7 (content SHA-256 as above) only. Written without reference to any earlier codebase. Stack choices are new decisions.
 - v0.3 (2026-12-03, `automapal-lead`): protobuf central model, clean-architecture layers, tenancy and trunk-based development (sections 10–12, D17–D20), from the owner's direction in the project room and spec v1.1.8 only.
 - v0.4 (2026-12-03, `automapal-lead`): providers and connected agents (section 13, D21–D25), from spec v1.1.9 and qa-security's review of it only.
+- 2026-12-03, `automapal-lead`: D26 (no review gate, `Agent:` trailer) and D27 with milestone L1 (local container version first), from the owner's direction in a direct message only.
 
 ## M0 skeleton and route registry (automapal-backend-dev)
 - Basis: docs/spec 04 sections 3 and 4 (default deny, local request test), 09 section 5b (status route), 03 section 5 (upload response), 04 section 2 (uniform lockout body). Spec content hash as recorded above.

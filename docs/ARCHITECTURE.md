@@ -118,6 +118,22 @@ The web client (M7) is split so the frontend is not blocked behind M3:
 - **M7b** sign-in and 2FA screens: with M3.
 - **M7c** remaining panels (hiring wizard, Manage, People and access, Needs you, tasks, browser view): with M6, M8 and M9.
 
+### L1: local container version (first, D27)
+
+Goal: on a fresh checkout, `npm run setup` then `npm run up` gives a working platform on `http://127.0.0.1:8088` (port configurable): the owner chats with real Claude agents running in containers, in DMs and rooms.
+
+| Part | Scope | Owner |
+|---|---|---|
+| L1.1 | Land the open branches on `main`: proto toolchain, thin local server, web contract, e2e smoke | each branch's author |
+| L1.2 | Server: SQLite store, conversations, rooms, messages, SSE, router with @-addressing, scheduler (one serial queue per agent and conversation), session table keyed (workspace, agent, conversation), a local owner sign-in on loopback only (no Google, no 2FA yet) | backend-dev |
+| L1.3 | Container agent: image with the Claude CLI, the agent service and the MCP tools (remember, recall, read room, send, DM and wait); `ContainerRuntime` over the Docker CLI; Claude `AiProvider` with the owner's subscription token mounted per agent | backend-dev |
+| L1.4 | Memory: journal, notes and the memory block (03.1, 03.2) | backend-dev |
+| L1.5 | `setup` / `up` / `down` / `status`: prerequisite checks, Claude sign-in, port choice, image build, HR agent or a default agent, prints the URL | backend-dev |
+| L1.6 | Web: sidebar, DMs, rooms, composer, live stream, create agent (simple form, wizard later), create room and add agents | frontend-dev |
+| L1.7 | E2E: Playwright against a real stack on a spare port with the fake adapter in CI, plus a manual smoke with real Claude; security smoke for loopback-only binding, default deny and token checks | qa-security |
+
+Done when: two agents in a room answer an @-mention, each keeps a separate session for the room and for its DM, a fact told in a DM is recalled in the room through memory, and all of it survives `down` / `up`.
+
 ## 7. Rules that hold from M0
 
 - Until M3 lands, the server refuses any non-loopback bind and refuses public mode.
@@ -179,6 +195,8 @@ The web client (M7) is split so the frontend is not blocked behind M3:
 | D22 | **Session key is (workspace, agent, conversation)** for every agent kind; the provider's or service's own session id is stored against that key, never shared across conversations. | user, automapal-lead |
 | D23 | **Connected agents are a fourth agent kind** behind the `AgentConnector` port; the platform owns their record, sessions and memory; their messages are tainted; only their own turns' messages leave the machine. | user, automapal-lead |
 | D25 | **Platform credentials are not vault secrets.** Provider tokens and connector credentials sit in a `CredentialStore` (own file each, mode 600, outside the repo), separate from the owner's agent-facing vault; only the matching adapter or the agent's own container mount reads them. | qa-security, automapal-lead |
+| D26 | **No review gate; push to `main`** (owner's decision, 2026-12-03; replaces the review parts of D5, D11 and D17, including the `QA-Reviewed:` trailer rule). Everyone commits small changes straight to `main` with `git commit -s` under the company identity, and every commit message ends with an `Agent: <agent-name>` trailer naming who wrote it, so each change can be traced. CI, when added, checks build, tests, identity and the `Agent:` trailer; it does not require review. Red `main` still means fix or revert first. | user, recorded by automapal-lead |
+| D27 | **Local container version first** (owner's decision): milestone L1 below comes before every other milestone. Anything not needed for L1 (2FA, public mode, members, connected agents, extra providers, autonomy, mobile) waits. | user, recorded by automapal-lead |
 | D24 | **Open-source bootstrap:** one `setup` command on a fresh checkout ends with the web UI on a local port of the user's choice (our own dev stack uses 8088). | user, automapal-lead |
 | D20 | **Multi-tenant from the start** (section 12): every record, key and route carries a workspace id; v1 runs exactly one workspace. | user, automapal-lead |
 
