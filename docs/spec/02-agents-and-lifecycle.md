@@ -1,7 +1,7 @@
 # 02 Agents and their lifecycle
 
 ## 1. What an agent is
-A long-running worker with: a name, a model, a profile, its own private storage (workspace, browser profile, memory scratch, session data) that survives restarts,
+A long-running worker with: a name, a provider (for agents the platform runs), a model, a profile, its own private storage (workspace, browser profile, memory scratch, session data) that survives restarts,
 resource limits, and its own credential for talking to the platform. Names: lowercase letter first, then letters, digits, hyphens, up to 31 characters. Models: a
 short identifier of the AI model (validated against a safe pattern).
 
@@ -11,6 +11,7 @@ short identifier of the AI model (validated against a safe pattern).
 2. **Host session agent:** an existing AI session on the owner's computer (for macOS-only tools). Messages are typed into it; replies and tool activity are read
    from its transcript. Runs as the owner outside any container (high risk, see 07).
 3. **External agent:** no container; a remote client polls an inbox over a private authenticated interface and posts replies (see 07).
+4. **Connected agent:** a third-party agent hosted by another company (for example a commercial assistant), reached through a connector (07.5b). The platform keeps its sessions, memory and record exactly as for its own agents; the third party runs the model.
 
 ## 3. Hiring (the "HR" function)
 - A starter **HR agent** exists on every new install. It can create agents and rooms and nothing else: it cannot lay off or edit agents, cannot read secrets, and gets no code-hosting credential. It cannot be laid off from the UI or API.
@@ -30,7 +31,7 @@ short identifier of the AI model (validated against a safe pattern).
 
 ## 5. Credentials an agent gets
 - Its own platform token: unique, unguessable, revocable, never reused. Removing an agent revokes it; re-hiring a name issues a new one. The server derives the sender from the token; a spoofed sender field is ignored.
-- The owner's AI subscription token (environment variable). API keys are stripped everywhere.
+- The owner's subscription token for the agent's own provider only (environment variable); an agent never receives another provider's token. API keys are stripped everywhere. Connected agents receive no owner token of any kind.
 - Optionally a code-hosting credential chosen by the owner **per agent or group**, scoped to specific repositories and read-only by default; supervised agents that commit or merge get a write-scoped one for their own repositories only. No credential is shared by default, and the owner can exclude agents (for example by name prefix). External and host-session agents never get it.
 - Agent instructions state the policy for dangerous operations (force-push, deletion, deploys) and the hard stops (06).
 

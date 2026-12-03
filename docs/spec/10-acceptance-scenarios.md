@@ -53,6 +53,12 @@ Format: Given / When / Then. Implementers write these as automated tests first.
 38. A turn interrupted by a restart is retried at most twice, and the agent is told it is a retry.
 39. Messages in agent-to-agent chats do not change the owner's unread total.
 
+## v1.1.9 decisions
+40. Setup on a fresh checkout with one provider signed in ends with the web interface answering on the chosen local port; setup refuses to finish with no provider signed in.
+41. An agent on provider A never receives provider B's token, and a turn for it runs with provider A's adapter.
+42. An agent in two rooms and one direct message has three separate sessions; a fact told in its direct message reaches it in a room only through its memory block.
+43. A connected agent in a room gets a session for that room separate from its direct message; messages of a conversation it is not in are never sent to its service; its replies are tainted.
+
 ## Clients
 32. A deep link opens the right conversation after reload.
 33. Markup in message text renders as text.

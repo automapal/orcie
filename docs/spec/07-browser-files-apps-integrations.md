@@ -22,6 +22,13 @@
 ## 5. External agents
 - Several external agents may exist, each with its own identity, token and deny list. A remote client (no container) polls an inbox on a separate private, token-authenticated listener bound only to a private-network or loopback address. It acts as one fixed identity, has a deny list of agents it cannot see, is rate-limited, audited, and never receives the code-hosting credential. Messages and "working" status flow both ways.
 
+## 5b. Connected (third-party) agents
+- A **connector** links one third-party agent service. The owner adds it, signs in or stores its credential in the vault, and names the agent. It then appears in the sidebar with a neutral tag naming its service, and can be put in rooms and messaged like any agent.
+- **Sessions:** the platform opens a separate session or thread with the service for each conversation the agent is in and resumes it on later turns (03.1). Removing the agent from a room ends that room's session.
+- **What leaves the machine:** only the messages delivered into the agent's own turns and its memory block (03.2). Adding a connected agent to a room asks the owner to confirm that the room's new messages will be sent to that service. Conversations it is not in are never sent.
+- **Limits:** it has no container, no browser, no vault, no code-host credential and no platform tools in v1; it can reply, and its replies are stored and routed like any agent's. Its messages are tainted (04.5). Rate limits, budgets, pause and the loop guard apply. Every call is audited without message text.
+- **Failure:** an unreachable service or expired login posts a system notice naming the agent; the conversation continues and delivery positions do not advance.
+
 ## 6. Code-host credential
 - Credentials are per agent or group and repository-scoped (see 02.5). Commits are attributed to the agent. A check confirms each agent can reach the host from inside its container.
 
