@@ -155,6 +155,7 @@ Done when: two agents in a room answer an @-mention, each keeps a separate sessi
 
 ## 8. Open items
 
+- **Public mode (M8):** session cookies get `Secure` and the `__Host-` prefix before the server may run in public mode (QA's D29 review).
 - **Python's role** beyond the generated model and conformance suite (agent runtime, tooling, a second server?) is the owner's call;
   it decides which boundaries get a proto service definition.
 - **Multi-language** is read as programming languages; UI translation is supported by the client message catalogues (section 10) either way.
