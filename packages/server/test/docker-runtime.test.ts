@@ -5,7 +5,7 @@ import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import type { ContainerSpec } from "../src/ports.js";
 
 const spec: ContainerSpec = { agentId: "alice", image: "orcie-agent:1", storageDir: "/srv/a", env: { AGENT_TOKEN: "tok-secret", CLAUDE_CODE_OAUTH_TOKEN: "oauth-secret" }, cpus: 1, memoryMb: 512, servicePort: 7000 };
-const inspectJson = (running: boolean, image = "orcie-agent:1") => JSON.stringify({ State: { Running: running }, Config: { Image: image }, NetworkSettings: { Ports: { "7000/tcp": [{ HostIp: "127.0.0.1", HostPort: "49152" }] } } });
+const inspectJson = (running: boolean, imageId = "sha256:aaa") => JSON.stringify({ State: { Running: running }, Image: imageId, Config: { Image: "orcie-agent:1" }, NetworkSettings: { Ports: { "7000/tcp": [{ HostIp: "127.0.0.1", HostPort: "49152" }] } } });
 
 function script(handlers: Array<(a: readonly string[]) => { code: number; stdout?: string; stderr?: string }>) {
   const calls: string[][] = []; const envFiles: Array<{ mode: number; body: string }> = [];
@@ -20,46 +20,71 @@ function script(handlers: Array<(a: readonly string[]) => { code: number; stdout
   return { exec, calls, envFiles };
 }
 
+/** Answers by subcommand: container inspect, image inspect, rm, run. */
+function docker(o: { container?: { running: boolean; id?: string }; imageId?: string; runCode?: number; runErr?: string }) {
+  let created = false;
+  return script([(a) => {
+    if (a[0] === "inspect") return o.container || created ? { code: 0, stdout: inspectJson(o.container?.running ?? true, created ? (o.imageId ?? "sha256:aaa") : o.container?.id) } : { code: 1 };
+    if (a[0] === "image") return o.imageId === "" ? { code: 1 } : { code: 0, stdout: `${o.imageId ?? "sha256:aaa"}\n` };
+    if (a[0] === "run") { created = true; return { code: o.runCode ?? 0, stderr: o.runErr }; }
+    return { code: 0 };
+  }]);
+}
+
 describe("docker runtime", () => {
   it("creates a hardened container, loopback-only, secrets only via a private env file", async () => {
-    const s = script([() => ({ code: 1 }), () => ({ code: 0 }), () => ({ code: 0, stdout: inspectJson(true) })]);
+    const s = docker({});
     const info = await createDockerRuntime({ workspaceId: "default", exec: s.exec }).ensure(spec);
-    expect(info).toEqual({ state: "running", image: "orcie-agent:1", hostPort: 49152 });
-    const run = s.calls[1]!;
+    expect(info).toEqual({ state: "running", image: "orcie-agent:1", imageId: "sha256:aaa", hostPort: 49152 });
+    const run = s.calls.find((c) => c[0] === "run")!;
     expect(run.slice(0, 2)).toEqual(["run", "--detach"]);
     expect(run).toContain("127.0.0.1::7000");
-    expect(run).toEqual(expect.arrayContaining(["--cap-drop", "ALL", "no-new-privileges", "--user", "1000:1000"]));
+    expect(run).toEqual(expect.arrayContaining(["--cap-drop", "ALL", "no-new-privileges", "--user", "1000:1000", "type=bind,src=/srv/a,dst=/data"]));
+    expect(run.slice(-2)).toEqual(["--", "orcie-agent:1"]);
     expect(run.join(" ")).not.toMatch(/tok-secret|oauth-secret/);
     expect(s.envFiles[0]!.mode).toBe(0o600);
     expect(s.envFiles[0]!.body).toContain("AGENT_TOKEN=tok-secret");
-    expect(existsSync(run[run.indexOf("--env-file") + 1]!)).toBe(false); // removed after create
+    expect(existsSync(run[run.indexOf("--env-file") + 1]!)).toBe(false);
   });
-  it("keeps a running container built from the same image, recreates a stale one", async () => {
-    const same = script([() => ({ code: 0, stdout: inspectJson(true) })]);
-    await createDockerRuntime({ workspaceId: "default", exec: same.exec }).ensure(spec);
-    expect(same.calls).toHaveLength(1);
-    const stale = script([() => ({ code: 0, stdout: inspectJson(true, "orcie-agent:0") }), () => ({ code: 0 }), () => ({ code: 0 }), () => ({ code: 0, stdout: inspectJson(true) })]);
-    await createDockerRuntime({ workspaceId: "default", exec: stale.exec }).ensure(spec);
-    expect(stale.calls[1]!.slice(0, 2)).toEqual(["rm", "--force"]);
-    expect(stale.calls[2]![0]).toBe("run");
+  it("keeps a running container with the current image id", async () => {
+    const s = docker({ container: { running: true, id: "sha256:aaa" } });
+    await createDockerRuntime({ workspaceId: "default", exec: s.exec }).ensure(spec);
+    expect(s.calls.map((c) => c[0])).toEqual(["inspect", "image"]);
   });
-  it("rejects ids, env names and limits that could inject arguments", async () => {
-    const rt = createDockerRuntime({ workspaceId: "default", exec: script([() => ({ code: 1 })]).exec });
+  it("recreates when the same tag now points at a rebuilt image", async () => {
+    const s = docker({ container: { running: true, id: "sha256:old" }, imageId: "sha256:new" });
+    await createDockerRuntime({ workspaceId: "default", exec: s.exec }).ensure(spec);
+    expect(s.calls.map((c) => c[0])).toEqual(["inspect", "image", "rm", "run", "inspect"]);
+  });
+  it("fails clearly when the image is not built", async () => {
+    const s = docker({ imageId: "" });
+    await expect(createDockerRuntime({ workspaceId: "default", exec: s.exec }).ensure(spec)).rejects.toThrow(/image not found/);
+    expect(s.calls.some((c) => c[0] === "run")).toBe(false);
+  });
+  it("rejects ids, images, folders, env names and limits that could inject arguments", async () => {
+    const rt = createDockerRuntime({ workspaceId: "default", exec: docker({}).exec });
     await expect(rt.ensure({ ...spec, agentId: "a b" })).rejects.toThrow(/agent id/);
     await expect(rt.inspect("a/b")).rejects.toThrow();
+    for (const image of ["--privileged", "-x", "", "img name", "img;rm", "a\nb"]) await expect(rt.ensure({ ...spec, image })).rejects.toThrow(/image reference/);
+    for (const storageDir of ["rel/path", "/a:/etc", "/a,src=/etc", "/a/../b", "/a\nb", ""]) await expect(rt.ensure({ ...spec, storageDir })).rejects.toThrow(/storage folder/);
     await expect(rt.ensure({ ...spec, env: { "A=B": "x" } })).rejects.toThrow(/environment name/);
     await expect(rt.ensure({ ...spec, env: { A: "x\nB=y" } })).rejects.toThrow(/environment value/);
     await expect(rt.ensure({ ...spec, cpus: 0 })).rejects.toThrow(/cpus/);
     expect(() => createDockerRuntime({ workspaceId: "../x" })).toThrow();
   });
-  it("reports missing and stopped, and does not leak secrets in failure messages", async () => {
-    const rt = createDockerRuntime({ workspaceId: "w", exec: script([() => ({ code: 1 })]).exec });
-    expect(await rt.inspect("alice")).toEqual({ state: "missing" });
-    const stopped = createDockerRuntime({ workspaceId: "w", exec: script([() => ({ code: 0, stdout: inspectJson(false) })]).exec });
-    expect(await stopped.inspect("alice")).toEqual({ state: "stopped", image: "orcie-agent:1" });
-    const failing = createDockerRuntime({ workspaceId: "w", exec: script([() => ({ code: 1 }), () => ({ code: 125, stderr: "boom" })]).exec });
-    await expect(failing.ensure(spec)).rejects.toThrow(/boom/);
-    await expect(failing.ensure(spec)).rejects.not.toThrow(/tok-secret/);
+  it("accepts normal image references", async () => {
+    for (const image of ["orcie-agent:1", "registry.local:5000/team/orcie-agent:1.2", "orcie-agent@sha256:abc123"]) {
+      await createDockerRuntime({ workspaceId: "default", exec: docker({}).exec }).ensure({ ...spec, image });
+    }
+  });
+  it("reports missing and stopped, and failure messages carry no secrets", async () => {
+    expect(await createDockerRuntime({ workspaceId: "w", exec: docker({}).exec }).inspect("alice")).toEqual({ state: "missing" });
+    const stopped = createDockerRuntime({ workspaceId: "w", exec: docker({ container: { running: false, id: "sha256:aaa" } }).exec });
+    expect(await stopped.inspect("alice")).toEqual({ state: "stopped", image: "orcie-agent:1", imageId: "sha256:aaa" });
+    const failing = createDockerRuntime({ workspaceId: "w", exec: docker({ runCode: 125, runErr: "boom" }).exec });
+    const err = await failing.ensure(spec).catch((e: Error) => e.message);
+    expect(err).toMatch(/boom/);
+    expect(err).not.toMatch(/tok-secret|oauth-secret/);
   });
 });
 

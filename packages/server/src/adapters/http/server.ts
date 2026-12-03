@@ -17,6 +17,8 @@ export interface ServerOptions {
   readonly port: number;
   readonly host?: string;
   readonly dataDir: string;
+  /** Workspace every stored key carries (D20); one workspace in v1. */
+  readonly workspaceId?: string;
   readonly webDir?: string;
   /** Test-only fake sign-in as the owner. Refused in public mode and from non-local requests. */
   readonly testLogin?: boolean;
@@ -56,9 +58,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     throw new Error("refusing to start: public mode is not available before M3");
   }
   const clock: Clock = opts.clock ?? { now: () => new Date() };
-  const store = openSqliteStore(opts.dataDir, clock, "default");
+  const workspaceId = opts.workspaceId ?? "default";
+  const store = openSqliteStore(opts.dataDir, clock, workspaceId);
   const providers = opts.providers ?? (() => { const r = createProviderRegistry(); r.register(new FakeProvider()); return r; })();
-  const sessionStore = openSqliteSessions(opts.dataDir, "default");
+  const sessionStore = openSqliteSessions(opts.dataDir, workspaceId);
   const registry = createRouteRegistry();
   for (const p of M1_ROUTES) registry.register(p);
   if (opts.testLogin) registry.register(TEST_LOGIN);

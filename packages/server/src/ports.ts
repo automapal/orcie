@@ -132,6 +132,8 @@ export type ContainerState = "running" | "stopped" | "missing";
 export interface ContainerInfo {
   readonly state: ContainerState;
   readonly image?: string;
+  /** Id of the image the container was created from (not the tag, which can be rebuilt). */
+  readonly imageId?: string;
   /** Loopback host port of the agent service, when running. */
   readonly hostPort?: number;
 }

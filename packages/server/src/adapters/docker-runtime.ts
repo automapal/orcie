@@ -16,6 +16,10 @@ export const cliExec = (bin = "docker"): Exec => (argv) =>
     });
   });
 
+// Registry/name[:tag][@digest]; never starts with "-" so it cannot be read as a flag.
+const IMAGE_REF = /^[a-z0-9][a-z0-9._\-/:@]{0,254}$/i;
+// Absolute host path; ":" and "," would change a mount option, control characters and ".." are never needed.
+const STORAGE_DIR = /^\/[^:,\0\r\n]*$/;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec }): ContainerRuntime {
@@ -39,7 +43,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec }):
     const r = await exec(["inspect", "--format", "{{json .}}", nameOf(agentId)]);
     if (r.code !== 0) return { state: "missing" };
     const j = JSON.parse(r.stdout) as {
-      State?: { Running?: boolean }; Config?: { Image?: string };
+      State?: { Running?: boolean }; Config?: { Image?: string }; Image?: string;
       NetworkSettings?: { Ports?: Record<string, Array<{ HostIp?: string; HostPort?: string }> | null> };
     };
     const bind = Object.values(j.NetworkSettings?.Ports ?? {}).flat().find((b) => b?.HostPort);
@@ -47,6 +51,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec }):
     return {
       state: running ? "running" : "stopped",
       ...(j.Config?.Image ? { image: j.Config.Image } : {}),
+      ...(j.Image ? { imageId: j.Image } : {}),
       ...(running && bind?.HostPort ? { hostPort: Number(bind.HostPort) } : {}),
     };
   }
@@ -57,10 +62,16 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec }):
       const name = nameOf(spec.agentId);
       for (const k of Object.keys(spec.env)) if (!ENV_NAME.test(k)) throw new Error("invalid environment name");
       for (const v of Object.values(spec.env)) if (/[\r\n]/.test(v)) throw new Error("invalid environment value");
+      if (!IMAGE_REF.test(spec.image)) throw new Error("invalid image reference");
+      if (!STORAGE_DIR.test(spec.storageDir) || spec.storageDir.split("/").includes("..")) throw new Error("invalid storage folder");
       const cpus = num(spec.cpus, "cpus"), mem = num(spec.memoryMb, "memory");
       const port = Number(num(spec.servicePort, "port"));
       const current = await inspect(spec.agentId);
-      if (current.state === "running" && current.image === spec.image) return current;
+      // Compare image ids, not tags: rebuilding the same tag must recreate the container (02.4).
+      const want = await exec(["image", "inspect", "--format", "{{.Id}}", spec.image]);
+      if (want.code !== 0) throw new Error("agent image not found; build it first");
+      const wantId = want.stdout.trim();
+      if (current.state === "running" && current.imageId === wantId) return current;
       if (current.state !== "missing") await must(["rm", "--force", name]);
       // Secrets go through a private env file, never argv (visible in process lists).
       const dir = mkdtempSync(join(tmpdir(), "orcie-env-"));
@@ -73,9 +84,9 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec }):
           "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
           "--cpus", cpus, "--memory", `${mem}m`,
           "--publish", `127.0.0.1::${port}`,
-          "--volume", `${spec.storageDir}:/data`,
+          "--mount", `type=bind,src=${spec.storageDir},dst=/data`,
           "--restart", "unless-stopped",
-          spec.image,
+          "--", spec.image,
         ]);
       } finally {
         rmSync(dir, { recursive: true, force: true });

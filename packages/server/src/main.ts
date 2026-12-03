@@ -5,6 +5,7 @@ const env = process.env;
 const server = await startServer({
   port: Number(env["ORCIE_PORT"] ?? 8088),
   host: env["ORCIE_HOST"] ?? "127.0.0.1",
+  workspaceId: env["ORCIE_WORKSPACE"] ?? "default",
   dataDir: resolve(env["ORCIE_DATA_DIR"] ?? ".data/local"),
   ...(env["ORCIE_WEB_DIR"] ? { webDir: resolve(env["ORCIE_WEB_DIR"]) } : {}),
   testLogin: env["ORCIE_TEST_LOGIN"] === "1",
