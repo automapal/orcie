@@ -411,6 +411,9 @@ describe("agents and rooms", () => {
     expect((await post(`/api/rooms/${room.id}/members`, { agentId: "ghost" }, s)).status).toBe(404);
     expect((await post("/api/rooms", { title: "X", agentIds: ["ghost"] }, s)).status).toBe(404);
     expect((await post("/api/rooms", { title: "", agentIds: [] }, s)).status).toBe(400);
+    for (const title of ["a\nb", "a\rb", "tab\there", "bell\u0007", "sep\u2028x", "flip\u202e", "nul\u0000"]) {
+      expect((await post("/api/rooms", { title, agentIds: ["echo"] }, s)).status, JSON.stringify(title)).toBe(400);
+    }
     expect((await post("/api/rooms/dm-echo/members", { agentId: "bo" }, s)).status).toBe(404);
   });
 

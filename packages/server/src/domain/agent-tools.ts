@@ -1,6 +1,6 @@
 import type { Clock, MemoryStore, ToolHandler } from "../ports.js";
 import { isValidId } from "@orcie/contract";
-import { line, neutralize } from "./memory-block.js";
+import { flatten, line, neutralize, QUOTED_DATA_HEADER } from "./memory-block.js";
 
 export interface ToolContext { readonly agentId: string; readonly conversationId: string }
 
@@ -33,15 +33,15 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
       case "recall": {
         const a = obj(args, ["query", "limit"]);
         const r = memory.recall(ctx.agentId, text(a["query"], "query", 200), count(a["limit"], 5, 20));
-        const out = [...r.notes.map((n) => `note: ${neutralize(n)}`), ...r.messages.map(line)];
-        return out.length ? out.join("\n") : "nothing found";
+        const out = [...r.notes.map((n) => `note: ${neutralize(flatten(n))}`), ...r.messages.map(line)];
+        return out.length ? `${QUOTED_DATA_HEADER}\n${out.join("\n")}` : "nothing found";
       }
       case "read_room": {
         const a = obj(args, ["conversationId", "limit"]);
         const id = a["conversationId"];
         const msgs = isValidId(id) ? memory.readRoom(ctx.agentId, id, count(a["limit"], 20, 50)) : undefined;
         if (!msgs) throw new Error("not a conversation you are part of"); // same answer for unknown and for not yours
-        return msgs.length ? msgs.map(line).join("\n") : "no messages";
+        return msgs.length ? `${QUOTED_DATA_HEADER}\n${msgs.map(line).join("\n")}` : "no messages";
       }
       case "send_message": {
         // Async, fire and forget: to the agent's own owner DM or to a room it is in. Same refusal for "unknown" and "not yours".

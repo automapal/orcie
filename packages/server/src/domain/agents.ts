@@ -2,6 +2,9 @@
 import { AGENT_NAME_PATTERN, ROOM_TITLE_MAX, isValidId, type AddRoomMemberBody, type CreateAgentBody, type CreateRoomBody } from "@orcie/contract";
 import type { Parsed } from "./messages.js";
 
+/** Control characters, line and paragraph separators and bidi marks: never allowed in a title. */
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+
 function closedObject(raw: unknown, allowed: readonly string[]): Record<string, unknown> | string {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return "body must be an object";
   const o = raw as Record<string, unknown>;
@@ -23,7 +26,7 @@ export function parseCreateRoom(raw: unknown): Parsed<CreateRoomBody> {
   const o = closedObject(raw, ["title", "agentIds"]);
   if (typeof o === "string") return { ok: false, error: o };
   const { title, agentIds } = o;
-  if (typeof title !== "string" || title.trim().length < 1 || title.length > ROOM_TITLE_MAX) return { ok: false, error: "title must be 1 to 60 characters" };
+  if (typeof title !== "string" || title.trim().length < 1 || title.length > ROOM_TITLE_MAX || CONTROL_CHARS.test(title)) return { ok: false, error: "title must be 1 to 60 characters, without line breaks or control characters" };
   if (!Array.isArray(agentIds) || agentIds.length > 50 || !agentIds.every(isValidId)) return { ok: false, error: "agentIds must be a list of ids" };
   return { ok: true, value: { title, agentIds: agentIds as string[] } };
 }
