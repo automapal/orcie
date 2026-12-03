@@ -10,7 +10,7 @@ afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, f
 
 describe("credential store", () => {
   it("stores one file per credential with mode 600 in 700 directories", () => {
-    const d = tmp(); const c = openFileCredentials(d);
+    const d = tmp(); const c = openFileCredentials(d, "default");
     c.put("provider", "claude", "tok-a"); c.put("connector", "svc", "tok-b");
     expect(c.get("provider", "claude")).toBe("tok-a");
     expect(c.get("connector", "svc")).toBe("tok-b");
@@ -21,7 +21,7 @@ describe("credential store", () => {
     expect(readdirSync(join(d, "credentials", "default", "provider"))).toEqual(["claude"]);
   });
   it("overwrites, lists and removes", () => {
-    const c = openFileCredentials(tmp());
+    const c = openFileCredentials(tmp(), "default");
     c.put("provider", "b", "1"); c.put("provider", "a", "1"); c.put("provider", "a", "2");
     expect(c.get("provider", "a")).toBe("2");
     expect(c.list("provider")).toEqual(["a", "b"]);
@@ -29,12 +29,17 @@ describe("credential store", () => {
     expect(c.remove("provider", "a")).toBe(false);
     expect(c.list("provider")).toEqual(["b"]);
   });
+  it("keeps workspaces apart", () => {
+    const d = tmp(); openFileCredentials(d, "w1").put("provider", "p", "x");
+    expect(openFileCredentials(d, "w2").get("provider", "p")).toBeUndefined();
+    expect(() => openFileCredentials(d, "../w")).toThrow();
+  });
   it("rejects names that could escape the folder", () => {
-    const c = openFileCredentials(tmp());
+    const c = openFileCredentials(tmp(), "default");
     for (const n of ["../x", "a/b", "", ".", ".."]) expect(() => c.put("provider", n, "x")).toThrow();
   });
   it("refuses to read a file whose mode was loosened", () => {
-    const d = tmp(); const c = openFileCredentials(d);
+    const d = tmp(); const c = openFileCredentials(d, "default");
     c.put("provider", "p", "x");
     chmodSync(join(d, "credentials", "default", "provider", "p"), 0o644);
     expect(() => c.get("provider", "p")).toThrow(/permissions/);

@@ -3,11 +3,10 @@ import { join } from "node:path";
 import { isValidId } from "@orcie/contract";
 import type { CredentialStore } from "../ports.js";
 
-const WORKSPACE = "default";
-
 /** One file per credential, mode 600, in `<dataDir>/credentials/<workspace>/<kind>/`, directories 700. */
-export function openFileCredentials(dataDir: string): CredentialStore {
-  const root = join(dataDir, "credentials", WORKSPACE);
+export function openFileCredentials(dataDir: string, workspaceId: string): CredentialStore {
+  if (!isValidId(workspaceId)) throw new Error("invalid workspace id");
+  const root = join(dataDir, "credentials", workspaceId);
   const dirFor = (kind: string) => {
     const d = join(root, kind);
     mkdirSync(d, { recursive: true, mode: 0o700 });

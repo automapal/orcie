@@ -38,7 +38,7 @@ describe("provider registry", () => {
 
 describe("session store", () => {
   it("keeps one session per (agent, conversation), never shared", () => {
-    const s = openSqliteSessions(tmp());
+    const s = openSqliteSessions(tmp(), "w1");
     s.put("ag", "dm", { providerId: "a", value: "s1" }, false);
     s.put("ag", "room", { providerId: "a", value: "s2" }, true);
     expect(s.get("ag", "dm")?.ref.value).toBe("s1");
@@ -50,16 +50,25 @@ describe("session store", () => {
   });
   it("survives a restart, ends one session, and ends a removed provider's sessions", () => {
     const d = tmp();
-    let s = openSqliteSessions(d);
+    let s = openSqliteSessions(d, "w1");
     s.put("ag", "dm", { providerId: "a", value: "s1" }, false);
     s.put("ag", "room", { providerId: "b", value: "s2" }, false);
-    s.close(); s = openSqliteSessions(d);
+    s.close(); s = openSqliteSessions(d, "w1");
     expect(s.get("ag", "dm")?.ref.value).toBe("s1");
     s.end("ag", "dm");
     expect(s.get("ag", "dm")).toBeUndefined();
     expect(s.endForProvider("b")).toBe(1);
     expect(s.get("ag", "room")).toBeUndefined();
     s.close();
+  });
+});
+
+describe("session store workspaces", () => {
+  it("keeps workspaces apart", () => {
+    const d = tmp(); const a = openSqliteSessions(d, "w1"); const b = openSqliteSessions(d, "w2");
+    a.put("ag", "dm", { providerId: "p", value: "s" }, false);
+    expect(b.get("ag", "dm")).toBeUndefined();
+    a.close(); b.close();
   });
 });
 
