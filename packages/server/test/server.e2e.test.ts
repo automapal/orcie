@@ -16,11 +16,12 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+const serviceToken = () => readFileSync(join(dir, "service-token"), "utf8").trim();
 const j = (r: Response) => r.json() as Promise<any>;
 
 async function login(): Promise<{ cookie: string; csrf: string }> {
   const r = await fetch(`${srv.url}/api/test/login`, {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ as: "owner" }),
+    method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${serviceToken()}` }, body: JSON.stringify({ as: "owner" }),
   });
   expect(r.status).toBe(200);
   const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
@@ -503,16 +504,31 @@ describe("startup rules", () => {
     await expect(startServer({ port: 0, dataDir: dir + "-y", host: "0.0.0.0" })).rejects.toThrow(/loopback/i);
   });
   it("refuses test login for anyone but the owner, and without a JSON body", async () => {
+    const auth = { authorization: `Bearer ${serviceToken()}` };
     const bad = await fetch(`${srv.url}/api/test/login`, {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ as: "member" }),
+      method: "POST", headers: { "content-type": "application/json", ...auth }, body: JSON.stringify({ as: "member" }),
     });
     expect(bad.status).toBe(400);
-    const none = await fetch(`${srv.url}/api/test/login`, { method: "POST" });
+    const none = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: auth });
     expect(none.status).toBe(415);
     const fwd = await fetch(`${srv.url}/api/test/login`, {
-      method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": "1.2.3.4" }, body: JSON.stringify({ as: "owner" }),
+      method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": "1.2.3.4", ...auth }, body: JSON.stringify({ as: "owner" }),
     });
     expect(fwd.status).toBe(401);
+  });
+  it("needs the one-time secret as well as a local request: a local Host alone never grants a session (D31)", async () => {
+    const body = JSON.stringify({ as: "owner" }); const json = { "content-type": "application/json" };
+    for (const headers of [json, { ...json, authorization: "Bearer wrong" }, { ...json, authorization: "Bearer " }, { ...json, authorization: serviceToken() }, { ...json, host: "localhost", authorization: "Basic abc" }]) {
+      const r = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers, body });
+      expect(r.status).toBe(401);
+      expect(r.headers.get("set-cookie")).toBeNull();
+    }
+    const ok = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { ...json, authorization: `Bearer ${serviceToken()}` }, body });
+    expect(ok.status).toBe(200);
+  });
+  it("writes the secret to its own file, mode 600", () => {
+    expect(statSync(join(dir, "service-token")).mode & 0o777).toBe(0o600);
+    expect(serviceToken().length).toBeGreaterThanOrEqual(40);
   });
   it("has no test-login route when the flag is off", async () => {
     const off = await startServer({ port: 0, dataDir: dir + "-z" });

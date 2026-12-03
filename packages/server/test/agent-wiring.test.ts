@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -33,7 +33,7 @@ beforeEach(async () => {
 afterEach(async () => { await srv.stop(); rmSync(dir, { recursive: true, force: true }); });
 
 async function login() {
-  const r = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ as: "owner" }) });
+  const r = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` }, body: JSON.stringify({ as: "owner" }) });
   const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
   const me = await j(await fetch(`${srv.url}/api/session`, { headers: { cookie } }));
   return { cookie, csrf: me.csrfToken as string };

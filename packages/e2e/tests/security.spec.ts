@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import type { MessageView } from "@orcie/contract";
-import { CSRF, DENIED, ECHO_DM, PORT, isHtml, raw, signInAsOwner } from "./helpers";
+import { CSRF, DENIED, ECHO_DM, PORT, isHtml, raw, serviceToken, signInAsOwner } from "./helpers";
 
 // Spec 04 (default deny, request protection, sign-in), 09 5b (status, CSP) and 10 scenarios 10, 16 and 18
 // as black-box checks. Everything here talks HTTP to a running server and assumes nothing about its code.
@@ -95,19 +95,30 @@ test.describe("test-only sign-in", () => {
   });
 });
 
+test.describe("test-only sign-in secret (D31)", () => {
+  test("a local request without the one-time secret never gets a session", async () => {
+    const body = JSON.stringify({ as: "owner" });
+    for (const headers of [{}, { authorization: "Bearer wrong" }, { host: "localhost:" + PORT }] as Array<Record<string, string>>) {
+      const r = await raw("POST", "/api/test/login", headers, body);
+      expect(DENIED, JSON.stringify(headers)).toContain(r.status);
+      expect(r.headers["set-cookie"]).toBeUndefined();
+    }
+  });
+});
+
 test.describe("sign-in surfaces (04 section 1, D29)", () => {
   test("test login refuses a foreign Origin and a non-JSON content type (no login CSRF)", async () => {
     const body = JSON.stringify({ as: "owner" });
-    const foreign = await raw("POST", "/api/test/login", { origin: "https://evil.example" }, body);
+    const foreign = await raw("POST", "/api/test/login", { origin: "https://evil.example", authorization: `Bearer ${serviceToken()}` }, body);
     expect(DENIED, "foreign origin").toContain(foreign.status);
     expect(foreign.headers["set-cookie"], "foreign origin").toBeUndefined();
-    const plain = await raw("POST", "/api/test/login", { "content-type": "text/plain" }, body);
+    const plain = await raw("POST", "/api/test/login", { "content-type": "text/plain", authorization: `Bearer ${serviceToken()}` }, body);
     expect([...DENIED, 400, 415], "text/plain").toContain(plain.status);
     expect(plain.headers["set-cookie"], "text/plain").toBeUndefined();
   });
 
   test("the session cookie is HttpOnly, SameSite=Strict and path-scoped", async () => {
-    const r = await raw("POST", "/api/test/login", {}, JSON.stringify({ as: "owner" }));
+    const r = await raw("POST", "/api/test/login", { authorization: `Bearer ${serviceToken()}` }, JSON.stringify({ as: "owner" }));
     expect(r.status).toBe(200);
     const cookie = String([r.headers["set-cookie"]].flat().join(";"));
     expect(cookie).toMatch(/HttpOnly/i);

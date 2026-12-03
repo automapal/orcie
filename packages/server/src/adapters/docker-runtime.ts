@@ -20,6 +20,7 @@ export const cliExec = (bin = "docker"): Exec => (argv) =>
 const IMAGE_REF = /^[a-z0-9][a-z0-9._\-/:@]{0,254}$/i;
 // Absolute host path; ":" and "," would change a mount option, control characters and ".." are never needed.
 const STORAGE_DIR = /^\/[^:,\0\r\n]*$/;
+const PIDS_LIMIT = 256; // processes per container (D31); a fork bomb stops here
 const USER_SPEC = /^\d{1,10}:\d{1,10}$/;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -86,7 +87,9 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec }):
         await must([
           "run", "--detach", "--name", name, "--env-file", envFile,
           "--user", user, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-          "--cpus", cpus, "--memory", `${mem}m`,
+          "--cpus", cpus, "--memory", `${mem}m`, "--pids-limit", String(PIDS_LIMIT),
+          // The root filesystem is read-only; scratch space is a size-limited tmpfs, and /data (the agent's storage) is the only other writable place.
+          "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m",
           "--publish", `127.0.0.1::${port}`,
           "--mount", `type=bind,src=${spec.storageDir},dst=/data`,
           "--restart", "unless-stopped",

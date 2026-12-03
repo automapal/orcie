@@ -41,6 +41,8 @@ describe("docker runtime", () => {
     expect(run).toContain("127.0.0.1::7000");
     expect(run).toEqual(expect.arrayContaining(["--cap-drop", "ALL", "no-new-privileges", "--user", "1000:1000", "type=bind,src=/srv/a,dst=/data"]));
     expect(run.slice(-2)).toEqual(["--", "orcie-agent:1"]);
+    expect(run).toEqual(expect.arrayContaining(["--pids-limit", "256", "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m"]));
+    expect(run).not.toContain("--privileged");
     expect(run.join(" ")).not.toMatch(/tok-secret|oauth-secret/);
     expect(s.envFiles[0]!.mode).toBe(0o600);
     expect(s.envFiles[0]!.body).toContain("AGENT_TOKEN=tok-secret");

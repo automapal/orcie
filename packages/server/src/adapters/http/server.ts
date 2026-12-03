@@ -270,7 +270,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           return send(res, 200, { link: mintSignInLink() });
         }
         case "POST /api/test/login": {
-          if (!local) return send(res, 401);
+          // A local request is not enough (a container could forge the Host header): the caller must also hold the one-time
+          // secret the server wrote at start, in a mode-600 file only the owner's own tools read (D31).
+          const auth = req.headers.authorization ?? "";
+          const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+          if (!local || !given || !sameToken(given, serviceToken)) { req.resume(); return send(res, 401); }
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
           const b = body.value as Record<string, unknown> | null;
