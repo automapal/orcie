@@ -33,4 +33,3 @@ body { font: 15px/1.45 system-ui, sans-serif; background: var(--bg); color: var(
   .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .sidebar { border-right: 0; border-bottom: 1px solid var(--line); max-height: 40vh; }
 }
-.signed-out button { margin-top: 12px; padding: 8px 14px; border: 0; border-radius: 6px; background: var(--accent); color: #fff; font: inherit; cursor: pointer; }

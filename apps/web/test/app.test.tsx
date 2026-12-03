@@ -98,27 +98,13 @@ describe("App", () => {
   });
 });
 
-describe("App sign-in (local test)", () => {
-  it("offers a local sign-in on the signed-out screen and loads the chat after it", async () => {
-    window.history.pushState({}, "", "/c/dm-echo");
-    let signedIn = false;
-    const api = fakeApi({
-      session: vi.fn(async () => { if (!signedIn) throw new SignedOutError(); return session; }),
-      localTestLogin: vi.fn(async () => { signedIn = true; }),
-    });
+describe("App signed-out screen", () => {
+  it("tells the owner how to get a sign-in link and offers no test login", async () => {
+    const api = fakeApi({ session: vi.fn(async () => { throw new SignedOutError(); }) });
     render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
-    fireEvent.click(await screen.findByTestId("local-sign-in"));
-    expect(await screen.findByTestId("conversation-list")).toBeInTheDocument();
-    expect(await screen.findByText("hello there")).toBeInTheDocument();
-  });
-  it("says so when local sign-in is not available", async () => {
-    const { ApiError } = await import("../src/api");
-    const api = fakeApi({
-      session: vi.fn(async () => { throw new SignedOutError(); }),
-      localTestLogin: vi.fn(async () => { throw new ApiError(404); }),
-    });
-    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
-    fireEvent.click(await screen.findByTestId("local-sign-in"));
-    expect(await screen.findByTestId("sign-in-unavailable")).toBeInTheDocument();
+    const screenEl = await screen.findByTestId("signed-out");
+    expect(screenEl).toHaveTextContent("npm run signin");
+    expect(screen.queryByTestId("local-sign-in")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 });

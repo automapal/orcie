@@ -105,25 +105,3 @@ describe("api client", () => {
     expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ name: "Ann", providerId: "claude" });
   });
 });
-
-describe("local test sign-in", () => {
-  it("posts the closed login body and then loads the session", async () => {
-    const { f, calls } = fake([{ status: 200, body: { ok: true } }, { body: session }]);
-    const api = new Api({ fetch: f });
-    await api.localTestLogin();
-    expect(calls[0]!.url).toBe("/api/test/login");
-    expect(calls[0]!.init.method).toBe("POST");
-    expect(JSON.parse(String(calls[0]!.init.body))).toEqual({ as: "owner" });
-    expect(api.csrfToken()).toBe("tok_1");
-  });
-  it("reports that local sign-in is unavailable when the route is refused", async () => {
-    const { f } = fake([{ status: 404 }]);
-    await expect(new Api({ fetch: f }).localTestLogin()).rejects.toMatchObject({ status: 404 });
-  });
-  it("does not report signed out for a refused login (a 401 there is not a revoked session)", async () => {
-    const onSignedOut = vi.fn();
-    const { f } = fake([{ status: 401 }]);
-    await expect(new Api({ fetch: f, onSignedOut }).localTestLogin()).rejects.toBeInstanceOf(ApiError);
-    expect(onSignedOut).not.toHaveBeenCalled();
-  });
-});

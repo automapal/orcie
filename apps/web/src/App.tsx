@@ -47,9 +47,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
   const selectedId = location.kind === "conversation" ? location.id : undefined;
   const selected = conversations.find((c) => c.id === selectedId);
 
-  // Load the session and the conversation list once, and again after a local sign-in.
-  const [loadTick, setLoadTick] = useState(0);
-  const [loginMsg, setLoginMsg] = useState<string | undefined>(undefined);
+  // Load the session and the conversation list once.
   useEffect(() => {
     let live = true;
     (async () => {
@@ -66,12 +64,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
       }
     })();
     return () => { live = false; };
-  }, [api, goSignedOut, loadTick]);
-  async function localSignIn() {
-    setLoginMsg(undefined);
-    try { await api.localTestLogin(); setLoginMsg(undefined); setLoadTick((n) => n + 1); }
-    catch { setLoginMsg("unavailable"); }
-  }
+  }, [api, goSignedOut]);
+
 
   // Live stream. A revoke ends everything; a resync means refetch.
   useEffect(() => {
@@ -139,9 +133,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000 }: AppProps) {
     return (
       <main className="signed-out" data-testid="signed-out">
         <h1>Signed out</h1>
-        <p>Your session has ended. Sign in again to continue.</p>
-        <button type="button" data-testid="local-sign-in" onClick={() => void localSignIn()}>Sign in (local test)</button>
-        {loginMsg ? <p data-testid="sign-in-unavailable" className="notice">Local sign-in is not turned on for this server.</p> : null}
+        <p>Your session has ended.</p>
+        <p>Run <code>npm run signin</code> to get a sign-in link.</p>
       </main>
     );
   }
