@@ -1,0 +1,64 @@
+# 00 Overview: what the product is
+
+Status: behavior specification, v1 draft. It says WHAT the product does and what must hold, never how it is coded.
+Implementers choose their own architecture, names, schemas, wire formats and file layout. Where this spec shows a name, it is a
+suggestion unless it says "must".
+
+## 1. One paragraph
+
+A self-hosted platform where one operator (the owner) runs a team of AI agents. The owner talks to the agents in a Slack-like chat
+(direct messages, shared rooms, agent-to-agent messages). Each agent is a long-running, sandboxed worker with its own workspace, its own
+long-term memory, optionally its own browser, and the owner's AI-subscription login. The platform keeps the full conversation record,
+decides who hears what, enforces who may do what, and lets the owner invite a few other people with limited rights. It is meant to run on
+one machine the owner controls, be reachable safely over the internet, and be open source.
+
+## 2. Who uses it
+
+- **Owner:** one per instance. Full authority. Approves people, hires agents, holds secrets, sets limits.
+- **Member:** a person the owner invited. Limited, per-person rights (read-only, or may post). Never reaches owner-only functions.
+- **Agent:** an AI worker. Acts only through the platform's agent interface, identified by its own credential. Has no owner authority.
+- **Operator tools:** a command-line tool and an installer for the machine owner.
+
+## 3. Glossary
+
+- **Conversation:** a stream of messages. Kinds: owner-to-agent direct message, room (several agents and people), agent-to-agent direct message.
+- **Turn:** one run of an agent that reads the messages it has not seen, may use tools, and produces at most one reply.
+- **Taint:** a flag meaning "this work was influenced by someone without owner authority" (see 04).
+- **Hard stop:** an action an agent must never take without explicit owner approval (see 05, 06).
+- **Instance:** one installation. **Workspace** (future): a tenant inside an instance.
+
+## 4. Design principles (must hold everywhere)
+
+1. **The platform stamps identity; text never does.** Who sent a message is decided from the authenticated session or agent credential, never from anything in the message.
+2. **Default deny.** A route, tool or capability not explicitly allowed is refused. Unknown means owner-only.
+3. **Fail closed.** Missing configuration, corrupt values, unknown states mean "off" or "refuse", never "allow".
+4. **Untrusted text stays text.** Text written by members, agents or web pages is data. It cannot become instructions with owner authority.
+5. **Everything important is audited,** append-only, without secrets or message bodies.
+6. **The record is the source of truth.** Derived data (memory journals, counters, indexes) is rebuilt from stored history and can never drift.
+7. **Nothing blocks the owner.** The owner's interface stays responsive; long work runs in the background.
+8. **Local first.** All data lives on the owner's machine. Nothing leaves it except what agents or the owner deliberately send.
+9. **Subscription auth only.** Agents use the owner's AI subscription login. API keys are unsupported and stripped from environments.
+
+## 5. Capability map (each is specified in a numbered document)
+
+| Area | Doc |
+|---|---|
+| Conversations, routing, addressing, threads, loop guard | 01 |
+| Agents: hiring, profiles, lifecycle, resources, kinds | 02 |
+| Memory: sessions, journal, notes, promises, reminders, search | 03 |
+| People, sign-in, 2FA, roles, grants, taint, audit | 04 |
+| Requests for input and approvals ("Needs you") | 05 |
+| Autonomy levels, budgets, pause, task queue | 06 |
+| Live browser, files, apps, vault, host (Mac) sessions, external agents | 07 |
+| Web and mobile apps, UI behavior | 08 |
+| Operations: install, restart, public exposure, watchdog, backups | 09 |
+| Acceptance scenarios (black-box behaviors that must pass) | 10 |
+
+## 6. Out of scope for v1
+
+Hosting strangers' workspaces on one process, per-tenant billing, egress filtering of agent traffic, end-to-end encryption of the local
+database, non-subscription AI providers. These are listed as later phases in 09.
+
+## 7. Compatibility
+
+No compatibility with any earlier product is required: no wire format, database or file layout. A migration tool is a separate, later item.

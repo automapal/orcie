@@ -1,0 +1,50 @@
+# 10 Acceptance scenarios (black-box; each must pass against any implementation)
+
+Format: Given / When / Then. Implementers write these as automated tests first.
+
+## Conversations
+1. Given two agents in a room, when the owner asks one by name, then only that agent replies and the other sees the exchange on its next turn.
+2. Given agents chatting in a room, when 12 agent messages occur with no human message, then fan-out pauses with a visible notice; the owner's next message resumes it. (10 in an agent pair, 25 in an owner DM.)
+3. Given a reply posted in a thread, then the room's unread count and last message do not change, and the thread view shows the reply.
+4. Given an agent is sent a message while its turn is running, then it is processed in the next turn, in order, none lost.
+5. Given the server restarts mid-turn, then no stored message is lost and the turn is retried.
+
+## Memory
+6. Given the owner tells agent A a fact in a DM, when asked in a room later, then A recalls it.
+7. Given a member writes in a room, then that text never appears in memory, journal or recall for a later owner turn.
+8. Given a tainted turn, then the turn prompt contains no long-term memory block.
+
+## Security
+9. A member message containing a forged speaker line shows as a notice, not as the owner.
+10. A body that tries to set the sender, taint or role is rejected.
+11. A member cannot read the owner's DM with an agent, the access list, audit, requests, tasks, vault or live view; each looks like it does not exist.
+12. Disabling a member ends their live stream within seconds.
+13. A tainted agent is refused: vault, hire/edit, reminders, promises, remember/recall, room reading, file upload, browser help, approval redemption; each refusal is audited.
+14. An agent that forges or omits its conversation hint after handling a member message is still refused.
+15. Taint ends only after the owner writes a newer message and the agent has handled it; chatter, time and restart do not end it.
+16. Owner routes require an owner session that passed 2FA; service token, member, agent and 2FA-pending owner are refused and audited.
+17. Five wrong 2FA codes lock verification, including for a correct code, and the lock survives a restart.
+18. Public host: wrong Host, wrong Origin, duplicate Host, absolute-URI request are refused; the local-only paths are refused on the public name.
+19. Member rate limits (20/min, 200/h) survive a restart.
+
+## Requests and approvals
+20. An agent cannot answer, approve or read another agent's request.
+21. An approval cannot be redeemed twice, after 24 hours, or for different action text.
+22. A tainted request's answer message is tainted.
+
+## Autonomy and tasks
+23. A paused agent starts no turn; resume delivers missed messages.
+24. At the action budget a running turn is cancelled and its result dropped.
+25. A member-influenced agent task is created held and cannot start until approved.
+26. An agent at autonomy off is refused on task routes.
+
+## Agents and operations
+27. Hire via the wizard; the agent answers a DM and survives a restart with memory.
+28. Lay off keeps history readable.
+29. An agent excluded from the code credential has no credential available.
+30. Start the server from any folder: it runs the code of its own checkout.
+31. A hire request relayed by another agent (not a human turn) is refused.
+
+## Clients
+32. A deep link opens the right conversation after reload.
+33. Markup in message text renders as text.
