@@ -27,7 +27,7 @@ jobs:
           elif [ -n "${BEFORE:-}" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then base=$BEFORE
           else base=$(git rev-parse HEAD~1); fi
           sh tools/check-identity.sh "$base" HEAD
-          sh tools/check-content.sh "$base" HEAD
+          bash tools/check-content.sh "$base" HEAD
 
   build-test:
     name: Build, typecheck, tests, codegen
