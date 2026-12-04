@@ -1,4 +1,5 @@
-import { dirname, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createClaudeProvider } from "./adapters/claude-provider.js";
 import { openFileCredentials } from "./adapters/file-credentials.js";
@@ -9,6 +10,15 @@ import { startServer } from "./adapters/http/server.js";
 import { HIRE_CAPS } from "./domain/hiring.js";
 
 const env = process.env;
+// A packaged release (RELEASE at the package root, written by scripts/package-release.sh) never runs with a test switch: test
+// login, the test clock and the test hire caps stay development-only, however the server is started (QA, commander). By prefix,
+// so a switch added later is covered too.
+const releaseRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+const testSwitches = Object.keys(env).filter((k) => k.startsWith("ORCIE_TEST_")).sort();
+if (testSwitches.length > 0 && existsSync(join(releaseRoot, "RELEASE"))) {
+  console.error(`orcie: not starting: ${testSwitches.join(", ")} ${testSwitches.length === 1 ? "is a test-only setting" : "are test-only settings"}, and this is a release build. Unset ${testSwitches.length === 1 ? "it" : "them"} and start again.`);
+  process.exit(1);
+}
 const dataDir = resolve(env["ORCIE_DATA_DIR"] ?? ".data/local");
 const workspaceId = env["ORCIE_WORKSPACE"] ?? "default";
 

@@ -60,7 +60,16 @@ if [ -f "$main" ] && command -v node >/dev/null; then
       case "$code" in 2*) bad "$route answers $code with the service token: test controls are on by default";; esac
     done
   fi
-  kill "$srv" 2>/dev/null; wait "$srv" 2>/dev/null; rm -rf "$data"
+  kill "$srv" 2>/dev/null; wait "$srv" 2>/dev/null
+  # A release refuses to start with any ORCIE_TEST_* set, however it is started.
+  ( cd "$pkg" && exec env -i PATH="$PATH" HOME="$data/userhome" ORCIE_PORT="$port" ORCIE_HOST=127.0.0.1 ORCIE_DATA_DIR="$data/data" ORCIE_TEST_LOGIN=1 \
+      node --no-warnings packages/server/dist/main.js >"$data/test-log" 2>&1 ) &
+  tst=$!
+  for _ in $(seq 1 50); do kill -0 "$tst" 2>/dev/null || break; sleep 0.2; done
+  if kill -0 "$tst" 2>/dev/null; then bad "the packaged server started with ORCIE_TEST_LOGIN=1"; kill "$tst" 2>/dev/null; fi
+  wait "$tst" 2>/dev/null
+  grep -q "ORCIE_TEST_LOGIN is a test-only setting" "$data/test-log" || bad "the packaged server did not name ORCIE_TEST_LOGIN when refusing: $(head -c 300 "$data/test-log")"
+  rm -rf "$data"
 fi
 
 [ "$fail" = 0 ] && echo "release package check passed: $pkg"
