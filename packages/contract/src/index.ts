@@ -50,4 +50,6 @@ export * from "./conversations.js";
 export * from "./agents.js";
 export * from "./reminders.js";
 export * from "./requests.js";
+export * from "./search.js";
+export * from "./files.js";
 export * from "./autonomy.js";

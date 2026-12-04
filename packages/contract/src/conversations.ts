@@ -71,6 +71,9 @@ export interface PostMessageBody {
   readonly clientMessageId: string;
   /** Top-level message number to reply to; a reply to a reply uses the same parent. */
   readonly parentSeq?: number;
+  /** Owner only: up to 10 uploads of this same conversation, each attached once (see files.ts). Accepted (and added to
+   * POST_MESSAGE_FIELDS) when the files server lands; until then a body with it is a 400. */
+  readonly attachmentIds?: readonly string[];
 }
 
 /** Fields a post body may carry. Anything else is a 400. */
