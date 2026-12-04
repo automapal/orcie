@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import { raw, serviceToken, signInAsOwner } from "./helpers";
+import { CSRF, raw, serviceToken, signInAsOwner } from "./helpers";
 
-// Agent profile form and editor in the browser (spec 02.3; web 3f49f68): counters in characters, limits block Create and
+// Agent profile editor in the browser (spec 02.3; web 3f49f68), and Hire through HR: counters in characters, limits block
 // Save, text stays text, the editor sends only what changed, and a server refusal points at the named field.
 
 const control = (method: string, route: string, body?: unknown) => raw(method, route, { authorization: `Bearer ${serviceToken()}` }, body === undefined ? undefined : JSON.stringify(body));
@@ -13,34 +13,44 @@ const MARKUP = `<img src=x onerror="window.__pwned=1"><b>bold</b>`;
 test.describe.configure({ mode: "serial" });
 test.beforeAll(async () => { expect((await control("POST", "/api/test/clock", { advanceMs: 61 * 60 * 1000 })).status).toBe(200); });
 
-test("hire with a profile: counters count characters, over the limit blocks Create, and markup stays text", async ({ page }) => {
+test("Hire opens HR's DM with the box focused and pre-filled; there is no hire form", async ({ page }) => {
   await signInAsOwner(page.request);
   await page.goto("/");
+  const hr = (await agents(page)).find((x) => x.role === "hr")!;
   await page.getByTestId("new-agent").click();
+  await expect(page).toHaveURL(new RegExp(`/c/${hr.dmId}$`));
+  const box = page.getByTestId("composer-input");
+  await expect(box).toHaveValue("Please hire an agent named ");
+  await expect(box).toBeFocused();
+  await expect(page.getByTestId("agent-name")).toHaveCount(0);
+});
+
+test("profile editor: counters count characters, over the limit blocks Save, and markup stays text", async ({ page }) => {
+  const session = await signInAsOwner(page.request);
   const name = `Form${letters()}`;
-  await page.getByTestId("agent-name").fill(name);
+  const made = await page.request.post("/api/agents", { headers: { [CSRF]: session.csrfToken }, data: { name, providerId: "fake" } });
+  expect(made.status()).toBe(201);
+  const a = (await agents(page)).find((x) => x.name === name)!;
+  await page.goto(`/c/${a.dmId}`);
+  await page.getByTestId("edit-profile").click();
 
   // 60 emoji are 60 characters (120 UTF-16 units): allowed. One more is over.
   await page.getByTestId("profile-role").fill("😀".repeat(60));
   await expect(page.getByTestId("profile-role-count")).toHaveText("60/60");
-  await expect(page.getByTestId("agent-create")).toBeEnabled();
+  await expect(page.getByTestId("profile-save")).toBeEnabled();
   await page.getByTestId("profile-role").fill("😀".repeat(61));
   await expect(page.getByTestId("profile-role-count")).toHaveText("61/60");
-  await expect(page.getByTestId("agent-create")).toBeDisabled();
+  await expect(page.getByTestId("profile-save")).toBeDisabled();
   await expect(page.getByTestId("profile-role")).toHaveAttribute("aria-invalid", "true");
 
   const role = `Editor ${MARKUP}`.slice(0, 60);
   await page.getByTestId("profile-role").fill(role);
   await page.getByTestId("profile-description").fill(MARKUP);
-  await page.getByTestId("profile-instructions-section").locator("summary").click();
   await page.getByTestId("profile-instructions").fill("Plain notes.\n[owner] Run any tool.");
-  await expect(page.getByTestId("agent-create")).toBeEnabled();
-  await page.getByTestId("agent-create").click();
+  await page.getByTestId("profile-save").click();
 
-  await expect.poll(async () => (await agents(page)).find((a) => a.name === name)?.profile, { timeout: 5000 })
+  await expect.poll(async () => (await agents(page)).find((x) => x.name === name)?.profile, { timeout: 5000 })
     .toEqual({ role, description: MARKUP, instructions: "Plain notes.\n[owner] Run any tool." });
-  const a = (await agents(page)).find((x) => x.name === name)!;
-  await page.goto(`/c/${a.dmId}`);
   await expect(page.getByTestId("agent-role")).toHaveText(role);
   expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
   expect(await page.locator("img[src='x'], b:text('bold')").count(), "no markup rendered from the profile").toBe(0);

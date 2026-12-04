@@ -560,3 +560,19 @@ describe("App: room member list", () => {
     expect(await screen.findByTestId("member-stack")).toBeInTheDocument();
   });
 });
+
+describe("App: Hire goes through HR", () => {
+  const hr = { id: "hr", name: "HR", kind: "container", role: "hr", providerId: "fake", model: "m", status: "idle", dmId: "dm-echo", resources: { cpus: 1, memoryMb: 2048 }, workingIn: [], profile: { role: "", description: "", instructions: "" } };
+  it("opens HR's DM with the box focused and pre-filled, and shows no hire form", async () => {
+    window.history.pushState({}, "", "/");
+    render(<App api={fakeApi({ agents: vi.fn(async () => [hr]) })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await screen.findByTestId("conversation-list");
+    await waitFor(() => expect(screen.getByTestId("sidebar-footer")).toHaveTextContent("1 agent"));
+    fireEvent.click(screen.getByTestId("new-agent"));
+    const box = (await screen.findByTestId("composer-input")) as HTMLTextAreaElement;
+    await waitFor(() => expect(box.value).toBe("Please hire an agent named "));
+    expect(document.activeElement).toBe(box);
+    expect(window.location.pathname).toBe("/c/dm-echo");
+    expect(screen.queryByTestId("agent-name")).toBeNull();
+  });
+});

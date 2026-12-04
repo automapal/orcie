@@ -1,10 +1,12 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { insertMention, matchMentionables, mentionQuery, type Mentionable, type MentionQuery } from "./mentions";
 
 const MAX_TEXT = 8000; // the contract's limit for a post body
 
-export function Composer({ onSend, disabled = false, testIdPrefix = "composer", placeholder = "Message", mentionables = [] }: {
+export function Composer({ onSend, disabled = false, testIdPrefix = "composer", placeholder = "Message", mentionables = [], prefill }: {
   onSend: (text: string) => void; disabled?: boolean; testIdPrefix?: string; placeholder?: string; mentionables?: readonly Mentionable[];
+  /** Put this text in the box, focused with the caret at the end. A new `nonce` applies it again. */
+  prefill?: { readonly text: string; readonly nonce: number } | undefined;
 }) {
   const [value, setValue] = useState("");
   const [query, setQuery] = useState<MentionQuery | undefined>(undefined);
@@ -17,6 +19,14 @@ export function Composer({ onSend, disabled = false, testIdPrefix = "composer", 
     el.style.height = "auto"; el.style.height = `${el.scrollHeight}px`;
     if (caretAfter.current !== undefined) { el.setSelectionRange(caretAfter.current, caretAfter.current); caretAfter.current = undefined; }
   }, [value]);
+
+  useEffect(() => {
+    if (!prefill) return;
+    caretAfter.current = prefill.text.length;
+    setValue(prefill.text);
+    setQuery(undefined);
+    area.current?.focus();
+  }, [prefill?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const matches = query && mentionables.length > 0 ? matchMentionables(mentionables, query.query) : [];
   const open = matches.length > 0;

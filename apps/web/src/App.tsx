@@ -49,6 +49,8 @@ function reducer(s: StreamState, a: Action): StreamState {
   }
 }
 
+const HIRE_PROMPT = "Please hire an agent named ";
+
 export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 10000, readDelayMs = 800 }: AppProps) {
   const [signedOut, setSignedOut] = useState(false);
   const [ready, setReady] = useState(false);
@@ -274,6 +276,15 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
     catch (e) { if (e instanceof SignedOutError) goSignedOut(); }
   }
   loadAgentsRef.current = loadAgents;
+  // Hiring goes through HR (the owner asks in HR's DM); the form is only for a setup with no HR agent.
+  const [prefill, setPrefill] = useState<{ text: string; nonce: number; id: string } | undefined>(undefined);
+  function hire() {
+    const hr = allAgents.find((a) => agentRole(a) === "hr");
+    if (!hr) { void showAgentForm(); return; }
+    openById(hr.dmId);
+    setPanel("none");
+    setPrefill({ text: HIRE_PROMPT, nonce: Date.now(), id: hr.dmId });
+  }
   async function showAgentForm() {
     setPanel("agent");
     try { setProviders(await api.providers()); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); }
@@ -314,6 +325,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   }
   async function send(text: string, parentSeq?: number) {
     if (!selectedId) return;
+    if (parentSeq === undefined) setPrefill(undefined);
     await sendMessage(api, outbox.current, selectedId, text, parentSeq);
     bump((n) => n + 1);
     if (outbox.current.isFrozen()) goSignedOut();
@@ -333,7 +345,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const unknown = location.kind === "unknown" || (location.kind === "conversation" && !selected);
   return (
     <div className={`app${selected || panel !== "none" ? " has-selection" : ""}`}>
-      <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onNewAgent={() => void showAgentForm()} onNewRoom={() => void showRoomForm()} />
+      <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onNewAgent={hire} onNewRoom={() => void showRoomForm()} />
       <main className="chat">
         {panel === "agent" ? <CreateAgentForm providers={providers} onCreate={createAgent} onCancel={() => setPanel("none")} /> : null}
         {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
@@ -354,7 +366,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
               <button type="button" className="retry" onClick={() => { const f = outbox.current.pending(selected.id).find((p) => p.state === "failed"); if (f) void resend(api, outbox.current, f.clientId).then(() => bump((n) => n + 1)); }}>Retry sending</button>
             ) : null}
             {workingAgents.length > 0 ? <ActivityRow working={workingAgents} /> : <TypingIndicator agentIds={typingNow} names={agentNames} />}
-            <Composer onSend={(t) => void send(t)} mentionables={mentionables} placeholder={`Message ${selected.kind === "room" ? "#" : ""}${selected.title}`} />
+            <Composer onSend={(t) => void send(t)} mentionables={mentionables} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={`Message ${selected.kind === "room" ? "#" : ""}${selected.title}`} />
           </>
         ) : null}
       </main>
