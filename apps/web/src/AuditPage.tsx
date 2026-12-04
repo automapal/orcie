@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { SignedOutError, type Api } from "./api";
 import type { AuditEntry } from "./contract";
 import { ago } from "./relativeTime";
+import type { ReactNode } from "react";
 
 const PAGE = 100;
 
@@ -53,6 +54,9 @@ const WORDS: Readonly<Record<string, string>> = {
   "google.signin_failed": "Google sign-in failed",
   "google.signin_refused": "Google sign-in refused",
   "settings.google_client": "Google client settings changed",
+  "pause.on": "All agents paused",
+  "pause.off": "All agents resumed",
+  "agent.autonomy": "Agent autonomy changed",
 };
 
 /** Plain words for a kind; an unknown kind is shown as it is, so nothing is hidden. */
@@ -65,14 +69,17 @@ export function isWarning(kind: string): boolean {
   return /(refused|failed|locked|unavailable)/.test(kind);
 }
 
-export function AuditPage({ api, agentName, conversationTitle, onOpenConversation, onSignedOut, onBack }: {
+export function AuditPage({ api, agentName, conversationTitle, onOpenConversation, onSignedOut, onBack, toolCalls }: {
   api: Api;
   agentName: (id: string) => string | undefined;
   conversationTitle: (id: string) => string | undefined;
   onOpenConversation: (id: string) => void;
   onSignedOut: () => void;
   onBack?: (() => void) | undefined;
+  /** The tool-call feed (U11), shown on its own tab. */
+  toolCalls?: ReactNode;
 }) {
+  const [tab, setTab] = useState<"changes" | "calls">("changes");
   const [area, setArea] = useState("");
   const [entries, setEntries] = useState<AuditEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -99,6 +106,13 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
         {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}
         Audit log
       </h1>
+      {toolCalls ? (
+        <div className="audit-tabs" role="tablist" aria-label="Audit log views">
+          <button type="button" role="tab" className="chip" data-testid="audit-tab-changes" aria-selected={tab === "changes"} aria-pressed={tab === "changes"} onClick={() => setTab("changes")}>Changes</button>
+          <button type="button" role="tab" className="chip" data-testid="audit-tab-calls" aria-selected={tab === "calls"} aria-pressed={tab === "calls"} onClick={() => setTab("calls")}>Tool calls</button>
+        </div>
+      ) : null}
+      {tab === "calls" && toolCalls ? toolCalls : <>
       <p className="admin-note">Everything that changed who can do what: hiring, lay-offs, rooms, sign-ins, two-factor, and tool calls the platform refused. Newest first.</p>
       <div className="audit-filters" role="group" aria-label="Show">
         {AUDIT_AREAS.map((a) => (
@@ -130,6 +144,7 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
         </button>
       ) : null}
       {loading && entries.length === 0 ? <p className="admin-note">Loading…</p> : null}
+      </>}
     </section>
   );
 }

@@ -2,7 +2,7 @@
 // everywhere: ids are validated before they reach a path, writes carry the anti-forgery token
 // (from the session body, never a URL), and a 401 anywhere means signed out.
 import {
-  AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type PromiseView, type ReminderView,
+  AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type PromiseView, type ReminderView,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
   type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
@@ -79,6 +79,24 @@ export function normalizeAudit(v: unknown): AuditEntry[] {
 }
 
 const ISO = (v: unknown): v is string => typeof v === "string" && !Number.isNaN(Date.parse(v));
+
+/** Tool calls as the page may trust them (U11): valid ids, real times, label and summary as short text. */
+export function normalizeActivity(v: unknown): ActivityEntry[] {
+  if (!Array.isArray(v)) return [];
+  const out: ActivityEntry[] = [];
+  for (const e of v) {
+    if (!e || typeof e !== "object") continue;
+    const r = e as Record<string, unknown>;
+    const id = r["id"], agentId = r["agentId"], conversationId = r["conversationId"], tool = r["tool"], startedAt = r["startedAt"];
+    if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) continue;
+    if (typeof agentId !== "string" || !isValidId(agentId) || typeof conversationId !== "string" || !isValidId(conversationId)) continue;
+    if (typeof tool !== "string" || tool === "" || !ISO(startedAt)) continue;
+    const ended = ISO(r["endedAt"]) ? r["endedAt"] as string : undefined;
+    out.push({ id, agentId, conversationId, tool: tool.slice(0, 60), summary: typeof r["summary"] === "string" ? r["summary"].slice(0, 300) : "", startedAt,
+      ...(ended ? { endedAt: ended, ok: r["ok"] === true } : {}) });
+  }
+  return out;
+}
 
 /** Reminders as the page may trust them (U7): valid ids, a known state, real times, the note as text. */
 export function normalizeReminders(v: unknown): ReminderView[] {
@@ -351,6 +369,17 @@ export class Api {
     const qs = p.toString();
     const r = await this.call<{ entries?: unknown }>("GET", `/api/audit${qs ? `?${qs}` : ""}`);
     return normalizeAudit(r?.entries);
+  }
+  /** Owner only (U11): tool calls, newest first. */
+  async activity(q: { limit?: number; before?: number; agentId?: string; conversationId?: string } = {}): Promise<ActivityEntry[]> {
+    const p = new URLSearchParams();
+    if (q.limit !== undefined) { if (!Number.isInteger(q.limit) || q.limit < 1 || q.limit > 500) throw new Error("invalid limit"); p.set("limit", String(q.limit)); }
+    if (q.before !== undefined) { if (!Number.isSafeInteger(q.before) || q.before < 1) throw new Error("invalid before"); p.set("before", String(q.before)); }
+    if (q.agentId !== undefined) p.set("agentId", Api.id(q.agentId));
+    if (q.conversationId !== undefined) p.set("conversationId", Api.id(q.conversationId));
+    const qs = p.toString();
+    const r = await this.call<{ entries?: unknown }>("GET", `/api/activity${qs ? `?${qs}` : ""}`);
+    return normalizeActivity(r?.entries);
   }
   /** Owner only (U8): whether everything is paused. */
   async pauseState(): Promise<PauseState> { return normalizePause(await this.call("GET", "/api/pause")); }

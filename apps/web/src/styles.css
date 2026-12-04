@@ -470,3 +470,13 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 @media (min-width: 641px) { .app { grid-template-rows: minmax(0, 1fr); } }
 .app > .sidebar, .app > .chat { min-height: 0; }
 .chat > .pause-banner, .chat > .notice { flex: none; }
+
+/* Tool calls (U11 activity) */
+.audit-tabs { display: flex; gap: 6px; margin: 4px 0 10px; }
+.activity-feed .plans-pick { display: inline-block; margin: 0 0 8px; }
+.activity-state { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.activity-state.ok { color: var(--ok, #2e7d32); }
+.activity-state.failed, .activity-state.interrupted { color: var(--bad, #c0392b); }
+.activity-state.running { color: var(--accent); }
+.activity-feed .audit-row { grid-template-columns: 96px 1fr auto; }
+@media (max-width: 640px) { .activity-feed .audit-row { grid-template-columns: 72px 1fr; } .activity-feed .activity-state { grid-column: 2; } }

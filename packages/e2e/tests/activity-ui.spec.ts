@@ -1,0 +1,36 @@
+import { expect, test } from "@playwright/test";
+import { CSRF, ECHO_DM, raw, serviceToken, signInAsOwner } from "./helpers";
+
+// U11 tool-call feed: echo runs tools through the fake provider; the owner sees each call on the audit page's Tool calls
+// tab with its summary and how it ended, filters by agent, and opens the conversation. A remember note never shows.
+
+const control = (method: string, route: string, body?: unknown) => raw(method, route, { authorization: `Bearer ${serviceToken()}` }, body === undefined ? undefined : JSON.stringify(body));
+const letters = () => Array.from({ length: 6 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
+
+test("tool calls show on the audit page's Tool calls tab", async ({ page }) => {
+  const session = await signInAsOwner(page.request);
+  const tag = letters();
+  expect((await control("POST", "/api/test/script", { replies: [{ text: "done", tools: [
+    { name: "remember", args: { text: `secret note ${tag}` } },
+    { name: "remind_me", args: { in: "3h", note: `look again ${tag}` } },
+  ] }] })).status).toBe(200);
+  await page.request.post(`/api/conversations/${ECHO_DM}/messages`, { data: { text: `use your tools ${tag}`, clientMessageId: `ac-${tag}` }, headers: { [CSRF]: session.csrfToken } });
+  await expect.poll(async () => ((await (await page.request.get("/api/activity?agentId=echo&limit=20")).json()) as { entries: { tool: string; endedAt?: string }[] }).entries.filter((x) => x.endedAt).length, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
+
+  await page.goto("/audit");
+  await page.getByTestId("audit-tab-calls").click();
+  const feed = page.getByTestId("activity-feed");
+  await expect(feed.getByTestId("activity-row").first()).toBeVisible();
+  await expect(feed).not.toContainText(`secret note ${tag}`);
+  await page.getByTestId("activity-agent").selectOption("echo");
+  const rows = feed.getByTestId("activity-row");
+  await expect(rows.first()).toBeVisible();
+  for (const st of await rows.evaluateAll((els) => els.map((e) => e.getAttribute("data-state")))) expect(["ok", "failed", "running", "interrupted"]).toContain(st);
+  await expect(feed.locator('[data-testid="activity-row"][data-state="ok"]').first()).toContainText("worked");
+  await page.screenshot({ path: test.info().outputPath("activity-1280.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: test.info().outputPath("activity-390.png") });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await rows.first().getByTestId("activity-conversation").click();
+  await expect(page).toHaveURL(new RegExp(`/c/${ECHO_DM}$`));
+});
