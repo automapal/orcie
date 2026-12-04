@@ -18,6 +18,16 @@ last_ver="$(cd "$work/rel" && git tag --list 'v*' --sort=-v:refname | head -1)";
 # and a newer run cancels an older one, so the tip of main is rarely green itself; an older green commit still ships.
 # (Per-job check runs are not enough: jobs that wait on another have no check run yet while the first are green.)
 green="$(gh run list -R "$SRC_REPO" --branch main --workflow ci --status success -L 50 --json headSha --jq '.[].headSha')"
+# Advisory jobs: a run that finished with only these failing still counts as green. The D39 hook test guards the vault,
+# which ships off (routes answer 501) until V lands, so a red hook test must not stop every other release. When V is
+# enabled on main, empty this list in the same push, and that push says "do not release" until the Mac run passes.
+ADVISORY_JOBS='D39 hook test (pinned CLI, fake API)'
+for id in $(gh run list -R "$SRC_REPO" --branch main --workflow ci --status failure -L 20 --json databaseId --jq '.[].databaseId'); do
+  bad="$(gh run view "$id" -R "$SRC_REPO" --json jobs --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .name')"
+  if [ -n "$bad" ] && [ -z "$(grep -vxF "$ADVISORY_JOBS" <<<"$bad")" ]; then
+    green="$green"$'\n'"$(gh run view "$id" -R "$SRC_REPO" --json headSha --jq .headSha)"
+  fi
+done
 sha=""
 for c in $(git rev-list --first-parent -n 50 origin/main); do
   if [ -n "$last_src" ] && [ "${c:0:7}" = "$last_src" ]; then break; fi
