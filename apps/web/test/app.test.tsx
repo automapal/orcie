@@ -28,6 +28,7 @@ function fakeApi(over: Partial<Record<keyof Api, unknown>> = {}) {
     providers: vi.fn(async () => [{ id: "fake", label: "Echo", ready: true }]),
     agents: vi.fn(async () => []),
     stopAgent: vi.fn(async () => undefined),
+    updateAgentProfile: vi.fn(async () => { throw new Error("not stubbed"); }),
     csrfToken: () => "t",
     ...over,
   } as unknown as Api;
@@ -512,5 +513,31 @@ describe("App: working state from status after a reload (no typing replayed)", (
     expect(stopAgent).not.toHaveBeenCalledWith("bo");
     FakeES.last.emit({ id: 1, type: "agent", agentId: "ada", status: "idle" });
     await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("2 members"));
+  });
+});
+
+describe("App: agent profiles and live workingIn", () => {
+  const ada = { id: "ada", name: "ada", kind: "container", role: "worker", providerId: "fake", model: "m", status: "idle", dmId: "dm-echo", resources: { cpus: 1, memoryMb: 2048 }, workingIn: [], profile: { role: "Writer", description: "", instructions: "" } };
+  it("shows the role in the DM header, edits the profile with PATCH and shows the new role", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    const updateAgentProfile = vi.fn(async () => ({ ...ada, profile: { ...ada.profile, role: "Editor" } }));
+    render(<App api={fakeApi({ agents: vi.fn(async () => [ada]), updateAgentProfile })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    expect(await screen.findByTestId("agent-role")).toHaveTextContent("Writer");
+    fireEvent.click(screen.getByTestId("edit-profile"));
+    fireEvent.change(await screen.findByTestId("profile-role"), { target: { value: "Editor" } });
+    fireEvent.click(screen.getByTestId("profile-save"));
+    await waitFor(() => expect(updateAgentProfile).toHaveBeenCalledWith("ada", { role: "Editor" }));
+    expect(await screen.findByTestId("agent-role")).toHaveTextContent("Editor");
+  });
+  it("follows workingIn on agent events in a room: working, then moved elsewhere", async () => {
+    window.history.pushState({}, "", "/c/room1");
+    const list = [{ id: "room1", kind: "room", title: "Team", unread: 0, lastSeq: 0, lastMessageAt: null, memberIds: ["ada"] }];
+    render(<App api={fakeApi({ conversations: vi.fn(async () => list), agents: vi.fn(async () => [ada]), messages: vi.fn(async () => []) })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("1 member"));
+    FakeES.last.emit({ id: 1, type: "agent", agentId: "ada", status: "working", workingIn: ["room1"] });
+    await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("ada working"));
+    expect(screen.getByTestId("stop")).toBeInTheDocument();
+    FakeES.last.emit({ id: 2, type: "agent", agentId: "ada", status: "working", workingIn: ["dm-echo"] });
+    await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("1 member"));
   });
 });

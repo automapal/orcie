@@ -225,3 +225,15 @@ button.replies .last { color: var(--faint); font-weight: 400; }
 .member-stack .avatar .dot { border-color: var(--bg); }
 .member-count { margin-left: 6px; font-size: 12px; color: var(--muted); }
 .member-stack + .stop { margin-left: 8px; }
+
+/* Agent profiles: fields with live counters, the role next to the agent's name, the Profile button. */
+.create-form textarea { padding: 8px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; resize: vertical; width: 100%; box-sizing: border-box; }
+.create-form .profile-field .label-row { display: flex; justify-content: space-between; gap: 8px; }
+.create-form .counter { color: var(--muted, #888); font-variant-numeric: tabular-nums; font-size: 12px; }
+.create-form .counter.over { color: #c0392b; font-weight: 600; }
+.create-form [aria-invalid="true"] { border-color: #c0392b; }
+.create-form details.instructions summary { cursor: pointer; font-size: 13px; }
+.create-form .hint { font-size: 12px; color: var(--muted, #888); }
+.chat-title .agent-role { margin-left: 8px; font-size: 13px; font-weight: 400; color: var(--muted, #888); }
+.chat-header .edit-profile { padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
+@media (max-width: 640px) { .chat-title .agent-role { display: none; } }

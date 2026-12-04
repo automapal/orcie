@@ -1,6 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { AGENT_NAME_PATTERN, type CreateAgentBody } from "./contract";
 import { createErrorText } from "./formError";
+import { ApiError } from "./api";
+import { EMPTY_PROFILE, ProfileFields, profileTooLong, type ProfileDraft } from "./ProfileFields";
+import type { AgentProfile } from "./contract";
 
 // Choices stay within the server's lower bounds (0.25 CPU, 256 MB); the server refuses anything
 // above what the host can give. Leaving both on "default" sends no resources (1 CPU, 2 GB).
@@ -19,18 +22,24 @@ export function CreateAgentForm({ providers, onCreate, onCancel }: { providers: 
   const [memoryMb, setMemoryMb] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
-  const valid = AGENT_NAME_PATTERN.test(name) && providerId !== "";
+  const [errorField, setErrorField] = useState<keyof AgentProfile | undefined>(undefined);
+  const [profile, setProfile] = useState<ProfileDraft>(EMPTY_PROFILE);
+  const valid = AGENT_NAME_PATTERN.test(name) && providerId !== "" && profileTooLong(profile) === undefined;
 
   async function submit(e?: FormEvent) {
     e?.preventDefault();
     if (!valid || busy) return;
     setBusy(true);
     setError(undefined);
-    const body: CreateAgentBody = cpus === "" && memoryMb === ""
-      ? { name, providerId }
-      : { name, providerId, resources: { cpus: cpus === "" ? DEFAULT_CPUS : Number(cpus), memoryMb: memoryMb === "" ? DEFAULT_MEMORY_MB : Number(memoryMb) } };
+    setErrorField(undefined);
+    const filled = Object.fromEntries(Object.entries(profile).filter(([, v]) => v.trim() !== "")) as Partial<AgentProfile>;
+    const body: CreateAgentBody = {
+      name, providerId,
+      ...(cpus === "" && memoryMb === "" ? {} : { resources: { cpus: cpus === "" ? DEFAULT_CPUS : Number(cpus), memoryMb: memoryMb === "" ? DEFAULT_MEMORY_MB : Number(memoryMb) } }),
+      ...(Object.keys(filled).length > 0 ? { profile: filled } : {}),
+    };
     try { await onCreate(body); }
-    catch (err) { setError(createErrorText(err, "agent")); }
+    catch (err) { setError(createErrorText(err, "agent")); setErrorField(err instanceof ApiError ? err.field : undefined); }
     finally { setBusy(false); }
   }
   return (
@@ -45,6 +54,7 @@ export function CreateAgentForm({ providers, onCreate, onCancel }: { providers: 
           {providers.map((p) => <option key={p.id} value={p.id} disabled={p.ready === false}>{p.ready === false ? `${p.label} (sign-in needed)` : p.label}</option>)}
         </select>
       </label>
+      <ProfileFields value={profile} onChange={setProfile} errorField={errorField} collapseInstructions />
       <details className="resources" data-testid="agent-resources-section">
         <summary>Resources (optional)</summary>
         <label>CPU

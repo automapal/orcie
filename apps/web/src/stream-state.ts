@@ -1,10 +1,12 @@
-import { assertNever, type AgentStatus, type MessageView, type StreamEvent, type ThreadSummary } from "./contract";
+import { assertNever, isValidId, type AgentStatus, type MessageView, type StreamEvent, type ThreadSummary } from "./contract";
 
 export interface StreamState {
   /** Messages per conversation, unique by seq and sorted ascending. Thread replies are included. */
   readonly messages: Readonly<Record<string, readonly MessageView[]>>;
   readonly unread: Readonly<Record<string, number>>;
   readonly agents: Readonly<Record<string, AgentStatus>>;
+  /** Where each agent is working, from `agent` events (live only; the list replaces the old one). */
+  readonly agentWorkingIn: Readonly<Record<string, readonly string[]>>;
   /** Agent ids currently typing, per conversation. */
   readonly typing: Readonly<Record<string, readonly string[]>>;
   /** Live tool calls of the running turn, per conversation and agent (owner only; design §6). */
@@ -31,11 +33,13 @@ function setCalls(state: StreamState, cid: string, agentId: string, calls: reado
 
 /** Live state is not replayed, so after a reconnect it is dropped and rebuilt from fresh events. */
 export function clearLive(state: StreamState): StreamState {
-  return { ...state, typing: {}, activity: {} };
+  // Agent statuses go too: the app refetches GET /api/agents on reconnect, and a stale status from
+  // before the gap must not override the fresh list.
+  return { ...state, typing: {}, activity: {}, agents: {}, agentWorkingIn: {} };
 }
 
 export function initialState(): StreamState {
-  return { messages: {}, unread: {}, agents: {}, typing: {}, activity: {}, lastEventId: 0, needsResync: false, revoked: false };
+  return { messages: {}, unread: {}, agents: {}, agentWorkingIn: {}, typing: {}, activity: {}, lastEventId: 0, needsResync: false, revoked: false };
 }
 
 function insertMessage(list: readonly MessageView[], m: MessageView): readonly MessageView[] {
@@ -73,7 +77,11 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
     case "conversation":
       return { ...base, unread: { ...state.unread, [ev.conversationId]: ev.unread } };
     case "agent":
-      return { ...base, agents: { ...state.agents, [ev.agentId]: ev.status } };
+    {
+      const workingIn = ev.workingIn !== undefined ? ev.workingIn.filter(isValidId) : ev.status === "idle" || ev.status === "stopped" ? [] : undefined;
+      const agentWorkingIn = workingIn !== undefined ? { ...state.agentWorkingIn, [ev.agentId]: workingIn } : state.agentWorkingIn;
+      return { ...base, agents: { ...state.agents, [ev.agentId]: ev.status }, agentWorkingIn };
+    }
     case "typing": {
       const now = (state.typing[ev.conversationId] ?? []).filter((a) => a !== ev.agentId);
       const typing = { ...state.typing, [ev.conversationId]: ev.on ? [...now, ev.agentId] : now };

@@ -2,7 +2,7 @@
 // everywhere: ids are validated before they reach a path, writes carry the anti-forgery token
 // (from the session body, never a URL), and a 401 anywhere means signed out.
 import {
-  AGENT_NAME_PATTERN, ROOM_TITLE_MAX, isValidId, isValidSeq,
+  AGENT_NAME_PATTERN, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentProfile,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
   type MessageView, type MessagesQuery, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
@@ -13,14 +13,44 @@ export class SignedOutError extends Error {
 }
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
-  constructor(readonly status: number, readonly code?: string) { super(`request failed (${status})`); }
+  constructor(readonly status: number, readonly code?: string, readonly field?: keyof AgentProfile) { super(`request failed (${status})`); }
 }
 
-async function errorCode(res: Response): Promise<string | undefined> {
+const PROFILE_FIELDS: readonly (keyof AgentProfile)[] = ["role", "description", "instructions"];
+
+async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile }> {
   try {
-    const body = (await res.json()) as { code?: unknown };
-    return typeof body?.code === "string" && /^[a-z_]{1,40}$/.test(body.code) ? body.code : undefined;
-  } catch { return undefined; }
+    const body = (await res.json()) as { code?: unknown; field?: unknown };
+    const code = typeof body?.code === "string" && /^[a-z_]{1,40}$/.test(body.code) ? body.code : undefined;
+    const field = PROFILE_FIELDS.find((f) => f === body?.field);
+    return { ...(code ? { code } : {}), ...(field ? { field } : {}) };
+  } catch { return {}; }
+}
+
+/** Length as the server counts it: characters (code points), not UTF-16 units. */
+export function profileLength(s: string): number { return [...s].length; }
+
+/** Fill what an older server may leave out, and keep only well-formed ids in workingIn. */
+export function normalizeAgent(a: AgentView): AgentView {
+  const p = (a as { profile?: Partial<AgentProfile> }).profile ?? {};
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
+  const w = (a as { workingIn?: unknown }).workingIn;
+  return {
+    ...a,
+    profile: { role: str(p.role), description: str(p.description), instructions: str(p.instructions) },
+    workingIn: Array.isArray(w) ? w.filter((x): x is string => typeof x === "string" && isValidId(x)) : [],
+  };
+}
+
+function closedProfile(p: Partial<AgentProfile>): Partial<AgentProfile> {
+  const out: { -readonly [K in keyof AgentProfile]?: string } = {};
+  for (const f of PROFILE_FIELDS) {
+    const v = p[f];
+    if (v === undefined) continue;
+    if (typeof v !== "string" || profileLength(v) > PROFILE_LIMITS[f]) throw new Error(`invalid profile ${f}`);
+    out[f] = v;
+  }
+  return out;
 }
 
 export interface ApiOptions {
@@ -45,7 +75,7 @@ export class Api {
 
   csrfToken(): string | undefined { return this.csrf; }
 
-  private async call<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+  private async call<T>(method: "GET" | "POST" | "PATCH", path: string, body?: unknown): Promise<T> {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (method !== "GET") {
       if (this.csrf === undefined) throw new Error("session not loaded");
@@ -56,7 +86,7 @@ export class Api {
     if (body !== undefined) init.body = JSON.stringify(body);
     const res = await this.doFetch(path, init);
     if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
-    if (!res.ok) throw new ApiError(res.status, await errorCode(res));
+    if (!res.ok) { const r = await refusal(res); throw new ApiError(res.status, r.code, r.field); }
     if (res.status === 204) return undefined as T;
     return (await res.json()) as T;
   }
@@ -113,7 +143,7 @@ export class Api {
     await this.call("POST", `/api/agents/${Api.id(agentId)}/stop`, {});
   }
   async agents(): Promise<readonly AgentView[]> {
-    return (await this.call<{ agents: AgentView[] }>("GET", "/api/agents")).agents;
+    return (await this.call<{ agents: AgentView[] }>("GET", "/api/agents")).agents.map(normalizeAgent);
   }
   async createAgent(body: CreateAgentBody): Promise<AgentView> {
     if (!AGENT_NAME_PATTERN.test(body.name)) throw new Error("invalid agent name");
@@ -124,7 +154,15 @@ export class Api {
       if (!Number.isFinite(cpus) || !Number.isFinite(memoryMb) || cpus <= 0 || memoryMb <= 0) throw new Error("invalid resources");
       closed["resources"] = { cpus, memoryMb };
     }
-    return this.call("POST", "/api/agents", closed);
+    if (body.profile !== undefined) {
+      const profile = closedProfile(body.profile);
+      if (Object.keys(profile).length > 0) closed["profile"] = profile;
+    }
+    return normalizeAgent(await this.call<AgentView>("POST", "/api/agents", closed));
+  }
+  /** Owner only: change an agent's profile. A field left out stays; "" clears it. Answers the updated agent. */
+  async updateAgentProfile(agentId: string, profile: Partial<AgentProfile>): Promise<AgentView> {
+    return normalizeAgent(await this.call<AgentView>("PATCH", `/api/agents/${Api.id(agentId)}`, { profile: closedProfile(profile) }));
   }
   async createRoom(body: CreateRoomBody): Promise<ConversationView> {
     if (body.title.length < 1 || body.title.length > ROOM_TITLE_MAX) throw new Error("invalid room title");

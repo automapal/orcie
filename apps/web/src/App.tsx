@@ -6,6 +6,7 @@ import { ActivityRow } from "./ActivityRow";
 import { pageTitle, workingByStatus, workingPlaces, type StatusAgent } from "./status";
 import { Composer } from "./Composer";
 import { CreateAgentForm } from "./CreateAgentForm";
+import { EditProfileForm } from "./EditProfileForm";
 import { CreateRoomForm } from "./CreateRoomForm";
 import { MessageList } from "./MessageList";
 import { Outbox } from "./outbox";
@@ -16,7 +17,7 @@ import { ThreadPanel } from "./ThreadPanel";
 import { TypingIndicator, liveTyping } from "./TypingIndicator";
 import { applyEvent, clearLive, initialState, resyncDone, type StreamState } from "./stream-state";
 import { openStream } from "./stream-client";
-import type { AgentView, ConversationView, CreateAgentBody, CreateRoomBody, MessageView, StreamEvent } from "./contract";
+import type { AgentProfile, AgentView, ConversationView, CreateAgentBody, CreateRoomBody, MessageView, StreamEvent } from "./contract";
 
 export interface AppProps {
   api: Api;
@@ -55,7 +56,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const [state, dispatch] = useReducer(reducer, undefined, initialState);
   const [location, setLocation] = useState(() => parseLocation(window.location.pathname));
   const [, bump] = useState(0);
-  const [panel, setPanel] = useState<"none" | "agent" | "room">("none");
+  const [panel, setPanel] = useState<"none" | "agent" | "room" | "profile">("none");
   const [typingSeen, setTypingSeen] = useState<Readonly<Record<string, number>>>({});
   const [now, setNow] = useState(() => Date.now());
   const [live, setLive] = useState(true);
@@ -183,7 +184,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const typingNow = liveTyping(typingHere, typingSeen, now, typingTimeoutMs);
   const agentNames = useMemo(() => Object.fromEntries(allAgents.map((a) => [a.id, a.name])), [allAgents]);
   // Agents with their live status from the stream, and the conversations where an agent is working.
-  const agentsLive = useMemo(() => allAgents.map((a) => ({ ...a, status: state.agents[a.id] ?? a.status })), [allAgents, state.agents]);
+  const agentsLive = useMemo(() => allAgents.map((a) => ({ ...a, status: state.agents[a.id] ?? a.status, workingIn: state.agentWorkingIn[a.id] ?? a.workingIn })), [allAgents, state.agents, state.agentWorkingIn]);
   const workingIn = useMemo(() => {
     const set = new Set(Object.entries(state.typing).filter(([, ids]) => ids.length > 0).map(([cid]) => cid));
     for (const a of agentsLive) for (const at of workingPlaces(a as StatusAgent)) set.add(at);
@@ -288,6 +289,13 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
       openById(a.dmId);
     } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
+  async function saveProfile(agentId: string, changes: Partial<AgentProfile>) {
+    try {
+      const updated = await api.updateAgentProfile(agentId, changes);
+      setAllAgents((list) => list.map((a) => (a.id === updated.id ? updated : a)));
+      setPanel("none");
+    } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
+  }
   async function createRoom(body: CreateRoomBody) {
     try {
       const r = await api.createRoom(body);
@@ -325,6 +333,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
       <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onNewAgent={() => void showAgentForm()} onNewRoom={() => void showRoomForm()} />
       <main className="chat">
         {panel === "agent" ? <CreateAgentForm providers={providers} onCreate={createAgent} onCancel={() => setPanel("none")} /> : null}
+        {panel === "profile" && openAgent ? <EditProfileForm key={openAgent.id} name={openAgent.name} profile={openAgent.profile} onSave={(c) => saveProfile(openAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {panel === "none" && unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}
         {panel === "none" && selected ? (
@@ -332,7 +341,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
             <ChatHeader conversation={selected} agent={openAgent} working={workingNow.length > 0}
               workingNames={workingNow.map((id) => agentsLive.find((a) => a.id === id)?.name ?? id)}
               resources={openResources ? formatResources(openResources) : undefined} onBack={goHome}
-              onStop={() => void stopWorking()} stopping={stopping} members={roomMembers} />
+              onStop={() => void stopWorking()} stopping={stopping} members={roomMembers}
+              onEditProfile={openAgent ? () => setPanel("profile") : undefined} />
             <MessageList messages={messages} isOwner pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)} highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}
               newFromSeq={newFromSeq}
               emptyText={selected.kind === "room" ? `This is the start of #${selected.title}. No messages yet.` : `This is the start of your direct message with ${openAgent?.name ?? selected.title}. Say hello to get started.`} />

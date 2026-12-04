@@ -2,14 +2,17 @@ import { Avatar, StatusDot } from "./Avatar";
 import { uiStatus } from "./status";
 import type { AgentStatus, ConversationView } from "./contract";
 
-export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string }
+export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string; readonly profile?: { readonly role: string } }
 
 // Conversation header (design §3): title, then a status line that says what the agents are doing.
-export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members }: {
+export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile }: {
   conversation: ConversationView; agent?: HeaderAgent | undefined; working: boolean; workingNames?: readonly string[];
   resources?: string | undefined; onBack?: () => void; onStop?: () => void; stopping?: boolean;
   members?: readonly { name: string; status: AgentStatus | string }[];
+  /** Owner only: opens the agent's profile editor (DMs). */
+  onEditProfile?: (() => void) | undefined;
 }) {
+  const role = !isRoomKind(conversation) ? agent?.profile?.role ?? "" : "";
   const isRoom = conversation.kind === "room";
   let line: string;
   let dot = uiStatus(agent?.status);
@@ -28,7 +31,8 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
       {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}
       {isRoom ? null : <Avatar name={agent?.name ?? conversation.title} />}
       <div className="chat-heading">
-        <h1 className="chat-title" data-testid="chat-title">{isRoom ? `#${conversation.title}` : conversation.title}</h1>
+        <h1 className="chat-title" data-testid="chat-title">{isRoom ? `#${conversation.title}` : conversation.title}
+          {role ? <span className="agent-role" data-testid="agent-role">{role}</span> : null}</h1>
         <p className="chat-status" data-testid="conversation-status">
           {line ? <><StatusDot status={dot} /> {line}</> : null}
           {resources ? <span className="agent-resources" data-testid="agent-resources">{resources}</span> : null}
@@ -40,9 +44,14 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
           <span className="member-count">{members.length}</span>
         </span>
       ) : null}
+      {!isRoom && agent && onEditProfile ? (
+        <button type="button" className="edit-profile" data-testid="edit-profile" onClick={onEditProfile}>Profile</button>
+      ) : null}
       {working && onStop ? (
         <button type="button" className="stop" data-testid="stop" onClick={onStop} disabled={stopping}>{stopping ? "Stopping…" : "Stop"}</button>
       ) : null}
     </header>
   );
 }
+
+function isRoomKind(c: ConversationView): boolean { return c.kind === "room"; }

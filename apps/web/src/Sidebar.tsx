@@ -5,7 +5,7 @@ import { footerStatus, uiStatus } from "./status";
 
 export interface SidebarAgent {
   readonly id: string; readonly name: string; readonly status: AgentStatus | string; readonly dmId: string;
-  readonly model: string; readonly role: string;
+  readonly model: string; readonly role: string; readonly profile?: { readonly role: string };
 }
 
 const COLLAPSE_KEY = "orcie.sidebar.collapsed";
@@ -27,7 +27,7 @@ function Row({ c, selected, pinned, working, agent, onSelect }: RowProps) {
       <button type="button" className="row" data-testid="conversation-item" data-id={c.id}
         aria-current={selected ? "page" : undefined} data-pinned={pinned ? "true" : undefined}
         data-unread={c.unread > 0 ? "true" : undefined} data-working={working ? "true" : undefined}
-        title={typeof preview === "string" ? preview : undefined} onClick={() => onSelect(c)}>
+        title={[agent?.profile?.role, typeof preview === "string" ? preview : undefined].filter(Boolean).join(" · ") || undefined} onClick={() => onSelect(c)}>
         {c.kind === "room" ? <span className="room-mark" aria-hidden="true">#</span>
           : <Avatar name={agent?.name ?? c.title} size="sm" status={agent ? (working ? "working" : uiStatus(agent.status)) : undefined} />}
         <span className="title">{c.title}</span>

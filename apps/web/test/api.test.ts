@@ -75,7 +75,7 @@ describe("api client", () => {
     const api = new Api({ fetch: f });
     expect(await api.conversations()).toMatchObject([{ id: "a", lastMessageAt: null }]);
     expect(await api.messages("a")).toMatchObject([{ seq: 1, lastReplyAt: null, attachments: [] }]);
-    expect(await api.agents()).toEqual([{ id: "x" }]);
+    expect(await api.agents()).toMatchObject([{ id: "x", workingIn: [], profile: { role: "", description: "", instructions: "" } }]);
   });
   it("surfaces a non-401 error with its status", async () => {
     const { f } = fake([{ status: 404 }]);
