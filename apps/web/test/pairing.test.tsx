@@ -199,6 +199,22 @@ describe("pairing section", () => {
     await waitFor(() => expect(cutPeer).toHaveBeenCalledWith("peer_b"));
     expect(await screen.findByTestId("pair-note")).toHaveTextContent("cut");
   });
+  it("tells the side that confirmed first when the other owner confirms, and colours a pending row as a to-do", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let list = [peer({ id: "peer_w", name: "Studio", state: "pending_confirm", confirmedByMe: true, connected: true })];
+      const api = { peersAvailable: vi.fn(async () => true), peers: vi.fn(async () => ({ peers: list, codes: [] })) } as unknown as Api;
+      render(<PairingSection api={api} onSignedOut={vi.fn()} pollMs={2000} />);
+      const status = await screen.findByTestId("pair-row-status");
+      expect(status).toHaveTextContent("Waiting for the other owner");
+      expect(status.className).toContain("todo");
+      expect(status.className).not.toContain(" on");
+      expect(screen.queryByTestId("pair-note")).toBeNull();
+      list = [peer({ id: "peer_w", name: "Studio", state: "active", confirmedByMe: true, confirmedByPeer: true, connected: true })];
+      await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+      expect(await screen.findByTestId("pair-note")).toHaveTextContent("Paired with Studio.");
+    } finally { vi.useRealTimers(); }
+  });
   it("makes a code and shows it in the code panel", async () => {
     const api = {
       peersAvailable: vi.fn(async () => true), peers: vi.fn(async () => ({ peers: [], codes: [] })),

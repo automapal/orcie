@@ -218,7 +218,7 @@ function PeerRow({ p, now, onCheck, onCut }: { p: PeerView; now: number; onCheck
     <li className="pair-row" data-testid="pair-row" data-id={p.id}>
       <div className="pair-row-main">
         <b className="pair-name" data-testid="pair-row-name">{p.name}</b>
-        <span className={`pair-status${p.connected ? " on" : ""}`} data-testid="pair-row-status">{statusLine(p, now)}</span>
+        <span className={`pair-status${p.state === "pending_confirm" ? " todo" : p.connected ? " on" : ""}`} data-testid="pair-row-status">{statusLine(p, now)}</span>
         <span className="muted pair-meta">{p.via === "tunnel" ? "Through the cloud" : "Direct"} · <span className="pair-fp-small">{p.fingerprint}</span></span>
       </div>
       <div className="pair-row-actions">
@@ -247,10 +247,18 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000 }: { api: Api; 
   const [note, setNote] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const now = useNow(30_000, peers.length > 0);
+  const waiting = useRef<ReadonlySet<string>>(new Set());
 
   const fail = useCallback((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setError(pairingErrorText(e)); }, [onSignedOut]);
   const load = useCallback(async (): Promise<readonly PeerView[]> => {
-    try { const v = await api.peers(); setPeers(v.peers); setCodes(v.codes); return v.peers; }
+    try {
+      const v = await api.peers();
+      // The side that confirmed first learns here that the other owner confirmed too.
+      const done = v.peers.find((p) => p.state === "active" && waiting.current.has(p.id));
+      waiting.current = new Set(v.peers.filter((p) => p.state === "pending_confirm" && p.confirmedByMe).map((p) => p.id));
+      if (done) setNote(`Paired with ${done.name}.`);
+      setPeers(v.peers); setCodes(v.codes); return v.peers;
+    }
     catch (e) { fail(e); return []; }
   }, [api, fail]);
   useEffect(() => {
