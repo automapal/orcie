@@ -6,7 +6,7 @@ set -euo pipefail
 version="${1:?version}"; out="${2:?out dir}"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-npm ci --no-audit --no-fund --loglevel=error
+npm ci --ignore-scripts --no-audit --no-fund --loglevel=error
 npm run --silent build -w @orcie/contract
 npm run --silent build -w @orcie/server
 npm run --silent build -w @orcie/web

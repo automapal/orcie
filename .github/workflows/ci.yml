@@ -110,3 +110,19 @@ jobs:
         run: |
           npx playwright test decoy.spec.ts --project=desktop --reporter=list 2>&1 | tee /tmp/decoy.log
           grep -q "1 passed" /tmp/decoy.log || { echo "decoy test did not pass (skipped?)" >&2; exit 1; }
+
+  release-package:
+    name: Release package check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    needs: build-test
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: "22", cache: npm }
+      - name: Package and check (no data, keys, tokens or test files; content scan; test controls and fake provider off by default)
+        env:
+          ORCIE_DENY_PATTERNS: ${{ secrets.ORCIE_DENY_PATTERNS }}
+        run: |
+          scripts/package-release.sh 0.0.0-ci "$RUNNER_TEMP/pkg"
+          tools/check-release-package.sh "$RUNNER_TEMP/pkg"
