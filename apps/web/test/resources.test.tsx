@@ -37,6 +37,7 @@ describe("Resources and model (R)", () => {
     fireEvent.click(screen.getByTestId("resources-save"));
     expect(await screen.findByTestId("resources-error")).toHaveTextContent("isn't allowed here");
     expect(resourcesErrorText(new ApiError(404))).toMatch(/not found/);
+    expect(resourcesErrorText(new ApiError(503, "limits_failed"))).toMatch(/refused that size.*Nothing was changed/);
   });
   it("says so when the limits can't be read", async () => {
     render(<ResourcesDialog name="Ada" current={cur} load={async () => ({ host: undefined, models: [] })} onSave={async () => undefined} onClose={() => undefined} />);

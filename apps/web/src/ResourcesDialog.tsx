@@ -10,6 +10,7 @@ export type SizeChange = { cpus?: number; memoryMb?: number; model?: string };
 
 export function resourcesErrorText(e: unknown): string {
   if (e instanceof ApiError) {
+    if (e.code === "limits_failed") return "The container refused that size. It may be using more memory than that right now. Nothing was changed.";
     if (e.code === "bad_resources") return "That size or model isn't allowed here. Pick a value inside the range shown.";
     if (e.status === 404) return "That agent was not found. It may have been laid off.";
     if (e.code === "2fa_required") return "Confirm with your two-factor code first.";
