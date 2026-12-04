@@ -293,7 +293,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const sid = randomBytes(32).toString("base64url");
     addSession(sid, randomBytes(24).toString("base64url"), passed);
     res.setHeader("Set-Cookie", `${SID}=${sid}; ${cookieAttrs}`);
-    return hash(sid);
+    const newKey = hash(sid);
+    for (const f of flows.values()) if (f.sessionKey === oldKey) f.sessionKey = newKey; // an open Google link goes with the browser
+    return newKey;
   };
   const sameToken = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
   const readJson = (req: IncomingMessage): Promise<{ ok: true; value: unknown } | { ok: false; status: number }> =>
@@ -578,9 +580,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const clearPre = `${preSigninCookieName(publicMode)}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${publicMode ? "; Secure" : ""}`;
           // Always "/" (or the settings page for a link), with a code from a fixed list: nothing from the request goes in.
           const land = (where: string, extra: string[] = []) => { res.writeHead(302, { Location: where, "Set-Cookie": [clearPre, ...extra], "Content-Length": 0 }); return res.end(); };
+          // A failure counts toward the client limit only once the callback has shown it belongs to this browser's own flow
+          // (its state, and for a sign-in its pre-sign-in cookie). Junk callbacks cost nothing (no call to Google) and must not
+          // let anyone lock everyone out: locally, and behind a tunnel, all browsers share one client address (QA).
+          let owned = false;
           const fail = (why: string, email?: string) => {
             audit.record({ kind: "google.signin_failed", detail: why }, clock.now());
-            limited(`fail:${client0}`, 5, 15 * 60_000, true);
+            if (owned) limited(`fail:${client0}`, 5, 15 * 60_000, true);
             if (email) limited(`failmail:${email}`, 5, 15 * 60_000, true);
             return land("/?signin=failed");
           };
@@ -593,6 +599,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             const pre = readCookie(req.headers.cookie, preSigninCookieName(publicMode));
             if (!pre || !flow.preHash || !sameToken(hash(pre), flow.preHash)) return fail("the sign-in was started in another browser");
           }
+          owned = true;
           const client = googleClient();
           if (!client) return fail("sign-in is not configured");
           let claims;

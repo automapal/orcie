@@ -121,6 +121,33 @@ describe("Google sign-in (spec 04 section 1, L2.2) through the fake issuer", () 
     expect(audits()).toEqual(expect.arrayContaining(["google.link_refused", "google.linked"]));
   });
 
+  it("does not let junk callbacks lock anyone out; only failures in this browser's own flow count toward the client limit", async () => {
+    await boot();
+    for (let i = 0; i < 20; i++) expect((await get(`/api/auth/google/callback?state=junk${i}&code=x`)).headers.get("location")).toBe("/?signin=failed");
+    const ok = await start();
+    expect((await get(await authorize(ok.state, "g-fine", "fine@example.com"), ok.pre)).headers.get("location")).toBe("/");
+    for (let i = 0; i < 5; i++) { const f = await start(); await get(await authorize(f.state, `g-u${i}`, `u${i}@example.com`, false), f.pre); }
+    const after = await start();
+    expect((await get(await authorize(after.state, "g-late", "late@example.com"), after.pre)).headers.get("location")).toBe("/?signin=rate_limited");
+  });
+
+  it("keeps an open link when the owner's session is rotated by 2FA before it completes", async () => {
+    const keyDir = mkdtempSync(join(tmpdir(), "orcie-gk-")); dirs.push(keyDir);
+    await boot({ serverKeyPath: join(keyDir, "automapal-orcie", "server.key") });
+    const o = await ownerLogin();
+    const l = await get("/api/auth/google/link", o.cookie);
+    const state = new URL(l.headers.get("location")!, srv!.url).searchParams.get("state")!;
+    await get(await authorize(state, "g-owner2", "me2@example.com"));
+    const h = { "content-type": "application/json", cookie: o.cookie, "x-csrf-token": o.csrf };
+    const e = await (await fetch(`${srv!.url}/api/2fa/enroll`, { method: "POST", headers: h, body: "{}" })).json() as any;
+    const { base32Decode, codeAt } = await import("../src/domain/totp.js");
+    const conf = await fetch(`${srv!.url}/api/2fa/confirm`, { method: "POST", headers: h, body: JSON.stringify({ code: codeAt(base32Decode(e.secret), Math.floor(now / 30_000)) }) });
+    expect(conf.status).toBe(200);
+    const cookie = cookieFrom(conf, "sid");
+    const csrf = ((await (await get("/api/session", cookie)).json()) as any).csrfToken;
+    expect((await fetch(`${srv!.url}/api/auth/google/link/complete`, { method: "POST", headers: { cookie, "x-csrf-token": csrf } })).status).toBe(204);
+  });
+
   it("limits sign-in starts to 10 per 5 minutes per client", async () => {
     await boot();
     for (let i = 0; i < 10; i++) expect((await get("/api/auth/google/start")).headers.get("location")).not.toMatch(/signin=/);
