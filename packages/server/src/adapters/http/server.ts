@@ -111,9 +111,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // The cookie lasts as long as the absolute limit, so closing the browser does not sign out either; the server still ends it when idle.
   const cookieAttrs = `Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(sessionMaxMs / 1000)}`;
   const workspaceId = opts.workspaceId ?? "default";
-  const store = openSqliteStore(opts.dataDir, clock, workspaceId);
   const defaultFake = opts.providers ? undefined : new FakeProvider();
   const providers = opts.providers ?? (() => { const r = createProviderRegistry(); r.register(defaultFake!); return r; })();
+  // The echo test agent exists only where the fake provider does; a real setup starts with HR alone (D33).
+  const store = openSqliteStore(opts.dataDir, clock, workspaceId, { seedEcho: providers.ids().includes("fake") });
   const pending = new Set<Promise<void>>();
   const hostSize = opts.hostResources ?? { cpus: cpus().length, memoryMb: Math.floor(totalmem() / (1024 * 1024)) };
   opts.containers?.useLimits((id) => { const a = store.agent(id); return a ? { cpus: a.cpus, memoryMb: a.memoryMb } : undefined; });

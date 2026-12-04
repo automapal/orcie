@@ -14,7 +14,8 @@ type MsgRow = {
   text: string; created_at: string; parent_seq: number | null; client_message_id: string | null;
 };
 
-export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: string): Store {
+/** `seedEcho: false` (a real-provider setup, D33): no echo test agent; one left from an earlier fake setup is removed. */
+export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: string, opts: { seedEcho?: boolean } = {}): Store {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db: Db = new DatabaseSync(join(dataDir, "orcie.db"));
   db.exec(`
@@ -48,10 +49,20 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   // When an agent was created, for the hourly hiring cap (spec 02.3). Older rows have none and never count as recent.
   if (!agentCols.includes("created_at")) db.exec("ALTER TABLE agents ADD COLUMN created_at TEXT NOT NULL DEFAULT ''");
   const seed = db.prepare("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title) VALUES (?, ?, ?, ?)");
-  seed.run(workspaceId, "dm-echo", "owner-dm", "echo");
   seed.run(workspaceId, "general", "room", "General");
-  db.prepare("INSERT OR IGNORE INTO agents (workspace_id, id, name, provider_id, model, dm_id, created_at) VALUES (?,?,?,?,?,?,?)")
-    .run(workspaceId, "echo", "echo", "fake", "fake", "dm-echo", clock.now().toISOString());
+  if (opts.seedEcho ?? true) {
+    seed.run(workspaceId, "dm-echo", "owner-dm", "echo");
+    db.prepare("INSERT OR IGNORE INTO agents (workspace_id, id, name, provider_id, model, dm_id, created_at) VALUES (?,?,?,?,?,?,?)")
+      .run(workspaceId, "echo", "echo", "fake", "fake", "dm-echo", clock.now().toISOString());
+  } else if (db.prepare("SELECT 1 FROM agents WHERE workspace_id=? AND id='echo' AND provider_id='fake'").get(workspaceId)) {
+    // The fake echo agent cannot answer without the fake provider: remove it, its DM and its room seats.
+    for (const sql of [
+      "DELETE FROM room_members WHERE workspace_id=? AND agent_id='echo'",
+      "DELETE FROM messages WHERE workspace_id=? AND conversation_id='dm-echo'",
+      "DELETE FROM conversations WHERE workspace_id=? AND id='dm-echo'",
+      "DELETE FROM agents WHERE workspace_id=? AND id='echo'",
+    ]) db.prepare(sql).run(workspaceId);
+  }
 
   const listeners = new Set<(id: number, json: string) => void>();
   const view = (r: MsgRow, extra?: { replyCount: number; lastReplyAt: string | null }): MessageView => ({

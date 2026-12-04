@@ -747,6 +747,24 @@ describe("providers list", () => {
   });
 });
 
+describe("starting agents (D33)", () => {
+  it("creates no echo agent without the fake provider, and removes one left from a fake setup", async () => {
+    const d = dir + "-real";
+    const fakeFirst = await startServer({ port: 0, dataDir: d });
+    expect(fakeFirst.store.agent("echo")).toBeDefined();
+    await fakeFirst.store.append({ conversationId: "dm-echo", senderId: "owner", senderName: "Owner", senderRole: "owner", text: "old trial" });
+    await fakeFirst.stop();
+    const reg = createProviderRegistry();
+    reg.register(new FakeProvider("realish"));
+    const s2 = await startServer({ port: 0, dataDir: d, providers: reg, hrProviderId: "realish", hrModel: "m" });
+    expect(s2.store.agents().map((a) => a.id)).toEqual(["hr"]);
+    expect(s2.store.conversation("dm-echo")).toBeUndefined();
+    expect(s2.store.conversation("general")).toBeDefined();
+    await s2.stop();
+    rmSync(d, { recursive: true, force: true });
+  });
+});
+
 describe("agents and rooms", () => {
   it("lists the seeded echo agent", async () => {
     const s = await login();
