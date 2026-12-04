@@ -179,15 +179,19 @@ test.describe("restart with the operator commands (fake mode)", () => {
 });
 
 test.describe("restart with the test controls: the agent's memory and provider session", () => {
-  test.describe.configure({ mode: "serial", timeout: 120_000 });
-  let dir = ""; let port = 0; let server: ChildProcess | undefined;
+  // Known flaky (about 1 in 5 full-suite runs, never reproduced alone): one retry, and the server's own log is attached
+  // to a failure so the cause can be found. Root cause tracked as a separate QA item.
+  test.describe.configure({ mode: "serial", timeout: 120_000, retries: 1 });
+  let dir = ""; let port = 0; let server: ChildProcess | undefined; let logs = "";
   const token = () => fs.readFileSync(path.join(dir, "service-token"), "utf8").trim();
   const start = async () => {
     try { fs.rmSync(path.join(dir, "service-token")); } catch { /* first start */ }
     server = spawn(process.execPath, ["--no-warnings", "packages/server/dist/main.js"], {
-      cwd: ROOT, stdio: "ignore",
+      cwd: ROOT, stdio: ["ignore", "pipe", "pipe"],
       env: { PATH: process.env.PATH, HOME: process.env.HOME, ORCIE_TEST_LOGIN: "1", ORCIE_DATA_DIR: dir, ORCIE_PORT: String(port), ORCIE_HOST: "127.0.0.1", ORCIE_WEB_DIR: "apps/web/dist", ORCIE_WORKSPACE: "qa-restart-mem" },
     });
+    server.stdout?.on("data", (d) => { logs += d; }); server.stderr?.on("data", (d) => { logs += d; });
+    server.once("exit", (code, sig) => { logs += `\n[server exited: ${code ?? sig}]\n`; });
     await expect.poll(async () => (await fetch(`http://127.0.0.1:${port}/api/health`).catch(() => undefined))?.status, { timeout: 20_000 }).toBe(200);
     await expect.poll(() => fs.existsSync(path.join(dir, "service-token"))).toBe(true);
     const c = new Client(port);
@@ -208,6 +212,10 @@ test.describe("restart with the test controls: the agent's memory and provider s
   test.beforeAll(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "orcie-restart-mem-"));
     port = await freePort();
+  });
+  test.afterEach(async ({}, info) => {
+    if (info.status !== info.expectedStatus) await info.attach("server.log", { body: logs || "(empty)", contentType: "text/plain" });
+    logs = "";
   });
   test.afterAll(async () => {
     await stop();
