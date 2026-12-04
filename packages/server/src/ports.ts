@@ -299,9 +299,11 @@ export interface AuditEvent {
 /** Append-only record of refusals and other security-relevant events (spec 04). */
 /** The activity feed (U11): one line per tool call, holding only what the live activity event shows. */
 export interface ActivityLog {
-  start(e: { callId: string; agentId: string; conversationId: string; tool: string; summary: string }, at: Date): void;
+  start(e: { callId: string; turnId: string; agentId: string; conversationId: string; tool: string; summary: string }, at: Date): void;
   end(callId: string, ok: boolean, at: Date): void;
-  page(q: { limit: number; before?: number; agentId?: string; conversationId?: string }): ActivityEntry[];
+  /** Ties every call of a turn to the reply that turn posted (its seq in the conversation). */
+  attachReply(turnId: string, replySeq: number): void;
+  page(q: { limit: number; before?: number; agentId?: string; conversationId?: string; replySeq?: number }): ActivityEntry[];
 }
 
 export interface AuditLog {

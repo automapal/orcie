@@ -1402,12 +1402,18 @@ describe("stream", () => {
     expect(all.map((e: any) => [e.tool, e.summary, e.ok])).toEqual([["remember", "remember", true], ["recall", 'recall "plans"', true]]);
     expect(all[0]).toMatchObject({ agentId: "echo", conversationId: "dm-echo", startedAt: expect.any(String), endedAt: expect.any(String) });
     expect(all[0].id).toBeGreaterThan(all[1].id);
+    // Both calls are tied to the reply their turn posted, so a client can show them under that message.
+    const msgs = (await j(await fetch(`${srv.url}/api/conversations/dm-echo/messages`, { headers: { cookie: s.cookie } }))).messages;
+    const reply = msgs.filter((m: any) => m.senderId === "echo").at(-1);
+    expect(all.map((e: any) => e.replySeq)).toEqual([reply.seq, reply.seq]);
+    expect((await j(await get(`?conversationId=dm-echo&replySeq=${reply.seq}`))).entries).toHaveLength(2);
+    expect((await j(await get(`?conversationId=dm-echo&replySeq=${reply.seq + 100}`))).entries).toEqual([]);
     expect(JSON.stringify(all)).not.toContain("canary-feed-secret"); // never arguments outside the allow-list, never output
     expect((await j(await get(`?limit=1`))).entries.map((e: any) => e.tool)).toEqual(["remember"]);
     expect((await j(await get(`?limit=1&before=${all[0].id}`))).entries.map((e: any) => e.tool)).toEqual(["recall"]);
     expect((await j(await get(`?agentId=echo&conversationId=dm-echo`))).entries).toHaveLength(2);
     expect((await j(await get(`?agentId=hr`))).entries).toEqual([]);
-    for (const q of ["?limit=0", "?limit=501", "?before=x", "?agentId=a%20b", "?conversationId=../x"]) expect((await get(q)).status, q).toBe(400);
+    for (const q of ["?limit=0", "?limit=501", "?before=x", "?agentId=a%20b", "?conversationId=../x", "?replySeq=1", "?conversationId=dm-echo&replySeq=x"]) expect((await get(q)).status, q).toBe(400);
     expect((await get("", "")).status).toBe(401);
     await srv.stop();
     srv = await startServer({ port: 0, dataDir: dir, testLogin: true });

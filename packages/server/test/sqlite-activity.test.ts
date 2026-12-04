@@ -8,7 +8,7 @@ let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-act-")); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-const call = (callId: string) => ({ callId, agentId: "echo", conversationId: "dm-echo", tool: "recall", summary: "recall" });
+const call = (callId: string) => ({ callId, turnId: "t", agentId: "echo", conversationId: "dm-echo", tool: "recall", summary: "recall" });
 
 it("drops lines older than 30 days, keeps the rest, and ends a call once", () => {
   const log = openSqliteActivity(dir, "w");

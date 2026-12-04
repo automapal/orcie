@@ -98,11 +98,14 @@ export interface ActivityEntry {
   readonly startedAt: string;
   readonly endedAt?: string;
   readonly ok?: boolean;
+  /** The `seq` of the reply the call's turn posted in `conversationId`; absent if the turn posted nothing (yet). */
+  readonly replySeq?: number;
 }
 
 /**
  * GET /api/activity, owner only (U11). Query: `limit` 1 to 500 (default 100), `before` (an entry id, for the next page),
- * `agentId` and `conversationId` (optional filters). Newest first. The feed keeps 30 days and at most 20,000 lines.
+ * `agentId`, `conversationId` and `replySeq` (optional filters; `replySeq` needs `conversationId`, and gives the calls behind one
+ * reply). Newest first. The feed keeps 30 days and at most 20,000 lines.
  */
 export interface ActivityListBody { readonly entries: readonly ActivityEntry[] }
 export const ACTIVITY_RETENTION_DAYS = 30;
