@@ -36,6 +36,27 @@ From the agent's DM header (and the org chart and member list): Profile, Resourc
 - Formatting buttons (bold, code), @ to mention, attach files, a character counter near the limit.
 - Threads open in a right-hand panel on desktop and full screen on a phone.
 
+## U6 to U12. The rest of the old UI (planned 2026-12-04)
+
+Each step is one commit or a short series, adapted from the old `web/app.js` under D38, with QA's four frontend points and a PROVENANCE line. Each lists the server work it waits for.
+
+- **U6. Needs you:** requests and approvals from agents (`ask_owner`), with answer buttons; badge in the sidebar footer.
+- **U7. Reminders and promises:** per agent, listed in the agent's profile and in Needs you when due.
+- **U8. Autonomy and Pause all:** the per-agent autonomy switch and the footer Pause all, with a clear paused banner.
+- **U9. Search (Ctrl+K):** rooms, agents, people and messages, keyboard first.
+- **U10. Files:** upload in the composer, attachments in messages, download.
+- **U11. Activity and audit:** an activity feed of agent work, and the owner's audit log view.
+- **U12. Onboarding:** the first-run path after `orcie setup` (hire the first agent through HR, create a room).
+- **Later, with their milestones:** Passwords (after V ships), Resources (R), browser live view (spec 07, with noVNC credited in `THIRD_PARTY.md` if reused).
+
+## Who builds what (parallel)
+
+Two builders work at once, each in its own clone, pushing small commits to `main` and rebasing often. Each step keeps to its own component files. Shared files (the app shell, the route list, spec 08 §1.2 test ids) get minimal, append-only edits.
+
+- **automapal-frontend-dev:** U2, U5, then U6, U9, U10.
+- **automapal-commander:** U3, U4, then U8, U11, U12.
+- U7 goes to whoever is free first and says so in #automapal.
+
 ## Server work this needs
 
 - `POST /api/rooms/:id/members {agentId}` and `DELETE /api/rooms/:id/members/:agentId` (owner, CSRF, audited, system line posted).
