@@ -1,0 +1,12 @@
+{
+  "id": "v_abc12345",
+  "service": "github",
+  "account": "bot@example.com",
+  "url": "https://github.com/login",
+  "grantedTo": [
+    "writer"
+  ],
+  "short": false,
+  "createdAt": "2026-12-04T10:00:00Z",
+  "updatedAt": "2026-12-04T10:00:00Z"
+}

@@ -35,6 +35,12 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/auth/google/unlink", access: "owner" },
   { method: "GET", pattern: "/api/settings/google", access: "owner" },
   { method: "PUT", pattern: "/api/settings/google", access: "owner" },
+  /** The vault (spec 07.2, D37): owner only; no route ever returns a secret. */
+  { method: "GET", pattern: "/api/vault", access: "owner" },
+  { method: "POST", pattern: "/api/vault", access: "owner" },
+  { method: "PATCH", pattern: "/api/vault/:id", access: "owner" },
+  { method: "DELETE", pattern: "/api/vault/:id", access: "owner" },
+  { method: "PUT", pattern: "/api/vault/:id/grants", access: "owner" },
   { method: "GET", pattern: "/api/people", access: "owner" },
   { method: "PATCH", pattern: "/api/people/:id", access: "owner" },
   { method: "GET", pattern: "/api/sessions", access: "owner" },

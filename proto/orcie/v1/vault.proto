@@ -1,0 +1,68 @@
+syntax = "proto3";
+
+package orcie.v1;
+
+import "orcie/v1/options.proto";
+
+// The owner's password vault (spec 07.2, D37). Owner-only routes; agents reach it only through the
+// vault_list and vault_get tools, for services the owner granted them. A secret is never returned by
+// any route: only an agent's vault_get returns it, and every get is audited.
+
+// One entry as the owner sees it. No secret, no secret length.
+message VaultEntryView {
+  string id = 1 [(rules) = {pattern: "^v_[A-Za-z0-9_-]{8,32}$", required: true}];
+  // What the owner calls it, for example "github". Unique, case-insensitive.
+  string service = 2 [(rules) = {pattern: "^[A-Za-z0-9][A-Za-z0-9 ._@+-]{0,63}$", required: true}];
+  string account = 3 [(rules).required = true];
+  // The login address. After a vault_get, web and browser calls go only to this host for the rest of
+  // the turn; with no URL, no web or browser call is allowed (D37).
+  optional string url = 4;
+  // Agents granted this entry, by id.
+  repeated string granted_to = 5;
+  // Shorter than 8 characters: kept for the owner's own use, never grantable (D37).
+  bool short = 6 [(rules).required = true];
+  string created_at = 7 [(rules).required = true];
+  string updated_at = 8 [(rules).required = true];
+}
+
+message VaultList {
+  repeated VaultEntryView entries = 1;
+}
+
+// POST /api/vault. Closed body.
+message VaultEntryCreate {
+  string service = 1 [(rules) = {pattern: "^[A-Za-z0-9][A-Za-z0-9 ._@+-]{0,63}$", required: true}];
+  string account = 2 [(rules).required = true];
+  string secret = 3 [(rules).required = true];
+  optional string url = 4 [(rules).pattern = "^https://[^\\s/]{1,253}(/.*)?$"];
+}
+
+// PATCH /api/vault/:id. Any of the fields; a field left out is unchanged. Making a granted secret
+// shorter than 8 characters is refused with secret_too_short: remove the grants first.
+message VaultEntryUpdate {
+  optional string account = 1;
+  optional string secret = 2;
+  optional string url = 3 [(rules).pattern = "^(https://[^\\s/]{1,253}(/.*)?)?$"];
+}
+
+// PUT /api/vault/:id/grants: the full list of agents that may get this entry. Granting a short secret
+// is refused with secret_too_short.
+message VaultGrants {
+  repeated string agent_ids = 1;
+}
+
+// Refusals on the vault routes, as {error}.
+// - secret_too_short (409): granting a secret under 8 characters, or shortening a granted one.
+// - duplicate_service (409): another entry has this service name.
+// - not_found (404), bad_request (400).
+message VaultRefusal {
+  string error = 1 [(rules) = {allowed: ["secret_too_short", "duplicate_service", "not_found", "bad_request"], required: true}];
+}
+
+// The decision for one tool call (D37 rule 1), asked by the agent's PreToolUse hook and by the fake
+// provider before every tool call. Internal to the platform; never sent to a browser.
+message ToolDecision {
+  bool allow = 1 [(rules).required = true];
+  // Why a call was refused, for the agent; never holds a secret.
+  optional string reason = 2;
+}

@@ -43,6 +43,7 @@ export * from "./events.js";
 export * from "./session.js";
 export * from "./twofa.js";
 export * from "./people.js";
+export * from "./vault.js";
 export * from "./routes.js";
 export * from "./harness.js";
 export * from "./conversations.js";

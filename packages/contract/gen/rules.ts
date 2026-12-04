@@ -19,6 +19,7 @@ export type SessionBodyRole = "owner" | "member" | "viewer";
 export type SessionBodyPersonState = "pending" | "approved" | "disabled";
 export type TooManyAttemptsError = "too_many_attempts";
 export type TwoFactorRefusalError = "bad_code" | "not_enrolled" | "already_enrolled" | "2fa_key_unavailable" | "2fa_required";
+export type VaultRefusalError = "secret_too_short" | "duplicate_service" | "not_found" | "bad_request";
 
 export const RULES = {
   "orcie.v1.ConversationView": {
@@ -629,6 +630,106 @@ export const RULES = {
         "2fa_required"
       ],
       "required": true
+    }
+  },
+  "orcie.v1.VaultEntryView": {
+    "id": {
+      "kind": "string",
+      "pattern": "^v_[A-Za-z0-9_-]{8,32}$",
+      "required": true
+    },
+    "service": {
+      "kind": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._@+-]{0,63}$",
+      "required": true
+    },
+    "account": {
+      "kind": "string",
+      "required": true
+    },
+    "url": {
+      "kind": "string"
+    },
+    "grantedTo": {
+      "kind": "string",
+      "repeated": true
+    },
+    "short": {
+      "kind": "bool",
+      "required": true
+    },
+    "createdAt": {
+      "kind": "string",
+      "required": true
+    },
+    "updatedAt": {
+      "kind": "string",
+      "required": true
+    }
+  },
+  "orcie.v1.VaultList": {
+    "entries": {
+      "kind": "message",
+      "message": "orcie.v1.VaultEntryView",
+      "repeated": true
+    }
+  },
+  "orcie.v1.VaultEntryCreate": {
+    "service": {
+      "kind": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._@+-]{0,63}$",
+      "required": true
+    },
+    "account": {
+      "kind": "string",
+      "required": true
+    },
+    "secret": {
+      "kind": "string",
+      "required": true
+    },
+    "url": {
+      "kind": "string",
+      "pattern": "^https://[^\\s/]{1,253}(/.*)?$"
+    }
+  },
+  "orcie.v1.VaultEntryUpdate": {
+    "account": {
+      "kind": "string"
+    },
+    "secret": {
+      "kind": "string"
+    },
+    "url": {
+      "kind": "string",
+      "pattern": "^(https://[^\\s/]{1,253}(/.*)?)?$"
+    }
+  },
+  "orcie.v1.VaultGrants": {
+    "agentIds": {
+      "kind": "string",
+      "repeated": true
+    }
+  },
+  "orcie.v1.VaultRefusal": {
+    "error": {
+      "kind": "string",
+      "allowed": [
+        "secret_too_short",
+        "duplicate_service",
+        "not_found",
+        "bad_request"
+      ],
+      "required": true
+    }
+  },
+  "orcie.v1.ToolDecision": {
+    "allow": {
+      "kind": "bool",
+      "required": true
+    },
+    "reason": {
+      "kind": "string"
     }
   }
 } as const;

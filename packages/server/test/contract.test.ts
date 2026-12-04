@@ -12,7 +12,7 @@ describe("M1 route table", () => {
   it("leaves unlisted routes owner-only", () => {
     const r = createRouteRegistry();
     for (const p of M1_ROUTES) r.register(p);
-    expect(r.resolve("GET", "/api/vault")).toEqual({ access: "owner", registered: false });
+    expect(r.resolve("GET", "/api/apps")).toEqual({ access: "owner", registered: false });
     expect(r.resolve("DELETE", "/api/conversations/abc")).toEqual({ access: "owner", registered: false });
   });
 

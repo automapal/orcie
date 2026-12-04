@@ -68,10 +68,10 @@ describe("public surface", () => {
     expect(await a.text()).toBe(await b.text());
   });
   it("treats unregistered routes as owner-only, never a page", async () => {
-    const r = await fetch(`${srv.url}/api/vault`);
+    const r = await fetch(`${srv.url}/api/apps`);
     expect(r.status).toBe(401);
     const s = await login();
-    const r2 = await fetch(`${srv.url}/api/vault`, { headers: { cookie: s.cookie } });
+    const r2 = await fetch(`${srv.url}/api/apps`, { headers: { cookie: s.cookie } });
     expect(r2.status).toBe(404);
     expect(r2.headers.get("content-type")).toMatch(/json/);
   });

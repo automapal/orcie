@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from google.protobuf import json_format
 
-from orcie.v1 import conversations_pb2, events_pb2, files_pb2, messages_pb2, people_pb2, session_pb2, status_pb2, twofa_pb2
+from orcie.v1 import conversations_pb2, events_pb2, files_pb2, messages_pb2, people_pb2, session_pb2, status_pb2, twofa_pb2, vault_pb2
 from orcie_contract.validate import validate
 
 GOLDEN = Path(__file__).resolve().parents[2] / "golden" / "v1"
@@ -21,6 +21,8 @@ CLASSES = [
     twofa_pb2.TwoFactorVerifyRequest, twofa_pb2.TwoFactorRefusal,
     people_pb2.PersonView, people_pb2.PersonPatch, people_pb2.SessionView, people_pb2.AuthMethods, people_pb2.GoogleSettings,
     people_pb2.GoogleSettingsUpdate, people_pb2.SigninOutcome, people_pb2.PeopleRefusal,
+    vault_pb2.VaultEntryView, vault_pb2.VaultEntryCreate, vault_pb2.VaultEntryUpdate, vault_pb2.VaultGrants, vault_pb2.VaultRefusal,
+    vault_pb2.ToolDecision,
 ]
 
 

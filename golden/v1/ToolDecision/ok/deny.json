@@ -1,0 +1,4 @@
+{
+  "allow": false,
+  "reason": "after a vault get, web calls go only to github.com"
+}

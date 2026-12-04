@@ -1,0 +1,6 @@
+{
+  "service": "github",
+  "account": "bot@example.com",
+  "secret": "correct horse",
+  "url": "https://github.com/login"
+}
