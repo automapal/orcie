@@ -684,25 +684,53 @@ describe("agent profiles over HTTP (spec 02.3)", () => {
 });
 
 describe("web access over HTTP (agent-browser B1)", () => {
-  it("is on for a new worker and off for HR, and PATCH switches it", async () => {
+  it("is off by default for every agent; the owner turns it on with POST or PATCH, HR cannot set it", async () => {
     const d = dir + "-web";
     const s3 = await startServer({ port: 0, dataDir: d, testLogin: true, hrProviderId: "fake" });
     const tok = readFileSync(join(d, "service-token"), "utf8").trim();
-    const l = await fetch(`${s3.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tok}` }, body: JSON.stringify({ as: "owner" }) });
+    const auth = { "content-type": "application/json", authorization: `Bearer ${tok}` };
+    const l = await fetch(`${s3.url}/api/test/login`, { method: "POST", headers: auth, body: JSON.stringify({ as: "owner" }) });
     const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
     const csrf = (await j(await fetch(`${s3.url}/api/session`, { headers: { cookie } }))).csrfToken;
     const h = { "content-type": "application/json", cookie, "x-csrf-token": csrf };
     const pia = await j(await fetch(`${s3.url}/api/agents`, { method: "POST", headers: h, body: JSON.stringify({ name: "Pia", providerId: "fake" }) }));
-    expect(pia.web).toBe(true);
-    const off = await j(await fetch(`${s3.url}/api/agents`, { method: "POST", headers: h, body: JSON.stringify({ name: "Quiet", providerId: "fake", web: false }) }));
-    expect(off.web).toBe(false);
+    expect(pia.web).toBe(false);
+    const on = await j(await fetch(`${s3.url}/api/agents`, { method: "POST", headers: h, body: JSON.stringify({ name: "Scout", providerId: "fake", web: true }) }));
+    expect(on.web).toBe(true);
     const list = (await j(await fetch(`${s3.url}/api/agents`, { headers: { cookie } }))).agents;
-    expect(list.find((a: any) => a.id === "hr").web).toBe(false);
-    const p = await fetch(`${s3.url}/api/agents/pia`, { method: "PATCH", headers: h, body: JSON.stringify({ web: false }) });
-    expect((await j(p)).web).toBe(false);
+    expect(list.filter((a: any) => a.web).map((a: any) => a.id)).toEqual(["scout"]);
+    const p = await fetch(`${s3.url}/api/agents/pia`, { method: "PATCH", headers: h, body: JSON.stringify({ web: true }) });
+    expect((await j(p)).web).toBe(true);
     expect((await fetch(`${s3.url}/api/agents/pia`, { method: "PATCH", headers: h, body: JSON.stringify({ web: "yes" }) })).status).toBe(400);
     expect((await fetch(`${s3.url}/api/agents/pia`, { method: "PATCH", headers: h, body: JSON.stringify({}) })).status).toBe(400);
+    // HR may not grant web, nor even pass the field.
+    await fetch(`${s3.url}/api/test/script`, { method: "POST", headers: auth, body: JSON.stringify({ replies: [{ text: "ok", tools: [
+      { name: "hire_agent", args: { name: "Surfer", web: true } }, { name: "hire_agent", args: { name: "Calm", web: false } }, { name: "hire_agent", args: { name: "Plain" } },
+    ] }] }) });
+    await fetch(`${s3.url}/api/conversations/dm-hr/messages`, { method: "POST", headers: h, body: JSON.stringify({ text: "hire three", clientMessageId: "hw1" }) });
+    await s3.idle();
+    const turns = (await j(await fetch(`${s3.url}/api/test/turns`, { headers: auth }))).turns;
+    expect(turns.at(-1).toolResults.map((r: any) => r.ok)).toEqual([false, false, true]);
+    expect(s3.store.agent("plain")!.web).toBe(false);
+    expect(s3.store.agent("surfer")).toBeUndefined();
     await s3.stop();
+    rmSync(d, { recursive: true, force: true });
+  });
+
+  it("starts with web off for agents of a data folder from the earlier on-by-default build", async () => {
+    const d = dir + "-oldweb";
+    const s1 = await startServer({ port: 0, dataDir: d });
+    s1.store.createAgent({ name: "Writer", providerId: "fake", model: "fake" });
+    await s1.stop();
+    const { createRequire } = await import("node:module");
+    const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+    const db = new DatabaseSync(join(d, "orcie.db"));
+    try { db.exec("ALTER TABLE agents ADD COLUMN profile_web INTEGER NOT NULL DEFAULT 1"); } catch { /* already there */ }
+    db.exec("UPDATE agents SET profile_web=1");
+    db.close();
+    const s2 = await startServer({ port: 0, dataDir: d });
+    expect(s2.store.agents().map((a) => [a.id, a.web])).toEqual([["echo", false], ["writer", false]]);
+    await s2.stop();
     rmSync(d, { recursive: true, force: true });
   });
 

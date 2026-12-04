@@ -30,8 +30,9 @@ export interface AgentView {
   /** Always present; a field never set is "". */
   readonly profile: AgentProfile;
   /**
-   * Web search and page reading (agent-browser design B1). On by default for a new worker, off for HR. From the first web call
-   * in a turn, the rest of that turn is handled as untrusted input.
+   * Web search and page reading (agent-browser design B1). Off by default for every agent; only the owner turns it on
+   * (POST or PATCH /api/agents), never HR. It gives the agent the open internet (no egress filtering in v1); from the first web
+   * call in a turn, the rest of that turn is handled as untrusted input.
    */
   readonly web: boolean;
 }
@@ -65,7 +66,7 @@ export interface CreateAgentBody {
   readonly resources?: AgentResources;
   /** Optional; fields left out are "". */
   readonly profile?: Partial<AgentProfile>;
-  /** Defaults to true. */
+  /** Defaults to false. */
   readonly web?: boolean;
 }
 

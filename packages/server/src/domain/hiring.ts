@@ -43,6 +43,8 @@ export function createHiring(d: {
       if (ctx.conversationId !== caller.dmId || ctx.ownerOnly !== true) return refuse(ctx, name, "only for a request in the owner's own message in HR's direct message");
       if (name === "hire_agent") {
         // Same closed body and bounds as POST /api/agents; the provider defaults to HR's own.
+        // Web access is the owner's to grant (agent-browser B1): HR cannot set it, even to off.
+        if (typeof args === "object" && args !== null && "web" in args) return refuse(ctx, name, "only the owner can switch web access");
         const raw = typeof args === "object" && args !== null && !Array.isArray(args) ? { providerId: caller.providerId, ...(args as Record<string, unknown>) } : args;
         const parsed = parseCreateAgent(raw, d.providerIds(), d.host);
         if (!parsed.ok) return refuse(ctx, name, parsed.error);
@@ -52,7 +54,7 @@ export function createHiring(d: {
         const maxPerTurn = d.caps?.perTurn ?? HIRE_CAPS.perTurn;
         if ((perTurn.get(ctx) ?? 0) >= maxPerTurn) return refuse(ctx, name, `at most ${maxPerTurn} hires in one turn`);
         perTurn.set(ctx, (perTurn.get(ctx) ?? 0) + 1);
-        const a = d.store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: parsed.value.model ?? caller.model, ...(parsed.value.resources ?? {}), ...(parsed.value.profile ? { profile: parsed.value.profile } : {}), ...(parsed.value.web !== undefined ? { web: parsed.value.web } : {}) });
+        const a = d.store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: parsed.value.model ?? caller.model, ...(parsed.value.resources ?? {}), ...(parsed.value.profile ? { profile: parsed.value.profile } : {}) });
         d.audit.record({ kind: "hr.hired", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `hired ${a.id}` }, d.clock.now());
         d.started?.(a.id);
         return `hired ${a.name} (id ${a.id}, ${a.cpus} CPU, ${a.memoryMb} MB); the owner can talk to it in its direct message ${a.dmId}`;

@@ -52,8 +52,9 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   if (!agentCols.includes("retired")) db.exec("ALTER TABLE agents ADD COLUMN retired INTEGER NOT NULL DEFAULT 0");
   // Profiles (spec 02.3): plain text, "" when unset.
   for (const c of ["profile_role", "profile_description", "profile_instructions"]) if (!agentCols.includes(c)) db.exec(`ALTER TABLE agents ADD COLUMN ${c} TEXT NOT NULL DEFAULT ''`);
-  // Web access (agent-browser B1): on for existing workers, off for HR, which hires and should not read the web.
-  if (!agentCols.includes("profile_web")) { db.exec("ALTER TABLE agents ADD COLUMN profile_web INTEGER NOT NULL DEFAULT 1"); db.exec("UPDATE agents SET profile_web=0 WHERE role='hr'"); }
+  // Web access (agent-browser B1): off for every agent until the owner turns it on (fail closed, spec 00.4.3). A new column, so a
+  // data folder that ran the short-lived on-by-default build (its profile_web column) starts with web off for everyone too.
+  if (!agentCols.includes("web_on")) db.exec("ALTER TABLE agents ADD COLUMN web_on INTEGER NOT NULL DEFAULT 0");
   const seed = db.prepare("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title) VALUES (?, ?, ?, ?)");
   seed.run(workspaceId, "general", "room", "General");
   if (opts.seedEcho ?? true) {
@@ -105,7 +106,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   };
 
   const agentRow = (r: any): AgentRow => ({ id: r.id, name: r.name, providerId: r.provider_id, model: r.model, dmId: r.dm_id, role: r.role === "hr" ? "hr" : "worker", cpus: Number(r.cpus), memoryMb: Number(r.memory_mb),
-    profile: { role: String(r.profile_role ?? ""), description: String(r.profile_description ?? ""), instructions: String(r.profile_instructions ?? "") }, web: Number(r.profile_web ?? 0) === 1 });
+    profile: { role: String(r.profile_role ?? ""), description: String(r.profile_description ?? ""), instructions: String(r.profile_instructions ?? "") }, web: Number(r.web_on ?? 0) === 1 });
   const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "agent";
   const uniqueId = (table: "agents" | "conversations", base: string, prefix = "") => {
     for (let n = 1; ; n++) {
@@ -127,13 +128,13 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       const r = q("SELECT * FROM agents WHERE workspace_id=? AND dm_id=?").get(workspaceId, cid);
       return r ? agentRow(r) : undefined;
     },
-    createAgent({ name, providerId, model, role = "worker", cpus = 1, memoryMb = 2048, profile = {}, web = role !== "hr" }) {
+    createAgent({ name, providerId, model, role = "worker", cpus = 1, memoryMb = 2048, profile = {}, web = false }) {
       const prof = { role: profile.role ?? "", description: profile.description ?? "", instructions: profile.instructions ?? "" };
       const id = role === "hr" ? "hr" : uniqueId("agents", slug(name));
       const dmId = `dm-${id}`;
       db.exec("BEGIN IMMEDIATE");
       try {
-        q("INSERT INTO agents (workspace_id, id, name, provider_id, model, dm_id, role, cpus, memory_mb, created_at, profile_role, profile_description, profile_instructions, profile_web) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        q("INSERT INTO agents (workspace_id, id, name, provider_id, model, dm_id, role, cpus, memory_mb, created_at, profile_role, profile_description, profile_instructions, web_on) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
           .run(workspaceId, id, name, providerId, model, dmId, role, cpus, memoryMb, clock.now().toISOString(), prof.role, prof.description, prof.instructions, web ? 1 : 0);
         q("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title) VALUES (?,?,?,?)").run(workspaceId, dmId, "owner-dm", name);
         db.exec("COMMIT");
@@ -148,7 +149,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       if (p.role !== undefined) cols.push(["profile_role", p.role]);
       if (p.description !== undefined) cols.push(["profile_description", p.description]);
       if (p.instructions !== undefined) cols.push(["profile_instructions", p.instructions]);
-      if (web !== undefined) cols.push(["profile_web", web ? 1 : 0]);
+      if (web !== undefined) cols.push(["web_on", web ? 1 : 0]);
       if (!q("SELECT 1 FROM agents WHERE workspace_id=? AND id=? AND retired=0").get(workspaceId, agentId)) return undefined;
       if (cols.length) q(`UPDATE agents SET ${cols.map(([c]) => `${c}=?`).join(", ")} WHERE workspace_id=? AND id=?`).run(...cols.map(([, v]) => v), workspaceId, agentId);
       return this.agent(agentId);
