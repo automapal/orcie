@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -42,6 +42,26 @@ const post = (path: string, body: unknown, s: { cookie: string; csrf: string }) 
   fetch(`${srv.url}${path}`, { method: "POST", headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, body: JSON.stringify(body) });
 
 describe("agents in containers", () => {
+  it("lay-off with archive stops the container before packing; a failed pack starts it again and changes nothing", async () => {
+    const s = await login();
+    await post("/api/agents", { name: "Cy", providerId: "claude", model: "sonnet" }, s);
+    await srv.idle();
+    const stopped: string[] = [];
+    const realStop = runtime.stop.bind(runtime);
+    runtime.stop = async (id: string) => { stopped.push(`${id}:${(await runtime.inspect(id)).state}`); await realStop(id); };
+    const locked = join(runtime.specs.get("cy")!.storageDir, "locked.txt");
+    writeFileSync(locked, "x"); chmodSync(locked, 0o000); // tar cannot read it: the pack fails
+    const bad = await post("/api/agents/cy/layoff", { confirm: "Cy", archive: true }, s);
+    expect(bad.status).toBe(500);
+    expect(stopped).toEqual(["cy:running"]);
+    expect((await runtime.inspect("cy")).state).toBe("running"); // started again
+    expect((await j(await fetch(`${srv.url}/api/agents`, { headers: { cookie: s.cookie } }))).agents.map((x: any) => x.id)).toContain("cy");
+    chmodSync(locked, 0o600);
+    const ok = await post("/api/agents/cy/layoff", { confirm: "Cy", archive: true }, s);
+    expect(ok.status).toBe(200);
+    expect(stopped).toEqual(["cy:running", "cy:running"]);
+    expect((await runtime.inspect("cy")).state).toBe("missing");
+  });
   it("starts the agent's container on creation and answers its DM through the claude provider", async () => {
     const s = await login();
     const a = await j(await post("/api/agents", { name: "Ada", providerId: "claude", model: "sonnet" }, s));

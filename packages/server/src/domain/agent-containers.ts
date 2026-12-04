@@ -13,6 +13,8 @@ export interface AgentContainers {
   useLimits(limitsFor: (agentId: string) => { cpus: number; memoryMb: number } | undefined): void;
   /** Restart: removes the container and starts a new one on the current image. Storage is kept. */
   recreate(agentId: string): Promise<ContainerInfo>;
+  /** Stops the container without removing it (before packing its storage); `ensure` starts it again. */
+  halt(agentId: string): Promise<void>;
   /** Lay-off: removes the container for good and drops the agent's platform token. Storage stays on disk. */
   retire(agentId: string): Promise<void>;
   /** The agent's storage folder on the host. */
@@ -37,6 +39,7 @@ export function createAgentContainers(opts: {
       await opts.runtime.remove(agentId);
       return api.ensure(agentId);
     },
+    async halt(agentId) { await opts.runtime.stop(agentId); },
     async retire(agentId) {
       await opts.runtime.remove(agentId);
       opts.credentials.remove("agent", agentId);

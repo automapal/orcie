@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import type { AddressInfo } from "node:net";
 import { M1_ROUTES, isValidId, isValidSeq, type AgentView, type RoutePolicy, type SessionBody } from "@orcie/contract";
@@ -935,8 +935,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             mkdirSync(outDir, { recursive: true, mode: 0o700 });
             mkdirSync(dir, { recursive: true, mode: 0o700 });
             const name = `${a.id}-${clock.now().toISOString().replace(/[:.]/g, "-")}.tar.gz`;
+            // The container is stopped first so the agent cannot change its files while tar reads them (QA, dc0ff0b review).
+            if (opts.containers) { try { await opts.containers.halt(a.id); } catch { /* not running */ } }
             const ok = await packArchive(dir, join(outDir, name));
-            if (!ok) return send(res, 500, { error: "the archive could not be made; nothing was changed" });
+            if (!ok) {
+              rmSync(join(outDir, name), { force: true });
+              if (opts.containers) { try { await opts.containers.ensure(a.id); } catch { /* it starts again before its next turn */ } }
+              return send(res, 500, { error: "the archive could not be made; nothing was changed" });
+            }
             archive = name;
           }
           if (!store.retire(a.id)) return notFound(res);
