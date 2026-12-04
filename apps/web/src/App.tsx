@@ -4,10 +4,10 @@ import { agentRole, formatResources, resourcesOf } from "./agentInfo";
 import { ChatHeader } from "./ChatHeader";
 import { ActivityRow } from "./ActivityRow";
 import { pageTitle, workingByStatus, workingPlaces, type StatusAgent } from "./status";
-import { Composer } from "./Composer";
+import { MessageBox } from "./MessageBox";
 import { EditProfileForm, type AgentChange } from "./EditProfileForm";
 import { CreateRoomForm } from "./CreateRoomForm";
-import { MessageList } from "./MessageList";
+import { MessagePane } from "./MessagePane";
 import { Outbox } from "./outbox";
 import { parseLocation, formatLocation } from "./routes";
 import { resend, sendMessage } from "./send";
@@ -312,6 +312,19 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
     window.history.pushState({}, "", formatLocation({ kind: "conversation", id: c.id, seq: undefined }));
     setLocation({ kind: "conversation", id: c.id, seq: undefined });
   }
+  /** Older history for the open conversation; resolves to how many messages arrived. */
+  async function loadOlder(id: string): Promise<number> {
+    const have = (state.messages[id] ?? []).filter((m) => m.parentSeq === undefined);
+    const first = have[0]?.seq;
+    if (first === undefined || first <= 1) return 0;
+    try {
+      const got = await api.messages(id, { before: first, topOnly: true });
+      if (got.length > 0) dispatch({ type: "load", id, messages: got });
+      return got.length;
+    } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
+  }
+  function retryPending(clientId: string) { void resend(api, outbox.current, clientId).then(() => bump((n) => n + 1)); }
+  function discardPending(clientId: string) { outbox.current.discard(clientId); bump((n) => n + 1); }
   async function send(text: string, parentSeq?: number) {
     if (!selectedId) return;
     if (parentSeq === undefined) setPrefill(undefined);
@@ -352,14 +365,13 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
               onStop={() => void stopWorking()} stopping={stopping} members={roomMembers}
               onEditProfile={openAgent ? () => editProfile(openAgent.id) : undefined}
               onEditMemberProfile={editProfile} />
-            <MessageList messages={messages} isOwner pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)} highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}
-              newFromSeq={newFromSeq}
+            <MessagePane key={selected.id} conversationId={selected.id} messages={messages} isOwner
+              pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)}
+              highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}
+              newFromSeq={newFromSeq} onLoadOlder={() => loadOlder(selected.id)} onRetry={retryPending} onDiscard={discardPending}
               emptyText={selected.kind === "room" ? `This is the start of #${selected.title}. No messages yet.` : `This is the start of your direct message with ${openAgent?.name ?? selected.title}. Say hello to get started.`} />
-            {outbox.current.pending(selected.id).some((p) => p.state === "failed") ? (
-              <button type="button" className="retry" onClick={() => { const f = outbox.current.pending(selected.id).find((p) => p.state === "failed"); if (f) void resend(api, outbox.current, f.clientId).then(() => bump((n) => n + 1)); }}>Retry sending</button>
-            ) : null}
             {workingAgents.length > 0 ? <ActivityRow working={workingAgents} /> : <TypingIndicator agentIds={typingNow} names={agentNames} />}
-            <Composer onSend={(t) => void send(t)} mentionables={mentionables} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={`Message ${selected.kind === "room" ? "#" : ""}${selected.title}`} />
+            <MessageBox onSend={(t) => void send(t)} mentionables={mentionables} draftKey={selected.id} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={`Message ${selected.kind === "room" ? "#" : ""}${selected.title}`} />
           </>
         ) : null}
       </main>
@@ -373,6 +385,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
           onReply={(t) => void send(t, thread.seq)}
           onClose={() => setThread(undefined)}
           mentionables={mentionables}
+          onRetry={retryPending} onDiscard={discardPending}
         />
       ) : null}
     </div>

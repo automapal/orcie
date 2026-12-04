@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { Composer } from "../src/Composer";
+import { MessageBox as Composer } from "../src/MessageBox";
 import { insertMention, matchMentionables, mentionQuery } from "../src/mentions";
 
 describe("mention helpers", () => {

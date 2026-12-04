@@ -1,13 +1,16 @@
-import { Composer } from "./Composer";
+import { MessageBox } from "./MessageBox";
+import { PendingItem } from "./MessagePane";
 import { MessageText } from "./MessageText";
+import { shortTime } from "./timeline";
 import type { MessageView } from "./contract";
 import type { Pending } from "./outbox";
 
 // Reply thread in a side panel (spec 08 section 1). A failed refresh keeps the panel open with an
 // error notice; the composer stays usable, and the outbox keeps anything the user sent.
-export function ThreadPanel({ parent, replies, isOwner, pending = [], error, onReply, onClose, mentionables = [] }: {
+export function ThreadPanel({ parent, replies, isOwner, pending = [], error, onReply, onClose, mentionables = [], onRetry, onDiscard }: {
   parent: MessageView; replies: readonly MessageView[]; isOwner: boolean; pending?: readonly Pending[];
   error?: string | undefined; onReply: (text: string) => void; onClose: () => void; mentionables?: readonly { id: string; name: string }[];
+  onRetry?: ((clientId: string) => void) | undefined; onDiscard?: ((clientId: string) => void) | undefined;
 }) {
   const sorted = [...replies].sort((a, b) => a.seq - b.seq);
   return (
@@ -24,18 +27,13 @@ export function ThreadPanel({ parent, replies, isOwner, pending = [], error, onR
       <ol className="thread-replies">
         {sorted.map((r) => (
           <li key={r.seq} data-testid="thread-reply" data-seq={r.seq} className={`message role-${r.senderRole}`}>
-            <header><span className="author">{r.senderName}</span><time dateTime={r.createdAt}>{r.createdAt}</time>{isOwner && r.tainted ? <span className="tainted">tainted</span> : null}</header>
+            <header><span className="author">{r.senderName}</span><time dateTime={r.createdAt}>{shortTime(r.createdAt)}</time>{isOwner && r.tainted ? <span className="tainted">tainted</span> : null}</header>
             <div className="text"><MessageText text={r.text} /></div>
           </li>
         ))}
-        {pending.map((p) => (
-          <li key={p.clientId} data-testid="pending-message" className={`message pending ${p.state}`}>
-            <div className="text">{p.text}</div>
-            <span className="state">{p.state === "failed" ? "Not sent" : "Sending"}</span>
-          </li>
-        ))}
+        {pending.map((p) => <PendingItem key={p.clientId} p={p} onRetry={onRetry} onDiscard={onDiscard} />)}
       </ol>
-      <Composer onSend={onReply} testIdPrefix="thread-composer" mentionables={mentionables} />
+      <MessageBox onSend={onReply} testIdPrefix="thread-composer" mentionables={mentionables} draftKey={`${parent.conversationId}/${parent.seq}`} />
     </aside>
   );
 }

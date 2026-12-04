@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { Composer } from "../src/Composer";
-import { MessageList } from "../src/MessageList";
+import { MessageBox as Composer } from "../src/MessageBox";
+import { MessagePane } from "../src/MessagePane";
 import { Sidebar } from "../src/Sidebar";
 import type { ConversationView, MessageView } from "../src/contract";
 
@@ -13,53 +13,53 @@ const conv = (id: string, kind: ConversationView["kind"], unread: number, title 
   id, kind, title, unread, lastSeq: 0, lastMessageAt: null, memberIds: [], lastPreview: "",
 });
 
-describe("MessageList", () => {
+describe("MessagePane", () => {
   it("shows top-level messages only; replies live in the thread panel", () => {
-    render(<MessageList messages={[msg(1), msg(2, { parentSeq: 1 }), msg(3)]} isOwner />);
+    render(<MessagePane conversationId="r" messages={[msg(1), msg(2, { parentSeq: 1 }), msg(3)]} isOwner />);
     const items = screen.getAllByTestId("message");
     expect(items).toHaveLength(2);
     expect(items.map((i) => i.getAttribute("data-seq"))).toEqual(["1", "3"]);
   });
   it("shows the reply count on a parent", () => {
-    render(<MessageList messages={[msg(1, { replyCount: 3 })]} isOwner />);
+    render(<MessagePane conversationId="r" messages={[msg(1, { replyCount: 3 })]} isOwner />);
     expect(screen.getByTestId("message")).toHaveTextContent("3 replies");
   });
   it("renders the author name as plain text", () => {
-    render(<MessageList messages={[msg(1, { senderName: "<b>Bob</b>" })]} isOwner />);
+    render(<MessagePane conversationId="r" messages={[msg(1, { senderName: "<b>Bob</b>" })]} isOwner />);
     expect(screen.getByTestId("message").querySelector("b")).toBeNull();
     expect(screen.getByTestId("message")).toHaveTextContent("<b>Bob</b>");
   });
   it("renders message text as safe markdown", () => {
-    render(<MessageList messages={[msg(1, { text: "see <script>x</script> and **hi**" })]} isOwner />);
+    render(<MessagePane conversationId="r" messages={[msg(1, { text: "see <script>x</script> and **hi**" })]} isOwner />);
     expect(screen.getByTestId("message").querySelector("script")).toBeNull();
     expect(screen.getByText("hi").tagName).toBe("STRONG");
   });
   it("shows a system notice from its code and ignores the server text", () => {
-    render(<MessageList messages={[msg(1, { senderRole: "system", noticeCode: "paused-fan-out", text: "<img src=x onerror=alert(1)> from the server" })]} isOwner={false} />);
+    render(<MessagePane conversationId="r" messages={[msg(1, { senderRole: "system", noticeCode: "paused-fan-out", text: "<img src=x onerror=alert(1)> from the server" })]} isOwner={false} />);
     const el = screen.getByTestId("message");
     expect(el).not.toHaveTextContent("from the server");
     expect(el.querySelector("img")).toBeNull();
     expect(el.textContent!.length).toBeGreaterThan(5);
   });
   it("shows a generic fixed text for a notice code it does not know", () => {
-    render(<MessageList messages={[msg(1, { senderRole: "system", noticeCode: "brand-new-code" as never, text: "server text" })]} isOwner />);
+    render(<MessagePane conversationId="r" messages={[msg(1, { senderRole: "system", noticeCode: "brand-new-code" as never, text: "server text" })]} isOwner />);
     expect(screen.getByTestId("message")).not.toHaveTextContent("server text");
   });
   it("shows the tainted marker and work log only to the owner", () => {
     const m = msg(1, { tainted: true, workLog: [{ kind: "tool", tool: "read", text: "secret step" }] });
-    const { rerender } = render(<MessageList messages={[m]} isOwner />);
+    const { rerender } = render(<MessagePane conversationId="r" messages={[m]} isOwner />);
     expect(screen.getByTestId("message")).toHaveTextContent("secret step");
     expect(screen.getByTestId("message")).toHaveTextContent("tainted");
-    rerender(<MessageList messages={[m]} isOwner={false} />);
+    rerender(<MessagePane conversationId="r" messages={[m]} isOwner={false} />);
     expect(screen.getByTestId("message")).not.toHaveTextContent("secret step");
     expect(screen.getByTestId("message")).not.toHaveTextContent("tainted");
   });
   it("shows pending sends from the outbox below the messages", () => {
-    render(<MessageList messages={[msg(1)]} isOwner pending={[{ clientId: "l1", clientMessageId: "c1", conversationId: "r", text: "sending…", state: "sending" }]} />);
+    render(<MessagePane conversationId="r" messages={[msg(1)]} isOwner pending={[{ clientId: "l1", clientMessageId: "c1", conversationId: "r", text: "sending…", state: "sending" }]} />);
     expect(screen.getByTestId("pending-message")).toHaveTextContent("sending…");
   });
   it("only links an attachment under the API prefix and shows others as plain names", () => {
-    render(<MessageList messages={[msg(1, { attachments: [
+    render(<MessagePane conversationId="r" messages={[msg(1, { attachments: [
       { url: "/api/files/f1", contentType: "application/pdf", name: "a.pdf", size: 1 },
       { url: "https://evil.example/x", contentType: "application/pdf", name: "b.pdf", size: 1 },
       { url: "//evil.example/x", contentType: "application/pdf", name: "c.pdf", size: 1 },

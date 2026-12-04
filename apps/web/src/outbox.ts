@@ -50,6 +50,10 @@ export class Outbox {
     const p = this.items.find((x) => x.clientId === clientId);
     if (p) { p.state = "sending"; delete p.error; }
   }
+  /** The owner chose to delete a message that failed to send. Only a failed one can go; a sending one cannot. */
+  discard(clientId: string): void {
+    this.items = this.items.filter((p) => !(p.clientId === clientId && p.state === "failed"));
+  }
   /** Every pending message, across conversations (used by the sender to find one by id). */
   all(): readonly Pending[] { return this.items; }
   pending(conversationId: string): readonly Pending[] {
