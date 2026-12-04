@@ -43,6 +43,8 @@ export interface AgentRow {
 
 export interface Store {
   agents(): AgentRow[];
+  /** Laid-off agents (spec 02.4), for GET /api/agents?include=retired. */
+  retiredAgents(): AgentRow[];
   agent(id: string): AgentRow | undefined;
   agentForDm(conversationId: string): AgentRow | undefined;
   /** Derives a unique id from the name and creates the owner DM. */

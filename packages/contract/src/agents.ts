@@ -38,6 +38,8 @@ export interface AgentView {
    * call in a turn, the rest of that turn is handled as untrusted input.
    */
   readonly web: boolean;
+  /** Present only on laid-off agents, which GET /api/agents lists only with ?include=retired (spec 02.4). */
+  readonly retired?: true;
   /** Spec 06.1 (U8). Absent means "off". */
   readonly autonomy?: AutonomyLevel;
 }

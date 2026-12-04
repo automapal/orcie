@@ -878,6 +878,10 @@ describe("restart and lay off (U4, spec 02.4)", () => {
     const agents = (await j(await fetch(`${s3.url}/api/agents`, { headers: { cookie } }))).agents;
     expect(agents.map((a: any) => a.id)).not.toContain("ann");
     expect(agents.find((a: any) => a.id === "bob").org.manager).toBe(""); // reports move to the owner
+    const withRetired = (await j(await fetch(`${s3.url}/api/agents?include=retired`, { headers: { cookie } }))).agents;
+    expect(withRetired.find((a: any) => a.id === "ann")).toMatchObject({ name: "Ann", retired: true, status: "stopped" });
+    expect(withRetired.filter((a: any) => a.retired).map((a: any) => a.id)).toEqual(["ann"]);
+    expect((await fetch(`${s3.url}/api/agents?include=all`, { headers: { cookie } })).status).toBe(400);
     const msgs = (await j(await fetch(`${s3.url}/api/conversations/dm-ann/messages`, { headers: { cookie } }))).messages;
     expect(msgs.some((m: any) => m.text === "hello Ann")).toBe(true); // history stays
     const before = msgs.length;

@@ -841,7 +841,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const list = await Promise.all(providers.ids().map(async (pid) => ({ id: pid, ready: (await providers.resolve(pid)).ok })));
           return send(res, 200, { providers: list });
         }
-        case "GET /api/agents": return send(res, 200, { agents: store.agents().map(agentView) });
+        case "GET /api/agents": {
+          const inc = url.searchParams.get("include");
+          if (inc !== null && inc !== "retired") return send(res, 400, { error: 'include must be "retired"' });
+          // Laid-off agents only on request (the audit log names them); shown as retired and stopped, never as working.
+          const retired = inc === "retired" ? store.retiredAgents().map((a) => ({ ...agentViewOf(a, "stopped", store.lastReplyAt(a.id)), retired: true as const })) : [];
+          return send(res, 200, { agents: [...store.agents().map(agentView), ...retired] });
+        }
         case "GET /api/reminders":
         case "GET /api/promises": {
           const p = url.searchParams;
