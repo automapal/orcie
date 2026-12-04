@@ -10,6 +10,9 @@ import { fromJson, toJson, type DescMessage, type JsonValue } from "@bufbuild/pr
 import { StatusBodySchema } from "../gen/orcie/v1/status_pb.js";
 import { UploadResponseSchema } from "../gen/orcie/v1/files_pb.js";
 import { SessionBodySchema, TooManyAttemptsSchema } from "../gen/orcie/v1/session_pb.js";
+import {
+  TwoFactorConfirmBodySchema, TwoFactorConfirmRequestSchema, TwoFactorEnrollBodySchema, TwoFactorRefusalSchema, TwoFactorStatusSchema, TwoFactorVerifyRequestSchema,
+} from "../gen/orcie/v1/twofa_pb.js";
 import { ConversationViewSchema, PostMessageBodySchema } from "../gen/orcie/v1/conversations_pb.js";
 import { MessageMemberViewSchema, MessageOwnerViewSchema } from "../gen/orcie/v1/messages_pb.js";
 import { MemberStreamEventSchema, OwnerStreamEventSchema } from "../gen/orcie/v1/events_pb.js";
@@ -21,6 +24,8 @@ const SCHEMAS: DescMessage[] = [
   StatusBodySchema, UploadResponseSchema, SessionBodySchema, TooManyAttemptsSchema,
   ConversationViewSchema, PostMessageBodySchema, MessageMemberViewSchema, MessageOwnerViewSchema,
   MemberStreamEventSchema, OwnerStreamEventSchema,
+  TwoFactorStatusSchema, TwoFactorEnrollBodySchema, TwoFactorConfirmRequestSchema, TwoFactorConfirmBodySchema,
+  TwoFactorVerifyRequestSchema, TwoFactorRefusalSchema,
 ];
 
 function cases(type: string, kind: "ok" | "bad"): [string, JsonValue][] {

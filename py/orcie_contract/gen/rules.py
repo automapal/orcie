@@ -13,6 +13,7 @@ OwnerStreamEventType = Literal["message", "conversation", "agent", "typing", "se
 OwnerStreamEventStatus = Literal["idle", "working", "browsing", "stopped", "unhealthy"]
 SessionBodyRole = Literal["owner", "member", "viewer"]
 TooManyAttemptsError = Literal["too_many_attempts"]
+TwoFactorRefusalError = Literal["bad_code", "not_enrolled", "already_enrolled", "2fa_key_unavailable", "2fa_required"]
 
 RULES = {
   "orcie.v1.ConversationView": {
@@ -378,6 +379,14 @@ RULES = {
     "csrfToken": {
       "kind": "string",
       "required": True
+    },
+    "secondFactorRequired": {
+      "kind": "bool",
+      "required": True
+    },
+    "secondFactorEnrolled": {
+      "kind": "bool",
+      "required": True
     }
   },
   "orcie.v1.TooManyAttempts": {
@@ -386,6 +395,11 @@ RULES = {
       "allowed": [
         "too_many_attempts"
       ],
+      "required": True
+    },
+    "retryAfter": {
+      "kind": "integer",
+      "min": 900,
       "required": True
     }
   },
@@ -396,6 +410,60 @@ RULES = {
     },
     "build": {
       "kind": "string",
+      "required": True
+    }
+  },
+  "orcie.v1.TwoFactorStatus": {
+    "recoveryCodesLeft": {
+      "kind": "integer",
+      "required": True
+    }
+  },
+  "orcie.v1.TwoFactorEnrollBody": {
+    "secret": {
+      "kind": "string",
+      "pattern": "^[A-Z2-7]{16,64}$",
+      "required": True
+    },
+    "otpauthUri": {
+      "kind": "string",
+      "pattern": "^otpauth://totp/.+$",
+      "required": True
+    }
+  },
+  "orcie.v1.TwoFactorConfirmRequest": {
+    "code": {
+      "kind": "string",
+      "pattern": "^[0-9]{6}$",
+      "required": True
+    }
+  },
+  "orcie.v1.TwoFactorConfirmBody": {
+    "recoveryCodes": {
+      "kind": "string",
+      "repeated": True
+    }
+  },
+  "orcie.v1.TwoFactorVerifyRequest": {
+    "code": {
+      "kind": "string",
+      "pattern": "^[0-9]{6}$"
+    },
+    "recoveryCode": {
+      "kind": "string",
+      "pattern": "^[A-Za-z0-9-]{8,32}$"
+    }
+  },
+  "orcie.v1.TwoFactorRefusal": {
+    "error": {
+      "kind": "string",
+      "allowed": [
+        "bad_code",
+        "not_enrolled",
+        "already_enrolled",
+        "2fa_key_unavailable",
+        "2fa_required"
+      ],
       "required": True
     }
   }

@@ -1,24 +1,17 @@
 // GET /api/session: who am I. Callable before the second factor. A revoked, expired or
 // unknown session gets the same 401 with no body (spec 04 sections 1 and 4).
 
-export type PersonRole = "owner" | "member" | "viewer";
+import type { SessionBodyJson, TooManyAttemptsJson } from "../gen/orcie/v1/session_pb.js";
+import type { SessionBodyRole, TooManyAttemptsError } from "../gen/rules.js";
+import type { Wire } from "./wire.js";
 
-export interface SessionBody {
-  readonly personId: string;
-  readonly displayName: string;
-  readonly role: PersonRole;
-  /** False until the owner passes the second factor; most routes answer "2FA required". */
-  readonly secondFactorPassed: boolean;
-  /**
-   * True when this session must pass the second factor before anything else: the owner enrolled, the instance requires it
-   * (configured or public mode). While required and not passed, show only the 2FA screens.
-   */
-  readonly secondFactorRequired: boolean;
-  /** The owner has a confirmed authenticator. False with `secondFactorRequired` true means: enroll now. */
-  readonly secondFactorEnrolled: boolean;
-  /** Per-session anti-forgery token. Sent as X-CSRF-Token on every write; never put in a URL. */
-  readonly csrfToken: string;
-}
+export type PersonRole = SessionBodyRole;
+
+/** Generated from proto/orcie/v1/session.proto; see the comments there. */
+export type SessionBody = Omit<Wire<SessionBodyJson>, "role"> & { readonly role: PersonRole };
+
+/** Every locked 2FA attempt, whichever limit tripped: 429 with this body (spec 04 section 2). */
+export type TooManyAttempts = Omit<Wire<TooManyAttemptsJson>, "error"> & { readonly error: TooManyAttemptsError };
 
 /** Sent as `X-CSRF-Token`. */
 export const CSRF_HEADER = "x-csrf-token";

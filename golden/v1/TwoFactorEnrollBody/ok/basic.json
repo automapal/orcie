@@ -1,0 +1,4 @@
+{
+  "secret": "JBSWY3DPEHPK3PXPJBSWY3DP",
+  "otpauthUri": "otpauth://totp/Orcie:owner?secret=JBSWY3DPEHPK3PXPJBSWY3DP&issuer=Orcie"
+}

@@ -14,9 +14,17 @@ message SessionBody {
   bool second_factor_passed = 4 [(rules).required = true];
   // Per-session anti-forgery token, sent as X-CSRF-Token on every write; never in a URL.
   string csrf_token = 5 [(rules).required = true];
+  // This session must pass the second factor before anything else: the owner enrolled, or the
+  // instance requires it (configured or public mode). Clients pick the 2FA screen from this body only.
+  bool second_factor_required = 6 [(rules).required = true];
+  // The owner has a confirmed authenticator. Required and not enrolled means: enroll now.
+  bool second_factor_enrolled = 7 [(rules).required = true];
 }
 
 // Same body for every locked attempt, whichever scope tripped (spec 04 section 2).
 message TooManyAttempts {
   string error = 1 [(rules) = {allowed: ["too_many_attempts"], required: true}];
+  // Seconds; always the full lockout window (900), never the time remaining, so it does not reveal
+  // which limit tripped. Clients show a fixed message, never a countdown.
+  uint32 retry_after = 2 [(rules) = {min: 900, required: true}];
 }

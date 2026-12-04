@@ -1,0 +1,54 @@
+syntax = "proto3";
+
+package orcie.v1;
+
+import "orcie/v1/options.proto";
+
+// Owner two-factor, TOTP (spec 04 section 2). Every route needs a signed-in owner session and works
+// before the second factor. Which screen to show comes from SessionBody alone.
+
+// GET /api/2fa: details for the 2FA screens.
+message TwoFactorStatus {
+  // Unused recovery codes; 0 when not enrolled. Clients warn at 2 or fewer.
+  uint32 recovery_codes_left = 1 [(rules).required = true];
+}
+
+// POST /api/2fa/enroll, body {}. Shown once. Calling it again before confirming replaces the
+// pending secret; after confirming it is refused with already_enrolled.
+message TwoFactorEnrollBody {
+  // Base32 secret.
+  string secret = 1 [(rules) = {pattern: "^[A-Z2-7]{16,64}$", required: true}];
+  // For a QR code drawn in the browser.
+  string otpauth_uri = 2 [(rules) = {pattern: "^otpauth://totp/.+$", required: true}];
+}
+
+// POST /api/2fa/confirm: the first code from the new authenticator.
+message TwoFactorConfirmRequest {
+  string code = 1 [(rules) = {pattern: "^[0-9]{6}$", required: true}];
+}
+
+// Answer to a good confirm: 10 one-time recovery codes, shown once. The session is rotated (new
+// cookie and CSRF token: read the session again) and the owner's other sessions are signed out.
+message TwoFactorConfirmBody {
+  repeated string recovery_codes = 1;
+}
+
+// POST /api/2fa/verify: exactly one of the two (the server refuses a body with neither). A
+// recovery code is consumed when used. A good verify answers 204 and rotates the session; the
+// owner's other sessions that have not passed 2FA are signed out.
+message TwoFactorVerifyRequest {
+  oneof method {
+    string code = 1 [(rules).pattern = "^[0-9]{6}$"];
+    string recovery_code = 2 [(rules).pattern = "^[A-Za-z0-9-]{8,32}$"];
+  }
+}
+
+// Refusals other than the lockout, which is TooManyAttempts (session.proto):
+// - bad_code (400): wrong or reused code, or a malformed body; counts toward the lockout.
+// - not_enrolled (409): verify or confirm before enroll.
+// - already_enrolled (409): enroll after confirming.
+// - 2fa_key_unavailable (503): the server key cannot decrypt the stored secret; run `orcie 2fa-reset`.
+// - 2fa_required (403): any other route while the second factor is required and not passed.
+message TwoFactorRefusal {
+  string error = 1 [(rules) = {allowed: ["bad_code", "not_enrolled", "already_enrolled", "2fa_key_unavailable", "2fa_required"], required: true}];
+}

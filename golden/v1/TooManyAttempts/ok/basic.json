@@ -1,3 +1,4 @@
 {
-  "error": "too_many_attempts"
+  "error": "too_many_attempts",
+  "retryAfter": 900
 }

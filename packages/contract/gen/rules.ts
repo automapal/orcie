@@ -12,6 +12,7 @@ export type OwnerStreamEventType = "message" | "conversation" | "agent" | "typin
 export type OwnerStreamEventStatus = "idle" | "working" | "browsing" | "stopped" | "unhealthy";
 export type SessionBodyRole = "owner" | "member" | "viewer";
 export type TooManyAttemptsError = "too_many_attempts";
+export type TwoFactorRefusalError = "bad_code" | "not_enrolled" | "already_enrolled" | "2fa_key_unavailable" | "2fa_required";
 
 export const RULES = {
   "orcie.v1.ConversationView": {
@@ -377,6 +378,14 @@ export const RULES = {
     "csrfToken": {
       "kind": "string",
       "required": true
+    },
+    "secondFactorRequired": {
+      "kind": "bool",
+      "required": true
+    },
+    "secondFactorEnrolled": {
+      "kind": "bool",
+      "required": true
     }
   },
   "orcie.v1.TooManyAttempts": {
@@ -385,6 +394,11 @@ export const RULES = {
       "allowed": [
         "too_many_attempts"
       ],
+      "required": true
+    },
+    "retryAfter": {
+      "kind": "integer",
+      "min": 900,
       "required": true
     }
   },
@@ -395,6 +409,60 @@ export const RULES = {
     },
     "build": {
       "kind": "string",
+      "required": true
+    }
+  },
+  "orcie.v1.TwoFactorStatus": {
+    "recoveryCodesLeft": {
+      "kind": "integer",
+      "required": true
+    }
+  },
+  "orcie.v1.TwoFactorEnrollBody": {
+    "secret": {
+      "kind": "string",
+      "pattern": "^[A-Z2-7]{16,64}$",
+      "required": true
+    },
+    "otpauthUri": {
+      "kind": "string",
+      "pattern": "^otpauth://totp/.+$",
+      "required": true
+    }
+  },
+  "orcie.v1.TwoFactorConfirmRequest": {
+    "code": {
+      "kind": "string",
+      "pattern": "^[0-9]{6}$",
+      "required": true
+    }
+  },
+  "orcie.v1.TwoFactorConfirmBody": {
+    "recoveryCodes": {
+      "kind": "string",
+      "repeated": true
+    }
+  },
+  "orcie.v1.TwoFactorVerifyRequest": {
+    "code": {
+      "kind": "string",
+      "pattern": "^[0-9]{6}$"
+    },
+    "recoveryCode": {
+      "kind": "string",
+      "pattern": "^[A-Za-z0-9-]{8,32}$"
+    }
+  },
+  "orcie.v1.TwoFactorRefusal": {
+    "error": {
+      "kind": "string",
+      "allowed": [
+        "bad_code",
+        "not_enrolled",
+        "already_enrolled",
+        "2fa_key_unavailable",
+        "2fa_required"
+      ],
       "required": true
     }
   }

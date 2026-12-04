@@ -12,5 +12,6 @@ plugins:
     opt:
       - target=ts
       - import_extension=js
+      - json_types=true
   - protoc_builtin: python
     out: py/orcie_contract/gen
