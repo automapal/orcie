@@ -924,14 +924,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const limitsChanged = next.cpus !== a.cpus || next.memoryMb !== a.memoryMb;
           let current = a;
           if (limitsChanged || next.model !== a.model) {
+            // The container first (QA's R case 10): if docker update refuses, nothing is stored or audited.
+            if (limitsChanged && opts.containers) {
+              try { await opts.containers.setLimits(a.id, { cpus: next.cpus, memoryMb: next.memoryMb }); }
+              catch (e) {
+                console.error("container limits failed:", e instanceof Error ? e.message : "unknown error");
+                return send(res, 503, { error: "the agent's container refused the new limits (it may be using more memory than that); nothing was changed", code: "limits_failed" });
+              }
+            }
             const updated = store.setResources(a.id, next);
             if (!updated) return notFound(res);
             current = updated;
             audit.record({ kind: "agent.resources", agentId: a.id, detail: `${a.cpus} CPU, ${a.memoryMb} MB, ${a.model} -> ${next.cpus} CPU, ${next.memoryMb} MB, ${next.model}` }, clock.now());
-            if (limitsChanged && opts.containers) {
-              try { await opts.containers.setLimits(a.id, { cpus: next.cpus, memoryMb: next.memoryMb }); }
-              catch (e) { console.error("container limits failed:", e instanceof Error ? e.message : "unknown error"); }
-            }
           }
           const warning = current.web && current.memoryMb < WEB_MEMORY_MB ? `Web access is on and ${current.name} has under ${WEB_MEMORY_MB / 1024} GB, so the browser may run out of memory.` : undefined;
           return send(res, 200, { agent: agentView(current), ...(warning ? { warning } : {}) });

@@ -80,6 +80,39 @@ describe("per-agent resources through the server", () => {
     expect(runtime.specs.get("big")).toMatchObject({ cpus: 2, memoryMb: 4096 });
   });
 
+  const put = (id: string, body: unknown, s: { cookie: string; csrf: string }) =>
+    fetch(`${srv.url}/api/agents/${id}/resources`, { method: "PUT", headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, body: JSON.stringify(body) });
+  const auditRows = async (s: { cookie: string }) => (await j(await fetch(`${srv.url}/api/audit?kind=agent.resources`, { headers: { cookie: s.cookie } }))).entries as any[];
+
+  it("R: a live change goes to the running container, and a recreated container keeps it", async () => {
+    const s = await login();
+    await post("/api/agents", { name: "Live", providerId: "claude" }, s);
+    await srv.idle();
+    const r = await put("live", { cpus: 2, memoryMb: 4096 }, s);
+    expect(r.status).toBe(200);
+    expect(runtime.specs.get("live")).toMatchObject({ cpus: 2, memoryMb: 4096 });
+    await runtime.remove("live");
+    await post("/api/conversations/dm-live/messages", { text: "hi", clientMessageId: "l1" }, s);
+    await srv.idle();
+    expect(runtime.specs.get("live")).toMatchObject({ cpus: 2, memoryMb: 4096 });
+  });
+
+  it("R: when docker update refuses, 503 limits_failed, nothing stored and nothing audited (QA case 10)", async () => {
+    const s = await login();
+    await post("/api/agents", { name: "Tight", providerId: "claude" }, s);
+    await srv.idle();
+    runtime.setLimits = async () => { throw new Error("container runtime failed: update (Minimum memory limit can not be less than memory usage)"); };
+    const r = await put("tight", { memoryMb: 1024 }, s);
+    expect([r.status, (await j(r)).code]).toEqual([503, "limits_failed"]);
+    expect((await agents(s)).find((x) => x.id === "tight").resources).toEqual({ cpus: 1, memoryMb: 2048 });
+    expect(await auditRows(s)).toEqual([]);
+    // A model-only change never touches the container, so it still works.
+    const m = await put("tight", { model: "opus" }, s);
+    expect(m.status).toBe(200);
+    expect((await j(m)).agent.model).toBe("opus");
+    expect((await auditRows(s)).length).toBe(1);
+  });
+
   it("keeps the limits when the container is recreated", async () => {
     const s = await login();
     await post("/api/agents", { name: "Keep", providerId: "claude", resources: { cpus: 2, memoryMb: 3000 } }, s);

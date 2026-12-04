@@ -20,8 +20,8 @@ export const AGENT_MODELS = ["sonnet", "opus", "haiku"] as const;
  * PUT /api/agents/:id/resources, owner only, CSRF, 2FA-passed session (R; D33, D36 rule 4). Closed body with at least one of:
  * `cpus` a whole number from 1 to the engine's CPUs; `memoryMb` a whole number of GB in MB (a multiple of 1024) from 1024 to
  * three quarters of the engine's memory; `model` one of GET /api/models exactly. CPU and memory apply to the running container
- * at once (docker update) and are kept for every later start; if the running container cannot be updated they take effect at
- * its next start. A model change applies from the agent's next turn. A real change is audited once (agent.resources,
+ * at once (docker update) and are kept for every later start; if docker update refuses (for example memory below what the
+ * agent is using), 503 limits_failed and nothing is stored or audited. A container not yet made gets them at its start. A model change applies from the agent's next turn. A real change is audited once (agent.resources,
  * from -> to); a repeat is not. 400 bad_resources with the reason, 404 for an unknown or laid-off agent.
  * Returns {agent, warning?}: the warning (not a refusal) when web access is on and memory is under 4 GB.
  */
