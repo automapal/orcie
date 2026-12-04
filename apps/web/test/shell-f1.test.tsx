@@ -1,0 +1,132 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Avatar, hueOf } from "../src/Avatar";
+import { ChatHeader } from "../src/ChatHeader";
+import { Sidebar, type SidebarAgent } from "../src/Sidebar";
+import { footerStatus, pageTitle, uiStatus } from "../src/status";
+import type { ConversationView } from "../src/contract";
+
+const conv = (id: string, kind: ConversationView["kind"], unread: number, title = id): ConversationView => ({ id, kind, title, unread, lastSeq: 0, lastMessageAt: null });
+const agent = (id: string, name: string, status: SidebarAgent["status"], dmId = `dm-${id}`): SidebarAgent => ({ id, name, status, dmId, model: "sonnet", role: "worker" });
+
+beforeEach(() => { try { window.localStorage.clear(); } catch { /* */ } });
+
+describe("status helpers", () => {
+  it("maps server statuses to the design's dots", () => {
+    expect(uiStatus("idle")).toBe("idle");
+    expect(uiStatus("working")).toBe("working");
+    expect(uiStatus("browsing")).toBe("working");
+    expect(uiStatus("stopped")).toBe("stopped");
+    expect(uiStatus("unhealthy")).toBe("unhealthy");
+    expect(uiStatus("queued" as never)).toBe("queued");
+    expect(uiStatus("nonsense" as never)).toBe("unhealthy");
+  });
+  it("summarises the agents in the footer", () => {
+    expect(footerStatus([agent("a", "A", "idle"), agent("b", "B", "working")], true)).toBe("2 agents · 1 working");
+    expect(footerStatus([agent("a", "A", "idle")], true)).toBe("1 agent · all idle");
+    expect(footerStatus([], true)).toBe("No agents yet");
+    expect(footerStatus([agent("a", "A", "idle")], false)).toBe("Reconnecting…");
+  });
+  it("puts the unread total and the open conversation in the page title", () => {
+    expect(pageTitle(3, { kind: "room", title: "design" })).toBe("(3) #design · Orcie");
+    expect(pageTitle(0, { kind: "owner-dm", title: "ada" })).toBe("ada · Orcie");
+    expect(pageTitle(0, undefined)).toBe("Orcie");
+  });
+});
+
+describe("Avatar", () => {
+  it("shows the initial and keeps one colour per name", () => {
+    expect(hueOf("ada")).toBe(hueOf("ada"));
+    render(<Avatar name="ada" status="working" />);
+    const a = screen.getByTestId("avatar");
+    expect(a).toHaveTextContent("A");
+    expect(a.className).toMatch(/hue-\d+/);
+    expect(within(a).getByTestId("status-dot")).toHaveAttribute("data-status", "working");
+  });
+  it("renders the name as text and copes with an empty name", () => {
+    render(<Avatar name="" />);
+    expect(screen.getByTestId("avatar")).toHaveTextContent("?");
+  });
+});
+
+describe("Sidebar (Slack-style)", () => {
+  const convs = [conv("dm-ada", "owner-dm", 2, "ada"), conv("dm-hr", "owner-dm", 0, "HR"), conv("design", "room", 1, "design"), conv("pair", "agent-pair", 5, "ada and bo")];
+  const agents = [agent("ada", "ada", "working"), agent("hr", "HR", "idle", "dm-hr")];
+  const base = { conversations: convs, selectedId: undefined, onSelect: () => undefined, agents, workingIn: new Set<string>(), live: true };
+
+  it("shows a status dot on each DM from the agent's status", () => {
+    render(<Sidebar {...base} />);
+    const row = screen.getAllByTestId("conversation-item").find((r) => r.getAttribute("data-id") === "dm-ada")!;
+    expect(within(row).getByTestId("status-dot")).toHaveAttribute("data-status", "working");
+  });
+  it("marks a room row live when an agent is working in it", () => {
+    render(<Sidebar {...base} workingIn={new Set(["design"])} />);
+    const row = screen.getAllByTestId("conversation-item").find((r) => r.getAttribute("data-id") === "design")!;
+    expect(row).toHaveAttribute("data-working", "true");
+  });
+  it("makes unread rows bold and shows the count", () => {
+    render(<Sidebar {...base} />);
+    const row = screen.getAllByTestId("conversation-item").find((r) => r.getAttribute("data-id") === "dm-ada")!;
+    expect(row).toHaveAttribute("data-unread", "true");
+    expect(row).toHaveTextContent("2");
+  });
+  it("collapses a section and remembers it", () => {
+    const { unmount } = render(<Sidebar {...base} />);
+    fireEvent.click(screen.getByTestId("toggle-section-rooms"));
+    expect(within(screen.getByTestId("section-rooms")).queryAllByTestId("conversation-item")).toHaveLength(0);
+    unmount();
+    render(<Sidebar {...base} />);
+    expect(within(screen.getByTestId("section-rooms")).queryAllByTestId("conversation-item")).toHaveLength(0);
+    expect(screen.getByTestId("toggle-section-rooms")).toHaveAttribute("aria-expanded", "false");
+  });
+  it("filters rows with the search box and focuses it on Ctrl+K", () => {
+    render(<Sidebar {...base} />);
+    const box = screen.getByTestId("sidebar-search");
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    expect(document.activeElement).toBe(box);
+    fireEvent.change(box, { target: { value: "des" } });
+    expect(screen.getAllByTestId("conversation-item").map((r) => r.getAttribute("data-id"))).toEqual(["design"]);
+  });
+  it("shows the footer status line", () => {
+    render(<Sidebar {...base} />);
+    expect(screen.getByTestId("sidebar-footer")).toHaveTextContent("2 agents · 1 working");
+  });
+  it("labels the buttons Hire and New room", () => {
+    render(<Sidebar {...base} onNewAgent={() => undefined} onNewRoom={() => undefined} />);
+    expect(screen.getByTestId("new-agent")).toHaveTextContent("Hire");
+    expect(screen.getByTestId("new-room")).toHaveTextContent("New room");
+  });
+  it("uses a preview as the row's tooltip when the server sends one", () => {
+    const withPreview = [{ ...conv("design", "room", 0, "design"), lastPreview: "the last thing said" } as ConversationView];
+    render(<Sidebar {...base} conversations={withPreview} />);
+    expect(screen.getByTestId("conversation-item")).toHaveAttribute("title", "the last thing said");
+  });
+});
+
+describe("ChatHeader", () => {
+  it("DM: shows Working… while the agent works", () => {
+    render(<ChatHeader conversation={conv("dm-ada", "owner-dm", 0, "ada")} agent={agent("ada", "ada", "idle")} working />);
+    expect(screen.getByTestId("conversation-status")).toHaveTextContent("Working…");
+  });
+  it("DM: shows Idle and the model otherwise", () => {
+    render(<ChatHeader conversation={conv("dm-ada", "owner-dm", 0, "ada")} agent={agent("ada", "ada", "idle")} working={false} />);
+    expect(screen.getByTestId("conversation-status")).toHaveTextContent("Idle · sonnet");
+  });
+  it("DM: shows Stopped and Unavailable", () => {
+    const { rerender } = render(<ChatHeader conversation={conv("dm-ada", "owner-dm", 0, "ada")} agent={agent("ada", "ada", "stopped")} working={false} />);
+    expect(screen.getByTestId("conversation-status")).toHaveTextContent("Stopped");
+    rerender(<ChatHeader conversation={conv("dm-ada", "owner-dm", 0, "ada")} agent={agent("ada", "ada", "unhealthy")} working={false} />);
+    expect(screen.getByTestId("conversation-status")).toHaveTextContent("Unavailable");
+  });
+  it("room: shows # and who is working", () => {
+    render(<ChatHeader conversation={conv("design", "room", 0, "design")} working workingNames={["ada", "bo"]} />);
+    expect(screen.getByTestId("chat-title")).toHaveTextContent("#design");
+    expect(screen.getByTestId("conversation-status")).toHaveTextContent("ada, bo working");
+  });
+  it("has a back button for the phone layout", () => {
+    const onBack = vi.fn();
+    render(<ChatHeader conversation={conv("design", "room", 0, "design")} working={false} onBack={onBack} />);
+    fireEvent.click(screen.getByTestId("back"));
+    expect(onBack).toHaveBeenCalled();
+  });
+});

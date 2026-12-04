@@ -1,0 +1,36 @@
+import { Avatar, StatusDot } from "./Avatar";
+import { uiStatus } from "./status";
+import type { AgentStatus, ConversationView } from "./contract";
+
+export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string }
+
+// Conversation header (design §3): title, then a status line that says what the agents are doing.
+export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack }: {
+  conversation: ConversationView; agent?: HeaderAgent | undefined; working: boolean; workingNames?: readonly string[];
+  resources?: string | undefined; onBack?: () => void;
+}) {
+  const isRoom = conversation.kind === "room";
+  let line: string;
+  let dot = uiStatus(agent?.status);
+  if (isRoom || !agent) {
+    line = working && workingNames.length > 0 ? `${workingNames.join(", ")} working` : working ? "Working…" : "";
+    dot = working ? "working" : "idle";
+  } else if (working) {
+    line = "Working…"; dot = "working";
+  } else if (dot === "stopped") line = "Stopped";
+  else if (dot === "unhealthy") line = "Unavailable";
+  else line = `Idle · ${agent.model}`;
+  return (
+    <header className="chat-header">
+      {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}
+      {isRoom ? null : <Avatar name={agent?.name ?? conversation.title} />}
+      <div className="chat-heading">
+        <h1 className="chat-title" data-testid="chat-title">{isRoom ? `#${conversation.title}` : conversation.title}</h1>
+        <p className="chat-status" data-testid="conversation-status">
+          {line ? <><StatusDot status={dot} /> {line}</> : null}
+          {resources ? <span className="agent-resources" data-testid="agent-resources">{resources}</span> : null}
+        </p>
+      </div>
+    </header>
+  );
+}

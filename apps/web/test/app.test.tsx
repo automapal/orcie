@@ -53,7 +53,7 @@ describe("App", () => {
     window.history.pushState({}, "", "/");
     const api = fakeApi();
     render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
-    fireEvent.click((await screen.findAllByTestId("conversation-item"))[0]!);
+    fireEvent.click((await screen.findAllByTestId("conversation-item")).find((i) => i.getAttribute("data-id") === "dm-echo")!);
     await waitFor(() => expect(window.location.pathname).toBe("/c/dm-echo"));
   });
   it("sends a message through the outbox and posts it to the open conversation", async () => {
@@ -337,5 +337,36 @@ describe("App typing indicators", () => {
     FakeES.last.emit({ id: 1, type: "typing", conversationId: "dm-echo", agentId: "echo", on: true });
     await screen.findByTestId("typing");
     await waitFor(() => expect(screen.queryByTestId("typing")).toBeNull(), { timeout: 1500 });
+  });
+});
+
+describe("App read state", () => {
+  it("tells the server the open conversation is read when a new message arrives in it", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    const api = fakeApi();
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} readDelayMs={10} />);
+    await screen.findByText("hello there");
+    const calls = () => (api.messages as unknown as ReturnType<typeof vi.fn>).mock.calls.length;
+    const before = calls();
+    FakeES.last.emit({ id: 1, type: "message", message: m(2, "new one", { senderId: "echo", senderName: "echo", senderRole: "agent" }) });
+    await waitFor(() => expect(calls()).toBeGreaterThan(before));
+    const last = (api.messages as unknown as ReturnType<typeof vi.fn>).mock.calls.at(-1)!;
+    expect(last[0]).toBe("dm-echo");
+  });
+});
+
+describe("App unread after leaving", () => {
+  it("shows no badge on a conversation the owner read, after moving to another", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    render(<App api={fakeApi()} EventSourceImpl={FakeES as never} pollMs={0} readDelayMs={10} />);
+    await screen.findByText("hello there");
+    FakeES.last.emit({ id: 1, type: "message", message: m(2, "new one", { senderId: "echo", senderName: "echo", senderRole: "agent" }) });
+    FakeES.last.emit({ id: 2, type: "conversation", conversationId: "dm-echo", unread: 1 });
+    await screen.findByText("new one");
+    await new Promise((r) => setTimeout(r, 60));
+    fireEvent.click(screen.getAllByTestId("conversation-item").find((i) => i.getAttribute("data-id") === "room1")!);
+    await waitFor(() => expect(window.location.pathname).toBe("/c/room1"));
+    const echoRow = screen.getAllByTestId("conversation-item").find((i) => i.getAttribute("data-id") === "dm-echo")!;
+    expect(echoRow.querySelector(".badge")).toBeNull();
   });
 });

@@ -1,21 +1,54 @@
-import { countsTowardOwnerUnread, type ConversationView } from "./contract";
+import { useEffect, useRef, useState, type ReactElement } from "react";
+import { Avatar } from "./Avatar";
+import { countsTowardOwnerUnread, type AgentStatus, type ConversationView } from "./contract";
+import { footerStatus, uiStatus } from "./status";
 
-function Item({ c, selected, pinned, onSelect }: { c: ConversationView; selected: boolean; pinned?: boolean; onSelect: (c: ConversationView) => void }) {
+export interface SidebarAgent {
+  readonly id: string; readonly name: string; readonly status: AgentStatus | string; readonly dmId: string;
+  readonly model: string; readonly role: string;
+}
+
+const COLLAPSE_KEY = "orcie.sidebar.collapsed";
+function readCollapsed(): Record<string, boolean> {
+  try { const v = JSON.parse(window.localStorage.getItem(COLLAPSE_KEY) ?? "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
+}
+function writeCollapsed(v: Record<string, boolean>) {
+  try { window.localStorage.setItem(COLLAPSE_KEY, JSON.stringify(v)); } catch { /* storage may be unavailable */ }
+}
+
+interface RowProps {
+  c: ConversationView; selected: boolean; pinned: boolean; working: boolean; agent: SidebarAgent | undefined;
+  onSelect: (c: ConversationView) => void;
+}
+function Row({ c, selected, pinned, working, agent, onSelect }: RowProps) {
+  const preview = (c as { lastPreview?: unknown }).lastPreview;
   return (
     <li>
-      <button type="button" data-testid="conversation-item" data-id={c.id} aria-current={selected ? "page" : undefined} data-pinned={pinned ? "true" : undefined} onClick={() => onSelect(c)}>
+      <button type="button" className="row" data-testid="conversation-item" data-id={c.id}
+        aria-current={selected ? "page" : undefined} data-pinned={pinned ? "true" : undefined}
+        data-unread={c.unread > 0 ? "true" : undefined} data-working={working ? "true" : undefined}
+        title={typeof preview === "string" ? preview : undefined} onClick={() => onSelect(c)}>
+        {c.kind === "room" ? <span className="room-mark" aria-hidden="true">#</span>
+          : <Avatar name={agent?.name ?? c.title} size="sm" status={agent ? (working ? "working" : uiStatus(agent.status)) : undefined} />}
         <span className="title">{c.title}</span>
+        {pinned ? <span className="tag">HR</span> : null}
+        {working && c.kind !== "owner-dm" ? <span className="live" aria-label="working" /> : null}
         {c.unread > 0 ? <span className="badge">{c.unread}</span> : null}
       </button>
     </li>
   );
 }
 
-function Section({ id, label, items, selectedId, onSelect, pinnedId }: { id: string; label: string; items: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void; pinnedId?: string | undefined }) {
+function Section({ id, label, items, collapsed, onToggle, render }: {
+  id: string; label: string; items: readonly ConversationView[]; collapsed: boolean; onToggle: () => void;
+  render: (c: ConversationView) => ReactElement;
+}) {
   return (
     <section data-testid={id} aria-label={label}>
-      <h2>{label}</h2>
-      <ul>{items.map((c) => <Item key={c.id} c={c} selected={c.id === selectedId} pinned={c.id === pinnedId} onSelect={onSelect} />)}</ul>
+      <button type="button" className="section-toggle" data-testid={`toggle-${id}`} aria-expanded={!collapsed} onClick={onToggle}>
+        <span className="caret" aria-hidden="true">{collapsed ? "▸" : "▾"}</span>{label}
+      </button>
+      {collapsed ? null : <ul>{items.map(render)}</ul>}
     </section>
   );
 }
@@ -27,20 +60,57 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
   return hit ? [hit, ...items.filter((c) => c.id !== id)] : items;
 }
 
-export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId }: { conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void; onNewAgent?: () => void; onNewRoom?: () => void; hrDmId?: string | undefined }) {
+export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), live = true }: {
+  conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void;
+  onNewAgent?: () => void; onNewRoom?: () => void; hrDmId?: string | undefined;
+  agents?: readonly SidebarAgent[]; workingIn?: ReadonlySet<string>; live?: boolean;
+}) {
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(readCollapsed);
+  const [query, setQuery] = useState("");
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); search.current?.focus(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const toggle = (id: string) => setCollapsed((c) => { const next = { ...c, [id]: !c[id] }; writeCollapsed(next); return next; });
+
+  const q = query.trim().toLowerCase();
+  const shown = q ? conversations.filter((c) => c.title.toLowerCase().includes(q)) : conversations;
+  const byDm = new Map(agents.map((a) => [a.dmId, a]));
   const total = conversations.filter((c) => countsTowardOwnerUnread(c.kind)).reduce((n, c) => n + c.unread, 0);
+  const row = (c: ConversationView) => (
+    <Row key={c.id} c={c} selected={c.id === selectedId} pinned={c.kind === "owner-dm" && c.id === hrDmId} working={workingIn.has(c.id)}
+      agent={c.kind === "owner-dm" ? byDm.get(c.id) : undefined} onSelect={onSelect} />
+  );
+  const sections: [string, string, readonly ConversationView[]][] = [
+    ["section-rooms", "Rooms", shown.filter((c) => c.kind === "room")],
+    ["section-direct", "Direct messages", pinFirst(shown.filter((c) => c.kind === "owner-dm"), hrDmId)],
+    ["section-agent-chats", "Agent chats", shown.filter((c) => c.kind === "agent-pair")],
+  ];
   return (
     <nav className="sidebar" data-testid="conversation-list" aria-label="Conversations">
-      <p className="total">Unread <span data-testid="unread-total">{total}</span></p>
-      {onNewAgent || onNewRoom ? (
-        <div className="new-actions">
-          {onNewAgent ? <button type="button" data-testid="new-agent" className="new" onClick={onNewAgent}>New agent</button> : null}
-          {onNewRoom ? <button type="button" data-testid="new-room" className="new" onClick={onNewRoom}>New room</button> : null}
-        </div>
-      ) : null}
-      <Section id="section-direct" label="Direct messages" items={pinFirst(conversations.filter((c) => c.kind === "owner-dm"), hrDmId)} selectedId={selectedId} onSelect={onSelect} pinnedId={hrDmId} />
-      <Section id="section-rooms" label="Rooms" items={conversations.filter((c) => c.kind === "room")} selectedId={selectedId} onSelect={onSelect} />
-      <Section id="section-agent-chats" label="Agent chats" items={conversations.filter((c) => c.kind === "agent-pair")} selectedId={selectedId} onSelect={onSelect} />
+      <div className="sidebar-head">
+        <p className="workspace">Orcie</p>
+        {onNewAgent || onNewRoom ? (
+          <div className="new-actions">
+            {onNewAgent ? <button type="button" data-testid="new-agent" className="new" onClick={onNewAgent}>Hire</button> : null}
+            {onNewRoom ? <button type="button" data-testid="new-room" className="new" onClick={onNewRoom}>New room</button> : null}
+          </div>
+        ) : null}
+        <input ref={search} className="search" data-testid="sidebar-search" type="search" placeholder="Search (Ctrl+K)" aria-label="Search conversations" value={query} onChange={(e) => setQuery(e.target.value)} />
+      </div>
+      <div className="sidebar-sections">
+        {sections.map(([id, label, items]) => (
+          <Section key={id} id={id} label={label} items={items} collapsed={!!collapsed[id]} onToggle={() => toggle(id)} render={row} />
+        ))}
+      </div>
+      <p className="sidebar-footer" data-testid="sidebar-footer">
+        <span>{footerStatus(agents, live)}</span>
+        {total > 0 ? <span className="unread-total"> · <span data-testid="unread-total">{total}</span> unread</span> : <span className="unread-total" hidden><span data-testid="unread-total">0</span></span>}
+      </p>
     </nav>
   );
 }

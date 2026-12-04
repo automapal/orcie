@@ -3,12 +3,13 @@ import type { StreamEvent } from "./contract";
 
 const KNOWN = new Set(["message", "conversation", "agent", "typing", "session-revoked", "resync"]);
 
-interface ES { onmessage: ((e: { data: string }) => void) | null; onerror: (() => void) | null; close(): void }
+interface ES { onmessage: ((e: { data: string }) => void) | null; onerror: (() => void) | null; onopen?: (() => void) | null; close(): void }
 export interface StreamOptions {
   url?: string;
   EventSourceImpl?: new (url: string) => ES;
   onEvent: (e: StreamEvent) => void;
   onError?: () => void;
+  onOpen?: () => void;
 }
 
 // EventSource reconnects by itself and sends Last-Event-ID from the last id it saw, so resume needs
@@ -26,5 +27,6 @@ export function openStream(opts: StreamOptions): { close(): void } {
     opts.onEvent(normalizeEvent(v as StreamEvent));
   };
   es.onerror = () => opts.onError?.();
+  es.onopen = () => opts.onOpen?.();
   return { close: () => es.close() };
 }

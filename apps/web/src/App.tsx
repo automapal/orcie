@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { SignedOutError, type Api, type ProviderInfo } from "./api";
 import { agentRole, formatResources, resourcesOf } from "./agentInfo";
+import { ChatHeader } from "./ChatHeader";
+import { pageTitle } from "./status";
 import { Composer } from "./Composer";
 import { CreateAgentForm } from "./CreateAgentForm";
 import { CreateRoomForm } from "./CreateRoomForm";
@@ -22,14 +24,17 @@ export interface AppProps {
   pollMs?: number;
   /** A typing indicator with no "off" is dropped after this long. */
   typingTimeoutMs?: number;
+  /** After a message lands in the open conversation, tell the server it was read after this delay. */
+  readDelayMs?: number;
 }
 
-type Action = { type: "event"; ev: StreamEvent } | { type: "load"; id: string; messages: readonly MessageView[] } | { type: "resync-done" } | { type: "reset" };
+type Action = { type: "read"; id: string } | { type: "event"; ev: StreamEvent } | { type: "load"; id: string; messages: readonly MessageView[] } | { type: "resync-done" } | { type: "reset" };
 
 function reducer(s: StreamState, a: Action): StreamState {
   switch (a.type) {
     case "event": return applyEvent(s, a.ev);
     case "resync-done": return resyncDone(s);
+    case "read": return { ...s, unread: { ...s.unread, [a.id]: 0 } };
     case "reset": return initialState();
     case "load": {
       // Merge fetched messages into what the stream already delivered, unique by seq.
@@ -41,7 +46,7 @@ function reducer(s: StreamState, a: Action): StreamState {
   }
 }
 
-export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 10000 }: AppProps) {
+export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 10000, readDelayMs = 800 }: AppProps) {
   const [signedOut, setSignedOut] = useState(false);
   const [ready, setReady] = useState(false);
   const [conversations, setConversations] = useState<readonly ConversationView[]>([]);
@@ -51,6 +56,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const [panel, setPanel] = useState<"none" | "agent" | "room">("none");
   const [typingSeen, setTypingSeen] = useState<Readonly<Record<string, number>>>({});
   const [now, setNow] = useState(() => Date.now());
+  const [live, setLive] = useState(true);
   const [thread, setThread] = useState<{ seq: number; error?: string } | undefined>(undefined);
   const [agents, setAgents] = useState<readonly AgentView[]>([]);
   const [allAgents, setAllAgents] = useState<readonly AgentView[]>([]);
@@ -86,7 +92,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   // Live stream. A revoke ends everything; a resync means refetch.
   useEffect(() => {
     if (!ready) return;
-    const stream = openStream({ ...(EventSourceImpl ? { EventSourceImpl: EventSourceImpl as never } : {}), onEvent: (ev) => {
+    const stream = openStream({ ...(EventSourceImpl ? { EventSourceImpl: EventSourceImpl as never } : {}), onError: () => setLive(false), onOpen: () => setLive(true), onEvent: (ev) => {
+      setLive(true);
       if (ev.type === "session-revoked") { goSignedOut(); return; }
       dispatch({ type: "event", ev });
     } });
@@ -102,7 +109,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
 
   // Messages of the open conversation, and again after a resync.
   const loadMessages = useCallback(async (id: string) => {
-    try { dispatch({ type: "load", id, messages: await api.messages(id) }); }
+    try { dispatch({ type: "load", id, messages: await api.messages(id) }); dispatch({ type: "read", id }); }
     catch (e) { if (e instanceof SignedOutError) goSignedOut(); }
   }, [api, goSignedOut]);
   useEffect(() => { if (ready && selected) void loadMessages(selected.id); }, [ready, selected?.id, loadMessages]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -158,14 +165,37 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   }, [typingHere.length, typingTimeoutMs]);
   const typingNow = liveTyping(typingHere, typingSeen, now, typingTimeoutMs);
   const agentNames = useMemo(() => Object.fromEntries(allAgents.map((a) => [a.id, a.name])), [allAgents]);
+  // Agents with their live status from the stream, and the conversations where an agent is working.
+  const agentsLive = useMemo(() => allAgents.map((a) => ({ ...a, status: state.agents[a.id] ?? a.status })), [allAgents, state.agents]);
+  const workingIn = useMemo(() => new Set(Object.entries(state.typing).filter(([, ids]) => ids.length > 0).map(([cid]) => cid)), [state.typing]);
+  // The server marks a conversation read when its messages are fetched. A message that lands while
+  // the conversation is open has been seen, so fetch the newest one (debounced) to keep the
+  // server's unread count, and so the sidebar badge after leaving, true.
+  const openCount = selectedId ? (state.messages[selectedId] ?? []).length : 0;
+  const seenCount = useRef<{ id: string | undefined; n: number }>({ id: undefined, n: 0 });
+  useEffect(() => {
+    if (!ready || !selectedId) return;
+    const prev = seenCount.current;
+    seenCount.current = { id: selectedId, n: openCount };
+    if (prev.id !== selectedId || openCount <= prev.n) return;
+    const t = setTimeout(() => { api.messages(selectedId, { limit: 1 }).then(() => dispatch({ type: "read", id: selectedId })).catch(() => undefined); }, readDelayMs);
+    return () => clearTimeout(t);
+  }, [openCount, selectedId, ready, api, readDelayMs]);
   const hrDmId = allAgents.find((a) => agentRole(a) === "hr")?.dmId;
-  const openAgent = selected?.kind === "owner-dm" ? allAgents.find((a) => a.dmId === selected.id) : undefined;
+  const openAgent = selected?.kind === "owner-dm" ? agentsLive.find((a) => a.dmId === selected.id) : undefined;
   const openResources = openAgent ? resourcesOf(openAgent) : undefined;
   const messages = useMemo(() => (selectedId ? state.messages[selectedId] ?? [] : []), [state.messages, selectedId]);
   // The conversation that is open counts as read: the server marks it read when its messages are fetched.
   const unreadFromStream = (c: ConversationView): ConversationView => ({ ...c, unread: c.id === selectedId ? 0 : (state.unread[c.id] ?? c.unread) });
   const shown = useMemo(() => conversations.map(unreadFromStream), [conversations, state.unread, selectedId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const unreadTotal = shown.filter((c) => c.kind !== "agent-pair").reduce((n, c) => n + c.unread, 0);
+  useEffect(() => { document.title = pageTitle(unreadTotal, selected); }, [unreadTotal, selected?.id, selected?.title, selected?.kind]); // eslint-disable-line react-hooks/exhaustive-deps
+  function goHome() {
+    window.history.pushState({}, "", "/");
+    setLocation({ kind: "home" });
+    setPanel("none");
+  }
   function openById(id: string) {
     window.history.pushState({}, "", formatLocation({ kind: "conversation", id, seq: undefined }));
     setLocation({ kind: "conversation", id, seq: undefined });
@@ -224,15 +254,17 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
 
   const unknown = location.kind === "unknown" || (location.kind === "conversation" && !selected);
   return (
-    <div className="app">
-      <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} onNewAgent={() => void showAgentForm()} onNewRoom={() => void showRoomForm()} />
+    <div className={`app${selected || panel !== "none" ? " has-selection" : ""}`}>
+      <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onNewAgent={() => void showAgentForm()} onNewRoom={() => void showRoomForm()} />
       <main className="chat">
         {panel === "agent" ? <CreateAgentForm providers={providers} onCreate={createAgent} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {panel === "none" && unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}
         {panel === "none" && selected ? (
           <>
-            <h1 className="chat-title">{selected.title}{openResources ? <span className="agent-resources" data-testid="agent-resources">{formatResources(openResources)}</span> : null}</h1>
+            <ChatHeader conversation={selected} agent={openAgent} working={workingIn.has(selected.id)}
+              workingNames={(state.typing[selected.id] ?? []).map((id) => agentsLive.find((a) => a.id === id)?.name ?? id)}
+              resources={openResources ? formatResources(openResources) : undefined} onBack={goHome} />
             <MessageList messages={messages} isOwner pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)} highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)} />
             {outbox.current.pending(selected.id).some((p) => p.state === "failed") ? (
               <button type="button" className="retry" onClick={() => { const f = outbox.current.pending(selected.id).find((p) => p.state === "failed"); if (f) void resend(api, outbox.current, f.clientId).then(() => bump((n) => n + 1)); }}>Retry sending</button>
