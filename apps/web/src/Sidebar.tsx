@@ -8,6 +8,8 @@ import { applyTheme, savedTheme, THEMES, type ThemeId } from "./themes";
 export interface SidebarAgent {
   readonly id: string; readonly name: string; readonly status: AgentStatus | string; readonly dmId: string;
   readonly model: string; readonly role: string; readonly profile?: { readonly role: string };
+  /** X: "external" agents get an EXTERNAL tag. */
+  readonly kind?: string;
 }
 
 const COLLAPSE_KEY = "orcie.sidebar.collapsed";
@@ -34,6 +36,7 @@ function Row({ c, selected, pinned, working, agent, onSelect }: RowProps) {
           : <Avatar name={agent?.name ?? c.title} size="sm" status={agent ? (working ? "working" : uiStatus(agent.status)) : undefined} />}
         <span className="title">{c.title}</span>
         {pinned ? <span className="tag">HR</span> : null}
+        {agent?.kind === "external" ? <span className="tag external-tag" data-testid="external-tag" title="Runs on another machine and connects with a token">External</span> : null}
         {working && c.kind !== "owner-dm" ? <span className="live" aria-label="working" /> : null}
         {c.unread > 0 ? <span className="badge">{c.unread}</span> : null}
       </button>
@@ -41,11 +44,13 @@ function Row({ c, selected, pinned, working, agent, onSelect }: RowProps) {
   );
 }
 
-function Section({ id, label, items, collapsed, onToggle, render, add }: {
+function Section({ id, label, items, collapsed, onToggle, render, add, extra }: {
   id: string; label: string; items: readonly ConversationView[]; collapsed: boolean; onToggle: () => void;
   render: (c: ConversationView) => ReactElement;
   /** The small + at the right of the heading (shown on hover, always on touch). */
   add?: { label: string; testId: string; onClick: () => void } | undefined;
+  /** A text link under the list, for a second way to add (X: external agents). */
+  extra?: { label: string; testId: string; onClick: () => void } | undefined;
 }) {
   return (
     <section data-testid={id} aria-label={label} className="side-section">
@@ -56,6 +61,7 @@ function Section({ id, label, items, collapsed, onToggle, render, add }: {
         {add ? <button type="button" className="section-add" data-testid={add.testId} title={add.label} aria-label={add.label} onClick={add.onClick}>+</button> : null}
       </div>
       {collapsed ? null : <ul>{items.map(render)}</ul>}
+      {!collapsed && extra ? <button type="button" className="section-extra" data-testid={extra.testId} onClick={extra.onClick}>{extra.label}</button> : null}
     </section>
   );
 }
@@ -67,7 +73,7 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
   return hit ? [hit, ...items.filter((c) => c.id !== id)] : items;
 }
 
-export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, pauseControl, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0 }: {
+export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, pauseControl, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal }: {
   conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void;
   onNewAgent?: () => void; onNewRoom?: () => void; hrDmId?: string | undefined; onSetUpTwoFactor?: (() => void) | undefined;
   /** Owner only: the People and Settings pages. */
@@ -85,6 +91,8 @@ export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNew
   onOpenNeeds?: (() => void) | undefined; needsOpen?: boolean; needsCount?: number;
   /** U9: Ctrl+K opens the quick switcher instead of focusing the filter box. */
   onQuickSwitch?: (() => void) | undefined;
+  /** X (owner): add an agent that runs on another machine. Not a hire, so it is not the Agents "+". */
+  onAddExternal?: (() => void) | undefined;
   agents?: readonly SidebarAgent[]; workingIn?: ReadonlySet<string>; live?: boolean;
 }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(readCollapsed);
@@ -125,7 +133,8 @@ export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNew
       </div>
       <div className="sidebar-sections">
         {sections.map(([id, label, items, add]) => (
-          <Section key={id} id={id} label={label} items={items} collapsed={!!collapsed[id]} onToggle={() => toggle(id)} render={row} add={add} />
+          <Section key={id} id={id} label={label} items={items} collapsed={!!collapsed[id]} onToggle={() => toggle(id)} render={row} add={add}
+            extra={id === "section-direct" && onAddExternal ? { label: "+ Add an external agent", testId: "external-add", onClick: onAddExternal } : undefined} />
         ))}
       </div>
       <p className="sidebar-footer" data-testid="sidebar-footer">

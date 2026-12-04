@@ -34,7 +34,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   else if (dot === "unhealthy") line = "Unavailable";
   else line = "Idle";
   // As the earlier Orcie header: "Idle · Backend engineer · opus-5-5" on one line under the name (L2).
-  const model = !isRoom && agent && dot !== "stopped" && dot !== "unhealthy" && !working ? agent.model.replace(/^claude-/, "") : "";
+  const model = !isRoom && agent && (agent as { kind?: string }).kind !== "external" && dot !== "stopped" && dot !== "unhealthy" && !working ? agent.model.replace(/^claude-/, "") : "";
   return (
     <header className="chat-header">
       {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}
@@ -42,6 +42,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
       <div className="chat-heading">
         <h1 className="chat-title" data-testid="chat-title">{isRoom ? `#${conversation.title}` : conversation.title}
           {isRoom && (conversation as { archived?: boolean }).archived ? <span className="tag archived-tag" data-testid="room-archived">Archived</span> : null}
+          {!isRoom && (agent as { kind?: string } | undefined)?.kind === "external" ? <span className="tag external-tag" data-testid="external-tag" title="Runs on another machine and connects with a token. Everything it posts is treated as untrusted.">External</span> : null}
           {!isRoom && agent?.web ? <span className="tag web-tag" data-testid="web-tag" title="Web access is on">Web</span> : null}
           {!isRoom && (agent as { paused?: boolean } | undefined)?.paused ? <span className="tag paused-agent-tag" data-testid="agent-paused-tag" title="You paused this agent: nothing wakes it until you resume it">Paused</span> : null}
           {!isRoom && !(agent as { paused?: boolean } | undefined)?.paused && (agent as { overLimit?: string } | undefined)?.overLimit ? <span className="tag paused-agent-tag" data-testid="agent-limit-tag" title="It reached a daily limit: it continues at 00:00 UTC or when you raise the limit">Daily limit reached</span> : null}</h1>

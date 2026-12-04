@@ -13,6 +13,7 @@ import { AuditPage } from "./AuditPage";
 import { RemindersPage } from "./RemindersPage";
 import { PauseBanner, PauseButton } from "./PauseControls";
 import { HireForm } from "./HireForm";
+import { AddExternalDialog } from "./ExternalAgent";
 import { NeedsPage } from "./NeedsPage";
 import { ActivityFeed } from "./ActivityFeed";
 import { groupByReply } from "./ToolCalls";
@@ -99,6 +100,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const [filesOk, setFilesOk] = useState(false);
   // U9: the Ctrl+K quick switcher. People are read when it opens (owner pages only).
   const [switchOpen, setSwitchOpen] = useState(false);
+  const [externalOpen, setExternalOpen] = useState(false);
   const [switchPeople, setSwitchPeople] = useState<readonly PersonView[]>([]);
   const openSwitcher = useCallback(() => {
     setSwitchOpen(true);
@@ -344,7 +346,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const hrDmId = allAgents.find((a) => agentRole(a) === "hr")?.dmId;
   const openAgent = selected?.kind === "owner-dm" ? agentsLive.find((a) => a.dmId === selected.id) : undefined;
   const profileAgent = profileAgentId ? agentsLive.find((a) => a.id === profileAgentId) : undefined;
-  const openResources = openAgent ? resourcesOf(openAgent) : undefined;
+  const openResources = openAgent && openAgent.kind !== "external" ? resourcesOf(openAgent) : undefined;
   const messages = useMemo(() => (selectedId ? state.messages[selectedId] ?? [] : []), [state.messages, selectedId]);
   // The "New" divider: counting back from the last message at open, skip the owner's own messages
   // (they never count as unread) and anything that arrived after opening, so it stays put.
@@ -501,8 +503,10 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   async function layoffAgent(agentId: string, confirm: string, archive: boolean) {
     try { return await api.layoffAgent(agentId, confirm, archive); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
-  function laidOff(name: string, archive: string | undefined) {
-    setFlash(archive ? `${name} was laid off. A copy of its files is in Orcie's data folder, under archives/${archive}.` : `${name} was laid off.`);
+  function laidOff(name: string, archive: string | undefined, kind?: string) {
+    // The note is chosen by kind first (lead, QA): an external agent never has an archive; its token was revoked.
+    setFlash(kind === "external" ? `${name} was laid off. Its token was revoked; there is no archive, as it had no container here.`
+      : archive ? `${name} was laid off. A copy of its files is in Orcie's data folder, under archives/${archive}.` : `${name} was laid off.`);
     goHome();
     void loadAgents();
     void refreshConversations().catch(() => undefined);
@@ -523,6 +527,11 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const loadResources = async () => { const [host, models] = await Promise.all([api.resourceHost(), api.models()]); return { host, models }; };
   const sizeOf = (a: { resources?: { cpus: number; memoryMb: number }; model?: string }) => (a.resources && a.model ? { cpus: a.resources.cpus, memoryMb: a.resources.memoryMb, model: a.model } : undefined);
   const menuActions = { onRestart: restartAgent, onLayoff: layoffAgent, onReminders: (id: string) => openReminders(id), onAutonomy: setAutonomy, onResources: setResources, loadResources,
+    external: {
+      rotate: (id: string) => api.rotateExternalToken(id),
+      revoke: (id: string) => api.revokeExternalToken(id),
+      endpoint: () => api.externalEndpoint(),
+    },
     limits: {
       load: (id: string) => api.agentLimits(id),
       save: async (id: string, l: { dailyTokens?: number | null; dailyActions?: number | null }) => { const v = await api.setAgentLimits(id, l); void loadAgents(); return v; },
@@ -562,6 +571,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
       <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen}
         onOpenNeeds={isOwner && ownerPages ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount}
         onQuickSwitch={openSwitcher}
+        onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
         pauseControl={isOwner && ownerPages ? <PauseButton paused={pause.paused} onPause={pauseAll} /> : undefined} />
       <main className="chat">
         {twoFactor?.enrolled && twoFactor.recoveryCodesLeft !== undefined && twoFactor.recoveryCodesLeft <= 2 ? (
@@ -586,7 +596,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
             isWorking={(aid, cid) => { const a = agentsLive.find((x) => x.id === aid); return a ? workingPlaces(a as StatusAgent).includes(cid) : false; }}
             onOpenConversation={openById} onSignedOut={goSignedOut} />} /> : null}
         {panel === "none" && orgOpen ? <OrgChart agents={agentsLive} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined}
-          menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }) }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar)} compact /> : undefined} /> : null}
+          menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }), kind: (a as { kind?: "container" | "external" }).kind }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar, (a as { kind?: string }).kind)} compact /> : undefined} /> : null}
         {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} /> : null}
         {panel === "none" && page === "settings" && isOwner ? <SettingsPage api={api} onSignedOut={goSignedOut} linkPending={linkPending} linkFailed={linkFailed} /> : null}
         {panel === "none" && unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}
@@ -606,7 +616,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
                   onRemove={async (id) => { await api.removeRoomMember(selected.id, id); await refreshConversations(); }}
                   onUpdate={async (c) => { await api.updateRoom(selected.id, c); await refreshConversations(); }} />
               ) : undefined}
-              agentMenu={openAgent && isOwner ? <AgentMenu key={openAgent.id} agent={{ id: openAgent.id, name: openAgent.name, role: agentRole(openAgent), autonomy: openAgent.autonomy, size: sizeOf(openAgent) }} actions={menuActions} onLaidOff={(a) => laidOff(openAgent.name, a)} showRestart /> : undefined} />
+              agentMenu={openAgent && isOwner ? <AgentMenu key={openAgent.id} agent={{ id: openAgent.id, name: openAgent.name, role: agentRole(openAgent), autonomy: openAgent.autonomy, size: sizeOf(openAgent), kind: openAgent.kind }} actions={menuActions} onLaidOff={(a) => laidOff(openAgent.name, a, openAgent.kind)} showRestart /> : undefined} />
             <MessagePane key={selected.id} conversationId={selected.id} messages={messages} isOwner
               pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)}
               highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}
@@ -632,6 +642,24 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
           mentionables={mentionables}
           onRetry={retryPending} onDiscard={discardPending}
         />
+      ) : null}
+      {externalOpen ? (
+        <AddExternalDialog agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name }))}
+          onCreate={async (name, deny) => {
+            const r = await api.createExternalAgent(name, deny);
+            void loadAgents();
+            void refreshConversations().catch(() => undefined);
+            return { token: r.token, endpoint: r.endpoint, agentName: r.agent.name, dmId: r.agent.dmId };
+          }}
+          onClose={() => setExternalOpen(false)}
+          onCreated={(dmId) => {
+            if (!dmId) return;
+            void refreshConversations().catch(() => undefined).then(() => {
+              window.history.pushState({}, "", formatLocation({ kind: "conversation", id: dmId, seq: undefined }));
+              setPanel("none");
+              setLocation({ kind: "conversation", id: dmId, seq: undefined });
+            });
+          }} />
       ) : null}
       {switchOpen ? <QuickSwitcher items={switchItems} onClose={() => setSwitchOpen(false)} searchMessages={searchOk ? searchMessages : undefined} /> : null}
     </div>

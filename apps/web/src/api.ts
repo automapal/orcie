@@ -2,7 +2,7 @@
 // everywhere: ids are validated before they reach a path, writes carry the anti-forgery token
 // (from the session body, never a URL), and a 401 anywhere means signed out.
 import {
-  AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView,
+  AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
   type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
@@ -59,6 +59,7 @@ export function normalizeAgent(a: AgentView): AgentView {
     org: normalizeOrg((a as { org?: unknown }).org),
     autonomy: normalizeAutonomy((a as { autonomy?: unknown }).autonomy),
     workingIn: Array.isArray(w) ? w.filter((x): x is string => typeof x === "string" && isValidId(x)) : [],
+    kind: (a as { kind?: unknown }).kind === "external" ? "external" : "container",
     paused: (a as { paused?: unknown }).paused === true ? true : undefined,
     overLimit: ["tokens", "actions"].includes((a as { overLimit?: unknown }).overLimit as string) ? (a as { overLimit: "tokens" | "actions" }).overLimit : undefined,
   } as AgentView;
@@ -601,4 +602,45 @@ export class Api {
     const r = await this.call<{ retired?: unknown; archive?: unknown }>("POST", `/api/agents/${Api.id(agentId)}/layoff`, { confirm, ...(archive ? { archive: true } : {}) });
     return typeof r?.archive === "string" && /^[A-Za-z0-9._-]{1,120}$/.test(r.archive) ? { archive: r.archive } : {};
   }
+
+  // X: external agents (spec 07.5). The token comes back only from create and rotate; it is never stored by the page.
+  /** Owner only: add an agent driven by a remote client. Not a hire: no container, no resources, no vault. */
+  async createExternalAgent(name: string, deny: readonly string[]): Promise<{ agent: AgentView; token: string; endpoint: string | null }> {
+    const n = name.trim();
+    if (n === "" || n.length > 40) throw new Error("name");
+    const ids = deny.filter((d) => isValidId(d));
+    const r = await this.call<{ agent?: AgentView; token?: unknown; endpoint?: unknown }>("POST", "/api/agents/external", { name: n, ...(ids.length ? { deny: ids } : {}) });
+    if (!r?.agent || !isExternalToken(r.token)) throw new Error("bad response");
+    return { agent: normalizeAgent(r.agent), token: r.token, endpoint: safeEndpoint(r.endpoint) };
+  }
+  /** Owner only: a new token for an external agent; the old one stops at once. */
+  async rotateExternalToken(agentId: string): Promise<string> {
+    const r = await this.call<{ token?: unknown }>("POST", `/api/agents/${Api.id(agentId)}/token`, {});
+    if (!isExternalToken(r?.token)) throw new Error("bad response");
+    return r.token;
+  }
+  /** Owner only: the external listener's base URL, or null when it isn't running. */
+  async externalEndpoint(): Promise<string | null> {
+    const r = await this.call<{ listener?: { host?: unknown; port?: unknown } | null }>("GET", "/api/external");
+    const l = r?.listener;
+    if (!l || typeof l.host !== "string" || !/^[0-9A-Fa-f.:]{2,45}$/.test(l.host) || typeof l.port !== "number" || !Number.isInteger(l.port) || l.port < 1 || l.port > 65535) return null;
+    return `http://${l.host.includes(":") ? `[${l.host}]` : l.host}:${l.port}${EXTERNAL_BASE}`;
+  }
+  /** Owner only: revoke an external agent's token; it can't connect until a new one is issued. */
+  async revokeExternalToken(agentId: string): Promise<void> {
+    await this.call("DELETE", `/api/agents/${Api.id(agentId)}/token`);
+  }
+  /** Owner only: the agents whose conversations this external agent can never see. Returns the stored list. */
+  async setExternalDeny(agentId: string, agentIds: readonly string[]): Promise<readonly string[]> {
+    const r = await this.call<{ agentIds?: unknown }>("PUT", `/api/agents/${Api.id(agentId)}/deny`, { agentIds: agentIds.filter((d) => isValidId(d)) });
+    return Array.isArray(r?.agentIds) ? r.agentIds.filter((x): x is string => typeof x === "string" && isValidId(x)) : [];
+  }
+}
+
+/** An external token as the page will show it: printable, no spaces, bounded. Anything else is treated as a bad answer. */
+export function isExternalToken(v: unknown): v is string { return typeof v === "string" && /^[A-Za-z0-9_.~-]{20,200}$/.test(v); }
+/** The listener's base URL, only if it is plain http(s) with a host and port; otherwise null (the panel then shows no address). */
+export function safeEndpoint(v: unknown): string | null {
+  if (typeof v !== "string" || v.length > 200) return null;
+  try { const u = new URL(v); return (u.protocol === "http:" || u.protocol === "https:") && !u.username && !u.password && !u.search && !u.hash ? v : null; } catch { return null; }
 }
