@@ -127,6 +127,8 @@ export type StreamEvent =
    */
   | (Base & { readonly type: "activity"; readonly conversationId: string; readonly agentId: string; readonly item: ActivityItem })
   | (Base & { readonly type: "activity"; readonly conversationId: string; readonly agentId: string; readonly update: ActivityUpdate })
+  /** Pause all switched on or off (U8). Owner stream only. */
+  | (Base & { readonly type: "pause"; readonly paused: boolean; readonly since?: string })
   /** The session was revoked or the person disabled; the server closes the stream next. */
   | (Base & { readonly type: "session-revoked" })
   /** Last-Event-ID is older than the replay window: refetch lists and message tails. */
@@ -148,7 +150,7 @@ export interface ActivityUpdate {
 }
 
 /** Events only the owner's stream carries; a member's stream must drop them. */
-export const OWNER_ONLY_EVENT_TYPES: readonly StreamEventType[] = ["activity"];
+export const OWNER_ONLY_EVENT_TYPES: readonly StreamEventType[] = ["activity", "pause"];
 
 export type AgentStatus = "idle" | "working" | "queued" | "browsing" | "stopped" | "unhealthy";
 

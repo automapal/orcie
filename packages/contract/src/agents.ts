@@ -1,3 +1,4 @@
+import type { AutonomyLevel } from "./autonomy.js";
 // Agents and rooms (L1.2, L1.6). Owner-only routes; spec 02 and 01 section 7b.
 import type { AgentStatus } from "./events.js";
 import type { ConversationView } from "./conversations.js";
@@ -37,6 +38,8 @@ export interface AgentView {
    * call in a turn, the rest of that turn is handled as untrusted input.
    */
   readonly web: boolean;
+  /** Spec 06.1 (U8). Absent means "off". */
+  readonly autonomy?: AutonomyLevel;
 }
 
 /**

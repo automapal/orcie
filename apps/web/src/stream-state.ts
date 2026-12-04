@@ -98,6 +98,8 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
       const next = calls.map((c) => (c.id === ev.update.id ? { ...c, done: true, ok: ev.update.ok } : c));
       return { ...base, activity: setCalls(state, ev.conversationId, ev.agentId, next) };
     }
+    case "pause":
+      return base; // U8 (Pause all banner) is not built yet; the event is ignored until then.
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.
       return assertNever(ev);

@@ -54,6 +54,7 @@ describe("stream events", () => {
         case "activity": return "item" in ev ? ev.item.summary : String(ev.update.ok);
         case "session-revoked": return "revoked";
         case "resync": return "resync";
+        case "pause": return ev.paused ? "paused" : "running";
         default: return assertNever(ev);
       }
     };
