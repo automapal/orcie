@@ -122,13 +122,39 @@ test.describe("X: external agents", () => {
     expect((await x(a.port, "POST", "/x/v1/reply", a.token, { conversationId: shared.id, text: "ok", upto: upto + 1000 })).status).toBe(400);
     const rep = await x(a.port, "POST", "/x/v1/reply", a.token, { conversationId: shared.id, text: `reply ${letters()}`, upto });
     expect(rep.status, JSON.stringify(rep.body)).toBe(200);
-    // The owner's message view does not carry the taint flag; the agent API does, so D43 is checked there.
+    // D43 on both views: the agent API and the owner's message view (91cdc4b) carry the taint flag.
     const mine = ((await x(a.port, "GET", `/x/v1/conversations/${shared.id}/messages`, a.token)).body.messages as Array<{ senderId: string; senderRole: string; tainted?: boolean }>).filter((m) => m.senderId === a.agent.id);
     expect(mine.length).toBe(1);
     expect(mine[0]).toMatchObject({ senderRole: "agent", tainted: true });
+    const ownerView = ((await (await request.get(`/api/conversations/${shared.id}/messages`)).json()).messages as Array<{ senderId: string; tainted?: boolean }>).filter((m) => m.senderId === a.agent.id);
+    expect(ownerView.length).toBe(1);
+    expect(ownerView[0]!.tainted, "the owner's view marks the external agent's post as untrusted").toBe(true);
     expect((await request.put(`/api/agents/${a.agent.id}/deny`, { data: { agentIds: ["echo"] }, headers: { [CSRF]: csrf } })).status()).toBe(200);
     expect((await x(a.port, "GET", `/x/v1/conversations/${shared.id}/messages`, a.token)).status, "a room with a denied agent is invisible").toBe(404);
     expect(((await x(a.port, "GET", "/x/v1/conversations", a.token)).body.conversations as Array<{ conversationId: string }>).some((c) => c.conversationId === shared.id)).toBe(false);
+  });
+
+  test("the deny list is readable by the owner only, and never reaches the agent or other views", async ({ request, playwright }) => {
+    const a = await one(request);
+    expect((await request.put(`/api/agents/${a.agent.id}/deny`, { data: { agentIds: ["echo"] }, headers: { [CSRF]: csrf } })).status()).toBe(200);
+    const got = await request.get(`/api/agents/${a.agent.id}/deny`);
+    expect(got.status()).toBe(200);
+    expect((await got.json()).agentIds).toEqual(["echo"]);
+    expect((await request.get("/api/agents/echo/deny")).status(), "an agent that isn't external").toBe(409);
+    expect((await request.get("/api/agents/no-such-agent/deny")).status()).toBe(404);
+    const ctx = await playwright.request.newContext({ baseURL: `http://127.0.0.1:${PORT}` });
+    expect([401, 403]).toContain((await ctx.get(`/api/agents/${a.agent.id}/deny`)).status());
+    expect((await ctx.post("/api/test/login", { data: { as: "person", email: `x-${letters()}@example.com` }, headers: { authorization: `Bearer ${serviceToken()}` } })).status()).toBe(200);
+    expect([401, 403]).toContain((await ctx.get(`/api/agents/${a.agent.id}/deny`)).status());
+    await ctx.dispose();
+    // Nowhere else: not on the agent's own API, not on the owner's agents list.
+    const me = await x(a.port, "GET", "/x/v1/me", a.token);
+    expect(me.status).toBe(200);
+    expect(Object.keys(me.body).sort()).toEqual(["agentId", "name"]);
+    expect(JSON.stringify((await x(a.port, "GET", "/x/v1/conversations", a.token)).body)).not.toMatch(/deny/i);
+    const view = ((await (await request.get("/api/agents")).json()).agents as Array<Record<string, unknown>>).find((v) => v.id === a.agent.id)!;
+    expect(Object.keys(view).some((k) => /deny/i.test(k))).toBe(false);
+    expect((await x(a.port, "GET", `/x/v1/agents/${a.agent.id}/deny`, a.token)).status, "no deny route on the listener").toBe(404);
   });
 
   test("pause, Pause all and limits apply: inbox says why, reply and send get 423", async ({ request }) => {
