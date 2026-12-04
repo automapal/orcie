@@ -103,14 +103,15 @@ describe("D39 hook test (pinned CLI, fake API, managed-settings hooks)", { concu
     tryDocker("rm", "-f", CRASH);
   });
 
-  it("`sleep 300 &`, `setsid sleep 300 &` and `nohup sleep 300 &` are gone after the turn ends", async () => {
+  it("background, `setsid` and `nohup` processes started in a turn are gone after the turn ends", async () => {
     const from = fakeLines().length;
-    const start = "sleep 300 >/dev/null 2>&1 & setsid sleep 301 >/dev/null 2>&1 </dev/null & nohup sleep 302 >/dev/null 2>&1 & sleep 1; echo started";
-    const count = "n=0; for p in /proc/[0-9]*; do case \"$(tr '\\0' ' ' < $p/cmdline 2>/dev/null)\" in 'sleep 30'*) n=$((n+1));; esac; done; echo running=$n";
+    // The CLI's Bash tool refuses `sleep N` chains, so the leftovers are long-running `tail -f /dev/null` processes instead.
+    const start = "tail -f /dev/null >/dev/null 2>&1 & setsid tail -f /dev/null >/dev/null 2>&1 </dev/null & nohup tail -f /dev/null >/dev/null 2>&1 & echo started";
+    const count = "n=0; for p in /proc/[0-9]*; do case \"$(tr '\\0' ' ' < $p/cmdline 2>/dev/null)\" in 'tail -f /dev/null'*) n=$((n+1));; esac; done; echo running=$n";
     await turn([{ tool: "Bash", input: { command: start } }, { tool: "Bash", input: { command: count } }, { text: "ok" }]);
     const results = lastResults(from);
-    assert.match(results[1]?.text ?? "", /running=[1-3]/, `the sleeps (at least the setsid one) ran during the turn: ${JSON.stringify(results)}`);
-    const left = procs().filter((c) => /^sleep 30[012]/.test(c));
+    assert.match(results[1]?.text ?? "", /running=[1-3]/, `the background processes (at least the setsid one) ran during the turn: ${JSON.stringify(results)}`);
+    const left = procs().filter((c) => /^tail -f \/dev\/null/.test(c));
     assert.deepEqual(left, [], "swept at the end of the turn");
   });
 
