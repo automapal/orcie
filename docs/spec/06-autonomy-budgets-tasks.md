@@ -9,7 +9,7 @@
 - Platform-enforced where possible (secrets, resources, delete stay owner-only whatever the level); otherwise by the agent's instructions.
 
 ## 2. Pause and budget (only for agents above off)
-- **Pause:** per agent and global. A paused agent starts no turn; messages stay unread; one system notice per conversation; delivered when it resumes (DMs at once, rooms on their next message). The global pause is the emergency switch for agents above off only. Agents at off are never paused or stopped by any of this.
+- **Pause:** per agent and global. A paused agent starts no turn; messages stay unread; one system notice per conversation; delivered when it resumes (DMs at once, rooms on their next message). Per-agent pause and budgets apply only to agents above off. The global pause (Pause all) is the owner's emergency stop and covers every agent, off included (D41): it cancels every running and queued turn, wakes nothing while on, survives a restart, and on resume wakes each agent with unseen messages once and then fires due reminders. Pausing is one click from an owner session; resuming needs an owner session with CSRF and, when 2FA is enrolled, a 2FA-verified session.
 - **Budget:** daily limits on tokens and actions (an action is one tool call). Defaults when unset: 5,000,000 tokens and 1,000 actions a day, never unlimited. The day is UTC.
 - Tokens counted = input + output + cache writes as reported by the agent runtime (cache reads excluded); estimated at 4 characters per token if the runtime does not report.
 - At or over a limit no new turn starts (reason shown). Actions are also checked mid-turn: the turn is cancelled, its result dropped, and the message stays unread. Raising the budget, a new day or resume releases the agent.
