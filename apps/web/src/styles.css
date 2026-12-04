@@ -415,3 +415,18 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .picker-filter { margin: 0 6px 6px; padding: 6px 8px; font: inherit; font-size: 13px; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
 .pick-role { font-size: 12px; color: var(--muted); }
 .create-form .agent-picker .pop-row { padding: 4px 2px; }
+
+/* Audit log (U11) */
+.audit-page { max-width: 860px; }
+.audit-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 14px; }
+.chip { font: inherit; font-size: 13px; padding: 4px 10px; border-radius: 99px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+.chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.audit-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
+.audit-row { display: grid; grid-template-columns: 96px 1fr; gap: 12px; padding: 10px 12px; font-size: 14px; }
+.audit-row + .audit-row { border-top: 1px solid var(--line); }
+.audit-row time { color: var(--muted); font-size: 12px; padding-top: 2px; }
+.audit-row.warn b { color: var(--bad); }
+.audit-what small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
+.audit-agent { color: var(--muted); }
+.audit-more { margin: 12px 0; font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+@media (max-width: 600px) { .audit-row { grid-template-columns: 1fr; gap: 2px; } }

@@ -9,6 +9,7 @@ import { PeoplePage } from "./PeoplePage";
 import { OrgChart } from "./OrgChart";
 import { GetStarted } from "./GetStarted";
 import { AgentMenu } from "./AgentMenu";
+import { AuditPage } from "./AuditPage";
 import { SettingsPage } from "./SettingsPage";
 import { SignedOut } from "./SignedOut";
 import { RoomControls } from "./RoomControls";
@@ -365,6 +366,12 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const linkPending = linkParam === "pending";
   const linkFailed = linkParam === "failed";
   const orgOpen = location.kind === "org";
+  const auditOpen = location.kind === "audit";
+  function openAudit() {
+    setPanel("none");
+    window.history.pushState({}, "", formatLocation({ kind: "audit" }));
+    setLocation({ kind: "audit" });
+  }
   function openOrg() {
     setPanel("none");
     window.history.pushState({}, "", formatLocation({ kind: "org" }));
@@ -413,8 +420,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
     setLocation({ kind: p });
   }
   return (
-    <div className={`app${selected || panel !== "none" || orgOpen ? " has-selection" : ""}`}>
-      <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} />
+    <div className={`app${selected || panel !== "none" || orgOpen || auditOpen ? " has-selection" : ""}`}>
+      <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} />
       <main className="chat">
         {twoFactor?.enrolled && twoFactor.recoveryCodesLeft !== undefined && twoFactor.recoveryCodesLeft <= 2 ? (
           <p className="notice warn" role="status" data-testid="recovery-low">
@@ -425,6 +432,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {flash ? <p className="notice" role="status" data-testid="flash">{flash} <button type="button" className="gs-link" onClick={() => setFlash(undefined)}>Dismiss</button></p> : null}
         {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} actions={{ onSetUpTwoFactor, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
+        {panel === "none" && auditOpen && isOwner ? <AuditPage api={api} onSignedOut={goSignedOut} onOpenConversation={openById} onBack={goHome}
+          agentName={(id) => allAgents.find((a) => a.id === id)?.name} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title} /> : null}
         {panel === "none" && orgOpen ? <OrgChart agents={agentsLive} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined}
           menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker" }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar)} /> : undefined} /> : null}
         {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} /> : null}

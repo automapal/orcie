@@ -8,6 +8,7 @@ export type Location =
   | { kind: "people" }
   | { kind: "settings" }
   | { kind: "org" }
+  | { kind: "audit" }
   | { kind: "unknown" };
 
 const UNKNOWN: Location = { kind: "unknown" };
@@ -26,6 +27,7 @@ export function parseLocation(pathname: string): Location {
   if (parts.length === 1 && parts[0] === "people") return { kind: "people" };
   if (parts.length === 1 && parts[0] === "settings") return { kind: "settings" };
   if (parts.length === 1 && parts[0] === "org") return { kind: "org" };
+  if (parts.length === 1 && parts[0] === "audit") return { kind: "audit" };
   if (parts[0] !== "c" || parts.length < 2) return UNKNOWN;
   let id: string;
   try {
@@ -47,6 +49,7 @@ export function formatLocation(loc: Location): string {
   if (loc.kind === "people") return "/people";
   if (loc.kind === "settings") return "/settings";
   if (loc.kind === "org") return "/org";
+  if (loc.kind === "audit") return "/audit";
   if (loc.kind !== "conversation") return "/";
   if (!isValidConversationId(loc.id)) throw new Error("invalid conversation id");
   const base = `/c/${loc.id}`;

@@ -2,7 +2,7 @@
 // everywhere: ids are validated before they reach a path, writes carry the anti-forgery token
 // (from the session body, never a URL), and a 401 anywhere means signed out.
 import {
-  AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile,
+  AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
   type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AuthMethods, type GoogleSettings, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
@@ -58,6 +58,23 @@ export function normalizeAgent(a: AgentView): AgentView {
     org: normalizeOrg((a as { org?: unknown }).org),
     workingIn: Array.isArray(w) ? w.filter((x): x is string => typeof x === "string" && isValidId(x)) : [],
   };
+}
+
+/** Audit entries as the page may trust them: a positive id, a time, a short dotted kind, optional valid ids, and detail as text. */
+export function normalizeAudit(v: unknown): AuditEntry[] {
+  if (!Array.isArray(v)) return [];
+  const out: AuditEntry[] = [];
+  for (const e of v) {
+    if (!e || typeof e !== "object") continue;
+    const r = e as Record<string, unknown>;
+    if (typeof r["id"] !== "number" || !Number.isSafeInteger(r["id"]) || r["id"] < 1) continue;
+    if (typeof r["at"] !== "string" || typeof r["kind"] !== "string" || !/^[a-z0-9_.]{1,60}$/.test(r["kind"])) continue;
+    const agentId = typeof r["agentId"] === "string" && isValidId(r["agentId"]) ? r["agentId"] : undefined;
+    const conversationId = typeof r["conversationId"] === "string" && isValidId(r["conversationId"]) ? r["conversationId"] : undefined;
+    out.push({ id: r["id"], at: r["at"], kind: r["kind"], detail: typeof r["detail"] === "string" ? r["detail"].slice(0, 500) : "",
+      ...(agentId ? { agentId } : {}), ...(conversationId ? { conversationId } : {}) });
+  }
+  return out;
 }
 
 /** The org fields (U3), always three strings; anything else becomes "". A manager that isn't a valid id is dropped. */
@@ -288,6 +305,16 @@ export class Api {
 
   async addRoomMember(roomId: string, agentId: string): Promise<void> {
     return this.call("POST", `/api/rooms/${Api.id(roomId)}/members`, { agentId: Api.id(agentId) });
+  }
+  /** Owner only (U11): the audit log, newest first. `before` pages back; `kind` is an exact kind or a prefix ending in ".". */
+  async audit(q: { limit?: number; before?: number; kind?: string } = {}): Promise<AuditEntry[]> {
+    const p = new URLSearchParams();
+    if (q.limit !== undefined) { if (!Number.isInteger(q.limit) || q.limit < 1 || q.limit > 500) throw new Error("invalid limit"); p.set("limit", String(q.limit)); }
+    if (q.before !== undefined) { if (!Number.isSafeInteger(q.before) || q.before < 1) throw new Error("invalid before"); p.set("before", String(q.before)); }
+    if (q.kind !== undefined && q.kind !== "") { if (!/^[a-z0-9_]+(\.[a-z0-9_]+)*\.?$/.test(q.kind)) throw new Error("invalid kind"); p.set("kind", q.kind); }
+    const qs = p.toString();
+    const r = await this.call<{ entries?: unknown }>("GET", `/api/audit${qs ? `?${qs}` : ""}`);
+    return normalizeAudit(r?.entries);
   }
   /** Owner only (U4): stop the agent's turns and recreate its container. */
   async restartAgent(agentId: string): Promise<void> {

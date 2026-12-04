@@ -1,0 +1,135 @@
+// The owner's audit log (web-ui-parity U11), from GET /api/audit: newest first, a filter by area, and Load older.
+// Adapted under D38 from the earlier Orcie audit view: plain JSX and CSS classes only. `detail` is shown as text, never markup.
+import { useCallback, useEffect, useState } from "react";
+import { SignedOutError, type Api } from "./api";
+import type { AuditEntry } from "./contract";
+import { ago } from "./relativeTime";
+
+const PAGE = 100;
+
+/** Areas the owner can filter by; each is a kind prefix the server matches. */
+export const AUDIT_AREAS: readonly { id: string; label: string }[] = [
+  { id: "", label: "Everything" },
+  { id: "agent.", label: "Agents" },
+  { id: "hr.", label: "HR and hiring" },
+  { id: "room.", label: "Rooms" },
+  { id: "tool.", label: "Refused tools" },
+  { id: "person.", label: "People" },
+  { id: "session.", label: "Sessions" },
+  { id: "2fa.", label: "Two-factor" },
+  { id: "google.", label: "Google sign-in" },
+];
+
+const WORDS: Readonly<Record<string, string>> = {
+  "agent.laid_off": "Agent laid off",
+  "agent.profile_changed": "Agent profile changed",
+  "agent.restarted": "Agent restarted",
+  "agent.stopped": "Agent stopped",
+  "hr.hired": "HR hired an agent",
+  "hr.refused": "HR request refused",
+  "hr.room_created": "HR created a room",
+  "hire.refused": "Hire refused",
+  "room.member_added": "Agent added to a room",
+  "room.member_removed": "Agent removed from a room",
+  "room.updated": "Room changed",
+  "tool.refused": "Tool call refused",
+  "person.signed_in": "Person signed in",
+  "person.signed_up": "Person asked to join",
+  "person.state": "Person approved or turned off",
+  "session.revoked": "Sign-in ended",
+  "2fa.enroll_started": "Two-factor set-up started",
+  "2fa.enrolled": "Two-factor turned on",
+  "2fa.failed": "Wrong two-factor code",
+  "2fa.locked": "Two-factor locked after too many tries",
+  "2fa.refused_locked": "Two-factor refused while locked",
+  "2fa.passed": "Two-factor passed",
+  "2fa.reset": "Two-factor reset",
+  "2fa.key_unavailable": "Two-factor key unavailable",
+  "google.linked": "Google account linked",
+  "google.unlinked": "Google account unlinked",
+  "google.link_started": "Google linking started",
+  "google.link_refused": "Google linking refused",
+  "google.owner_bound": "Owner's Google account bound",
+  "google.signin_failed": "Google sign-in failed",
+  "google.signin_refused": "Google sign-in refused",
+  "settings.google_client": "Google client settings changed",
+};
+
+/** Plain words for a kind; an unknown kind is shown as it is, so nothing is hidden. */
+export function auditWords(kind: string): string {
+  return WORDS[kind] ?? kind;
+}
+
+/** Problems stand out: refusals, failures and locks. */
+export function isWarning(kind: string): boolean {
+  return /(refused|failed|locked|unavailable)/.test(kind);
+}
+
+export function AuditPage({ api, agentName, conversationTitle, onOpenConversation, onSignedOut, onBack }: {
+  api: Api;
+  agentName: (id: string) => string | undefined;
+  conversationTitle: (id: string) => string | undefined;
+  onOpenConversation: (id: string) => void;
+  onSignedOut: () => void;
+  onBack?: (() => void) | undefined;
+}) {
+  const [area, setArea] = useState("");
+  const [entries, setEntries] = useState<AuditEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [more, setMore] = useState(false);
+  const [error, setError] = useState<string | undefined>(undefined);
+
+  const load = useCallback(async (kind: string, before: number | undefined) => {
+    setLoading(true); setError(undefined);
+    try {
+      const page = await api.audit({ limit: PAGE, ...(before !== undefined ? { before } : {}), ...(kind ? { kind } : {}) });
+      setEntries((old) => (before === undefined ? page : [...old, ...page.filter((e) => !old.some((o) => o.id === e.id))]));
+      setMore(page.length === PAGE);
+    } catch (e) {
+      if (e instanceof SignedOutError) { onSignedOut(); return; }
+      setError("Could not load the audit log. Try again.");
+    } finally { setLoading(false); }
+  }, [api, onSignedOut]);
+
+  useEffect(() => { void load(area, undefined); }, [area, load]);
+
+  return (
+    <section className="admin audit-page" data-testid="audit-page" aria-label="Audit log">
+      <h1 className="org-title">
+        {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}
+        Audit log
+      </h1>
+      <p className="admin-note">Everything that changed who can do what: hiring, lay-offs, rooms, sign-ins, two-factor, and tool calls the platform refused. Newest first.</p>
+      <div className="audit-filters" role="group" aria-label="Show">
+        {AUDIT_AREAS.map((a) => (
+          <button key={a.id || "all"} type="button" className="chip" data-testid="audit-filter" data-area={a.id} aria-pressed={area === a.id} onClick={() => setArea(a.id)}>{a.label}</button>
+        ))}
+      </div>
+      {error ? <p className="error" role="alert" data-testid="audit-error">{error}</p> : null}
+      {!loading && !error && entries.length === 0 ? <p className="admin-note" data-testid="audit-empty">Nothing recorded here yet.</p> : null}
+      <ol className="audit-list">
+        {entries.map((e) => {
+          const agent = e.agentId ? agentName(e.agentId) ?? e.agentId : undefined;
+          const conv = e.conversationId ? conversationTitle(e.conversationId) : undefined;
+          return (
+            <li key={e.id} className={isWarning(e.kind) ? "audit-row warn" : "audit-row"} data-testid="audit-row" data-kind={e.kind}>
+              <time dateTime={e.at} title={new Date(e.at).toLocaleString()}>{ago(e.at)}</time>
+              <span className="audit-what">
+                <b>{auditWords(e.kind)}</b>
+                {agent ? <span className="audit-agent"> · {agent}</span> : null}
+                {e.conversationId && conv ? <> · <button type="button" className="gs-link" data-testid="audit-conversation" onClick={() => onOpenConversation(e.conversationId!)}>{conv}</button></> : null}
+                {e.detail ? <small>{e.detail}</small> : null}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+      {more ? (
+        <button type="button" className="audit-more" data-testid="audit-more" disabled={loading} onClick={() => void load(area, entries[entries.length - 1]?.id)}>
+          {loading ? "Loading…" : "Load older"}
+        </button>
+      ) : null}
+      {loading && entries.length === 0 ? <p className="admin-note">Loading…</p> : null}
+    </section>
+  );
+}
