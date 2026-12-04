@@ -51,6 +51,18 @@ const isSetup = (m) => /\.(enable|disable)$/.test(m) || /^(Target\.(setAutoAttac
 const readOnly = (m) => (/^(Page|DOM|CSS|Accessibility|Runtime|Network|Log|Inspector|Performance|Security|Target|Emulation|Overlay)\.(enable|disable)$/.test(m))
   || /^(Browser\.getVersion|Target\.(getTargets|getTargetInfo|getBrowserContexts|setDiscoverTargets|setAutoAttach|attachToTarget|detachFromTarget)|Runtime\.runIfWaitingForDebugger|Page\.(getFrameTree|captureScreenshot|getLayoutMetrics|getNavigationHistory)|DOM\.(getDocument|describeNode|querySelector|querySelectorAll|getBoxModel|getOuterHTML|resolveNode|requestChildNodes)|Accessibility\.(getFullAXTree|getPartialAXTree|queryAXTree))$/.test(m);
 export const blocked = (m) => !readOnly(m);
+/**
+ * No downloads in v1 (agent-browser.md, c9dd7db). The agent's Playwright sends its own setDownloadBehavior (allow, into its
+ * output folder) when it attaches, so these are answered with success and never reach Chromium, whoever holds control and
+ * whatever session the message names. Target.sendMessageToTarget (the legacy wrapper, which would carry any method inside a
+ * string) is refused outright; Playwright uses flattened sessions, never the wrapper.
+ */
+const DOWNLOAD_METHODS = new Set(["Browser.setDownloadBehavior", "Page.setDownloadBehavior"]);
+export function clientVerdict(method) {
+  if (DOWNLOAD_METHODS.has(method)) return "answer";
+  if (method === "Target.sendMessageToTarget") return "refuse";
+  return "forward";
+}
 const isActive = () => {
   if (control.holder === "human") return { active: true, reason: "human" };
   if (control.pending) return { active: true, reason: "help-request" };
@@ -100,14 +112,26 @@ function onChromiumMessage(text) {
     cdp.pending.delete(j.id);
     if (p.internal) { j.error ? p.reject(new Error(j.error.message ?? "cdp error")) : p.resolve(j.result); return; }
     if (j.result?.sessionId && p.client === cdp.client) cdp.clientSessions.add(j.result.sessionId);
+    // A new browser context gets downloads denied before the client learns its id, so no page in it can download first.
+    const ctx = p.method === "Target.createBrowserContext" ? j.result?.browserContextId : undefined;
+    if (typeof ctx === "string") { void denyDownloads(ctx).finally(() => p.client?.send(JSON.stringify({ ...j, id: p.origId }))); return; }
     p.client?.send(JSON.stringify({ ...j, id: p.origId }));
     return;
   }
+  // Any context this process hasn't denied yet (one made some other way) gets the deny as soon as a target in it shows up.
+  const seenCtx = j.params?.targetInfo?.browserContextId;
+  if ((j.method === "Target.targetCreated" || j.method === "Target.attachedToTarget") && typeof seenCtx === "string" && !denied.has(seenCtx)) void denyDownloads(seenCtx);
   // Events: never this process's own sessions to the client.
   if (j.sessionId && cdp.internalSessions.has(j.sessionId)) return;
   if (j.method === "Target.attachedToTarget" && j.params?.sessionId && !j.sessionId) cdp.clientSessions.add(j.params.sessionId);
   if (j.method === "Target.detachedFromTarget" && j.params?.sessionId) { cdp.internalSessions.delete(j.params.sessionId); cdp.clientSessions.delete(j.params.sessionId); internal.pageSession = internal.pageSession === j.params.sessionId ? null : internal.pageSession; }
   cdp.client?.send(text);
+}
+/** Contexts whose downloads this process has denied ("" is the default context); cleared when Chromium restarts. */
+const denied = new Set();
+function denyDownloads(browserContextId) {
+  denied.add(browserContextId ?? "");
+  return cdpCall("Browser.setDownloadBehavior", { behavior: "deny", ...(browserContextId ? { browserContextId } : {}) }).then(() => undefined, () => undefined);
 }
 /** A command from this process (status, typing for the owner); never refused. */
 function cdpCall(method, params = {}, sessionId) {
@@ -131,13 +155,16 @@ function startChromium() {
     p.stdio[3].on("error", () => {}); p.stdio[4].on("error", () => {});
     const t = Date.now();
     p.on("exit", () => {
-      cdp.proc = null; internal.pageSession = null; cdp.internalSessions.clear();
+      cdp.proc = null; internal.pageSession = null; cdp.internalSessions.clear(); denied.clear();
       for (const [, q] of cdp.pending) q.internal ? q.reject(new Error("the browser restarted")) : undefined;
       cdp.pending.clear(); cdp.client?.close();
       delay = Date.now() - t > 20_000 ? 1000 : Math.min(delay * 2, 10_000); setTimeout(go, delay).unref();
     });
     p.on("error", () => {});
     void cdpCall("Browser.getVersion").then((v) => { cdp.version = v; }, () => {});
+    // Every start, before the agent can connect a client: the default context denies downloads (the image's managed policy
+    // DownloadRestrictions=3 already blocks them from the first page; this is the second layer).
+    void denyDownloads();
   };
   go();
 }
@@ -172,16 +199,20 @@ function startProxy() {
       let j; try { j = JSON.parse(m.data.toString()); } catch { return; }
       if (typeof j?.id !== "number" || typeof j.method !== "string") return;
       const method = j.method;
+      const sid = j.sessionId ? { sessionId: j.sessionId } : {};
+      const verdict = clientVerdict(method);
+      if (verdict === "answer") { client.send(JSON.stringify({ id: j.id, ...sid, result: {} })); return; }
+      if (verdict === "refuse") { client.send(JSON.stringify({ id: j.id, ...sid, error: { code: -32000, message: `${method} is not available in this browser` } })); return; }
       noteCommand(method);
       if (method === "Page.navigate" && typeof j?.params?.url === "string") lastHost.host = hostOf(j.params.url);
       // Enforced here, not only hidden in the UI (spec 07.1): while the owner holds control the agent can only look.
       if (control.holder === "human" && blocked(method)) {
-        client.send(JSON.stringify({ id: j.id, ...(j.sessionId ? { sessionId: j.sessionId } : {}), error: { code: -32000, message: "The owner has taken control of this browser. Wait until they hand it back." } }));
+        client.send(JSON.stringify({ id: j.id, ...sid, error: { code: -32000, message: "The owner has taken control of this browser. Wait until they hand it back." } }));
         return;
       }
       if (!cdp.proc) { client.send(JSON.stringify({ id: j.id, error: { code: -32000, message: "the browser is restarting" } })); return; }
       const id = cdp.nextId++;
-      cdp.pending.set(id, { internal: false, client, origId: j.id });
+      cdp.pending.set(id, { internal: false, client, origId: j.id, method });
       cdpWrite({ ...j, id });
     };
   });

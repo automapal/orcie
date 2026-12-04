@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 // The sidecar's pure rules (packages/browser/src/main.mjs, agent-browser B2): what the browser may connect to, and what the
 // agent may still do while the owner holds control. main() does not run on import.
 // @ts-expect-error plain JS module without types
-import { BROWSER_TOOLS, blocked, publicAddress } from "../../browser/src/main.mjs";
+import { BROWSER_TOOLS, blocked, clientVerdict, publicAddress } from "../../browser/src/main.mjs";
 // @ts-expect-error plain JS module without types
 import { portAllowed } from "../../browser/src/egress.mjs";
 import { BROWSER_DENIED, BROWSER_TOOLS as AGENT_BROWSER_TOOLS } from "../../agent/src/claude.js";
@@ -25,6 +25,11 @@ describe("browser sidecar rules", () => {
       expect(BROWSER_TOOLS).not.toContain(t);
       expect(BROWSER_DENIED).toContain(`mcp__browser__${t}`);
     }
+  });
+  it("no downloads (c9dd7db): the agent's setDownloadBehavior is answered, never forwarded; the legacy wrapper is refused", () => {
+    for (const m of ["Browser.setDownloadBehavior", "Page.setDownloadBehavior"]) expect(clientVerdict(m), m).toBe("answer");
+    expect(clientVerdict("Target.sendMessageToTarget")).toBe("refuse");
+    for (const m of ["Page.navigate", "Target.createBrowserContext", "Page.captureScreenshot", "Browser.getVersion"]) expect(clientVerdict(m), m).toBe("forward");
   });
   it("the egress proxy opens only web ports (QA on f264bfc)", () => {
     for (const p of [80, 443]) expect(portAllowed(p), String(p)).toBe(true);

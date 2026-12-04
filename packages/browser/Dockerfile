@@ -12,6 +12,10 @@ RUN apt-get update \
 COPY packages/browser/mcp/package.json packages/browser/mcp/package-lock.json /opt/mcp/
 RUN cd /opt/mcp && npm ci --ignore-scripts --no-audit --no-fund --omit=dev && npm cache clean --force
 COPY packages/browser/src /app/src
+# No downloads in v1 (agent-browser.md, c9dd7db): a root-owned managed policy, so Chromium blocks them from its very first page
+# and after every restart. The sidecar also denies them over CDP and never forwards the agent's own setDownloadBehavior.
+COPY packages/browser/chromium-policy.json /etc/chromium/policies/managed/orcie.json
+RUN chmod 0644 /etc/chromium/policies/managed/orcie.json
 # /sock is the volume shared with the agent's container (the MCP socket); a new volume takes this folder's mode. The server runs
 # both containers as its own user (any uid), so the folder is sticky and world-writable; the socket itself is mode 0600, and the
 # volume is mounted into these two containers only.
