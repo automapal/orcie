@@ -380,6 +380,26 @@ describe("session and token hygiene", () => {
     expect((await fetch(`${srv.url}/api/session`, { headers: { cookie: newest.cookie } })).status).toBe(200);
   });
 
+  it("ends the earliest-added session when the clock went back, never the new one", async () => {
+    let now = Date.parse("2027-01-20T10:00:00Z");
+    const d = mkdtempSync(join(tmpdir(), "orcie-cap-"));
+    const timed = await startServer({ port: 0, dataDir: d, testLogin: true, clock: { now: () => new Date(now) } });
+    const tok = readFileSync(join(d, "service-token"), "utf8").trim();
+    const signIn = async () => {
+      const r = await fetch(`${timed.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tok}` }, body: JSON.stringify({ as: "owner" }) });
+      return (r.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    };
+    const ok = async (cookie: string) => (await fetch(`${timed.url}/api/session`, { headers: { cookie } })).status;
+    const first = await signIn();
+    for (let i = 0; i < 9; i++) await signIn();
+    now -= 21 * 86_400_000; // the clock jumps three weeks back
+    const fresh = await signIn();
+    expect(await ok(fresh)).toBe(200);
+    expect(await ok(first)).toBe(401);
+    await timed.stop();
+    rmSync(d, { recursive: true, force: true });
+  });
+
   it("purges expired link tokens when a new one is minted", async () => {
     let now = new Date("2026-12-03T10:00:00Z");
     const d = mkdtempSync(join(tmpdir(), "orcie-purge-"));

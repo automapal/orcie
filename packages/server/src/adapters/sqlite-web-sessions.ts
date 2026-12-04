@@ -40,8 +40,10 @@ export function openSqliteWebSessions(dataDir: string, workspaceId: string): Web
     },
     add(keyHash, s, max) {
       q("INSERT OR REPLACE INTO web_sessions (workspace_id, key_hash, csrf, created, last, passed) VALUES (?,?,?,?,?,?)").run(workspaceId, keyHash, s.csrf, s.created, s.last, s.passed ? 1 : 0);
-      q(`DELETE FROM web_sessions WHERE workspace_id=? AND key_hash NOT IN
-           (SELECT key_hash FROM web_sessions WHERE workspace_id=? ORDER BY created DESC, rowid DESC LIMIT ?)`).run(workspaceId, workspaceId, Math.max(1, max));
+      // Oldest first by the order they were added (rowid), not by their clock time: a clock set back must not make the new
+      // sign-in look oldest. The one just added is never removed.
+      q(`DELETE FROM web_sessions WHERE workspace_id=? AND key_hash<>? AND key_hash NOT IN
+           (SELECT key_hash FROM web_sessions WHERE workspace_id=? ORDER BY rowid DESC LIMIT ?)`).run(workspaceId, keyHash, workspaceId, Math.max(1, max));
     },
     touch(keyHash, last) { q("UPDATE web_sessions SET last=MAX(last, ?) WHERE workspace_id=? AND key_hash=?").run(last, workspaceId, keyHash); },
     delete(keyHash) { q("DELETE FROM web_sessions WHERE workspace_id=? AND key_hash=?").run(workspaceId, keyHash); },
