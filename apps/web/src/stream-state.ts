@@ -107,6 +107,8 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
       return { ...base, pause: normalizePauseEvent(ev) };
     case "request":
       return { ...base, needs: { openCount: typeof ev.openCount === "number" && Number.isSafeInteger(ev.openCount) && ev.openCount >= 0 ? ev.openCount : (state.needs?.openCount ?? 0), changes: (state.needs?.changes ?? 0) + 1 } };
+    case "browser":
+      return base; // agent-browser B3: the live-view panel will keep this state (frontend)
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.
       return assertNever(ev);

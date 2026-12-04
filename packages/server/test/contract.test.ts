@@ -56,6 +56,7 @@ describe("stream events", () => {
         case "resync": return "resync";
         case "pause": return ev.paused ? "paused" : "running";
         case "request": return `request ${ev.request.id}`;
+        case "browser": return `${ev.agentId} ${ev.state.holder}`;
         default: return assertNever(ev);
       }
     };

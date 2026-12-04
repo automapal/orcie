@@ -1,0 +1,108 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { browserStateOf } from "../src/domain/browser-state.js";
+import type { AgentContainers } from "../src/domain/agent-containers.js";
+
+// The owner's browser routes (agent-browser B3, contract ca8cd07) over a fake sidecar: the answers it gives are untrusted.
+let dir = ""; let srv: RunningServer | undefined;
+afterEach(async () => { await srv?.stop(); srv = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); });
+
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("rest")]);
+function sidecar() {
+  const s = { holder: "agent", pending: false, reason: null as string | null, note: null as string | null, typed: [] as unknown[], up: true, calls: [] as string[],
+    title: "Bank ‮evil\u0007 login", host: "Example.COM" };
+  const answer = (c: Record<string, unknown>): Record<string, unknown> | undefined => {
+    s.calls.push(String(c["cmd"]));
+    if (!s.up) return undefined;
+    const control = { holder: s.holder, since: 1_700_000_000_000, pending: s.pending, reason: s.reason, note: s.note };
+    switch (c["cmd"]) {
+      case "state": return { running: true, host: s.host, title: s.title, control, active: false, session: 3, extra: "<script>" };
+      case "take": s.holder = "human"; return control;
+      case "release": s.holder = "agent"; s.note = (c["note"] as string) ?? null; return control;
+      case "restart": s.holder = "agent"; return { restarted: true };
+      case "type": if (s.holder !== "human") return { error: "take control first" }; s.typed.push(c); return { ok: true };
+      case "screenshot": return { png: PNG.toString("base64") };
+    }
+    return { error: "unknown command" };
+  };
+  const containers = { useBrowser: () => undefined, useLimits: () => undefined, ensure: async () => undefined, stopBrowser: async () => undefined,
+    browserControl: async (_id: string, c: Record<string, unknown>) => answer(c) } as unknown as AgentContainers;
+  return { s, containers };
+}
+
+async function boot(available = true) {
+  dir = mkdtempSync(join(tmpdir(), "orcie-brr-"));
+  const sc = sidecar();
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, containers: sc.containers, browserAvailable: available });
+  const l = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` }, body: JSON.stringify({ as: "owner" }) });
+  const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+  const csrf = (await (await fetch(`${srv.url}/api/session`, { headers: { cookie } })).json() as { csrfToken: string }).csrfToken;
+  const call = (method: string, path: string, body?: unknown, extra: Record<string, string> = {}) =>
+    fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf, ...extra }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  return { sc, call, cookie };
+}
+
+describe("browser routes (B3)", () => {
+  it("state, take, type, release and restart; bad bodies, not_holding, audit; untrusted fields cleaned", async () => {
+    const { sc, call } = await boot();
+    await call("POST", "/api/agents", { name: "Cy", providerId: "fake" });
+    expect((await call("GET", "/api/agents/cy/browser")).status).toBe(409); // browser_off: not on
+    expect((await call("PATCH", "/api/agents/cy", { web: true, browser: true })).status).toBe(200);
+    const v = await (await call("GET", "/api/agents/cy/browser")).json() as Record<string, unknown>;
+    expect(v).toEqual({ agentId: "cy", running: true, active: false, holder: "agent", since: new Date(1_700_000_000_000).toISOString(), helpPending: false, host: "example.com", title: "Bank evil login", session: 3 });
+    // Typing needs control; bad bodies are refused before the sidecar is asked.
+    const nh = await call("POST", "/api/agents/cy/browser/type", { text: "hi" });
+    expect([nh.status, (await nh.json() as { code: string }).code]).toEqual([409, "not_holding"]);
+    for (const b of [{}, { text: "" }, { text: 3 }, { text: "x".repeat(10_001) }, { text: "a", submit: "yes" }, { text: "a", extra: 1 }]) expect((await call("POST", "/api/agents/cy/browser/type", b)).status, JSON.stringify(b).slice(0, 40)).toBe(400);
+    expect((await call("POST", "/api/agents/cy/browser/take", { x: 1 })).status).toBe(400);
+    const t = await (await call("POST", "/api/agents/cy/browser/take", {})).json() as Record<string, unknown>;
+    expect([t["holder"], t["active"]]).toEqual(["owner", true]);
+    expect((await call("POST", "/api/agents/cy/browser/type", { text: "pässwörd", submit: true })).status).toBe(200);
+    expect(sc.s.typed).toEqual([{ cmd: "type", text: "pässwörd", submit: true }]);
+    expect((await call("POST", "/api/agents/cy/browser/release", { note: "x".repeat(1001) })).status).toBe(400);
+    const r = await (await call("POST", "/api/agents/cy/browser/release", { note: "Signed in." })).json() as Record<string, unknown>;
+    expect(r["holder"]).toBe("agent");
+    expect(sc.s.note).toBe("Signed in.");
+    expect((await call("POST", "/api/agents/cy/browser/restart", {})).status).toBe(200);
+    // Audited, without the typed text or the note.
+    const log = JSON.stringify(await (await call("GET", "/api/audit")).json());
+    for (const k of ["browser.take", "browser.type", "browser.release", "browser.restart"]) expect(log).toContain(k);
+    expect(log).not.toContain("pässwörd");
+    expect(log).not.toContain("Signed in.");
+    // Writes need CSRF.
+    expect((await call("POST", "/api/agents/cy/browser/take", {}, { "x-csrf-token": "nope" })).status).toBe(403);
+    // Screenshot: a PNG with no-store; anything else from the sidecar is browser_down.
+    const shot = await call("GET", "/api/agents/cy/browser/screenshot");
+    expect([shot.status, shot.headers.get("content-type"), shot.headers.get("cache-control")]).toEqual([200, "image/png", "no-store"]);
+    expect(Buffer.from(await shot.arrayBuffer()).equals(PNG)).toBe(true);
+    sc.s.up = false;
+    const d = await call("GET", "/api/agents/cy/browser");
+    expect([d.status, (await d.json() as { code: string }).code]).toEqual([503, "browser_down"]);
+    expect((await call("GET", "/api/agents/nobody/browser")).status).toBe(404);
+  });
+
+  it("while the browser is held, every route is browser_off and the sidecar is never asked", async () => {
+    const { sc, call } = await boot(false);
+    await call("POST", "/api/agents", { name: "Cy", providerId: "fake", web: true });
+    for (const [m, p] of [["GET", ""], ["POST", "/take"], ["GET", "/screenshot"]] as const) {
+      const r = await call(m, `/api/agents/cy/browser${p}`, m === "POST" ? {} : undefined);
+      expect([r.status, (await r.json() as { code: string }).code]).toEqual([409, "browser_off"]);
+    }
+    expect(sc.s.calls).toEqual([]);
+  });
+
+  it("browserStateOf keeps only checked fields: a hostile host, title, reason or session is dropped or bounded", () => {
+    const st = browserStateOf({ running: true, host: "evil.com/../x", title: "\u0000".repeat(5), session: -1, active: "yes", control: { holder: "root", since: "now", pending: true, reason: "r".repeat(600) } })!;
+    expect(st.host).toBeUndefined();
+    expect(st.title).toBeUndefined();
+    expect(st.session).toBe(0);
+    expect(st.holder).toBe("agent");
+    expect(st.helpReason).toHaveLength(500);
+    expect(st.active).toBe(true); // help pending
+    expect(browserStateOf("x")).toBeUndefined();
+    expect(browserStateOf([1])).toBeUndefined();
+  });
+});

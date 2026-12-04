@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 // agent may still do while the owner holds control. main() does not run on import.
 // @ts-expect-error plain JS module without types
 import { BROWSER_TOOLS, blocked, publicAddress } from "../../browser/src/main.mjs";
+// @ts-expect-error plain JS module without types
 import { portAllowed } from "../../browser/src/egress.mjs";
 import { BROWSER_DENIED, BROWSER_TOOLS as AGENT_BROWSER_TOOLS } from "../../agent/src/claude.js";
 

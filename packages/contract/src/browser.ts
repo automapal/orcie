@@ -22,7 +22,8 @@
 //                                                control, so the page must not rely on its own state. At most one live view per
 //                                                agent per session; a second closes the first (code 4001).
 //
-// Owner stream: an event `browser` {agentId, BrowserState} whenever the state changes (polled about every 2 s, spec 07.1).
+// Owner stream: an event `browser` {agentId, state: BrowserState} whenever the state changes (polled about every 2 s while an
+// owner stream is open, spec 07.1).
 // Members get nothing.
 
 /** Who drives the browser now. */

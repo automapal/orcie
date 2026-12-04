@@ -1,4 +1,5 @@
 import { BROWSER_AVAILABLE } from "../../browser-flag.js";
+import { browserStateOf, screenshotOf } from "../../domain/browser-state.js";
 import { execFile } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -29,6 +30,7 @@ import { loadPeerIdentity } from "../peer-identity.js";
 import { createPeerLink, type PeerLink } from "../peer-link.js";
 import { allowedExternalHost, startExternalApi, type ExternalApi } from "./external-api.js";
 import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
+import { BROWSER_LIMITS, type BrowserState } from "@orcie/contract";
 import { AGENT_MODELS, WEB_MEMORY_MB, AGENT_NAME_PATTERN, PROFILE_LIMITS, EXTERNAL_BASE, EXTERNAL_LIMITS, PEER_LIMITS } from "@orcie/contract";
 import { agentNameKey, isReservedAgentName, parseAddMember, parseCreateAgent, parseCreateRoom, parseUpdateAgent, parseUpdateRoom } from "../../domain/agents.js";
 import { createToolHandlers } from "../../domain/agent-tools.js";
@@ -349,6 +351,28 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
   }, 2000);
   streamCheck.unref();
+  // Owner stream `browser` events (B3): each browser's state, polled about every 2 s while any stream is open, sent on change.
+  const lastBrowser = new Map<string, string>();
+  const noteBrowserState = (agentId: string, st: BrowserState & { running: boolean }) => {
+    const { running: _running, ...state } = st;
+    const j = JSON.stringify(state);
+    if (lastBrowser.get(agentId) === j) return;
+    lastBrowser.set(agentId, j);
+    store.publishEvent({ type: "browser", agentId, state });
+  };
+  let browserPolling = false;
+  const browserPoll = setInterval(() => {
+    if (!browserAvailable || !opts.containers || streams.size === 0 || browserPolling) return;
+    browserPolling = true;
+    void (async () => {
+      for (const a of store.agents()) {
+        if (!a.browser) { lastBrowser.delete(a.id); continue; }
+        const st = browserStateOf(await opts.containers!.browserControl(a.id, { cmd: "state" }, 5000).catch(() => undefined));
+        if (st) noteBrowserState(a.id, st);
+      }
+    })().finally(() => { browserPolling = false; });
+  }, 2000);
+  browserPoll.unref();
   const webRoot = opts.webDir && existsSync(opts.webDir) ? realpathSync(opts.webDir) : undefined;
 
   const baseHeaders = (res: ServerResponse) => {
@@ -1250,6 +1274,73 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           }
           return send(res, 200, agentView(updated));
         }
+        // The owner's view of an agent's browser (agent-browser B3). Owner only (route policy), behind the 2FA gate when 2FA is on,
+        // writes with CSRF; every write is audited. The sidecar's answers are untrusted and pass browserStateOf / screenshotOf.
+        case "GET /api/agents/:id/browser":
+        case "POST /api/agents/:id/browser/take":
+        case "POST /api/agents/:id/browser/release":
+        case "POST /api/agents/:id/browser/type":
+        case "POST /api/agents/:id/browser/restart":
+        case "GET /api/agents/:id/browser/screenshot": {
+          let body: Record<string, unknown> = {};
+          if (method === "POST") {
+            const b = await readJson(req);
+            if (!b.ok) return send(res, b.status, { error: "bad_body", code: "bad_body" });
+            if (typeof b.value !== "object" || b.value === null || Array.isArray(b.value)) return send(res, 400, { error: "the body must be an object", code: "bad_body" });
+            body = b.value as Record<string, unknown>;
+          }
+          const a = store.agent(id ?? "");
+          if (!a || a.providerId === EXTERNAL_PROVIDER) return notFound(res);
+          if (!browserAvailable || !a.browser || !opts.containers) return send(res, 409, { error: "this agent has no browser on", code: "browser_off" });
+          const ctl = (cmd: Record<string, unknown>, ms?: number) => opts.containers!.browserControl(a.id, cmd, ms).catch(() => undefined);
+          const down = () => send(res, 503, { error: "the agent's browser isn't answering", code: "browser_down" });
+          const viewNow = async () => {
+            const st = browserStateOf(await ctl({ cmd: "state" }));
+            if (!st) return undefined;
+            noteBrowserState(a.id, st);
+            return { agentId: a.id, ...st };
+          };
+          const only = (keys: readonly string[]) => Object.keys(body).every((k) => keys.includes(k));
+          switch (key) {
+            case "GET /api/agents/:id/browser": { const v = await viewNow(); return v ? send(res, 200, v) : down(); }
+            case "GET /api/agents/:id/browser/screenshot": {
+              const png = screenshotOf(await ctl({ cmd: "screenshot" }));
+              if (!png) return down();
+              res.writeHead(200, { "Content-Type": "image/png", "Content-Length": png.length, "Cache-Control": "no-store" });
+              return res.end(png);
+            }
+            case "POST /api/agents/:id/browser/take":
+            case "POST /api/agents/:id/browser/restart": {
+              if (!only([])) return send(res, 400, { error: "the body must be {}", code: "bad_body" });
+              const take = key.endsWith("/take");
+              if (!(await ctl({ cmd: take ? "take" : "restart" }))) return down();
+              audit.record({ kind: take ? "browser.take" : "browser.restart", agentId: a.id, detail: "" }, clock.now());
+              const v = await viewNow(); return v ? send(res, 200, v) : down();
+            }
+            case "POST /api/agents/:id/browser/release": {
+              const note = body["note"];
+              if (!only(["note"]) || (note !== undefined && (typeof note !== "string" || [...note].length > BROWSER_LIMITS.noteMax))) return send(res, 400, { error: `note: plain text, at most ${BROWSER_LIMITS.noteMax} characters`, code: "bad_body" });
+              if (!(await ctl({ cmd: "release", ...(note ? { note } : {}) }))) return down();
+              audit.record({ kind: "browser.release", agentId: a.id, detail: note ? "with a note" : "" }, clock.now());
+              const v = await viewNow(); return v ? send(res, 200, v) : down();
+            }
+            case "POST /api/agents/:id/browser/type": {
+              const text = body["text"], submit = body["submit"];
+              if (!only(["text", "submit"]) || typeof text !== "string" || text.length === 0 || [...text].length > BROWSER_LIMITS.typeMax || (submit !== undefined && typeof submit !== "boolean")) {
+                return send(res, 400, { error: `text: 1 to ${BROWSER_LIMITS.typeMax} characters; submit: true or false`, code: "bad_body" });
+              }
+              const st = browserStateOf(await ctl({ cmd: "state" }));
+              if (!st) return down();
+              if (st.holder !== "owner") return send(res, 409, { error: "take control first", code: "not_holding" });
+              const r = await ctl({ cmd: "type", text, ...(submit ? { submit: true } : {}) });
+              if (!r) return down();
+              if (r["ok"] !== true) return send(res, 409, { error: "take control first", code: "not_holding" });
+              audit.record({ kind: "browser.type", agentId: a.id, detail: `${[...text].length} characters${submit ? ", submitted" : ""}` }, clock.now());
+              return send(res, 200, { ok: true });
+            }
+          }
+          return notFound(res);
+        }
         case "POST /api/agents/:id/restart": {
           const body = await readJson(req);
           if (!body.ok || typeof body.value !== "object" || body.value === null || Array.isArray(body.value) || Object.keys(body.value).length > 0) return send(res, 400, { error: "the body must be {}" });
@@ -1389,7 +1480,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     pendingSignInLinks: () => signInTokens.size,
     async idle() { do { while (pending.size > 0) await Promise.allSettled([...pending]); await router.idle(); } while (pending.size > 0); },
     async stop() {
-      clearInterval(streamCheck);
+      clearInterval(streamCheck); clearInterval(browserPoll);
       clearInterval(reminderTimer);
       await peers?.stop();
       peerStore.close();
