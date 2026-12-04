@@ -136,6 +136,20 @@ Goal: on a fresh checkout, `npm run setup` then `npm run up` gives a working pla
 
 Done when: two agents in a room answer an @-mention, each keeps a separate session for the room and for its DM, a fact told in a DM is recalled in the room through memory, and all of it survives `down` / `up`.
 
+### Milestone L2: members and roles (after L1 and B1)
+
+Spec 04, 08 and 09.3. Each step starts with its spec 10 scenarios as failing tests (qa-security).
+
+| Step | Scope | Scenarios | Lead |
+|---|---|---|---|
+| L2.1 | Owner 2FA (04.2): TOTP enrolment, recovery codes, durable lockouts, "2FA required" gate on every route but profile/2FA/sign-out, session rotation; 2FA reset from the command line | 16, 17 | backend, frontend (screens) |
+| L2.2 | People: Google sign-in (04.1, own OAuth client documented), pending/approved/disabled, owner approval, sessions list with revoke, disable cuts live streams within 5 s | 12 | backend, frontend (People panel) |
+| L2.3 | Roles and grants (04.3): contributor and viewer, per-room and per-agent grants, can-send switch; ungranted and unknown look the same (404); member sessions plug into the stream's `canSend` | 11, 36 | backend, qa |
+| L2.4 | Member messages and taint (04.5-04.7): stamped sender, sanitised display names, roster block, durable rate limits, per-person member budget, taint session rules; one shared refusal on owner-only agent routes | 9, 10, 13-15, 19, 34, 35 | backend, qa |
+| L2.5 | Public mode (09.3): tunnel to one hostname, the start-up refusals, Host/Origin rules, `__Host-` and `Secure` cookies, HSTS; manual go-live gate | 18 | backend, commander (tunnel on the Mac) |
+| L2.6 | Lay-off (02.4): typed confirmation, archive first, retire with history kept; authors by agent id, "(retired)" and "new" marks when a name is reused | 28 | backend, frontend |
+| L2.7 | Audit viewer and the People and access UI (08.1) | - | frontend |
+
 ## 7. Rules that hold from M0
 
 - Until M3 lands, the server refuses any non-loopback bind and refuses public mode.
