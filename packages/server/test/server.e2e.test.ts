@@ -1139,6 +1139,12 @@ describe("agents and rooms", () => {
     expect((await call("DELETE", "/api/rooms/nope/members/bo")).status).toBe(404);
     expect((await call("DELETE", "/api/rooms/dm-echo/members/echo")).status).toBe(404);
     expect((await j(await fetch(`${srv.url}/api/conversations/${room.id}`, { headers: { cookie: s.cookie } }))).memberIds).toEqual(["echo"]);
+    const lines = (await j(await fetch(`${srv.url}/api/conversations/${room.id}/messages`, { headers: { cookie: s.cookie } }))).messages.map((m: any) => `${m.senderRole}: ${m.text}`);
+    expect(lines).toEqual(["system: Bo left the room."]);
+    await post(`/api/rooms/${room.id}/members`, { agentId: "bo" }, s);
+    await post(`/api/rooms/${room.id}/members`, { agentId: "bo" }, s); // already a member: no second line
+    const lines2 = (await j(await fetch(`${srv.url}/api/conversations/${room.id}/messages`, { headers: { cookie: s.cookie } }))).messages.map((m: any) => m.text);
+    expect(lines2).toEqual(["Bo left the room.", "Bo joined the room."]);
     expect((await fetch(`${srv.url}/api/rooms/${room.id}/members/echo`, { method: "DELETE", headers: { cookie: s.cookie } })).status).toBe(403); // CSRF
   });
 

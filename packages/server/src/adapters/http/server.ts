@@ -224,6 +224,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring);
   // An agent as the API shows it: its live status from the router and the time of its last reply.
   const agentView = (a: AgentRow): AgentView => agentViewOf(a, router.status(a.id), store.lastReplyAt(a.id), router.workingIn(a.id));
+  /** A system line in a room (member joined or left): stored and streamed, wakes nobody, not unread. */
+  const roomLine = (roomId: string, text: string) => { store.append({ conversationId: roomId, senderId: "system", senderName: "System", senderRole: "system", text }); };
   const router = createRouter({ store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
   const registry = createRouteRegistry();
   for (const p of M1_ROUTES) registry.register(p);
@@ -930,8 +932,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
           const parsed = parseAddMember(body.value);
           if (!parsed.ok) return send(res, 400, { error: parsed.error });
+          const wasMember = store.conversation(id!)?.memberIds.includes(parsed.value.agentId) ?? false;
           const r = store.addRoomMember(id!, parsed.value.agentId);
-          return r === "ok" ? send(res, 200, store.conversation(id!)) : notFound(res);
+          if (r !== "ok") return notFound(res);
+          if (!wasMember) {
+            audit.record({ kind: "room.member_added", agentId: parsed.value.agentId, detail: id! }, clock.now());
+            roomLine(id!, `${store.agent(parsed.value.agentId)?.name ?? parsed.value.agentId} joined the room.`);
+          }
+          return send(res, 200, store.conversation(id!));
         }
         case "PATCH /api/rooms/:id": {
           const body = await readJson(req);
@@ -951,6 +959,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (r === "not-member") return send(res, 404, { error: "not a member of this room", code: "not_a_member" });
           sessionStore.end(agentId, id!); // it loses that room's session; a turn still running there cannot post (router checks membership)
           audit.record({ kind: "room.member_removed", agentId, detail: id! }, clock.now());
+          roomLine(id!, `${store.agent(agentId)?.name ?? agentId} left the room.`);
           res.writeHead(204).end();
           return;
         }
