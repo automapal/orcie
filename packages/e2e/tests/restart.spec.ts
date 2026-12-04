@@ -216,8 +216,9 @@ test.describe("restart with the test controls: the agent's memory and provider s
     // Notes reach a session when it is new (spec 03.2), so a room first used after the restart must show the note.
     const room = (await c.req("POST", "/api/rooms", { title: `after restart ${letters()}`, agentIds: [a.id] })).json;
     expect((await c.post(room.id, `@${name} what do you know about my pets?`)).status).toBe(201);
-    await expect.poll(async () => (await turns(c)).length, { timeout: 15_000 }).toBe(2);
-    const third = (await turns(c))[1]!;
+    await expect.poll(async () => (await turns(c)).some((t) => t.prompt.includes("my pets")), { timeout: 15_000 }).toBe(true);
+    const third = (await turns(c)).find((t) => t.prompt.includes("my pets"))!;
+    expect(third.agentId).toBe(a.id);
     expect(third.sessionIn, "a new room starts a new session").toBeNull();
     expect(third.prompt.match(/<memory>[\s\S]*?<\/memory>/)?.[0] ?? "", "the note saved before the restart is in the memory block").toContain(fact);
   });
