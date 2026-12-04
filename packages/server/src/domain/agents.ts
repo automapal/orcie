@@ -1,5 +1,5 @@
 // Pure body parsing for agents and rooms. Closed bodies; no I/O.
-import { AGENT_NAME_PATTERN, ROOM_TITLE_MAX, isValidId, type AddRoomMemberBody, type AgentResources, type CreateAgentBody, type CreateRoomBody, type UpdateAgentBody, type AgentOrg, ORG_LIMITS } from "@orcie/contract";
+import { AGENT_NAME_PATTERN, ROOM_TITLE_MAX, isValidId, type AddRoomMemberBody, type AgentResources, type CreateAgentBody, type CreateRoomBody, type ReplyMode, type UpdateRoomBody, type UpdateAgentBody, type AgentOrg, ORG_LIMITS } from "@orcie/contract";
 import type { Parsed } from "./messages.js";
 import { parseProfile } from "./profile.js";
 import { checkResources, type HostResources } from "./resources.js";
@@ -72,13 +72,30 @@ export function parseUpdateAgent(raw: unknown): Parsed<UpdateAgentBody> {
   return { ok: true, value: { ...(p ? { profile: p.value } : {}), ...(org ? { org } : {}), ...(o["web"] !== undefined ? { web: o["web"] as boolean } : {}) } };
 }
 
+const badTitle = (title: unknown) => typeof title !== "string" || title.trim().length < 1 || title.length > ROOM_TITLE_MAX || CONTROL_CHARS.test(title);
+const TITLE_ERROR = "title must be 1 to 60 characters, without line breaks or control characters";
+const isReplyMode = (v: unknown): v is ReplyMode => v === "parallel" || v === "sequential";
+
 export function parseCreateRoom(raw: unknown): Parsed<CreateRoomBody> {
-  const o = closedObject(raw, ["title", "agentIds"]);
+  const o = closedObject(raw, ["title", "agentIds", "replyMode"]);
   if (typeof o === "string") return { ok: false, error: o };
-  const { title, agentIds } = o;
-  if (typeof title !== "string" || title.trim().length < 1 || title.length > ROOM_TITLE_MAX || CONTROL_CHARS.test(title)) return { ok: false, error: "title must be 1 to 60 characters, without line breaks or control characters" };
+  const { title, agentIds, replyMode } = o;
+  if (badTitle(title)) return { ok: false, error: TITLE_ERROR };
   if (!Array.isArray(agentIds) || agentIds.length > 50 || !agentIds.every(isValidId)) return { ok: false, error: "agentIds must be a list of ids" };
-  return { ok: true, value: { title, agentIds: agentIds as string[] } };
+  if (replyMode !== undefined && !isReplyMode(replyMode)) return { ok: false, error: 'replyMode must be "parallel" or "sequential"' };
+  return { ok: true, value: { title: title as string, agentIds: agentIds as string[], ...(replyMode !== undefined ? { replyMode } : {}) } };
+}
+
+/** PATCH /api/rooms/:id: closed body with at least one field. */
+export function parseUpdateRoom(raw: unknown): Parsed<UpdateRoomBody> {
+  const o = closedObject(raw, ["title", "replyMode", "archived"]);
+  if (typeof o === "string") return { ok: false, error: o };
+  const { title, replyMode, archived } = o;
+  if (title === undefined && replyMode === undefined && archived === undefined) return { ok: false, error: "give at least one of title, replyMode, archived" };
+  if (title !== undefined && badTitle(title)) return { ok: false, error: TITLE_ERROR };
+  if (replyMode !== undefined && !isReplyMode(replyMode)) return { ok: false, error: 'replyMode must be "parallel" or "sequential"' };
+  if (archived !== undefined && typeof archived !== "boolean") return { ok: false, error: "archived must be true or false" };
+  return { ok: true, value: { ...(title !== undefined ? { title: title as string } : {}), ...(replyMode !== undefined ? { replyMode } : {}), ...(archived !== undefined ? { archived } : {}) } };
 }
 
 export function parseAddMember(raw: unknown): Parsed<AddRoomMemberBody> {

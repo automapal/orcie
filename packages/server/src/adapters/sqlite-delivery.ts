@@ -22,8 +22,12 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
     members(c) { // retired agents (spec 02.4) are members of nothing: never woken, never posting
       const dm = q("SELECT id, name FROM agents WHERE workspace_id=? AND dm_id=? AND retired=0").all(workspaceId, c) as Array<{ id: string; name: string }>;
       if (dm.length) return dm;
-      return q("SELECT a.id, a.name FROM room_members r JOIN agents a ON a.workspace_id=r.workspace_id AND a.id=r.agent_id WHERE r.workspace_id=? AND r.room_id=? AND a.retired=0 ORDER BY a.id").all(workspaceId, c) as Array<{ id: string; name: string }>;
+      // An archived room (U2) wakes nobody and takes no agent posts. Member order is join order (sequential reply mode).
+      return q(`SELECT a.id, a.name FROM room_members r JOIN agents a ON a.workspace_id=r.workspace_id AND a.id=r.agent_id
+        JOIN conversations c ON c.workspace_id=r.workspace_id AND c.id=r.room_id
+        WHERE r.workspace_id=? AND r.room_id=? AND a.retired=0 AND c.archived=0 ORDER BY r.rowid`).all(workspaceId, c) as Array<{ id: string; name: string }>;
     },
+    replyMode: (c) => ((q("SELECT reply_mode FROM conversations WHERE workspace_id=? AND id=? AND kind='room'").get(workspaceId, c) as { reply_mode: string } | undefined)?.reply_mode === "sequential" ? "sequential" : "parallel"),
     position: (a, c) => (q("SELECT seq FROM delivery_positions WHERE workspace_id=? AND agent_id=? AND conversation_id=?").get(workspaceId, a, c) as { seq: number } | undefined)?.seq ?? 0,
     advance(a, c, seq) {
       q("INSERT INTO delivery_positions (workspace_id, agent_id, conversation_id, seq) VALUES (?,?,?,?) ON CONFLICT (workspace_id, agent_id, conversation_id) DO UPDATE SET seq=MAX(seq, excluded.seq)").run(workspaceId, a, c, seq);

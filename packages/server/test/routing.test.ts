@@ -232,6 +232,73 @@ describe("rooms", () => {
   });
 });
 
+describe("reply mode and archive (U2)", () => {
+  const mk = (name: string) => store.createAgent({ name, providerId: "scripted", model: "m" });
+
+  it("sequential: agents answer one at a time in member (join) order, each seeing the replies before it", async () => {
+    const cy = mk("Cy"), ada = mk("Ada"), bo = mk("Bo");
+    const room = store.createRoom({ title: "Seq", agentIds: [cy.id, ada.id, bo.id], replyMode: "sequential" });
+    if (room === "no-agent") throw new Error("room");
+    expect(room.memberIds).toEqual(["cy", "ada", "bo"]);
+    let running = 0, most = 0;
+    script = async ({ agentId }) => { running++; most = Math.max(most, running); await new Promise((r) => setTimeout(r, 5)); running--; return `${agentId} says hi`; };
+    owner(room.id, "morning all"); await router.idle();
+    expect(who()).toEqual(["cy", "ada", "bo"]);
+    expect(most).toBe(1);
+    expect(calls[1]!.prompt).toContain("cy says hi");
+    expect(calls[2]!.prompt).toContain("cy says hi");
+    expect(calls[2]!.prompt).toContain("ada says hi");
+  });
+
+  it("parallel (the default): every member starts at once and none sees the others' replies of this round", async () => {
+    const ada = mk("Ada"), bo = mk("Bo");
+    const room = store.createRoom({ title: "Par", agentIds: [ada.id, bo.id] });
+    if (room === "no-agent") throw new Error("room");
+    expect(room.replyMode).toBe("parallel");
+    script = async ({ agentId }) => { await new Promise((r) => setTimeout(r, 5)); return `${agentId} says hi`; };
+    owner(room.id, "morning all"); await router.idle();
+    expect(calls[1]!.prompt).not.toContain("ada says hi");
+  });
+
+  it("sequential: a failing agent does not stop the ones after it", async () => {
+    const ada = mk("Ada"), bo = mk("Bo");
+    const room = store.createRoom({ title: "Seq", agentIds: [ada.id, bo.id], replyMode: "sequential" });
+    if (room === "no-agent") throw new Error("room");
+    script = ({ agentId }) => (agentId === "ada" ? new Error("down") : "bo ok");
+    owner(room.id, "anyone?"); await router.idle();
+    expect(who()).toEqual(["ada", "bo"]);
+    expect(texts(room.id)).toContain("Bo: bo ok");
+  });
+
+  it("archived: wakes nobody and takes no agent post; a removed member is not woken and cannot post", async () => {
+    const ada = mk("Ada"), bo = mk("Bo");
+    const room = store.createRoom({ title: "Old", agentIds: [ada.id, bo.id] });
+    if (room === "no-agent") throw new Error("room");
+    expect(store.updateRoom(room.id, { archived: true })).toMatchObject({ archived: true });
+    script = () => "hi";
+    owner(room.id, "hello?"); await router.idle();
+    expect(who()).toEqual([]);
+    expect(router.post("ada", room.id, "sneaky")).toBe(false);
+    store.updateRoom(room.id, { archived: false });
+    expect(store.removeRoomMember(room.id, "bo")).toBe("ok");
+    expect(store.removeRoomMember(room.id, "bo")).toBe("not-member");
+    expect(store.removeRoomMember("dm-ada", "ada")).toBe("no-room");
+    owner(room.id, "who is left?"); await router.idle();
+    expect(who()).toEqual(["ada"]);
+    expect(router.post("bo", room.id, "still here")).toBe(false);
+    expect(store.conversation(room.id)!.memberIds).toEqual(["ada"]);
+  });
+
+  it("a member removed while its turn runs: the reply is dropped", async () => {
+    const ada = mk("Ada");
+    const room = store.createRoom({ title: "R", agentIds: [ada.id] });
+    if (room === "no-agent") throw new Error("room");
+    script = () => { store.removeRoomMember(room.id, "ada"); return "late reply"; };
+    owner(room.id, "go"); await router.idle();
+    expect(texts(room.id)).toEqual(["Owner: go"]);
+  });
+});
+
 describe("delivery positions and failures", () => {
   it("one agent's failing provider does not block the other agents' queues in the same room", async () => {
     const { room } = world();

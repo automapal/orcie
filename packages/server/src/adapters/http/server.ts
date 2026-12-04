@@ -22,7 +22,7 @@ import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
 import { cpus, totalmem } from "node:os";
 import type { HostResources } from "../../domain/resources.js";
-import { agentNameKey, parseAddMember, parseCreateAgent, parseCreateRoom, parseUpdateAgent } from "../../domain/agents.js";
+import { agentNameKey, parseAddMember, parseCreateAgent, parseCreateRoom, parseUpdateAgent, parseUpdateRoom } from "../../domain/agents.js";
 import { createToolHandlers } from "../../domain/agent-tools.js";
 import { createHiring, hireCapHit, type HireCaps } from "../../domain/hiring.js";
 import { createRouter } from "../../domain/conversation-router.js";
@@ -805,6 +805,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
           const parsed = parsePostBody(body.value);
           if (!parsed.ok) return send(res, 400, { error: parsed.error });
+          if (store.conversation(id!)?.archived) return send(res, 409, { error: "this room is archived", code: "archived" });
           const r = store.append({
             conversationId: id!, senderId: "owner", senderName: "Owner", senderRole: "owner",
             text: parsed.value.text, clientMessageId: parsed.value.clientMessageId,
@@ -931,6 +932,27 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!parsed.ok) return send(res, 400, { error: parsed.error });
           const r = store.addRoomMember(id!, parsed.value.agentId);
           return r === "ok" ? send(res, 200, store.conversation(id!)) : notFound(res);
+        }
+        case "PATCH /api/rooms/:id": {
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const parsed = parseUpdateRoom(body.value);
+          if (!parsed.ok) return send(res, 400, { error: parsed.error });
+          const room = store.updateRoom(id!, parsed.value);
+          if (!room) return notFound(res);
+          audit.record({ kind: "room.updated", detail: `${id}: ${Object.keys(parsed.value).sort().join(", ")}` }, clock.now());
+          return send(res, 200, room);
+        }
+        case "DELETE /api/rooms/:id/members/:agentId": {
+          const agentId = hit.params["agentId"] ?? "";
+          if (!isValidId(agentId)) return notFound(res);
+          const r = store.removeRoomMember(id!, agentId);
+          if (r === "no-room") return notFound(res);
+          if (r === "not-member") return send(res, 404, { error: "not a member of this room", code: "not_a_member" });
+          sessionStore.end(agentId, id!); // it loses that room's session; a turn still running there cannot post (router checks membership)
+          audit.record({ kind: "room.member_removed", agentId, detail: id! }, clock.now());
+          res.writeHead(204).end();
+          return;
         }
         default: return send(res, 501, { error: "not_implemented" }); // search and files come later
       }

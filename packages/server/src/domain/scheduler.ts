@@ -2,6 +2,11 @@
 export interface Scheduler {
   /** Asks for a turn. A wake that arrives while a turn runs is folded into one follow-up turn. */
   wake(agentId: string, conversationId: string, asked: boolean): void;
+  /**
+   * Sequential reply mode (U2): wakes the agents one after another, each once the turn before it has finished (or was skipped,
+   * stopped or failed), so each sees the replies before it. Wakes from elsewhere still go through `wake` as usual.
+   */
+  wakeInOrder(conversationId: string, items: ReadonlyArray<{ agentId: string; asked: boolean }>): void;
   /** Resolves when nothing is running or queued (for tests and shutdown). */
   idle(): Promise<void>;
   /** Drops the agent's queued follow-up turns in every conversation (Stop, spec 01.9). Running turns are not touched here. */
@@ -9,7 +14,7 @@ export interface Scheduler {
 }
 
 export function createScheduler(run: (agentId: string, conversationId: string, asked: boolean) => Promise<void>, onError: (e: unknown, agentId: string, conversationId: string) => void): Scheduler {
-  const state = new Map<string, { agentId: string; running: boolean; again: boolean; asked: boolean }>();
+  const state = new Map<string, { agentId: string; running: boolean; again: boolean; asked: boolean; done: Promise<void> }>();
   const active = new Set<Promise<void>>();
   const key = (a: string, c: string) => JSON.stringify([a, c]);
   async function drain(agentId: string, conversationId: string, k: string) {
@@ -22,14 +27,24 @@ export function createScheduler(run: (agentId: string, conversationId: string, a
       }
     } finally { state.delete(k); }
   }
+  function wake(agentId: string, conversationId: string, asked: boolean): Promise<void> {
+    const k = key(agentId, conversationId);
+    const s = state.get(k);
+    if (s) { s.again = true; s.asked ||= asked; return s.done; }
+    const entry = { agentId, running: true, again: true, asked, done: Promise.resolve() };
+    state.set(k, entry);
+    const p: Promise<void> = drain(agentId, conversationId, k).finally(() => active.delete(p));
+    entry.done = p;
+    active.add(p);
+    return p;
+  }
   return {
-    wake(agentId, conversationId, asked) {
-      const k = key(agentId, conversationId);
-      const s = state.get(k);
-      if (s) { s.again = true; s.asked ||= asked; return; }
-      state.set(k, { agentId, running: true, again: true, asked });
-      const p: Promise<void> = drain(agentId, conversationId, k).finally(() => active.delete(p));
-      active.add(p);
+    wake(agentId, conversationId, asked) { void wake(agentId, conversationId, asked); },
+    wakeInOrder(conversationId, items) {
+      const chain: Promise<void> = (async () => {
+        for (const it of items) await wake(it.agentId, conversationId, it.asked);
+      })().finally(() => active.delete(chain));
+      active.add(chain);
     },
     cancel(agentId) { for (const s of state.values()) if (s.agentId === agentId) { s.again = false; s.asked = false; } },
     async idle() { while (active.size > 0) await Promise.all([...active]); },

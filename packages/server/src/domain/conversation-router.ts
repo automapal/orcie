@@ -188,6 +188,7 @@ export function createRouter(d: RouterDeps): Router {
 
   function post(agentId: string, conversationId: string, text: string, tainted: boolean, agent = d.store.agent(agentId)): boolean {
     if (!agent) return false;
+    if (!d.delivery.members(conversationId).some((a) => a.id === agentId)) return false; // laid off, removed, or the room was archived mid-turn
     // A message written while handling tainted input is itself tainted, in this turn or any other turn of the agent (spec 04.5).
     const r = d.store.append({ conversationId, senderId: agent.id, senderName: agent.name, senderRole: "agent", text, tainted: tainted || agentTainted(agentId) });
     if (r.status !== "created") return false;
@@ -207,7 +208,14 @@ export function createRouter(d: RouterDeps): Router {
     }
     const members = d.delivery.members(conversationId);
     const { woken, asked } = wakeTargets({ ...m }, members);
-    for (const id of woken) scheduler.wake(id, conversationId, asked.has(id) || (kind === "owner-dm" && m.senderRole === "owner"));
+    const isAsked = (id: string) => asked.has(id) || (kind === "owner-dm" && m.senderRole === "owner");
+    // Sequential rooms (U2): a person's message is answered one agent at a time, in member order. Agent messages wake as usual.
+    if (kind === "room" && m.senderRole !== "agent" && woken.length > 1 && d.delivery.replyMode(conversationId) === "sequential") {
+      const order = members.map((x) => x.id).filter((id) => woken.includes(id));
+      scheduler.wakeInOrder(conversationId, order.map((id) => ({ agentId: id, asked: isAsked(id) })));
+      return;
+    }
+    for (const id of woken) scheduler.wake(id, conversationId, isAsked(id));
   }
 
   return {

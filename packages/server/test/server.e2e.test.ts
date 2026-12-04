@@ -1107,6 +1107,41 @@ describe("agents and rooms", () => {
     expect((await post("/api/rooms/dm-echo/members", { agentId: "bo" }, s)).status).toBe(404);
   });
 
+  it("room settings (U2): reply mode, rename, archive (409 on post), remove a member", async () => {
+    const s = await login();
+    const call = (method: string, path: string, body?: unknown) => fetch(`${srv.url}${path}`, {
+      method, headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    await post("/api/agents", { name: "Bo", providerId: "fake" }, s);
+    expect((await post("/api/rooms", { title: "X", agentIds: ["echo"], replyMode: "random" }, s)).status).toBe(400);
+    const room = await j(await post("/api/rooms", { title: "Plans", agentIds: ["echo", "bo"], replyMode: "sequential" }, s));
+    expect(room).toMatchObject({ replyMode: "sequential", memberIds: ["echo", "bo"] });
+    expect(room.archived).toBeUndefined();
+    for (const bad of [{}, { title: "" }, { replyMode: "fast" }, { archived: "yes" }, { title: "ok", extra: 1 }]) {
+      expect((await call("PATCH", `/api/rooms/${room.id}`, bad)).status, JSON.stringify(bad)).toBe(400);
+    }
+    expect((await call("PATCH", "/api/rooms/dm-echo", { title: "No" })).status).toBe(404);
+    expect((await call("PATCH", "/api/rooms/nope", { title: "No" })).status).toBe(404);
+    const renamed = await j(await call("PATCH", `/api/rooms/${room.id}`, { title: "Roadmap", replyMode: "parallel" }));
+    expect(renamed).toMatchObject({ id: room.id, title: "Roadmap", replyMode: "parallel" });
+    const archived = await j(await call("PATCH", `/api/rooms/${room.id}`, { archived: true }));
+    expect(archived.archived).toBe(true);
+    const refused = await post(`/api/conversations/${room.id}/messages`, { text: "hello?", clientMessageId: "u2a" }, s);
+    expect([refused.status, (await j(refused)).code]).toEqual([409, "archived"]);
+    expect((await j(await fetch(`${srv.url}/api/conversations/${room.id}/messages`, { headers: { cookie: s.cookie } }))).messages).toEqual([]);
+    expect((await call("PATCH", `/api/rooms/${room.id}`, { archived: false })).status).toBe(200);
+    const listed = (await j(await fetch(`${srv.url}/api/conversations`, { headers: { cookie: s.cookie } }))).conversations.find((c: any) => c.id === room.id);
+    expect(listed.archived).toBeUndefined();
+    const del = await call("DELETE", `/api/rooms/${room.id}/members/bo`);
+    expect(del.status).toBe(204);
+    const again = await call("DELETE", `/api/rooms/${room.id}/members/bo`);
+    expect([again.status, (await j(again)).code]).toEqual([404, "not_a_member"]);
+    expect((await call("DELETE", "/api/rooms/nope/members/bo")).status).toBe(404);
+    expect((await call("DELETE", "/api/rooms/dm-echo/members/echo")).status).toBe(404);
+    expect((await j(await fetch(`${srv.url}/api/conversations/${room.id}`, { headers: { cookie: s.cookie } }))).memberIds).toEqual(["echo"]);
+    expect((await fetch(`${srv.url}/api/rooms/${room.id}/members/echo`, { method: "DELETE", headers: { cookie: s.cookie } })).status).toBe(403); // CSRF
+  });
+
   it("needs a session", async () => {
     expect((await fetch(`${srv.url}/api/agents`)).status).toBe(401);
   });
