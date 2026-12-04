@@ -50,6 +50,8 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   if (!agentCols.includes("created_at")) db.exec("ALTER TABLE agents ADD COLUMN created_at TEXT NOT NULL DEFAULT ''");
   // Retired agents keep their rows and history but take part in nothing (spec 02.4).
   if (!agentCols.includes("retired")) db.exec("ALTER TABLE agents ADD COLUMN retired INTEGER NOT NULL DEFAULT 0");
+  // Profiles (spec 02.3): plain text, "" when unset.
+  for (const c of ["profile_role", "profile_description", "profile_instructions"]) if (!agentCols.includes(c)) db.exec(`ALTER TABLE agents ADD COLUMN ${c} TEXT NOT NULL DEFAULT ''`);
   const seed = db.prepare("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title) VALUES (?, ?, ?, ?)");
   seed.run(workspaceId, "general", "room", "General");
   if (opts.seedEcho ?? true) {
@@ -100,7 +102,8 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     for (const l of listeners) l(id0.id, json);
   };
 
-  const agentRow = (r: any): AgentRow => ({ id: r.id, name: r.name, providerId: r.provider_id, model: r.model, dmId: r.dm_id, role: r.role === "hr" ? "hr" : "worker", cpus: Number(r.cpus), memoryMb: Number(r.memory_mb) });
+  const agentRow = (r: any): AgentRow => ({ id: r.id, name: r.name, providerId: r.provider_id, model: r.model, dmId: r.dm_id, role: r.role === "hr" ? "hr" : "worker", cpus: Number(r.cpus), memoryMb: Number(r.memory_mb),
+    profile: { role: String(r.profile_role ?? ""), description: String(r.profile_description ?? ""), instructions: String(r.profile_instructions ?? "") } });
   const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "agent";
   const uniqueId = (table: "agents" | "conversations", base: string, prefix = "") => {
     for (let n = 1; ; n++) {
@@ -122,19 +125,30 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       const r = q("SELECT * FROM agents WHERE workspace_id=? AND dm_id=?").get(workspaceId, cid);
       return r ? agentRow(r) : undefined;
     },
-    createAgent({ name, providerId, model, role = "worker", cpus = 1, memoryMb = 2048 }) {
+    createAgent({ name, providerId, model, role = "worker", cpus = 1, memoryMb = 2048, profile = {} }) {
+      const prof = { role: profile.role ?? "", description: profile.description ?? "", instructions: profile.instructions ?? "" };
       const id = role === "hr" ? "hr" : uniqueId("agents", slug(name));
       const dmId = `dm-${id}`;
       db.exec("BEGIN IMMEDIATE");
       try {
-        q("INSERT INTO agents (workspace_id, id, name, provider_id, model, dm_id, role, cpus, memory_mb, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)").run(workspaceId, id, name, providerId, model, dmId, role, cpus, memoryMb, clock.now().toISOString());
+        q("INSERT INTO agents (workspace_id, id, name, provider_id, model, dm_id, role, cpus, memory_mb, created_at, profile_role, profile_description, profile_instructions) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
+          .run(workspaceId, id, name, providerId, model, dmId, role, cpus, memoryMb, clock.now().toISOString(), prof.role, prof.description, prof.instructions);
         q("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title) VALUES (?,?,?,?)").run(workspaceId, dmId, "owner-dm", name);
         db.exec("COMMIT");
       } catch (e) {
         try { db.exec("ROLLBACK"); } catch { /* already rolled back */ }
         throw e;
       }
-      return { id, name, providerId, model, dmId, role, cpus, memoryMb };
+      return { id, name, providerId, model, dmId, role, cpus, memoryMb, profile: prof };
+    },
+    updateProfile(agentId, p) {
+      const cols: Array<[string, string]> = [];
+      if (p.role !== undefined) cols.push(["profile_role", p.role]);
+      if (p.description !== undefined) cols.push(["profile_description", p.description]);
+      if (p.instructions !== undefined) cols.push(["profile_instructions", p.instructions]);
+      if (!q("SELECT 1 FROM agents WHERE workspace_id=? AND id=? AND retired=0").get(workspaceId, agentId)) return undefined;
+      if (cols.length) q(`UPDATE agents SET ${cols.map(([c]) => `${c}=?`).join(", ")} WHERE workspace_id=? AND id=?`).run(...cols.map(([, v]) => v), workspaceId, agentId);
+      return this.agent(agentId);
     },
     lastReplyAt(agentId) {
       const r = q("SELECT MAX(created_at) AS t FROM messages WHERE workspace_id=? AND sender_id=? AND sender_role='agent'").get(workspaceId, agentId) as { t: string | null };

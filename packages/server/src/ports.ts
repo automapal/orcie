@@ -1,4 +1,4 @@
-import type { ConversationView, MessageView, ThreadSummary, StreamEvent } from "@orcie/contract";
+import type { AgentProfile, ConversationView, MessageView, ThreadSummary, StreamEvent } from "@orcie/contract";
 
 export interface NewMessage {
   readonly conversationId: string;
@@ -33,6 +33,8 @@ export interface AgentRow {
   readonly role: "hr" | "worker";
   readonly cpus: number;
   readonly memoryMb: number;
+  /** Plain text as entered (spec 02.3); framed and neutralised only when it goes into a prompt. */
+  readonly profile: AgentProfile;
 }
 
 export interface Store {
@@ -40,7 +42,9 @@ export interface Store {
   agent(id: string): AgentRow | undefined;
   agentForDm(conversationId: string): AgentRow | undefined;
   /** Derives a unique id from the name and creates the owner DM. */
-  createAgent(input: { name: string; providerId: string; model: string; role?: "hr" | "worker"; cpus?: number; memoryMb?: number }): AgentRow;
+  createAgent(input: { name: string; providerId: string; model: string; role?: "hr" | "worker"; cpus?: number; memoryMb?: number; profile?: Partial<AgentProfile> }): AgentRow;
+  /** Sets the given profile fields; the others stay. Undefined for an unknown or retired agent. */
+  updateProfile(agentId: string, profile: Partial<AgentProfile>): AgentRow | undefined;
   /** Creates the HR agent (id "hr", DM "dm-hr") once; later calls return it unchanged. */
   ensureHr(providerId: string, model?: string): AgentRow;
   /** Agents created at or after this time (for the hourly hiring cap). */
@@ -108,8 +112,8 @@ export interface AiProvider {
   /** Interactive sign-in, run by setup and the provider commands. */
   signIn(): Promise<void>;
   checkLogin(): Promise<LoginState>;
-  /** `signal` is Stop: when it fires, the provider ends the turn at once (closes its request, so the CLI is killed). */
-  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal }): AsyncIterable<TurnEvent> & {
+  /** `system` is the framed profile, appended to the agent's system instructions on every call, resumed ones included. `signal` is Stop: when it fires, the provider ends the turn at once (closes its request, so the CLI is killed). */
+  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string }): AsyncIterable<TurnEvent> & {
     /** Resolves after the stream ends with the session to resume next time. */
     readonly session: Promise<SessionRef>;
   };
@@ -129,8 +133,9 @@ export interface ProviderRegistry {
 
 /** Session table keyed by (workspace, agent, conversation); never shared across conversations (D22). */
 export interface SessionStore {
-  get(agentId: string, conversationId: string): { ref: SessionRef; taintFresh: boolean } | undefined;
-  put(agentId: string, conversationId: string, ref: SessionRef, taintFresh: boolean): void;
+  /** `profileHash` is the hash of the profile frame the session was made under ("" for none). */
+  get(agentId: string, conversationId: string): { ref: SessionRef; taintFresh: boolean; profileHash: string } | undefined;
+  put(agentId: string, conversationId: string, ref: SessionRef, taintFresh: boolean, profileHash?: string): void;
   /** Ends one conversation's session (for example when an agent leaves a room). */
   end(agentId: string, conversationId: string): void;
   /** Ends every session of an agent that ran on the provider. */

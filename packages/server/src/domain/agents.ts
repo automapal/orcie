@@ -1,6 +1,7 @@
 // Pure body parsing for agents and rooms. Closed bodies; no I/O.
-import { AGENT_NAME_PATTERN, ROOM_TITLE_MAX, isValidId, type AddRoomMemberBody, type AgentResources, type CreateAgentBody, type CreateRoomBody } from "@orcie/contract";
+import { AGENT_NAME_PATTERN, ROOM_TITLE_MAX, isValidId, type AddRoomMemberBody, type AgentResources, type CreateAgentBody, type CreateRoomBody, type UpdateAgentBody } from "@orcie/contract";
 import type { Parsed } from "./messages.js";
+import { parseProfile } from "./profile.js";
 import { checkResources, type HostResources } from "./resources.js";
 
 /** Control characters, line and paragraph separators and bidi marks: never allowed in a title. */
@@ -26,9 +27,11 @@ export const isReservedAgentName = (name: string): boolean => {
 };
 
 export function parseCreateAgent(raw: unknown, providerIds: readonly string[], host: HostResources): Parsed<CreateAgentBody> {
-  const o = closedObject(raw, ["name", "providerId", "model", "resources"]);
+  const o = closedObject(raw, ["name", "providerId", "model", "resources", "profile"]);
   if (typeof o === "string") return { ok: false, error: o };
   const { name, providerId, model, resources } = o;
+  const profile = o["profile"] === undefined ? undefined : parseProfile(o["profile"]);
+  if (profile && !profile.ok) return profile;
   if (typeof name !== "string" || !AGENT_NAME_PATTERN.test(name) || name.trim() === "") return { ok: false, error: "name must be 1 to 40 letters, digits, spaces, _ or -" };
   if (isReservedAgentName(name)) return { ok: false, error: "that name is reserved" };
   if (typeof providerId !== "string" || !providerIds.includes(providerId)) return { ok: false, error: "unknown providerId" };
@@ -39,7 +42,15 @@ export function parseCreateAgent(raw: unknown, providerIds: readonly string[], h
     if (!r.ok) return { ok: false, error: r.error };
     checked = r.value;
   }
-  return { ok: true, value: { name, providerId, ...(model !== undefined ? { model } : {}), ...(checked ? { resources: checked } : {}) } };
+  return { ok: true, value: { name, providerId, ...(model !== undefined ? { model } : {}), ...(checked ? { resources: checked } : {}), ...(profile ? { profile: profile.value } : {}) } };
+}
+
+/** PATCH /api/agents/:id: closed body, only `profile`. */
+export function parseUpdateAgent(raw: unknown): Parsed<UpdateAgentBody> {
+  const o = closedObject(raw, ["profile"]);
+  if (typeof o === "string") return { ok: false, error: o };
+  const p = parseProfile(o["profile"]);
+  return p.ok ? { ok: true, value: { profile: p.value } } : p;
 }
 
 export function parseCreateRoom(raw: unknown): Parsed<CreateRoomBody> {

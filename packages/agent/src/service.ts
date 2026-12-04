@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { timingSafeEqual, createHash, randomBytes } from "node:crypto";
-import { validModel, validSession, type Runner } from "./claude.js";
+import { validModel, validSession, validSystem, type Runner } from "./claude.js";
 
 const MAX_BODY = 1024 * 1024;
 const MAX_TURNS = 4;
@@ -78,7 +78,7 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
     let body: unknown;
     try { body = JSON.parse(raw); } catch { return json(400, { error: "bad json" }); }
     const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
-    if (typeof b["prompt"] !== "string" || b["prompt"] === "" || !validModel(b["model"]) || (b["sessionId"] !== undefined && !validSession(b["sessionId"]))) return json(400, { error: "bad request" });
+    if (typeof b["prompt"] !== "string" || b["prompt"] === "" || !validModel(b["model"]) || (b["sessionId"] !== undefined && !validSession(b["sessionId"])) || (b["system"] !== undefined && !validSystem(b["system"]))) return json(400, { error: "bad request" });
     const ac = new AbortController();
     let gone = false;
     res.on("close", () => { gone = true; if (!res.writableEnded) ac.abort(); }); // the caller went away or pressed stop
@@ -98,7 +98,7 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
     turns.set(turnToken, mine);
     try {
       const tools = opts.toolUrl ? { url: opts.toolUrl, token: turnToken } : undefined;
-      for await (const line of opts.runner({ prompt: b["prompt"], model: b["model"], sessionId: b["sessionId"] as string | undefined, tools }, ac.signal)) res.write(`${JSON.stringify(line)}\n`);
+      for await (const line of opts.runner({ prompt: b["prompt"], model: b["model"], sessionId: b["sessionId"] as string | undefined, tools, ...(b["system"] !== undefined ? { system: b["system"] as string } : {}) }, ac.signal)) res.write(`${JSON.stringify(line)}\n`);
     } catch (e) {
       res.write(`${JSON.stringify({ type: "error", message: e instanceof Error ? e.message.slice(0, 300) : "turn failed" })}\n`);
     } finally {

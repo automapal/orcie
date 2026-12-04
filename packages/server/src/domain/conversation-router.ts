@@ -3,6 +3,7 @@ import type { AgentContainers } from "./agent-containers.js";
 import { wakeTargets } from "./addressing.js";
 import { buildMemoryBlock } from "./memory-block.js";
 import { createToolGate, type ToolLimits } from "./tool-gate.js";
+import { frameHash, profileFrame } from "./profile.js";
 import { activitySummary, isPlatformToolEvent, toolLabel } from "./activity.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
 import { buildTurnPrompt, replyToPost, wakeNote } from "./turns.js";
@@ -81,7 +82,12 @@ export function createRouter(d: RouterDeps): Router {
     if (runningNow === 1) d.store.publishEvent({ type: "agent", agentId, status: "working" });
     try {
       await d.containers?.ensure(agentId); // recreates a missing or outdated container before the turn (02.4)
-      const prior = d.sessions.get(agentId, conversationId);
+      // The profile goes into the system instructions (spec 02.3). A session made under another profile is not resumed, so an
+      // edited or removed instruction can never linger in an old conversation; the memory block carries continuity instead.
+      const system = profileFrame(agent.name, agent.profile);
+      const hash = system ? frameHash(system) : "";
+      const saved = d.sessions.get(agentId, conversationId);
+      const prior = saved && saved.profileHash === hash ? saved : undefined;
       const block = tainted ? "" : buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew: prior === undefined });
       const prompt = buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked }), memoryBlock: block, messages: unseen });
       let usedTools = false;
@@ -107,7 +113,7 @@ export function createRouter(d: RouterDeps): Router {
       };
       try {
         const turn = found.provider.runTurn({
-          agentId, sessionRef: prior?.ref, prompt, model: agent.model, signal: abort.signal,
+          agentId, sessionRef: prior?.ref, prompt, model: agent.model, signal: abort.signal, ...(system ? { system } : {}),
           ...(handler ? {
             onToolCall: async (n: string, a: unknown) => {
               usedTools = true;
@@ -129,7 +135,7 @@ export function createRouter(d: RouterDeps): Router {
           if (ev.type === "text") text += ev.text;
           else if (ev.type === "tool") { usedTools = true; if (!isPlatformToolEvent(ev.name)) streamItem = startItem(ev.name); }
         }
-        if (!abort.signal.aborted) { d.sessions.put(agentId, conversationId, await turn.session, false); completed = true; }
+        if (!abort.signal.aborted) { d.sessions.put(agentId, conversationId, await turn.session, false, hash); completed = true; }
       } finally {
         turnGate.end();
         for (const id of [...openItems]) endItem(id, completed); // stopped or failed: whatever is still open ends, not ok

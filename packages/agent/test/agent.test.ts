@@ -33,6 +33,10 @@ describe("claude invocation", () => {
   it("passes the prompt by stdin and validates model and session against flag injection", () => {
     expect(claudeArgs({ prompt: "p", model: "sonnet" })).not.toContain("p");
     expect(claudeArgs({ prompt: "p", model: "sonnet", sessionId: "s-1" }).slice(-2)).toEqual(["--resume", "s-1"]);
+    const withSystem = claudeArgs({ prompt: "p", model: "sonnet", sessionId: "s-1", system: "<agent-profile>\nrole: \"W\"\n</agent-profile>" });
+    expect(withSystem.slice(-4)).toEqual(["--resume", "s-1", "--append-system-prompt", "<agent-profile>\nrole: \"W\"\n</agent-profile>"]); // on resume too
+    expect(() => claudeArgs({ prompt: "p", model: "sonnet", system: "x".repeat(8001) })).toThrow();
+    expect(() => claudeArgs({ prompt: "p", model: "sonnet", system: "a\u0000b" })).toThrow();
     expect(validModel("--dangerously-skip-permissions")).toBe(false);
     expect(validModel("claude-sonnet-5-5")).toBe(true);
     expect(validSession("-x")).toBe(false);

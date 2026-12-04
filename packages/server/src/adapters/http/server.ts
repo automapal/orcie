@@ -14,7 +14,7 @@ import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
 import { cpus, totalmem } from "node:os";
 import type { HostResources } from "../../domain/resources.js";
-import { agentNameKey, parseAddMember, parseCreateAgent, parseCreateRoom } from "../../domain/agents.js";
+import { agentNameKey, parseAddMember, parseCreateAgent, parseCreateRoom, parseUpdateAgent } from "../../domain/agents.js";
 import { createToolHandlers } from "../../domain/agent-tools.js";
 import { createHiring, hireCapHit, type HireCaps } from "../../domain/hiring.js";
 import { createRouter } from "../../domain/conversation-router.js";
@@ -77,7 +77,7 @@ const MIME: Record<string, string> = {
 };
 const BODY_LIMIT = 64 * 1024;
 const REPLAY_WINDOW = 1000;
-const agentViewOf = (a: AgentRow, status: AgentView["status"], lastReplyAt: string | undefined): AgentView => ({ id: a.id, name: a.name, kind: "container", providerId: a.providerId, model: a.model, status, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId });
+const agentViewOf = (a: AgentRow, status: AgentView["status"], lastReplyAt: string | undefined): AgentView => ({ id: a.id, name: a.name, kind: "container", providerId: a.providerId, model: a.model, status, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile });
 const LOCAL_SIGNIN: RoutePolicy = { method: "GET", pattern: "/api/local-signin", access: "local" };
 const MINT_LINK: RoutePolicy = { method: "POST", pattern: "/api/local-signin/new", access: "local" };
 const SIGNIN_TTL_MS = 10 * 60_000;
@@ -365,7 +365,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!local || !given || !sameToken(given, serviceToken) || !defaultFake) { req.resume(); return send(res, 401); }
           if (key === "GET /api/test/turns") {
             return send(res, 200, { turns: defaultFake.turns.map((t) => ({
-              agentId: t.agentId, model: t.model, prompt: t.prompt, sessionIn: t.sessionRef?.value ?? null, sessionOut: t.sessionOut, toolResults: t.toolResults,
+              agentId: t.agentId, model: t.model, prompt: t.prompt, system: t.system ?? "", sessionIn: t.sessionRef?.value ?? null, sessionOut: t.sessionOut, toolResults: t.toolResults,
             })) });
           }
           if (key === "POST /api/test/script") {
@@ -481,13 +481,23 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           // Its own status per cap, so a client can tell "limit reached" from a bad body: 409 full, 429 too many this hour.
           const capped = hireCapHit(store, clock.now(), opts.hireCaps);
           if (capped) { audit.record({ kind: "hire.refused", detail: capped.reason }, clock.now()); return send(res, capped.cap === "total" ? 409 : 429, { error: capped.reason, code: capped.cap === "total" ? "agent_limit" : "hire_rate" }); }
-          const created = store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: parsed.value.model ?? parsed.value.providerId, ...(parsed.value.resources ? parsed.value.resources : {}) });
+          const created = store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: parsed.value.model ?? parsed.value.providerId, ...(parsed.value.resources ? parsed.value.resources : {}), ...(parsed.value.profile ? { profile: parsed.value.profile } : {}) });
           // Start the container now so the first turn is quick; a failure is retried by the first turn.
           if (opts.containers) {
             const p = opts.containers.ensure(created.id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
             pending.add(p);
           }
           return send(res, 201, agentView(created));
+        }
+        case "PATCH /api/agents/:id": {
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const parsed = parseUpdateAgent(body.value);
+          if (!parsed.ok) return send(res, 400, { error: parsed.error });
+          const updated = store.updateProfile(id!, parsed.value.profile);
+          if (!updated) return notFound(res);
+          audit.record({ kind: "agent.profile_changed", agentId: id!, detail: `fields: ${Object.keys(parsed.value.profile).join(", ") || "none"}` }, clock.now());
+          return send(res, 200, agentView(updated));
         }
         case "POST /api/agents/:id/stop": {
           const body = await readJson(req);

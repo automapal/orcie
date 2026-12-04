@@ -52,7 +52,11 @@ export const ALLOWED_TOOLS: readonly string[] = [
 
 /** How the MCP tool process reaches this service during one turn (loopback inside the container, a per-turn token). */
 export interface ToolAccess { url: string; token: string }
-export interface RunInput { prompt: string; model: string; sessionId?: string | undefined; tools?: ToolAccess | undefined }
+export interface RunInput { prompt: string; model: string; sessionId?: string | undefined; tools?: ToolAccess | undefined; system?: string | undefined }
+
+/** The framed profile from the platform (spec 02.3): text only, bounded, no NUL. */
+export const SYSTEM_MAX = 8000;
+export const validSystem = (s: unknown): s is string => typeof s === "string" && s.length > 0 && s.length <= SYSTEM_MAX && !s.includes("\u0000");
 export type Runner = (input: RunInput, signal: AbortSignal) => AsyncIterable<TurnLine>;
 
 /** The environment the CLI gets: its own subscription token only. API keys and everything else are dropped. */
@@ -70,6 +74,8 @@ export function claudeArgs(input: RunInput): string[] {
   // The prompt goes through stdin, never argv. Headless runs cannot ask for permission, so the tools are an explicit allowlist (D29).
   return ["-p", "--output-format", "stream-json", "--verbose", "--allowedTools", ALLOWED_TOOLS.join(","), "--model", input.model,
     ...(input.sessionId ? ["--resume", input.sessionId] : []),
+    // Appended on every call, resumed ones too, so the current profile always applies. argv without a shell: no quoting issues.
+    ...(input.system !== undefined ? (validSystem(input.system) ? ["--append-system-prompt", input.system] : (() => { throw new Error("invalid system text"); })()) : []),
     ...(input.tools ? ["--mcp-config", JSON.stringify({ mcpServers: { orcie: { command: "node", args: [MCP_SERVER_PATH], env: { ORCIE_TOOL_URL: input.tools.url, ORCIE_TURN_TOKEN: input.tools.token } } } })] : [])];
 }
 

@@ -5,7 +5,7 @@ import { CreateAgentForm } from "../src/CreateAgentForm";
 import { CreateRoomForm } from "../src/CreateRoomForm";
 import type { AgentView } from "../src/contract";
 
-const agent = (id: string, name: string): AgentView => ({ id, name, kind: "container", providerId: "fake", model: "m", status: "idle", role: "worker", resources: { cpus: 1, memoryMb: 2048 }, dmId: `dm-${id}` });
+const agent = (id: string, name: string): AgentView => ({ id, name, kind: "container", providerId: "fake", model: "m", status: "idle", role: "worker", resources: { cpus: 1, memoryMb: 2048 }, dmId: `dm-${id}`, profile: { role: "", description: "", instructions: "" } });
 
 describe("CreateAgentForm", () => {
   it("submits the closed body with the chosen provider", async () => {

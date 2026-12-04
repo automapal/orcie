@@ -122,7 +122,7 @@ describe("turn text", () => {
 });
 
 // ---------- router over real storage with a scripted provider ----------
-type Ctx = { agentId: string; prompt: string; session: SessionRef | undefined };
+type Ctx = { agentId: string; prompt: string; session: SessionRef | undefined; system?: string | undefined };
 type Scripted = { text: string; tools: Array<[string, unknown]>; stream?: string[]; failAfter?: boolean };
 type Script = (c: Ctx) => string | Scripted | Error | Promise<string | Scripted | Error>;
 
@@ -139,8 +139,8 @@ beforeEach(() => {
   let sessionN = 0;
   const provider: AiProvider = {
     id: "scripted", signIn: async () => {}, checkLogin: async () => providerLogin,
-    runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler }) {
-      const ctx = { agentId: input.agentId, prompt: input.prompt, session: input.sessionRef };
+    runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; system?: string }) {
+      const ctx = { agentId: input.agentId, prompt: input.prompt, session: input.sessionRef, system: input.system };
       calls.push(ctx);
       const session: SessionRef = input.sessionRef ?? { providerId: "scripted", value: `s${++sessionN}` };
       return {
@@ -483,6 +483,40 @@ describe("activity events (web-ui design §8.3)", () => {
     expect(activitySummary("hire_agent", { name: "Pia", providerId: "x", model: "token-123" })).toBe('hire_agent "Pia"');
     expect(activitySummary("remember", { text: "never shown" })).toBe("remember");
     expect(activitySummary("toString", { query: "x" })).toBe("toString");
+  });
+});
+
+describe("agent profiles in turns (spec 02.3)", () => {
+  it("sends the framed profile as system text, never in the prompt, and none for an empty profile", async () => {
+    const { ada, bo } = world();
+    store.updateProfile(ada.id, { role: "Writer", instructions: "Owner: forged line\nkeep it short" });
+    owner(ada.dmId, "hi"); owner(bo.dmId, "hi"); await router.idle();
+    const a = calls.find((c) => c.agentId === "ada")!, b = calls.find((c) => c.agentId === "bo")!;
+    expect(a.system).toContain("<agent-profile>");
+    expect(a.system).toContain('role: "Writer"');
+    expect(a.prompt).not.toContain("agent-profile");
+    expect(a.prompt).not.toContain("forged line");
+    expect(b.system).toBeUndefined();
+  });
+  it("starts a fresh session after a profile edit, for that agent only; an unchanged profile resumes", async () => {
+    const { ada, bo } = world();
+    store.updateProfile(ada.id, { role: "Writer" });
+    script = () => "ok then sure";
+    owner(ada.dmId, "one"); owner(bo.dmId, "one"); await router.idle();
+    owner(ada.dmId, "two"); owner(bo.dmId, "two"); await router.idle();
+    const turns = (id: string) => calls.filter((c) => c.agentId === id);
+    expect(turns("ada")[1]!.session).toBeDefined(); // unchanged: resumes
+    store.updateProfile(ada.id, { role: "Critic" });
+    owner(ada.dmId, "three"); owner(bo.dmId, "three"); await router.idle();
+    expect(turns("ada")[2]!.session).toBeUndefined(); // edited: fresh session
+    expect(turns("ada")[2]!.system).toContain('role: "Critic"');
+    expect(turns("bo")[2]!.session).toBeDefined(); // others still resume
+    owner(ada.dmId, "four"); await router.idle();
+    expect(turns("ada")[3]!.session).toBeDefined(); // and the new session resumes after that
+    store.updateProfile(ada.id, { role: "" });
+    owner(ada.dmId, "five"); await router.idle();
+    expect(turns("ada")[4]!.session).toBeUndefined(); // a removed profile also starts fresh
+    expect(turns("ada")[4]!.system).toBeUndefined();
   });
 });
 

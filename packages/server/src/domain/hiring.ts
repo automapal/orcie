@@ -52,7 +52,7 @@ export function createHiring(d: {
         const maxPerTurn = d.caps?.perTurn ?? HIRE_CAPS.perTurn;
         if ((perTurn.get(ctx) ?? 0) >= maxPerTurn) return refuse(ctx, name, `at most ${maxPerTurn} hires in one turn`);
         perTurn.set(ctx, (perTurn.get(ctx) ?? 0) + 1);
-        const a = d.store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: parsed.value.model ?? caller.model, ...(parsed.value.resources ?? {}) });
+        const a = d.store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: parsed.value.model ?? caller.model, ...(parsed.value.resources ?? {}), ...(parsed.value.profile ? { profile: parsed.value.profile } : {}) });
         d.audit.record({ kind: "hr.hired", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `hired ${a.id}` }, d.clock.now());
         d.started?.(a.id);
         return `hired ${a.name} (id ${a.id}, ${a.cpus} CPU, ${a.memoryMb} MB); the owner can talk to it in its direct message ${a.dmId}`;

@@ -13,7 +13,7 @@ export type ScriptedReply = string | { text?: string; tools: Array<{ name: strin
 /** Scripted provider for CI: no Docker, no token. Replies "echo: <prompt>" and numbers its sessions. */
 export class FakeProvider implements AiProvider {
   login: LoginState = "ok";
-  readonly turns: Array<{ agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; sessionOut: string; onToolCall?: ToolHandler; toolResults: Array<{ name: string; ok: boolean; out: string }> }> = [];
+  readonly turns: Array<{ agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; system?: string; sessionOut: string; onToolCall?: ToolHandler; toolResults: Array<{ name: string; ok: boolean; out: string }> }> = [];
   /** Test control surface (served over HTTP only with the test flag): scripted replies and a gate for the next turn. */
   private scripted: ScriptedReply[] = [];
   private gate: { promise: Promise<void>; open: () => void } | undefined;
@@ -30,7 +30,7 @@ export class FakeProvider implements AiProvider {
   constructor(readonly id = "fake") {}
   async signIn() { this.login = "ok"; }
   async checkLogin() { return this.login; }
-  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler }) {
+  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string }) {
     const session: SessionRef = input.sessionRef ?? { providerId: this.id, value: `fake-session-${++this.n}` };
     const toolResults: Array<{ name: string; ok: boolean; out: string }> = [];
     this.turns.push({ ...input, sessionOut: session.value, toolResults });

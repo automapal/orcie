@@ -42,7 +42,7 @@ describe("session store", () => {
     s.put("ag", "dm", { providerId: "a", value: "s1" }, false);
     s.put("ag", "room", { providerId: "a", value: "s2" }, true);
     expect(s.get("ag", "dm")?.ref.value).toBe("s1");
-    expect(s.get("ag", "room")).toEqual({ ref: { providerId: "a", value: "s2" }, taintFresh: true });
+    expect(s.get("ag", "room")).toEqual({ ref: { providerId: "a", value: "s2" }, taintFresh: true, profileHash: "" });
     expect(s.get("other", "dm")).toBeUndefined();
     s.put("ag", "dm", { providerId: "a", value: "s3" }, false);
     expect(s.get("ag", "dm")?.ref.value).toBe("s3");

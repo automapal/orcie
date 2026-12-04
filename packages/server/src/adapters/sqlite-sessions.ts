@@ -16,16 +16,18 @@ export function openSqliteSessions(dataDir: string, workspaceId: string): Sessio
       provider_id TEXT NOT NULL, session_ref TEXT NOT NULL, taint_fresh INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (workspace_id, agent_id, conversation_id));
   `);
+  // The profile frame a session was made under (spec 02.3); sessions from before profiles had none.
+  if (!(db.prepare("PRAGMA table_info(sessions)").all() as Array<{ name: string }>).some((c) => c.name === "profile_hash")) db.exec("ALTER TABLE sessions ADD COLUMN profile_hash TEXT NOT NULL DEFAULT ''");
   return {
     get(agentId, conversationId) {
-      const r = db.prepare("SELECT provider_id, session_ref, taint_fresh FROM sessions WHERE workspace_id=? AND agent_id=? AND conversation_id=?")
-        .get(workspaceId, agentId, conversationId) as { provider_id: string; session_ref: string; taint_fresh: number } | undefined;
-      return r && { ref: { providerId: r.provider_id, value: r.session_ref }, taintFresh: r.taint_fresh === 1 };
+      const r = db.prepare("SELECT provider_id, session_ref, taint_fresh, profile_hash FROM sessions WHERE workspace_id=? AND agent_id=? AND conversation_id=?")
+        .get(workspaceId, agentId, conversationId) as { provider_id: string; session_ref: string; taint_fresh: number; profile_hash: string } | undefined;
+      return r && { ref: { providerId: r.provider_id, value: r.session_ref }, taintFresh: r.taint_fresh === 1, profileHash: r.profile_hash };
     },
-    put(agentId, conversationId, ref, taintFresh) {
-      db.prepare(`INSERT INTO sessions (workspace_id, agent_id, conversation_id, provider_id, session_ref, taint_fresh) VALUES (?,?,?,?,?,?)
-        ON CONFLICT (workspace_id, agent_id, conversation_id) DO UPDATE SET provider_id=excluded.provider_id, session_ref=excluded.session_ref, taint_fresh=excluded.taint_fresh`)
-        .run(workspaceId, agentId, conversationId, ref.providerId, ref.value, taintFresh ? 1 : 0);
+    put(agentId, conversationId, ref, taintFresh, profileHash = "") {
+      db.prepare(`INSERT INTO sessions (workspace_id, agent_id, conversation_id, provider_id, session_ref, taint_fresh, profile_hash) VALUES (?,?,?,?,?,?,?)
+        ON CONFLICT (workspace_id, agent_id, conversation_id) DO UPDATE SET provider_id=excluded.provider_id, session_ref=excluded.session_ref, taint_fresh=excluded.taint_fresh, profile_hash=excluded.profile_hash`)
+        .run(workspaceId, agentId, conversationId, ref.providerId, ref.value, taintFresh ? 1 : 0, profileHash);
     },
     end(agentId, conversationId) {
       db.prepare("DELETE FROM sessions WHERE workspace_id=? AND agent_id=? AND conversation_id=?").run(workspaceId, agentId, conversationId);

@@ -18,6 +18,11 @@ export const TOOLS: readonly ToolDef[] = [
       providerId: str("AI provider id; defaults to your own.", 40),
       model: str("Model name; defaults to your own.", 80),
       resources: { type: "object", properties: { cpus: { type: "number", minimum: 0.25 }, memoryMb: { type: "integer", minimum: 256 } }, required: ["cpus", "memoryMb"], additionalProperties: false },
+      profile: { type: "object", description: "What the new agent is for, from the owner's request. It becomes the agent's standing brief.", properties: {
+        role: str("Job title, up to 60 characters.", 60),
+        description: str("One or two sentences on what the agent does, up to 200 characters.", 200),
+        instructions: str("How it should work, up to 4000 characters.", 4000),
+      }, additionalProperties: false },
     }, required: ["name"], additionalProperties: false } },
   { name: "create_room", description: "HR only. Create a room with existing agents when the owner asked for it in your direct message.",
     inputSchema: { type: "object", properties: {

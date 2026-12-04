@@ -25,6 +25,25 @@ export interface AgentView {
   readonly resources: AgentResources;
   /** The owner's DM with this agent. */
   readonly dmId: string;
+  /** Always present; a field never set is "". */
+  readonly profile: AgentProfile;
+}
+
+/**
+ * What the agent is for (spec 02.3). Plain text, set by the owner or by HR when it hires; it goes into the agent's system
+ * instructions inside a labelled frame and never carries owner authority or widens tools.
+ */
+export interface AgentProfile {
+  readonly role: string;
+  readonly description: string;
+  readonly instructions: string;
+}
+/** Longest value of each profile field, in characters. Longer is refused with 400, nothing saved. */
+export const PROFILE_LIMITS = { role: 60, description: 200, instructions: 4000 } as const;
+
+/** PATCH /api/agents/:id, owner only, CSRF. Closed body: only `profile`, with any of its three fields; a field left out is unchanged. */
+export interface UpdateAgentBody {
+  readonly profile: Partial<AgentProfile>;
 }
 
 /** POST /api/agents. Closed body. The server derives the id and creates the owner DM. */
@@ -35,6 +54,8 @@ export interface CreateAgentBody {
   readonly model?: string;
   /** Defaults to 1 CPU and 2 GB. Refused above what the host can give. */
   readonly resources?: AgentResources;
+  /** Optional; fields left out are "". */
+  readonly profile?: Partial<AgentProfile>;
 }
 
 /** POST /api/rooms. Closed body. */
