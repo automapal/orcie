@@ -10,6 +10,8 @@ type Agent = { id: string; name: string; dmId: string; role: string; profile: { 
 const agents = async (page: Page) => ((await (await page.request.get("/api/agents")).json()) as { agents: Agent[] }).agents;
 const MARKUP = `<img src=x onerror="window.__pwned=1"><b>bold</b>`;
 
+/** This run's own agent, so data left in .data/e2e by an earlier run never stands in for it. */
+const formName = `Form${letters()}`;
 test.describe.configure({ mode: "serial" });
 test.beforeAll(async () => { expect((await control("POST", "/api/test/clock", { advanceMs: 61 * 60 * 1000 })).status).toBe(200); });
 
@@ -27,7 +29,7 @@ test("Hire opens HR's DM with the box focused and pre-filled; there is no hire f
 
 test("profile editor: counters count characters, over the limit blocks Save, and markup stays text", async ({ page }) => {
   const session = await signInAsOwner(page.request);
-  const name = `Form${letters()}`;
+  const name = formName;
   const made = await page.request.post("/api/agents", { headers: { [CSRF]: session.csrfToken }, data: { name, providerId: "fake" } });
   expect(made.status()).toBe(201);
   const a = (await agents(page)).find((x) => x.name === name)!;
@@ -58,7 +60,7 @@ test("profile editor: counters count characters, over the limit blocks Save, and
 
 test("the editor sends only changed fields, updates the header, clears with an empty field, and HR has it too", async ({ page }) => {
   await signInAsOwner(page.request);
-  const a = (await agents(page)).find((x) => x.name.startsWith("Form"))!;
+  const a = (await agents(page)).find((x) => x.name === formName)!;
   await page.goto(`/c/${a.dmId}`);
   await page.getByTestId("edit-profile").click();
   await expect(page.getByTestId("profile-form")).toBeVisible();
@@ -85,7 +87,7 @@ test("the editor sends only changed fields, updates the header, clears with an e
 
 test("a server refusal with profile_too_long marks the named field and says so in the client's words", async ({ page }) => {
   await signInAsOwner(page.request);
-  const a = (await agents(page)).find((x) => x.name.startsWith("Form"))!;
+  const a = (await agents(page)).find((x) => x.name === formName)!;
   await page.route(`**/api/agents/${a.id}`, (route) => route.request().method() === "PATCH"
     ? route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "<b>server text</b>", code: "profile_too_long", field: "instructions" }) })
     : route.continue());
@@ -102,7 +104,7 @@ test("a server refusal with profile_too_long marks the named field and says so i
 test("at 390 px the editor fits with no sideways scroll", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await signInAsOwner(page.request);
-  const a = (await agents(page)).find((x) => x.name.startsWith("Form"))!;
+  const a = (await agents(page)).find((x) => x.name === formName)!;
   await page.goto(`/c/${a.dmId}`);
   await page.getByTestId("edit-profile").click();
   await expect(page.getByTestId("profile-form")).toBeVisible();
@@ -114,7 +116,7 @@ test("at 390 px the editor fits with no sideways scroll", async ({ page }) => {
 
 test("from a room's member list: each member shows its role, and Profile edits that agent only", async ({ page }) => {
   const session = await signInAsOwner(page.request);
-  const a = (await agents(page)).find((x) => x.name.startsWith("Form"))!;
+  const a = (await agents(page)).find((x) => x.name === formName)!;
   const room = (await (await page.request.post("/api/rooms", { data: { title: `profile room ${letters()}`, agentIds: [a.id, "echo"] }, headers: { "x-csrf-token": session.csrfToken } })).json()) as { id: string };
   const echoBefore = (await agents(page)).find((x) => x.id === "echo")!.profile;
   await page.goto(`/c/${room.id}`);
