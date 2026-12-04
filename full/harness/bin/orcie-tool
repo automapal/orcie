@@ -1,0 +1,78 @@
+#!/bin/bash
+# Shared client for the orcie agent API (authenticated with this agent's own token; the server decides who is calling).
+# Used through the names remember / recall / read_room (symlinks to this file).
+call() { curl -s --max-time 1000 -X POST "${ORCIE_SERVER:-http://host.docker.internal:8081}$1" -H 'content-type: application/json' -H "Authorization: Bearer ${ORCIE_AGENT_TOKEN}" -H "X-Orcie-Conversation: ${ORCIE_CONVERSATION}" -d "$2"; }
+case "${ORCIE_TOOL:-$(basename "$0")}" in
+  remember) [ $# -ge 1 ] || { echo 'usage: remember "<note>"' >&2; exit 1; }
+    call /memory/remember "$(node -e 'console.log(JSON.stringify({text:process.argv[1]}))' "$*")" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log(j.error?"error: "+j.error:"saved")})' ;;
+  recall) [ $# -ge 1 ] || { echo 'usage: recall "<what to look for>"' >&2; exit 1; }
+    call /memory/recall "$(node -e 'console.log(JSON.stringify({query:process.argv[1]}))' "$*")" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log(j.error?"error: "+j.error:j.text)})' ;;
+  read_room) [ $# -ge 1 ] || { echo 'usage: read_room "<#room | dm:name | conversation id>" [count]' >&2; exit 1; }
+    call /rooms/read "$(node -e 'console.log(JSON.stringify({room:process.argv[1],limit:Number(process.argv[2])||30}))' "$1" "$2")" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log(j.error?"error: "+j.error:j.text)})' ;;
+  browser_help) [ $# -ge 1 ] || { echo 'usage: browser_help "<what you need the human to do in the browser>"' >&2; exit 1; }
+    call /browser/request "$(node -e 'console.log(JSON.stringify({reason:process.argv[1]}))' "$*")" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log(j.error?"error: "+j.error:j.text)})' ;;
+  promise) sub="${1:-list}"; [ $# -ge 1 ] && shift
+    case "$sub" in
+      add) [ $# -ge 1 ] || { echo 'usage: promise add "<what you promised>"' >&2; exit 1; }; body="$(node -e 'console.log(JSON.stringify({text:process.argv[1]}))' "$*")"; ep=/promises/add ;;
+      list) body="$(node -e 'console.log(JSON.stringify({status:process.argv[1]||"active"}))' "$1")"; ep=/promises/list ;;
+      done|cancel) [ $# -ge 1 ] || { echo "usage: promise $sub <id> [note]" >&2; exit 1; }; id="$1"; shift; st=$sub; [ "$sub" = cancel ] && st=cancelled; body="$(node -e 'console.log(JSON.stringify({id:Number(process.argv[1]),status:process.argv[2],note:process.argv[3]||undefined}))' "$id" "$st" "$*")"; ep=/promises/update ;;
+      *) echo 'usage: promise add "<text>" | promise list [active|done|cancelled|all] | promise done <id> [note] | promise cancel <id> [note]' >&2; exit 1 ;;
+    esac
+    call "$ep" "$body" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log(j.error?"error: "+j.error:j.text)})' ;;
+  remind_me) [ $# -ge 2 ] || { echo 'usage: remind_me <when> "<note: what to do>"   (when: 20m, 2h, 1d, or a UTC time like 2026-11-17T14:10Z; 1 minute to 14 days ahead)' >&2; exit 1; }; w="$1"; shift
+    call /reminders/add "$(node -e 'console.log(JSON.stringify({when:process.argv[1],note:process.argv[2]}))' "$w" "$*")" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log(j.error?"error: "+j.error:j.text)})' ;;
+  list_reminders) call /reminders/list '{}' | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log(j.error?"error: "+j.error:j.text)})' ;;
+  cancel_reminder) [ $# -ge 1 ] || { echo 'usage: cancel_reminder <id>' >&2; exit 1; }
+    call /reminders/cancel "$(node -e 'console.log(JSON.stringify({id:Number(process.argv[1])}))' "$1")" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log(j.error?"error: "+j.error:j.text)})' ;;
+  vault) sub="${1:-list}"; [ $# -ge 1 ] && shift # passwords the user shared with this agent: vault list | vault get <service>
+    case "$sub" in
+      list) ep=/vault/list; body='{}' ;;
+      get) [ $# -ge 1 ] || { echo 'usage: vault get "<service>"' >&2; exit 1; }; ep=/vault/get; body="$(node -e 'console.log(JSON.stringify({service:process.argv[1]}))' "$*")" ;;
+      *) echo 'usage: vault list | vault get "<service>"' >&2; exit 1 ;;
+    esac
+    call "$ep" "$body" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log(j.error?"error: "+j.error:j.text)})' ;;
+  share_file) [ $# -ge 1 ] && [ -f "$1" ] || { echo 'usage: share_file <path> ["caption"]' >&2; exit 1; }
+    f="$1"; shift; body="$(node -e 'const fs=require("fs"),p=require("path");const f=process.argv[1];console.log(JSON.stringify({name:p.basename(f),data:fs.readFileSync(f).toString("base64"),caption:process.argv[2]||""}))' "$f" "$*")"
+    printf '%s' "$body" | curl -s --max-time 300 -X POST "${ORCIE_SERVER:-http://host.docker.internal:8081}/files/upload" -H 'content-type: application/json' -H "Authorization: Bearer ${ORCIE_AGENT_TOKEN}" -H "X-Orcie-Conversation: ${ORCIE_CONVERSATION}" --data-binary @- | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log(j.error?"error: "+j.error:j.text)})' ;;
+  fetch_file) [ $# -ge 1 ] || { echo 'usage: fetch_file <id> [save-as-path]' >&2; exit 1; }
+    call /files/get "$(node -e 'console.log(JSON.stringify({id:process.argv[1]}))' "$1")" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);if(j.error){console.log("error: "+j.error);process.exit(1)}const fs=require("fs"),p=require("path");const dest=process.argv[1]||p.join(process.env.ORCIE_FILES_DEST||"/data/workspace/files",j.name);fs.mkdirSync(p.dirname(dest),{recursive:true});fs.writeFileSync(dest,Buffer.from(j.dataBase64,"base64"));console.log("saved to "+dest)})' "$2" ;;
+  send_message) [ $# -ge 2 ] || { echo 'usage: send_message "<user | #room | agent>" "<text>"' >&2; exit 1; }
+    t="$1"; shift
+    call /send_message "$(node -e 'console.log(JSON.stringify({to:process.argv[1],text:process.argv[2]}))' "$t" "$*")" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log(j.error?"error: "+j.error:j.text)})' ;;
+  hire) # the starter HR agent only (the server refuses everyone else): hire list | hire new <name> [--model m] < profile.json | hire room "<title>" [--sequential] <member>...
+    out() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let j;try{j=JSON.parse(s)}catch{console.log("error: bad reply from the server");process.exit(1)}console.log(j.error?"error: "+j.error:j.text)})'; }
+    sub="${1:-}"; [ $# -ge 1 ] && shift
+    case "$sub" in
+      list) call /hr/list '{}' | out ;;
+      new) [ $# -ge 1 ] || { echo 'usage: hire new <name> [--model <model>] < profile.json' >&2; exit 1; }; nm="$1"; shift; model=""
+        while [ $# -gt 0 ]; do case "$1" in --model) model="$2"; shift 2 ;; *) echo "unknown option $1" >&2; exit 1 ;; esac; done
+        body="$(node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let p;try{p=JSON.parse(s)}catch(e){console.error("error: the profile on stdin is not valid JSON");process.exit(1)}const o={name:process.argv[1],profile:p};if(process.argv[2])o.model=process.argv[2];console.log(JSON.stringify(o))})' "$nm" "$model")" || exit 1
+        call /hr/hire "$body" | out ;;
+      room) [ $# -ge 1 ] || { echo 'usage: hire room "<title>" [--sequential] <member>...' >&2; exit 1; }; title="$1"; shift; mode=parallel; members=()
+        for a in "$@"; do [ "$a" = "--sequential" ] && mode=sequential || members+=("$a"); done
+        call /hr/room "$(node -e 'console.log(JSON.stringify({title:process.argv[1],mode:process.argv[2],members:process.argv.slice(3)}))' "$title" "$mode" "${members[@]}")" | out ;;
+      edit) [ $# -ge 1 ] || { echo 'usage: hire edit <name> < changes.json   (only the profile keys to change)' >&2; exit 1; }; nm="$1"
+        body="$(node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let p;try{p=JSON.parse(s)}catch(e){console.error("error: the changes on stdin are not valid JSON");process.exit(1)}console.log(JSON.stringify({name:process.argv[1],profile:p}))})' "$nm")" || exit 1
+        call /hr/edit "$body" | out ;;
+      add|remove) [ $# -ge 2 ] || { echo "usage: hire $sub \"<room>\" <member>..." >&2; exit 1; }; rm_="$1"; shift
+        call /hr/$sub "$(node -e 'console.log(JSON.stringify({room:process.argv[1],members:process.argv.slice(2)}))' "$rm_" "$@")" | out ;;
+      *) echo 'usage: hire list | hire new <name> [--model <model>] < profile.json | hire room "<title>" [--sequential] <member>... | hire add|remove "<room>" <member>... | hire edit <name> < changes.json' >&2; exit 1 ;;
+    esac ;;
+  ask_owner) # ask the owner for a decision, an approval or input; returns at once (the answer arrives as a message in your DM)
+    [ $# -ge 2 ] || { cat >&2 <<'USAGE'
+usage: ask_owner <decision|approval|input> "<title>" [--body "<details>"] [--option "<label>"]... [--urgency low|normal|high] [--action "<the exact action to approve>"] [--ref task:<id>|conv:<id>]
+  decision: 2 to 6 --option labels (the owner taps one or types a reply)   approval: --action is the exact thing you want to do   input: a free-text question
+  Plain text only. Never put passwords, tokens or keys in a request: the vault is the only place for those.
+USAGE
+      exit 1; }
+    body="$(node -e 'const a=process.argv.slice(1),o={kind:a[0],title:a[1]};const opts=[];for(let i=2;i<a.length;i+=2){const f=a[i],v=a[i+1];if(v===undefined){console.error("error: "+f+" needs a value");process.exit(1)}if(f==="--body")o.body=v;else if(f==="--option")opts.push(v);else if(f==="--urgency")o.urgency=v;else if(f==="--action")o.action=v;else if(f==="--ref")o.ref=v;else{console.error("error: unknown option "+f);process.exit(1)}}if(opts.length)o.options=opts;console.log(JSON.stringify(o))' "$@")" || exit 1
+    call /requests/ask "$body" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let j;try{j=JSON.parse(s)}catch{console.log("error: bad reply from the server");process.exit(1)}if(j.error){console.log("error: "+j.error);process.exit(1)}console.log(j.existing?`already open as request #${j.id}; no new request was made. Keep working; the answer arrives as a message in your DM.`:`request #${j.id} sent to the owner. Keep working on other things; the answer arrives as a message in your DM ([answer to request #${j.id} ...]). Check it with: check_request ${j.id}`)})' ;;
+  check_request) [ $# -ge 1 ] || { echo 'usage: check_request <id>' >&2; exit 1; }
+    call /requests/check "$(node -e 'console.log(JSON.stringify({id:Number(process.argv[1])}))' "$1")" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let j;try{j=JSON.parse(s)}catch{console.log("error: bad reply from the server");process.exit(1)}if(j.error){console.log("error: "+j.error);process.exit(1)}const a=j.answer;console.log(`request #${j.id}: ${j.state}`+(j.approval?` (approval: ${j.approval})`:"")+(a?`\nanswer: ${a.label?a.label+" (option "+a.choice+")":a.choice?"option "+a.choice:""}${a.text?(a.label||a.choice?" - ":"")+a.text:""}`:""))})' ;;
+  report_status) [ $# -ge 1 ] || { echo 'usage: report_status "<one line: what was done or where things stand>" ["<details>"]   (no answer needed; at most 1 per minute)' >&2; exit 1; }
+    t="$1"; shift
+    call /requests/status "$(node -e 'const o={title:process.argv[1]};if(process.argv[2])o.body=process.argv[2];console.log(JSON.stringify(o))' "$t" "$*")" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let j;try{j=JSON.parse(s)}catch{console.log("error: bad reply from the server");process.exit(1)}console.log(j.error?"error: "+j.error:"status posted for the owner (#"+j.id+")")})' ;;
+  use_approval) [ $# -ge 2 ] || { echo 'usage: use_approval <request id> "<the exact action text you asked to approve>"   (single use; the text must match byte for byte)' >&2; exit 1; }; id="$1"; shift
+    call /requests/use "$(node -e 'console.log(JSON.stringify({id:Number(process.argv[1]),action:process.argv[2]}))' "$id" "$*")" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let j;try{j=JSON.parse(s)}catch{console.log("error: bad reply from the server");process.exit(1)}if(j.error){console.log("not granted: "+j.error.replace(/^not granted: /,""));process.exit(1)}console.log("granted: you may do exactly that action now, once")})' ;;
+  *) echo "unknown tool" >&2; exit 1 ;;
+esac
