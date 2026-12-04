@@ -1,5 +1,7 @@
 # Orcie Cloud: namespaces, connections and network rooms
 
+> Sources: the owner's direction, the lead's D35 and our spec only.
+
 Status: direction from the owner; steps to be scheduled by the lead. The cloud only connects and routes. Every instance keeps running on its owner's own compute, and keeps its own data.
 
 ## C1. Namespaces and remote access

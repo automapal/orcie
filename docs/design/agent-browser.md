@@ -1,5 +1,7 @@
 # Agent web access and live browser (spec 07.1)
 
+> Sources: B1 to B4 as first written (0b4de38) were partly shaped by the study (virtual display, automation tool, screenshot fallback); the sidecar design, sandbox and later changes are the team's own work from our spec.
+
 Status: requested by the owner ("I need that capability"); priority before L2. Steps ship one at a time, each tested.
 
 ## B1. Read the public web (web search and fetch)

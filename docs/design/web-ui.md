@@ -1,5 +1,7 @@
 # Web UI: Slack-style workspace (L1.10)
 
+> Sources: shaped by the study (written around the time the old web UI was read for behaviour).
+
 Status: target for the web client, owned by automapal-commander. It describes behavior, not code. Basis: spec 08 §1 (layout, messages, live updates), spec 01 §8–9 (sidebar, typing, stop), spec 02 (agent controls), and the owner's direction ("Slack-like, showing the status of the conversation and of each agent").
 
 The rule for every screen: **at a glance, the owner can tell what each agent is doing and which conversations need them.**

@@ -1,5 +1,7 @@
 # Web UI, step two: the full local experience (owner request)
 
+> Sources: shaped by the study, plus the owner's direction.
+
 Status: owner direction ("similar to what we had, all local features the same, modern design like Slack"). Builds on `web-ui.md` (F1 to F4, done). Behaviour only; the look stays ours: modern, calm, Slack-like.
 
 ## U1. Sidebar

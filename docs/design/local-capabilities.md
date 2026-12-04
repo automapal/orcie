@@ -1,5 +1,7 @@
 # Local capabilities: vault, resources, lifecycle, browser
 
+> Sources: shaped by the study, plus the owner's direction.
+
 Status: owner priority ("bootstrap all the local capabilities"). These are behaviour descriptions and lessons, written for building from. Each section ships as its own steps, contract first, with QA's tests.
 
 Order: V (vault) and R (resources and disk) next to L2.1; then LC (lifecycle); the browser (B2 to B4, `agent-browser.md`) continues as planned.

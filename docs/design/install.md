@@ -1,5 +1,7 @@
 # Install without a clone: release package and Homebrew tap
 
+> Sources: the owner's direction and our spec only.
+
 Status: agreed with the owner. The tap stays private until the owner decides to publish.
 
 ## Goal
