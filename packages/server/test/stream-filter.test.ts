@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canSend, OWNER_VIEWER, type Viewer } from "../src/domain/stream-filter.js";
+import { canSend, eventForViewer, messageForViewer, OWNER_VIEWER, type Viewer } from "../src/domain/stream-filter.js";
 
 // A member who can see room-a only, which has agent ada; bo works elsewhere.
 const member: Viewer = { role: "member", canSeeConversation: (c) => c === "room-a", sharesAgent: (a) => a === "ada" };
@@ -36,5 +36,20 @@ describe("stream filter (web-ui design §8, §9)", () => {
     expect(canSend(member, { conversationId: "room-a" })).toBe(false);
     expect(canSend(member, { type: 5 })).toBe(false);
     expect(canSend(member, { type: "resync" })).toBe(true);
+  });
+});
+
+describe("tainted is for the owner only (MessageView, spec 04 section 5)", () => {
+  const tainted = { conversationId: "room-a", seq: 2, text: "from a member", tainted: true };
+  it("keeps the flag for the owner, on a message and on a message event", () => {
+    expect(messageForViewer(OWNER_VIEWER, tainted)).toEqual(tainted);
+    expect(eventForViewer(OWNER_VIEWER, { id: 3, type: "message", message: tainted })).toEqual({ id: 3, type: "message", message: tainted });
+  });
+  it("drops the flag for a member who may see the message, and sends nothing they may not see", () => {
+    expect(messageForViewer(member, tainted)).not.toHaveProperty("tainted");
+    const out = eventForViewer(member, { id: 3, type: "message", message: tainted });
+    expect(out).toEqual({ id: 3, type: "message", message: { conversationId: "room-a", seq: 2, text: "from a member" } });
+    expect(JSON.stringify(out)).not.toContain("tainted");
+    expect(eventForViewer(member, { id: 4, type: "message", message: { ...tainted, conversationId: "room-b" } })).toBeUndefined();
   });
 });

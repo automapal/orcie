@@ -15,6 +15,21 @@ export type Viewer =
 
 export const OWNER_VIEWER: Viewer = { role: "owner" };
 
+/** A message as this viewer may see it: `tainted` is for the owner only (MessageView, spec 04 section 5). */
+export function messageForViewer<M extends { readonly tainted?: boolean }>(viewer: Viewer, m: M): M {
+  if (viewer.role === "owner" || !("tainted" in m)) return m;
+  const { tainted: _drop, ...rest } = m;
+  return rest as M;
+}
+
+/** The event as written to this viewer's stream, or undefined when canSend refuses it. */
+export function eventForViewer(viewer: Viewer, event: Record<string, unknown>): Record<string, unknown> | undefined {
+  if (!canSend(viewer, event)) return undefined;
+  if (viewer.role === "owner" || event["type"] !== "message") return event;
+  const m = event["message"];
+  return typeof m === "object" && m !== null ? { ...event, message: messageForViewer(viewer, m as { tainted?: boolean }) } : event;
+}
+
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 
 /**

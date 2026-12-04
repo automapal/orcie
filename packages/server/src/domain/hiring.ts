@@ -10,14 +10,14 @@ export const HIRE_CAPS = { maxAgents: 40, perHour: 10, perTurn: 3 } as const;
 export type HireCaps = { maxAgents: number; perHour: number; perTurn?: number };
 
 /** Why a hire must be refused now, or undefined. Shared by HR's tool and the web route. */
-export function checkHireCaps(store: Pick<Store, "agents" | "agentsCreatedSince">, now: Date, caps: HireCaps = HIRE_CAPS): string | undefined {
+export function checkHireCaps(store: Pick<Store, "agents" | "agentsCreatedBetween">, now: Date, caps: HireCaps = HIRE_CAPS): string | undefined {
   return hireCapHit(store, now, caps)?.reason;
 }
 
 /** Which cap a hire hits now: "total" (the workspace is full) or "rate" (too many this hour). */
-export function hireCapHit(store: Pick<Store, "agents" | "agentsCreatedSince">, now: Date, caps: HireCaps = HIRE_CAPS): { cap: "total" | "rate"; reason: string } | undefined {
+export function hireCapHit(store: Pick<Store, "agents" | "agentsCreatedBetween">, now: Date, caps: HireCaps = HIRE_CAPS): { cap: "total" | "rate"; reason: string } | undefined {
   if (store.agents().length >= caps.maxAgents) return { cap: "total", reason: `this workspace can have at most ${caps.maxAgents} agents` };
-  if (store.agentsCreatedSince(new Date(now.getTime() - 3600_000)) >= caps.perHour) return { cap: "rate", reason: `at most ${caps.perHour} agents can be hired per hour; try again later` };
+  if (store.agentsCreatedBetween(new Date(now.getTime() - 3600_000), now) >= caps.perHour) return { cap: "rate", reason: `at most ${caps.perHour} agents can be hired per hour; try again later` };
   return undefined;
 }
 

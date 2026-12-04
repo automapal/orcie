@@ -58,7 +58,8 @@ export interface Store {
   /** Creates the HR agent (id "hr", DM "dm-hr") once; later calls return it unchanged. */
   ensureHr(providerId: string, model?: string): AgentRow;
   /** Agents created at or after this time (for the hourly hiring cap). */
-  agentsCreatedSince(since: Date): number;
+  /** Hires dated from `since` up to and including `until`; rows dated after `until` (a clock set back) never count. */
+  agentsCreatedBetween(since: Date, until: Date): number;
   /** Time of the agent's newest message, if any. */
   lastReplyAt(agentId: string): string | undefined;
   createRoom(input: { title: string; agentIds: readonly string[]; replyMode?: ReplyMode }): ConversationView | "no-agent";

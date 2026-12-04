@@ -79,8 +79,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     attachments: [],
     ...(r.parent_seq !== null ? { parentSeq: r.parent_seq } : {}),
     ...(r.client_message_id !== null ? { clientMessageId: r.client_message_id } : {}),
-    // Owner views only (events.ts): members see no conversation yet (L2.3), and their stream drops every message event.
-    ...(r.tainted === 1 ? { tainted: true } : {}),
+    ...(r.tainted ? { tainted: true } : {}), // owner views only: the HTTP layer and the stream filter drop it for anyone else
     ...(extra && r.parent_seq === null ? extra : {}),
   });
   const q = (sql: string) => db.prepare(sql);
@@ -183,8 +182,8 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       const r = q("SELECT MAX(created_at) AS t FROM messages WHERE workspace_id=? AND sender_id=? AND sender_role='agent'").get(workspaceId, agentId) as { t: string | null };
       return r.t ?? undefined;
     },
-    agentsCreatedSince(since) {
-      return (q("SELECT COUNT(*) AS n FROM agents WHERE workspace_id=? AND created_at >= ?").get(workspaceId, since.toISOString()) as { n: number }).n;
+    agentsCreatedBetween(since, until) {
+      return (q("SELECT COUNT(*) AS n FROM agents WHERE workspace_id=? AND created_at >= ? AND created_at <= ?").get(workspaceId, since.toISOString(), until.toISOString()) as { n: number }).n;
     },
     ensureHr(providerId, model) {
       const existing = this.agent("hr");

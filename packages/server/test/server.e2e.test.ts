@@ -1375,6 +1375,20 @@ describe("stream", () => {
     expect(after.filter((x) => x.type === "conversation")).toEqual([expect.objectContaining({ conversationId: "dm-echo", unread: 0 })]);
   });
 
+  it("the owner's message views carry tainted: true on untrusted messages (a member's post) and no flag on clean ones", async () => {
+    const s = await login();
+    await post("/api/conversations/dm-echo/messages", { text: "clean", clientMessageId: "tn1" }, s);
+    await srv.idle();
+    srv.store.append({ conversationId: "dm-echo", senderId: "m1", senderName: "Mia", senderRole: "member", text: "from a member" });
+    const msgs = (await j(await fetch(`${srv.url}/api/conversations/dm-echo/messages`, { headers: { cookie: s.cookie } }))).messages;
+    const by = (t: string) => msgs.find((m: any) => m.text === t);
+    expect(by("clean")).not.toHaveProperty("tainted");
+    expect(by("from a member")).toMatchObject({ tainted: true });
+    const seq = by("from a member").seq;
+    const events = await readEvents({ cookie: s.cookie, "last-event-id": "0" }, (e) => e.some((x) => x.type === "message" && x.message.seq === seq));
+    expect(events.find((x) => x.type === "message" && x.message.seq === seq).message).toMatchObject({ tainted: true });
+  });
+
   it("holds a scripted call with hold: true as a running tool until release, then ends it ok", async () => {
     const s = await login();
     const auth = { "content-type": "application/json", authorization: `Bearer ${serviceToken()}` };

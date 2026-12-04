@@ -17,7 +17,7 @@ import { openSqlitePeople, OWNER_ID, type Person } from "../sqlite-people.js";
 import { openFileCredentials } from "../file-credentials.js";
 import { createFakeIdp, createGoogleIdp, pkceChallenge, verifyIdToken, type IdentityProvider } from "../google-idp.js";
 import { preSigninCookie, preSigninCookieName, readCookie, sessionCookieAttrs, sessionCookieName } from "./cookies.js";
-import { canSend, OWNER_VIEWER, type Viewer } from "../../domain/stream-filter.js";
+import { eventForViewer, messageForViewer, OWNER_VIEWER, type Viewer } from "../../domain/stream-filter.js";
 import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
 import { cpus, totalmem } from "node:os";
@@ -423,7 +423,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const send1 = (id: number, json: string) => {
       let ev: unknown;
       try { ev = JSON.parse(json); } catch { return; }
-      if (typeof ev === "object" && ev !== null && canSend(viewer, ev as Record<string, unknown>)) res.write(frame(id, json));
+      if (typeof ev !== "object" || ev === null) return;
+      const out = eventForViewer(viewer, ev as Record<string, unknown>);
+      if (out) res.write(frame(id, out === ev ? json : JSON.stringify(out)));
     };
     const frame = (id: number, json: string) => `id: ${id}\ndata: ${json}\n\n`;
     const lastRaw = req.headers["last-event-id"];
@@ -492,6 +494,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
       const hit = registry.lookup(method, path);
       const session = sessionOf(req);
+      // Who reads a response: `tainted` and other owner-only fields are dropped for anyone else (spec 04 section 5).
+      const reqViewer = (): Viewer => (session?.person.role === "owner" ? OWNER_VIEWER : { role: "member", canSeeConversation: () => false, sharesAgent: () => false });
       // The 2FA gate (spec 04 section 2): a session that must pass the second factor and has not gets only the refusal, on
       // every owner or viewer route and on unknown ones, before anything else is looked at. Session, sign-out and the 2FA
       // routes stay open; routes that never use a session (health, local sign-in, test controls) are not affected.
@@ -867,7 +871,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           });
           if (!msgs) return notFound(res);
           store.markRead(id!);
-          return send(res, 200, { messages: msgs });
+          return send(res, 200, { messages: msgs.map((m) => messageForViewer(reqViewer(), m)) });
         }
         case "POST /api/conversations/:id/messages": {
           const body = await readJson(req);
@@ -882,13 +886,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           });
           if (r.status === "no-conversation" || r.status === "no-parent") return notFound(res);
           if (r.status === "created" && r.message.parentSeq === undefined) router.onMessage(id!, { senderId: r.message.senderId, senderRole: "owner", text: parsed.value.text });
-          return send(res, r.status === "created" ? 201 : 200, { message: r.message, ...(r.thread ? { thread: r.thread } : {}) });
+          return send(res, r.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), r.message), ...(r.thread ? { thread: r.thread } : {}) });
         }
         case "GET /api/conversations/:id/threads/:seq": {
           const seq = Number(hit.params["seq"]);
           if (!isValidSeq(seq)) return notFound(res);
           const t = store.thread(id!, seq);
-          return t ? send(res, 200, t) : notFound(res);
+          const v = reqViewer();
+          return t ? send(res, 200, { parent: messageForViewer(v, t.parent), replies: t.replies.map((m) => messageForViewer(v, m)) }) : notFound(res);
         }
         case "GET /api/providers": {
           // Only the id and whether it can run a turn; never why a login failed.

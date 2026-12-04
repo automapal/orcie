@@ -189,11 +189,21 @@ describe("HR hiring: each guard holds on its own (QA)", () => {
 describe("hiring caps (spec 02.3: 40 agents in total, 10 hires an hour, both configurable)", () => {
   it("refuses a hire past the hourly cap and audits it, then allows it an hour later", async () => {
     const { checkHireCaps } = await import("../src/domain/hiring.js");
-    const now = new Date("2026-12-03T12:00:00Z");
+    const now = new Date("2026-12-03T12:01:00Z"); // the store's clock dates the hires at 12:00:0x, just before now
     for (let i = 0; i < 9; i++) store.createAgent({ name: `A${i}`, providerId: "fake", model: "m" });
     // echo (seeded) + 9 just now: the seeded agent counts too, so 10 creations in the last hour
     expect(checkHireCaps(store, now, { maxAgents: 40, perHour: 10 })).toMatch(/hour/);
     expect(checkHireCaps(store, new Date(now.getTime() + 61 * 60_000 + 1), { maxAgents: 40, perHour: 10 })).toBeUndefined();
+  });
+  it("counts only hires from an hour ago up to now: rows dated after now (the clock set back) never count (QA, scenario31)", async () => {
+    const { checkHireCaps } = await import("../src/domain/hiring.js");
+    for (let i = 0; i < 9; i++) store.createAgent({ name: `C${i}`, providerId: "fake", model: "m" }); // dated 12:00:0x, 10 with echo
+    const caps = { maxAgents: 40, perHour: 10 };
+    expect(checkHireCaps(store, new Date("2026-12-03T12:30:00Z"), caps)).toMatch(/hour/);
+    // The clock goes back 30 minutes: the ten rows now lie in the future and no longer fill this hour.
+    expect(checkHireCaps(store, new Date("2026-12-03T11:30:00Z"), caps)).toBeUndefined();
+    // Exactly at a hire's time it counts (both ends are inclusive).
+    expect(store.agentsCreatedBetween(new Date("2026-12-03T11:00:00Z"), new Date("2026-12-03T12:00:00Z"))).toBe(1);
   });
   it("refuses past the total cap whatever the time", async () => {
     const { checkHireCaps } = await import("../src/domain/hiring.js");
