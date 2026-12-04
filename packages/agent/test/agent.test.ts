@@ -46,11 +46,14 @@ describe("claude invocation", () => {
     expect(off[off.indexOf("--disallowedTools") + 1]).toBe("WebSearch,WebFetch,mcp__browser");
     // The browser (B2): allowed and wired to the sidecar's socket only with web and browser both on; denied otherwise.
     const br = claudeArgs({ prompt: "p", model: "sonnet", web: true, browser: true });
-    expect(allowed(br)).toContain("mcp__browser");
-    expect(br).not.toContain("--disallowedTools");
+    expect(allowed(br)).toContain("mcp__browser__browser_navigate");
+    expect(allowed(br)).not.toContain("mcp__browser"); // by name, never the whole server
+    expect(allowed(br).filter((t) => t.startsWith("mcp__browser__"))).toHaveLength(22);
+    expect(allowed(br)).not.toContain("mcp__browser__browser_run_code_unsafe");
+    expect(br[br.indexOf("--disallowedTools") + 1]!.split(",")).toEqual(["mcp__browser__browser_run_code_unsafe", "mcp__browser__browser_file_upload", "mcp__browser__browser_drop"]);
     expect(JSON.parse(br[br.indexOf("--mcp-config") + 1]!).mcpServers.browser).toEqual({ command: "node", args: ["/app/dist/browser-pipe.js"] });
     for (const a of [claudeArgs({ prompt: "p", model: "sonnet", browser: true }), claudeArgs({ prompt: "p", model: "sonnet", web: true })]) {
-      expect(allowed(a)).not.toContain("mcp__browser");
+      expect(allowed(a).some((t) => t.startsWith("mcp__browser"))).toBe(false);
       expect(a[a.indexOf("--disallowedTools") + 1]!.split(",")).toContain("mcp__browser");
       expect(a).not.toContain("--mcp-config");
     }
@@ -58,6 +61,8 @@ describe("claude invocation", () => {
     expect(toolAllowed("mcp__browser__browser_navigate", true, false)).toBe(false);
     expect(toolAllowed("mcp__browser__browser_navigate", false, true)).toBe(false);
     expect(toolAllowed("mcp__browser__../x", true, true)).toBe(false);
+    // RCE-equivalent and file-sending tools are refused by the hook too, whatever the switches say (backend on 6709669).
+    for (const t of ["mcp__browser__browser_run_code_unsafe", "mcp__browser__browser_file_upload", "mcp__browser__browser_drop", "mcp__browser__browser_install"]) expect(toolAllowed(t, true, true), t).toBe(false);
     expect(parseClaudeLine(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "mcp__browser__browser_navigate", input: { url: "https://mail.example.com/x?token=1" } }] } })))
       .toEqual([{ type: "tool", name: "mcp__browser__browser_navigate", summary: "", host: "mail.example.com" }]);
     expect(validModel("--dangerously-skip-permissions")).toBe(false);

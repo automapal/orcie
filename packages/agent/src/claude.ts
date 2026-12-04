@@ -68,9 +68,20 @@ export const ALLOWED_TOOLS: readonly string[] = [
 
 /** The CLI's web tools, added to the allowlist only for an agent whose profile has web on (agent-browser B1). */
 export const WEB_TOOLS: readonly string[] = ["WebSearch", "WebFetch"];
-/** The browser MCP server's tools (agent-browser B2): allowed only for an agent with its browser on, denied otherwise. */
+/** The browser MCP server (agent-browser B2): only for an agent with its browser on; the whole server is denied otherwise. */
 export const BROWSER_SERVER = "mcp__browser";
-export const isBrowserTool = (tool: string) => tool.startsWith(`${BROWSER_SERVER}__`) && /^[a-z0-9_]{1,80}$/.test(tool.slice(BROWSER_SERVER.length + 2));
+/**
+ * Its tools, by name (backend on 6709669): never a prefix. Not browser_run_code_unsafe (code in the MCP server's process,
+ * RCE-equivalent), browser_file_upload or browser_drop (they send files from the sidecar to a page). The sidecar's bridge
+ * enforces the same list (packages/browser/src/main.mjs BROWSER_TOOLS).
+ */
+export const BROWSER_TOOLS: readonly string[] = ["browser_close", "browser_resize", "browser_console_messages", "browser_handle_dialog", "browser_emulate_media",
+  "browser_evaluate", "browser_find", "browser_fill_form", "browser_press_key", "browser_type", "browser_navigate", "browser_navigate_back",
+  "browser_network_requests", "browser_network_request", "browser_take_screenshot", "browser_snapshot", "browser_click", "browser_drag",
+  "browser_hover", "browser_select_option", "browser_tabs", "browser_wait_for"].map((t) => `${BROWSER_SERVER}__${t}`);
+/** Always denied by name, even with the browser on. */
+export const BROWSER_DENIED: readonly string[] = ["browser_run_code_unsafe", "browser_file_upload", "browser_drop"].map((t) => `${BROWSER_SERVER}__${t}`);
+export const isBrowserTool = (tool: string) => BROWSER_TOOLS.includes(tool);
 export const BROWSER_PIPE_PATH = "/app/dist/browser-pipe.js";
 
 /** How the MCP tool process reaches this service during one turn (loopback inside the container, a per-turn token). */
@@ -118,12 +129,12 @@ export function claudeArgs(input: RunInput): string[] {
   // The prompt goes through stdin, never argv. Headless runs cannot ask for permission, so the tools are an explicit allowlist (D29).
   // No user, project or local settings: the agent can write those files, so only managed settings (the hooks, D39) apply.
   const browser = input.web === true && input.browser === true;
-  const denied = [...(input.web === true ? [] : WEB_TOOLS), ...(browser ? [] : [BROWSER_SERVER])];
+  const denied = [...(input.web === true ? [] : WEB_TOOLS), ...(browser ? BROWSER_DENIED : [BROWSER_SERVER])];
   const servers: Record<string, unknown> = {
     ...(input.tools ? { orcie: { command: "node", args: [MCP_SERVER_PATH], env: { ORCIE_TOOL_URL: input.tools.url, ORCIE_TURN_TOKEN: input.tools.token } } } : {}),
     ...(browser ? { browser: { command: "node", args: [BROWSER_PIPE_PATH] } } : {}),
   };
-  return ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--allowedTools", [...ALLOWED_TOOLS, ...(input.web === true ? WEB_TOOLS : []), ...(browser ? [BROWSER_SERVER] : [])].join(","),
+  return ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--allowedTools", [...ALLOWED_TOOLS, ...(input.web === true ? WEB_TOOLS : []), ...(browser ? BROWSER_TOOLS : [])].join(","),
     ...(denied.length ? ["--disallowedTools", denied.join(",")] : []), "--model", input.model,
     ...(input.sessionId ? ["--resume", input.sessionId] : []),
     // Appended on every call, resumed ones too, so the current profile always applies. argv without a shell: no quoting issues.

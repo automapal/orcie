@@ -6,7 +6,7 @@ ARG NODE_IMAGE=node:22.23.4-slim
 FROM ${NODE_IMAGE}
 # Chromium and the display tools from the distribution. fonts-noto-cjk so Chinese and Japanese pages render.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends chromium xvfb x11vnc xdotool imagemagick fonts-noto-cjk fonts-noto-color-emoji \
+ && apt-get install -y --no-install-recommends chromium xvfb x11vnc imagemagick fonts-noto-cjk fonts-noto-color-emoji \
  && rm -rf /var/lib/apt/lists/*
 # The MCP server at the exact versions and integrity hashes in its lockfile; no install scripts, no browser download.
 COPY packages/browser/mcp/package.json packages/browser/mcp/package-lock.json /opt/mcp/

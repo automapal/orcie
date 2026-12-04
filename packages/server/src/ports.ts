@@ -256,6 +256,8 @@ export interface ContainerRuntime {
   engine?(): Promise<{ cpus: number; memoryMb: number } | undefined>;
   logs(agentId: string, tail: number): Promise<string>;
   exec(agentId: string, argv: readonly string[]): Promise<{ code: number; stdout: string; stderr: string }>;
+  /** Stops only the agent's browser sidecar, if it has one (pause); `ensure` starts it again. */
+  stopBrowser?(agentId: string): Promise<void>;
   /** One control command to the agent's browser sidecar (B3, B4); undefined when it has none. */
   browserControl?(agentId: string, command: Record<string, unknown>, timeoutMs?: number): Promise<Record<string, unknown> | undefined>;
 }

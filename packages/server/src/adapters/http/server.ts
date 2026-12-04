@@ -971,6 +971,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             if (on) {
               const n = router.pauseAll(); // flag first, so nothing new starts while the running turns are cancelled
               audit.record({ kind: "pause.on", detail: `cancelled ${n} running turn(s)` }, clock.now());
+              // Browsers stop while paused (backend on 6709669); the next turn after resuming starts them again.
+              for (const x of store.agents()) if (x.browser && opts.containers) void opts.containers.stopBrowser(x.id);
             } else {
               audit.record({ kind: "pause.off", detail: "resumed" }, clock.now());
               router.resumeAll();
@@ -1029,6 +1031,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             if (on) {
               const n = router.pauseAgent(a.id);
               audit.record({ kind: "agent.pause", agentId: a.id, detail: `cancelled ${n} running turn(s)` }, clock.now());
+              if (a.browser && opts.containers) void opts.containers.stopBrowser(a.id);
             } else {
               audit.record({ kind: "agent.resume", agentId: a.id, detail: "resumed" }, clock.now());
               router.wakeAgent(a.id);

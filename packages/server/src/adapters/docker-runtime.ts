@@ -187,7 +187,12 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec }):
       if (hadBrowser && !withBrowser) await removeBrowser(spec.agentId);
       return inspect(spec.agentId);
     },
-    async stop(agentId) { await must(["stop", await owned(agentId)]); },
+    async stop(agentId) {
+      // The browser stops with its agent (paused, halted, laid off): no live Chromium with logged-in sites left running
+      // (backend on 6709669). `ensure` starts both again.
+      if ((await lookup(agentId, "-browser")).kind === "ours") await exec(["stop", `${nameOf(agentId)}-browser`]);
+      await must(["stop", await owned(agentId)]);
+    },
     async stopAll() {
       // Selected by our label only (D34). Each is acted on by id, and the label is checked again on the id.
       const r = await exec(["ps", "--filter", `label=${label}`, "--format", "{{.ID}}"]);
@@ -205,6 +210,9 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec }):
       if (l.kind === "foreign") throw new Error("container runtime refused: a container with this name is not ours (D34)");
       if (l.kind === "ours") await exec(["rm", "--force", nameOf(agentId)]);
       await removeBrowser(agentId);
+    },
+    async stopBrowser(agentId) {
+      if ((await lookup(agentId, "-browser")).kind === "ours") await exec(["stop", `${nameOf(agentId)}-browser`]);
     },
     async browserControl(agentId, command, timeoutMs = 20_000) {
       if ((await lookup(agentId, "-browser")).kind !== "ours") return undefined;

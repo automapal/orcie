@@ -4,8 +4,8 @@
 // agent's container only. No token of the agent's is ever here; nothing is published.
 //
 // Ported from the legacy harness (harness/src/browser.ts: supervisor, CDP proxy, control state, screenshot and typing),
-// adapted under D38: Chromium keeps its sandbox, the debug port and VNC listen on this container's own loopback only, and
-// the agent reaches the MCP server through the socket instead of sharing a container with the browser.
+// adapted under D38: Chromium keeps its sandbox and is driven over --remote-debugging-pipe, so only this process holds raw
+// CDP; VNC is a Unix socket; the agent reaches the MCP server through the socket, and only the tools listed below.
 import { spawn, execFile } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
@@ -13,11 +13,22 @@ import { connect as netConnect, createServer as netServer, isIP } from "node:net
 import { lookup } from "node:dns/promises";
 import { upgrade } from "./ws-lite.mjs";
 
-const DISPLAY = ":99", CDP = 9222, PROXY = 9223, EGRESS = 3128;
+const DISPLAY = ":99", PROXY = 9223, EGRESS = 3128;
+const VNC_SOCK = "/tmp/orcie-vnc.sock";
 const PROFILE = "/browser/profile", DOWNLOADS = "/browser/downloads";
 const MCP_SOCK = "/sock/mcp.sock", CTL_SOCK = "/tmp/orcie-browser-ctl.sock";
 const MCP_CLI = "/opt/mcp/node_modules/@playwright/mcp/cli.js";
-const MAX_MCP = 4; // MCP sessions at once (one per running turn)
+const MAX_MCP = 1; // one MCP session (and so one CDP client) at a time: Chromium has one pipe
+
+/**
+ * The browser tools the agent may call (backend on 6709669). Not browser_run_code_unsafe (it runs code in the MCP server's
+ * process, RCE-equivalent), nor browser_file_upload or browser_drop (they send files from this container, the browser profile
+ * with its cookies included, to a page). The agent's CLI allowlist and hook list the same names; this bridge enforces it too.
+ */
+export const BROWSER_TOOLS = ["browser_close", "browser_resize", "browser_console_messages", "browser_handle_dialog", "browser_emulate_media",
+  "browser_evaluate", "browser_find", "browser_fill_form", "browser_press_key", "browser_type", "browser_navigate", "browser_navigate_back",
+  "browser_network_requests", "browser_network_request", "browser_take_screenshot", "browser_snapshot", "browser_click", "browser_drag",
+  "browser_hover", "browser_select_option", "browser_tabs", "browser_wait_for"];
 const ACTIVE_WINDOW_MS = 60_000; // spec 07.1: a page command in the last 60 s makes the session active
 
 // ---- control (owner take-over, help requests) ----
@@ -27,13 +38,16 @@ const settle = () => { if (control.holder === "agent" && !control.pending) while
 const session = { id: 0, since: 0, lastCmd: 0, clients: 0 };
 const lastHost = { host: null };
 
-// CDP methods that are housekeeping, not the agent doing something on a page.
+// CDP methods that are housekeeping, not the agent doing something on a page (they do not make the session "active").
 const isSetup = (m) => /\.(enable|disable)$/.test(m) || /^(Target\.(setAutoAttach|setDiscoverTargets|getBrowserContexts|getTargets|getTargetInfo|attachToTarget|detachFromTarget|attachToBrowserTarget)|Browser\.(getVersion|setDownloadBehavior)|Runtime\.(runIfWaitingForDebugger|addBinding)|Page\.(setLifecycleEventsEnabled|addScriptToEvaluateOnNewDocument|getFrameTree|createIsolatedWorld)|Emulation\.|Network\.(setCacheDisabled|setExtraHTTPHeaders)|Log\.|Security\.|Inspector\.|Performance\.|Fetch\.)/.test(m);
 /**
- * While the owner holds control the agent may only look: housekeeping, screenshots, layout and the DOM and accessibility trees.
- * Everything else is refused, page scripts included (Runtime.evaluate can click and type too), not only Input.* (QA on 6709669).
+ * While the owner holds control the agent may only look (backend and QA on 6709669): turning domains on or off (not Fetch,
+ * which can answer the page's requests), finding targets, screenshots, layout, and the DOM and accessibility trees. Everything
+ * else is refused: input, navigation, tabs, page scripts (Runtime.evaluate, compileScript, runScript, callFunctionOn,
+ * Debugger.evaluateOnCallFrame), DOM writes, Target.sendMessageToTarget, Fetch.*, and scripts for the next page.
  */
-const readOnly = (m) => isSetup(m) || /^(Page\.(captureScreenshot|getLayoutMetrics|getNavigationHistory)|DOM\.(getDocument|describeNode|querySelector|querySelectorAll|getBoxModel|getOuterHTML|resolveNode|requestChildNodes)|Accessibility\.(getFullAXTree|getPartialAXTree|queryAXTree)|Target\.(getTargets|getTargetInfo))$/.test(m);
+const readOnly = (m) => (/^(Page|DOM|CSS|Accessibility|Runtime|Network|Log|Inspector|Performance|Security|Target|Emulation|Overlay)\.(enable|disable)$/.test(m))
+  || /^(Browser\.getVersion|Target\.(getTargets|getTargetInfo|getBrowserContexts|setDiscoverTargets|setAutoAttach|attachToTarget|detachFromTarget)|Runtime\.runIfWaitingForDebugger|Page\.(getFrameTree|captureScreenshot|getLayoutMetrics|getNavigationHistory)|DOM\.(getDocument|describeNode|querySelector|querySelectorAll|getBoxModel|getOuterHTML|resolveNode|requestChildNodes)|Accessibility\.(getFullAXTree|getPartialAXTree|queryAXTree))$/.test(m);
 export const blocked = (m) => !readOnly(m);
 const isActive = () => {
   if (control.holder === "human") return { active: true, reason: "human" };
@@ -63,57 +77,124 @@ function supervise(name, cmd, args, env = {}) {
 const chromiumArgs = () => {
   // A crash leaves lock files that stop the next start.
   try { for (const f of readdirSync(PROFILE)) if (f.startsWith("Singleton")) rmSync(`${PROFILE}/${f}`, { force: true }); } catch { /* none */ }
-  // The sandbox stays on (the container's seccomp profile allows its namespaces); never --no-sandbox.
-  // All traffic goes through the egress proxy below, loopback included (<-loopback>), and WebRTC cannot go around it. The
-  // agent cannot change these flags (QA on 6709669, point 3).
-  return [`--remote-debugging-port=${CDP}`, "--remote-debugging-address=127.0.0.1", `--user-data-dir=${PROFILE}`,
+  // The sandbox stays on (the container's seccomp profile allows its namespaces); never --no-sandbox. CDP over a pipe (fds 3
+  // and 4), never a TCP port. All traffic goes through the egress proxy below, loopback included, and WebRTC cannot go around it.
+  return ["--remote-debugging-pipe", `--user-data-dir=${PROFILE}`,
     `--proxy-server=http://127.0.0.1:${EGRESS}`, "--proxy-bypass-list=<-loopback>", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
     "--webrtc-ip-handling-policy=disable_non_proxied_udp", "--disable-quic",
     "--window-position=0,0", "--window-size=1280,800", "--no-first-run", "--no-default-browser-check", "--disable-dev-shm-usage",
     "--disable-infobars", "--hide-crash-restore-bubble", "--disable-session-crashed-bubble", "--password-store=basic", "about:blank"];
 };
-
-// ---- CDP proxy: every agent command passes here ----
-const fwd = (path, method = "GET") => new Promise((resolve, reject) => {
-  const r = httpRequest({ host: "127.0.0.1", port: CDP, path, method }, (x) => {
-    const c = []; x.on("data", (d) => c.push(d));
-    x.on("end", () => resolve({ status: x.statusCode ?? 502, body: Buffer.concat(c), type: String(x.headers["content-type"] ?? "application/json") }));
-  });
-  r.on("error", reject); r.end();
-});
 function hostOf(url) { try { const u = new URL(url); return /^https?:$/.test(u.protocol) ? u.hostname : null; } catch { return null; } }
+
+// ---- CDP hub: Chromium's one pipe, shared by this process and at most one agent client ----
+const cdp = { proc: null, buf: "", nextId: 1, pending: new Map(), client: null, clientSessions: new Set(), internalSessions: new Set(), version: null };
+function cdpWrite(msg) { if (cdp.proc?.stdio[3]?.writable) cdp.proc.stdio[3].write(`${JSON.stringify(msg)}\0`); }
+function onChromiumMessage(text) {
+  let j; try { j = JSON.parse(text); } catch { return; }
+  if (typeof j.id === "number") {
+    const p = cdp.pending.get(j.id); if (!p) return;
+    cdp.pending.delete(j.id);
+    if (p.internal) { j.error ? p.reject(new Error(j.error.message ?? "cdp error")) : p.resolve(j.result); return; }
+    if (j.result?.sessionId && p.client === cdp.client) cdp.clientSessions.add(j.result.sessionId);
+    p.client?.send(JSON.stringify({ ...j, id: p.origId }));
+    return;
+  }
+  // Events: never this process's own sessions to the client.
+  if (j.sessionId && cdp.internalSessions.has(j.sessionId)) return;
+  if (j.method === "Target.attachedToTarget" && j.params?.sessionId && !j.sessionId) cdp.clientSessions.add(j.params.sessionId);
+  if (j.method === "Target.detachedFromTarget" && j.params?.sessionId) { cdp.internalSessions.delete(j.params.sessionId); cdp.clientSessions.delete(j.params.sessionId); internal.pageSession = internal.pageSession === j.params.sessionId ? null : internal.pageSession; }
+  cdp.client?.send(text);
+}
+/** A command from this process (status, typing for the owner); never refused. */
+function cdpCall(method, params = {}, sessionId) {
+  return new Promise((resolve, reject) => {
+    if (!cdp.proc) return reject(new Error("the browser is not running"));
+    const id = cdp.nextId++;
+    const t = setTimeout(() => { cdp.pending.delete(id); reject(new Error("the browser did not answer")); }, 10_000);
+    cdp.pending.set(id, { internal: true, resolve: (r) => { clearTimeout(t); resolve(r); }, reject: (e) => { clearTimeout(t); reject(e); } });
+    cdpWrite({ id, method, params, ...(sessionId ? { sessionId } : {}) });
+  });
+}
+function startChromium() {
+  let delay = 1000;
+  const go = () => {
+    const p = spawn("chromium", chromiumArgs(), { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], env: { ...process.env, DISPLAY } });
+    cdp.proc = p; cdp.buf = ""; procs.set("chromium", p);
+    p.stdio[4].on("data", (d) => {
+      cdp.buf += d.toString();
+      let z; while ((z = cdp.buf.indexOf("\0")) >= 0) { const m = cdp.buf.slice(0, z); cdp.buf = cdp.buf.slice(z + 1); onChromiumMessage(m); }
+    });
+    p.stdio[3].on("error", () => {}); p.stdio[4].on("error", () => {});
+    const t = Date.now();
+    p.on("exit", () => {
+      cdp.proc = null; internal.pageSession = null; cdp.internalSessions.clear();
+      for (const [, q] of cdp.pending) q.internal ? q.reject(new Error("the browser restarted")) : undefined;
+      cdp.pending.clear(); cdp.client?.close();
+      delay = Date.now() - t > 20_000 ? 1000 : Math.min(delay * 2, 10_000); setTimeout(go, delay).unref();
+    });
+    p.on("error", () => {});
+    void cdpCall("Browser.getVersion").then((v) => { cdp.version = v; }, () => {});
+  };
+  go();
+}
+/** The agent's single CDP client (the MCP server), on this container's loopback: the HTTP discovery Playwright reads, then a WebSocket. */
 function startProxy() {
   const srv = createServer(async (req, res) => {
-    try {
-      const r = await fwd(req.url ?? "/", req.method);
-      res.writeHead(r.status, { "content-type": r.type });
-      res.end(r.type.includes("json") ? r.body.toString().replace(/127\.0\.0\.1:9222|localhost:9222/g, `127.0.0.1:${PROXY}`) : r.body);
-    } catch { res.writeHead(502); res.end(); }
+    const path = (req.url ?? "/").replace(/\/$/, "");
+    if (path === "/json/version") {
+      res.writeHead(200, { "content-type": "application/json" });
+      return res.end(JSON.stringify({ Browser: cdp.version?.product ?? "Chromium", "Protocol-Version": cdp.version?.protocolVersion ?? "1.3", webSocketDebuggerUrl: `ws://127.0.0.1:${PROXY}/devtools/browser/orcie` }));
+    }
+    res.writeHead(404); res.end();
   });
   srv.on("upgrade", (req, sock, head) => {
+    if (req.url !== "/devtools/browser/orcie") { sock.end("HTTP/1.1 404 Not Found\r\n\r\n"); return; }
+    // One MCP session at a time (MAX_MCP), so an older client still here is one whose session already ended: replace it.
+    cdp.client?.close();
     const client = upgrade(req, sock, head); if (!client) return;
-    const up = new WebSocket(`ws://127.0.0.1:${CDP}${req.url}`); up.binaryType = "arraybuffer";
-    const queue = [];
-    up.onopen = () => { for (const q of queue.splice(0)) up.send(q); };
-    up.onmessage = (e) => client.send(typeof e.data === "string" ? e.data : Buffer.from(e.data));
-    up.onclose = () => client.close(); up.onerror = () => client.close();
-    session.clients++;
-    client.onClose = () => { session.clients--; try { up.close(); } catch { /* gone */ } };
+    cdp.client = client; cdp.clientSessions.clear(); session.clients++;
+    client.onClose = () => {
+      session.clients--;
+      if (cdp.client !== client) return;
+      cdp.client = null;
+      for (const [id, q] of cdp.pending) if (!q.internal) cdp.pending.delete(id);
+      // What this client set up stays with Chromium (one pipe), so undo it: its sessions, auto-attach and discovery.
+      for (const sid of cdp.clientSessions) cdpCall("Target.detachFromTarget", { sessionId: sid }).catch(() => {});
+      cdp.clientSessions.clear();
+      cdpCall("Target.setAutoAttach", { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }).catch(() => {});
+      cdpCall("Target.setDiscoverTargets", { discover: false }).catch(() => {});
+    };
     client.onMessage = (m) => {
-      const text = m.data.toString();
-      let j; try { j = JSON.parse(text); } catch { j = undefined; }
-      const method = String(j?.method ?? "");
+      let j; try { j = JSON.parse(m.data.toString()); } catch { return; }
+      if (typeof j?.id !== "number" || typeof j.method !== "string") return;
+      const method = j.method;
       noteCommand(method);
       if (method === "Page.navigate" && typeof j?.params?.url === "string") lastHost.host = hostOf(j.params.url);
-      // Enforced here, not only hidden in the UI (spec 07.1): while the owner holds control the agent cannot act on pages.
+      // Enforced here, not only hidden in the UI (spec 07.1): while the owner holds control the agent can only look.
       if (control.holder === "human" && blocked(method)) {
         client.send(JSON.stringify({ id: j.id, ...(j.sessionId ? { sessionId: j.sessionId } : {}), error: { code: -32000, message: "The owner has taken control of this browser. Wait until they hand it back." } }));
         return;
       }
-      up.readyState === 1 ? up.send(text) : queue.push(text);
+      if (!cdp.proc) { client.send(JSON.stringify({ id: j.id, error: { code: -32000, message: "the browser is restarting" } })); return; }
+      const id = cdp.nextId++;
+      cdp.pending.set(id, { internal: false, client, origId: j.id });
+      cdpWrite({ ...j, id });
     };
   });
   srv.listen(PROXY, "127.0.0.1");
+}
+const internal = { pageSession: null };
+async function pageTarget() {
+  const { targetInfos } = await cdpCall("Target.getTargets");
+  return (targetInfos ?? []).find((t) => t.type === "page");
+}
+async function pageSessionId() {
+  if (internal.pageSession) return internal.pageSession;
+  const t = await pageTarget(); if (!t) throw new Error("no page is open");
+  const { sessionId } = await cdpCall("Target.attachToTarget", { targetId: t.targetId, flatten: true });
+  cdp.internalSessions.add(sessionId); internal.pageSession = sessionId;
+  return sessionId;
 }
 
 // ---- the MCP server, one process per connection on the shared socket ----
@@ -126,7 +207,31 @@ function startMcpBridge() {
     const child = spawn(process.execPath, [MCP_CLI, "--cdp-endpoint", `http://127.0.0.1:${PROXY}`, "--output-dir", DOWNLOADS], {
       stdio: ["pipe", "pipe", "ignore"], env: { PATH: process.env.PATH, HOME: "/tmp", DISPLAY },
     });
-    sock.pipe(child.stdin); child.stdout.pipe(sock);
+    // Only the listed tools: tools/list is filtered and a call to any other tool is answered with an error here.
+    let inBuf = "", outBuf = "";
+    sock.on("data", (d) => {
+      inBuf += d.toString();
+      let nl; while ((nl = inBuf.indexOf("\n")) >= 0) {
+        const line = inBuf.slice(0, nl); inBuf = inBuf.slice(nl + 1);
+        let j; try { j = JSON.parse(line); } catch { j = undefined; }
+        if (j?.method === "tools/call" && !BROWSER_TOOLS.includes(String(j.params?.name ?? ""))) {
+          sock.write(`${JSON.stringify({ jsonrpc: "2.0", id: j.id, error: { code: -32601, message: "that browser tool is not available" } })}\n`);
+          continue;
+        }
+        child.stdin.write(`${line}\n`);
+      }
+    });
+    child.stdout.on("data", (d) => {
+      outBuf += d.toString();
+      let nl; while ((nl = outBuf.indexOf("\n")) >= 0) {
+        let line = outBuf.slice(0, nl); outBuf = outBuf.slice(nl + 1);
+        try {
+          const j = JSON.parse(line);
+          if (Array.isArray(j?.result?.tools)) { j.result.tools = j.result.tools.filter((t) => BROWSER_TOOLS.includes(t?.name)); line = JSON.stringify(j); }
+        } catch { /* passed on as is */ }
+        sock.write(`${line}\n`);
+      }
+    });
     const done = () => { child.kill("SIGTERM"); sock.destroy(); };
     let closed = false;
     const once = () => { if (closed) return; closed = true; open--; done(); };
@@ -195,8 +300,7 @@ function startEgress() {
 const run = (cmd, args) => new Promise((resolve, reject) => execFile(cmd, args, { env: { ...process.env, DISPLAY }, encoding: "buffer", maxBuffer: 30 * 1024 * 1024, timeout: 15000 }, (e, out) => (e ? reject(e) : resolve(out))));
 async function pageInfo() {
   try {
-    const r = await fwd("/json/list");
-    const p = JSON.parse(r.body.toString()).find((x) => x.type === "page");
+    const p = await pageTarget();
     return { running: true, host: p?.url ? hostOf(p.url) : null, title: p?.title ?? null };
   } catch { return { running: false, host: null, title: null }; }
 }
@@ -218,8 +322,10 @@ async function command(c) {
       if (control.holder !== "human") return { error: "take control first" };
       const text = String(c.text ?? "");
       if (!text || text.length > 10_000) return { error: "text required (at most 10000 characters)" };
-      await run("xdotool", ["type", "--clearmodifiers", "--delay", "8", "--", text]);
-      if (c.submit) await run("xdotool", ["key", "Return"]);
+      // Over this process's own CDP session (no xdotool in the image): the owner holds control, the agent cannot type.
+      const sid = await pageSessionId();
+      await cdpCall("Input.insertText", { text }, sid);
+      if (c.submit) for (const type of ["keyDown", "keyUp"]) await cdpCall("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, ...(type === "keyDown" ? { text: "\r" } : {}) }, sid);
       return { ok: true };
     }
     case "screenshot": return { png: (await run("import", ["-window", "root", "png:-"])).toString("base64") };
@@ -250,9 +356,11 @@ async function main() {
   supervise("xvfb", "Xvfb", [DISPLAY, "-nolisten", "tcp", "-screen", "0", "1280x800x24", "-noreset"]);
   for (let i = 0; i < 50 && !existsSync("/tmp/.X11-unix/X99"); i++) await new Promise((r) => setTimeout(r, 100));
   // The live view (B3) reads the display through this, over `docker exec` from the server: loopback here only, never published.
-  supervise("x11vnc", "x11vnc", ["-display", DISPLAY, "-forever", "-shared", "-nopw", "-rfbport", "5900", "-localhost", "-quiet"]);
+  // VNC on a Unix socket only (no TCP port), read by vncpipe.mjs over `docker exec` for the live view (B3).
+  rmSync(VNC_SOCK, { force: true });
+  supervise("x11vnc", "x11vnc", ["-display", DISPLAY, "-forever", "-shared", "-nopw", "-rfbport", "0", "-rfbportv6", "-1", "-noipv6", "-localhost", "-unixsock", VNC_SOCK, "-quiet"]);
   startEgress();
-  supervise("chromium", "chromium", chromiumArgs);
+  startChromium();
   startProxy();
   startMcpBridge();
   startControl();

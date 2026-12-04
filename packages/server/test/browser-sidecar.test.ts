@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 // The sidecar's pure rules (packages/browser/src/main.mjs, agent-browser B2): what the browser may connect to, and what the
 // agent may still do while the owner holds control. main() does not run on import.
 // @ts-expect-error plain JS module without types
-import { blocked, publicAddress } from "../../browser/src/main.mjs";
+import { BROWSER_TOOLS, blocked, publicAddress } from "../../browser/src/main.mjs";
+import { BROWSER_DENIED, BROWSER_TOOLS as AGENT_BROWSER_TOOLS } from "../../agent/src/claude.js";
 
 describe("browser sidecar rules", () => {
   it("lets the browser reach public addresses only (QA on 6709669, point 3)", () => {
@@ -11,7 +12,16 @@ describe("browser sidecar rules", () => {
       "::1", "::", "fd7a:115c:a1e0::1", "fc00::1", "fe80::1", "::ffff:10.0.0.1", "::ffff:127.0.0.1", "not-an-ip"]) expect(publicAddress(ip), ip).toBe(false);
   });
   it("while the owner holds control, the agent may only look: no input, navigation, tabs or page scripts", () => {
-    for (const m of ["Input.dispatchMouseEvent", "Input.insertText", "Page.navigate", "Page.reload", "Target.createTarget", "Target.closeTarget", "Runtime.evaluate", "Runtime.callFunctionOn", "DOM.setAttributeValue", "Page.setDocumentContent"]) expect(blocked(m), m).toBe(true);
+    for (const m of ["Input.dispatchMouseEvent", "Input.insertText", "Page.navigate", "Page.reload", "Target.createTarget", "Target.closeTarget", "Runtime.evaluate", "Runtime.callFunctionOn", "DOM.setAttributeValue", "Page.setDocumentContent",
+      // backend's list on 6709669
+      "Target.sendMessageToTarget", "Runtime.compileScript", "Runtime.runScript", "Debugger.evaluateOnCallFrame", "DOM.setOuterHTML", "Fetch.enable", "Fetch.fulfillRequest", "Fetch.continueRequest", "Page.addScriptToEvaluateOnNewDocument", "Runtime.addBinding", "Emulation.setUserAgentOverride", "Network.setExtraHTTPHeaders"]) expect(blocked(m), m).toBe(true);
     for (const m of ["Page.captureScreenshot", "DOM.getDocument", "Accessibility.getFullAXTree", "Page.enable", "Target.getTargets"]) expect(blocked(m), m).toBe(false);
+  });
+  it("the sidecar's bridge and the agent's allowlist name the same browser tools, and neither has the RCE or file tools", () => {
+    expect(AGENT_BROWSER_TOOLS).toEqual(BROWSER_TOOLS.map((t: string) => `mcp__browser__${t}`));
+    for (const t of ["browser_run_code_unsafe", "browser_file_upload", "browser_drop"]) {
+      expect(BROWSER_TOOLS).not.toContain(t);
+      expect(BROWSER_DENIED).toContain(`mcp__browser__${t}`);
+    }
   });
 });

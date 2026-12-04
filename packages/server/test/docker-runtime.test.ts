@@ -25,6 +25,7 @@ function docker(o: { container?: { running: boolean; id?: string; labels?: Recor
   let created = false;
   const ours = { [WORKSPACE_LABEL]: o.ws ?? "default" };
   return script([(a) => {
+    if (a[0] === "container" && a[1] === "inspect" && String(a.at(-1)).endsWith("-browser")) return { code: 1 }; // no browser sidecar
     if (a[0] === "container" && a[1] === "inspect") return o.container || created ? { code: 0, stdout: inspectJson(o.container?.running ?? true, created ? (o.imageId ?? "sha256:aaa") : o.container?.id, created ? ours : (o.container?.labels ?? ours)) } : { code: 1 };
     if (a[0] === "image") return o.imageId === "" ? { code: 1 } : { code: 0, stdout: `${o.imageId ?? "sha256:aaa"}\n` };
     if (a[0] === "run") { created = true; return { code: o.runCode ?? 0, stderr: o.runErr }; }
@@ -82,6 +83,15 @@ describe("docker runtime", () => {
     // Bad paths are refused before Docker is asked.
     await expect(rt.ensure({ ...spec, browser: { image: "orcie-browser:1", storageDir: "/srv/../etc", seccompProfile: "/x.json" } })).rejects.toThrow(/browser storage/);
     await expect(rt.ensure({ ...spec, browser: { image: "-x", storageDir: "/srv/b", seccompProfile: "/x.json" } })).rejects.toThrow(/browser image/);
+    // Never as root (QA on 6709669): refused before anything runs, browser or not.
+    const before = calls.length;
+    await expect(rt.ensure({ ...spec, user: "0:0", browser: { image: "orcie-browser:1", storageDir: "/srv/b", seccompProfile: "/x.json" } })).rejects.toThrow(/root/);
+    await expect(rt.ensure({ ...spec, user: "1000:0", browser: { image: "orcie-browser:1", storageDir: "/srv/b", seccompProfile: "/x.json" } })).rejects.toThrow(/root/);
+    expect(calls.slice(before).filter((c) => c[0] === "run")).toEqual([]);
+    // Stopping the agent stops its browser first (pause, halt).
+    calls.length = 0;
+    await rt.stop("alice");
+    expect(calls.filter((c) => c[0] === "stop")).toEqual([["stop", `${base}-browser`], ["stop", base]]);
   });
   it("browser off again: the agent is recreated without the socket, then the sidecar, its network and volume go", async () => {
     const calls: string[][] = [];
