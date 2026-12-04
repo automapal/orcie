@@ -77,6 +77,15 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "PUT", pattern: "/api/agents/:id/resources", access: "owner" },
   { method: "GET", pattern: "/api/resources", access: "owner" },
   { method: "GET", pattern: "/api/models", access: "owner" },
+  /** Direct peer pairing (C2, D44). */
+  { method: "POST", pattern: "/api/peers/codes", access: "owner" },
+  { method: "DELETE", pattern: "/api/peers/codes/:id", access: "owner" },
+  { method: "POST", pattern: "/api/peers/accept", access: "owner" },
+  { method: "POST", pattern: "/api/peers/:id/confirm", access: "owner" },
+  { method: "POST", pattern: "/api/peers/:id/reject", access: "owner" },
+  { method: "DELETE", pattern: "/api/peers/:id", access: "owner" },
+  { method: "GET", pattern: "/api/peers", access: "owner" },
+  { method: "GET", pattern: "/api/peers/listener", access: "owner" },
   /** External agents (spec 07.5, milestone X). */
   { method: "POST", pattern: "/api/agents/external", access: "owner" },
   { method: "POST", pattern: "/api/agents/:id/token", access: "owner" },
