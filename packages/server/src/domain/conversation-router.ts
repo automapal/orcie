@@ -1,5 +1,6 @@
 import type { ReminderView } from "@orcie/contract";
 import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js";
+import { ProviderTurnError } from "../ports.js";
 import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, MemoryStore, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler } from "../ports.js";
 import type { AgentContainers } from "./agent-containers.js";
 import { wakeTargets } from "./addressing.js";
@@ -283,7 +284,18 @@ export function createRouter(d: RouterDeps): Router {
   const scheduler: Scheduler = createScheduler(runTurn, (e, agentId, conversationId) => {
     d.onError?.(e);
     const agent = d.store.agent(agentId);
-    if (agent) notice(conversationId, `${agent.name} could not answer. Send the message again or try later.`);
+    if (!agent) return;
+    // P0b reset (b): only the provider's own "model not found" code moves the agent to its provider's default model. A timeout,
+    // a 5xx, a 429, an auth error or any other failure never touches the owner's choice.
+    const to = e instanceof ProviderTurnError && e.code === "model_not_found" ? d.providers.defaultModel(agent.providerId) : undefined;
+    if (to && to !== agent.model) {
+      d.store.setResources(agent.id, { cpus: agent.cpus, memoryMb: agent.memoryMb, model: to });
+      d.audit.record({ kind: "agent.model_reset", agentId: agent.id, conversationId, detail: `${agent.model} -> ${to}: the provider reports the model doesn't exist` }, d.clock.now());
+      d.store.append({ conversationId: agent.dmId, senderId: "system", senderName: "System", senderRole: "system", text: `${agent.name}'s model "${agent.model}" no longer exists at its provider, so it now uses the default model, ${to}. You can pick another in Resources.` });
+      notice(conversationId, `${agent.name} could not answer: its model no longer exists. It now uses ${to}; send the message again.`);
+      return;
+    }
+    notice(conversationId, `${agent.name} could not answer. Send the message again or try later.`);
   });
 
   function post(agentId: string, conversationId: string, text: string, tainted: boolean, agent = d.store.agent(agentId), onSeq?: (seq: number) => void): boolean {

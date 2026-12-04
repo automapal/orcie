@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { safeHost } from "../domain/activity.js";
-import type { AiProvider, ContainerRuntime, CredentialStore, LoginState, SessionRef, TurnEvent } from "../ports.js";
+import { ProviderTurnError, type AiProvider, type ContainerRuntime, type CredentialStore, type LoginState, type SessionRef, type TurnEvent } from "../ports.js";
 
 export const CLAUDE_PROVIDER_ID = "claude";
 /** One NDJSON line from a container is at most this long; longer aborts the turn (D32). */
@@ -111,7 +111,10 @@ export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
             }
             else if (l.type === "usage") yield { type: "usage", inputTokens: Number(l["inputTokens"]) || 0, outputTokens: Number(l["outputTokens"]) || 0 };
             else if (l.type === "toolcall" && typeof l["id"] === "string" && l["id"].length <= 64 && typeof l["name"] === "string" && l["name"].length <= 40) runCall(l["id"], l["name"], l["args"]);
-            else if (l.type === "error") throw new Error(typeof l["message"] === "string" ? l["message"] : "turn failed");
+            else if (l.type === "error") {
+              const msg = typeof l["message"] === "string" ? l["message"] : "turn failed";
+              throw l["code"] === "model_not_found" ? new ProviderTurnError(msg, "model_not_found") : new Error(msg);
+            }
           };
           for await (const chunk of r.body as unknown as AsyncIterable<Uint8Array>) {
             buf += decoder.decode(chunk, { stream: true });

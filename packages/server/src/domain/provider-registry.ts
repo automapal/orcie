@@ -1,3 +1,4 @@
+import { defaultModel } from "@orcie/contract";
 import type { AiProvider, ProviderLookup, ProviderRegistry } from "../ports.js";
 
 export function createProviderRegistry(): ProviderRegistry {
@@ -9,6 +10,7 @@ export function createProviderRegistry(): ProviderRegistry {
     },
     ids: () => [...providers.keys()].sort(),
     remove: (id) => void providers.delete(id),
+    defaultModel: (id) => defaultModel(id) ?? providers.get(id)?.defaultModel,
     async resolve(id): Promise<ProviderLookup> {
       const provider = providers.get(id);
       if (!provider) return { ok: false, reason: "unknown-provider" };

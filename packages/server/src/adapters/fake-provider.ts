@@ -1,4 +1,4 @@
-import type { AiProvider, LoginState, SessionRef, ToolHandler, TurnEvent } from "../ports.js";
+import { ProviderTurnError, type AiProvider, type LoginState, type SessionRef, type ToolHandler, type TurnEvent } from "../ports.js";
 
 /** The text of the last "#<seq> <author>: <text>" line of a turn prompt (indented continuation lines belong to it), else the prompt. */
 export function lastMessageText(prompt: string): string {
@@ -12,7 +12,9 @@ export function lastMessageText(prompt: string): string {
  * A scripted call with `hold: true` runs as the provider's own tool (like the CLI's Bash): it shows in the stream as running
  * until POST /api/test/release, then ends ok. It does not reach the platform's tool handler.
  */
-export type ScriptedReply = string | { text?: string; tools: Array<{ name: string; args: Record<string, unknown>; hold?: true }> };
+export type ScriptedReply = string | { text?: string; tools: Array<{ name: string; args: Record<string, unknown>; hold?: true }> }
+  /** P0b: the turn fails, with the provider's "model not found" code or as an ordinary (transient) failure. */
+  | { fail: "model_not_found" | "transient" };
 
 /** Scripted provider for CI: no Docker, no token. Replies "echo: <prompt>" and numbers its sessions. */
 export class FakeProvider implements AiProvider {
@@ -32,6 +34,8 @@ export class FakeProvider implements AiProvider {
   private holds: Array<() => void> = [];
   release() { this.gate?.open(); this.waiting?.open(); this.waiting = undefined; for (const h of this.holds.splice(0)) h(); }
   reset() { this.turns.length = 0; this.scripted = []; this.release(); }
+  /** What a scripted "model not found" moves an agent to (P0b). */
+  readonly defaultModel = "fake-default";
   constructor(readonly id = "fake") {}
   async signIn() { this.login = "ok"; }
   async checkLogin() { return this.login; }
@@ -40,8 +44,9 @@ export class FakeProvider implements AiProvider {
     const toolResults: Array<{ name: string; ok: boolean; out: string }> = [];
     this.turns.push({ ...input, sessionOut: session.value, toolResults });
     const next = this.scripted.shift();
-    const reply = typeof next === "string" ? next : next?.text ?? `echo: ${lastMessageText(input.prompt)}`;
-    const calls = typeof next === "object" ? next.tools : [];
+    const fail = typeof next === "object" && "fail" in next ? next.fail : undefined;
+    const reply = typeof next === "string" ? next : (next && "text" in next ? next.text : undefined) ?? `echo: ${lastMessageText(input.prompt)}`;
+    const calls = typeof next === "object" && "tools" in next ? next.tools : [];
     const gate = this.gate;
     this.gate = undefined; // only the next turn waits
     if (gate) this.waiting = gate;
@@ -54,6 +59,8 @@ export class FakeProvider implements AiProvider {
       session: Promise.resolve(session),
       async *[Symbol.asyncIterator]() {
         if (gate) await gate.promise;
+        if (fail === "model_not_found") throw new ProviderTurnError("the provider reports that this model doesn't exist", "model_not_found");
+        if (fail === "transient") throw new Error("the provider is overloaded (scripted transient failure)");
         // Scripted tool calls go through the same handler a real provider would use, so the platform's checks apply.
         for (const c of calls) {
           // A scripted web read (agent-browser B1): reported like the CLI's own WebSearch or WebFetch, with the host only.

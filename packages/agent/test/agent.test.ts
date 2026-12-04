@@ -20,6 +20,22 @@ describe("claude stream parsing", () => {
   });
 });
 
+describe("model not found (P0b)", () => {
+  it("is read from the CLI's structured error field, never from text", () => {
+    // Captured from claude 2.x with a model the API doesn't know (api_error_status 404, terminal_reason api_error).
+    const real = '{"type": "assistant", "error": "model_not_found", "message": {"model": "<synthetic>", "role": "assistant", "content": [{"type": "text", "text": "There\'s an issue with the selected model (claude-nonexistent-model-zz9). It may not exist or you may not have access to it. Run --model to pick a different model."}]}}';
+    expect(parseClaudeLine(real)).toEqual([{ type: "error", message: "the provider reports that this model doesn't exist", code: "model_not_found" }]);
+    // The same words without the field, other error fields, or a failed result: an ordinary error, no code.
+    const words = JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "There's an issue with the selected model (x). It may not exist" }] } });
+    expect(parseClaudeLine(words)).toEqual([{ type: "text", text: "There's an issue with the selected model (x). It may not exist" }]);
+    for (const err of ["rate_limit", "server_error", "authentication_failed", "invalid_request"]) {
+      expect(parseClaudeLine(JSON.stringify({ type: "assistant", error: err, message: { content: [] } })).some((l) => "code" in l)).toBe(false);
+    }
+    const failed = parseClaudeLine(JSON.stringify({ type: "result", is_error: true, result: "model not found 404" }));
+    expect(failed).toEqual([{ type: "error", message: "model not found 404" }]);
+  });
+});
+
 describe("claude invocation", () => {
   it("runs with the fixed tool allowlist and never a bypass or acceptEdits (D29)", () => {
     expect(ALLOWED_TOOLS).toEqual(["Read", "Write", "Edit", "Glob", "Grep", "Bash",

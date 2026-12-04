@@ -8,7 +8,8 @@ export type TurnLine =
   /** `host`: for WebFetch, the page's host name only; the URL itself never leaves the container in a turn line. */
   | { type: "tool"; name: string; summary: string; host?: string }
   | { type: "usage"; inputTokens: number; outputTokens: number }
-  | { type: "error"; message: string };
+  /** `code` only from the provider's own structured error field, never from message text (P0b). */
+  | { type: "error"; message: string; code?: "model_not_found" };
 
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._\-[\]]{0,63}$/;
 const SESSION = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
@@ -35,6 +36,9 @@ export function parseClaudeLine(line: string): TurnLine[] {
   if (!isObj(j)) return [];
   const out: TurnLine[] = [];
   if (j["type"] === "system" && j["subtype"] === "init" && validSession(j["session_id"])) out.push({ type: "session", id: j["session_id"] });
+  // The CLI marks a model the API doesn't know with `"error": "model_not_found"` on a synthetic assistant message (seen with
+  // claude 2.x: api_error_status 404, terminal_reason api_error). That field, not the text, is what we read (P0b).
+  else if (j["type"] === "assistant" && j["error"] === "model_not_found") out.push({ type: "error", message: "the provider reports that this model doesn't exist", code: "model_not_found" });
   else if (j["type"] === "assistant" && isObj(j["message"]) && Array.isArray(j["message"]["content"])) {
     for (const b of j["message"]["content"] as unknown[]) {
       if (!isObj(b)) continue;

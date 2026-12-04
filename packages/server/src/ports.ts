@@ -137,6 +137,11 @@ export interface SessionRef {
   readonly value: string;
 }
 
+/** A turn the provider ended with its own structured error code (P0b); any other failure is a plain Error. */
+export class ProviderTurnError extends Error {
+  constructor(message: string, readonly code: "model_not_found") { super(message); }
+}
+
 export type TurnEvent =
   | { type: "text"; text: string }
   /** `host`: for a web page read, the page's host name only (never the URL), from the agent service. */
@@ -164,6 +169,8 @@ export type LoginState = "ok" | "missing" | "expired";
 /** One AI provider (ARCHITECTURE section 13). Adapters register by id. */
 export interface AiProvider {
   readonly id: string;
+  /** A provider this release doesn't list in PROVIDERS (the test provider) names its own default model here (P0b reset). */
+  readonly defaultModel?: string;
   /** Interactive sign-in, run by setup and the provider commands. */
   signIn(): Promise<void>;
   checkLogin(): Promise<LoginState>;
@@ -184,6 +191,8 @@ export interface ProviderRegistry {
   /** Fails closed: an unknown id or a login that is not "ok" gives no provider and never another one. */
   resolve(providerId: string): Promise<ProviderLookup>;
   remove(providerId: string): void;
+  /** The provider's default model: PROVIDERS' first, else the registered provider's own; undefined when it has none. */
+  defaultModel(providerId: string): string | undefined;
 }
 
 /** Session table keyed by (workspace, agent, conversation); never shared across conversations (D22). */

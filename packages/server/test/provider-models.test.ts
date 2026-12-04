@@ -97,4 +97,37 @@ describe("P0 over HTTP", () => {
     const names = ((await (await call("GET", "/api/agents")).json()) as { agents: Array<{ name: string }> }).agents.map((a) => a.name);
     expect(names).not.toContain("Bo");
   });
+
+  it("P0b: the provider's own model-not-found code moves the agent to the default, once; a transient failure never does", async () => {
+    dir = mkdtempSync(join(tmpdir(), "orcie-p0b-"));
+    const providers = createProviderRegistry();
+    const fake = new FakeProvider("fake");
+    providers.register(fake);
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, hrProviderId: "fake" });
+    const { cookie, csrf } = await ownerSession(srv.url, dir, false);
+    const call = (method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const ada = await (await call("POST", "/api/agents", { name: "Ada", providerId: "fake", model: "owner-picked" })).json() as { id: string; dmId: string };
+    const model = async () => ((await (await call("GET", "/api/agents")).json()) as { agents: Array<{ id: string; model: string }> }).agents.find((a) => a.id === ada.id)!.model;
+    const resets = async () => ((await (await call("GET", "/api/audit")).json()) as { entries?: Array<{ kind: string }>; audit?: Array<{ kind: string }> });
+    const countResets = async () => { const r = await resets(); return (r.entries ?? r.audit ?? (r as unknown as Array<{ kind: string }>)).filter((e) => e.kind === "agent.model_reset").length; };
+    const say = async (text: string, id: string) => { await call("POST", `/api/conversations/${ada.dmId}/messages`, { text, clientMessageId: id }); await srv!.idle(); };
+    // Transient failures (timeout, 5xx, 429, auth: all ordinary errors) leave the owner's choice alone.
+    fake.script([{ fail: "transient" }]);
+    await say("one", "m1");
+    expect(await model()).toBe("owner-picked");
+    expect(await countResets()).toBe(0);
+    // The provider's own "model not found": the default, one audit row, one note in the DM; the next turn uses it.
+    fake.script([{ fail: "model_not_found" }]);
+    await say("two", "m2");
+    expect(await model()).toBe("fake-default");
+    expect(await countResets()).toBe(1);
+    await say("three", "m3");
+    expect(fake.turns.at(-1)!.model).toBe("fake-default");
+    // Again on the default: nothing more to reset to, so no second row or note.
+    fake.script([{ fail: "model_not_found" }]);
+    await say("four", "m4");
+    expect(await countResets()).toBe(1);
+    const msgs = ((await (await call("GET", `/api/conversations/${ada.dmId}/messages?limit=50`)).json()) as { messages: Array<{ senderRole: string; text: string }> }).messages;
+    expect(msgs.filter((m) => m.senderRole === "system" && /no longer exists at its provider/.test(m.text))).toHaveLength(1);
+  });
 });
