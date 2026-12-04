@@ -59,6 +59,8 @@ export function screenshotOf(raw: unknown): Buffer | undefined {
 export function createBrowserHelp(d: {
   hasBrowser(agentId: string): boolean;
   agentName(agentId: string): string;
+  /** D30: any in-flight turn of the agent tainted. */
+  agentTainted(agentId: string): boolean;
   /** The day for the daily limit (UTC date). */
   today(): string;
   control(agentId: string, cmd: Record<string, unknown>, timeoutMs?: number): Promise<Record<string, unknown> | undefined>;
@@ -71,7 +73,8 @@ export function createBrowserHelp(d: {
     if (!d.hasBrowser(ctx.agentId)) throw new Error("you have no browser");
     // D45: allowed in a tainted turn, but then the agent's words never reach the owner (not in the message, the sidecar, the
     // browser event or the audit): only a fixed line with the cleaned host. Read at the call, as the router may taint mid-turn.
-    const tainted = ctx.tainted === true;
+    // D30: taint is agent-wide; another turn of the same agent may be browsing the same browser right now (QA on 6eac45c).
+    const tainted = ctx.tainted === true || d.agentTainted(ctx.agentId);
     const down = () => new Error("your browser isn't answering; try again later");
     const st = browserStateOf(await d.control(ctx.agentId, { cmd: "state" }, 10_000));
     if (!st) throw down();

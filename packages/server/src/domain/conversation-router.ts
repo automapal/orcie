@@ -52,6 +52,8 @@ export interface Router {
   status(agentId: string): "idle" | "working";
   /** The conversations where the agent has a turn running now, sorted; [] when idle. */
   workingIn(agentId: string): string[];
+  /** True while any in-flight turn of the agent handles tainted input (D30: taint is agent-wide). */
+  agentTainted(agentId: string): boolean;
   /**
    * A reminder is due (spec 03.4): a system line goes into the agent's DM and the agent is woken there with the note. A reminder of
    * a retired or unknown agent is cancelled instead.
@@ -331,6 +333,7 @@ export function createRouter(d: RouterDeps): Router {
     },
     status: (agentId: string) => (running.has(agentId) ? "working" : "idle"),
     workingIn,
+    agentTainted,
     onMessage,
     post(agentId, conversationId, text, tainted = false) {
       if (!d.delivery.members(conversationId).some((a) => a.id === agentId)) return false;

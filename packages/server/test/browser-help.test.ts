@@ -26,7 +26,7 @@ function sidecar() {
 }
 const ctx = { agentId: "ada", conversationId: "dm-ada", tainted: false };
 
-const base = { hasBrowser: () => true, agentName: () => "Ada", noteState: () => undefined };
+const base = { hasBrowser: () => true, agentName: () => "Ada", agentTainted: () => false, noteState: () => undefined };
 
 describe("request_browser_help (B4, D45)", () => {
   it("tells the owner once, waits, and returns the owner's note when control comes back", async () => {
@@ -56,6 +56,11 @@ describe("request_browser_help (B4, D45)", () => {
     expect(told).toEqual(["Ada needs help in its browser on login-required.example.\nOpen its browser and take control, then hand it back when you're done."]);
     expect(s.reason).toBeNull(); // nothing for the sidecar's state or the browser event
     expect(audits).toEqual(["ada true"]);
+    // D30: an untainted turn while another turn of the same agent is tainted counts as tainted too.
+    const s3 = sidecar(); const t3: string[] = [];
+    await createBrowserHelp({ ...base, agentTainted: () => true, today: () => "d", control: s3.control, tellOwner: (_a, _c, t) => { t3.push(t); }, audit: () => undefined })(ctx, "my secret reason");
+    expect(t3[0]).not.toContain("secret");
+    expect(s3.s.reason).toBeNull();
     // Without a host: the fixed line alone.
     const t2: string[] = [];
     const s2 = sidecar();

@@ -303,6 +303,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const browserHelp: BrowserHelp = createBrowserHelp({
     hasBrowser: (agentId) => browserAvailable && !!opts.containers && store.agent(agentId)?.browser === true,
     agentName: (agentId) => store.agent(agentId)?.name ?? agentId,
+    agentTainted: (agentId) => router.agentTainted(agentId),
     today: () => clock.now().toISOString().slice(0, 10),
     control: (agentId, cmd, ms) => opts.containers!.browserControl(agentId, cmd, ms).catch(() => undefined),
     tellOwner: (agentId, conversationId, text) => { router.post(agentId, conversationId, text, false); },
