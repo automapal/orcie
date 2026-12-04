@@ -8,6 +8,7 @@ import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
 import { FakeProvider, type ScriptedReply } from "../fake-provider.js";
 import { openSqliteSessions } from "../sqlite-sessions.js";
+import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
 import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
 import { cpus, totalmem } from "node:os";
@@ -106,6 +107,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const clock: Clock = opts.clock ?? (opts.testLogin ? { now: () => new Date(Date.now() + clockOffsetMs) } : { now: () => new Date() });
   const sessionIdleMs = opts.sessionIdleMs ?? DEFAULT_SESSION_IDLE_MS;
   const sessionMaxMs = opts.sessionMaxMs ?? DEFAULT_SESSION_MAX_MS;
+  // The cookie lasts as long as the absolute limit, so closing the browser does not sign out either; the server still ends it when idle.
+  const cookieAttrs = `Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(sessionMaxMs / 1000)}`;
   const workspaceId = opts.workspaceId ?? "default";
   const store = openSqliteStore(opts.dataDir, clock, workspaceId);
   const defaultFake = opts.providers ? undefined : new FakeProvider();
@@ -151,7 +154,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   if (opts.testLogin) registry.register(TEST_LOGIN);
   if (opts.testLogin && defaultFake) for (const c of TEST_CONTROLS) registry.register(c);
 
-  const sessions = new Map<string, { csrf: string; created: number; last: number }>(); // key: sha256 of the cookie token
+  // Browser sign-ins, kept in the database by the sha256 of the cookie token, so a restart does not sign the owner out.
+  const sessions = openSqliteWebSessions(opts.dataDir, workspaceId);
+  sessions.purge(clock.now().getTime(), sessionIdleMs, sessionMaxMs);
+  const touchEvery = Math.min(60_000, Math.floor(sessionIdleMs / 100)); // "last used" is written at most this often
   const hash = (t: string) => createHash("sha256").update(t).digest("hex");
   // The operator's CLI token (spec 04 section 4): a file in the data folder, mode 600, new at every start.
   mkdirSync(opts.dataDir, { recursive: true, mode: 0o700 });
@@ -191,7 +197,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const now = clock.now().getTime();
     // Ends after the idle limit without use, or the absolute limit after sign-in, whichever comes first.
     if (now - s.last > sessionIdleMs || now - s.created > sessionMaxMs) { sessions.delete(key); return undefined; }
-    s.last = now;
+    if (now - s.last >= touchEvery) sessions.touch(key, now);
     return s;
   };
   const sameToken = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -264,8 +270,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   const addSession = (sid: string, csrf: string) => {
     const now = clock.now().getTime();
-    sessions.set(hash(sid), { csrf, created: now, last: now });
-    while (sessions.size > MAX_SESSIONS) sessions.delete(sessions.keys().next().value as string);
+    sessions.add(hash(sid), { csrf, created: now, last: now }, MAX_SESSIONS);
   };
   const mintSignInLink = () => {
     const now = clock.now().getTime();
@@ -329,7 +334,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           signInTokens.delete(key);
           const sid = randomBytes(32).toString("base64url");
           addSession(sid, randomBytes(24).toString("base64url"));
-          res.writeHead(303, { Location: "/", "Set-Cookie": `sid=${sid}; Path=/; HttpOnly; SameSite=Strict`, "Content-Length": 0 });
+          res.writeHead(303, { Location: "/", "Set-Cookie": `sid=${sid}; ${cookieAttrs}`, "Content-Length": 0 });
           return res.end();
         }
         case "POST /api/local-signin/new": {
@@ -401,7 +406,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!b || typeof b !== "object" || Object.keys(b).join() !== "as" || b["as"] !== "owner") return send(res, 400, { error: "only {\"as\":\"owner\"} is supported" });
           const token = randomBytes(32).toString("base64url");
           addSession(token, randomBytes(24).toString("base64url"));
-          res.setHeader("Set-Cookie", `sid=${token}; Path=/; HttpOnly; SameSite=Strict`);
+          res.setHeader("Set-Cookie", `sid=${token}; ${cookieAttrs}`);
           return send(res, 200, { ok: true });
         }
         case "GET /api/session": {
@@ -522,6 +527,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       await new Promise<void>((ok) => server.close(() => ok()));
       store.close();
       sessionStore.close();
+      sessions.close();
       memory.close();
       delivery.close();
       audit.close();

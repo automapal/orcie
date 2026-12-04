@@ -318,6 +318,58 @@ describe("service token and fresh sign-in links", () => {
   });
 });
 
+describe("sign-ins survive a restart", () => {
+  const me = (cookie: string) => fetch(`${srv.url}/api/session`, { headers: { cookie } });
+  const restart = async (extra: Record<string, unknown> = {}) => { await srv.stop(); srv = await startServer({ port: 0, dataDir: dir, testLogin: true, ...extra }); };
+
+  it("keeps an old cookie and its CSRF token working after down and up", async () => {
+    const s = await login();
+    await restart();
+    expect((await me(s.cookie)).status).toBe(200);
+    expect((await j(await me(s.cookie))).csrfToken).toBe(s.csrf);
+    const r = await post("/api/conversations/dm-echo/messages", { text: "after restart", clientMessageId: "rs1" }, s);
+    expect(r.status).toBe(201);
+  });
+
+  it("keeps a signed-out cookie signed out after a restart", async () => {
+    const s = await login();
+    expect((await post("/api/session/logout", {}, s)).status).toBe(204);
+    await restart();
+    expect((await me(s.cookie)).status).toBe(401);
+  });
+
+  it("still ends a sign-in after 14 idle days or 30 days in all, across restarts", async () => {
+    let now = Date.parse("2026-12-03T10:00:00Z");
+    const clock = { now: () => new Date(now) };
+    await restart({ clock });
+    const a = await login();
+    now += 13 * 86_400_000; await restart({ clock });
+    expect((await me(a.cookie)).status).toBe(200); // used on day 13
+    now += 13 * 86_400_000; await restart({ clock });
+    expect((await me(a.cookie)).status).toBe(200); // used on day 26, 13 days after the last use
+    now += 5 * 86_400_000; await restart({ clock });
+    expect((await me(a.cookie)).status).toBe(401); // day 31: past the absolute limit although used recently
+    const b = await login();
+    now += 15 * 86_400_000; await restart({ clock });
+    expect((await me(b.cookie)).status).toBe(401); // 15 idle days
+  });
+
+  it("stores only a hash of the cookie token, and sets a lasting cookie", async () => {
+    const r = await fetch(`${srv.url}/api/test/login`, {
+      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${serviceToken()}` }, body: JSON.stringify({ as: "owner" }),
+    });
+    const setCookie = r.headers.get("set-cookie") ?? "";
+    expect(setCookie).toMatch(/Max-Age=2592000/);
+    expect(setCookie).toMatch(/HttpOnly/);
+    const token = setCookie.split(";")[0]!.slice("sid=".length);
+    await srv.stop();
+    for (const f of ["orcie.db", "orcie.db-wal"]) {
+      try { expect(readFileSync(join(dir, f)).includes(Buffer.from(token))).toBe(false); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
+    }
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true });
+  });
+});
+
 describe("session and token hygiene", () => {
   it("keeps at most ten live sessions, ending the oldest first", async () => {
     const first = await login();
