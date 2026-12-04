@@ -43,7 +43,7 @@ export function TokenPanel({ name, token, endpoint, onClose }: { name: string; t
         {copied === "no" ? <p className="error" role="alert">The browser didn't allow copying. Select the token and copy it by hand.</p> : null}
         {base ? (
           <>
-            <p>On the other machine, keep the token in an environment variable and send it as a header, never in the address:</p>
+            <p>{isLoopback(base) ? "Where the agent runs" : "On the other machine"}, keep the token in an environment variable and send it as a header, never in the address:</p>
             <pre className="ext-hint" data-testid="external-hint">{`export ORCIE_TOKEN=…   # paste the token\ncurl -H "Authorization: Bearer $ORCIE_TOKEN" ${base}/me`}</pre>
             {isLoopback(base)
               ? <p className="muted" data-testid="external-loopback">Only this computer can connect. To connect from another machine, start Orcie with ORCIE_EXTERNAL_HOST set to this computer's private-network address, for example its Tailscale IP.</p>
