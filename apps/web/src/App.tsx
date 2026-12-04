@@ -589,7 +589,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
             {twoFactor.recoveryCodesLeft === 0 ? "You have no recovery codes left." : `Only ${twoFactor.recoveryCodesLeft} recovery ${twoFactor.recoveryCodesLeft === 1 ? "code" : "codes"} left.`} If you lose your phone, run <code>orcie 2fa-reset</code> on the computer running Orcie and set up two-factor again for new codes.
           </p>
         ) : null}
-        {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} web={profileAgent.web} onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
+        {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} web={profileAgent.web} browser={profileAgent.browser} browserAllowed={profileAgent.kind !== "external" && agentRole(profileAgent) !== "hr"} onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
         {panel === "hire" ? <HireForm agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name }))} takenNames={allAgents.map((a) => a.name)}
           onDone={toHr} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}

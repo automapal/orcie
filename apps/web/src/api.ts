@@ -56,6 +56,7 @@ export function normalizeAgent(a: AgentView): AgentView {
     ...a,
     profile: { role: str(p.role), description: str(p.description), instructions: str(p.instructions) },
     web: (a as { web?: unknown }).web === true,
+    browser: (a as { browser?: unknown }).browser === true,
     org: normalizeOrg((a as { org?: unknown }).org),
     autonomy: normalizeAutonomy((a as { autonomy?: unknown }).autonomy),
     workingIn: Array.isArray(w) ? w.filter((x): x is string => typeof x === "string" && isValidId(x)) : [],
@@ -431,12 +432,13 @@ export class Api {
   async updateAgentProfile(agentId: string, profile: Partial<AgentProfile>): Promise<AgentView> {
     return this.updateAgent(agentId, { profile });
   }
-  /** Owner only: change the profile and/or web access. At least one must be given. */
-  async updateAgent(agentId: string, change: { profile?: Partial<AgentProfile>; org?: Partial<AgentOrg>; web?: boolean }): Promise<AgentView> {
+  /** Owner only: change the profile, org, web access and/or the browser. At least one must be given. */
+  async updateAgent(agentId: string, change: { profile?: Partial<AgentProfile>; org?: Partial<AgentOrg>; web?: boolean; browser?: boolean }): Promise<AgentView> {
     const body: Record<string, unknown> = {};
     if (change.profile !== undefined) { const p = closedProfile(change.profile); if (Object.keys(p).length > 0) body["profile"] = p; }
     if (change.org !== undefined) { const o = closedOrg(change.org); if (Object.keys(o).length > 0) body["org"] = o; }
     if (change.web !== undefined) { if (typeof change.web !== "boolean") throw new Error("invalid web"); body["web"] = change.web; }
+    if (change.browser !== undefined) { if (typeof change.browser !== "boolean") throw new Error("invalid browser"); body["browser"] = change.browser; }
     if (Object.keys(body).length === 0) throw new Error("nothing to change");
     return normalizeAgent(await this.call<AgentView>("PATCH", `/api/agents/${Api.id(agentId)}`, body));
   }

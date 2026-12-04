@@ -121,6 +121,46 @@ describe("web access toggle", () => {
     fireEvent.click(screen.getByTestId("profile-save"));
     await waitFor(() => expect(onSave).toHaveBeenCalledWith({ web: true }));
   });
+  it("the browser switch is disabled while web is off and is sent on its own when changed", async () => {
+    const onSave = vi.fn(async () => undefined);
+    render(<EditProfileForm name="ada" profile={profile} web onSave={onSave} onCancel={() => undefined} />);
+    const b = screen.getByTestId("profile-browser");
+    expect(b).not.toBeChecked();
+    expect(b).toBeEnabled();
+    expect(screen.queryByTestId("browser-restart")).toBeNull();
+    fireEvent.click(b);
+    expect(screen.getByTestId("browser-restart")).toHaveTextContent("restarts ada's container");
+    fireEvent.click(screen.getByTestId("profile-save"));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ browser: true }));
+  });
+  it("with web off the browser can't be turned on, and turning web off turns the browser off", async () => {
+    const { unmount } = render(<EditProfileForm name="ada" profile={profile} web={false} browser onSave={vi.fn()} onCancel={() => undefined} />);
+    expect(screen.getByTestId("profile-browser")).toBeDisabled();
+    expect(screen.getByTestId("profile-browser")).not.toBeChecked();
+    expect(screen.getByTestId("browser-needs-web")).toBeInTheDocument();
+    unmount();
+    const onSave = vi.fn(async () => undefined);
+    render(<EditProfileForm name="ada" profile={profile} web browser onSave={onSave} onCancel={() => undefined} />);
+    expect(screen.getByTestId("profile-browser")).toBeChecked();
+    fireEvent.click(screen.getByTestId("profile-web"));
+    expect(screen.getByTestId("profile-browser")).toBeDisabled();
+    expect(screen.getByTestId("profile-browser")).not.toBeChecked();
+    fireEvent.click(screen.getByTestId("profile-save"));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ web: false, browser: false }));
+  });
+  it("no browser switch where it isn't allowed, and needs_web has its own text", () => {
+    render(<EditProfileForm name="hr" profile={profile} web browserAllowed={false} onSave={vi.fn()} onCancel={() => undefined} />);
+    expect(screen.queryByTestId("profile-browser")).toBeNull();
+    expect(profileErrorText(new ApiError(400, "needs_web"))).toBe("The browser needs web access. Turn web access on first.");
+  });
+  it("the api sends browser at the top level and reads it strictly", async () => {
+    const f = okFetch(agent);
+    const api = await signedIn(f);
+    f.mockResolvedValueOnce(new Response(JSON.stringify({ ...agent, browser: "yes" }), { status: 200 }));
+    const v = await api.updateAgent("ada", { browser: true });
+    expect(JSON.parse(f.mock.calls.at(-1)![1]!.body as string)).toEqual({ browser: true });
+    expect(v.browser).toBe(false);
+  });
   it("turning web off needs no acknowledgement", async () => {
     const onSave = vi.fn(async () => undefined);
     render(<EditProfileForm name="ada" profile={profile} web onSave={onSave} onCancel={() => undefined} />);
