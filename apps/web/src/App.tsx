@@ -18,6 +18,7 @@ import type { ActivityEntry } from "./contract";
 import { SettingsPage } from "./SettingsPage";
 import { SignedOut, type SigninOutcomeCode } from "./SignedOut";
 import { RoomControls } from "./RoomControls";
+import { QuickSwitcher, type SwitchItem } from "./QuickSwitcher";
 import { EditProfileForm, type AgentChange } from "./EditProfileForm";
 import { CreateRoomForm } from "./CreateRoomForm";
 import { MessagePane } from "./MessagePane";
@@ -29,7 +30,7 @@ import { ThreadPanel } from "./ThreadPanel";
 import { TypingIndicator, liveTyping } from "./TypingIndicator";
 import { applyEvent, clearLive, initialState, resyncDone, type StreamState } from "./stream-state";
 import { openStream } from "./stream-client";
-import type { SigninOutcome, AgentOrg, AgentView, ConversationView, CreateRoomBody, MessageView, StreamEvent } from "./contract";
+import type { SigninOutcome, AgentOrg, PersonView, AgentView, ConversationView, CreateRoomBody, MessageView, StreamEvent } from "./contract";
 
 export interface AppProps {
   api: Api;
@@ -92,6 +93,13 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const [allAgents, setAllAgents] = useState<readonly AgentView[]>([]);
   // The People and Settings pages are offered once this server has them (GET /api/people answers).
   const [ownerPages, setOwnerPages] = useState(false);
+  // U9: the Ctrl+K quick switcher. People are read when it opens (owner pages only).
+  const [switchOpen, setSwitchOpen] = useState(false);
+  const [switchPeople, setSwitchPeople] = useState<readonly PersonView[]>([]);
+  const openSwitcher = useCallback(() => {
+    setSwitchOpen(true);
+    if (isOwner && ownerPages) api.people().then(setSwitchPeople).catch(() => undefined);
+  }, [api, isOwner, ownerPages]);
   // U8: Pause all. Read once at load and after a resync; the owner-only `pause` event keeps it current.
   const [pause, setPause] = useState<{ paused: boolean; since?: string }>({ paused: false });
   // U4: a short note on the home screen after a lay-off.
@@ -458,6 +466,22 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
     const c = conversations.find((x) => x.id === dmId);
     if (c) open(c);
   }
+  const switchItems: SwitchItem[] = [
+    ...conversations.filter((c) => c.kind === "room").map((c) => ({ key: `c-${c.id}`, kind: "room" as const, label: c.title, run: () => open(c) })),
+    ...conversations.filter((c) => c.kind === "owner-dm").map((c) => {
+      const a = agentsLive.find((x) => x.dmId === c.id);
+      return { key: `c-${c.id}`, kind: "agent" as const, label: a?.name ?? c.title, sub: a?.profile?.role || undefined, run: () => open(c) };
+    }),
+    ...conversations.filter((c) => c.kind === "agent-pair").map((c) => ({ key: `c-${c.id}`, kind: "chat" as const, label: c.title, run: () => open(c) })),
+    ...(isOwner && ownerPages ? switchPeople.filter((p) => p.role !== "owner").map((p) => ({ key: `p-${p.id}`, kind: "person" as const, label: p.displayName, sub: p.email || undefined, run: () => openPage("people") })) : []),
+    { key: "page-org", kind: "page", label: "Org chart", run: () => openOrg() },
+    ...(isOwner && ownerPages ? [
+      { key: "page-people", kind: "page" as const, label: "People", run: () => openPage("people") },
+      { key: "page-settings", kind: "page" as const, label: "Settings", run: () => openPage("settings") },
+      { key: "page-audit", kind: "page" as const, label: "Audit log", run: () => openAudit() },
+      { key: "page-reminders", kind: "page" as const, label: "Reminders and promises", run: () => openReminders() },
+    ] : []),
+  ];
   function openPage(p: "people" | "settings") {
     setPanel("none");
     window.history.pushState({}, "", formatLocation({ kind: p }));
@@ -466,6 +490,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   return (
     <div className={`app${selected || panel !== "none" || orgOpen || auditOpen || remindersOpen ? " has-selection" : ""}`}>
       <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen}
+        onQuickSwitch={openSwitcher}
         pauseControl={isOwner && ownerPages ? <PauseButton paused={pause.paused} onPause={pauseAll} /> : undefined} />
       <main className="chat">
         {twoFactor?.enrolled && twoFactor.recoveryCodesLeft !== undefined && twoFactor.recoveryCodesLeft <= 2 ? (
@@ -531,6 +556,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
           onRetry={retryPending} onDiscard={discardPending}
         />
       ) : null}
+      {switchOpen ? <QuickSwitcher items={switchItems} onClose={() => setSwitchOpen(false)} /> : null}
     </div>
   );
 }

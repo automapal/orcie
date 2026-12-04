@@ -551,3 +551,19 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .post-call-state { color: var(--muted); font-family: inherit; white-space: nowrap; }
 .post-call.failed .post-call-state, .post-call.interrupted .post-call-state { color: var(--bad, #c0392b); }
 @media (max-width: 640px) { .post-call { grid-template-columns: auto 1fr; } .post-call-state { grid-column: 1 / -1; } }
+/* U9 quick switcher (Ctrl+K). */
+.qs-backdrop { position: fixed; inset: 0; z-index: 50; display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; background: rgba(0,0,0,.35); }
+.qs { width: min(560px, 94vw); max-height: 70vh; display: flex; flex-direction: column; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 20px 60px rgba(0,0,0,.35); overflow: hidden; }
+.qs-input { padding: 14px 16px; border: 0; border-bottom: 1px solid var(--line); font: inherit; font-size: 16px; color: inherit; background: transparent; outline: none; }
+.qs-list { list-style: none; margin: 0; padding: 6px; overflow-y: auto; }
+.qs-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
+.qs-item.on { background: var(--accent); color: #fff; }
+.qs-item.on .qs-sub, .qs-item.on .qs-kind { color: rgba(255,255,255,.8); }
+.qs-ico { width: 20px; text-align: center; font-weight: 700; opacity: .8; }
+.qs-label { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qs-sub { flex: 1; min-width: 0; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qs-kind { margin-left: auto; font-size: 11px; color: var(--muted); }
+.qs-empty { padding: 12px; color: var(--muted); }
+.qs-help { margin: 0; padding: 8px 14px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); display: flex; gap: 4px; align-items: center; }
+.qs-help kbd { font: 11px/1 inherit; padding: 1px 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; }
+@media (max-width: 640px) { .qs-backdrop { padding-top: 8px; } .qs-help { display: none; } }
