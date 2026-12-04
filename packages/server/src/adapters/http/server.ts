@@ -199,6 +199,27 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   if (opts.external && !allowedExternalHost(opts.external.host)) throw new Error(`external agents' listener: refusing to bind ${opts.external.host}; use loopback or a private-network address`);
   if (opts.external && opts.external.port !== 0 && opts.external.port === opts.port) throw new Error("external agents' listener: its port must differ from the UI's");
   let externalApi: ExternalApi | undefined;
+  let uiPort = 0;
+  let externalSync: Promise<void> = Promise.resolve();
+  const externalUrlOf = () => (externalApi ? `http://${externalApi.host.includes(":") ? `[${externalApi.host}]` : externalApi.host}:${externalApi.port}${EXTERNAL_BASE}` : null);
+  /**
+   * The listener is open only while at least one external agent exists (QA on 06a21da): opened when the first is added, closed when
+   * the last is laid off. A busy port leaves the platform running without it; a refused address stops start-up (07.5).
+   */
+  const syncExternal = (): Promise<void> => (externalSync = externalSync.then(async () => {
+    if (!opts.external) return;
+    const want = store.agents().some((a) => a.providerId === EXTERNAL_PROVIDER);
+    if (want && !externalApi) {
+      try {
+        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery, router, control, external, audit, clock });
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "EADDRINUSE") console.error(`external agents' listener: port ${opts.external.port} is in use; external agents cannot connect until it is free`);
+        else throw e;
+      }
+    } else if (!want && externalApi) {
+      const a = externalApi; externalApi = undefined; await a.stop();
+    }
+  }));
   const activity = openSqliteActivity(opts.dataDir, workspaceId);
   const twofaStore = openSqliteTwoFactor(opts.dataDir, workspaceId);
   const people = openSqlitePeople(opts.dataDir, workspaceId, clock.now());
@@ -998,7 +1019,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const token = external.issue(created.id, clock.now());
           if (deny) external.setDeny(created.id, deny as string[]);
           audit.record({ kind: "external.created", agentId: created.id, detail: `external agent created; token issued${deny?.length ? `; ${deny.length} denied` : ""}` }, clock.now());
-          return send(res, 201, { agent: agentView(created), token, endpoint: externalApi ? `http://${externalApi.host.includes(":") ? `[${externalApi.host}]` : externalApi.host}:${externalApi.port}${EXTERNAL_BASE}` : null });
+          await syncExternal().catch(() => undefined);
+          return send(res, 201, { agent: agentView(created), token, endpoint: externalUrlOf() });
         }
         case "POST /api/agents/:id/token":
         case "DELETE /api/agents/:id/token": {
@@ -1150,7 +1172,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             router.stop(a.id);
             for (let i = 0; i < 100 && router.status(a.id) !== "idle"; i++) await new Promise((r) => setTimeout(r, 50));
             let archive: string | undefined;
-            if (b["archive"] === true) {
+            if (b["archive"] === true && a.providerId !== EXTERNAL_PROVIDER) { // an external agent has nothing to archive
               // Packed on the host from the agent's own storage: no container, no root, no network. tar gets an argument list,
               // never a shell string, and the archive is listed back before the agent is retired, so a broken archive stops it.
               const dir = opts.containers?.storageDir(a.id) ?? join(opts.dataDir, "agents", a.id);
@@ -1173,7 +1195,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
               archive = name;
             }
             if (!store.retire(a.id)) return notFound(res);
-            if (a.providerId === EXTERNAL_PROVIDER) external.revoke(a.id); // a laid-off external agent's token stops at once
+            if (a.providerId === EXTERNAL_PROVIDER) { external.revoke(a.id); await syncExternal().catch(() => undefined); } // its token stops at once
             else if (opts.containers) { try { await opts.containers.retire(a.id); } catch { /* the container is gone or will not start: it has no token now */ } }
             audit.record({ kind: "agent.laid_off", agentId: a.id, detail: archive ? `archived as ${archive}` : "no archive" }, clock.now());
             store.publishEvent({ type: "agent", agentId: a.id, status: "stopped", workingIn: [] });
@@ -1245,18 +1267,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const addr = server.address() as AddressInfo;
   const urlHost = host === "::1" ? "[::1]" : host;
   linkHost = () => `${urlHost}:${addr.port}`;
-  if (opts.external) {
-    try {
-      externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort: addr.port, store, delivery, router, control, external, audit, clock });
-    } catch (e) {
-      // A busy port leaves the platform running without external agents; a refused address stops start-up (07.5).
-      if ((e as NodeJS.ErrnoException).code === "EADDRINUSE") console.error(`external agents' listener: port ${opts.external.port} is in use; external agents cannot connect until it is free`);
-      else { server.closeAllConnections(); await new Promise<void>((ok) => server.close(() => ok())); throw e; }
-    }
-  }
+  uiPort = addr.port;
+  try { await syncExternal(); } catch (e) { server.closeAllConnections(); await new Promise<void>((ok) => server.close(() => ok())); throw e; }
   return {
     url: `http://${urlHost}:${addr.port}`,
-    externalUrl: externalApi ? `http://${externalApi.host.includes(":") ? `[${externalApi.host}]` : externalApi.host}:${externalApi.port}${EXTERNAL_BASE}` : null,
+    get externalUrl() { return externalUrlOf(); },
     store,
     newSignInLink: () => mintSignInLink(),
     pendingSignInLinks: () => signInTokens.size,
@@ -1264,6 +1279,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     async stop() {
       clearInterval(streamCheck);
       clearInterval(reminderTimer);
+      await externalSync.catch(() => undefined);
       await externalApi?.stop();
       for (const s of streams) s.end();
       server.closeAllConnections();

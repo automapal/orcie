@@ -13,7 +13,7 @@ import { estimateTokens, utcDay } from "../../domain/budget.js";
 
 /** Loopback or a private-network address only (07.5): never 0.0.0.0, ::, or a public address. */
 export function allowedExternalHost(h: string): boolean {
-  if (h === "localhost") return true;
+  // An IP literal only: a hostname would let a DNS answer decide what is bound (QA on 06a21da).
   if (isIP(h) === 4) {
     const [a, b] = h.split(".").map(Number) as [number, number];
     return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
@@ -67,7 +67,10 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
     const f = failures.get(ip);
     if (f && f.until > Date.now()) { req.resume(); return out(429, { error: "too many failed attempts; try again later", code: "rate_limited" }); }
     const auth = req.headers.authorization ?? "";
-    const agentId = auth.startsWith("Bearer ") ? d.external.agentFor(auth.slice(7).trim()) : undefined;
+    const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+    const agentId = token ? d.external.agentFor(token) : undefined;
+    /** The token still names this agent and the agent is still employed (a rotate, revoke or lay-off ends an open poll). */
+    const stillValid = () => d.external.agentFor(token) === agentId && d.store.agents().some((a) => a.id === agentId);
     const agent = agentId ? d.store.agent(agentId) : undefined;
     if (!agentId || !agent || agent.providerId !== EXTERNAL_PROVIDER || !d.store.agents().some((a) => a.id === agentId)) {
       const n = (f ? f.n : 0) + 1;
@@ -108,10 +111,11 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       if (Number.isNaN(wait)) return out(400, { error: "wait must be 0 to 30 seconds", code: "bad_body" });
       const until = Date.now() + wait * 1000;
       for (;;) {
+        if (!stillValid()) return out(401, { error: "unauthorized" });
         const b = blocked(agentId);
         if (b) return out(200, { conversations: [], blocked: b });
         const items = inbox(agentId);
-        if (items.length || Date.now() >= until || req.destroyed) return out(200, { conversations: items });
+        if (items.length || Date.now() >= until || req.socket.destroyed) return out(200, { conversations: items });
         await sleep(400);
       }
     }
@@ -136,6 +140,7 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       const b = blocked(agentId);
       if (b && isReply && tx !== "NO_REPLY") { refuse(agentId, `reply while ${b}`); return out(423, { error: `this agent is stopped (${b}); nothing was posted`, code: "blocked" }); }
       // Only what was actually delivered can be marked read: never past the conversation's newest message.
+      if (upto > (d.store.conversation(c)?.lastSeq ?? 0)) return out(400, { error: "upto is past the newest message", code: "bad_body" });
       const handled = d.delivery.unseen(agentId, c, 10_000).filter((x) => x.seq <= upto);
       const before = d.delivery.position(agentId, c);
       if (handled.length) d.delivery.advance(agentId, c, handled[handled.length - 1]!.seq);
@@ -148,7 +153,8 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       return out(200, { posted: lastOwn(agentId, c, before) });
     }
     if ((m = route.match(/^\/conversations\/([^/]+)\/messages$/))) {
-      const c = decodeURIComponent(m[1]!);
+      let c: string;
+      try { c = decodeURIComponent(m[1]!); } catch { return out(404, { error: "not found", code: "not_found" }); }
       if (!visible(agentId, c)) return out(404, { error: "not found", code: "not_found" });
       const b = blocked(agentId);
       if (b) { refuse(agentId, `${req.method === "GET" ? "read_room" : "send_message"} while ${b}`); return out(423, { error: `this agent is stopped (${b})`, code: "blocked" }); }
@@ -182,7 +188,7 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       try { if (!res.headersSent) { res.writeHead(500, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "internal error" })); } } catch { /* closed */ }
     });
   });
-  await new Promise<void>((ok, bad) => { server.once("error", bad); server.listen(d.port, d.host === "localhost" ? "127.0.0.1" : d.host, ok); });
+  await new Promise<void>((ok, bad) => { server.once("error", bad); server.listen(d.port, d.host, ok); });
   const addr = server.address();
   const port = typeof addr === "object" && addr ? addr.port : d.port;
   return {

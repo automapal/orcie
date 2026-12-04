@@ -37,8 +37,8 @@ async function hire(s: S, name = "remote", deny?: string[]) {
 
 describe("external listener address (07.5)", () => {
   it("allows loopback and private networks only", () => {
-    for (const h of ["127.0.0.1", "::1", "localhost", "10.1.2.3", "172.16.0.1", "172.31.255.1", "192.168.1.5", "100.64.0.1", "100.127.1.1", "fd7a:115c:a1e0::1"]) expect(allowedExternalHost(h), h).toBe(true);
-    for (const h of ["0.0.0.0", "::", "8.8.8.8", "172.32.0.1", "100.128.0.1", "192.169.0.1", "2001:db8::1", "example.com", ""]) expect(allowedExternalHost(h), h).toBe(false);
+    for (const h of ["127.0.0.1", "::1", "10.1.2.3", "172.16.0.1", "172.31.255.1", "192.168.1.5", "100.64.0.1", "100.127.1.1", "fd7a:115c:a1e0::1"]) expect(allowedExternalHost(h), h).toBe(true);
+    for (const h of ["0.0.0.0", "::", "8.8.8.8", "172.32.0.1", "100.128.0.1", "192.169.0.1", "2001:db8::1", "example.com", "localhost", "::ffff:8.8.8.8", ""]) expect(allowedExternalHost(h), h).toBe(false);
   });
   it("start-up refuses a public or wildcard address and the UI's port", async () => {
     const d2 = mkdtempSync(join(tmpdir(), "orcie-ext2-"));
@@ -57,6 +57,9 @@ describe("external agents (07.5)", () => {
     expect((await send(s, "POST", "/api/agents/external", { name: "r", providerId: "x" })).status).toBe(400);
     const c = await hire(s);
     expect(c.agent.kind).toBe("external");
+    expect((await fetch(`${srv.url}/x/v1/me`, { headers: { authorization: `Bearer ${c.token}` } })).status).not.toBe(200); // not on the UI port
+    expect((await fetch(`${srv.externalUrl!.replace("/x/v1", "")}/api/session`)).status).toBe(401); // UI routes are not on the external port
+    expect((await fetch(`${srv.externalUrl}/me?token=${c.token}`)).status).toBe(401); // header only
     expect(c.endpoint).toBe(srv.externalUrl);
     expect(c.token).toMatch(/^orx_/);
     expect((await send(s, "POST", "/api/agents/external", { name: "Remote" })).status).toBe(409);
@@ -101,6 +104,8 @@ describe("external agents (07.5)", () => {
     expect((await x(c.token, "POST", "/reply", { conversationId: dm, text: "x", upto, extra: 1 })).status).toBe(400);
     expect((await x(c.token, "POST", "/reply", { conversationId: dm, text: "x".repeat(20_001), upto })).status).toBe(413);
     expect((await x(c.token, "POST", "/reply", { conversationId: "dm-echo", text: "x", upto })).status).toBe(404);
+    expect((await x(c.token, "POST", "/ack", { conversationId: dm, upto: upto + 50 })).status).toBe(400);
+    expect((await x(c.token, "GET", "/conversations/%E0%A4%A/messages")).status).toBe(404);
   });
 
   it("the deny list hides a room with a denied agent; read_room and send_message work in the rest", async () => {
@@ -165,13 +170,53 @@ describe("external agents (07.5)", () => {
   });
 
   it("locks an address out after 10 bad tokens", async () => {
+    await hire(await login());
     for (let i = 0; i < 10; i++) expect((await x(`orx_bad_${"z".repeat(30)}`, "GET", "/me")).status).toBe(401);
     expect((await x(`orx_bad_${"z".repeat(30)}`, "GET", "/me")).status).toBe(429);
+  });
+
+  it("the listener opens with the first external agent and closes with the last", async () => {
+    expect(srv.externalUrl).toBeNull();
+    const s = await login();
+    expect((await get(s, "/api/external")).listener).toBeNull();
+    const c = await hire(s);
+    expect(srv.externalUrl).not.toBeNull();
+    const url = srv.externalUrl!;
+    expect((await send(s, "POST", `/api/agents/${c.agent.id}/layoff`, { confirm: "remote", archive: true })).status).toBe(200);
+    expect(srv.externalUrl).toBeNull();
+    await expect(fetch(`${url}/me`)).rejects.toThrow();
+  });
+
+  it("a long poll waits, and returns as soon as a message arrives", async () => {
+    const s = await login();
+    const c = await hire(s);
+    const t0 = Date.now();
+    const poll = x(c.token, "GET", "/inbox?wait=10");
+    await new Promise((r) => setTimeout(r, 600));
+    await say(s, c.agent.dmId, "ping");
+    const r = await j(await poll);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(600);
+    expect(r.conversations[0].messages[0].text).toBe("ping");
+  });
+
+  it("an open long poll ends with 401 when the token is rotated", async () => {
+    const s = await login();
+    const c = await hire(s);
+    expect((await j(await x(c.token, "GET", "/inbox"))).conversations).toEqual([]);
+    const t0 = Date.now();
+    const poll = x(c.token, "GET", "/inbox?wait=30");
+    await new Promise((r) => setTimeout(r, 300));
+    await send(s, "POST", `/api/agents/${c.agent.id}/token`, {});
+    await say(s, c.agent.dmId, "secret plan");
+    const r = await poll;
+    expect(r.status).toBe(401);
+    expect(Date.now() - t0).toBeLessThan(5000);
   });
 
   it("a laid-off external agent's token stops working", async () => {
     const s = await login();
     const c = await hire(s);
+    await hire(s, "other"); // keeps the listener open
     expect((await send(s, "POST", `/api/agents/${c.agent.id}/layoff`, { confirm: "remote" })).status).toBe(200);
     expect((await x(c.token, "GET", "/me")).status).toBe(401);
   });

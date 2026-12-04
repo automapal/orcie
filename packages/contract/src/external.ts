@@ -19,6 +19,10 @@ export interface SetDenyBody { readonly agentIds: readonly string[] }
 /** GET /api/external, owner only. */
 export interface ExternalListenerView { readonly listener: { readonly host: string; readonly port: number } | null }
 
+/**
+ * The listener (ORCIE_EXTERNAL_HOST, an IP literal on loopback or a private network, default 127.0.0.1; ORCIE_EXTERNAL_PORT, default
+ * 7790; "off" disables it) is open only while at least one external agent exists. Tokens go in the Authorization header only.
+ */
 /** The external listener's base path. */
 export const EXTERNAL_BASE = "/x/v1";
 export const EXTERNAL_LIMITS = {
@@ -53,11 +57,12 @@ export interface ExternalInbox { readonly conversations: readonly ExternalInboxI
 // POST /x/v1/working {conversationId, on}      -> {ok: true}. Shows the typing line and "working" status.
 // POST /x/v1/reply {conversationId, text, upto} -> {posted: ExternalMessage | null}. Marks unread messages up to `upto` read,
 //      then posts `text`; "NO_REPLY" only marks read. Always stored tainted (D43).
-// POST /x/v1/ack {conversationId, upto}        -> {ok: true}. Marks read without posting.
+// POST /x/v1/ack {conversationId, upto}        -> {ok: true}. Marks read without posting. An `upto` past the newest message is 400.
 // GET  /x/v1/conversations                     -> {conversations: [{conversationId, kind, title}]}
 // GET  /x/v1/conversations/:id/messages?after&limit -> {messages: ExternalMessage[]} (read_room). 403 tainted while any of its
 //      conversations holds a member message with no newer owner message it has handled (04.7).
 // POST /x/v1/conversations/:id/messages {text} -> {posted: ExternalMessage} (send_message; always tainted, D43).
+// An open inbox poll ends with 401 once the token is rotated or revoked or the agent is laid off.
 // Refusals as {error, code}: 401 (bad token; 10 failures from one address lock it out for 60 s, 429), 404 not_found (also for a
 // conversation it cannot see), 400 bad_body, 413 too_long, 423 blocked, 403 tainted, 429 rate_limited.
 // Audit kinds: external.created, external.token_issued, external.token_revoked, external.deny, external.reply, external.send,
