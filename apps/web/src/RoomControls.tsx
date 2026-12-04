@@ -1,0 +1,125 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Avatar } from "./Avatar";
+import { ApiError } from "./api";
+import { uiStatus } from "./status";
+import { ROOM_TITLE_MAX, type AgentStatus } from "./contract";
+
+export interface RoomAgent { readonly id: string; readonly name: string; readonly status: AgentStatus | string }
+export type ReplyMode = "parallel" | "sequential";
+
+function roomErrorText(e: unknown): string {
+  if (e instanceof ApiError) {
+    if (e.status === 501) return "This server can't do that yet.";
+    if (e.status === 404) return "That agent or room no longer exists.";
+    if (e.status === 400) return "The server didn't accept that.";
+    if (e.status === 403) return "You are not allowed to do that.";
+  }
+  return "That didn't work. Try again.";
+}
+
+/** A small popover that closes on outside click or Escape. */
+function usePopover() {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", close); document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  return { open, setOpen, box };
+}
+
+/**
+ * Owner controls in a room header (U2), adapted under D38 from the earlier Orcie room header: "Agents (N)" opens a checklist
+ * of all agents (tick adds, untick removes, at once), and the room menu renames, sets how replies work, and archives.
+ */
+export function RoomControls({ title, memberIds, agents, replyMode = "parallel", archived = false, onAdd, onRemove, onUpdate }: {
+  title: string; memberIds: readonly string[]; agents: readonly RoomAgent[]; replyMode?: ReplyMode; archived?: boolean;
+  onAdd: (agentId: string) => Promise<void>; onRemove: (agentId: string) => Promise<void>;
+  onUpdate: (change: { title?: string; replyMode?: ReplyMode; archived?: boolean }) => Promise<void>;
+}) {
+  const people = usePopover();
+  const menu = usePopover();
+  const [busy, setBusy] = useState<string | undefined>(undefined);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const [name, setName] = useState(title);
+  // Shown at once while a change is on its way; dropped when it lands or fails.
+  const [intent, setIntent] = useState<Readonly<Record<string, boolean>>>({});
+  useEffect(() => setName(title), [title]);
+
+  async function run(key: string, f: () => Promise<void>) {
+    setBusy(key); setError(undefined);
+    try { await f(); } catch (e) { setError(roomErrorText(e)); } finally { setBusy(undefined); }
+  }
+  function rename(e: FormEvent) {
+    e.preventDefault();
+    const t = name.trim();
+    if (!t || t === title || t.length > ROOM_TITLE_MAX) return;
+    void run("rename", () => onUpdate({ title: t }));
+  }
+
+  return (
+    <div className="room-controls">
+      <div className="hdr-pop" ref={people.box}>
+        <button type="button" className="hdr-btn" data-testid="room-agents" aria-expanded={people.open} onClick={() => { setError(undefined); people.setOpen((o) => !o); }}>
+          Agents ({memberIds.length})
+        </button>
+        {people.open ? (
+          <div className="pop" role="dialog" aria-label="Agents in this room" data-testid="room-agents-menu">
+            <p className="pop-hint">Ticked agents are in the room. An agent you add sees messages from now on.</p>
+            {agents.length === 0 ? <p className="pop-hint">No agents yet.</p> : null}
+            {agents.map((a) => {
+              const on = memberIds.includes(a.id);
+              const shown = intent[a.id] ?? on;
+              return (
+                <label key={a.id} className="pop-row">
+                  <input type="checkbox" data-testid="room-agent-toggle" aria-label={a.name} checked={shown} disabled={busy !== undefined}
+                    onChange={() => {
+                      setIntent((m) => ({ ...m, [a.id]: !on }));
+                      void run(a.id, () => (on ? onRemove(a.id) : onAdd(a.id))).finally(() => setIntent((m) => { const n = { ...m }; delete n[a.id]; return n; }));
+                    }} />
+                  <Avatar name={a.name} size="sm" status={uiStatus(a.status)} />
+                  <span className="grow">{a.name}</span>
+                </label>
+              );
+            })}
+            {error ? <p className="error" role="alert" data-testid="room-controls-error">{error}</p> : null}
+          </div>
+        ) : null}
+      </div>
+      <div className="hdr-pop" ref={menu.box}>
+        <button type="button" className="hdr-btn" data-testid="room-menu" aria-label="Room settings" aria-expanded={menu.open} onClick={() => { setError(undefined); menu.setOpen((o) => !o); }}>⋯</button>
+        {menu.open ? (
+          <div className="pop" role="dialog" aria-label="Room settings" data-testid="room-menu-panel">
+            <form className="pop-form" onSubmit={rename}>
+              <label className="pop-label">Name
+                <span className="pop-inline">
+                  <input data-testid="room-rename" value={name} maxLength={ROOM_TITLE_MAX + 20} onChange={(e) => setName(e.target.value)} />
+                  <button type="submit" disabled={busy !== undefined || !name.trim() || name.trim() === title || name.trim().length > ROOM_TITLE_MAX}>Rename</button>
+                </span>
+              </label>
+            </form>
+            <fieldset className="pop-label">
+              <legend>Replies</legend>
+              {(["parallel", "sequential"] as const).map((m) => (
+                <label key={m} className="pop-row">
+                  <input type="radio" name="reply-mode" data-testid={`reply-${m}`} checked={replyMode === m} disabled={busy !== undefined}
+                    onChange={() => { if (m !== replyMode) void run("mode", () => onUpdate({ replyMode: m })); }} />
+                  <span>{m === "parallel" ? "All agents reply at once" : "One at a time, each sees the earlier replies"}</span>
+                </label>
+              ))}
+            </fieldset>
+            <button type="button" className={archived ? "pop-action" : "pop-action danger"} data-testid="room-archive" disabled={busy !== undefined}
+              onClick={() => void run("archive", () => onUpdate({ archived: !archived }))}>
+              {archived ? "Unarchive this room" : "Archive this room"}
+            </button>
+            {!archived ? <p className="pop-hint">An archived room keeps its history and wakes no agent.</p> : null}
+            {error ? <p className="error" role="alert" data-testid="room-controls-error">{error}</p> : null}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}

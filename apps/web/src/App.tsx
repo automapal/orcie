@@ -9,6 +9,7 @@ import { PeoplePage } from "./PeoplePage";
 import { OrgChart } from "./OrgChart";
 import { SettingsPage } from "./SettingsPage";
 import { SignedOut } from "./SignedOut";
+import { RoomControls } from "./RoomControls";
 import { EditProfileForm, type AgentChange } from "./EditProfileForm";
 import { CreateRoomForm } from "./CreateRoomForm";
 import { MessagePane } from "./MessagePane";
@@ -310,6 +311,9 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
       setPanel("none");
     } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
+  async function refreshConversations() {
+    try { setConversations(await api.conversations()); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); else throw e; }
+  }
   async function createRoom(body: CreateRoomBody) {
     try {
       const r = await api.createRoom(body);
@@ -399,14 +403,22 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
               resources={openResources ? formatResources(openResources) : undefined} onBack={goHome}
               onStop={() => void stopWorking()} stopping={stopping} members={roomMembers}
               onEditProfile={openAgent ? () => editProfile(openAgent.id) : undefined}
-              onEditMemberProfile={editProfile} />
+              onEditMemberProfile={editProfile}
+              roomControls={selected.kind === "room" && isOwner ? (
+                <RoomControls title={selected.title} memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []}
+                  agents={agentsLive.map((a) => ({ id: a.id, name: a.name, status: a.status }))}
+                  replyMode={(selected as { replyMode?: "parallel" | "sequential" }).replyMode} archived={(selected as { archived?: boolean }).archived === true}
+                  onAdd={async (id) => { await api.addRoomMember(selected.id, id); await refreshConversations(); }}
+                  onRemove={async (id) => { await api.removeRoomMember(selected.id, id); await refreshConversations(); }}
+                  onUpdate={async (c) => { await api.updateRoom(selected.id, c); await refreshConversations(); }} />
+              ) : undefined} />
             <MessagePane key={selected.id} conversationId={selected.id} messages={messages} isOwner
               pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)}
               highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}
               newFromSeq={newFromSeq} onLoadOlder={() => loadOlder(selected.id)} onRetry={retryPending} onDiscard={discardPending}
               emptyText={selected.kind === "room" ? `This is the start of #${selected.title}. No messages yet.` : `This is the start of your direct message with ${openAgent?.name ?? selected.title}. Say hello to get started.`} />
             {workingAgents.length > 0 ? <ActivityRow working={workingAgents} /> : <TypingIndicator agentIds={typingNow} names={agentNames} />}
-            <MessageBox onSend={(t) => void send(t)} mentionables={mentionables} draftKey={selected.id} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={`Message ${selected.kind === "room" ? "#" : ""}${selected.title}`} />
+            <MessageBox onSend={(t) => void send(t)} mentionables={mentionables} draftKey={selected.id} disabled={(selected as { archived?: boolean }).archived === true} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={(selected as { archived?: boolean }).archived ? "This room is archived" : `Message ${selected.kind === "room" ? "#" : ""}${selected.title}`} />
           </>
         ) : null}
       </main>

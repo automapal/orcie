@@ -344,3 +344,28 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; fon
 .org-form .count { color: var(--muted); font-size: 11px; align-self: flex-end; }
 .org-form .count.over { color: var(--bad); }
 .org-form-actions { display: flex; gap: 8px; }
+/* Room controls (U2), adapted from the earlier Orcie room header: Agents (N) checklist and the room menu. */
+.room-controls { display: flex; align-items: center; gap: 6px; }
+.member-stack + .room-controls, details.members + .room-controls { margin-left: 6px; }
+.chat-heading + .room-controls { margin-left: auto; }
+.hdr-pop { position: relative; }
+.hdr-btn { height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.hdr-btn:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+.pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 240px; max-width: min(320px, 92vw); max-height: 60vh; overflow: auto; padding: 8px;
+  background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.18); }
+.pop-row { display: flex; align-items: center; gap: 8px; padding: 6px; border-radius: 6px; cursor: pointer; font-size: 14px; }
+.pop-row:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+.pop-row .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pop-hint { margin: 2px 6px 6px; font-size: 12px; color: var(--muted); }
+.pop-label { display: flex; flex-direction: column; gap: 4px; margin: 0 0 8px; padding: 0 6px; border: 0; font-size: 12px; color: var(--muted); }
+.pop-label legend { padding: 0; }
+.pop-inline { display: flex; gap: 6px; }
+.pop-inline input { flex: 1; min-width: 0; padding: 6px 8px; font: inherit; font-size: 14px; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.pop-inline button, .pop-action { padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; cursor: pointer; }
+.pop-action { width: calc(100% - 12px); margin: 4px 6px; text-align: left; }
+.pop-action.danger { color: #c0392b; border-color: color-mix(in srgb, #c0392b 40%, var(--line)); }
+.pop .error { margin: 6px; font-size: 13px; }
+.archived-tag { margin-left: 8px; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; background: color-mix(in srgb, var(--fg) 10%, transparent); color: var(--muted); vertical-align: middle; }
+.pick-agents { display: flex; flex-direction: column; gap: 2px; max-height: 40vh; overflow: auto; }
+.create-form .pick-agent { flex-direction: row; align-items: center; gap: 8px; padding: 4px 2px; }
+@media (max-width: 640px) { .hdr-btn { padding: 0 8px; } .room-controls .pop { position: fixed; left: 8px; right: 8px; top: 64px; max-width: none; } }

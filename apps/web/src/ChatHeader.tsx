@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Avatar, StatusDot } from "./Avatar";
 import { uiStatus } from "./status";
 import type { AgentStatus, ConversationView } from "./contract";
@@ -5,7 +6,7 @@ import type { AgentStatus, ConversationView } from "./contract";
 export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string; readonly profile?: { readonly role: string }; readonly web?: boolean }
 
 // Conversation header (design §3): title, then a status line that says what the agents are doing.
-export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onEditMemberProfile }: {
+export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onEditMemberProfile, roomControls }: {
   conversation: ConversationView; agent?: HeaderAgent | undefined; working: boolean; workingNames?: readonly string[];
   resources?: string | undefined; onBack?: () => void; onStop?: () => void; stopping?: boolean;
   members?: readonly { id?: string; name: string; status: AgentStatus | string; role?: string }[];
@@ -13,6 +14,8 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   onEditMemberProfile?: ((agentId: string) => void) | undefined;
   /** Owner only: opens the agent's profile editor (DMs). */
   onEditProfile?: (() => void) | undefined;
+  /** Owner controls for a room (U2): the Agents checklist and the room menu. */
+  roomControls?: ReactNode;
 }) {
   const role = !isRoomKind(conversation) ? agent?.profile?.role ?? "" : "";
   const isRoom = conversation.kind === "room";
@@ -34,6 +37,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
       {isRoom ? null : <Avatar name={agent?.name ?? conversation.title} />}
       <div className="chat-heading">
         <h1 className="chat-title" data-testid="chat-title">{isRoom ? `#${conversation.title}` : conversation.title}
+          {isRoom && (conversation as { archived?: boolean }).archived ? <span className="tag archived-tag" data-testid="room-archived">Archived</span> : null}
           {role ? <span className="agent-role" data-testid="agent-role">{role}</span> : null}
           {!isRoom && agent?.web ? <span className="tag web-tag" data-testid="web-tag" title="Web access is on">Web</span> : null}</h1>
         <p className="chat-status" data-testid="conversation-status">
@@ -61,6 +65,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
           </ul>
         </details>
       ) : null}
+      {isRoom && roomControls ? roomControls : null}
       {!isRoom && agent && onEditProfile ? (
         <button type="button" className="edit-profile" data-testid="edit-profile" onClick={onEditProfile}>Profile</button>
       ) : null}

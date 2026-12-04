@@ -1,0 +1,73 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { Api, ApiError } from "../src/api";
+import { CreateRoomForm } from "../src/CreateRoomForm";
+import { RoomControls } from "../src/RoomControls";
+import type { AgentView } from "../src/contract";
+
+const agent = (id: string): AgentView => ({ id, name: id, kind: "container", role: "worker", providerId: "fake", model: "m", status: "idle", dmId: `dm-${id}` } as unknown as AgentView);
+const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
+
+describe("create a room", () => {
+  it("adds none by default, sends the ticked agents, and sends a reply mode only when it isn't the default", async () => {
+    const onCreate = vi.fn(async () => undefined);
+    render(<CreateRoomForm agents={[agent("ada"), agent("bo")]} onCreate={onCreate} onCancel={() => undefined} />);
+    fireEvent.change(screen.getByTestId("room-title"), { target: { value: "design" } });
+    fireEvent.click(screen.getByTestId("room-create"));
+    await waitFor(() => expect(onCreate).toHaveBeenLastCalledWith({ title: "design", agentIds: [] }));
+    fireEvent.click(screen.getByLabelText("bo"));
+    fireEvent.change(screen.getByTestId("room-reply-mode"), { target: { value: "sequential" } });
+    fireEvent.click(screen.getByTestId("room-create"));
+    await waitFor(() => expect(onCreate).toHaveBeenLastCalledWith({ title: "design", agentIds: ["bo"], replyMode: "sequential" }));
+  });
+});
+
+describe("room controls", () => {
+  const base = { title: "design", agents: [{ id: "ada", name: "ada", status: "idle" }, { id: "bo", name: "bo", status: "working" }] };
+  it("Agents (N) ticks add and unticks remove, at once", async () => {
+    const onAdd = vi.fn(async () => undefined); const onRemove = vi.fn(async () => undefined);
+    render(<RoomControls {...base} memberIds={["ada"]} onAdd={onAdd} onRemove={onRemove} onUpdate={vi.fn()} />);
+    expect(screen.getByTestId("room-agents")).toHaveTextContent("Agents (1)");
+    fireEvent.click(screen.getByTestId("room-agents"));
+    fireEvent.click(screen.getByLabelText("bo"));
+    await waitFor(() => expect(onAdd).toHaveBeenCalledWith("bo"));
+    fireEvent.click(screen.getByLabelText("ada"));
+    await waitFor(() => expect(onRemove).toHaveBeenCalledWith("ada"));
+  });
+  it("says so in its own words when the server can't do it yet", async () => {
+    render(<RoomControls {...base} memberIds={["ada"]} onAdd={vi.fn()} onRemove={vi.fn(async () => { throw new ApiError(501); })} onUpdate={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("room-agents"));
+    fireEvent.click(screen.getByLabelText("ada"));
+    expect(await screen.findByTestId("room-controls-error")).toHaveTextContent("can't do that yet");
+  });
+  it("renames, sets the reply mode, and archives from the room menu", async () => {
+    const onUpdate = vi.fn(async () => undefined);
+    render(<RoomControls {...base} memberIds={[]} replyMode="parallel" onAdd={vi.fn()} onRemove={vi.fn()} onUpdate={onUpdate} />);
+    fireEvent.click(screen.getByTestId("room-menu"));
+    fireEvent.change(screen.getByTestId("room-rename"), { target: { value: "  design-2 " } });
+    fireEvent.submit(screen.getByTestId("room-rename").closest("form")!);
+    await waitFor(() => expect(onUpdate).toHaveBeenCalledWith({ title: "design-2" }));
+    fireEvent.click(screen.getByTestId("reply-sequential"));
+    await waitFor(() => expect(onUpdate).toHaveBeenCalledWith({ replyMode: "sequential" }));
+    fireEvent.click(screen.getByTestId("room-archive"));
+    await waitFor(() => expect(onUpdate).toHaveBeenCalledWith({ archived: true }));
+  });
+});
+
+describe("room api", () => {
+  it("removes a member with DELETE and patches only the fields given, checking ids first", async () => {
+    const calls: [string, RequestInit | undefined][] = [];
+    const f = vi.fn(async (u: RequestInfo | URL, i?: RequestInit) => { calls.push([String(u), i]); return String(u) === "/api/session" ? json({ csrfToken: "t" }) : String(u).includes("/members/") ? new Response(null, { status: 204 }) : json({ id: "r1", kind: "room", title: "x", unread: 0, lastSeq: 0 }); });
+    const api = new Api({ fetch: f as unknown as typeof fetch });
+    await api.session();
+    await api.removeRoomMember("r1", "ada");
+    expect(calls.at(-1)![0]).toBe("/api/rooms/r1/members/ada");
+    expect(calls.at(-1)![1]!.method).toBe("DELETE");
+    await api.updateRoom("r1", { archived: true });
+    expect(JSON.parse(String(calls.at(-1)![1]!.body))).toEqual({ archived: true });
+    await expect(api.removeRoomMember("r1", "../x")).rejects.toThrow();
+    await expect(api.updateRoom("r1", {})).rejects.toThrow();
+    await api.createRoom({ title: "x", agentIds: [] });
+    expect(JSON.parse(String(calls.at(-1)![1]!.body))).toEqual({ title: "x", agentIds: [] });
+  });
+});

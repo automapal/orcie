@@ -112,7 +112,7 @@ export class Api {
     return () => { this.secondFactorListeners.delete(cb); };
   }
 
-  private async call<T>(method: "GET" | "POST" | "PATCH" | "PUT", path: string, body?: unknown): Promise<T> {
+  private async call<T>(method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (method !== "GET") {
       if (this.csrf === undefined) throw new Error("session not loaded");
@@ -269,8 +269,23 @@ export class Api {
   async createRoom(body: CreateRoomBody): Promise<ConversationView> {
     if (body.title.length < 1 || body.title.length > ROOM_TITLE_MAX) throw new Error("invalid room title");
     for (const a of body.agentIds) Api.id(a);
-    return this.call("POST", "/api/rooms", { title: body.title, agentIds: [...body.agentIds] });
+    // Only a non-default reply mode is sent, so a server that predates it keeps working.
+    const mode = body.replyMode === "sequential" ? { replyMode: "sequential" as const } : {};
+    return this.call("POST", "/api/rooms", { title: body.title, agentIds: [...body.agentIds], ...mode });
   }
+  async removeRoomMember(roomId: string, agentId: string): Promise<void> {
+    await this.call("DELETE", `/api/rooms/${Api.id(roomId)}/members/${Api.id(agentId)}`);
+  }
+  /** Owner only: rename, change the reply mode, archive or unarchive. Closed body, at least one field. */
+  async updateRoom(roomId: string, change: { title?: string; replyMode?: "parallel" | "sequential"; archived?: boolean }): Promise<ConversationView> {
+    const body: Record<string, unknown> = {};
+    if (change.title !== undefined) { const t = change.title.trim(); if (t.length < 1 || t.length > ROOM_TITLE_MAX) throw new Error("invalid room title"); body["title"] = t; }
+    if (change.replyMode !== undefined) { if (change.replyMode !== "parallel" && change.replyMode !== "sequential") throw new Error("invalid reply mode"); body["replyMode"] = change.replyMode; }
+    if (change.archived !== undefined) body["archived"] = change.archived === true;
+    if (Object.keys(body).length === 0) throw new Error("nothing to change");
+    return normalizeConversation(await this.call<ConversationView>("PATCH", `/api/rooms/${Api.id(roomId)}`, body));
+  }
+
   async addRoomMember(roomId: string, agentId: string): Promise<void> {
     return this.call("POST", `/api/rooms/${Api.id(roomId)}/members`, { agentId: Api.id(agentId) });
   }
