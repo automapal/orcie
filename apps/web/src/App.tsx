@@ -195,6 +195,12 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
     // pending "read" instead of dropping it.
     return () => { clearTimeout(t); if (!done && currentId.current !== id) markRead(); };
   }, [openCount, selectedId, ready, api, readDelayMs]);
+  // Who can be @-mentioned: the agents in the open room. DMs have one agent and need no mention.
+  const mentionables = useMemo(() => {
+    if (!selected || selected.kind !== "room") return [];
+    const ids = new Set((selected as { memberIds?: readonly string[] }).memberIds ?? []);
+    return allAgents.filter((a) => ids.has(a.id)).map((a) => ({ id: a.id, name: a.name }));
+  }, [selected, allAgents]);
   const hrDmId = allAgents.find((a) => agentRole(a) === "hr")?.dmId;
   const openAgent = selected?.kind === "owner-dm" ? agentsLive.find((a) => a.dmId === selected.id) : undefined;
   const openResources = openAgent ? resourcesOf(openAgent) : undefined;
@@ -299,7 +305,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
               <button type="button" className="retry" onClick={() => { const f = outbox.current.pending(selected.id).find((p) => p.state === "failed"); if (f) void resend(api, outbox.current, f.clientId).then(() => bump((n) => n + 1)); }}>Retry sending</button>
             ) : null}
             <TypingIndicator agentIds={typingNow} names={agentNames} />
-            <Composer onSend={(t) => void send(t)} placeholder={`Message ${selected.kind === "room" ? "#" : ""}${selected.title}`} />
+            <Composer onSend={(t) => void send(t)} mentionables={mentionables} placeholder={`Message ${selected.kind === "room" ? "#" : ""}${selected.title}`} />
           </>
         ) : null}
       </main>
@@ -312,6 +318,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
           error={thread.error}
           onReply={(t) => void send(t, thread.seq)}
           onClose={() => setThread(undefined)}
+          mentionables={mentionables}
         />
       ) : null}
     </div>

@@ -5,9 +5,9 @@ import type { Pending } from "./outbox";
 
 // Reply thread in a side panel (spec 08 section 1). A failed refresh keeps the panel open with an
 // error notice; the composer stays usable, and the outbox keeps anything the user sent.
-export function ThreadPanel({ parent, replies, isOwner, pending = [], error, onReply, onClose }: {
+export function ThreadPanel({ parent, replies, isOwner, pending = [], error, onReply, onClose, mentionables = [] }: {
   parent: MessageView; replies: readonly MessageView[]; isOwner: boolean; pending?: readonly Pending[];
-  error?: string | undefined; onReply: (text: string) => void; onClose: () => void;
+  error?: string | undefined; onReply: (text: string) => void; onClose: () => void; mentionables?: readonly { id: string; name: string }[];
 }) {
   const sorted = [...replies].sort((a, b) => a.seq - b.seq);
   return (
@@ -35,7 +35,7 @@ export function ThreadPanel({ parent, replies, isOwner, pending = [], error, onR
           </li>
         ))}
       </ol>
-      <Composer onSend={onReply} testIdPrefix="thread-composer" />
+      <Composer onSend={onReply} testIdPrefix="thread-composer" mentionables={mentionables} />
     </aside>
   );
 }

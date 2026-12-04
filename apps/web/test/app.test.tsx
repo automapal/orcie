@@ -412,3 +412,22 @@ describe("App New divider placement", () => {
     await waitFor(() => expect(calls().slice(before).some((c) => c[0] === "dm-echo")).toBe(true));
   });
 });
+
+describe("App mentions", () => {
+  it("offers the room's member agents when typing @", async () => {
+    window.history.pushState({}, "", "/c/room1");
+    const list = [{ id: "room1", kind: "room", title: "Team", unread: 0, lastSeq: 0, lastMessageAt: null, memberIds: ["ada"] }];
+    const agents = [
+      { id: "ada", name: "ada", kind: "container", role: "worker", providerId: "fake", model: "m", status: "idle", dmId: "dm-ada", resources: { cpus: 1, memoryMb: 2048 } },
+      { id: "bo", name: "bo", kind: "container", role: "worker", providerId: "fake", model: "m", status: "idle", dmId: "dm-bo", resources: { cpus: 1, memoryMb: 2048 } },
+    ];
+    render(<App api={fakeApi({ conversations: vi.fn(async () => list), agents: vi.fn(async () => agents), messages: vi.fn(async () => []) })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    const box = (await screen.findByTestId("composer-input")) as HTMLTextAreaElement;
+    await waitFor(() => expect(screen.getByTestId("conversation-list")).toBeInTheDocument());
+    await new Promise((r) => setTimeout(r, 20));
+    fireEvent.change(box, { target: { value: "@" } });
+    box.setSelectionRange(1, 1);
+    fireEvent.select(box);
+    expect((await screen.findAllByTestId("mention-option")).map((o) => o.textContent)).toEqual(["ada"]);
+  });
+});

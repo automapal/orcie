@@ -202,3 +202,9 @@ button.replies .last { color: var(--faint); font-weight: 400; }
   .message .act.reply { opacity: 1; position: static; }
   .message .act.copy { display: none; }
 }
+
+/* F3: @-mention list (design §7) */
+.composer { position: relative; }
+.mention-list { position: absolute; left: 12px; bottom: calc(100% - 4px); z-index: 3; min-width: 200px; max-width: calc(100% - 24px); max-height: 240px; overflow-y: auto; margin: 0; padding: 4px; list-style: none; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.18); }
+.mention-list li { padding: 6px 10px; border-radius: 6px; cursor: pointer; }
+.mention-list li.active { background: var(--accent); color: #fff; }
