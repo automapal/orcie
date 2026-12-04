@@ -33,6 +33,8 @@ export interface RouterDeps {
   onError?: (e: unknown) => void;
   /** True when the text holds a live external-agent token (QA on 13edcd8): such a post is refused, whoever the agent is. */
   containsLiveToken?: ((text: string) => boolean) | undefined;
+  /** Whether agents may use their browser (B2, browser-flag.ts); off unless given, so a stored `browser: true` alone gives nothing. */
+  browserAvailable?: boolean | undefined;
 }
 
 export interface Router {
@@ -162,7 +164,8 @@ export function createRouter(d: RouterDeps): Router {
       await d.containers?.ensure(agentId); // recreates a missing or outdated container before the turn (02.4)
       // The profile goes into the system instructions (spec 02.3). A session made under another profile is not resumed, so an
       // edited or removed instruction can never linger in an old conversation; the memory block carries continuity instead.
-      const system = [profileFrame(agent.name, agent.profile, agent.org), agent.browser ? BROWSER_NOTE : ""].filter(Boolean).join("\n\n");
+      const browserOn = d.browserAvailable === true && agent.browser === true;
+      const system = [profileFrame(agent.name, agent.profile, agent.org), browserOn ? BROWSER_NOTE : ""].filter(Boolean).join("\n\n");
       const hash = system ? frameHash(system) : "";
       const saved = d.sessions.get(agentId, conversationId);
       const prior = saved && saved.profileHash === hash ? saved : undefined;
@@ -219,7 +222,7 @@ export function createRouter(d: RouterDeps): Router {
       };
       try {
         const turn = found.provider.runTurn({
-          agentId, sessionRef: prior?.ref, prompt, model: agent.model, signal: abort.signal, ...(system ? { system } : {}), web: agent.web, browser: agent.browser,
+          agentId, sessionRef: prior?.ref, prompt, model: agent.model, signal: abort.signal, ...(system ? { system } : {}), web: agent.web, browser: browserOn,
           ...(handler ? {
             onToolCall: async (n: string, a: unknown) => {
               usedTools = true;

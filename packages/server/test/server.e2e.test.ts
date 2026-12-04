@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { FakeProvider } from "../src/adapters/fake-provider.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import type { AgentContainers } from "../src/domain/agent-containers.js";
+import { BROWSER_AVAILABLE } from "../src/browser-flag.js";
 
 let dir: string;
 let srv: RunningServer;
@@ -977,10 +979,44 @@ describe("web access over HTTP (agent-browser B1)", () => {
   });
 });
 
+describe("the agent's browser while it is held (browser-flag.ts)", () => {
+  it("is off in this build, refuses browser:true with 409 browser_unavailable, and gives a stored browser:true agent no browser", async () => {
+    expect(BROWSER_AVAILABLE).toBe(false);
+    expect(readFileSync(join(__dirname, "..", "src", "browser-flag.ts"), "utf8")).toContain("export const BROWSER_AVAILABLE = false;");
+    expect(readFileSync(join(__dirname, "..", "src", "main.ts"), "utf8")).not.toContain("browserAvailable");
+    const d = dir + "-browser-held";
+    const ensured: string[] = [];
+    let browserFor: (id: string) => boolean = () => false;
+    const containers = { useBrowser: (fn: (id: string) => boolean) => { browserFor = fn; }, useLimits: () => undefined, ensure: async (id: string) => { ensured.push(id); } } as unknown as AgentContainers;
+    const s3 = await startServer({ port: 0, dataDir: d, testLogin: true, containers });
+    const tok = readFileSync(join(d, "service-token"), "utf8").trim();
+    const l = await fetch(`${s3.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tok}` }, body: JSON.stringify({ as: "owner" }) });
+    const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const csrf = (await j(await fetch(`${s3.url}/api/session`, { headers: { cookie } }))).csrfToken;
+    const h = { "content-type": "application/json", cookie, "x-csrf-token": csrf };
+    const made = await fetch(`${s3.url}/api/agents`, { method: "POST", headers: h, body: JSON.stringify({ name: "Bo", providerId: "fake", web: true, browser: true }) });
+    expect(made.status).toBe(409);
+    expect((await j(made)).code).toBe("browser_unavailable");
+    expect(s3.store.agents().some((a) => a.name === "Bo")).toBe(false);
+    const bo = await j(await fetch(`${s3.url}/api/agents`, { method: "POST", headers: h, body: JSON.stringify({ name: "Bo", providerId: "fake", web: true }) }));
+    const on = await fetch(`${s3.url}/api/agents/${bo.id}`, { method: "PATCH", headers: h, body: JSON.stringify({ browser: true }) });
+    expect(on.status).toBe(409);
+    expect((await j(on)).code).toBe("browser_unavailable");
+    expect(s3.store.agent(bo.id)?.browser).toBe(false);
+    // Turning it off still works.
+    expect((await fetch(`${s3.url}/api/agents/${bo.id}`, { method: "PATCH", headers: h, body: JSON.stringify({ browser: false }) })).status).toBe(200);
+    // An agent stored with browser:true (from a build where it was allowed) gets no sidecar.
+    s3.store.updateProfile(bo.id, {}, undefined, undefined, true);
+    expect(s3.store.agent(bo.id)?.browser).toBe(true);
+    expect(browserFor(bo.id)).toBe(false);
+    await s3.stop();
+  });
+});
+
 describe("the agent's own browser over HTTP (agent-browser B2)", () => {
   it("is off by default, needs web, is owner only, goes off with web, and every browser call taints the turn", async () => {
     const d = dir + "-browser";
-    const s3 = await startServer({ port: 0, dataDir: d, testLogin: true, hrProviderId: "fake" });
+    const s3 = await startServer({ port: 0, dataDir: d, testLogin: true, hrProviderId: "fake", browserAvailable: true });
     const tok = readFileSync(join(d, "service-token"), "utf8").trim();
     const auth = { "content-type": "application/json", authorization: `Bearer ${tok}` };
     const l = await fetch(`${s3.url}/api/test/login`, { method: "POST", headers: auth, body: JSON.stringify({ as: "owner" }) });

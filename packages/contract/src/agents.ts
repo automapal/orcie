@@ -77,6 +77,7 @@ export interface AgentView {
    * default; owner only (POST or PATCH), never HR. Needs `web` (both mean the open internet): turning it on while `web` is off
    * is refused with 400 `needs_web`, and turning `web` off turns it off. Every browser call taints the rest of the turn, like a
    * web call. Turning it on or off restarts the agent's container (its storage stays).
+   * While a build holds the browser back (server `browser-flag.ts`), turning it on is refused with 409 `browser_unavailable`.
    */
   readonly browser: boolean;
   /** Present only on laid-off agents, which GET /api/agents lists only with ?include=retired (spec 02.4). */

@@ -1,3 +1,4 @@
+import { BROWSER_AVAILABLE } from "../../browser-flag.js";
 import { execFile } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -93,7 +94,11 @@ export interface ServerOptions {
   readonly peerTimers?: boolean;
   /** External agents' listener (spec 07.5): loopback or a private-network address only; absent means none runs. */
   readonly external?: { readonly host: string; readonly port: number };
+  /** Whether agents may have a browser (B2). Defaults to BROWSER_AVAILABLE in browser-flag.ts; only tests pass true. */
+  readonly browserAvailable?: boolean;
 }
+
+const BROWSER_HELD = { error: "the browser isn't available in this version yet", code: "browser_unavailable" } as const;
 
 export interface RunningServer {
   readonly url: string;
@@ -186,7 +191,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   };
   const hostSize = opts.hostResources ?? { cpus: cpus().length, memoryMb: Math.floor(totalmem() / (1024 * 1024)) };
   opts.containers?.useLimits((id) => { const a = store.agent(id); return a ? { cpus: a.cpus, memoryMb: a.memoryMb } : undefined; });
-  opts.containers?.useBrowser((id) => store.agent(id)?.browser === true);
+  const browserAvailable = opts.browserAvailable ?? BROWSER_AVAILABLE;
+  // While the browser is held (browser-flag.ts) no sidecar starts, whatever an agent's stored switch says.
+  opts.containers?.useBrowser((id) => browserAvailable && store.agent(id)?.browser === true);
   if (opts.hrProviderId !== undefined) {
     if (!providers.ids().includes(opts.hrProviderId)) { store.close(); throw new Error(`refusing to start: the HR agent's provider "${opts.hrProviderId}" is not registered`); }
     const hr = store.ensureHr(opts.hrProviderId, opts.hrModel);
@@ -305,7 +312,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   };
   /** A system line in a room (member joined or left): stored and streamed, wakes nobody, not unread. */
   const roomLine = (roomId: string, text: string) => { store.append({ conversationId: roomId, senderId: "system", senderName: "System", senderRole: "system", text }); };
-  const router = createRouter({ store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, reminders, control, activity,
+  const router = createRouter({ store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, reminders, control, activity,
     containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
   // Due reminders (spec 03.4): checked every 5 s against the server clock, and at once when a test moves the clock.
   const fireDue = () => { if (control.paused()) return; try { for (const r of reminders.due(clock.now())) router.remind(r); } catch (e) { console.error("reminders failed:", e instanceof Error ? e.message : "unknown error"); } };
@@ -1191,6 +1198,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
           const parsed = parseCreateAgent(body.value, providers.ids(), hostSize);
           if (!parsed.ok) return send(res, 400, refusal(parsed));
+          if (parsed.value.browser === true && !browserAvailable) return send(res, 409, BROWSER_HELD);
           if (store.agents().some((a) => agentNameKey(a.name) === agentNameKey(parsed.value.name))) return send(res, 409, { error: "an agent with that name exists", code: "name_taken" });
           // Its own status per cap, so a client can tell "limit reached" from a bad body: 409 full, 429 too many this hour.
           const capped = hireCapHit(store, clock.now(), opts.hireCaps);
@@ -1222,6 +1230,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const before = store.agent(id!);
           if (!before) return notFound(res);
           if (parsed.value.browser === true) {
+            if (!browserAvailable) return send(res, 409, BROWSER_HELD);
             if (before.providerId === EXTERNAL_PROVIDER) return send(res, 409, { error: "an external agent has no container for a browser", code: "no_container" });
             if (!(parsed.value.web ?? before.web)) return send(res, 400, { error: "the browser needs web access on", code: "needs_web" });
           }
