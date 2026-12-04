@@ -55,6 +55,7 @@ The web app keeps these `data-testid` values stable; acceptance and browser test
 - Tool calls (U11 activity): `audit-tab-changes`, `audit-tab-calls`, `activity-feed`, `activity-agent`, `activity-row`, `activity-state`, `activity-conversation`, `activity-more`, `activity-error`, `activity-empty`.
 - Sidebar (L1): `hire-top` (the + Hire button at the top). The footer tools keep their ids as icon buttons named by `aria-label`.
 - Headers (L2): `header-restart`, `agent-model`, `reply-seg-parallel`, `reply-seg-sequential`.
+- Tool calls under a reply (L3): `tool-calls`, `tool-call`.
 - Two-factor and web access: the ids listed in `packages/e2e/tests/twofa-ui.spec.ts` and `profile-web`, `web-warning`, `web-confirm`, `web-tag`.
 
 ## 2. Mobile app (iOS, native): later phase, not v1

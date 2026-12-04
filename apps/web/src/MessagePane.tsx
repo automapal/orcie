@@ -3,6 +3,7 @@ import { MessageItem } from "./MessageItem";
 import { buildTimeline } from "./timeline";
 import type { MessageView } from "./contract";
 import type { Pending } from "./outbox";
+import type { ActivityEntry } from "./contract";
 
 /** How close to the end (px) still counts as "at the newest message". */
 const NEAR_END_PX = 48;
@@ -24,6 +25,8 @@ export interface MessagePaneProps {
   onLoadOlder?: (() => Promise<number>) | undefined;
   onRetry?: ((clientId: string) => void) | undefined;
   onDiscard?: ((clientId: string) => void) | undefined;
+  /** Owner only (L3): tool calls by the seq of the reply they led to. */
+  callsByReply?: ReadonlyMap<number, readonly ActivityEntry[]> | undefined;
 }
 
 /** The conversation's message list (spec 08 section 1.1): runs, day headings, the New line, and scroll behaviour. */
@@ -108,7 +111,7 @@ export function MessagePane(props: MessagePaneProps) {
           {entries.map((e) => {
             if (e.kind === "day") return <li key={e.key} className="pane-day" role="separator" aria-label={e.label}><span>{e.label}</span></li>;
             if (e.kind === "unread") return <li key={e.key} className="pane-new" data-testid="new-divider" role="separator" aria-label="New messages"><span>New</span></li>;
-            return <MessageItem key={e.key} message={e.message} showHeader={e.showHeader} isOwner={isOwner} focused={e.message.seq === highlightSeq} onOpenThread={onOpenThread} />;
+            return <MessageItem key={e.key} message={e.message} showHeader={e.showHeader} isOwner={isOwner} focused={e.message.seq === highlightSeq} onOpenThread={onOpenThread} calls={props.callsByReply?.get(e.message.seq)} />;
           })}
           {pending.map((p) => <PendingItem key={p.clientId} p={p} onRetry={onRetry} onDiscard={onDiscard} />)}
         </ol>

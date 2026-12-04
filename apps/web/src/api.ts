@@ -94,7 +94,8 @@ export function normalizeActivity(v: unknown): ActivityEntry[] {
     if (typeof tool !== "string" || tool === "" || !ISO(startedAt)) continue;
     const ended = ISO(r["endedAt"]) ? r["endedAt"] as string : undefined;
     out.push({ id, agentId, conversationId, tool: tool.slice(0, 60), summary: typeof r["summary"] === "string" ? r["summary"].slice(0, 300) : "", startedAt,
-      ...(ended ? { endedAt: ended, ok: r["ok"] === true } : {}) });
+      ...(ended ? { endedAt: ended, ok: r["ok"] === true } : {}),
+      ...(typeof r["replySeq"] === "number" && isValidSeq(r["replySeq"]) ? { replySeq: r["replySeq"] } : {}) });
   }
   return out;
 }
@@ -369,12 +370,13 @@ export class Api {
     return normalizeAudit(r?.entries);
   }
   /** Owner only (U11): tool calls, newest first. */
-  async activity(q: { limit?: number; before?: number; agentId?: string; conversationId?: string } = {}): Promise<ActivityEntry[]> {
+  async activity(q: { limit?: number; before?: number; agentId?: string; conversationId?: string; replySeq?: number } = {}): Promise<ActivityEntry[]> {
     const p = new URLSearchParams();
     if (q.limit !== undefined) { if (!Number.isInteger(q.limit) || q.limit < 1 || q.limit > 500) throw new Error("invalid limit"); p.set("limit", String(q.limit)); }
     if (q.before !== undefined) { if (!Number.isSafeInteger(q.before) || q.before < 1) throw new Error("invalid before"); p.set("before", String(q.before)); }
     if (q.agentId !== undefined) p.set("agentId", Api.id(q.agentId));
     if (q.conversationId !== undefined) p.set("conversationId", Api.id(q.conversationId));
+    if (q.replySeq !== undefined) { if (q.conversationId === undefined || !isValidSeq(q.replySeq)) throw new Error("invalid replySeq"); p.set("replySeq", String(q.replySeq)); }
     const qs = p.toString();
     const r = await this.call<{ entries?: unknown }>("GET", `/api/activity${qs ? `?${qs}` : ""}`);
     return normalizeActivity(r?.entries);

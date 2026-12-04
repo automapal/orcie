@@ -13,6 +13,8 @@ import { AuditPage } from "./AuditPage";
 import { RemindersPage } from "./RemindersPage";
 import { PauseBanner, PauseButton } from "./PauseControls";
 import { ActivityFeed } from "./ActivityFeed";
+import { groupByReply } from "./ToolCalls";
+import type { ActivityEntry } from "./contract";
 import { SettingsPage } from "./SettingsPage";
 import { SignedOut, type SigninOutcomeCode } from "./SignedOut";
 import { RoomControls } from "./RoomControls";
@@ -99,6 +101,21 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
 
   const selectedId = location.kind === "conversation" ? location.id : undefined;
   const selected = conversations.find((c) => c.id === selectedId);
+  // L3: the tool calls behind each agent reply in the open conversation (owner). Read on open and again shortly after an agent
+  // reply lands, since a turn's calls get their reply's seq when it posts.
+  const [calls, setCalls] = useState<{ id: string; byReply: ReadonlyMap<number, readonly ActivityEntry[]> } | undefined>(undefined);
+  const agentReplies = selectedId ? (state.messages[selectedId] ?? []).filter((m) => m.senderRole === "agent").length : 0;
+  useEffect(() => {
+    if (!isOwner || !ownerPages || !selectedId) return;
+    let live = true;
+    const t = setTimeout(() => {
+      Promise.resolve().then(() => api.activity({ conversationId: selectedId, limit: 500 }))
+        .then((list) => { if (live) setCalls({ id: selectedId, byReply: groupByReply(list) }); })
+        .catch(() => undefined);
+    }, agentReplies === 0 ? 0 : 400);
+    return () => { live = false; clearTimeout(t); };
+  }, [api, isOwner, ownerPages, selectedId, agentReplies]);
+
 
   // Load the session and the conversation list once.
   useEffect(() => {
@@ -494,6 +511,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
               pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)}
               highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}
               newFromSeq={newFromSeq} onLoadOlder={() => loadOlder(selected.id)} onRetry={retryPending} onDiscard={discardPending}
+              callsByReply={calls?.id === selected.id ? calls.byReply : undefined}
               emptyText={selected.kind === "room" ? `This is the start of #${selected.title}. No messages yet.` : `This is the start of your direct message with ${openAgent?.name ?? selected.title}. Say hello to get started.`} />
             {workingAgents.length > 0 ? <ActivityRow working={workingAgents} /> : <TypingIndicator agentIds={typingNow} names={agentNames} />}
             <MessageBox onSend={(t) => void send(t)} mentionables={mentionables} draftKey={selected.id} disabled={(selected as { archived?: boolean }).archived === true} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={(selected as { archived?: boolean }).archived ? "This room is archived" : `Message ${selected.kind === "room" ? "#" : ""}${selected.title}`} />

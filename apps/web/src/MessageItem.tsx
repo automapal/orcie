@@ -5,6 +5,8 @@ import { noticeText } from "./notices";
 import { formatLocation } from "./routes";
 import { shortTime } from "./timeline";
 import type { MessageView } from "./contract";
+import { ToolCalls } from "./ToolCalls";
+import type { ActivityEntry } from "./contract";
 
 const ROLE_WORD: Readonly<Record<MessageView["senderRole"], string>> = { owner: "", member: "member", agent: "agent", system: "" };
 const LONG_PRESS_MS = 450;
@@ -21,8 +23,10 @@ async function toClipboard(text: string): Promise<boolean> {
 }
 
 /** One message in the conversation (spec 08 section 1.1). `showHeader` is false for a follow-on in a run. */
-export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenThread }: {
+export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenThread, calls }: {
   message: MessageView; showHeader: boolean; isOwner: boolean; focused: boolean; onOpenThread?: ((seq: number) => void) | undefined;
+  /** Owner only (L3): the tool calls behind this reply. */
+  calls?: readonly ActivityEntry[] | undefined;
 }) {
   const [touchOpen, setTouchOpen] = useState(false);
   const [copied, setCopied] = useState<"text" | "link" | undefined>(undefined);
@@ -66,7 +70,8 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
             })}
           </ul>
         ) : null}
-        {isOwner && m.workLog && m.workLog.length > 0 ? (
+        {isOwner && calls && calls.length > 0 ? <ToolCalls calls={calls} /> : null}
+        {isOwner && m.workLog && m.workLog.length > 0 && !(calls && calls.length > 0) ? (
           <details className="post-worklog">
             <summary>How this was done ({m.workLog.length})</summary>
             <ol>{m.workLog.map((w, i) => <li key={i}>{w.kind === "tool" && w.tool ? <code>{w.tool}</code> : null} {w.text}</li>)}</ol>

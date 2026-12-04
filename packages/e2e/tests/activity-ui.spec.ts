@@ -33,4 +33,13 @@ test("tool calls show on the audit page's Tool calls tab", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await rows.first().getByTestId("activity-conversation").click();
   await expect(page).toHaveURL(new RegExp(`/c/${ECHO_DM}$`));
+
+  // L3: the same calls sit under echo's reply in the DM, closed until opened.
+  const reply = page.getByTestId("message").filter({ has: page.getByTestId("tool-calls") }).last();
+  await expect(reply.getByTestId("tool-calls")).toContainText("2 tool calls");
+  await reply.getByTestId("tool-calls").locator("summary").click();
+  await expect(reply.getByTestId("tool-call")).toHaveCount(2);
+  await expect(reply.getByTestId("tool-call").first()).toContainText("remember");
+  await expect(reply).not.toContainText(`secret note ${tag}`);
+  await page.screenshot({ path: test.info().outputPath("calls-1280.png") });
 });

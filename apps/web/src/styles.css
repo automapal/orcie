@@ -536,3 +536,18 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .seg button[aria-checked="true"] { background: color-mix(in srgb, var(--fg) 8%, var(--bg)); color: var(--fg); font-weight: 600; }
 .room-controls { display: flex; align-items: center; gap: 8px; }
 @media (max-width: 640px) { .room-controls .seg { display: none; } }
+
+/* L3 tool calls under a reply, as the earlier Orcie's "2 tool calls". */
+.post-calls { margin: 4px 0 2px; font-size: 13px; }
+.post-calls > summary { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: var(--muted); list-style: none; padding: 2px 6px; margin-left: -6px; border-radius: 6px; }
+.post-calls > summary::-webkit-details-marker { display: none; }
+.post-calls > summary:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); color: var(--fg); }
+.post-calls .ic { width: 16px; height: 16px; }
+.post-calls ol { list-style: none; margin: 6px 0 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
+.post-call { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: baseline; padding: 6px 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.post-call + .post-call { border-top: 1px solid var(--line); }
+.post-call-tool { color: var(--accent); }
+.post-call-summary { background: none; padding: 0; overflow-wrap: anywhere; }
+.post-call-state { color: var(--muted); font-family: inherit; white-space: nowrap; }
+.post-call.failed .post-call-state, .post-call.interrupted .post-call-state { color: var(--bad, #c0392b); }
+@media (max-width: 640px) { .post-call { grid-template-columns: auto 1fr; } .post-call-state { grid-column: 1 / -1; } }
