@@ -1,5 +1,5 @@
 // Pure bounds for a container's CPU and memory (D33). No I/O: the host's size is passed in.
-import type { AgentResources } from "@orcie/contract";
+import type { AgentResources, ResourceHostView } from "@orcie/contract";
 
 export const DEFAULT_RESOURCES: AgentResources = { cpus: 1, memoryMb: 2048 };
 export const MIN_CPUS = 0.25;
@@ -9,6 +9,47 @@ export const MAX_MEMORY_SHARE = 0.75;
 
 export interface HostResources { readonly cpus: number; readonly memoryMb: number }
 export type Checked = { ok: true; value: AgentResources } | { ok: false; error: string };
+
+const PRESETS = [{ label: "Small", cpus: 1, memoryMb: 2048 }, { label: "Medium", cpus: 2, memoryMb: 4096 }, { label: "Large", cpus: 4, memoryMb: 8192 }] as const;
+
+/** GET /api/resources (R): the engine's totals, what one agent may be given after hire, and the presets that fit. */
+export function hostView(engine: HostResources): ResourceHostView {
+  const cpusMax = Math.max(1, Math.floor(engine.cpus));
+  const memoryMaxMb = Math.max(1024, Math.floor((engine.memoryMb * MAX_MEMORY_SHARE) / 1024) * 1024);
+  return {
+    cpus: Math.floor(engine.cpus), memoryMb: Math.floor(engine.memoryMb), cpusMin: 1, cpusMax, memoryMinMb: 1024, memoryMaxMb,
+    presets: PRESETS.filter((p) => p.cpus <= cpusMax && p.memoryMb <= memoryMaxMb),
+  };
+}
+
+export type CheckedChange = { ok: true; value: { cpus?: number; memoryMb?: number; model?: string } } | { ok: false; error: string };
+
+/** PUT /api/agents/:id/resources (R): closed body, at least one field, whole CPUs and whole GB, a model from the allowlist exactly. */
+export function checkResourceChange(raw: unknown, engine: HostResources, models: readonly string[]): CheckedChange {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return { ok: false, error: "send {cpus?, memoryMb?, model?}" };
+  const o = raw as Record<string, unknown>;
+  const keys = Object.keys(o);
+  for (const k of keys) if (k !== "cpus" && k !== "memoryMb" && k !== "model") return { ok: false, error: `unknown field: ${k}` };
+  if (keys.length === 0) return { ok: false, error: "send at least one of cpus, memoryMb, model" };
+  const h = hostView(engine);
+  const out: { cpus?: number; memoryMb?: number; model?: string } = {};
+  if ("cpus" in o) {
+    const c = o["cpus"];
+    if (typeof c !== "number" || !Number.isInteger(c) || c < h.cpusMin || c > h.cpusMax) return { ok: false, error: `cpus must be a whole number from ${h.cpusMin} to ${h.cpusMax}` };
+    out.cpus = c;
+  }
+  if ("memoryMb" in o) {
+    const m = o["memoryMb"];
+    if (typeof m !== "number" || !Number.isInteger(m) || m % 1024 !== 0 || m < h.memoryMinMb || m > h.memoryMaxMb) return { ok: false, error: `memoryMb must be whole GB (a multiple of 1024) from ${h.memoryMinMb} to ${h.memoryMaxMb}` };
+    out.memoryMb = m;
+  }
+  if ("model" in o) {
+    const m = o["model"];
+    if (typeof m !== "string" || !models.includes(m)) return { ok: false, error: `model must be one of: ${models.join(", ")}` };
+    out.model = m;
+  }
+  return { ok: true, value: out };
+}
 
 export function checkResources(raw: unknown, host: HostResources): Checked {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return { ok: false, error: "resources must be an object" };

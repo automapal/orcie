@@ -173,6 +173,10 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       if (cols.length) q(`UPDATE agents SET ${cols.map(([c]) => `${c}=?`).join(", ")} WHERE workspace_id=? AND id=?`).run(...cols.map(([, v]) => v), workspaceId, agentId);
       return this.agent(agentId);
     },
+    setResources(agentId, r) {
+      const res = q("UPDATE agents SET cpus=?, memory_mb=?, model=? WHERE workspace_id=? AND id=? AND retired=0").run(r.cpus, r.memoryMb, r.model, workspaceId, agentId);
+      return Number(res.changes) > 0 ? this.agent(agentId) : undefined;
+    },
     lastReplyAt(agentId) {
       const r = q("SELECT MAX(created_at) AS t FROM messages WHERE workspace_id=? AND sender_id=? AND sender_role='agent'").get(workspaceId, agentId) as { t: string | null };
       return r.t ?? undefined;

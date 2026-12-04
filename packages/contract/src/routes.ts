@@ -73,6 +73,10 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/promises", access: "owner" },
   /** Autonomy and Pause all (U8, spec 06). */
   { method: "PUT", pattern: "/api/agents/:id/autonomy", access: "owner" },
+  /** Per-agent CPU and memory after hire (D33). */
+  { method: "PUT", pattern: "/api/agents/:id/resources", access: "owner" },
+  { method: "GET", pattern: "/api/resources", access: "owner" },
+  { method: "GET", pattern: "/api/models", access: "owner" },
   { method: "GET", pattern: "/api/pause", access: "owner" },
   { method: "POST", pattern: "/api/pause", access: "owner" },
   { method: "POST", pattern: "/api/resume", access: "owner" },

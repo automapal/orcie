@@ -26,7 +26,7 @@ export interface PauseState {
 //                   Pausing an already paused instance is a no-op (200, not audited again).
 // POST /api/resume  owner only, CSRF, body {} -> PauseState. Owner sessions have passed 2FA; no agent tool, HR action or member
 //                   can reach it (owner-only routes are 404 to members).
-// Audit kinds: pause.on, pause.off, agent.autonomy.
+// Audit kinds: pause.on, pause.off, agent.autonomy, agent.resources.
 // Stream: an owner-only event {type: "pause", paused, since?} on every change, so every open client shows or clears the banner.
 
 /** Refusal codes on these routes, as `{error, code}`. */

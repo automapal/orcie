@@ -151,6 +151,13 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec }):
       if (l.kind === "ours") await exec(["rm", "--force", nameOf(agentId)]);
     },
     async setLimits(agentId, l) { const name = await owned(agentId); await must(["update", "--cpus", num(l.cpus, "cpus"), "--memory", `${num(l.memoryMb, "memory")}m`, "--memory-swap", `${num(l.memoryMb, "memory")}m`, name]); },
+    async engine() {
+      const r = await exec(["info", "--format", "{{.NCPU}} {{.MemTotal}}"]);
+      const m = r.code === 0 ? /^([0-9]{1,4}) ([0-9]{1,16})$/.exec(r.stdout.trim()) : null;
+      if (!m) return undefined;
+      const cpus = Number(m[1]), memoryMb = Math.floor(Number(m[2]) / (1024 * 1024));
+      return cpus > 0 && memoryMb > 0 ? { cpus, memoryMb } : undefined;
+    },
     async logs(agentId, tail) { return (await must(["logs", "--tail", String(Math.max(1, Math.floor(tail))), await owned(agentId)])).stdout; },
     exec: async (agentId, argv) => exec(["exec", await owned(agentId), ...argv]),
   };

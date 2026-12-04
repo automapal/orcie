@@ -663,3 +663,15 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .post-file-size { color: var(--muted); font-size: 12px; }
 .qs-snippet mark { background: #ecb22e; color: #1d1c1d; border-radius: 2px; padding: 0 1px; }
 .qs-item.on .qs-snippet { color: rgba(255,255,255,.85); }
+
+/* D33 Resources dialog */
+.res-modal { width: min(460px, calc(100vw - 32px)); }
+.res-row { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.res-label { font-weight: 600; font-size: 14px; }
+.res-range { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 6px; }
+.res-pair { display: flex; align-items: center; gap: 10px; }
+.res-pair input[type="range"] { flex: 1; min-width: 0; accent-color: var(--accent); }
+.res-num { width: 84px; font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; }
+.res-note { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
+.res-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.res-row select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; }

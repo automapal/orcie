@@ -1483,6 +1483,37 @@ describe("stream", () => {
     expect(rows).toEqual(["supervised -> off", "off -> supervised"]);
   });
 
+  it("resources (R): the owner changes an agent's CPU, memory and model after hire; checked; real changes audited once", async () => {
+    const s = await login();
+    const put = (body: unknown, id = "echo") => fetch(`${srv.url}/api/agents/${id}/resources`, { method: "PUT", headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, body: JSON.stringify(body) });
+    const host = await j(await fetch(`${srv.url}/api/resources`, { headers: { cookie: s.cookie } }));
+    expect(host).toMatchObject({ cpusMin: 1, memoryMinMb: 1024 });
+    expect(host.memoryMaxMb % 1024).toBe(0);
+    expect(host.presets[0]).toEqual({ label: "Small", cpus: 1, memoryMb: 2048 });
+    expect((await j(await fetch(`${srv.url}/api/models`, { headers: { cookie: s.cookie } }))).models).toEqual(["sonnet", "opus", "haiku"]);
+    expect((await fetch(`${srv.url}/api/resources`)).status).toBe(401);
+    const r = await put({ cpus: 1, memoryMb: 1024, model: "opus" });
+    expect(r.status).toBe(200);
+    const body = await j(r);
+    expect(body.agent).toMatchObject({ resources: { cpus: 1, memoryMb: 1024 }, model: "opus" });
+    expect(body.warning).toBeUndefined();
+    expect((await j(await fetch(`${srv.url}/api/agents`, { headers: { cookie: s.cookie } }))).agents.find((a: any) => a.id === "echo")).toMatchObject({ resources: { cpus: 1, memoryMb: 1024 }, model: "opus" });
+    await put({ cpus: 1, memoryMb: 1024, model: "opus" }); // a repeat: not audited
+    for (const bad of [{}, { cpus: 1.5 }, { cpus: 0 }, { memoryMb: 1500 }, { memoryMb: 512 }, { cpus: host.cpusMax + 1 }, { memoryMb: host.memoryMaxMb + 1024 }, { model: "sonnet; id" }, { model: " opus" }, { cpus: 1, disk: 5 }, { cpus: "1" }]) {
+      const b = await put(bad);
+      expect([b.status, (await j(b)).code], JSON.stringify(bad)).toEqual([400, "bad_resources"]);
+    }
+    expect((await put({ cpus: 1 }, "nobody")).status).toBe(404);
+    expect((await fetch(`${srv.url}/api/agents/echo/resources`, { method: "PUT", headers: { "content-type": "application/json", cookie: s.cookie }, body: JSON.stringify({ cpus: 1 }) })).status).toBe(403);
+    const rows = (await j(await fetch(`${srv.url}/api/audit?kind=agent.resources`, { headers: { cookie: s.cookie } }))).entries.map((e: any) => e.detail);
+    expect(rows).toEqual(["1 CPU, 2048 MB, fake -> 1 CPU, 1024 MB, opus"]);
+    // Web access on and under 4 GB: a warning, not a refusal.
+    await fetch(`${srv.url}/api/agents/echo`, { method: "PATCH", headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, body: JSON.stringify({ web: true }) });
+    const w = await put({ memoryMb: 2048 });
+    expect(w.status).toBe(200);
+    expect((await j(w)).warning).toMatch(/under 4 GB/);
+  });
+
   it("keeps ids growing across a restart on the same data folder", async () => {
     const s = await login();
     const first = await j(await post("/api/conversations/general/messages", { text: "a", clientMessageId: "x1" }, s));

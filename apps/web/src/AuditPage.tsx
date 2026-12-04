@@ -57,6 +57,7 @@ const WORDS: Readonly<Record<string, string>> = {
   "pause.on": "All agents paused",
   "pause.off": "All agents resumed",
   "agent.autonomy": "Agent autonomy changed",
+  "agent.resources": "Agent CPU or memory changed",
 };
 
 /** Plain words for a kind; an unknown kind is shown as it is, so nothing is hidden. */

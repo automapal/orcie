@@ -1,0 +1,49 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { createAgentContainers } from "../src/domain/agent-containers.js";
+import type { ContainerRuntime, CredentialStore } from "../src/ports.js";
+
+function runtime(state: "running" | "stopped" | "missing") {
+  const setLimits = vi.fn(async () => undefined);
+  const rt = { inspect: vi.fn(async () => ({ state })), setLimits } as unknown as ContainerRuntime;
+  return { rt, setLimits };
+}
+const creds = { get: () => undefined, put: () => undefined, remove: () => undefined } as unknown as CredentialStore;
+
+describe("AgentContainers.setLimits (D33)", () => {
+  it("updates a running or stopped container at once", async () => {
+    for (const st of ["running", "stopped"] as const) {
+      const { rt, setLimits } = runtime(st);
+      const c = createAgentContainers({ runtime: rt, credentials: creds, image: "x", dataDir: mkdtempSync(join(tmpdir(), "lim-")) });
+      await c.setLimits("ada", { cpus: 2, memoryMb: 4096 });
+      expect(setLimits).toHaveBeenCalledWith("ada", { cpus: 2, memoryMb: 4096 });
+    }
+  });
+  it("leaves a container not yet made alone: its next start reads the stored limits", async () => {
+    const { rt, setLimits } = runtime("missing");
+    const c = createAgentContainers({ runtime: rt, credentials: creds, image: "x", dataDir: mkdtempSync(join(tmpdir(), "lim-")) });
+    await c.setLimits("ada", { cpus: 2, memoryMb: 4096 });
+    expect(setLimits).not.toHaveBeenCalled();
+  });
+});
+
+import { checkResourceChange, hostView } from "../src/domain/resources.js";
+import { createDockerRuntime } from "../src/adapters/docker-runtime.js";
+
+describe("R bounds", () => {
+  it("whole CPUs and whole GB, three quarters of the engine's memory, presets that fit", () => {
+    expect(hostView({ cpus: 4, memoryMb: 7900 })).toEqual({ cpus: 4, memoryMb: 7900, cpusMin: 1, cpusMax: 4, memoryMinMb: 1024, memoryMaxMb: 5120,
+      presets: [{ label: "Small", cpus: 1, memoryMb: 2048 }, { label: "Medium", cpus: 2, memoryMb: 4096 }] });
+    const e = { cpus: 4, memoryMb: 8192 }, m = ["sonnet", "opus"];
+    expect(checkResourceChange({ cpus: 2, memoryMb: 4096, model: "opus" }, e, m)).toEqual({ ok: true, value: { cpus: 2, memoryMb: 4096, model: "opus" } });
+    for (const bad of [{}, null, [], { cpus: 5 }, { cpus: 0.5 }, { memoryMb: 6144 + 1024 }, { memoryMb: 2000 }, { model: "OPUS" }, { x: 1 }]) expect(checkResourceChange(bad, e, m).ok, JSON.stringify(bad)).toBe(false);
+  });
+  it("reads the engine's size from docker info, and nothing from odd output", async () => {
+    const rt = (stdout: string, code = 0) => createDockerRuntime({ workspaceId: "w1", exec: async () => ({ code, stdout, stderr: "" }) });
+    expect(await rt("8 8232517632\n").engine!()).toEqual({ cpus: 8, memoryMb: 7851 });
+    expect(await rt("8 8232517632", 1).engine!()).toBeUndefined();
+    expect(await rt("x y").engine!()).toBeUndefined();
+  });
+});

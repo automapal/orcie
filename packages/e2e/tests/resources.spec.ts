@@ -6,8 +6,7 @@ import { CSRF, PORT, serviceToken, signInAsOwner } from "./helpers";
 // memory a whole number of GB in MB), GET /api/resources {cpus, memoryMb, presets} from the engine, GET /api/models
 // {models: string[]} (server allowlist). Owner only, CSRF, a session that passed 2FA; every real change audited as
 // agent.resources (from -> to). The docker update argument checks (an argument list, --memory-swap equal to --memory) are
-// server unit tests on DockerRuntime.setLimits, not e2e. Remove the test.fail lines in the commit that lands R.
-const PENDING = "R (resources and model) not on main yet";
+// server unit tests on DockerRuntime.setLimits, not e2e.
 
 const uniq = () => Math.random().toString(36).slice(2, 10);
 let csrf = "";
@@ -29,7 +28,6 @@ test.describe("R: resources and model per agent", () => {
   test.beforeEach(async ({ request }) => { csrf = (await signInAsOwner(request)).csrfToken; });
 
   test("only the owner, with CSRF: a member, a missing token, an unknown or laid-off agent are refused", async ({ request, playwright }) => {
-    test.fail(true, PENDING);
     const a = await agent(request);
     expect((await put(request, a.id, { cpus: 1 }, {})).status()).toBe(403);
     const ctx = await playwright.request.newContext({ baseURL: `http://127.0.0.1:${PORT}` });
@@ -46,7 +44,6 @@ test.describe("R: resources and model per agent", () => {
   });
 
   test("GET /api/resources reports the engine's totals and the presets; GET /api/models is a non-empty allowlist", async ({ request }) => {
-    test.fail(true, PENDING);
     const res = await (await request.get("/api/resources")).json();
     expect(Number.isInteger(res.cpus) && res.cpus >= 1).toBe(true);
     expect(Number.isInteger(res.memoryMb) && res.memoryMb >= 1024).toBe(true);
@@ -57,7 +54,6 @@ test.describe("R: resources and model per agent", () => {
   });
 
   test("the body is closed and checked: bad shapes, units and bounds get 400 and change nothing", async ({ request }) => {
-    test.fail(true, PENDING);
     const a = await agent(request);
     const before = await view(request, a.id);
     const host = await (await request.get("/api/resources")).json();
@@ -73,7 +69,6 @@ test.describe("R: resources and model per agent", () => {
   });
 
   test("a model outside the allowlist is refused, including shell and flag text", async ({ request }) => {
-    test.fail(true, PENDING);
     const a = await agent(request);
     const models = (await (await request.get("/api/models")).json()).models as string[];
     for (const m of ["sonnet; id", "--dangerously-skip-permissions", "-h", "", ` ${models[0]} `, `${models[0]}\n`, "$(id)"]) {
@@ -83,7 +78,6 @@ test.describe("R: resources and model per agent", () => {
   });
 
   test("a real change shows in GET /api/agents, is audited once from -> to, and a repeat writes no row", async ({ request }) => {
-    test.fail(true, PENDING);
     const a = await agent(request);
     const models = (await (await request.get("/api/models")).json()).models as string[];
     const r1 = await put(request, a.id, { cpus: 1, memoryMb: 2048, model: models[0] });
@@ -96,7 +90,6 @@ test.describe("R: resources and model per agent", () => {
   });
 
   test("web access on and memory under 4 GB: the change succeeds with a warning, it is not refused", async ({ request }) => {
-    test.fail(true, PENDING);
     const a = await agent(request);
     expect((await request.patch(`/api/agents/${a.id}`, { data: { web: true }, headers: { [CSRF]: csrf } })).status()).toBe(200);
     const r = await put(request, a.id, { memoryMb: 2048 });

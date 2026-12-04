@@ -3,8 +3,10 @@
 // Adapted under D38 from the earlier Orcie Manage menu and its lay-off dialog: plain JSX and CSS classes only.
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError } from "./api";
+import type { ResourceHostView } from "./contract";
+import { ResourcesDialog, type AgentSize, type SizeChange } from "./ResourcesDialog";
 
-export interface MenuAgent { readonly id: string; readonly name: string; readonly role?: string; readonly autonomy?: "off" | "supervised" | "autonomous" | undefined }
+export interface MenuAgent { readonly id: string; readonly name: string; readonly role?: string; readonly autonomy?: "off" | "supervised" | "autonomous" | undefined; readonly size?: AgentSize | undefined }
 
 export interface AgentMenuActions {
   readonly onProfile?: (() => void) | undefined;
@@ -12,6 +14,9 @@ export interface AgentMenuActions {
   readonly onReminders?: ((agentId: string) => void) | undefined;
   /** Sets the agent's autonomy (U8). Autonomous is not available yet. */
   readonly onAutonomy?: ((agentId: string, level: "off" | "supervised") => Promise<void>) | undefined;
+  /** Changes the agent's CPU and memory (D33); with the machine's bounds for the dialog. */
+  readonly onResources?: ((agentId: string, change: SizeChange) => Promise<{ warning?: string }>) | undefined;
+  readonly loadResources?: (() => Promise<{ host: ResourceHostView | undefined; models: string[] }>) | undefined;
   readonly onRestart: (agentId: string) => Promise<void>;
   readonly onLayoff: (agentId: string, confirm: string, archive: boolean) => Promise<{ archive?: string }>;
 }
@@ -78,6 +83,7 @@ export function LayoffDialog({ agent, onLayoff, onClose, onDone }: {
 export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, compact = false }: { agent: MenuAgent; actions: AgentMenuActions; onLaidOff: (archive: string | undefined) => void; showRestart?: boolean; compact?: boolean }) {
   const [open, setOpen] = useState(false);
   const [layoff, setLayoff] = useState(false);
+  const [resources, setResources] = useState(false);
   const [note, setNote] = useState<{ text: string; error: boolean } | undefined>(undefined);
   const [restarting, setRestarting] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -124,11 +130,24 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
               <button type="button" role="menuitemradio" aria-checked={false} disabled data-testid="autonomy-autonomous">Autonomous (later)</button>
             </div>
           ) : null}
+          {actions.onResources && actions.loadResources && agent.size ? (
+            <button type="button" role="menuitem" data-testid="menu-resources" onClick={() => { setOpen(false); setNote(undefined); setResources(true); }}>
+              Resources and model ({agent.size.cpus} CPU, {Math.round((agent.size.memoryMb / 1024) * 100) / 100} GB, {agent.size.model})…
+            </button>
+          ) : null}
           <button type="button" role="menuitem" data-testid="menu-restart" onClick={() => void restart()}>Restart</button>
           {agent.role !== "hr" ? <button type="button" role="menuitem" className="danger-text" data-testid="menu-layoff" onClick={() => { setOpen(false); setLayoff(true); }}>Lay off…</button> : null}
         </div>
       ) : null}
       {note ? <span className={note.error ? "agent-menu-note error" : "agent-menu-note"} role="status" data-testid="agent-menu-note">{note.text}</span> : null}
+      {resources && actions.onResources && actions.loadResources && agent.size ? (
+        <ResourcesDialog name={agent.name} current={agent.size} load={actions.loadResources} onClose={() => setResources(false)}
+          onSave={async (c) => {
+            const r = await actions.onResources!(agent.id, c);
+            const s = { ...agent.size!, ...c };
+            setNote({ text: `${agent.name} now has ${s.cpus} CPU, ${s.memoryMb / 1024} GB and ${s.model}.${r.warning ? ` ${r.warning}` : ""}`, error: false });
+          }} />
+      ) : null}
       {layoff ? <LayoffDialog agent={agent} onLayoff={actions.onLayoff} onClose={() => setLayoff(false)} onDone={(a) => { setLayoff(false); onLaidOff(a); }} /> : null}
     </div>
   );

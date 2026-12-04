@@ -2,7 +2,7 @@
 // everywhere: ids are validated before they reach a path, writes carry the anti-forgery token
 // (from the session body, never a URL), and a 401 anywhere means signed out.
 import {
-  AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, REQUEST_LIMITS, type PromiseView, type ReminderView,
+  AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, REQUEST_LIMITS, type ResourceHostView, type PromiseView, type ReminderView,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
   type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
@@ -496,6 +496,35 @@ export class Api {
   async setAutonomy(agentId: string, level: AutonomyLevel): Promise<void> {
     if (level !== "off" && level !== "supervised" && level !== "autonomous") throw new Error("invalid level");
     await this.call("PUT", `/api/agents/${Api.id(agentId)}/autonomy`, { level });
+  }
+  /** Owner only (R): the engine's totals, the bounds for one agent, and presets. Unusable answers become undefined. */
+  async resourceHost(): Promise<ResourceHostView | undefined> {
+    const r = await this.call<Record<string, unknown>>("GET", "/api/resources");
+    const k = ["cpus", "memoryMb", "cpusMin", "cpusMax", "memoryMinMb", "memoryMaxMb"] as const;
+    if (!r || k.some((x) => typeof r[x] !== "number" || !Number.isInteger(r[x]) || (r[x] as number) <= 0)) return undefined;
+    const presets = Array.isArray(r["presets"]) ? (r["presets"] as unknown[]).flatMap((p) => {
+      const o = p as Record<string, unknown> | null;
+      return o && typeof o["label"] === "string" && o["label"].length <= 20 && Number.isInteger(o["cpus"]) && Number.isInteger(o["memoryMb"])
+        ? [{ label: o["label"], cpus: o["cpus"] as number, memoryMb: o["memoryMb"] as number }] : [];
+    }) : [];
+    const v = { ...Object.fromEntries(k.map((x) => [x, r[x]])), presets } as unknown as ResourceHostView;
+    return v.cpusMin <= v.cpusMax && v.memoryMinMb <= v.memoryMaxMb ? v : undefined;
+  }
+  /** Owner only (R): the models an agent may switch to; only names a CLI flag can't be made of. */
+  async models(): Promise<string[]> {
+    const r = await this.call<{ models?: unknown }>("GET", "/api/models");
+    return Array.isArray(r?.models) ? r.models.filter((m): m is string => typeof m === "string" && /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(m)) : [];
+  }
+  /** Owner only (R): changes CPU, memory or model; CPU and memory apply to the container at once. */
+  async setResources(agentId: string, r: { cpus?: number; memoryMb?: number; model?: string }): Promise<{ agent: AgentView; warning?: string }> {
+    const body: Record<string, unknown> = {};
+    if (r.cpus !== undefined) { if (!Number.isInteger(r.cpus) || r.cpus < 1) throw new Error("invalid cpus"); body["cpus"] = r.cpus; }
+    if (r.memoryMb !== undefined) { if (!Number.isInteger(r.memoryMb) || r.memoryMb % 1024 !== 0 || r.memoryMb < 1024) throw new Error("invalid memory"); body["memoryMb"] = r.memoryMb; }
+    if (r.model !== undefined) { if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(r.model)) throw new Error("invalid model"); body["model"] = r.model; }
+    if (Object.keys(body).length === 0) throw new Error("nothing to change");
+    const res = await this.call<{ agent?: AgentView; warning?: unknown }>("PUT", `/api/agents/${Api.id(agentId)}/resources`, body);
+    if (!res?.agent) throw new Error("bad response");
+    return { agent: normalizeAgent(res.agent), ...(typeof res.warning === "string" && res.warning !== "" ? { warning: res.warning.slice(0, 300) } : {}) };
   }
   /** Owner only (U7): reminders, pending (soonest first) or all (newest first), for one agent or everyone. */
   async reminders(q: { agentId?: string; all?: boolean } = {}): Promise<ReminderView[]> {

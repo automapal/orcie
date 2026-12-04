@@ -21,7 +21,8 @@ import { canSend, OWNER_VIEWER, type Viewer } from "../../domain/stream-filter.j
 import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
 import { cpus, totalmem } from "node:os";
-import type { HostResources } from "../../domain/resources.js";
+import { checkResourceChange, hostView, type HostResources } from "../../domain/resources.js";
+import { AGENT_MODELS, WEB_MEMORY_MB } from "@orcie/contract";
 import { agentNameKey, parseAddMember, parseCreateAgent, parseCreateRoom, parseUpdateAgent, parseUpdateRoom } from "../../domain/agents.js";
 import { createToolHandlers } from "../../domain/agent-tools.js";
 import { createHiring, hireCapHit, type HireCaps } from "../../domain/hiring.js";
@@ -157,6 +158,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // The echo test agent exists only where the fake provider does; a real setup starts with HR alone (D33).
   const store = openSqliteStore(opts.dataDir, clock, workspaceId, { seedEcho: providers.ids().includes("fake") });
   const pending = new Set<Promise<void>>();
+  // The engine's size for R (Docker Desktop's VM on a Mac), read once and kept; the machine's own size until it answers.
+  let engineCache: HostResources | undefined;
+  const engineSize = async (): Promise<HostResources> => {
+    if (opts.hostResources) return opts.hostResources;
+    if (!engineCache && opts.containers) engineCache = await opts.containers.engine();
+    return engineCache ?? hostSize;
+  };
   const hostSize = opts.hostResources ?? { cpus: cpus().length, memoryMb: Math.floor(totalmem() / (1024 * 1024)) };
   opts.containers?.useLimits((id) => { const a = store.agent(id); return a ? { cpus: a.cpus, memoryMb: a.memoryMb } : undefined; });
   if (opts.hrProviderId !== undefined) {
@@ -902,6 +910,31 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const before = control.setAutonomy(a.id, level);
           if (before !== level) audit.record({ kind: "agent.autonomy", agentId: a.id, detail: `${before} -> ${level}` }, clock.now());
           return send(res, 200, agentView(a));
+        }
+        case "GET /api/resources": return send(res, 200, hostView(await engineSize()));
+        case "GET /api/models": return send(res, 200, { models: AGENT_MODELS });
+        case "PUT /api/agents/:id/resources": {
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_resources" });
+          const a = store.agents().find((x) => x.id === id);
+          if (!a) return notFound(res);
+          const checked = checkResourceChange(body.value, await engineSize(), AGENT_MODELS);
+          if (!checked.ok) return send(res, 400, { error: checked.error, code: "bad_resources" });
+          const next = { cpus: checked.value.cpus ?? a.cpus, memoryMb: checked.value.memoryMb ?? a.memoryMb, model: checked.value.model ?? a.model };
+          const limitsChanged = next.cpus !== a.cpus || next.memoryMb !== a.memoryMb;
+          let current = a;
+          if (limitsChanged || next.model !== a.model) {
+            const updated = store.setResources(a.id, next);
+            if (!updated) return notFound(res);
+            current = updated;
+            audit.record({ kind: "agent.resources", agentId: a.id, detail: `${a.cpus} CPU, ${a.memoryMb} MB, ${a.model} -> ${next.cpus} CPU, ${next.memoryMb} MB, ${next.model}` }, clock.now());
+            if (limitsChanged && opts.containers) {
+              try { await opts.containers.setLimits(a.id, { cpus: next.cpus, memoryMb: next.memoryMb }); }
+              catch (e) { console.error("container limits failed:", e instanceof Error ? e.message : "unknown error"); }
+            }
+          }
+          const warning = current.web && current.memoryMb < WEB_MEMORY_MB ? `Web access is on and ${current.name} has under ${WEB_MEMORY_MB / 1024} GB, so the browser may run out of memory.` : undefined;
+          return send(res, 200, { agent: agentView(current), ...(warning ? { warning } : {}) });
         }
         case "GET /api/audit": {
           const p = url.searchParams;

@@ -11,6 +11,10 @@ export interface AgentContainers {
   token(agentId: string): string | undefined;
   /** Where an agent's CPU and memory come from, asked at every start so a recreated container keeps its limits (D33). */
   useLimits(limitsFor: (agentId: string) => { cpus: number; memoryMb: number } | undefined): void;
+  /** Applies new limits to the agent's container now if it exists; a container not yet made gets them at its start (useLimits). */
+  setLimits(agentId: string, limits: { cpus: number; memoryMb: number }): Promise<void>;
+  /** The engine's CPUs and memory, if the runtime can tell. */
+  engine(): Promise<{ cpus: number; memoryMb: number } | undefined>;
   /** Restart: removes the container and starts a new one on the current image. Storage is kept. */
   recreate(agentId: string): Promise<ContainerInfo>;
   /** Stops the container without removing it (before packing its storage); `ensure` starts it again. */
@@ -45,6 +49,11 @@ export function createAgentContainers(opts: {
         if ((await opts.runtime.inspect(agentId)).state === "running") throw e;
       }
       if ((await opts.runtime.inspect(agentId)).state === "running") throw new Error("the agent's container is still running");
+    },
+    async engine() { try { return await opts.runtime.engine?.(); } catch { return undefined; } },
+    async setLimits(agentId, l) {
+      if ((await opts.runtime.inspect(agentId)).state === "missing") return;
+      await opts.runtime.setLimits(agentId, l);
     },
     async retire(agentId) {
       await opts.runtime.remove(agentId);

@@ -17,3 +17,5 @@ export type { RequestView, RequestKind, RequestState, RequestUrgency, RequestAns
 export { REQUEST_LIMITS } from "@orcie/contract";
 export type { UploadedFile, SearchHit, SearchBody } from "@orcie/contract";
 export { FILE_LIMITS, INLINE_IMAGE_TYPES, FILE_NAME_HEADER, SEARCH_LIMITS } from "@orcie/contract";
+export type { ResourceHostView, ResourcePreset } from "@orcie/contract";
+export { AGENT_MODELS } from "@orcie/contract";
