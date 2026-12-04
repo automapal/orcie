@@ -175,7 +175,6 @@ test.describe("Google sign-in and linking across browsers", () => {
   // Lead's decision on QA's finding: a callback without this browser's own valid state and pre-sign-in cookie is refused
   // and audited but never counts toward the per-client limit, so strangers cannot lock everyone out.
   test("five junk callbacks from anyone do not lock out a real sign-in", async () => {
-    test.fail(true, "L2.2 lockout fix not on main yet (junk callbacks still count toward the per-client limit)");
     const stranger = new Browser(h.port);
     for (let i = 0; i < 6; i++) {
       const r = await stranger.req("GET", `/api/auth/google/callback?state=junk-${uniq()}&code=junk-${uniq()}`);
