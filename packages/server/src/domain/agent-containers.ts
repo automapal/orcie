@@ -39,7 +39,13 @@ export function createAgentContainers(opts: {
       await opts.runtime.remove(agentId);
       return api.ensure(agentId);
     },
-    async halt(agentId) { await opts.runtime.stop(agentId); },
+    async halt(agentId) {
+      // Resolves only once the container is confirmed not running; a stop that fails on a live container throws (QA, 6a841b5).
+      try { await opts.runtime.stop(agentId); } catch (e) {
+        if ((await opts.runtime.inspect(agentId)).state === "running") throw e;
+      }
+      if ((await opts.runtime.inspect(agentId)).state === "running") throw new Error("the agent's container is still running");
+    },
     async retire(agentId) {
       await opts.runtime.remove(agentId);
       opts.credentials.remove("agent", agentId);

@@ -1,4 +1,5 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -61,6 +62,70 @@ describe("agents in containers", () => {
     expect(ok.status).toBe(200);
     expect(stopped).toEqual(["cy:running", "cy:running"]);
     expect((await runtime.inspect("cy")).state).toBe("missing");
+  });
+  it("lay-off refuses with 503 and changes nothing when the container cannot be confirmed stopped", async () => {
+    const s = await login();
+    await post("/api/agents", { name: "Cy", providerId: "claude", model: "sonnet" }, s);
+    await srv.idle();
+    runtime.stop = async () => { throw new Error("docker stop timed out"); };
+    const r = await post("/api/agents/cy/layoff", { confirm: "Cy", archive: true }, s);
+    expect(r.status).toBe(503);
+    expect((await j(r)).code).toBe("halt_failed");
+    expect((await runtime.inspect("cy")).state).toBe("running");
+    expect((await j(await fetch(`${srv.url}/api/agents`, { headers: { cookie: s.cookie } }))).agents.map((x: any) => x.id)).toContain("cy");
+    expect(existsSync(join(dir, "archives")) ? readdirSync(join(dir, "archives")) : []).toEqual([]);
+  });
+  it("no wake during a lay-off; a second lay-off gets 409; a rolled-back lay-off answers what arrived meanwhile", async () => {
+    const s = await login();
+    const a = await j(await post("/api/agents", { name: "Cy", providerId: "claude", model: "sonnet" }, s));
+    await srv.idle();
+    const before = turns.length;
+    const realStop = runtime.stop.bind(runtime);
+    let second: Response | undefined; let duringHold = -1;
+    runtime.stop = async (id: string) => {
+      await realStop(id);
+      // While the agent is stopped for packing: the owner writes to it, and a second lay-off is tried.
+      await post(`/api/conversations/${a.dmId}/messages`, { text: "are you there", clientMessageId: "w1" }, s);
+      second = await post("/api/agents/cy/layoff", { confirm: "Cy", archive: true }, s);
+      await new Promise((r) => setTimeout(r, 100));
+      duringHold = turns.length;
+    };
+    const locked = join(runtime.specs.get("cy")!.storageDir, "locked.txt");
+    writeFileSync(locked, "x"); chmodSync(locked, 0o000); // the pack fails, so the lay-off rolls back
+    const r = await post("/api/agents/cy/layoff", { confirm: "Cy", archive: true }, s);
+    expect(r.status).toBe(500);
+    expect(second!.status).toBe(409);
+    expect((await j(second!)).code).toBe("laying_off");
+    expect(duringHold).toBe(before); // nothing woke the agent while it was held
+    await srv.idle();
+    expect(turns.length).toBe(before + 1); // after the roll-back it answers the message that arrived meanwhile
+    expect(turns.at(-1)!.body.prompt).toContain("are you there");
+    chmodSync(locked, 0o600);
+  });
+  it("a completed lay-off never wakes the agent for messages that arrived during it", async () => {
+    const s = await login();
+    const a = await j(await post("/api/agents", { name: "Cy", providerId: "claude", model: "sonnet" }, s));
+    await srv.idle();
+    const before = turns.length;
+    const realStop = runtime.stop.bind(runtime);
+    runtime.stop = async (id: string) => { await realStop(id); await post(`/api/conversations/${a.dmId}/messages`, { text: "late", clientMessageId: "w2" }, s); };
+    expect((await post("/api/agents/cy/layoff", { confirm: "Cy", archive: true }, s)).status).toBe(200);
+    await srv.idle();
+    expect(turns.length).toBe(before);
+    expect((await runtime.inspect("cy")).state).toBe("missing");
+  });
+  it("the lay-off archive leaves out .cache folders at the top and deeper down", async () => {
+    const s = await login();
+    await post("/api/agents", { name: "Cy", providerId: "claude", model: "sonnet" }, s);
+    await srv.idle();
+    const st = runtime.specs.get("cy")!.storageDir;
+    mkdirSync(join(st, ".cache"), { recursive: true }); writeFileSync(join(st, ".cache", "big.bin"), "x");
+    mkdirSync(join(st, "work", ".cache"), { recursive: true }); writeFileSync(join(st, "work", ".cache", "big.bin"), "x");
+    writeFileSync(join(st, "work", "notes.md"), "keep");
+    const r = await j(await post("/api/agents/cy/layoff", { confirm: "Cy", archive: true }, s));
+    const list = execFileSync("tar", ["-tzf", join(dir, "archives", r.archive)], { encoding: "utf8" }).split("\n").filter(Boolean);
+    expect(list).toContain("./work/notes.md");
+    expect(list.filter((x) => x.includes(".cache"))).toEqual([]);
   });
   it("starts the agent's container on creation and answers its DM through the claude provider", async () => {
     const s = await login();

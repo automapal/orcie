@@ -106,7 +106,7 @@ const agentViewOf = (a: AgentRow, status: AgentView["status"], lastReplyAt: stri
 /** Packs a folder into a .tar.gz with tar (argument list, no shell) and checks it lists back. */
 function packArchive(dir: string, out: string): Promise<boolean> {
   return new Promise((resolve) => {
-    execFile("tar", ["-czf", out, "--exclude=.cache", "--exclude=*/.cache", "-C", dir, "."], { timeout: 120_000 }, (err) => {
+    execFile("tar", ["-czf", out, "--exclude=./.cache", "--exclude=.cache", "--exclude=*/.cache", "-C", dir, "."], { timeout: 120_000 }, (err) => {
       if (err) { resolve(false); return; }
       execFile("tar", ["-tzf", out], { timeout: 60_000, maxBuffer: 64 * 1024 * 1024 }, (e2) => resolve(!e2));
     });
@@ -972,31 +972,43 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!a) return notFound(res);
           if (a.role === "hr") return send(res, 409, { error: "the HR agent cannot be laid off", code: "hr" });
           if (b["confirm"] !== a.name) return send(res, 400, { error: "type the agent's name exactly to confirm", code: "confirm_mismatch" });
-          router.stop(a.id);
-          let archive: string | undefined;
-          if (b["archive"] === true) {
-            // Packed on the host from the agent's own storage: no container, no root, no network. tar gets an argument list, never
-            // a shell string, and the archive is listed back before the agent is retired, so a broken archive stops the lay-off.
-            const dir = opts.containers?.storageDir(a.id) ?? join(opts.dataDir, "agents", a.id);
-            const outDir = join(opts.dataDir, "archives");
-            mkdirSync(outDir, { recursive: true, mode: 0o700 });
-            mkdirSync(dir, { recursive: true, mode: 0o700 });
-            const name = `${a.id}-${clock.now().toISOString().replace(/[:.]/g, "-")}.tar.gz`;
-            // The container is stopped first so the agent cannot change its files while tar reads them (QA, dc0ff0b review).
-            if (opts.containers) { try { await opts.containers.halt(a.id); } catch { /* not running */ } }
-            const ok = await packArchive(dir, join(outDir, name));
-            if (!ok) {
-              rmSync(join(outDir, name), { force: true });
-              if (opts.containers) { try { await opts.containers.ensure(a.id); } catch { /* it starts again before its next turn */ } }
-              return send(res, 500, { error: "the archive could not be made; nothing was changed" });
+          // Held for the whole lay-off (QA review of 6a841b5): no message, room post or reminder can wake the agent, and so start
+          // its container again, while it is stopped and packed. A second lay-off of the same agent meanwhile gets 409.
+          if (!router.hold(a.id)) return send(res, 409, { error: "this agent is already being laid off", code: "laying_off" });
+          try {
+            router.stop(a.id);
+            for (let i = 0; i < 100 && router.status(a.id) !== "idle"; i++) await new Promise((r) => setTimeout(r, 50));
+            let archive: string | undefined;
+            if (b["archive"] === true) {
+              // Packed on the host from the agent's own storage: no container, no root, no network. tar gets an argument list,
+              // never a shell string, and the archive is listed back before the agent is retired, so a broken archive stops it.
+              const dir = opts.containers?.storageDir(a.id) ?? join(opts.dataDir, "agents", a.id);
+              const outDir = join(opts.dataDir, "archives");
+              mkdirSync(outDir, { recursive: true, mode: 0o700 });
+              mkdirSync(dir, { recursive: true, mode: 0o700 });
+              const name = `${a.id}-${clock.now().toISOString().replace(/[:.]/g, "-")}.tar.gz`;
+              // The container must be confirmed stopped, so the agent cannot change its files while tar reads them.
+              if (opts.containers) {
+                try { await opts.containers.halt(a.id); } catch {
+                  return send(res, 503, { error: "the agent's container could not be stopped; nothing was changed", code: "halt_failed" });
+                }
+              }
+              const ok = await packArchive(dir, join(outDir, name));
+              if (!ok) {
+                rmSync(join(outDir, name), { force: true });
+                if (opts.containers) { try { await opts.containers.ensure(a.id); } catch { /* it starts again before its next turn */ } }
+                return send(res, 500, { error: "the archive could not be made; nothing was changed" });
+              }
+              archive = name;
             }
-            archive = name;
+            if (!store.retire(a.id)) return notFound(res);
+            if (opts.containers) { try { await opts.containers.retire(a.id); } catch { /* the container is gone or will not start: it has no token now */ } }
+            audit.record({ kind: "agent.laid_off", agentId: a.id, detail: archive ? `archived as ${archive}` : "no archive" }, clock.now());
+            store.publishEvent({ type: "agent", agentId: a.id, status: "stopped", workingIn: [] });
+            return send(res, 200, { retired: true, ...(archive ? { archive } : {}) });
+          } finally {
+            router.release(a.id); // after a roll-back the agent answers what arrived meanwhile; a retired agent is in no conversation
           }
-          if (!store.retire(a.id)) return notFound(res);
-          if (opts.containers) { try { await opts.containers.retire(a.id); } catch { /* the container is gone or will not start: it has no token now */ } }
-          audit.record({ kind: "agent.laid_off", agentId: a.id, detail: archive ? `archived as ${archive}` : "no archive" }, clock.now());
-          store.publishEvent({ type: "agent", agentId: a.id, status: "stopped", workingIn: [] });
-          return send(res, 200, { retired: true, ...(archive ? { archive } : {}) });
         }
         case "POST /api/agents/:id/stop": {
           const body = await readJson(req);
