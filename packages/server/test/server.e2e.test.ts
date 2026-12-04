@@ -608,6 +608,32 @@ describe("agent status in the agent list", () => {
   });
 });
 
+describe("POST /api/agents/:id/stop", () => {
+  const ctl = (path: string) => fetch(`${srv.url}${path}`, { method: "POST", headers: { authorization: `Bearer ${serviceToken()}` } });
+  it("cancels the running turn, posts nothing from it, and answers stopped: true", async () => {
+    const s = await login();
+    await ctl("/api/test/block");
+    await post("/api/conversations/dm-echo/messages", { text: "long job", clientMessageId: "stop1" }, s);
+    await new Promise((r) => setTimeout(r, 100));
+    const r = await post("/api/agents/echo/stop", {}, s);
+    expect(r.status).toBe(200);
+    expect(await j(r)).toEqual({ stopped: true });
+    await ctl("/api/test/release");
+    await srv.idle();
+    const msgs = await j(await fetch(`${srv.url}/api/conversations/dm-echo/messages`, { headers: { cookie: s.cookie } }));
+    expect(msgs.messages.map((m: any) => m.senderRole)).toEqual(["owner"]);
+  });
+  it("is owner-only, needs the anti-forgery token, takes no body fields, and 404s an unknown agent", async () => {
+    expect((await fetch(`${srv.url}/api/agents/echo/stop`, { method: "POST" })).status).toBe(401);
+    const s = await login();
+    const noCsrf = await fetch(`${srv.url}/api/agents/echo/stop`, { method: "POST", headers: { cookie: s.cookie, "content-type": "application/json" }, body: "{}" });
+    expect(noCsrf.status).toBe(403);
+    expect((await post("/api/agents/echo/stop", { x: 1 }, s)).status).toBe(400);
+    expect((await post("/api/agents/nobody/stop", {}, s)).status).toBe(404);
+    expect(await j(await post("/api/agents/echo/stop", {}, s))).toEqual({ stopped: false });
+  });
+});
+
 describe("providers list", () => {
   it("lists the registered providers with their login state, owner only", async () => {
     expect((await fetch(`${srv.url}/api/providers`)).status).toBe(401);

@@ -26,6 +26,11 @@ export interface Router {
   /** An agent posts into a conversation it takes part in (the send tool). */
   post(agentId: string, conversationId: string, text: string, tainted?: boolean): boolean;
   idle(): Promise<void>;
+  /**
+   * Stop (spec 01.9): cancels the agent's running turns and clears its queued ones. Nothing from a cancelled turn is posted, and its
+   * messages stay unseen, so the next turn gets them again. Returns whether anything was running.
+   */
+  stop(agentId: string): boolean;
   /** "working" while any turn of the agent runs, else "idle" (web-ui design §8.2). */
   status(agentId: string): "idle" | "working";
 }
@@ -34,6 +39,7 @@ export function createRouter(d: RouterDeps): Router {
   // Tainted turns in flight per agent (D30): while any is running, that agent's gated tools are refused in every turn.
   const taintedInFlight = new Map<string, number>();
   const running = new Map<string, number>(); // agent -> turns running now, across its conversations
+  const aborts = new Map<string, Set<AbortController>>(); // agent -> its running turns, for Stop
   const agentTainted = (agentId: string) => (taintedInFlight.get(agentId) ?? 0) > 0;
   const gate = createToolGate({ clock: d.clock, audit: d.audit, agentTainted, ...(d.toolLimits ? { limits: d.toolLimits } : {}) });
   const notice = (conversationId: string, text: string) => {
@@ -66,6 +72,9 @@ export function createRouter(d: RouterDeps): Router {
     }
     // The UI's "working" line (web-ui design §8.1): on for every turn that runs, off however it ends.
     d.store.publishEvent({ type: "typing", conversationId, agentId, on: true });
+    const abort = new AbortController();
+    if (!aborts.has(agentId)) aborts.set(agentId, new Set());
+    aborts.get(agentId)!.add(abort);
     const runningNow = (running.get(agentId) ?? 0) + 1;
     running.set(agentId, runningNow);
     if (runningNow === 1) d.store.publishEvent({ type: "agent", agentId, status: "working" });
@@ -86,15 +95,26 @@ export function createRouter(d: RouterDeps): Router {
           agentId, sessionRef: prior?.ref, prompt, model: agent.model,
           ...(handler ? { onToolCall: async (n: string, a: unknown) => { usedTools = true; return handler(n, a); } } : {}),
         });
-        for await (const ev of turn) { if (ev.type === "text") text += ev.text; else if (ev.type === "tool") usedTools = true; }
-        d.sessions.put(agentId, conversationId, await turn.session, false);
+        // Read the stream until it ends or the owner presses Stop; on Stop the provider's stream is closed, which ends its request.
+        const it = turn[Symbol.asyncIterator]();
+        const stopped = new Promise<"stopped">((r) => abort.signal.addEventListener("abort", () => r("stopped"), { once: true }));
+        for (;;) {
+          const next = await Promise.race([it.next(), stopped]);
+          if (next === "stopped") { void it.return?.(); break; }
+          if (next.done) break;
+          const ev = next.value;
+          if (ev.type === "text") text += ev.text; else if (ev.type === "tool") usedTools = true;
+        }
+        if (!abort.signal.aborted) d.sessions.put(agentId, conversationId, await turn.session, false);
       } finally { turnGate.end(); }
+      if (abort.signal.aborted) return; // cancelled: post nothing, keep the messages unseen
       d.delivery.advance(agentId, conversationId, unseen[unseen.length - 1]!.seq); // only after a successful turn: nothing is lost
       d.memory.touch(agentId, conversationId, d.clock.now()); // "last looked at" moves only with the position, so a failed turn loses no 'meanwhile' lines
       const out = replyToPost(text, { asked, usedTools });
       if (out) post(agentId, conversationId, out, tainted, agent);
     } finally {
       d.store.publishEvent({ type: "typing", conversationId, agentId, on: false });
+      aborts.get(agentId)?.delete(abort);
       const left = (running.get(agentId) ?? 1) - 1;
       if (left <= 0) { running.delete(agentId); d.store.publishEvent({ type: "agent", agentId, status: "idle" }); } else running.set(agentId, left);
     }
@@ -131,6 +151,13 @@ export function createRouter(d: RouterDeps): Router {
   }
 
   return {
+    stop(agentId: string) {
+      scheduler.cancel(agentId);
+      const live = [...(aborts.get(agentId) ?? [])];
+      for (const a of live) a.abort();
+      d.audit.record({ kind: "agent.stopped", agentId, detail: live.length > 0 ? `cancelled ${live.length} turn(s)` : "nothing was running" }, d.clock.now());
+      return live.length > 0;
+    },
     status: (agentId: string) => ((running.get(agentId) ?? 0) > 0 ? "working" : "idle"),
     onMessage,
     post(agentId, conversationId, text, tainted = false) {

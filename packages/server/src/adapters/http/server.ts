@@ -475,6 +475,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           }
           return send(res, 201, agentView(created));
         }
+        case "POST /api/agents/:id/stop": {
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const b = body.value;
+          if (typeof b !== "object" || b === null || Array.isArray(b) || Object.keys(b).length > 0) return send(res, 400, { error: "the body must be {}" });
+          if (!store.agent(id!)) return notFound(res);
+          return send(res, 200, { stopped: router.stop(id!) });
+        }
         case "POST /api/rooms": {
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });

@@ -458,3 +458,53 @@ describe("agent status (web-ui design §8.2)", () => {
     expect(statuses.filter((s) => s === "idle")).toHaveLength(1);
   });
 });
+
+describe("stop (web-ui design §8.4, spec 01.9)", () => {
+  it("cancels the running turn: nothing from it is posted, typing ends, the agent goes idle", async () => {
+    const { ada } = world();
+    let release!: (v: string) => void;
+    script = () => new Promise<string>((r) => { release = r; });
+    const seen: any[] = [];
+    store.onEvent((_id, json) => seen.push(JSON.parse(json)));
+    owner(ada.dmId, "write me an essay");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(router.status("ada")).toBe("working");
+    expect(router.stop("ada")).toBe(true);
+    release("late essay");
+    await router.idle();
+    expect(texts(ada.dmId)).toEqual(["Owner: write me an essay"]);
+    expect(router.status("ada")).toBe("idle");
+    expect(seen.filter((e) => e.type === "typing").map((e) => e.on)).toEqual([true, false]);
+    expect(audit.recent(20).some((e) => e.kind === "agent.stopped" && e.agentId === "ada")).toBe(true);
+  });
+  it("clears the agent's queued follow-ups, so no new turn starts after the stop", async () => {
+    const { ada } = world();
+    let release!: (v: string) => void;
+    script = () => new Promise<string>((r) => { release = r; });
+    owner(ada.dmId, "one");
+    await new Promise((r) => setTimeout(r, 20));
+    owner(ada.dmId, "two"); // folded into a follow-up turn while the first runs
+    router.stop("ada");
+    release("late");
+    await router.idle();
+    expect(calls.filter((c) => c.agentId === "ada")).toHaveLength(1);
+  });
+  it("leaves other agents alone, and a later message starts a fresh turn that sees what was not answered", async () => {
+    const { ada, bo } = world();
+    let release!: (v: string) => void;
+    script = ({ agentId }) => (agentId === "ada" ? new Promise<string>((r) => { release = r; }) : "bo ok");
+    owner(ada.dmId, "first"); owner(bo.dmId, "hi bo");
+    await new Promise((r) => setTimeout(r, 20));
+    router.stop("ada"); release("late"); await router.idle();
+    expect(texts(bo.dmId)).toEqual(["Owner: hi bo", "Bo: bo ok"]);
+    script = () => "answered";
+    owner(ada.dmId, "second"); await router.idle();
+    const last = calls.filter((c) => c.agentId === "ada").at(-1)!;
+    expect(last.prompt).toContain("first"); // the cancelled turn's message is delivered again, not lost
+    expect(texts(ada.dmId).at(-1)).toBe("Ada: answered");
+  });
+  it("returns false when nothing was running", () => {
+    world();
+    expect(router.stop("ada")).toBe(false);
+  });
+});
