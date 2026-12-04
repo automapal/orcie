@@ -9,18 +9,23 @@ export GIT_AUTHOR_NAME="automapal inc" GIT_AUTHOR_EMAIL="automapal.dev@gmail.com
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 
 git fetch -q origin main
-sha="$(git rev-parse origin/main)"; short="${sha:0:7}"
 
 gh repo clone "$REL_REPO" "$work/rel" -- -q
 last_src="$(cd "$work/rel" && git log -1 --format=%s | sed -n 's/.*from [^ ]* \([0-9a-f]\{7\}\).*/\1/p')"
 last_ver="$(cd "$work/rel" && git tag --list 'v*' --sort=-v:refname | head -1)"; last_ver="${last_ver#v}"
-if [ "$last_src" = "$short" ] && [ "${1:-}" != "--force" ]; then echo "No new work on main since $last_ver ($short)."; exit 0; fi
 
-# Only release a commit whose CI passed.
-# The whole ci workflow run must have finished and passed: per-job check runs are not enough, because jobs that wait on
-# another (e2e and the Docker decoy need build-test) have no check run yet while the first jobs are already green.
-ci="$(gh run list -R "$SRC_REPO" --commit "$sha" --workflow ci --json status,conclusion --jq 'if length == 0 then "none" elif any(.[]; .status == "completed" and .conclusion == "success") then "green" elif any(.[]; .status != "completed") then "running" else "red" end')"
-if [ "$ci" != "green" ] && [ "${1:-}" != "--force" ]; then echo "CI on $short is $ci; not releasing."; exit 0; fi
+# Release the newest commit on main whose whole ci workflow run finished and passed. Pushes often land faster than CI,
+# and a newer run cancels an older one, so the tip of main is rarely green itself; an older green commit still ships.
+# (Per-job check runs are not enough: jobs that wait on another have no check run yet while the first are green.)
+green="$(gh run list -R "$SRC_REPO" --branch main --workflow ci --status success -L 50 --json headSha --jq '.[].headSha')"
+sha=""
+for c in $(git rev-list --first-parent -n 50 origin/main); do
+  if [ -n "$last_src" ] && [ "${c:0:7}" = "$last_src" ]; then break; fi
+  if grep -qx "$c" <<<"$green"; then sha="$c"; break; fi
+done
+if [ -z "$sha" ] && [ "${1:-}" = "--force" ]; then sha="$(git rev-parse origin/main)"; fi
+if [ -z "$sha" ]; then echo "No commit since ${last_ver:-the start} ($last_src) has a green CI run yet; not releasing."; exit 0; fi
+short="${sha:0:7}"
 
 # A push that must not ship yet says "do not release" in its message; that holds every release after it until a later push lifts it.
 range="${last_src:+$last_src..}$sha"
