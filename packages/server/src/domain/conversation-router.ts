@@ -1,5 +1,5 @@
 import type { ReminderView } from "@orcie/contract";
-import type { AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, MemoryStore, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler } from "../ports.js";
+import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, MemoryStore, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler } from "../ports.js";
 import type { AgentContainers } from "./agent-containers.js";
 import { wakeTargets } from "./addressing.js";
 import { buildMemoryBlock } from "./memory-block.js";
@@ -23,6 +23,8 @@ export interface RouterDeps {
   reminders?: ReminderStore | undefined;
   /** Pause all (U8): while paused no turn starts and nothing is posted; messages stay unseen until resume. */
   control?: ControlStore | undefined;
+  /** The stored activity feed (U11); every live activity item and its end are also written here. */
+  activity?: ActivityLog | undefined;
   toolLimits?: Partial<ToolLimits>;
   onError?: (e: unknown) => void;
 }
@@ -136,7 +138,9 @@ export function createRouter(d: RouterDeps): Router {
       const startItem = (name: string, args?: unknown, summary?: string) => {
         const id = `${turnKey}-${++itemN}`;
         openItems.add(id);
-        d.store.publishEvent({ type: "activity", conversationId, agentId, item: { id, tool: toolLabel(name), summary: summary ?? activitySummary(name, args), startedAt: d.clock.now().toISOString() } });
+        const item = { id, tool: toolLabel(name), summary: summary ?? activitySummary(name, args), startedAt: d.clock.now().toISOString() };
+        d.store.publishEvent({ type: "activity", conversationId, agentId, item });
+        d.activity?.start({ callId: id, agentId, conversationId, tool: item.tool, summary: item.summary }, d.clock.now());
         return id;
       };
       // Web pages are untrusted text (agent-browser B1, spec 04.5): from the first web call the rest of the turn is tainted.
@@ -150,6 +154,7 @@ export function createRouter(d: RouterDeps): Router {
       const endItem = (id: string | undefined, ok: boolean) => {
         if (id === undefined || !openItems.delete(id)) return;
         d.store.publishEvent({ type: "activity", conversationId, agentId, update: { id, ok, endedAt: d.clock.now().toISOString() } });
+        d.activity?.end(id, ok, d.clock.now());
       };
       try {
         const turn = found.provider.runTurn({

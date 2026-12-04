@@ -29,6 +29,7 @@ import { createRouter } from "../../domain/conversation-router.js";
 import { openSqliteAudit } from "../sqlite-audit.js";
 import { openSqliteReminders } from "../sqlite-reminders.js";
 import { openSqliteControl } from "../sqlite-control.js";
+import { openSqliteActivity } from "../sqlite-activity.js";
 import { openSqliteDelivery } from "../sqlite-delivery.js";
 import { openSqliteMemory } from "../sqlite-memory.js";
 import type { AgentContainers } from "../../domain/agent-containers.js";
@@ -179,6 +180,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const audit = openSqliteAudit(opts.dataDir, workspaceId);
   const reminders = openSqliteReminders(opts.dataDir, workspaceId);
   const control = openSqliteControl(opts.dataDir, workspaceId);
+  const activity = openSqliteActivity(opts.dataDir, workspaceId);
   const twofaStore = openSqliteTwoFactor(opts.dataDir, workspaceId);
   const people = openSqlitePeople(opts.dataDir, workspaceId, clock.now());
   const credentials = opts.credentials ?? openFileCredentials(opts.dataDir, workspaceId);
@@ -233,7 +235,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   };
   /** A system line in a room (member joined or left): stored and streamed, wakes nobody, not unread. */
   const roomLine = (roomId: string, text: string) => { store.append({ conversationId: roomId, senderId: "system", senderName: "System", senderRole: "system", text }); };
-  const router = createRouter({ store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, reminders, control, onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
+  const router = createRouter({ store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, reminders, control, activity, onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
   // Due reminders (spec 03.4): checked every 5 s against the server clock, and at once when a test moves the clock.
   const fireDue = () => { if (control.paused()) return; try { for (const r of reminders.due(clock.now())) router.remind(r); } catch (e) { console.error("reminders failed:", e instanceof Error ? e.message : "unknown error"); } };
   const reminderTimer = setInterval(fireDue, 5000);
@@ -910,6 +912,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (kind !== undefined && !/^[a-z0-9_]+(\.[a-z0-9_]+)*\.?$/.test(kind)) return send(res, 400, { error: "kind is not a valid kind" });
           return send(res, 200, { entries: audit.page({ limit: limit ?? 100, ...(before !== undefined ? { before } : {}), ...(kind !== undefined ? { kind } : {}) }) });
         }
+        case "GET /api/activity": {
+          const p = url.searchParams;
+          const num = (k: string) => (p.has(k) ? (/^[0-9]{1,15}$/.test(p.get(k)!) ? Number(p.get(k)) : NaN) : undefined);
+          const limit = num("limit"), before = num("before");
+          const agentId = p.get("agentId") ?? undefined, conversationId = p.get("conversationId") ?? undefined;
+          if (Number.isNaN(limit) || (limit !== undefined && (limit < 1 || limit > 500))) return send(res, 400, { error: "limit must be 1 to 500" });
+          if (Number.isNaN(before)) return send(res, 400, { error: "before must be an entry id" });
+          const idOk = (v: string | undefined) => v === undefined || /^[A-Za-z0-9_-]{1,64}$/.test(v);
+          if (!idOk(agentId) || !idOk(conversationId)) return send(res, 400, { error: "agentId and conversationId must be ids" });
+          return send(res, 200, { entries: activity.page({ limit: limit ?? 100, ...(before !== undefined ? { before } : {}), ...(agentId ? { agentId } : {}), ...(conversationId ? { conversationId } : {}) }) });
+        }
         case "POST /api/agents": {
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
@@ -1095,6 +1108,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       audit.close();
       reminders.close();
       control.close();
+      activity.close();
     },
   };
 }

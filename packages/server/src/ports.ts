@@ -1,4 +1,4 @@
-import type { AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, AgentOrg, AgentProfile, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent } from "@orcie/contract";
+import type { ActivityEntry, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, AgentOrg, AgentProfile, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent } from "@orcie/contract";
 
 export interface NewMessage {
   readonly conversationId: string;
@@ -297,6 +297,13 @@ export interface AuditEvent {
 }
 
 /** Append-only record of refusals and other security-relevant events (spec 04). */
+/** The activity feed (U11): one line per tool call, holding only what the live activity event shows. */
+export interface ActivityLog {
+  start(e: { callId: string; agentId: string; conversationId: string; tool: string; summary: string }, at: Date): void;
+  end(callId: string, ok: boolean, at: Date): void;
+  page(q: { limit: number; before?: number; agentId?: string; conversationId?: string }): ActivityEntry[];
+}
+
 export interface AuditLog {
   record(e: AuditEvent, at: Date): void;
   recent(limit: number): Array<AuditEvent & { at: string }>;

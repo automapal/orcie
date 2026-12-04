@@ -1389,6 +1389,31 @@ describe("stream", () => {
     await srv.idle();
   });
 
+  it("activity feed (U11): stores each tool call with its live summary only, newest first, filtered and paged, kept across a restart", async () => {
+    const s = await login();
+    await fetch(`${srv.url}/api/test/script`, {
+      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${serviceToken()}` },
+      body: JSON.stringify({ replies: [{ text: "ok", tools: [{ name: "recall", args: { query: "plans" } }, { name: "remember", args: { text: "canary-feed-secret" } }] }] }),
+    });
+    await post("/api/conversations/dm-echo/messages", { text: "hi", clientMessageId: "af1" }, s);
+    await srv.idle();
+    const get = (q: string, cookie = s.cookie) => fetch(`${srv.url}/api/activity${q}`, { headers: cookie ? { cookie } : {} });
+    const all = (await j(await get(""))).entries;
+    expect(all.map((e: any) => [e.tool, e.summary, e.ok])).toEqual([["remember", "remember", true], ["recall", 'recall "plans"', true]]);
+    expect(all[0]).toMatchObject({ agentId: "echo", conversationId: "dm-echo", startedAt: expect.any(String), endedAt: expect.any(String) });
+    expect(all[0].id).toBeGreaterThan(all[1].id);
+    expect(JSON.stringify(all)).not.toContain("canary-feed-secret"); // never arguments outside the allow-list, never output
+    expect((await j(await get(`?limit=1`))).entries.map((e: any) => e.tool)).toEqual(["remember"]);
+    expect((await j(await get(`?limit=1&before=${all[0].id}`))).entries.map((e: any) => e.tool)).toEqual(["recall"]);
+    expect((await j(await get(`?agentId=echo&conversationId=dm-echo`))).entries).toHaveLength(2);
+    expect((await j(await get(`?agentId=hr`))).entries).toEqual([]);
+    for (const q of ["?limit=0", "?limit=501", "?before=x", "?agentId=a%20b", "?conversationId=../x"]) expect((await get(q)).status, q).toBe(400);
+    expect((await get("", "")).status).toBe(401);
+    await srv.stop();
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true });
+    expect((await j(await get(""))).entries).toEqual(all);
+  });
+
   it("Pause all (U8): cancels a held turn fast, wakes nobody while paused, survives a restart, resume delivers what was missed", async () => {
     const s = await login();
     const ctl = { "content-type": "application/json", authorization: `Bearer ${serviceToken()}` };

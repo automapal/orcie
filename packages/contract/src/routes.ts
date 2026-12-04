@@ -78,6 +78,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/resume", access: "owner" },
   /** The owner's audit log (U11), newest first. */
   { method: "GET", pattern: "/api/audit", access: "owner" },
+  /** The activity feed (U11): agents' tool calls, newest first. */
+  { method: "GET", pattern: "/api/activity", access: "owner" },
   { method: "POST", pattern: "/api/files", access: "owner" },
   { method: "GET", pattern: "/api/files/:id", access: "viewer" },
 ];

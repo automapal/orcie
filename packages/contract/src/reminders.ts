@@ -82,3 +82,28 @@ export interface AuditEntry {
  * `kind` (optional exact kind or prefix ending in ".", for example "vault."). Newest first.
  */
 export interface AuditListBody { readonly entries: readonly AuditEntry[] }
+
+/**
+ * One line of the activity feed (U11): a tool call an agent made, with the same summary as the live `activity` event (web-ui
+ * design §6 and §8.3). The summary is built server-side from the tool name and an allow-listed argument; it never holds tool
+ * output, message text, notes or vault values. `ok` and `endedAt` are absent while the call runs, or if the turn was cut off.
+ */
+export interface ActivityEntry {
+  /** Increasing; use as `before` to page back. */
+  readonly id: number;
+  readonly agentId: string;
+  readonly conversationId: string;
+  readonly tool: string;
+  readonly summary: string;
+  readonly startedAt: string;
+  readonly endedAt?: string;
+  readonly ok?: boolean;
+}
+
+/**
+ * GET /api/activity, owner only (U11). Query: `limit` 1 to 500 (default 100), `before` (an entry id, for the next page),
+ * `agentId` and `conversationId` (optional filters). Newest first. The feed keeps 30 days and at most 20,000 lines.
+ */
+export interface ActivityListBody { readonly entries: readonly ActivityEntry[] }
+export const ACTIVITY_RETENTION_DAYS = 30;
+export const ACTIVITY_MAX_ROWS = 20_000;
