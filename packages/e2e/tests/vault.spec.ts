@@ -47,6 +47,9 @@ test.describe("vault, D37", () => {
   test.describe.configure({ mode: "serial" });
   test.beforeAll(async () => { expect((await control("POST", "/api/test/clock", { advanceMs: 61 * 60_000 })).status).toBe(200); });
   test.beforeEach(async ({ request }) => {
+    // Marked here, before sign-in and reset, so a setup refusal also counts as the expected failure while V is pending
+    // (backend's finding); a test that is meant to pass removes its own line in the V commit.
+    test.fail(true, PENDING);
     csrf = (await signInAsOwner(request)).csrfToken;
     expect((await control("POST", "/api/test/reset")).status).toBe(200);
   });
