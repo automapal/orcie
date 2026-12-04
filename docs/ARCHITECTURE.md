@@ -146,7 +146,7 @@ Spec 04, 08 and 09.3. Each step starts with its spec 10 scenarios as failing tes
 | L2.2 | People: Google sign-in (04.1, own OAuth client documented), pending/approved/disabled, owner approval, sessions list with revoke, disable cuts live streams within 5 s | 12 | backend, frontend (People panel) |
 | L2.3 | Roles and grants (04.3): contributor and viewer, per-room and per-agent grants, can-send switch; ungranted and unknown look the same (404); member sessions plug into the stream's `canSend` | 11, 36 | backend, qa |
 | L2.4 | Member messages and taint (04.5-04.7): stamped sender, sanitised display names, roster block, durable rate limits, per-person member budget, taint session rules; one shared refusal on owner-only agent routes | 9, 10, 13-15, 19, 34, 35 | backend, qa |
-| L2.5 | Public mode (09.3) through Orcie Cloud C1 (`docs/design/cloud-connect.md`, D35): outbound tunnel to `{namespace}.orcie.automapal.com`, one origin per instance, the start-up refusals, Host/Origin rules, `__Host-` and `Secure` cookies, HSTS; manual go-live gate | 18 | backend, commander (tunnel on the Mac) |
+| L2.5 | Public mode (09.3) through Orcie Cloud C1 (`docs/design/cloud-connect.md`, D35): outbound tunnel to `{namespace}.orcie.automapal.com`, one origin per instance, the start-up refusals, Host/Origin rules, `__Host-` and `Secure` cookies, HSTS; manual go-live gate; the `__Host-` cookie test from L2.2 moves onto a real public-mode server | 18 | backend, commander (tunnel on the Mac) |
 | L2.6 | Folded into LC (D36). Lay-off (02.4): typed confirmation, archive first, retire with history kept; authors by agent id, "(retired)" and "new" marks when a name is reused | 28 | backend, frontend |
 | L2.7 | Audit viewer and the People and access UI (08.1) | - | frontend |
 
