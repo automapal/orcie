@@ -22,12 +22,14 @@ import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
 import { cpus, totalmem } from "node:os";
 import { checkResourceChange, hostView, type HostResources } from "../../domain/resources.js";
+import { openSqliteExternal } from "../sqlite-external.js";
+import { allowedExternalHost, startExternalApi, type ExternalApi } from "./external-api.js";
 import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
-import { AGENT_MODELS, WEB_MEMORY_MB } from "@orcie/contract";
-import { agentNameKey, parseAddMember, parseCreateAgent, parseCreateRoom, parseUpdateAgent, parseUpdateRoom } from "../../domain/agents.js";
+import { AGENT_MODELS, WEB_MEMORY_MB, AGENT_NAME_PATTERN, PROFILE_LIMITS, EXTERNAL_BASE, EXTERNAL_LIMITS } from "@orcie/contract";
+import { agentNameKey, isReservedAgentName, parseAddMember, parseCreateAgent, parseCreateRoom, parseUpdateAgent, parseUpdateRoom } from "../../domain/agents.js";
 import { createToolHandlers } from "../../domain/agent-tools.js";
 import { createHiring, hireCapHit, type HireCaps } from "../../domain/hiring.js";
-import { createRouter } from "../../domain/conversation-router.js";
+import { createRouter, EXTERNAL_PROVIDER } from "../../domain/conversation-router.js";
 import { openSqliteAudit } from "../sqlite-audit.js";
 import { openSqliteReminders } from "../sqlite-reminders.js";
 import { openSqliteControl } from "../sqlite-control.js";
@@ -80,6 +82,8 @@ export interface ServerOptions {
   /** Providers by id. Defaults to the fake provider only. */
   readonly providers?: ProviderRegistry;
   readonly clock?: Clock;
+  /** External agents' listener (spec 07.5): loopback or a private-network address only; absent means none runs. */
+  readonly external?: { readonly host: string; readonly port: number };
 }
 
 export interface RunningServer {
@@ -92,6 +96,8 @@ export interface RunningServer {
   stop(): Promise<void>;
   /** Waits for background work (the fake agent's replies). */
   idle(): Promise<void>;
+  /** The external agents' listener's base URL, when it runs. */
+  readonly externalUrl: string | null;
 }
 
 const LOOPBACK_BIND = new Set(["127.0.0.1", "::1", "localhost"]);
@@ -105,7 +111,7 @@ const MIME: Record<string, string> = {
 };
 const BODY_LIMIT = 64 * 1024;
 const REPLAY_WINDOW = 1000;
-const agentViewOf = (a: AgentRow, status: AgentView["status"], lastReplyAt: string | undefined, workingIn: readonly string[] = []): AgentView => ({ id: a.id, name: a.name, kind: "container", providerId: a.providerId, model: a.model, status, workingIn, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile, web: a.web, org: a.org });
+const agentViewOf = (a: AgentRow, status: AgentView["status"], lastReplyAt: string | undefined, workingIn: readonly string[] = []): AgentView => ({ id: a.id, name: a.name, kind: a.providerId === EXTERNAL_PROVIDER ? "external" : "container", providerId: a.providerId, model: a.model, status, workingIn, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile, web: a.web, org: a.org });
 /** Packs a folder into a .tar.gz with tar (argument list, no shell) and checks it lists back. */
 function packArchive(dir: string, out: string): Promise<boolean> {
   return new Promise((resolve) => {
@@ -189,6 +195,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const audit = openSqliteAudit(opts.dataDir, workspaceId);
   const reminders = openSqliteReminders(opts.dataDir, workspaceId);
   const control = openSqliteControl(opts.dataDir, workspaceId);
+  const external = openSqliteExternal(opts.dataDir, workspaceId);
+  if (opts.external && !allowedExternalHost(opts.external.host)) throw new Error(`external agents' listener: refusing to bind ${opts.external.host}; use loopback or a private-network address`);
+  if (opts.external && opts.external.port !== 0 && opts.external.port === opts.port) throw new Error("external agents' listener: its port must differ from the UI's");
+  let externalApi: ExternalApi | undefined;
   const activity = openSqliteActivity(opts.dataDir, workspaceId);
   const twofaStore = openSqliteTwoFactor(opts.dataDir, workspaceId);
   const people = openSqlitePeople(opts.dataDir, workspaceId, clock.now());
@@ -965,6 +975,60 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           }
           return send(res, 200, limitsView(a));
         }
+        // External agents (spec 07.5, milestone X).
+        case "GET /api/external": return send(res, 200, { listener: externalApi ? { host: externalApi.host, port: externalApi.port } : null });
+        case "POST /api/agents/external": {
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const b = body.value as Record<string, unknown> | null;
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !["name", "profile", "deny"].includes(k))) return send(res, 400, { error: "send {name, profile?, deny?}" });
+          const name = b["name"];
+          if (typeof name !== "string" || !AGENT_NAME_PATTERN.test(name) || name.trim() === "" || isReservedAgentName(name)) return send(res, 400, { error: "name must be 1 to 40 letters, digits, spaces, _ or -, and not a reserved name" });
+          if (store.agents().some((a) => agentNameKey(a.name) === agentNameKey(name.trim()))) return send(res, 409, { error: "an agent with that name exists", code: "name_taken" });
+          let profile: { role?: string; description?: string } | undefined;
+          if (b["profile"] !== undefined) {
+            const p = b["profile"] as Record<string, unknown> | null;
+            if (!p || typeof p !== "object" || Array.isArray(p) || Object.keys(p).some((k) => k !== "role" && k !== "description")) return send(res, 400, { error: "profile is {role?, description?}" });
+            if ((p["role"] !== undefined && (typeof p["role"] !== "string" || p["role"].length > PROFILE_LIMITS.role)) || (p["description"] !== undefined && (typeof p["description"] !== "string" || p["description"].length > PROFILE_LIMITS.description))) return send(res, 400, { error: "profile text is too long" });
+            profile = { ...(typeof p["role"] === "string" ? { role: p["role"] } : {}), ...(typeof p["description"] === "string" ? { description: p["description"] } : {}) };
+          }
+          const deny = b["deny"];
+          if (deny !== undefined && (!Array.isArray(deny) || deny.length > EXTERNAL_LIMITS.denyMax || !deny.every((x) => typeof x === "string" && isValidId(x)))) return send(res, 400, { error: "deny is a list of agent ids" });
+          const created = store.createAgent({ name: name.trim(), providerId: EXTERNAL_PROVIDER, model: EXTERNAL_PROVIDER, cpus: 1, memoryMb: 1024, ...(profile ? { profile } : {}) });
+          const token = external.issue(created.id, clock.now());
+          if (deny) external.setDeny(created.id, deny as string[]);
+          audit.record({ kind: "external.created", agentId: created.id, detail: `external agent created; token issued${deny?.length ? `; ${deny.length} denied` : ""}` }, clock.now());
+          return send(res, 201, { agent: agentView(created), token, endpoint: externalApi ? `http://${externalApi.host.includes(":") ? `[${externalApi.host}]` : externalApi.host}:${externalApi.port}${EXTERNAL_BASE}` : null });
+        }
+        case "POST /api/agents/:id/token":
+        case "DELETE /api/agents/:id/token": {
+          const body = key.startsWith("POST") ? await readJson(req) : { ok: true as const, value: {} };
+          if (!body.ok || !body.value || typeof body.value !== "object" || Array.isArray(body.value) || Object.keys(body.value).length > 0) return send(res, 400, { error: "the body must be {}" });
+          const a = store.agents().find((x) => x.id === id);
+          if (!a) return notFound(res);
+          if (a.providerId !== EXTERNAL_PROVIDER) return send(res, 409, { error: "only external agents have a token", code: "not_external" });
+          if (key.startsWith("POST")) {
+            const token = external.issue(a.id, clock.now());
+            audit.record({ kind: "external.token_issued", agentId: a.id, detail: "new token; the old one stopped" }, clock.now());
+            return send(res, 200, { token });
+          }
+          if (external.revoke(a.id)) audit.record({ kind: "external.token_revoked", agentId: a.id, detail: "token revoked" }, clock.now());
+          return send(res, 204);
+        }
+        case "PUT /api/agents/:id/deny": {
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const b = body.value as Record<string, unknown> | null;
+          const ids = b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).join() === "agentIds" ? b["agentIds"] : undefined;
+          if (!Array.isArray(ids) || ids.length > EXTERNAL_LIMITS.denyMax || !ids.every((x) => typeof x === "string" && isValidId(x))) return send(res, 400, { error: "send {agentIds: [...]}, at most 100" });
+          const a = store.agents().find((x) => x.id === id);
+          if (!a) return notFound(res);
+          if (a.providerId !== EXTERNAL_PROVIDER) return send(res, 409, { error: "only external agents have a deny list", code: "not_external" });
+          const before = external.deny(a.id).sort().join(",");
+          external.setDeny(a.id, ids as string[]);
+          if (before !== [...new Set(ids as string[])].sort().join(",")) audit.record({ kind: "external.deny", agentId: a.id, detail: `${(ids as string[]).length} agent(s) denied` }, clock.now());
+          return send(res, 200, { agentIds: external.deny(a.id) });
+        }
         case "GET /api/resources": return send(res, 200, hostView(await engineSize()));
         case "GET /api/models": return send(res, 200, { models: AGENT_MODELS });
         case "PUT /api/agents/:id/resources": {
@@ -972,6 +1036,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_resources" });
           const a = store.agents().find((x) => x.id === id);
           if (!a) return notFound(res);
+          if (a.providerId === EXTERNAL_PROVIDER) return send(res, 409, { error: "an external agent has no container", code: "no_container" });
           const checked = checkResourceChange(body.value, await engineSize(), AGENT_MODELS);
           if (!checked.ok) return send(res, 400, { error: checked.error, code: "bad_resources" });
           const next = { cpus: checked.value.cpus ?? a.cpus, memoryMb: checked.value.memoryMb ?? a.memoryMb, model: checked.value.model ?? a.model };
@@ -1059,6 +1124,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!body.ok || typeof body.value !== "object" || body.value === null || Array.isArray(body.value) || Object.keys(body.value).length > 0) return send(res, 400, { error: "the body must be {}" });
           const a = store.agents().find((x) => x.id === id);
           if (!a) return notFound(res);
+          if (a.providerId === EXTERNAL_PROVIDER) return send(res, 409, { error: "an external agent has no container to restart", code: "no_container" });
           router.stop(a.id); // running turns end and the queue is cleared first
           if (opts.containers) {
             try { await opts.containers.recreate(a.id); } catch { return send(res, 503, { error: "the agent's container could not be restarted" }); }
@@ -1093,7 +1159,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
               mkdirSync(dir, { recursive: true, mode: 0o700 });
               const name = `${a.id}-${clock.now().toISOString().replace(/[:.]/g, "-")}.tar.gz`;
               // The container must be confirmed stopped, so the agent cannot change its files while tar reads them.
-              if (opts.containers) {
+              if (opts.containers && a.providerId !== EXTERNAL_PROVIDER) {
                 try { await opts.containers.halt(a.id); } catch {
                   return send(res, 503, { error: "the agent's container could not be stopped; nothing was changed", code: "halt_failed" });
                 }
@@ -1101,13 +1167,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
               const ok = await packArchive(dir, join(outDir, name));
               if (!ok) {
                 rmSync(join(outDir, name), { force: true });
-                if (opts.containers) { try { await opts.containers.ensure(a.id); } catch { /* it starts again before its next turn */ } }
+                if (opts.containers && a.providerId !== EXTERNAL_PROVIDER) { try { await opts.containers.ensure(a.id); } catch { /* it starts again before its next turn */ } }
                 return send(res, 500, { error: "the archive could not be made; nothing was changed" });
               }
               archive = name;
             }
             if (!store.retire(a.id)) return notFound(res);
-            if (opts.containers) { try { await opts.containers.retire(a.id); } catch { /* the container is gone or will not start: it has no token now */ } }
+            if (a.providerId === EXTERNAL_PROVIDER) external.revoke(a.id); // a laid-off external agent's token stops at once
+            else if (opts.containers) { try { await opts.containers.retire(a.id); } catch { /* the container is gone or will not start: it has no token now */ } }
             audit.record({ kind: "agent.laid_off", agentId: a.id, detail: archive ? `archived as ${archive}` : "no archive" }, clock.now());
             store.publishEvent({ type: "agent", agentId: a.id, status: "stopped", workingIn: [] });
             return send(res, 200, { retired: true, ...(archive ? { archive } : {}) });
@@ -1178,8 +1245,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const addr = server.address() as AddressInfo;
   const urlHost = host === "::1" ? "[::1]" : host;
   linkHost = () => `${urlHost}:${addr.port}`;
+  if (opts.external) {
+    try {
+      externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort: addr.port, store, delivery, router, control, external, audit, clock });
+    } catch (e) {
+      // A busy port leaves the platform running without external agents; a refused address stops start-up (07.5).
+      if ((e as NodeJS.ErrnoException).code === "EADDRINUSE") console.error(`external agents' listener: port ${opts.external.port} is in use; external agents cannot connect until it is free`);
+      else { server.closeAllConnections(); await new Promise<void>((ok) => server.close(() => ok())); throw e; }
+    }
+  }
   return {
     url: `http://${urlHost}:${addr.port}`,
+    externalUrl: externalApi ? `http://${externalApi.host.includes(":") ? `[${externalApi.host}]` : externalApi.host}:${externalApi.port}${EXTERNAL_BASE}` : null,
     store,
     newSignInLink: () => mintSignInLink(),
     pendingSignInLinks: () => signInTokens.size,
@@ -1187,6 +1264,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     async stop() {
       clearInterval(streamCheck);
       clearInterval(reminderTimer);
+      await externalApi?.stop();
       for (const s of streams) s.end();
       server.closeAllConnections();
       await new Promise<void>((ok) => server.close(() => ok()));
@@ -1194,6 +1272,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       sessionStore.close();
       sessions.close();
       twofaStore.close();
+      external.close();
       people.close();
       memory.close();
       delivery.close();

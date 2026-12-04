@@ -77,6 +77,12 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "PUT", pattern: "/api/agents/:id/resources", access: "owner" },
   { method: "GET", pattern: "/api/resources", access: "owner" },
   { method: "GET", pattern: "/api/models", access: "owner" },
+  /** External agents (spec 07.5, milestone X). */
+  { method: "POST", pattern: "/api/agents/external", access: "owner" },
+  { method: "POST", pattern: "/api/agents/:id/token", access: "owner" },
+  { method: "DELETE", pattern: "/api/agents/:id/token", access: "owner" },
+  { method: "PUT", pattern: "/api/agents/:id/deny", access: "owner" },
+  { method: "GET", pattern: "/api/external", access: "owner" },
   /** Per-agent pause and daily limits (spec 06.2). */
   { method: "GET", pattern: "/api/agents/:id/limits", access: "owner" },
   { method: "PUT", pattern: "/api/agents/:id/limits", access: "owner" },

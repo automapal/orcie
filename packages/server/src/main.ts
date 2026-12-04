@@ -50,8 +50,11 @@ const server = await startServer({
   ...(env["ORCIE_OWNER_EMAIL"] ? { ownerEmail: env["ORCIE_OWNER_EMAIL"] } : {}),
   ...(env["ORCIE_SERVER_KEY"] ? { serverKey: env["ORCIE_SERVER_KEY"] } : {}),
   repoDir: resolve(dirname(fileURLToPath(import.meta.url)), "../../.."),
+  // External agents' listener (spec 07.5): loopback by default; a private-network address to reach it from other machines. "off" disables it.
+  ...(env["ORCIE_EXTERNAL_HOST"] === "off" ? {} : { external: { host: env["ORCIE_EXTERNAL_HOST"] ?? "127.0.0.1", port: Number(env["ORCIE_EXTERNAL_PORT"] ?? 7790) } }),
 });
 console.log(`orcie listening on ${server.url}`);
+if (server.externalUrl) console.log(`external agents connect to ${server.externalUrl}`);
 console.log(`Open this one-time sign-in link in your browser (valid for 10 minutes, works once, this machine only):\n${server.newSignInLink()}`);
 const stop = () => void server.stop().then(() => process.exit(0));
 process.on("SIGINT", stop);

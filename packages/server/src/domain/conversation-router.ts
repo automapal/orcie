@@ -10,6 +10,9 @@ import { activitySummary, isPlatformToolEvent, isWebTool, toolLabel, webSummary 
 import { createScheduler, type Scheduler } from "./scheduler.js";
 import { buildTurnPrompt, replyToPost, wakeNote } from "./turns.js";
 
+/** The provider id of external agents (spec 07.5): no container and no provider; a remote client drives them. */
+export const EXTERNAL_PROVIDER = "external";
+
 /** Consecutive agent messages without a person before automatic fan-out pauses (spec 01.5). */
 export const LOOP_LIMITS = { room: 12, "agent-pair": 10, "owner-dm": 25 } as const;
 const BATCH = 50;
@@ -67,6 +70,8 @@ export interface Router {
   wakeAgent(agentId: string): void;
   /** Wakes agents a limit stopped once the limit no longer applies (a new UTC day). Call on a timer. */
   tick(): void;
+  /** External agents (spec 07.5): the remote client says it is working in a conversation, or stopped. */
+  externalWorking(agentId: string, conversationId: string, on: boolean): void;
   /** What stops the agent now: its own pause, or a daily limit (every agent, D42). */
   blocked(agentId: string): "paused" | "tokens" | "actions" | undefined;
 }
@@ -90,6 +95,7 @@ export function createRouter(d: RouterDeps): Router {
   };
 
   // Per-agent pause and daily limits (spec 06.2, D42): every agent, whatever its autonomy.
+  const externalOn = new Map<string, Set<string>>(); // external agents: conversations their client says it works in
   const overBudget = new Set<string>(); // agents a limit stopped, woken by tick() when it no longer applies
   function limitState(agentId: string) {
     const c = d.control!;
@@ -121,6 +127,7 @@ export function createRouter(d: RouterDeps): Router {
     const agent: AgentRow | undefined = d.store.agent(agentId);
     const kind = d.delivery.kind(conversationId);
     if (!agent || !kind) return;
+    if (agent.providerId === EXTERNAL_PROVIDER) return; // external (07.5): its remote client reads the inbox; nothing runs here
     if (!d.delivery.members(conversationId).some((m) => m.id === agentId)) return; // left the room since the wake
     const unseen = d.delivery.unseen(agentId, conversationId, BATCH);
     if (unseen.length === 0) return;
@@ -336,6 +343,18 @@ export function createRouter(d: RouterDeps): Router {
       }
     },
     blocked,
+    externalWorking(agentId, conversationId, on) {
+      const ext = externalOn.get(agentId) ?? new Set<string>();
+      if (on === ext.has(conversationId)) return;
+      if (on) ext.add(conversationId); else ext.delete(conversationId);
+      externalOn.set(agentId, ext);
+      if (!running.has(agentId)) running.set(agentId, new Map());
+      const here = running.get(agentId)!;
+      if (on) here.set(conversationId, (here.get(conversationId) ?? 0) + 1);
+      else { const left = (here.get(conversationId) ?? 1) - 1; if (left > 0) here.set(conversationId, left); else here.delete(conversationId); if (here.size === 0) running.delete(agentId); }
+      d.store.publishEvent({ type: "typing", conversationId, agentId, on });
+      publishStatus(agentId);
+    },
     pauseAgent(agentId) {
       scheduler.cancel(agentId);
       let n = 0;

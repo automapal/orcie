@@ -47,6 +47,16 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
       const rows = q("SELECT sender_role, text FROM messages WHERE workspace_id=? AND conversation_id=? ORDER BY seq DESC LIMIT ?").all(workspaceId, c, Math.max(1, window)) as Array<{ sender_role: string; text: string }>;
       return rows.filter((r) => r.sender_role === "system").map((r) => r.text);
     },
+    unhandledMember(a, c) {
+      const t = (q("SELECT MAX(seq) AS s FROM messages WHERE workspace_id=? AND conversation_id=? AND sender_role='member'").get(workspaceId, c) as { s: number | null }).s;
+      if (t === null || t === undefined) return false;
+      const o = (q("SELECT MIN(seq) AS s FROM messages WHERE workspace_id=? AND conversation_id=? AND sender_role='owner' AND tainted=0 AND seq>?").get(workspaceId, c, t) as { s: number | null }).s;
+      return o === null || o === undefined || this.position(a, c) < o;
+    },
+    messagesAfter(c, after, limit) {
+      return (q("SELECT seq, sender_id, sender_name, sender_role, text, created_at, tainted FROM messages WHERE workspace_id=? AND conversation_id=? AND seq>? ORDER BY seq LIMIT ?")
+        .all(workspaceId, c, Math.max(0, after), Math.max(1, limit)) as M[]).map(view);
+    },
     close: () => db.close(),
   };
 }

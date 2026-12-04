@@ -299,6 +299,13 @@ export interface DeliveryStore {
   trailingAgentRun(conversationId: string): number;
   /** Texts of the newest system notices among the last `window` messages, to avoid repeating a notice. */
   recentNotices(conversationId: string, window: number): string[];
+  /**
+   * Spec 04.7 for external agents: the conversation holds a member message with no newer owner message that the agent has handled
+   * (its position at or past that owner message).
+   */
+  unhandledMember(agentId: string, conversationId: string): boolean;
+  /** Messages after `after`, oldest first, at most `limit` (read_room for external agents). */
+  messagesAfter(conversationId: string, after: number, limit: number): DeliveredMessage[];
 }
 
 export interface AuditEvent {
