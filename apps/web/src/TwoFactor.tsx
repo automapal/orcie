@@ -7,7 +7,7 @@ import { QrCode } from "./QrCode";
 
 export function twoFactorErrorText(e: unknown): string {
   if (e instanceof ApiError) {
-    if (e.status === 429 || e.code === "locked") return "Too many attempts. Try again later.";
+    if (e.status === 429 || e.code === "too_many_attempts") return "Too many attempts. Try again later.";
     if (e.code === "bad_code" || e.status === 400) return "That code didn't work. Check the code and your phone's clock, then try again.";
     if (e.code === "2fa_key_unavailable" || e.status === 503) return "This server can't check two-factor codes right now: its key is missing or has changed. On the computer running Orcie, run orcie 2fa-reset, then sign in again.";
     if (e.code === "not_enrolled") return "Two-factor isn't set up yet.";

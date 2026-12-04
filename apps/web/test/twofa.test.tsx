@@ -41,8 +41,14 @@ describe("2FA api", () => {
     expect(bodies).toEqual([{ code: "000111" }, { recoveryCode: "abcd-efgh" }]);
     await expect(api.twoFactorVerify({ recoveryCode: "<b>" })).rejects.toThrow();
   });
+  it("reads a 2FA refusal code from error, as the proto sends it", async () => {
+    const f = routedFetch({ "GET /api/session": () => json(sess()), "POST /api/2fa/verify": () => json({ error: "too_many_attempts", retryAfter: 900 }, 429) });
+    const api = new Api({ fetch: f as unknown as typeof fetch });
+    await api.session();
+    expect(await api.twoFactorVerify({ code: "123456" }).catch((x) => x)).toMatchObject({ status: 429, code: "too_many_attempts" });
+  });
   it("keeps codes with digits such as 2fa_required, and tells listeners on a 403 2fa_required", async () => {
-    const f = routedFetch({ "GET /api/conversations": () => json({ error: "x", code: "2fa_required" }, 403) });
+    const f = routedFetch({ "GET /api/conversations": () => json({ error: "2fa_required" }, 403) });
     const api = new Api({ fetch: f as unknown as typeof fetch });
     const cb = vi.fn();
     const off = api.onSecondFactorRequired(cb);
@@ -57,7 +63,7 @@ describe("2FA api", () => {
 
 describe("2FA messages", () => {
   it("are fixed texts, with no countdown for a lockout", () => {
-    expect(twoFactorErrorText(new ApiError(429, "locked"))).toBe("Too many attempts. Try again later.");
+    expect(twoFactorErrorText(new ApiError(429, "too_many_attempts"))).toBe("Too many attempts. Try again later.");
     expect(twoFactorErrorText(new ApiError(400, "bad_code"))).toMatch(/didn't work/);
     expect(twoFactorErrorText(new ApiError(503, "2fa_key_unavailable"))).toMatch(/orcie 2fa-reset/);
   });
@@ -85,7 +91,7 @@ describe("VerifyScreen", () => {
     expect(api.twoFactorVerify).toHaveBeenCalledWith({ code: "123456" });
   });
   it("shows the fixed lockout text and clears the code", async () => {
-    const api = { twoFactorVerify: vi.fn(async () => { throw new ApiError(429, "locked"); }) } as unknown as Api;
+    const api = { twoFactorVerify: vi.fn(async () => { throw new ApiError(429, "too_many_attempts"); }) } as unknown as Api;
     render(<VerifyScreen api={api} onPassed={vi.fn()} onSignedOut={() => undefined} />);
     fireEvent.change(screen.getByTestId("twofa-code"), { target: { value: "123456" } });
     fireEvent.click(screen.getByTestId("twofa-submit"));

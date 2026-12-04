@@ -4,7 +4,7 @@
 import {
   AGENT_NAME_PATTERN, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentProfile,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
-  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
+  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type TwoFactorRefusal, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
 import { normalizeConversation, normalizeMessage, normalizeThread } from "./normalize";
 
@@ -16,12 +16,18 @@ export class ApiError extends Error {
   constructor(readonly status: number, readonly code?: string, readonly field?: keyof AgentProfile) { super(`request failed (${status})`); }
 }
 
+/** The 2FA refusals, which the proto puts in `error` rather than `code`. */
+const TWO_FACTOR_CODES = ["bad_code", "not_enrolled", "already_enrolled", "2fa_key_unavailable", "2fa_required", "too_many_attempts"] as const satisfies readonly TwoFactorRefusal[];
+
 const PROFILE_FIELDS: readonly (keyof AgentProfile)[] = ["role", "description", "instructions"];
 
 async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile }> {
   try {
-    const body = (await res.json()) as { code?: unknown; field?: unknown };
-    const code = typeof body?.code === "string" && /^[a-z0-9_]{1,40}$/.test(body.code) ? body.code : undefined;
+    const body = (await res.json()) as { code?: unknown; error?: unknown; field?: unknown };
+    // Most refusals carry the code in `code`; the 2FA ones (proto TwoFactorRefusal, TooManyAttempts) carry it in `error`.
+    const word = (v: unknown) => (typeof v === "string" && /^[a-z0-9_]{1,40}$/.test(v) ? v : undefined);
+    const fromError = typeof body?.error === "string" && (TWO_FACTOR_CODES as readonly string[]).includes(body.error) ? body.error : undefined;
+    const code = body?.code !== undefined ? word(body.code) : fromError;
     const field = PROFILE_FIELDS.find((f) => f === body?.field);
     return { ...(code ? { code } : {}), ...(field ? { field } : {}) };
   } catch { return {}; }
