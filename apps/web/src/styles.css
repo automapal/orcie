@@ -716,3 +716,29 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
   .edit-profile .edit-profile-word { display: none; }
   .edit-profile .ic { display: inline-block; }
 }
+
+/* C2: pairing with other Orcies (Settings). */
+.pair-section { margin-top: 24px; }
+.pair-start { display: flex; flex-direction: column; gap: 8px; max-width: 520px; }
+.pair-label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.pair-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.pair-panel { border: 1px solid #d0d7de; border-radius: 8px; padding: 12px; margin: 8px 0; max-width: 560px; box-sizing: border-box; }
+.pair-panel textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+.pair-qr { display: flex; justify-content: center; margin: 8px 0; }
+.pair-qr svg { max-width: 100%; height: auto; }
+.pair-code-row { display: flex; gap: 8px; align-items: flex-start; }
+.pair-code { flex: 1; min-width: 0; overflow-wrap: anywhere; word-break: break-all; font-size: 11px; background: rgba(0,0,0,.04); padding: 6px; border-radius: 4px; }
+.pair-fingerprint { font-family: ui-monospace, Menlo, monospace; font-size: 22px; letter-spacing: .04em; text-align: center; margin: 12px 0; overflow-wrap: anywhere; }
+.pair-name { overflow-wrap: anywhere; }
+.pair-list { list-style: none; padding: 0; margin: 8px 0; max-width: 720px; }
+.pair-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #eaeef2; }
+.pair-row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 240px; }
+.pair-row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.pair-status { font-size: 13px; }
+.pair-status.on { color: #1a7f37; }
+.pair-meta { font-size: 12px; }
+.pair-fp-small { font-family: ui-monospace, Menlo, monospace; }
+.pair-scan { display: flex; flex-direction: column; gap: 6px; }
+.pair-video { width: 100%; max-width: 320px; border-radius: 6px; background: #000; }
+.pair-row-actions button.danger { border-color: var(--bad); color: var(--bad); }
+.pair-section .muted { color: var(--muted); }

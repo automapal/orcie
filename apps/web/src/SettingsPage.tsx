@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
+import { PairingSection } from "./Pairing";
 
 function errorText(e: unknown): string {
   if (e instanceof ApiError) {
@@ -13,7 +14,7 @@ function errorText(e: unknown): string {
  * Owner only (spec 04 section 1, D40): link the owner's Google account. Sign-in with Google goes through the Automapal
  * cloud, so there is nothing to configure here; the button shows only when this instance offers Google sign-in.
  */
-export function SettingsPage({ api, onSignedOut, linkPending, linkFailed = false }: { api: Api; onSignedOut: () => void; linkPending: boolean; linkFailed?: boolean }) {
+export function SettingsPage({ api, onSignedOut, onBack, linkPending, linkFailed = false }: { api: Api; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean }) {
   const [google, setGoogle] = useState<boolean | undefined>(undefined);
   const [linked, setLinked] = useState<boolean | undefined>(undefined);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
@@ -53,7 +54,7 @@ export function SettingsPage({ api, onSignedOut, linkPending, linkFailed = false
 
   return (
     <section className="admin" data-testid="settings-page" aria-label="Settings">
-      <h1>Settings</h1>
+      <h1>{onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}Settings</h1>
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="settings-note">{note.text}</p> : null}
       <h2>Your Google account</h2>
       {google === undefined ? <p>Loading…</p> : linked
@@ -61,6 +62,7 @@ export function SettingsPage({ api, onSignedOut, linkPending, linkFailed = false
         : google
           ? <p>Link your Google account to sign in as the owner from other devices. <a className="google-signin" data-testid="google-link" href="/api/auth/google/link">Link my Google account</a></p>
           : <p className="admin-sub" data-testid="google-status">Sign-in with Google comes with connecting this Orcie to the Automapal cloud. Until then, sign in on this computer with <code>orcie signin</code>.</p>}
+      <PairingSection api={api} onSignedOut={onSignedOut} />
     </section>
   );
 }

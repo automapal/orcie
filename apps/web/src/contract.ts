@@ -21,3 +21,5 @@ export type { ResourceHostView, ResourcePreset } from "@orcie/contract";
 export { AGENT_MODELS, AGENT_LIMIT_BOUNDS, AGENT_LIMIT_DEFAULTS } from "@orcie/contract";
 export type { AgentLimitsView } from "@orcie/contract";
 export { EXTERNAL_BASE } from "@orcie/contract";
+export type { PeerView, PeerState, PeersView, PendingCodeView, CodeStateView, PairingCodeCreated, PeerRefusal, PairingCodeBody } from "@orcie/contract";
+export { PEER_LIMITS, decodePairingCode } from "@orcie/contract";

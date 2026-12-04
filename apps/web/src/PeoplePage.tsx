@@ -15,7 +15,7 @@ function refusalText(e: unknown): string {
 }
 
 /** Owner only (spec 04 section 1): approve or turn off people, and see and end sign-ins. */
-export function PeoplePage({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
+export function PeoplePage({ api, onSignedOut, onBack }: { api: Api; onSignedOut: () => void; onBack?: (() => void) | undefined }) {
   const [people, setPeople] = useState<readonly PersonView[] | undefined>(undefined);
   const [sessions, setSessions] = useState<readonly SessionView[]>([]);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -39,7 +39,7 @@ export function PeoplePage({ api, onSignedOut }: { api: Api; onSignedOut: () => 
 
   return (
     <section className="admin" data-testid="people-page" aria-label="People">
-      <h1>People</h1>
+      <h1>{onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}People</h1>
       {error ? <p className="error" role="alert" data-testid="people-error">{error}</p> : null}
       {people === undefined ? <p>Loading…</p> : (
         <>

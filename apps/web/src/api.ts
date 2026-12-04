@@ -6,8 +6,43 @@ import {
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
   type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
+import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
 import { normalizePauseEvent } from "./pause-state";
 import { normalizeConversation, normalizeMessage, normalizeThread } from "./normalize";
+
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// C2: direct pairing with another Orcie (packages/contract/src/peers.ts). Owner only. The pairing code is a one-time secret:
+// it is returned to the caller and kept nowhere here. Views are rebuilt field by field; anything malformed is dropped.
+// ---------------------------------------------------------------------------------------------------------------------------
+const FINGERPRINT = /^[0-9a-f]{4}( [0-9a-f]{4}){5}$/;
+const isIso = (v: unknown): v is string => typeof v === "string" && v.length <= 40 && !Number.isNaN(Date.parse(v));
+const cleanText = (v: unknown, max: number): string => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, "").slice(0, max) : "");
+
+export function normalizePeer(p: unknown): PeerView | undefined {
+  if (!p || typeof p !== "object") return undefined;
+  const o = p as Record<string, unknown>;
+  if (typeof o["id"] !== "string" || !isValidId(o["id"])) return undefined;
+  if (o["state"] !== "pending_confirm" && o["state"] !== "active" && o["state"] !== "cut") return undefined;
+  if (typeof o["fingerprint"] !== "string" || !FINGERPRINT.test(o["fingerprint"])) return undefined;
+  const instanceId = typeof o["instanceId"] === "string" && /^[0-9a-f]{32}$/.test(o["instanceId"]) ? o["instanceId"] : "";
+  const name = cleanText(o["name"], PEER_LIMITS.nameMax).trim() || "Unnamed Orcie";
+  return {
+    id: o["id"], instanceId, name, fingerprint: o["fingerprint"], state: o["state"],
+    confirmedByMe: o["confirmedByMe"] === true, confirmedByPeer: o["confirmedByPeer"] === true, connected: o["connected"] === true,
+    ...(isIso(o["lastSeenAt"]) ? { lastSeenAt: o["lastSeenAt"] } : {}),
+    via: o["via"] === "tunnel" ? "tunnel" : "direct",
+    address: typeof o["address"] === "string" && /^[0-9A-Fa-f.:[\]]{0,60}$/.test(o["address"]) ? o["address"] : "",
+    createdAt: isIso(o["createdAt"]) ? o["createdAt"] : "",
+  };
+}
+function normalizePendingCode(c: unknown): PendingCodeView | undefined {
+  if (!c || typeof c !== "object") return undefined;
+  const o = c as Record<string, unknown>;
+  if (typeof o["id"] !== "string" || !isValidId(o["id"]) || !isIso(o["expiresAt"])) return undefined;
+  return { id: o["id"], label: cleanText(o["label"], PEER_LIMITS.labelMax), expiresAt: o["expiresAt"] };
+}
+const CODE_STATES = new Set(["waiting", "accepted", "expired", "cancelled", "spoiled"]);
 
 export class SignedOutError extends Error {
   constructor() { super("signed out"); }
@@ -621,6 +656,63 @@ export class Api {
     const r = await this.call<{ token?: unknown }>("POST", `/api/agents/${Api.id(agentId)}/token`, {});
     if (!isExternalToken(r?.token)) throw new Error("bad response");
     return r.token;
+  }
+  /** C2: pairings and waiting codes. Cut pairings are already left out by the server; they are dropped here too. */
+  async peers(): Promise<PeersView> {
+    const r = await this.call<{ peers?: unknown; codes?: unknown }>("GET", "/api/peers");
+    const peers = (Array.isArray(r?.peers) ? r.peers : []).map(normalizePeer).filter((p): p is PeerView => p !== undefined && p.state !== "cut");
+    const codes = (Array.isArray(r?.codes) ? r.codes : []).map(normalizePendingCode).filter((c): c is PendingCodeView => c !== undefined);
+    return { peers, codes };
+  }
+  /** C2 is hidden while the server answers 501 here. */
+  async peersAvailable(): Promise<boolean> {
+    const res = await this.doFetch("/api/peers", { method: "GET", credentials: "same-origin", headers: { Accept: "application/json" } });
+    return res.status !== 501 && res.status !== 404;
+  }
+  /** The peer listener's address, or null when it isn't listening. */
+  async peerListener(): Promise<{ host: string; port: number } | null> {
+    const r = await this.call<{ listener?: { host?: unknown; port?: unknown } | null }>("GET", "/api/peers/listener");
+    const l = r?.listener;
+    if (!l || typeof l.host !== "string" || !/^[0-9A-Fa-f.:]{2,45}$/.test(l.host) || typeof l.port !== "number" || !Number.isInteger(l.port) || l.port < 1 || l.port > 65535) return null;
+    return { host: l.host, port: l.port };
+  }
+  /** A one-time pairing code. The caller shows it once and keeps it only in memory. */
+  async createPairingCode(label = ""): Promise<PairingCodeCreated> {
+    const l = label.trim();
+    if (l.length > PEER_LIMITS.labelMax) throw new Error("label too long");
+    const r = await this.call<{ id?: unknown; code?: unknown; expiresAt?: unknown }>("POST", "/api/peers/codes", l ? { label: l } : {});
+    if (typeof r?.id !== "string" || !isValidId(r.id) || typeof r.code !== "string" || r.code.length > 2000 || !isIso(r.expiresAt)) throw new Error("bad response");
+    return { id: r.id, code: r.code, expiresAt: r.expiresAt };
+  }
+  async cancelPairingCode(id: string): Promise<void> {
+    await this.call("DELETE", `/api/peers/codes/${Api.id(id)}`);
+  }
+  async pairingCodeState(id: string): Promise<CodeStateView> {
+    const r = await this.call<{ state?: unknown; expiresAt?: unknown; peerId?: unknown }>("GET", `/api/peers/codes/${Api.id(id)}`);
+    if (typeof r?.state !== "string" || !CODE_STATES.has(r.state) || !isIso(r.expiresAt)) throw new Error("bad response");
+    const peerId = typeof r.peerId === "string" && isValidId(r.peerId) ? r.peerId : undefined;
+    return { state: r.state as CodeStateView["state"], expiresAt: r.expiresAt, ...(peerId ? { peerId } : {}) };
+  }
+  private async peerCall(method: "POST", path: string, body: unknown): Promise<PeerView> {
+    const r = await this.call<{ peer?: unknown }>(method, path, body);
+    const p = normalizePeer(r?.peer);
+    if (!p) throw new Error("bad response");
+    return p;
+  }
+  async acceptPairingCode(code: string): Promise<PeerView> {
+    const c = code.trim();
+    if (c.length < 1 || c.length > 2000) throw new Error("invalid code");
+    return this.peerCall("POST", "/api/peers/accept", { code: c });
+  }
+  async confirmPeer(id: string, fingerprint: string): Promise<PeerView> {
+    if (!FINGERPRINT.test(fingerprint)) throw new Error("invalid fingerprint");
+    return this.peerCall("POST", `/api/peers/${Api.id(id)}/confirm`, { fingerprint });
+  }
+  async rejectPeer(id: string): Promise<PeerView> {
+    return this.peerCall("POST", `/api/peers/${Api.id(id)}/reject`, {});
+  }
+  async cutPeer(id: string): Promise<void> {
+    await this.call("DELETE", `/api/peers/${Api.id(id)}`);
   }
   /** Owner only: the external listener's base URL, or null when it isn't running. */
   async externalEndpoint(): Promise<string | null> {
