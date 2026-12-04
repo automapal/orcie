@@ -2,14 +2,16 @@
 // the owner reads the request in HR's message box and sends it, and HR does the hiring as always (no second way to hire).
 // Adapted under D38 from the earlier Orcie "Hire an agent" dialog (name, role, resources, web tools, notes): plain JSX.
 import { useState, type FormEvent } from "react";
-import { AGENT_NAME_PATTERN } from "./contract";
+import { AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS } from "./contract";
 
 export interface HireDraft {
   name: string; role: string; purpose: string; team: string; managerName: string;
   size: "small" | "standard" | "large"; web: boolean; notes: string;
 }
 export const SIZES = { small: "Small · 1 CPU, 2 GB", standard: "Standard · 2 CPUs, 4 GB", large: "Large · 4 CPUs, 8 GB" } as const;
-const LIMITS = { role: 80, purpose: 1000, team: 60, notes: 1000 } as const;
+// The contract limits exactly (QA on b10b5cd), so anything HR would refuse is caught here: role as the profile role, team as
+// the org team, and what it is for as the org responsibilities.
+const LIMITS = { name: 40, role: PROFILE_LIMITS.role, purpose: ORG_LIMITS.responsibilities, team: ORG_LIMITS.team, notes: 1000 } as const;
 
 /** The request HR reads. One field per line, so HR can map each to the hire it makes. */
 export function hirePrompt(d: HireDraft): string {
@@ -51,19 +53,19 @@ export function HireForm({ agents, takenNames, onDone, onSkip, onCancel }: {
       <h1>Hire an agent</h1>
       <p className="hint">HR does the hiring. Fill this in and HR gets a clear request: you'll see it in HR's message box to check before you send it.</p>
       <label>Name
-        <input data-testid="hire-name" value={d.name} maxLength={60} autoComplete="off" placeholder="e.g. Ada" aria-invalid={nameBad || taken} onChange={(e) => set("name", e.target.value)} />
+        <input data-testid="hire-name" value={d.name} maxLength={LIMITS.name} autoComplete="off" placeholder="e.g. Ada" aria-invalid={nameBad || taken} onChange={(e) => set("name", e.target.value)} />
         {nameBad ? <span className="field-error" data-testid="hire-name-error">Use letters, digits, spaces, - and _ only, up to 40.</span> : null}
         {taken ? <span className="field-error" data-testid="hire-name-error">An agent already has that name.</span> : null}
       </label>
       <label>Role
-        <input data-testid="hire-role" value={d.role} maxLength={LIMITS.role + 20} placeholder="e.g. Backend engineer" onChange={(e) => set("role", e.target.value)} />
+        <input data-testid="hire-role" value={d.role} maxLength={LIMITS.role} placeholder="e.g. Backend engineer" onChange={(e) => set("role", e.target.value)} />
       </label>
       <label>What is it for?
-        <textarea data-testid="hire-purpose" rows={3} value={d.purpose} maxLength={LIMITS.purpose + 50} placeholder="What should it work on, and what does good work look like?" onChange={(e) => set("purpose", e.target.value)} />
+        <textarea data-testid="hire-purpose" rows={3} value={d.purpose} maxLength={LIMITS.purpose} placeholder="What should it work on, and what does good work look like?" onChange={(e) => set("purpose", e.target.value)} />
         <span className="counter">{d.purpose.length}/{LIMITS.purpose}</span>
       </label>
       <div className="hire-row">
-        <label>Team <input data-testid="hire-team" value={d.team} maxLength={LIMITS.team + 10} placeholder="optional" onChange={(e) => set("team", e.target.value)} /></label>
+        <label>Team <input data-testid="hire-team" value={d.team} maxLength={LIMITS.team} placeholder="optional" onChange={(e) => set("team", e.target.value)} /></label>
         <label>Reports to
           <select data-testid="hire-manager" value={d.managerName} onChange={(e) => set("managerName", e.target.value)}>
             <option value="">You</option>
@@ -80,7 +82,7 @@ export function HireForm({ agents, takenNames, onDone, onSkip, onCancel }: {
         <label className="check-row"><input type="checkbox" data-testid="hire-web" checked={d.web} onChange={(e) => set("web", e.target.checked)} /> Web access (browse websites)</label>
       </div>
       <label>Anything else
-        <textarea data-testid="hire-notes" rows={2} value={d.notes} maxLength={LIMITS.notes + 50} placeholder="optional: tools, skills, people it works with" onChange={(e) => set("notes", e.target.value)} />
+        <textarea data-testid="hire-notes" rows={2} value={d.notes} maxLength={LIMITS.notes} placeholder="optional: tools, skills, people it works with" onChange={(e) => set("notes", e.target.value)} />
       </label>
       <div className="form-actions">
         <button type="submit" className="primary" data-testid="hire-submit" disabled={!valid}>Write the request to HR</button>
