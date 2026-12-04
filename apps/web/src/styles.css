@@ -573,3 +573,38 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .mention-list .mention-role { font-size: 12px; color: var(--muted); }
 .mention-list li.picked .mention-role { color: rgba(255,255,255,.8); }
 .mention-list { max-height: min(240px, 40vh); }
+
+
+/* L4 colours, after the earlier Orcie: each name keeps one hue; avatars are a soft gradient of it and the sender's name is
+   written in it (darker on light, lighter on dark). Hues come from fixed classes (no inline styles). */
+.hue-0 { --h: 0; }
+.hue-1 { --h: 30; }
+.hue-2 { --h: 60; }
+.hue-3 { --h: 90; }
+.hue-4 { --h: 120; }
+.hue-5 { --h: 150; }
+.hue-6 { --h: 180; }
+.hue-7 { --h: 210; }
+.hue-8 { --h: 240; }
+.hue-9 { --h: 270; }
+.hue-10 { --h: 300; }
+.hue-11 { --h: 330; }
+.avatar[class*="hue-"] { background: linear-gradient(135deg, hsl(var(--h) 72% 55%), hsl(calc(var(--h) + 32) 76% 45%)); text-shadow: 0 1px 1px rgba(0,0,0,.18); }
+.avatar-md { width: 36px; height: 36px; border-radius: 8px; font-weight: 600; }
+.avatar-sm { border-radius: 5px; }
+.name-hue-0 { --h: 0; }
+.name-hue-1 { --h: 30; }
+.name-hue-2 { --h: 60; }
+.name-hue-3 { --h: 90; }
+.name-hue-4 { --h: 120; }
+.name-hue-5 { --h: 150; }
+.name-hue-6 { --h: 180; }
+.name-hue-7 { --h: 210; }
+.name-hue-8 { --h: 240; }
+.name-hue-9 { --h: 270; }
+.name-hue-10 { --h: 300; }
+.name-hue-11 { --h: 330; }
+.post-author[class*="name-hue-"] { color: hsl(var(--h) 62% 38%); }
+@media (prefers-color-scheme: dark) { .post-author[class*="name-hue-"] { color: hsl(var(--h) 62% 72%); } }
+.post-role { background: none; border: 1px solid var(--line); }
+.post-lead { margin-top: 8px; }

@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Avatar } from "./Avatar";
+import { Avatar, hueOf } from "./Avatar";
 import { MessageText } from "./MessageText";
 import { noticeText } from "./notices";
 import { formatLocation } from "./routes";
@@ -8,7 +8,8 @@ import type { MessageView } from "./contract";
 import { ToolCalls } from "./ToolCalls";
 import type { ActivityEntry } from "./contract";
 
-const ROLE_WORD: Readonly<Record<MessageView["senderRole"], string>> = { owner: "", member: "member", agent: "agent", system: "" };
+// As the earlier Orcie: agents need no tag (their colour and avatar say who they are); people other than the owner are marked.
+const ROLE_WORD: Readonly<Record<MessageView["senderRole"], string>> = { owner: "", member: "Contributor", agent: "", system: "" };
 const LONG_PRESS_MS = 450;
 
 /** Only files served by this platform are linked; anything else shows as its name. */
@@ -52,7 +53,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
       <div className="post-main">
         {showHeader && !system ? (
           <div className="post-head">
-            <span className="post-author">{m.senderName}</span>
+            <span className={`post-author name-hue-${hueOf(m.senderName)}`}>{m.senderName}</span>
             {ROLE_WORD[m.senderRole] ? <span className="post-role">{ROLE_WORD[m.senderRole]}</span> : null}
             <time dateTime={m.createdAt}>{time}</time>
             {isOwner && m.tainted ? <span className="post-tainted" title="Written after reading untrusted content">tainted</span> : null}
