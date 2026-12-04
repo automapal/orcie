@@ -1,0 +1,21 @@
+import fs from "node:fs";
+import path from "node:path";
+import { expect, test } from "@playwright/test";
+
+// Spec 08 §1.2 lists the test ids the web app keeps stable. Every id the e2e suite relies on must be in that list
+// (or in the 2FA test file the section points to), so a rename can never silently break a test. No server needed.
+const ROOT = path.resolve(__dirname, "../../..");
+const spec = fs.readFileSync(path.join(ROOT, "docs/spec", fs.readdirSync(path.join(ROOT, "docs/spec")).find((f) => f.startsWith("08-"))!), "utf8");
+const listed = new Set([...spec.matchAll(/`([a-z0-9][a-z0-9-]*)`/g)].map((m) => m[1]!));
+
+test("every test id the e2e suite uses is listed in spec 08 §1.2", () => {
+  const dir = __dirname;
+  const used = new Map<string, string>();
+  for (const f of fs.readdirSync(dir).filter((n) => n.endsWith(".spec.ts") && !n.startsWith("twofa") && n !== "testids.spec.ts")) {
+    const src = fs.readFileSync(path.join(dir, f), "utf8");
+    for (const m of src.matchAll(/getByTestId\(\s*"([^"]+)"|data-testid="([^"\]]+)"/g)) used.set((m[1] ?? m[2])!, f);
+  }
+  expect(used.size).toBeGreaterThan(20);
+  const missing = [...used].filter(([id]) => !listed.has(id)).map(([id, f]) => `${id} (${f})`);
+  expect(missing, "add these to spec 08 §1.2, or stop using them").toEqual([]);
+});
