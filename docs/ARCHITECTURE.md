@@ -157,6 +157,7 @@ Done when: two agents in a room answer an @-mention, each keeps a separate sessi
 
 ## 8. Open items
 
+- **L2 (members):** owner-only agent routes (stop, profile edit, create) give one shared refusal to a member, a request without a CSRF token and an unknown agent; today an unknown agent gets 404 and a missing CSRF token 403.
 - **Public mode (M8):** session cookies get `Secure` and the `__Host-` prefix before the server may run in public mode (QA's D29 review).
 - **Python's role** beyond the generated model and conformance suite (agent runtime, tooling, a second server?) is the owner's call;
   it decides which boundaries get a proto service definition.
