@@ -39,6 +39,7 @@ test("thread panel: reply shows in the panel only, markup stays text, and the pa
   await expect(list).toContainText(parentText);
 
   const parentMsg = page.getByTestId("message").filter({ hasText: parentText }).first();
+  await parentMsg.hover(); // the message's tools show on hover, as for a person
   await parentMsg.getByTestId("open-thread").click();
   const panel = page.getByTestId("thread-panel");
   await expect(panel).toBeVisible();

@@ -66,7 +66,7 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
   return hit ? [hit, ...items.filter((c) => c.id !== id)] : items;
 }
 
-export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen }: {
+export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, pauseControl }: {
   conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void;
   onNewAgent?: () => void; onNewRoom?: () => void; hrDmId?: string | undefined; onSetUpTwoFactor?: (() => void) | undefined;
   /** Owner only: the People and Settings pages. */
@@ -78,6 +78,8 @@ export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNew
   onOpenAudit?: (() => void) | undefined; auditOpen?: boolean;
   /** Owner only: reminders and promises (U7). */
   onOpenReminders?: (() => void) | undefined; remindersOpen?: boolean;
+  /** Owner only: Pause all (U8), first in the footer tools. */
+  pauseControl?: ReactElement | undefined;
   agents?: readonly SidebarAgent[]; workingIn?: ReadonlySet<string>; live?: boolean;
 }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(readCollapsed);
@@ -124,6 +126,7 @@ export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNew
         {total > 0 ? <span className="unread-total"> · <span data-testid="unread-total">{total}</span> unread</span> : <span className="unread-total" hidden><span data-testid="unread-total">0</span></span>}
       </p>
       <div className="sidebar-tools">
+          {pauseControl ?? null}
           <ThemePicker />
           {onSignOut ? <button type="button" className="sidebar-tool" data-testid="sign-out" onClick={onSignOut}>Sign out</button> : null}
           {onOpenPage ? <button type="button" className="sidebar-tool" data-testid="open-people" aria-current={page === "people" ? "page" : undefined} onClick={() => onOpenPage("people")}>People</button> : null}

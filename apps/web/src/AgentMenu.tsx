@@ -4,12 +4,14 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError } from "./api";
 
-export interface MenuAgent { readonly id: string; readonly name: string; readonly role?: string }
+export interface MenuAgent { readonly id: string; readonly name: string; readonly role?: string; readonly autonomy?: "off" | "supervised" | "autonomous" | undefined }
 
 export interface AgentMenuActions {
   readonly onProfile?: (() => void) | undefined;
   /** Opens this agent's reminders and promises (U7). */
   readonly onReminders?: ((agentId: string) => void) | undefined;
+  /** Sets the agent's autonomy (U8). Autonomous is not available yet. */
+  readonly onAutonomy?: ((agentId: string, level: "off" | "supervised") => Promise<void>) | undefined;
   readonly onRestart: (agentId: string) => Promise<void>;
   readonly onLayoff: (agentId: string, confirm: string, archive: boolean) => Promise<{ archive?: string }>;
 }
@@ -85,6 +87,11 @@ export function AgentMenu({ agent, actions, onLaidOff }: { agent: MenuAgent; act
     document.addEventListener("mousedown", close); document.addEventListener("keydown", esc);
     return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
   }, [open]);
+  async function autonomy(level: "off" | "supervised") {
+    setOpen(false); setNote(undefined);
+    try { await actions.onAutonomy!(agent.id, level); setNote({ text: level === "off" ? `${agent.name} acts only when asked.` : `${agent.name} can now act on its own reminders and tasks, within its limits.`, error: false }); }
+    catch { setNote({ text: "Could not change autonomy. Try again.", error: true }); }
+  }
   async function restart() {
     setOpen(false); setRestarting(true); setNote(undefined);
     try { await actions.onRestart(agent.id); setNote({ text: `${agent.name} was restarted.`, error: false }); }
@@ -101,6 +108,16 @@ export function AgentMenu({ agent, actions, onLaidOff }: { agent: MenuAgent; act
         <div className="agent-menu-list" role="menu" aria-label={`Manage ${agent.name}`}>
           {actions.onProfile ? <button type="button" role="menuitem" data-testid="menu-profile" onClick={() => { setOpen(false); actions.onProfile!(); }}>Profile</button> : null}
           {actions.onReminders ? <button type="button" role="menuitem" data-testid="menu-reminders" onClick={() => { setOpen(false); actions.onReminders!(agent.id); }}>Reminders and promises</button> : null}
+          {actions.onAutonomy ? (
+            <div className="agent-menu-group" role="group" aria-label="Autonomy">
+              <span className="agent-menu-label">Autonomy</span>
+              {(["off", "supervised"] as const).map((l) => (
+                <button key={l} type="button" role="menuitemradio" aria-checked={(agent.autonomy ?? "off") === l} data-testid={`autonomy-${l}`}
+                  onClick={() => void autonomy(l)}>{(agent.autonomy ?? "off") === l ? "✓ " : ""}{l === "off" ? "Off: acts only when asked" : "Supervised: acts on its own, asks before risky steps"}</button>
+              ))}
+              <button type="button" role="menuitemradio" aria-checked={false} disabled data-testid="autonomy-autonomous">Autonomous (later)</button>
+            </div>
+          ) : null}
           <button type="button" role="menuitem" data-testid="menu-restart" onClick={() => void restart()}>Restart</button>
           {agent.role !== "hr" ? <button type="button" role="menuitem" className="danger-text" data-testid="menu-layoff" onClick={() => { setOpen(false); setLayoff(true); }}>Lay off…</button> : null}
         </div>

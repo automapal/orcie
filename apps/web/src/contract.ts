@@ -12,3 +12,4 @@ export type { TwoFactorStatus, TwoFactorEnrollBody, TwoFactorConfirmBody, TwoFac
 export type { PersonView, PersonState, SessionView, AuthMethods, GoogleSettings, SigninOutcome, PeopleRefusal } from "@orcie/contract";
 export type { AuditEntry, AuditListBody, ReminderView, PromiseView } from "@orcie/contract";
 export { REMINDER_LIMITS, PROMISE_LIMITS } from "@orcie/contract";
+export type { AutonomyLevel, PauseState } from "@orcie/contract";

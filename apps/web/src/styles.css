@@ -450,3 +450,23 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .plans-row button.danger { border-color: var(--bad); color: var(--bad); }
 .plans-actions { display: inline-flex; gap: 6px; }
 .overdue-tag { border-color: var(--bad); color: var(--bad); }
+
+/* Pause all (U8) */
+.pause-banner { display: flex; align-items: center; gap: 12px; margin: 0; padding: 10px 16px; background: color-mix(in srgb, var(--warn) 18%, var(--bg)); border-bottom: 1px solid color-mix(in srgb, var(--warn) 50%, var(--line)); }
+.pause-icon { font-size: 18px; }
+.pause-text { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pause-text small { color: var(--muted); font-size: 12px; }
+.pause-error { color: var(--bad); font-size: 13px; }
+.pause-resume { font: inherit; font-weight: 600; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
+.sidebar-tool.pause-all { border-color: color-mix(in srgb, #e74c3c 60%, transparent); }
+.sidebar-tool.pause-on { cursor: default; background: var(--warn); color: #000; border-color: var(--warn); }
+.sidebar-error { color: #ffb4a8; font-size: 12px; }
+.agent-menu-group { display: flex; flex-direction: column; border-bottom: 1px solid var(--line); margin-bottom: 4px; padding-bottom: 4px; }
+.agent-menu-label { font-size: 11px; color: var(--muted); padding: 4px 10px 2px; text-transform: uppercase; letter-spacing: .04em; }
+.agent-menu-list { min-width: 260px; }
+.agent-menu-list button:disabled { color: var(--muted); cursor: default; }
+/* The one grid row is the window's height: a long conversation scrolls inside its list instead of growing the row (it grew
+   to the whole history before, pushing the composer and the sidebar footer below the window). Banners above keep their size. */
+@media (min-width: 641px) { .app { grid-template-rows: minmax(0, 1fr); } }
+.app > .sidebar, .app > .chat { min-height: 0; }
+.chat > .pause-banner, .chat > .notice { flex: none; }

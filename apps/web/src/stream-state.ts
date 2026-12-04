@@ -17,6 +17,8 @@ export interface StreamState {
   readonly needsResync: boolean;
   /** The session was revoked: stop, clear, show the signed-out screen. */
   readonly revoked: boolean;
+  /** Pause all (U8), from the owner-only `pause` event; undefined until one arrives (the app reads GET /api/pause first). */
+  readonly pause?: { readonly paused: boolean; readonly since?: string } | undefined;
 }
 
 export interface ActivityCall {
@@ -99,7 +101,7 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
       return { ...base, activity: setCalls(state, ev.conversationId, ev.agentId, next) };
     }
     case "pause":
-      return base; // U8 (Pause all banner) is not built yet; the event is ignored until then.
+      return { ...base, pause: ev.paused === true ? { paused: true, ...(typeof ev.since === "string" ? { since: ev.since } : {}) } : { paused: false } };
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.
       return assertNever(ev);

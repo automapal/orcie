@@ -2,7 +2,7 @@
 // everywhere: ids are validated before they reach a path, writes carry the anti-forgery token
 // (from the session body, never a URL), and a 401 anywhere means signed out.
 import {
-  AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type PromiseView, type ReminderView,
+  AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type PromiseView, type ReminderView,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
   type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
@@ -56,6 +56,7 @@ export function normalizeAgent(a: AgentView): AgentView {
     profile: { role: str(p.role), description: str(p.description), instructions: str(p.instructions) },
     web: (a as { web?: unknown }).web === true,
     org: normalizeOrg((a as { org?: unknown }).org),
+    autonomy: normalizeAutonomy((a as { autonomy?: unknown }).autonomy),
     workingIn: Array.isArray(w) ? w.filter((x): x is string => typeof x === "string" && isValidId(x)) : [],
   };
 }
@@ -110,6 +111,15 @@ export function normalizePromises(v: unknown): PromiseView[] {
       ...(ISO(r["dueAt"]) ? { dueAt: r["dueAt"] } : {}), ...(ISO(r["endedAt"]) ? { endedAt: r["endedAt"] } : {}) });
   }
   return out;
+}
+
+/** Autonomy (U8): absent or unknown reads as "off". */
+export function normalizeAutonomy(v: unknown): AutonomyLevel {
+  return v === "supervised" || v === "autonomous" ? v : "off";
+}
+function normalizePause(v: unknown): PauseState {
+  const r = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  return r["paused"] === true ? { paused: true, ...(typeof r["since"] === "string" && !Number.isNaN(Date.parse(r["since"])) ? { since: r["since"] } : {}) } : { paused: false };
 }
 
 /** The org fields (U3), always three strings; anything else becomes "". A manager that isn't a valid id is dropped. */
@@ -341,6 +351,17 @@ export class Api {
     const qs = p.toString();
     const r = await this.call<{ entries?: unknown }>("GET", `/api/audit${qs ? `?${qs}` : ""}`);
     return normalizeAudit(r?.entries);
+  }
+  /** Owner only (U8): whether everything is paused. */
+  async pauseState(): Promise<PauseState> { return normalizePause(await this.call("GET", "/api/pause")); }
+  /** Owner only (U8): the emergency stop. One click, no code. */
+  async pauseAll(): Promise<PauseState> { return normalizePause(await this.call("POST", "/api/pause", {})); }
+  /** Owner only (U8): resume; agents with unseen messages are woken once. */
+  async resumeAll(): Promise<PauseState> { return normalizePause(await this.call("POST", "/api/resume", {})); }
+  /** Owner only (U8): an agent's autonomy level ("autonomous" is refused by the server for now). */
+  async setAutonomy(agentId: string, level: AutonomyLevel): Promise<void> {
+    if (level !== "off" && level !== "supervised" && level !== "autonomous") throw new Error("invalid level");
+    await this.call("PUT", `/api/agents/${Api.id(agentId)}/autonomy`, { level });
   }
   /** Owner only (U7): reminders, pending (soonest first) or all (newest first), for one agent or everyone. */
   async reminders(q: { agentId?: string; all?: boolean } = {}): Promise<ReminderView[]> {
