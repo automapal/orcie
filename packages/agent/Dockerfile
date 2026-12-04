@@ -18,8 +18,13 @@ RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} && npm cache
 WORKDIR /app
 COPY --from=build /src/packages/agent/package.json ./package.json
 COPY --from=build /src/packages/agent/dist ./dist
-RUN mkdir -p /data && chown 1000:1000 /data
+# The tool hooks (D37, D39) as managed settings: root-owned, so the agent cannot change them, and they apply even though the
+# CLI runs with --setting-sources "" (no user or project settings, which the agent could write).
+COPY packages/agent/managed-settings.json /etc/claude-code/managed-settings.json
+RUN chmod 0644 /etc/claude-code/managed-settings.json \
+ && mkdir -p /data && chown 1000:1000 /data
 USER 1000:1000
 ENV HOME=/data AGENT_PORT=7000
 EXPOSE 7000
+# The service is the main process; run the container with --init (D39 rule 3): if the service dies, the container ends.
 CMD ["node", "dist/main.js"]

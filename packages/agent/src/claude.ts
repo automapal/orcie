@@ -68,17 +68,38 @@ export const WEB_TOOLS: readonly string[] = ["WebSearch", "WebFetch"];
 
 /** How the MCP tool process reaches this service during one turn (loopback inside the container, a per-turn token). */
 export interface ToolAccess { url: string; token: string }
-export interface RunInput { prompt: string; model: string; sessionId?: string | undefined; tools?: ToolAccess | undefined; system?: string | undefined; web?: boolean | undefined }
+/**
+ * How the CLI's PreToolUse and PostToolUse hooks (managed settings, D39) reach this service during one turn: the port and a
+ * per-turn hook token, in the CLI's environment. `onPid` and `onToolResult` tell the service the CLI's pid (kept by the sweep)
+ * and when an allowed call's tool_result appeared in the stream (it counts as finished).
+ */
+export interface HookAccess { port: number; token: string; onPid?: (pid: number) => void; onToolResult?: (id: string) => void }
+export interface RunInput { prompt: string; model: string; sessionId?: string | undefined; tools?: ToolAccess | undefined; system?: string | undefined; web?: boolean | undefined; hook?: HookAccess | undefined }
+
+/** Whether the hook may allow this tool in a turn (the same list the CLI gets; D39 adds the holds-a-secret rules with V). */
+export const toolAllowed = (tool: string, web: boolean) => ALLOWED_TOOLS.includes(tool) || (web && WEB_TOOLS.includes(tool));
+
+/** The ids of tool_result blocks in one stream-json line (a "user" message), for in-flight tracking. */
+export function toolResultIds(line: string): string[] {
+  let j: unknown;
+  try { j = JSON.parse(line); } catch { return []; }
+  if (!isObj(j) || j["type"] !== "user" || !isObj(j["message"]) || !Array.isArray(j["message"]["content"])) return [];
+  return (j["message"]["content"] as unknown[]).flatMap((b) => (isObj(b) && b["type"] === "tool_result" && typeof b["tool_use_id"] === "string" ? [b["tool_use_id"]] : []));
+}
 
 /** The framed profile from the platform (spec 02.3): text only, bounded, no NUL. */
 export const SYSTEM_MAX = 8000;
 export const validSystem = (s: unknown): s is string => typeof s === "string" && s.length > 0 && s.length <= SYSTEM_MAX && !s.includes("\u0000");
 export type Runner = (input: RunInput, signal: AbortSignal) => AsyncIterable<TurnLine>;
 
-/** The environment the CLI gets: its own subscription token only. API keys and everything else are dropped. */
-export function claudeEnv(src: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+/**
+ * The environment the CLI gets: its own subscription token only, plus the hook's port and per-turn token when given. API keys
+ * and everything else are dropped.
+ */
+export function claudeEnv(src: NodeJS.ProcessEnv, hook?: HookAccess): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const k of ["PATH", "HOME", "LANG", "TERM", "CLAUDE_CODE_OAUTH_TOKEN"]) if (src[k] !== undefined) env[k] = src[k];
+  if (hook) { env["AGENT_PORT"] = String(hook.port); env["ORCIE_HOOK_TOKEN"] = hook.token; }
   return env;
 }
 
@@ -88,7 +109,8 @@ export function claudeArgs(input: RunInput): string[] {
   if (!validModel(input.model)) throw new Error("invalid model");
   if (input.sessionId !== undefined && !validSession(input.sessionId)) throw new Error("invalid session");
   // The prompt goes through stdin, never argv. Headless runs cannot ask for permission, so the tools are an explicit allowlist (D29).
-  return ["-p", "--output-format", "stream-json", "--verbose", "--allowedTools", [...ALLOWED_TOOLS, ...(input.web === true ? WEB_TOOLS : [])].join(","),
+  // No user, project or local settings: the agent can write those files, so only managed settings (the hooks, D39) apply.
+  return ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--allowedTools", [...ALLOWED_TOOLS, ...(input.web === true ? WEB_TOOLS : [])].join(","),
     ...(input.web === true ? [] : ["--disallowedTools", WEB_TOOLS.join(",")]), "--model", input.model,
     ...(input.sessionId ? ["--resume", input.sessionId] : []),
     // Appended on every call, resumed ones too, so the current profile always applies. argv without a shell: no quoting issues.
@@ -96,9 +118,11 @@ export function claudeArgs(input: RunInput): string[] {
     ...(input.tools ? ["--mcp-config", JSON.stringify({ mcpServers: { orcie: { command: "node", args: [MCP_SERVER_PATH], env: { ORCIE_TOOL_URL: input.tools.url, ORCIE_TURN_TOKEN: input.tools.token } } } })] : [])];
 }
 
-export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: NodeJS.ProcessEnv } = {}): Runner {
+/** `extraArgs` is for the local hook test only (it passes `--settings`, as it cannot write managed settings); main.ts never sets it. */
+export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: NodeJS.ProcessEnv; extraArgs?: readonly string[] } = {}): Runner {
   return async function* (input, signal) {
-    const child = spawn(opts.bin ?? "claude", claudeArgs(input), { cwd: opts.cwd, env: claudeEnv(opts.env ?? process.env), stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(opts.bin ?? "claude", [...claudeArgs(input), ...(opts.extraArgs ?? [])], { cwd: opts.cwd, env: claudeEnv(opts.env ?? process.env, input.hook), stdio: ["pipe", "pipe", "pipe"] });
+    if (child.pid !== undefined) input.hook?.onPid?.(child.pid);
     const kill = () => child.kill("SIGTERM");
     signal.addEventListener("abort", kill, { once: true });
     child.stdin.end(input.prompt);
@@ -113,6 +137,7 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
         let nl: number;
         while ((nl = buf.indexOf("\n")) >= 0) {
           const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
+          if (input.hook?.onToolResult) for (const id of toolResultIds(line)) input.hook.onToolResult(id);
           for (const l of parseClaudeLine(line)) { if (l.type === "error") failed = true; yield l; }
         }
       }

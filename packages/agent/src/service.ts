@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { timingSafeEqual, createHash, randomBytes } from "node:crypto";
-import { validModel, validSession, validSystem, type Runner } from "./claude.js";
+import { toolAllowed, validModel, validSession, validSystem, type Runner } from "./claude.js";
 
 const MAX_BODY = 1024 * 1024;
 const MAX_TURNS = 4;
@@ -26,7 +26,11 @@ function readBody(req: IncomingMessage, max = MAX_BODY): Promise<string | undefi
 }
 
 /** The agent service: health without a token, everything else needs the agent token. */
-export function createAgentService(opts: { token: string; runner: Runner; toolUrl?: string; toolTimeoutMs?: number; maxTurns?: number; maxQueued?: number }): Server {
+/**
+ * `port` turns on the hook endpoints (/decide, /posttool) and passes the hook its per-turn token. `sweep` runs at the end of every
+ * turn with the pids of the CLIs still running (D39 rule 4); main.ts gives it only inside the container.
+ */
+export function createAgentService(opts: { token: string; runner: Runner; toolUrl?: string; toolTimeoutMs?: number; maxTurns?: number; maxQueued?: number; port?: number; sweep?: (keep: number[]) => void }): Server {
   if (opts.token.length < 16) throw new Error("agent token too short");
   let active = 0;
   const maxTurns = opts.maxTurns ?? MAX_TURNS, maxQueued = opts.maxQueued ?? MAX_QUEUED;
@@ -37,6 +41,10 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
   // stream, the server runs it and posts the answer back to /toolresult (agent token). No listener on the host is needed.
   const turns = new Map<string, { emit: (line: object) => void; pending: Set<string> }>();
   const pending = new Map<string, { resolve: (r: { ok: boolean; result?: unknown; error?: string }) => void }>();
+  // Hook calls (D39): per-turn hook token -> the turn's web switch and the tool calls the hook allowed that have not finished.
+  // A call finishes at the first of its PostToolUse, its tool_result in the stream, or the end of the turn's CLI.
+  const hookTurns = new Map<string, { web: boolean; inFlight: Set<string> }>();
+  const cliPids = new Map<string, number>(); // hook token -> the turn's CLI pid, spared by the sweep while the turn runs
   return createServer(async (req, res) => {
     const json = (code: number, body: object) => { res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }); res.end(JSON.stringify(body)); };
     const path = (req.url ?? "").split("?")[0];
@@ -59,6 +67,20 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
       const r = await answer;
       pending.delete(id); turn.pending.delete(id);
       return json(200, r);
+    }
+    if (req.method === "POST" && (path === "/decide" || path === "/posttool")) {
+      const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? "");
+      const ht = m ? hookTurns.get(m[1]!) : undefined;
+      if (!ht) return json(401, { error: "unauthorized" });
+      const raw = await readBody(req, MAX_BODY);
+      let b: Record<string, unknown> = {};
+      try { b = JSON.parse(raw ?? "") as Record<string, unknown>; } catch { return json(400, { error: "bad json" }); }
+      const id = typeof b["id"] === "string" && b["id"].length <= 200 ? b["id"] : undefined;
+      if (path === "/posttool") { if (id) ht.inFlight.delete(id); return json(200, { ok: true }); }
+      if (typeof b["tool"] !== "string") return json(400, { error: "bad request" });
+      if (!toolAllowed(b["tool"], ht.web)) return json(200, { allow: false, reason: `${b["tool"].slice(0, 80)} is not allowed for this agent` });
+      if (id) ht.inFlight.add(id);
+      return json(200, { allow: true });
     }
     if (!tokenMatches(req.headers.authorization, opts.token)) return json(401, { error: "unauthorized" });
     if (req.method === "POST" && path === "/toolresult") {
@@ -96,13 +118,19 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
     const turnToken = randomBytes(24).toString("hex");
     const mine = { emit: (line: object) => { if (!res.writableEnded) res.write(`${JSON.stringify(line)}\n`); }, pending: new Set<string>() };
     turns.set(turnToken, mine);
+    const hookToken = randomBytes(24).toString("hex"); // separate from the tool token: the hook can ask for decisions, not run tools
+    const ht = { web: b["web"] === true, inFlight: new Set<string>() };
+    hookTurns.set(hookToken, ht);
+    const hook = opts.port !== undefined ? { port: opts.port, token: hookToken, onPid: (pid: number) => { cliPids.set(hookToken, pid); }, onToolResult: (id: string) => { ht.inFlight.delete(id); } } : undefined;
     try {
       const tools = opts.toolUrl ? { url: opts.toolUrl, token: turnToken } : undefined;
-      for await (const line of opts.runner({ prompt: b["prompt"], model: b["model"], sessionId: b["sessionId"] as string | undefined, tools, ...(b["system"] !== undefined ? { system: b["system"] as string } : {}), web: b["web"] === true }, ac.signal)) res.write(`${JSON.stringify(line)}\n`);
+      for await (const line of opts.runner({ prompt: b["prompt"], model: b["model"], sessionId: b["sessionId"] as string | undefined, tools, ...(b["system"] !== undefined ? { system: b["system"] as string } : {}), web: b["web"] === true, ...(hook ? { hook } : {}) }, ac.signal)) res.write(`${JSON.stringify(line)}\n`);
     } catch (e) {
       res.write(`${JSON.stringify({ type: "error", message: e instanceof Error ? e.message.slice(0, 300) : "turn failed" })}\n`);
     } finally {
       turns.delete(turnToken);
+      hookTurns.delete(hookToken); cliPids.delete(hookToken); // the CLI has exited: its calls count as finished
+      if (opts.sweep) { try { opts.sweep([...cliPids.values()]); } catch { /* a failed sweep must not break the reply */ } }
       for (const id of mine.pending) { pending.get(id)?.resolve({ ok: false, error: "turn ended" }); pending.delete(id); }
       release();
       res.end();

@@ -1,0 +1,16 @@
+# The CI job for the D39 hook test. To be added to .github/workflows/ci.yml under `jobs:` (before `release-package:`) by
+# someone whose token has the `workflow` scope; the shared agent token cannot push workflow files.
+  hook-test:
+    name: D39 hook test (pinned CLI, fake API)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs: build-test
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: "22" }
+      - name: Hook cases must run and pass, not skip (the vault cases are todo until V)
+        run: |
+          node --test --test-reporter=tap packages/agent/hook-ci/run.mjs 2>&1 | tee /tmp/hook.log
+          grep -q "^# pass 5$" /tmp/hook.log || { echo "expected exactly 5 passing hook cases" >&2; exit 1; }
+          grep -q "^# fail 0$" /tmp/hook.log || exit 1

@@ -30,9 +30,9 @@ async function readStdin(timeoutMs: number): Promise<string> {
 
 async function main() {
   const timeoutMs = Math.min(Math.max(Number(process.env["ORCIE_HOOK_TIMEOUT_MS"] ?? 5000) || 5000, 50), 10_000);
-  const port = process.env["AGENT_PORT"], token = process.env["ORCIE_TURN_TOKEN"];
+  const port = process.env["AGENT_PORT"], token = process.env["ORCIE_HOOK_TOKEN"];
   if (!port || !/^\d{2,5}$/.test(port) || !token) block("the platform's tool check is not available in this run");
-  let input: { tool_name?: unknown; tool_input?: unknown };
+  let input: { tool_name?: unknown; tool_input?: unknown; tool_use_id?: unknown };
   try { input = JSON.parse(await readStdin(timeoutMs)); } catch { block("the platform's tool check could not read the call"); }
   if (typeof input.tool_name !== "string" || input.tool_name.length === 0 || input.tool_name.length > 200) block("the platform's tool check could not read the call");
   const ac = new AbortController();
@@ -42,7 +42,8 @@ async function main() {
     const r = await fetch(`http://127.0.0.1:${port}/decide`, {
       method: "POST", signal: ac.signal,
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ tool: input.tool_name, input: input.tool_input ?? null }),
+      // The call's id lets the service count it as in flight until PostToolUse, its tool_result, or the CLI's exit (D39 rule 4).
+      body: JSON.stringify({ tool: input.tool_name, input: input.tool_input ?? null, ...(typeof input.tool_use_id === "string" && input.tool_use_id.length <= 200 ? { id: input.tool_use_id } : {}) }),
     });
     if (r.status !== 200) block("the platform refused this tool call");
     reply = await r.json();

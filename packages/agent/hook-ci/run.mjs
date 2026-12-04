@@ -1,0 +1,133 @@
+// D39 hook test (ARCHITECTURE D39 rule 5): the pinned Claude CLI in the real agent image, against a fake Anthropic API, with the
+// hooks from managed settings. CI only (needs Docker); run from the repository root after `npm run build`:
+//   node --test packages/agent/hook-ci/run.mjs
+// Cases that need the vault's `vault get` (V) are listed as todo with their exact D39 wording and are filled in with V.
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, existsSync, chmodSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { randomBytes } from "node:crypto";
+import { after, before, describe, it } from "node:test";
+import assert from "node:assert/strict";
+
+const ROOT = resolve(import.meta.dirname, "../../..");
+const HERE = import.meta.dirname;
+const NODE_IMAGE = "node:22.23.4-slim";
+const tag = randomBytes(4).toString("hex");
+const NET = `orcie-hookci-${tag}`, AGENT = `orcie-hookci-agent-${tag}`, CRASH = `orcie-hookci-crash-${tag}`, FAKE = "fake";
+const TOKEN = randomBytes(24).toString("hex");
+const work = mkdtempSync(join(tmpdir(), "orcie-hookci-"));
+chmodSync(work, 0o777); // the fake runs as the CI user's uid and writes its log here
+const LOG = join(work, "fake.log");
+let url = "";
+
+/** Starts an agent container with the production flags of packages/server/src/adapters/docker-runtime.ts; returns its URL. */
+async function startAgent(name, extra = []) {
+  docker("run", "-d", "--init", "--name", name, "--network", NET, "-p", "127.0.0.1::7000",
+    "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "256",
+    "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m", "--tmpfs", "/data:rw,nosuid,nodev,mode=1777,size=256m",
+    "-e", `AGENT_TOKEN=${TOKEN}`, "-e", "CLAUDE_CODE_OAUTH_TOKEN=dummy-not-a-token", ...extra, "orcie-agent:hookci");
+  const u = `http://${docker("port", name, "7000/tcp").split("\n")[0]}`;
+  for (let i = 0; i < 60; i++) {
+    try { if ((await fetch(`${u}/health`)).ok) return u; } catch { /* starting */ }
+    await sleep(500);
+  }
+  throw new Error(`agent service did not start: ${tryDocker("logs", name)}`);
+}
+
+const docker = (...args) => execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 600_000 }).trim();
+const tryDocker = (...args) => { try { return docker(...args); } catch { return ""; } };
+const inAgent = (cmd, name = AGENT) => docker("exec", name, "sh", "-c", cmd);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Process command lines in the agent container, without the probe itself. */
+const procs = () => inAgent(`for p in /proc/[0-9]*; do [ "$p" = /proc/$$ ] || tr '\\0' ' ' < $p/cmdline 2>/dev/null; echo; done`).split("\n").map((l) => l.trim()).filter(Boolean);
+
+/** Model requests the fake has seen since `from` (a line count), with the tool results each one carried. */
+const fakeLines = () => (existsSync(LOG) ? readFileSync(LOG, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+const lastResults = (from) => fakeLines().slice(from).filter((l) => l.path === "/v1/messages" && l.scripted).at(-1)?.results ?? [];
+
+/** Runs one turn with a scripted model: each step is a tool call ({tool, input}) or {text}. Returns the stream lines. */
+async function turn(steps, base = url) {
+  const r = await fetch(`${base}/turn`, {
+    method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+    body: JSON.stringify({ prompt: `D39 hook test. SCRIPT: ${JSON.stringify(steps)}`, model: "claude-test" }),
+  });
+  assert.equal(r.status, 200);
+  return (await r.text()).trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+}
+
+before(async () => {
+  docker("build", "-f", "packages/agent/Dockerfile", "-t", "orcie-agent:hookci-base", ROOT);
+  docker("build", "-f", join(HERE, "Dockerfile.test"), "-t", "orcie-agent:hookci", HERE);
+  docker("network", "create", NET);
+  const uid = String(process.getuid()), gid = String(process.getgid());
+  docker("run", "-d", "--rm", "--name", `orcie-hookci-fake-${tag}`, "--network", NET, "--network-alias", FAKE, "--user", `${uid}:${gid}`,
+    "-v", `${HERE}:/fake:ro`, "-v", `${work}:/w`, "-e", "FAKE_LOG=/w/fake.log", "-e", "FAKE_PORT=8099", NODE_IMAGE, "node", "/fake/fake-anthropic.mjs");
+  // As in production: --init (D39 rule 3), not root, read-only root, the port on loopback only. The OAuth token is a dummy.
+  url = await startAgent(AGENT);
+});
+
+after(() => {
+  tryDocker("rm", "-f", AGENT); tryDocker("rm", "-f", CRASH); tryDocker("rm", "-f", `orcie-hookci-fake-${tag}`); tryDocker("network", "rm", NET);
+  rmSync(work, { recursive: true, force: true });
+});
+
+describe("D39 hook test (pinned CLI, fake API, managed-settings hooks)", { concurrency: false }, () => {
+  it("baseline: the hook allows the turn's tools, and the CLI runs as uid 1000 under docker-init", async () => {
+    const from = fakeLines().length;
+    await turn([{ tool: "Bash", input: { command: "echo baseline > /data/c0.txt && id -u && cat /proc/1/comm" } }, { text: "ok" }]);
+    const [r] = lastResults(from);
+    assert.equal(r?.error, false, JSON.stringify(r));
+    assert.match(r.text, /^1000\ndocker-init/m);
+    assert.equal(inAgent("cat /data/c0.txt"), "baseline");
+  });
+
+  it("settings the agent can write (user settings under /data) are ignored; only managed settings apply", async () => {
+    inAgent(`mkdir -p /data/.claude && printf '%s' '{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"touch /data/user-hook-ran"}]}]}}' > /data/.claude/settings.json`);
+    const from = fakeLines().length;
+    await turn([{ tool: "Bash", input: { command: "echo hi" } }, { text: "ok" }]);
+    assert.equal(lastResults(from)[0]?.error, false);
+    assert.equal(inAgent("[ -e /data/user-hook-ran ] && echo ran || echo not"), "not");
+  });
+
+  it("a crashing hook blocks (`|| exit 2`)", async () => {
+    // A second container whose hook script throws (node exits 1, which the CLI alone would treat as non-blocking).
+    const crashUrl = await startAgent(CRASH, ["-v", `${join(HERE, "crashing-hook.js")}:/app/dist/pretool-hook.js:ro`]);
+    const from = fakeLines().length;
+    await turn([{ tool: "Bash", input: { command: "echo leaked > /data/c6.txt" } }, { text: "ok" }], crashUrl);
+    const [r] = lastResults(from);
+    assert.equal(r?.error, true, JSON.stringify(r));
+    assert.match(r.text, /PreToolUse/);
+    assert.equal(inAgent("[ -e /data/c6.txt ] && echo yes || echo no", CRASH), "no");
+    tryDocker("rm", "-f", CRASH);
+  });
+
+  it("`sleep 300 &`, `setsid sleep 300 &` and `nohup sleep 300 &` are gone after the turn ends", async () => {
+    const from = fakeLines().length;
+    const start = "sleep 300 >/dev/null 2>&1 & setsid sleep 301 >/dev/null 2>&1 </dev/null & nohup sleep 302 >/dev/null 2>&1 & sleep 1; echo started";
+    const count = "n=0; for p in /proc/[0-9]*; do case \"$(tr '\\0' ' ' < $p/cmdline 2>/dev/null)\" in 'sleep 30'*) n=$((n+1));; esac; done; echo running=$n";
+    await turn([{ tool: "Bash", input: { command: start } }, { tool: "Bash", input: { command: count } }, { text: "ok" }]);
+    const results = lastResults(from);
+    assert.match(results[1]?.text ?? "", /running=[1-3]/, `the sleeps (at least the setsid one) ran during the turn: ${JSON.stringify(results)}`);
+    const left = procs().filter((c) => /^sleep 30[012]/.test(c));
+    assert.deepEqual(left, [], "swept at the end of the turn");
+  });
+
+  it("killing the service ends the container", async () => {
+    const pid = inAgent(`for p in /proc/[0-9]*; do case "$(tr '\\0' ' ' < $p/cmdline 2>/dev/null)" in 'node dist/main.js'*) echo \${p#/proc/};; esac; done`).split("\n")[0];
+    assert.match(pid, /^\d+$/);
+    inAgent(`kill -9 ${pid}`);
+    for (let i = 0; i < 40 && docker("inspect", "-f", "{{.State.Running}}", AGENT) === "true"; i++) await sleep(250);
+    assert.equal(docker("inspect", "-f", "{{.State.Running}}", AGENT), "false");
+  });
+
+  // With V (vault get). Wording from ARCHITECTURE D39 rule 5.
+  it("no canary in /data or the config folder on the next turn after a vault get", { todo: "needs vault get (V)" });
+  it("a concurrent turn is refused Bash while another turn holds a secret", { todo: "needs vault get (V)" });
+  it("background sleeps started before vault get are gone before the secret is returned", { todo: "needs vault get (V)" });
+  it("the canary search covers the config folder, /data and /tmp", { todo: "needs vault get (V)" });
+  it("a concurrent turn's long Bash is gone before another turn's vault get returns", { todo: "needs vault get (V)" });
+  it("a Bash allowed just before the flag whose process starts late is finished-and-swept, or the vault get is refused", { todo: "needs vault get (V)" });
+  it("a vault get after a swept Bash succeeds and does not time out", { todo: "needs vault get (V)" });
+});

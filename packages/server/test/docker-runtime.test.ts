@@ -38,7 +38,7 @@ describe("docker runtime", () => {
     const info = await createDockerRuntime({ workspaceId: "default", exec: s.exec }).ensure(spec);
     expect(info).toEqual({ state: "running", image: "orcie-agent:1", imageId: "sha256:aaa", hostPort: 49152 });
     const run = s.calls.find((c) => c[0] === "run")!;
-    expect(run.slice(0, 2)).toEqual(["run", "--detach"]);
+    expect(run.slice(0, 3)).toEqual(["run", "--detach", "--init"]); // D39 rule 3
     expect(run).toContain("127.0.0.1::7000");
     expect(run).toEqual(expect.arrayContaining(["--cap-drop", "ALL", "no-new-privileges", "--user", "1000:1000", "type=bind,src=/srv/a,dst=/data"]));
     expect(run.slice(-2)).toEqual(["--", "orcie-agent:1"]);

@@ -1,0 +1,93 @@
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
+import { afterEach, describe, expect, it } from "vitest";
+import { claudeArgs, claudeEnv, toolAllowed, toolResultIds, type Runner, type HookAccess } from "../src/claude.js";
+import { createAgentService } from "../src/service.js";
+import { pidsToKill } from "../src/sweep.js";
+
+const TOKEN = "t".repeat(32);
+
+describe("D39 sweep: which processes go", () => {
+  // 1 init, 7 service, 20 turn A's CLI (21 its Bash, 22 that Bash's child), 30 turn B's CLI (31 its Bash),
+  // 40 a setsid sleep reparented to init, 41 a nohup sleep under it, 50 a double-forked process.
+  const procs = [
+    { pid: 1, ppid: 0 }, { pid: 7, ppid: 1 }, { pid: 20, ppid: 7 }, { pid: 21, ppid: 20 }, { pid: 22, ppid: 21 },
+    { pid: 30, ppid: 7 }, { pid: 31, ppid: 30 }, { pid: 40, ppid: 1 }, { pid: 41, ppid: 40 }, { pid: 50, ppid: 1 },
+  ];
+  it("keeps init, the service and the running CLIs with their children; kills what was reparented to init", () => {
+    expect(pidsToKill(procs, 7, [20])).toEqual([30, 31, 40, 41, 50]);
+    expect(pidsToKill(procs, 7, [20, 30])).toEqual([40, 41, 50]);
+    expect(pidsToKill(procs, 7, [])).toEqual([20, 21, 22, 30, 31, 40, 41, 50]);
+  });
+  it("never kills the service's own ancestors, and survives a parent loop", () => {
+    expect(pidsToKill([{ pid: 1, ppid: 0 }, { pid: 3, ppid: 1 }, { pid: 7, ppid: 3 }, { pid: 9, ppid: 7 }], 7, [])).toEqual([9]);
+    expect(pidsToKill([{ pid: 1, ppid: 0 }, { pid: 7, ppid: 1 }, { pid: 8, ppid: 9 }, { pid: 9, ppid: 8 }], 7, [])).toEqual([8, 9]);
+  });
+});
+
+describe("D39 hook wiring in the CLI invocation", () => {
+  it("runs with no settings sources, so only managed settings (the hooks) apply", () => {
+    const a = claudeArgs({ prompt: "p", model: "m" });
+    expect(a[a.indexOf("--setting-sources") + 1]).toBe("");
+  });
+  it("gives the CLI the hook's port and per-turn token, and nothing of the service's own", () => {
+    const hook: HookAccess = { port: 7000, token: "h".repeat(48) };
+    expect(claudeEnv({ PATH: "/bin", AGENT_TOKEN: "a", ORCIE_TURN_TOKEN: "x" }, hook)).toEqual({ PATH: "/bin", AGENT_PORT: "7000", ORCIE_HOOK_TOKEN: "h".repeat(48) });
+  });
+  it("reads tool_result ids from the CLI's stream", () => {
+    expect(toolResultIds(JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_1" }, { type: "text", text: "x" }] } }))).toEqual(["toolu_1"]);
+    expect(toolResultIds(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_result", tool_use_id: "toolu_1" }] } }))).toEqual([]);
+    expect(toolResultIds("not json")).toEqual([]);
+  });
+  it("allows the turn's tools only; web tools only when web is on", () => {
+    expect(toolAllowed("Bash", false)).toBe(true);
+    expect(toolAllowed("WebFetch", false)).toBe(false);
+    expect(toolAllowed("WebFetch", true)).toBe(true);
+    expect(toolAllowed("mcp__other__x", true)).toBe(false);
+  });
+});
+
+describe("D39 hook endpoints on the agent service", () => {
+  let server: ReturnType<typeof createAgentService> | undefined;
+  afterEach(() => { server?.close(); server = undefined; });
+  const swept: number[][] = [];
+
+  /** A runner that hands the test its hook access and waits until released, like a CLI that is mid-turn. */
+  function holdingRunner() {
+    let hook!: HookAccess; let release!: () => void;
+    const ready = new Promise<void>((r) => { (holdingRunner as any).r = r; });
+    const runner: Runner = async function* (i) {
+      hook = i.hook!; hook.onPid?.(4242);
+      (holdingRunner as any).r();
+      await new Promise<void>((r) => (release = r));
+      yield { type: "text", text: "done" };
+    };
+    return { runner, ready, hook: () => hook, release: () => release() };
+  }
+  async function start(runner: Runner) {
+    server = createAgentService({ token: TOKEN, runner, port: 1, sweep: (keep) => swept.push(keep) });
+    server.listen(0, "127.0.0.1"); await once(server, "listening");
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  }
+  const turn = (url: string, body: object) => fetch(`${url}/turn`, { method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const hookCall = (url: string, path: string, token: string, body: object) => fetch(`${url}${path}`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+  it("decides with the turn's hook token only, by the turn's allowlist, and sweeps at the end of the turn", async () => {
+    const h = holdingRunner();
+    const url = await start(h.runner);
+    const t = turn(url, { prompt: "x", model: "m" });
+    await h.ready;
+    const tok = h.hook().token;
+    expect(tok).toMatch(/^[0-9a-f]{48}$/);
+    expect(await (await hookCall(url, "/decide", tok, { tool: "Bash", input: {}, id: "toolu_1" })).json()).toEqual({ allow: true });
+    expect(await (await hookCall(url, "/decide", tok, { tool: "WebFetch", input: {} })).json()).toMatchObject({ allow: false });
+    expect((await hookCall(url, "/decide", TOKEN, { tool: "Bash" })).status).toBe(401); // the agent token is not a hook token
+    expect((await hookCall(url, "/decide", "nope", { tool: "Bash" })).status).toBe(401);
+    expect((await hookCall(url, "/posttool", tok, { id: "toolu_1" })).status).toBe(200);
+    expect((await hookCall(url, "/tool", tok, { name: "remember" })).status).toBe(401); // the hook token runs no tools
+    h.release();
+    expect((await (await t).text()).trim()).toBe(JSON.stringify({ type: "text", text: "done" }));
+    expect(swept.at(-1)).toEqual([]); // that turn's CLI is no longer spared
+    expect((await hookCall(url, "/decide", tok, { tool: "Bash" })).status).toBe(401); // the token dies with the turn
+  });
+});

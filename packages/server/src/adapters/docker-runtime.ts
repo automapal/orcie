@@ -115,7 +115,9 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec }):
         writeFileSync(envFile, Object.entries(spec.env).map(([k, v]) => `${k}=${v}\n`).join(""), { mode: 0o600 });
         chmodSync(envFile, 0o600);
         await must([
-          "run", "--detach", "--name", name, "--label", label, "--env-file", envFile,
+          // --init (D39 rule 3): the agent service is the main process under Docker's init; if it dies the container ends, and the
+          // service's end-of-turn sweep only runs under that init.
+          "run", "--detach", "--init", "--name", name, "--label", label, "--env-file", envFile,
           "--user", user, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
           "--cpus", cpus, "--memory", `${mem}m`, "--memory-swap", `${mem}m`, "--pids-limit", String(PIDS_LIMIT),
           // The root filesystem is read-only; scratch space is a size-limited tmpfs, and /data (the agent's storage) is the only other writable place.
