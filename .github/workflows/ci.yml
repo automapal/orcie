@@ -132,11 +132,45 @@ jobs:
           grep -q "^# pass 5$" /tmp/hook.log || { echo "expected exactly 5 passing hook cases" >&2; exit 1; }
           grep -q "^# fail 0$" /tmp/hook.log || exit 1
 
+  codex-gate:
+    name: P1 Codex gate (checksum-pinned Codex CLI, offline Responses mock)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs: build-test
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: "22", cache: npm }
+      - run: npm ci --ignore-scripts
+      - name: Install the pinned Codex CLI (SHA-256 checked against tools/versions.env)
+        run: |
+          . tools/versions.env
+          mkdir -p "$RUNNER_TEMP/codex" && cd "$RUNNER_TEMP/codex"
+          npm pack "@openai/codex@${CODEX_VERSION}-linux-x64" --silent
+          echo "${CODEX_LINUX_X64_SHA256}  openai-codex-${CODEX_VERSION}-linux-x64.tgz" | sha256sum -c -
+          tar xzf "openai-codex-${CODEX_VERSION}-linux-x64.tgz"
+          bin="$RUNNER_TEMP/codex/package/vendor/x86_64-unknown-linux-musl/bin/codex"
+          "$bin" --version | grep -qx "codex-cli ${CODEX_VERSION}" || { echo "unexpected Codex version" >&2; exit 1; }
+          echo "CODEX_BIN=$bin" >> "$GITHUB_ENV"
+      - name: Entry cases must run and pass for every approved model, never skip
+        working-directory: packages/agent
+        env: { CODEX_REQUIRED: "1" }
+        run: |
+          npx vitest run test/codex-mock --reporter=verbose 2>&1 | tee /tmp/codex-gate.log
+          test "${PIPESTATUS[0]}" -eq 0 || exit 1
+          if grep -qiE "skipped|todo" /tmp/codex-gate.log; then echo "a Codex gate case was skipped" >&2; exit 1; fi
+      - name: Hardened container still refuses user namespaces (Codex's workspace-write sandbox stays unusable; see row P)
+        run: |
+          out=$(docker run --rm --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --read-only \
+            alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc unshare -U true 2>&1) \
+            && { echo "user namespaces are now allowed in the hardened container: re-check Codex's sandbox (row P)" >&2; exit 1; }
+          echo "$out" | grep -q "Operation not permitted" || { echo "unshare failed for another reason: $out" >&2; exit 1; }
+
   release-package:
     name: Release package check
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    needs: build-test
+    needs: [build-test, codex-gate]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4

@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+// A relative import, so the agent image keeps no dependency on the contract package (test-only).
+import { PROVIDERS } from "../../../contract/src/providers.js";
 import { offeredTools, startResponsesMock, toolOutputs, type MockResponses } from "./responses-mock.js";
 
 let mock: MockResponses | undefined; let dir = "";
@@ -24,11 +26,26 @@ describe("Responses mock (P1 harness)", () => {
   });
 });
 
-// Runs only with CODEX_BIN set to a Codex CLI (the entry tests' runner; see README.md). Shows the harness end to end: a
-// PreToolUse deny hook blocks a scripted shell command even with the sandbox and approvals fully open.
+// Runs only with CODEX_BIN set to a Codex CLI (the entry tests' runner; see README.md). In CI's codex-gate job
+// CODEX_REQUIRED=1 is set too: there a missing or broken Codex fails, never skips (QA's condition 1).
+// The cases run once per OpenAI model in PROVIDERS (QA's condition 3), plus the harness model, so a model added to the
+// list gets its own run. A model passes only with its own recorded run.
 const CODEX = process.env["CODEX_BIN"];
-describe.runIf(!!CODEX && existsSync(CODEX))("Codex CLI against the mock", () => {
-  it("a PreToolUse deny hook blocks exec_command; the model gets the refusal; nothing runs", async () => {
+const REQUIRED = process.env["CODEX_REQUIRED"] === "1";
+const HARNESS_MODEL = "gpt-5.5";
+const MODELS = [...new Set([HARNESS_MODEL, ...(PROVIDERS["openai"]?.models ?? [])])];
+
+describe.runIf(REQUIRED)("codex-gate preconditions", () => {
+  it("CODEX_BIN points at a Codex CLI that starts", async () => {
+    expect(CODEX, "CODEX_BIN must be set in the codex-gate job").toBeTruthy();
+    expect(existsSync(CODEX!), `no Codex at ${CODEX}`).toBe(true);
+    const out = await new Promise<string>((done) => execFile(CODEX!, ["--version"], { timeout: 30_000 }, (_e, so) => done(String(so))));
+    expect(out).toMatch(/^codex-cli \d+\.\d+\.\d+/);
+  });
+});
+
+describe.runIf(REQUIRED || (!!CODEX && existsSync(CODEX)))("Codex CLI against the mock", () => {
+  it.each(MODELS)("%s: a PreToolUse deny hook blocks exec_command; the model gets the refusal; nothing runs", async (model) => {
     dir = mkdtempSync(join(tmpdir(), "codex-mock-"));
     const home = join(dir, "home"), work = join(dir, "work"), marker = join(dir, "marker"), hook = join(dir, "hook.sh");
     mkdirSync(home); mkdirSync(work);
@@ -39,7 +56,7 @@ describe.runIf(!!CODEX && existsSync(CODEX))("Codex CLI against the mock", () =>
     await new Promise<void>((done) => {
       const child = execFile(CODEX!, ["exec", "--json", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--dangerously-bypass-hook-trust",
         "-s", "danger-full-access", "-c", 'approval_policy="never"', "-c", 'model_provider="mock"',
-        "-c", `model_providers.mock={name="mock",base_url="${mock!.url}",wire_api="responses",env_key="MOCK_KEY"}`, "-m", "gpt-5.5", "go"],
+        "-c", `model_providers.mock={name="mock",base_url="${mock!.url}",wire_api="responses",env_key="MOCK_KEY"}`, "-m", model, "go"],
       { cwd: work, env: { ...process.env, CODEX_HOME: home, MOCK_KEY: "x" }, timeout: 60_000 }, () => done()); // the exit code isn't what this checks
       child.stdin?.end();
     });
