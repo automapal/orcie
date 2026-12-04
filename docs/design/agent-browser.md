@@ -95,3 +95,19 @@ Ported from the legacy harness (`harness/src/browser.ts`, `ws-lite.ts`, `orcie-v
 ## Out of scope for now
 
 Egress filtering of browser traffic, members watching the browser, recording sessions.
+
+### B3 as built (server half)
+
+- **Routes** (`ca26f1b`, contract `ca8cd07`): state, take, release, type, restart and screenshot. The sidecar's answers pass `browserStateOf` and `screenshotOf`, which keep only checked fields. Every write is audited, without the typed text or the note.
+- **Owner stream:** `browser` {agentId, state}, polled about every 2 s while a stream is open, sent on change.
+- **Live view:** `GET /api/agents/:id/browser/live` upgrades to a WebSocket with subprotocol `binary`. The server is the only access control, because VNC has no password.
+  - **Checks:** the same host rules as HTTP, an exact `Origin` (a missing Origin is refused), the owner's session past the 2FA gate, and the browser available and on.
+  - **Relay:** raw RFB both ways over `docker exec -i <sidecar> node /app/src/vncpipe.mjs`.
+  - **Filter:** the page's bytes pass `RfbClientFilter`:
+    - the handshake must be RFB 3.8 or 3.3 with security None;
+    - after it, every message is parsed by its length, and an unknown type ends the view (1008);
+    - key, pointer and clipboard messages (types 4, 5 and 6) pass only while the sidecar says the owner holds control. The holder is read at the upgrade and every 1.5 s, and refreshed at once on take and release.
+  - **One view per agent per session:** a newer view closes the older with 4001.
+  - **The view ends** on sign-out (at once), when the session is disabled or expires, when the browser goes off, or when the sidecar's stream ends.
+- **x11vnc** runs without `-localhost`: with it, x11vnc drops every Unix-socket client, which has no IP address. With `-rfbport 0` it has no TCP port anyway. The socket is kept at mode 0600.
+

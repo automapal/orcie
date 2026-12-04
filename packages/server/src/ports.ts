@@ -242,6 +242,14 @@ export interface ContainerInfo {
 }
 
 /** Container runtime behind a swappable port (ARCHITECTURE section 3, item 11). */
+/** Raw RFB both ways: write the page's (filtered) bytes, read the sidecar's. `close` ends the exec. */
+export interface BrowserLiveStream {
+  write(data: Buffer): void;
+  onData(fn: (data: Buffer) => void): void;
+  onEnd(fn: () => void): void;
+  close(): void;
+}
+
 export interface ContainerRuntime {
   /** Creates and starts the agent's container, replacing a stale one; storage is kept. */
   ensure(spec: ContainerSpec): Promise<ContainerInfo>;
@@ -260,6 +268,8 @@ export interface ContainerRuntime {
   stopBrowser?(agentId: string): Promise<void>;
   /** One control command to the agent's browser sidecar (B3, B4); undefined when it has none. */
   browserControl?(agentId: string, command: Record<string, unknown>, timeoutMs?: number): Promise<Record<string, unknown> | undefined>;
+  /** A byte stream to the sidecar's VNC socket (B3 live view), over `docker exec -i`; undefined when it has no browser. */
+  browserLive?(agentId: string): Promise<BrowserLiveStream | undefined>;
 }
 
 export interface JournalMessage {

@@ -1,9 +1,13 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn as nodeSpawn } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isValidId } from "@orcie/contract";
-import type { ContainerInfo, ContainerRuntime, ContainerSpec } from "../ports.js";
+import type { BrowserLiveStream, ContainerInfo, ContainerRuntime, ContainerSpec } from "../ports.js";
+
+/** Starts a long-running docker command with stdin and stdout as streams (the live view); injectable for tests. */
+export type Spawn = (argv: readonly string[]) => { stdin: NodeJS.WritableStream; stdout: NodeJS.ReadableStream; kill(): void; on(ev: "exit", fn: () => void): void };
+const cliSpawn: Spawn = (argv) => nodeSpawn("docker", [...argv], { stdio: ["pipe", "pipe", "ignore"] }) as unknown as ReturnType<Spawn>;
 
 export type Exec = (argv: readonly string[], input?: string, timeoutMs?: number) => Promise<{ code: number; stdout: string; stderr: string }>;
 
@@ -38,7 +42,7 @@ const BROWSER_PIDS_LIMIT = 512; // Chromium runs a process per tab and per helpe
 /** The egress proxy's name on each sidecar's network. */
 const EGRESS_ALIAS = "orcie-egress";
 
-export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec }): ContainerRuntime {
+export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; spawn?: Spawn }): ContainerRuntime {
   if (!isValidId(opts.workspaceId)) throw new Error("invalid workspace id");
   const exec = opts.exec ?? cliExec();
   const nameOf = (agentId: string) => {
@@ -255,6 +259,23 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec }):
     },
     async stopBrowser(agentId) {
       if ((await lookup(agentId, "-browser")).kind === "ours") await exec(["stop", `${nameOf(agentId)}-browser`]);
+    },
+    async browserLive(agentId): Promise<BrowserLiveStream | undefined> {
+      const l = await lookup(agentId, "-browser");
+      if (l.kind !== "ours" || l.j.State?.Running !== true) return undefined;
+      const p = (opts.spawn ?? cliSpawn)(["exec", "-i", `${nameOf(agentId)}-browser`, "node", "/app/src/vncpipe.mjs"]);
+      let ended = false;
+      const ends: Array<() => void> = [];
+      const end = () => { if (ended) return; ended = true; for (const f of ends) f(); };
+      p.on("exit", end);
+      p.stdout.on("end", end);
+      p.stdin.on("error", end);
+      return {
+        write: (d) => { if (!ended) p.stdin.write(d); },
+        onData: (fn) => { p.stdout.on("data", (d: Buffer) => fn(d)); },
+        onEnd: (fn) => { ends.push(fn); },
+        close: () => { try { p.stdin.end(); p.kill(); } catch { /* gone */ } end(); },
+      };
     },
     async browserControl(agentId, command, timeoutMs = 20_000) {
       if ((await lookup(agentId, "-browser")).kind !== "ours") return undefined;

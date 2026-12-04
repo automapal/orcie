@@ -7,7 +7,7 @@
 // adapted under D38: Chromium keeps its sandbox and is driven over --remote-debugging-pipe, so only this process holds raw
 // CDP; VNC is a Unix socket; the agent reaches the MCP server through the socket, and only the tools listed below.
 import { spawn, execFile } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { createServer as netServer } from "node:net";
 export { publicAddress } from "./egress.mjs";
@@ -302,10 +302,12 @@ async function main() {
   for (const d of [PROFILE, DOWNLOADS]) mkdirSync(d, { recursive: true, mode: 0o700 });
   supervise("xvfb", "Xvfb", [DISPLAY, "-nolisten", "tcp", "-screen", "0", "1280x800x24", "-noreset"]);
   for (let i = 0; i < 50 && !existsSync("/tmp/.X11-unix/X99"); i++) await new Promise((r) => setTimeout(r, 100));
-  // The live view (B3) reads the display through this, over `docker exec` from the server: loopback here only, never published.
-  // VNC on a Unix socket only (no TCP port), read by vncpipe.mjs over `docker exec` for the live view (B3).
+  // VNC on a Unix socket only (no TCP port: -rfbport 0, -rfbportv6 -1), read by vncpipe.mjs over `docker exec` for the live view
+  // (B3). Not -localhost: with it x11vnc drops every Unix-socket client, which has no IP address.
   rmSync(VNC_SOCK, { force: true });
-  supervise("x11vnc", "x11vnc", ["-display", DISPLAY, "-forever", "-shared", "-nopw", "-rfbport", "0", "-rfbportv6", "-1", "-noipv6", "-localhost", "-unixsock", VNC_SOCK, "-quiet"]);
+  supervise("x11vnc", "x11vnc", ["-display", DISPLAY, "-forever", "-shared", "-nopw", "-rfbport", "0", "-rfbportv6", "-1", "-noipv6", "-unixsock", VNC_SOCK, "-quiet"]);
+  // Owner-only, as QA asked: x11vnc makes the socket 0755 and again after each restart, so keep it at 0600.
+  setInterval(() => { try { if ((statSync(VNC_SOCK).mode & 0o777) !== 0o600) chmodSync(VNC_SOCK, 0o600); } catch { /* not there yet */ } }, 500).unref();
   startChromium();
   startProxy();
   startMcpBridge();

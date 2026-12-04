@@ -1,4 +1,5 @@
 import { BROWSER_AVAILABLE } from "../../browser-flag.js";
+import type { Duplex } from "node:stream";
 import { browserStateOf, screenshotOf } from "../../domain/browser-state.js";
 import { execFile } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -30,7 +31,9 @@ import { loadPeerIdentity } from "../peer-identity.js";
 import { createPeerLink, type PeerLink } from "../peer-link.js";
 import { allowedExternalHost, startExternalApi, type ExternalApi } from "./external-api.js";
 import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
-import { BROWSER_LIMITS, type BrowserState } from "@orcie/contract";
+import { BROWSER_LIMITS, BROWSER_LIVE_REPLACED, type BrowserHolder, type BrowserState } from "@orcie/contract";
+import { acceptUpgrade, refuseUpgrade, type WsConn } from "./ws.js";
+import { RfbClientFilter } from "../../domain/rfb-filter.js";
 import { AGENT_MODELS, WEB_MEMORY_MB, AGENT_NAME_PATTERN, PROFILE_LIMITS, EXTERNAL_BASE, EXTERNAL_LIMITS, PEER_LIMITS } from "@orcie/contract";
 import { agentNameKey, isReservedAgentName, parseAddMember, parseCreateAgent, parseCreateRoom, parseUpdateAgent, parseUpdateRoom } from "../../domain/agents.js";
 import { createToolHandlers } from "../../domain/agent-tools.js";
@@ -353,8 +356,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   streamCheck.unref();
   // Owner stream `browser` events (B3): each browser's state, polled about every 2 s while any stream is open, sent on change.
   const lastBrowser = new Map<string, string>();
+  /** Who holds each browser, as last read from its sidecar; the live view lets input through only for "owner". */
+  const browserHolder = new Map<string, BrowserHolder>();
   const noteBrowserState = (agentId: string, st: BrowserState & { running: boolean }) => {
     const { running: _running, ...state } = st;
+    browserHolder.set(agentId, state.holder);
     const j = JSON.stringify(state);
     if (lastBrowser.get(agentId) === j) return;
     lastBrowser.set(agentId, j);
@@ -512,9 +518,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const now = clock.now().getTime();
     sessions.add(hash(sid), { csrf, created: now, last: now, passed, personId, publicId: randomBytes(16).toString("base64url") }, MAX_SESSIONS);
   };
+  /** The owner's open live browser views (B3), by session key and agent id. */
+  const liveViews = new Map<string, { ws: WsConn; stop: () => void }>();
   /** Ends sign-ins and cuts their live streams at once (spec 04 section 1: within 5 seconds; this is immediate). */
   const cutStreams = (keys: readonly string[]) => {
     for (const k of keys) for (const r of streamsByKey.get(k) ?? []) { r.end(); r.destroy(); }
+    // ...and the live browser views of those sign-ins (B3).
+    for (const [vk, v] of liveViews) if (keys.includes(vk.slice(0, vk.indexOf("\u0000")))) v.ws.close(1008);
   };
   const mintSignInLink = () => {
     const now = clock.now().getTime();
@@ -911,7 +921,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         }
         case "POST /api/session/logout": {
           const t = cookieToken(req);
-          if (t) sessions.delete(hash(t));
+          if (t) { sessions.delete(hash(t)); cutStreams([hash(t)]); } // its streams and live views end now, not at the next check
           res.setHeader("Set-Cookie", `${SID}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
           return send(res, 204);
         }
@@ -1276,6 +1286,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         }
         // The owner's view of an agent's browser (agent-browser B3). Owner only (route policy), behind the 2FA gate when 2FA is on,
         // writes with CSRF; every write is audited. The sidecar's answers are untrusted and pass browserStateOf / screenshotOf.
+        case "GET /api/agents/:id/browser/live": return send(res, 426, { error: "the live view is a WebSocket" });
         case "GET /api/agents/:id/browser":
         case "POST /api/agents/:id/browser/take":
         case "POST /api/agents/:id/browser/release":
@@ -1463,6 +1474,58 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
   });
 
+  // The owner's live view of an agent's browser (B3): a WebSocket relaying raw RFB to the sidecar's VNC socket over
+  // `docker exec`. The server is the only access control (VNC has no password): same host and exact Origin, the owner's
+  // session past the 2FA gate, the browser available and on. The page's bytes pass RfbClientFilter, which drops key, pointer
+  // and clipboard messages unless the owner holds control. One view per agent per session; a newer one closes the older
+  // (BROWSER_LIVE_REPLACED). The view ends when the session ends, the browser goes off or the sidecar's stream ends.
+  server.on("upgrade", (req: IncomingMessage, sock: Duplex, head: Buffer) => {
+    void (async () => {
+      const target = req.url ?? "";
+      const hostHeader = req.headers.host ?? "";
+      if (!LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, ""))) return refuseUpgrade(sock, 421);
+      const m = /^\/api\/agents\/([^/?#]+)\/browser\/live$/.exec(target);
+      if (!m || !isValidId(m[1]!)) return refuseUpgrade(sock, 404);
+      if (req.headers.origin !== `http://${hostHeader}`) return refuseUpgrade(sock, 403);
+      const session = sessionOf(req);
+      if (!session) return refuseUpgrade(sock, 401);
+      if (session.person.role !== "owner") return refuseUpgrade(sock, 404);
+      if (!session.passed && twofa.required()) return refuseUpgrade(sock, 403);
+      const a = store.agent(m[1]!);
+      if (!a || a.providerId === EXTERNAL_PROVIDER) return refuseUpgrade(sock, 404);
+      if (!browserAvailable || !a.browser || !opts.containers) return refuseUpgrade(sock, 409);
+      const st = browserStateOf(await opts.containers.browserControl(a.id, { cmd: "state" }, 5000).catch(() => undefined));
+      if (st) noteBrowserState(a.id, st);
+      const pipe = await opts.containers.browserLive(a.id).catch(() => undefined);
+      if (!pipe) return refuseUpgrade(sock, 503);
+      const ws = acceptUpgrade(req.headers, sock, head, "binary");
+      if (!ws) return pipe.close();
+      const viewKey = `${session.key}\u0000${a.id}`;
+      liveViews.get(viewKey)?.ws.close(BROWSER_LIVE_REPLACED);
+      const filter = new RfbClientFilter(() => browserHolder.get(a.id) === "owner");
+      let checking = false;
+      const check = setInterval(() => {
+        if (checking) return;
+        checking = true;
+        void (async () => {
+          const s = sessions.get(session.key), p = s ? people.get(s.personId) : undefined, now = store.agent(a.id);
+          if (!s || !p || p.state === "disabled" || !now?.browser) return ws.close(1008);
+          const fresh = browserStateOf(await opts.containers!.browserControl(a.id, { cmd: "state" }, 5000).catch(() => undefined));
+          if (fresh) noteBrowserState(a.id, fresh);
+        })().finally(() => { checking = false; });
+      }, 1500);
+      check.unref();
+      const stop = () => { clearInterval(check); pipe.close(); if (liveViews.get(viewKey)?.ws === ws) liveViews.delete(viewKey); };
+      liveViews.set(viewKey, { ws, stop });
+      ws.onClose = stop;
+      pipe.onEnd(() => ws.close(1011));
+      pipe.onData((d) => ws.send(d));
+      ws.onMessage = (d) => {
+        try { const out = filter.push(d); if (out.length) pipe.write(out); } catch { ws.close(1008); }
+      };
+    })().catch(() => refuseUpgrade(sock, 500));
+  });
+
   await new Promise<void>((ok, bad) => { server.once("error", bad); server.listen(opts.port, host, ok); });
   const addr = server.address() as AddressInfo;
   const urlHost = host === "::1" ? "[::1]" : host;
@@ -1480,7 +1543,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     pendingSignInLinks: () => signInTokens.size,
     async idle() { do { while (pending.size > 0) await Promise.allSettled([...pending]); await router.idle(); } while (pending.size > 0); },
     async stop() {
-      clearInterval(streamCheck); clearInterval(browserPoll);
+      clearInterval(streamCheck); clearInterval(browserPoll); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
       clearInterval(reminderTimer);
       await peers?.stop();
       peerStore.close();

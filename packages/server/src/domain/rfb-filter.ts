@@ -1,0 +1,79 @@
+// The owner's live view of an agent's browser (agent-browser B3): the page's half of the RFB (VNC) stream, checked on the
+// server before it reaches the sidecar. The handshake must be RFB 3.8 (or 3.3) with security type None; after it, every
+// client message is parsed by its known length. Key, pointer and clipboard messages (types 4, 5, 6) pass only while the owner
+// holds control; otherwise they are dropped, so the page's own state is never trusted. Any message type not listed here, a
+// malformed handshake or an oversized clipboard ends the connection (RFC 6143 section 7).
+
+export class RfbRefused extends Error {}
+
+const CUT_MAX = 256 * 1024;
+
+export class RfbClientFilter {
+  private buf: Buffer = Buffer.alloc(0);
+  private stage: "version" | "security" | "init" | "messages" = "version";
+  private v33 = false;
+  /** Called for each input message; true lets it through. */
+  constructor(private readonly inputAllowed: () => boolean) {}
+
+  /** Feeds bytes from the page; returns the bytes to forward to the sidecar. Throws RfbRefused to end the connection. */
+  push(data: Buffer): Buffer {
+    this.buf = this.buf.length ? Buffer.concat([this.buf, data]) : data;
+    const out: Buffer[] = [];
+    for (;;) {
+      const b = this.buf;
+      if (this.stage === "version") {
+        if (b.length < 12) break;
+        const v = b.subarray(0, 12).toString("latin1");
+        if (v !== "RFB 003.008\n" && v !== "RFB 003.003\n") throw new RfbRefused("RFB version");
+        this.v33 = v === "RFB 003.003\n";
+        out.push(b.subarray(0, 12)); this.buf = b.subarray(12);
+        this.stage = this.v33 ? "init" : "security";
+        continue;
+      }
+      if (this.stage === "security") {
+        if (b.length < 1) break;
+        if (b[0] !== 1) throw new RfbRefused("security type must be None"); // the server is the access control, not VNC
+        out.push(b.subarray(0, 1)); this.buf = b.subarray(1); this.stage = "init";
+        continue;
+      }
+      if (this.stage === "init") {
+        if (b.length < 1) break;
+        out.push(b.subarray(0, 1)); this.buf = b.subarray(1); this.stage = "messages";
+        continue;
+      }
+      if (b.length < 1) break;
+      const len = this.messageLength(b);
+      if (len === undefined || b.length < len) break;
+      const msg = b.subarray(0, len);
+      this.buf = b.subarray(len);
+      const input = msg[0] === 4 || msg[0] === 5 || msg[0] === 6;
+      if (!input || this.inputAllowed()) out.push(msg);
+    }
+    if (this.buf.length > CUT_MAX + 64) throw new RfbRefused("message too long");
+    return out.length === 1 ? out[0]! : Buffer.concat(out);
+  }
+
+  /** The whole length of the message at the start of `b`, undefined until enough bytes are there to know it. */
+  private messageLength(b: Buffer): number | undefined {
+    switch (b[0]) {
+      case 0: return 20; // SetPixelFormat
+      case 2: { // SetEncodings
+        if (b.length < 4) return undefined;
+        const n = b.readUInt16BE(2);
+        if (n > 64) throw new RfbRefused("too many encodings");
+        return 4 + 4 * n;
+      }
+      case 3: return 10; // FramebufferUpdateRequest
+      case 4: return 8; // KeyEvent
+      case 5: return 6; // PointerEvent
+      case 6: { // ClientCutText
+        if (b.length < 8) return undefined;
+        const n = b.readInt32BE(4);
+        if (n < 0 || n > CUT_MAX) throw new RfbRefused("clipboard"); // negative is the extended clipboard: not supported
+        return 8 + n;
+      }
+      case 150: return 10; // EnableContinuousUpdates
+      default: throw new RfbRefused(`message type ${b[0]}`);
+    }
+  }
+}

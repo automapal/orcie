@@ -15,6 +15,8 @@ export interface AgentContainers {
   useBrowser(browserFor: (agentId: string) => boolean): void;
   /** Stops the agent's browser only (pause): no live Chromium with logged-in sites while paused. The next turn's ensure starts it. */
   stopBrowser(agentId: string): Promise<void>;
+  /** A raw RFB stream to the agent's browser (live view); undefined when it has none running. */
+  browserLive(agentId: string): Promise<import("../ports.js").BrowserLiveStream | undefined>;
   /** One control command to the agent's browser sidecar; undefined when it has none. */
   browserControl(agentId: string, command: Record<string, unknown>, timeoutMs?: number): Promise<Record<string, unknown> | undefined>;
   /** Applies new limits to the agent's container now if it exists; a container not yet made gets them at its start (useLimits). */
@@ -49,6 +51,7 @@ export function createAgentContainers(opts: {
     useLimits(fn) { limitsFor = fn; },
     useBrowser(fn) { browserFor = fn; },
     async stopBrowser(agentId) { try { await opts.runtime.stopBrowser?.(agentId); } catch (e) { console.error("browser stop failed:", e instanceof Error ? e.message : "unknown error"); } },
+    async browserLive(agentId) { return opts.runtime.browserLive?.(agentId); },
     async browserControl(agentId, command, timeoutMs) { return opts.runtime.browserControl?.(agentId, command, timeoutMs); },
     storageDir: (agentId) => join(opts.dataDir, "agents", agentId),
     async recreate(agentId) {

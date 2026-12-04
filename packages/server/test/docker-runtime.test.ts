@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { existsSync, readFileSync, statSync } from "node:fs";
+import { PassThrough } from "node:stream";
 import { BROWSER_LABEL, containerName, createDockerRuntime, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import type { ContainerSpec } from "../src/ports.js";
@@ -202,6 +203,16 @@ describe("docker runtime: containers are ours only by label (D34)", () => {
     expect(s.calls.find((c) => c[0] === "stop")).toEqual(["stop", "automapal-orcie-default-alice"]);
     expect(s.calls.find((c) => c[0] === "update")).toEqual(["update", "--cpus", "2", "--memory", "1024m", "--memory-swap", "1024m", "automapal-orcie-default-alice"]);
     expect(s.calls.find((c) => c[0] === "rm")).toEqual(["rm", "--force", "automapal-orcie-default-alice"]);
+  });
+  it("live view (B3): docker exec -i into its own running sidecar only, running vncpipe; nothing for a foreign or stopped one", async () => {
+    const argvs: string[][] = [];
+    const fakeSpawn = (argv: readonly string[]) => { argvs.push([...argv]); return { stdin: new PassThrough(), stdout: new PassThrough(), kill: () => undefined, on: () => undefined }; };
+    const mk = (labels: Record<string, string>, running: boolean) => createDockerRuntime({ workspaceId: "default", spawn: fakeSpawn as never, exec: script([(a) => (a[0] === "container" && a[1] === "inspect" ? { code: 0, stdout: inspectJson(running, "sha256:aaa", labels) } : { code: 0 })]).exec });
+    expect(await mk({ [WORKSPACE_LABEL]: "default" }, true).browserLive!("alice")).toBeDefined();
+    expect(argvs).toEqual([["exec", "-i", "automapal-orcie-default-alice-browser", "node", "/app/src/vncpipe.mjs"]]);
+    expect(await mk({ [WORKSPACE_LABEL]: "other" }, true).browserLive!("alice")).toBeUndefined();
+    expect(await mk({ [WORKSPACE_LABEL]: "default" }, false).browserLive!("alice")).toBeUndefined();
+    expect(argvs).toHaveLength(1);
   });
   it("stopAll lists by our label only, rechecks each container's label, and leaves decoys alone", async () => {
     const labelOf: Record<string, string> = { aaaaaaaaaaaa: "default", bbbbbbbbbbbb: "other", cccccccccccc: "" };
