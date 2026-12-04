@@ -38,7 +38,9 @@ if [ -f "$main" ]; then
   grep -q 'ORCIE_TEST_LOGIN"\] === "1"' "$main" || bad "test login is not strictly opt-in (ORCIE_TEST_LOGIN === \"1\") in main.js"
 fi
 if [ -f "$ops" ]; then
-  grep -q 'ORCIE_TEST_LOGIN' "$ops" && bad "orcie up/setup passes ORCIE_TEST_LOGIN to the server"
+  grep -q 'ORCIE_TEST_' "$ops" && bad "orcie up/setup passes a test-only ORCIE_TEST_* setting to the server"
+  launcher="$(dirname "$ops")/orcie.js"
+  [ -f "$launcher" ] && grep -q 'ORCIE_TEST_' "$launcher" && bad "the launcher passes a test-only ORCIE_TEST_* setting to the server"
   grep -q 'prior?.mode ?? "docker"' "$ops" || bad "setup no longer defaults to Docker mode (the fake provider would be the default)"
 fi
 # Behaviour: start the packaged server exactly as \`orcie up\` does in fake mode and confirm the test routes stay shut.
