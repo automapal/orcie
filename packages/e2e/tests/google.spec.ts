@@ -189,4 +189,23 @@ test.describe("Google sign-in and linking across browsers", () => {
     expect(r.location, "a real sign-in still works").toBe("/");
     expect((await owner.req("GET", "/api/session")).status).toBe(200);
   });
+
+  // Frontend's failing sequence (unconfirmed): a member signs in with Google, is approved and turned off, then the owner links.
+  test("linking still completes after a member was approved and then turned off", async () => {
+    const o = await owner();
+    const member = new Browser(h.port);
+    const memberEmail = `member-${uniq()}@example.com`;
+    expect((await member.req("GET", await authorize(await start(member), `member-${uniq()}`, memberEmail))).location).toBe("/");
+    const m = (await people(o)).find((p) => p.email === memberEmail)!;
+    expect((await o.req("PATCH", `/api/people/${m.id}`, { state: "approved" })).status).toBe(200);
+    expect((await o.req("PATCH", `/api/people/${m.id}`, { state: "disabled" })).status).toBe(200);
+    expect((await o.req("GET", "/api/session")).status, "the owner is still signed in").toBe(200);
+    const linkStart = await o.req("GET", "/api/auth/google/link");
+    expect(linkStart.status).toBe(302);
+    const state = new URL(linkStart.location, o.base).searchParams.get("state")!;
+    const subL = `relink-${uniq()}`;
+    expect((await o.req("GET", await authorize(state, subL, `relink-${uniq()}@example.com`))).location).toBe("/settings?link=pending");
+    const done = await o.req("POST", "/api/auth/google/link/complete", {});
+    expect(done.status, done.text).toBeLessThan(300);
+  });
 });
