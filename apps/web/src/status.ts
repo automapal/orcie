@@ -49,3 +49,12 @@ export function workingByStatus(agents: readonly StatusAgent[], conversationId: 
   if (!conversationId) return [];
   return agents.filter((a) => workingPlaces(a).includes(conversationId)).map((a) => a.id);
 }
+
+/** X (commander on 6b2f242): an external agent's presence from `lastSeenAt` (its client's last authenticated request). */
+export const EXTERNAL_CONNECTED_MS = 60_000;
+export function externalPresence(lastSeenAt: string | undefined, now: number, ago: (iso: string) => string): { line: string; dot: UiStatus } {
+  const t = lastSeenAt ? Date.parse(lastSeenAt) : NaN;
+  if (Number.isNaN(t)) return { line: "Not connected yet", dot: "stopped" };
+  if (now - t <= EXTERNAL_CONNECTED_MS) return { line: "Connected", dot: "idle" };
+  return { line: `Last seen ${ago(lastSeenAt!)}`, dot: "stopped" };
+}

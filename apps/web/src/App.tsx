@@ -109,6 +109,13 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   // U6: the Needs you bell. Read at load (owner); the `request` event keeps it current; the page reports what it read.
   const [needsCount, setNeedsCount] = useState(0);
   useEffect(() => { if (state.needs) setNeedsCount(state.needs.openCount); }, [state.needs]);
+  // X: an external agent's presence comes from `lastSeenAt`; refresh the agents every 30 s while one exists so it stays current.
+  const hasExternal = allAgents.some((a) => a.kind === "external");
+  useEffect(() => {
+    if (!hasExternal) return;
+    const t = window.setInterval(() => { void loadAgentsRef.current(); }, 30_000);
+    return () => window.clearInterval(t);
+  }, [hasExternal]);
   useEffect(() => {
     if (!isOwner || !ownerPages) return;
     let live = true;

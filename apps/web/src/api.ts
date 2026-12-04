@@ -60,6 +60,7 @@ export function normalizeAgent(a: AgentView): AgentView {
     autonomy: normalizeAutonomy((a as { autonomy?: unknown }).autonomy),
     workingIn: Array.isArray(w) ? w.filter((x): x is string => typeof x === "string" && isValidId(x)) : [],
     kind: (a as { kind?: unknown }).kind === "external" ? "external" : "container",
+    lastSeenAt: typeof (a as { lastSeenAt?: unknown }).lastSeenAt === "string" && !Number.isNaN(Date.parse((a as { lastSeenAt: string }).lastSeenAt)) ? (a as { lastSeenAt: string }).lastSeenAt : undefined,
     paused: (a as { paused?: unknown }).paused === true ? true : undefined,
     overLimit: ["tokens", "actions"].includes((a as { overLimit?: unknown }).overLimit as string) ? (a as { overLimit: "tokens" | "actions" }).overLimit : undefined,
   } as AgentView;

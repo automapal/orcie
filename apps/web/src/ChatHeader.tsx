@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import { Avatar, StatusDot } from "./Avatar";
-import { uiStatus } from "./status";
+import { Icon } from "./Icons";
+import { externalPresence, uiStatus } from "./status";
+import { ago } from "./relativeTime";
 import type { AgentStatus, ConversationView } from "./contract";
 
 export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string; readonly profile?: { readonly role: string }; readonly web?: boolean }
@@ -30,6 +32,8 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
     dot = working ? "working" : "idle";
   } else if (working) {
     line = "Working…"; dot = "working";
+  } else if ((agent as { kind?: string }).kind === "external") {
+    ({ line, dot } = externalPresence((agent as { lastSeenAt?: string }).lastSeenAt, Date.now(), (iso) => ago(iso)));
   } else if (dot === "stopped") line = "Stopped";
   else if (dot === "unhealthy") line = "Unavailable";
   else line = "Idle";
@@ -40,7 +44,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
       {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}
       {isRoom ? null : <Avatar name={agent?.name ?? conversation.title} />}
       <div className="chat-heading">
-        <h1 className="chat-title" data-testid="chat-title">{isRoom ? `#${conversation.title}` : conversation.title}
+        <h1 className="chat-title" data-testid="chat-title"><span className="chat-title-name">{isRoom ? `#${conversation.title}` : conversation.title}</span>
           {isRoom && (conversation as { archived?: boolean }).archived ? <span className="tag archived-tag" data-testid="room-archived">Archived</span> : null}
           {!isRoom && (agent as { kind?: string } | undefined)?.kind === "external" ? <span className="tag external-tag" data-testid="external-tag" title="Runs on another machine and connects with a token. Everything it posts is treated as untrusted.">External</span> : null}
           {!isRoom && agent?.web ? <span className="tag web-tag" data-testid="web-tag" title="Web access is on">Web</span> : null}
@@ -75,7 +79,9 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
       ) : null}
       {isRoom && roomControls ? roomControls : null}
       {!isRoom && agent && onEditProfile ? (
-        <button type="button" className="edit-profile" data-testid="edit-profile" onClick={onEditProfile}>Profile</button>
+        <button type="button" className="edit-profile" data-testid="edit-profile" onClick={onEditProfile} aria-label="Profile" title="Profile">
+          <span className="edit-profile-word">Profile</span><Icon name="person" />
+        </button>
       ) : null}
       {!isRoom && agent && agentMenu ? agentMenu : null}
       {working && onStop ? (

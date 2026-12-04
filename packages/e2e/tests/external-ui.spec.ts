@@ -29,6 +29,13 @@ test("add an external agent: token shown once, works as a Bearer header on the l
   await expect(page.getByTestId("external-token")).toHaveCount(0);
   // The DM opens, with the tag and no Restart or Resources.
   await expect(page.locator(".chat-header").getByTestId("external-tag")).toBeVisible();
+  await expect(page.getByTestId("conversation-status")).toContainText("Not connected yet");
+  // At phone width the name shrinks before the tag (commander's review): the tag keeps its full width.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const tag = page.locator(".chat-header").getByTestId("external-tag");
+  expect(await tag.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await page.screenshot({ path: test.info().outputPath("dm-phone.png") });
+  await page.setViewportSize({ width: 1280, height: 800 });
   await expect(page.getByTestId("header-restart")).toHaveCount(0);
   await page.getByTestId("agent-menu").click();
   await expect(page.getByTestId("menu-restart")).toHaveCount(0);

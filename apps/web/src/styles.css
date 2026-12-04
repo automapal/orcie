@@ -703,3 +703,15 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .ext-deny li .check { display: flex; align-items: center; gap: 6px; }
 .ext-deny { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
 .ext-deny-list li .check { display: flex; align-items: center; gap: 6px; }
+/* X review: primary actions in dialogs are blue like the other dialogs; the header name shrinks before its tags. */
+.modal-actions button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.chat-header .chat-title { display: flex; align-items: center; min-width: 0; }
+.chat-title-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-title .tag { flex-shrink: 0; }
+.chat-heading { min-width: 0; }
+/* On phones the header's Profile becomes an icon so the agent's name has room (commander, X review). */
+.edit-profile .ic { display: none; }
+@media (max-width: 640px) {
+  .edit-profile .edit-profile-word { display: none; }
+  .edit-profile .ic { display: inline-block; }
+}

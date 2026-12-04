@@ -125,3 +125,20 @@ describe("deny list editor (X, fe47439)", () => {
     expect(screen.getByTestId("deny-save")).toBeDisabled();
   });
 });
+
+describe("presence and listener wording (X review)", () => {
+  it("never connected, connected, last seen", async () => {
+    const { externalPresence } = await import("../src/status");
+    const now = Date.parse("2026-12-04T12:00:00Z");
+    expect(externalPresence(undefined, now, () => "")).toEqual({ line: "Not connected yet", dot: "stopped" });
+    expect(externalPresence("2026-12-04T11:59:30Z", now, () => "")).toEqual({ line: "Connected", dot: "idle" });
+    expect(externalPresence("2026-12-04T11:50:00Z", now, () => "10 min ago")).toEqual({ line: "Last seen 10 min ago", dot: "stopped" });
+  });
+  it("on loopback the panel says only this computer can connect", () => {
+    const { unmount } = render(<TokenPanel name="laptop" token={TOKEN} endpoint="http://127.0.0.1:7791/x/v1" onClose={() => undefined} />);
+    expect(screen.getByTestId("external-loopback")).toHaveTextContent("Only this computer can connect");
+    unmount();
+    render(<TokenPanel name="laptop" token={TOKEN} endpoint="http://100.101.1.2:7790/x/v1" onClose={() => undefined} />);
+    expect(screen.queryByTestId("external-loopback")).toBeNull();
+  });
+});

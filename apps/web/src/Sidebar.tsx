@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { Avatar } from "./Avatar";
 import { countsTowardOwnerUnread, type AgentStatus, type ConversationView } from "./contract";
-import { footerStatus, uiStatus } from "./status";
+import { externalPresence, footerStatus, uiStatus } from "./status";
 import { Icon, Logo, type IconName } from "./Icons";
 import { applyTheme, savedTheme, THEMES, type ThemeId } from "./themes";
 
@@ -10,6 +10,7 @@ export interface SidebarAgent {
   readonly model: string; readonly role: string; readonly profile?: { readonly role: string };
   /** X: "external" agents get an EXTERNAL tag. */
   readonly kind?: string;
+  readonly lastSeenAt?: string | undefined;
 }
 
 const COLLAPSE_KEY = "orcie.sidebar.collapsed";
@@ -33,7 +34,7 @@ function Row({ c, selected, pinned, working, agent, onSelect }: RowProps) {
         data-unread={c.unread > 0 ? "true" : undefined} data-working={working ? "true" : undefined}
         title={[agent?.profile?.role, typeof preview === "string" ? preview : undefined].filter(Boolean).join(" · ") || undefined} onClick={() => onSelect(c)}>
         {c.kind === "room" ? <span className="room-mark" aria-hidden="true">#</span>
-          : <Avatar name={agent?.name ?? c.title} size="sm" status={agent ? (working ? "working" : uiStatus(agent.status)) : undefined} />}
+          : <Avatar name={agent?.name ?? c.title} size="sm" status={agent ? (working ? "working" : agent.kind === "external" ? externalPresence(agent.lastSeenAt, Date.now(), () => "").dot : uiStatus(agent.status)) : undefined} />}
         <span className="title">{c.title}</span>
         {pinned ? <span className="tag">HR</span> : null}
         {agent?.kind === "external" ? <span className="tag external-tag" data-testid="external-tag" title="Runs on another machine and connects with a token">External</span> : null}

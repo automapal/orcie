@@ -45,7 +45,9 @@ export function TokenPanel({ name, token, endpoint, onClose }: { name: string; t
           <>
             <p>On the other machine, keep the token in an environment variable and send it as a header, never in the address:</p>
             <pre className="ext-hint" data-testid="external-hint">{`export ORCIE_TOKEN=…   # paste the token\ncurl -H "Authorization: Bearer $ORCIE_TOKEN" ${base}/me`}</pre>
-            <p className="muted">The address works on this machine and your private network (for example Tailscale), not the open internet.</p>
+            {isLoopback(base)
+              ? <p className="muted" data-testid="external-loopback">Only this computer can connect. To connect from another machine, start Orcie with ORCIE_EXTERNAL_HOST set to this computer's private-network address, for example its Tailscale IP.</p>
+              : <p className="muted">The address works on your private network (for example Tailscale), not the open internet.</p>}
           </>
         ) : (
           <p className="muted" data-testid="external-no-listener">The external listener isn't running, so {name} can't connect yet. Check ORCIE_EXTERNAL_HOST and ORCIE_EXTERNAL_PORT, then restart Orcie.</p>
@@ -180,4 +182,9 @@ export function DenyDialog({ name, agents, load, save, onClose }: {
       </form>
     </div>
   );
+}
+
+/** True when the listener only listens on this machine (127.x or ::1), so no other machine can reach it. */
+export function isLoopback(url: string): boolean {
+  try { const h = new URL(url).hostname.replace(/^\[|\]$/g, ""); return /^127\./.test(h) || h === "::1"; } catch { return false; }
 }
