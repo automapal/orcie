@@ -13,6 +13,7 @@ import { AuditPage } from "./AuditPage";
 import { RemindersPage } from "./RemindersPage";
 import { PauseBanner, PauseButton } from "./PauseControls";
 import { HireForm } from "./HireForm";
+import { NeedsPage } from "./NeedsPage";
 import { ActivityFeed } from "./ActivityFeed";
 import { groupByReply } from "./ToolCalls";
 import type { ActivityEntry } from "./contract";
@@ -101,6 +102,16 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
     setSwitchOpen(true);
     if (isOwner && ownerPages) api.people().then(setSwitchPeople).catch(() => undefined);
   }, [api, isOwner, ownerPages]);
+  // U6: the Needs you bell. Read at load (owner); the `request` event keeps it current; the page reports what it read.
+  const [needsCount, setNeedsCount] = useState(0);
+  useEffect(() => { if (state.needs) setNeedsCount(state.needs.openCount); }, [state.needs]);
+  useEffect(() => {
+    if (!isOwner || !ownerPages) return;
+    let live = true;
+    Promise.resolve().then(() => api.requests({ state: "open" })).then((r) => { if (live) setNeedsCount(r.openCount); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [api, isOwner, ownerPages, state.needsResync]);
+
   // U8: Pause all. Read once at load and after a resync; the owner-only `pause` event keeps it current.
   const [pause, setPause] = useState<{ paused: boolean; since?: string }>({ paused: false });
   // U4: a short note on the home screen after a lay-off.
@@ -409,6 +420,12 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const linkFailed = linkParam === "failed";
   const orgOpen = location.kind === "org";
   const auditOpen = location.kind === "audit";
+  const needsOpen = location.kind === "needs";
+  function openNeeds() {
+    setPanel("none");
+    window.history.pushState({}, "", formatLocation({ kind: "needs" }));
+    setLocation({ kind: "needs" });
+  }
   const remindersOpen = location.kind === "reminders";
   function openReminders(agentId?: string) {
     setPanel("none");
@@ -494,8 +511,9 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
     setLocation({ kind: p });
   }
   return (
-    <div className={`app${selected || panel !== "none" || orgOpen || auditOpen || remindersOpen ? " has-selection" : ""}`}>
+    <div className={`app${selected || panel !== "none" || orgOpen || auditOpen || remindersOpen || needsOpen ? " has-selection" : ""}`}>
       <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen}
+        onOpenNeeds={isOwner && ownerPages ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount}
         onQuickSwitch={openSwitcher}
         pauseControl={isOwner && ownerPages ? <PauseButton paused={pause.paused} onPause={pauseAll} /> : undefined} />
       <main className="chat">
@@ -513,6 +531,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
         {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} actions={{ onSetUpTwoFactor, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
         {panel === "none" && location.kind === "reminders" && isOwner ? <RemindersPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} agentId={location.agentId}
           onPickAgent={(id) => { const loc = { kind: "reminders" as const, agentId: id }; window.history.replaceState({}, "", formatLocation(loc)); setLocation(loc); }} onSignedOut={goSignedOut} onBack={goHome} /> : null}
+        {panel === "none" && needsOpen && isOwner ? <NeedsPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} changes={state.needs?.changes ?? 0}
+          onOpenConversation={openById} onSignedOut={goSignedOut} onBack={goHome} onCount={setNeedsCount} /> : null}
         {panel === "none" && auditOpen && isOwner ? <AuditPage api={api} onSignedOut={goSignedOut} onOpenConversation={openById} onBack={goHome}
           agentName={(id) => allAgents.find((a) => a.id === id)?.name} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title}
           toolCalls={<ActivityFeed api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title}

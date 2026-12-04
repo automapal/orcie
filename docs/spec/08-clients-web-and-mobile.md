@@ -57,6 +57,7 @@ The web app keeps these `data-testid` values stable; acceptance and browser test
 - Headers (L2): `header-restart`, `agent-model`, `reply-seg-parallel`, `reply-seg-sequential`.
 - Tool calls under a reply (L3): `tool-calls`, `tool-call`.
 - Hire wizard: `hire-form`, `hire-name`, `hire-name-error`, `hire-role`, `hire-purpose`, `hire-team`, `hire-manager`, `hire-size`, `hire-web`, `hire-notes`, `hire-submit`, `hire-skip`, `hire-cancel`.
+- Needs you (U6): `open-needs`, `needs-count`, `needs-page`, `needs-tab`, `needs-error`, `needs-empty`, `needs-overdue`, `needs-promise`, `request-card`, `request-urgent`, `request-conversation`, `request-tainted`, `request-action`, `request-answer`, `request-option`, `request-approve-warning`, `request-text`, `request-send`, `request-snooze`, `request-snooze-for`, `request-dismiss`, `request-error`.
 - Two-factor and web access: the ids listed in `packages/e2e/tests/twofa-ui.spec.ts` and `profile-web`, `web-warning`, `web-confirm`, `web-tag`.
 
 ## 2. Mobile app (iOS, native): later phase, not v1

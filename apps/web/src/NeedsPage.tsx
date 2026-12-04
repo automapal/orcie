@@ -1,0 +1,180 @@
+// Needs you (web-ui-parity U6, spec 05): what agents asked the owner, with answer buttons, plus overdue promises. Adapted under
+// D38 from the earlier Orcie "Requests from agents" dialog and its request cards: plain JSX and CSS classes only. All request
+// text is the agent's, so it is shown as plain text. A tainted request is labelled, and an approval gets a warning by Approve.
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { ApiError, SignedOutError, type Api } from "./api";
+import { Avatar } from "./Avatar";
+import { REQUEST_LIMITS, type PromiseView, type RequestView } from "./contract";
+import { ago } from "./relativeTime";
+
+export type NeedsTab = "open" | "snoozed" | "fyi" | "history";
+const TABS: readonly { id: NeedsTab; label: string }[] = [
+  { id: "open", label: "Open" }, { id: "snoozed", label: "Snoozed" }, { id: "fyi", label: "For your information" }, { id: "history", label: "Done" },
+];
+const SNOOZES: readonly { minutes: number; label: string }[] = [{ minutes: 60, label: "1 hour" }, { minutes: 240, label: "4 hours" }, { minutes: 1440, label: "1 day" }, { minutes: 10080, label: "1 week" }];
+
+export function needsErrorText(e: unknown): string {
+  if (e instanceof ApiError) {
+    if (e.status === 409) return "That request was already answered or closed.";
+    if (e.status === 404) return "That request no longer exists.";
+    if (e.status === 501) return "This server can't show requests yet.";
+    if (e.code === "2fa_required") return "Confirm with your two-factor code first.";
+    if (e.status === 400) return "That answer wasn't accepted. Check it and try again.";
+  }
+  return "Something went wrong. Try again.";
+}
+
+/** What the owner answered, in words. */
+export function answerWords(r: RequestView): string {
+  if (!r.answer) return r.state === "dismissed" ? "Dismissed" : r.state === "expired" ? "Expired" : "";
+  if ("text" in r.answer) return `You wrote: ${r.answer.text}`;
+  const o = r.options?.[r.answer.option];
+  if (r.kind === "approval") return r.answer.option === 0 ? "You approved" : "You denied";
+  return o ? `You chose: ${o}` : "Answered";
+}
+
+export function NeedsPage({ api, agents, changes, onOpenConversation, onSignedOut, onBack, onCount }: {
+  api: Api;
+  agents: readonly { id: string; name: string }[];
+  /** Bumps on every `request` stream event, so the list reloads. */
+  changes: number;
+  onOpenConversation: (id: string) => void;
+  onSignedOut: () => void;
+  onBack?: (() => void) | undefined;
+  onCount: (openCount: number) => void;
+}) {
+  const [tab, setTab] = useState<NeedsTab>("open");
+  const [list, setList] = useState<RequestView[]>([]);
+  const [overdue, setOverdue] = useState<PromiseView[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const name = (id: string) => agents.find((a) => a.id === id)?.name ?? id;
+
+  const load = useCallback(async (t: NeedsTab) => {
+    setError(undefined);
+    try {
+      const r = await api.requests({ state: t });
+      setList(r.requests); onCount(r.openCount);
+    } catch (e) {
+      if (e instanceof SignedOutError) { onSignedOut(); return; }
+      setError(needsErrorText(e)); setList([]);
+    } finally { setLoading(false); }
+    if (t === "open") {
+      try { setOverdue((await api.promises({})).filter((p) => p.overdue)); } catch { setOverdue([]); }
+    }
+  }, [api, onSignedOut, onCount]);
+  useEffect(() => { setLoading(true); void load(tab); }, [tab, changes, load]);
+
+  async function act(f: () => Promise<RequestView | undefined>): Promise<string | undefined> {
+    try { await f(); await load(tab); return undefined; }
+    catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return undefined; } return needsErrorText(e); }
+  }
+
+  return (
+    <section className="admin needs-page" data-testid="needs-page" aria-label="Needs you">
+      <h1 className="org-title">
+        {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}
+        Needs you
+      </h1>
+      <p className="admin-note">Questions and approvals from your agents. Your answer goes back into the conversation it came from. Nothing an agent asks for happens until you answer here.</p>
+      <div className="audit-filters" role="tablist" aria-label="Requests">
+        {TABS.map((t) => (
+          <button key={t.id} type="button" role="tab" className="chip" data-testid="needs-tab" data-tab={t.id} aria-selected={tab === t.id} aria-pressed={tab === t.id} onClick={() => setTab(t.id)}>{t.label}</button>
+        ))}
+      </div>
+      {error ? <p className="error" role="alert" data-testid="needs-error">{error}</p> : null}
+      {!loading && !error && list.length === 0 ? <p className="admin-note" data-testid="needs-empty">{tab === "open" ? "Nothing needs you right now." : "Nothing here."}</p> : null}
+      <ol className="needs-list">
+        {list.map((r) => <RequestCard key={r.id} r={r} agentName={name(r.agentId)} onOpenConversation={onOpenConversation} act={act} api={api} />)}
+      </ol>
+      {tab === "open" && overdue.length > 0 ? (
+        <>
+          <h2 className="plans-h">Overdue promises</h2>
+          <ol className="needs-list" data-testid="needs-overdue">
+            {overdue.map((p) => (
+              <li key={p.id} className="req-card overdue" data-testid="needs-promise">
+                <div className="req-head"><Avatar name={name(p.agentId)} size="sm" /><b>{name(p.agentId)}</b><span className="req-meta">promised{p.dueAt ? `, due ${ago(p.dueAt)}` : ""}</span></div>
+                <p className="req-title">{p.text}</p>
+              </li>
+            ))}
+          </ol>
+        </>
+      ) : null}
+    </section>
+  );
+}
+
+function RequestCard({ r, agentName, onOpenConversation, act, api }: {
+  r: RequestView; agentName: string; onOpenConversation: (id: string) => void; api: Api;
+  act: (f: () => Promise<RequestView | undefined>) => Promise<string | undefined>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const [text, setText] = useState("");
+  const [snooze, setSnooze] = useState(false);
+  const open = r.state === "open" || r.state === "snoozed";
+  async function run(f: () => Promise<RequestView | undefined>) {
+    setBusy(true); setError(undefined);
+    const err = await act(f);
+    setBusy(false); if (err) setError(err);
+  }
+  function sendText(e: FormEvent) {
+    e.preventDefault();
+    const t = text.trim();
+    if (t && t.length <= REQUEST_LIMITS.answerTextMax) void run(() => api.answerRequest(r.id, { text: t }));
+  }
+  const canText = open && (r.kind === "input" || r.kind === "decision");
+  return (
+    <li className={`req-card urg-${r.urgency}${r.tainted ? " tainted" : ""}`} data-testid="request-card" data-id={r.id} data-kind={r.kind} data-state={r.state}>
+      <div className="req-head">
+        <Avatar name={agentName} size="sm" />
+        <b>{agentName}</b>
+        <span className="req-meta">
+          #{r.id} · {r.kind === "approval" ? "asks for approval" : r.kind === "fyi" ? "for your information" : r.kind === "decision" ? "asks you to choose" : "asks"} · {ago(r.createdAt)}
+          {r.urgency === "high" ? <span className="req-urgent" data-testid="request-urgent"> · urgent</span> : null}
+        </span>
+        <button type="button" className="gs-link" data-testid="request-conversation" onClick={() => onOpenConversation(r.conversationId)}>Open conversation</button>
+      </div>
+      {r.tainted ? <p className="req-taint" data-testid="request-tainted">Made while handling a member's message or a web page. Check it before you act on it.</p> : null}
+      <p className="req-title">{r.title}</p>
+      {r.body ? <p className="req-body">{r.body}</p> : null}
+      {r.kind === "approval" && r.action ? (
+        <div className="req-action"><span>It wants to:</span><code data-testid="request-action">{r.action}</code></div>
+      ) : null}
+      {r.state === "snoozed" && r.snoozedUntil ? <p className="req-meta">Snoozed, back {ago(r.snoozedUntil)}</p> : null}
+      {r.kind === "approval" && r.expiresAt && open ? <p className="req-meta">Expires {ago(r.expiresAt)}</p> : null}
+      {!open ? <p className="req-answer" data-testid="request-answer">{answerWords(r)}{r.grant ? (r.grant.used ? " · used" : ` · not used yet, expires ${ago(r.grant.expiresAt)}`) : ""}</p> : null}
+      {open && r.kind !== "fyi" ? (
+        <div className="req-options">
+          {(r.options ?? []).map((o, i) => (
+            <button key={i} type="button" className={r.kind === "approval" ? (i === 0 ? "primary" : "danger") : ""} data-testid="request-option" data-option={i} disabled={busy}
+              onClick={() => void run(() => api.answerRequest(r.id, { option: i }))}>{r.kind === "approval" ? (i === 0 ? "Approve" : "Deny") : o}</button>
+          ))}
+          {r.kind === "approval" && r.tainted ? <span className="req-warn" data-testid="request-approve-warning">Asked after reading untrusted text: approve only if you asked for this yourself.</span> : null}
+        </div>
+      ) : null}
+      {canText ? (
+        <form className="req-text" onSubmit={sendText}>
+          <input data-testid="request-text" value={text} maxLength={REQUEST_LIMITS.answerTextMax} placeholder={r.kind === "decision" ? "Or answer in your own words" : "Your answer"} aria-label="Your answer" onChange={(e) => setText(e.target.value)} disabled={busy} />
+          <button type="submit" data-testid="request-send" disabled={busy || text.trim() === ""}>Send</button>
+        </form>
+      ) : null}
+      {open ? (
+        <div className="req-tools">
+          {r.state === "open" ? (
+            snooze ? (
+              <span className="req-snooze" role="group" aria-label="Snooze for">
+                {SNOOZES.map((s) => <button key={s.minutes} type="button" className="gs-link" data-testid="request-snooze-for" disabled={busy} onClick={() => void run(() => api.snoozeRequest(r.id, s.minutes))}>{s.label}</button>)}
+                <button type="button" className="gs-link" onClick={() => setSnooze(false)}>Cancel</button>
+              </span>
+            ) : <button type="button" className="gs-link" data-testid="request-snooze" onClick={() => setSnooze(true)}>Snooze…</button>
+          ) : null}
+          <button type="button" className="gs-link" data-testid="request-dismiss" disabled={busy} onClick={() => void run(() => api.dismissRequest(r.id))}>Dismiss</button>
+        </div>
+      ) : r.kind === "fyi" && r.state === "fyi" ? (
+        <div className="req-tools"><button type="button" className="gs-link" data-testid="request-dismiss" disabled={busy} onClick={() => void run(() => api.dismissRequest(r.id))}>Dismiss</button></div>
+      ) : null}
+      {error ? <p className="error" role="alert" data-testid="request-error">{error}</p> : null}
+    </li>
+  );
+}

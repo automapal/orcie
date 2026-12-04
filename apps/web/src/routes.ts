@@ -9,6 +9,7 @@ export type Location =
   | { kind: "settings" }
   | { kind: "org" }
   | { kind: "audit" }
+  | { kind: "needs" }
   | { kind: "reminders"; agentId: string | undefined }
   | { kind: "unknown" };
 
@@ -29,6 +30,7 @@ export function parseLocation(pathname: string): Location {
   if (parts.length === 1 && parts[0] === "settings") return { kind: "settings" };
   if (parts.length === 1 && parts[0] === "org") return { kind: "org" };
   if (parts.length === 1 && parts[0] === "audit") return { kind: "audit" };
+  if (parts.length === 1 && parts[0] === "needs") return { kind: "needs" };
   if (parts[0] === "reminders" && parts.length <= 2) {
     if (parts.length === 1) return { kind: "reminders", agentId: undefined };
     let a: string;
@@ -57,6 +59,7 @@ export function formatLocation(loc: Location): string {
   if (loc.kind === "settings") return "/settings";
   if (loc.kind === "org") return "/org";
   if (loc.kind === "audit") return "/audit";
+  if (loc.kind === "needs") return "/needs";
   if (loc.kind === "reminders") {
     if (loc.agentId === undefined) return "/reminders";
     if (!isValidId(loc.agentId)) throw new Error("invalid agent id");

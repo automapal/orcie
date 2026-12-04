@@ -13,3 +13,5 @@ export type { PersonView, PersonState, SessionView, AuthMethods, GoogleSettings,
 export type { AuditEntry, AuditListBody, ReminderView, PromiseView } from "@orcie/contract";
 export { REMINDER_LIMITS, PROMISE_LIMITS } from "@orcie/contract";
 export type { AutonomyLevel, PauseState, ActivityEntry } from "@orcie/contract";
+export type { RequestView, RequestKind, RequestState, RequestUrgency, RequestAnswer } from "@orcie/contract";
+export { REQUEST_LIMITS } from "@orcie/contract";

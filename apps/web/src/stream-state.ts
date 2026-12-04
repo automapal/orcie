@@ -20,6 +20,8 @@ export interface StreamState {
   readonly revoked: boolean;
   /** Pause all (U8), from the owner-only `pause` event; undefined until one arrives (the app reads GET /api/pause first). */
   readonly pause?: { readonly paused: boolean; readonly since?: string } | undefined;
+  /** Needs you (U6), from the owner-only `request` event: the bell count, and a counter that pages watch to reload. */
+  readonly needs?: { readonly openCount: number; readonly changes: number } | undefined;
 }
 
 export interface ActivityCall {
@@ -104,7 +106,7 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
     case "pause":
       return { ...base, pause: normalizePauseEvent(ev) };
     case "request":
-      return base; // U6 Needs you: the inbox reads this event once it is built
+      return { ...base, needs: { openCount: typeof ev.openCount === "number" && Number.isSafeInteger(ev.openCount) && ev.openCount >= 0 ? ev.openCount : (state.needs?.openCount ?? 0), changes: (state.needs?.changes ?? 0) + 1 } };
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.
       return assertNever(ev);

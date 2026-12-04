@@ -2,7 +2,7 @@
 // everywhere: ids are validated before they reach a path, writes carry the anti-forgery token
 // (from the session body, never a URL), and a 401 anywhere means signed out.
 import {
-  AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type PromiseView, type ReminderView,
+  AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, REQUEST_LIMITS, type PromiseView, type ReminderView,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
   type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
@@ -80,6 +80,49 @@ export function normalizeAudit(v: unknown): AuditEntry[] {
 }
 
 const ISO = (v: unknown): v is string => typeof v === "string" && !Number.isNaN(Date.parse(v));
+
+/** Requests as the page may trust them (U6): known kind, state and urgency, valid ids and times, text cut to the contract limits. */
+export function normalizeRequests(v: unknown): RequestView[] {
+  if (!Array.isArray(v)) return [];
+  const out: RequestView[] = [];
+  const KINDS = ["decision", "approval", "input", "fyi"], STATES = ["open", "snoozed", "answered", "dismissed", "expired", "fyi"], URG = ["low", "normal", "high"];
+  for (const e of v) {
+    if (!e || typeof e !== "object") continue;
+    const r = e as Record<string, unknown>;
+    const id = r["id"], agentId = r["agentId"], conversationId = r["conversationId"], kind = r["kind"], state = r["state"], title = r["title"];
+    if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) continue;
+    if (typeof agentId !== "string" || !isValidId(agentId) || typeof conversationId !== "string" || !isValidId(conversationId)) continue;
+    if (typeof kind !== "string" || !KINDS.includes(kind) || typeof state !== "string" || !STATES.includes(state)) continue;
+    if (typeof title !== "string" || title.trim() === "" || !ISO(r["createdAt"])) continue;
+    const urgency = typeof r["urgency"] === "string" && URG.includes(r["urgency"]) ? r["urgency"] as RequestView["urgency"] : "normal";
+    let options: string[] | undefined;
+    if (kind === "approval") options = ["approve", "deny"];
+    else if (Array.isArray(r["options"])) {
+      const o = (r["options"] as unknown[]).filter((x): x is string => typeof x === "string" && x.trim() !== "").map((x) => x.slice(0, REQUEST_LIMITS.optionMax)).slice(0, REQUEST_LIMITS.optionsMax);
+      if (o.length >= REQUEST_LIMITS.optionsMin) options = o;
+    }
+    const a = r["answer"] as Record<string, unknown> | undefined;
+    const answer: RequestAnswer | undefined = a && typeof a === "object"
+      ? (typeof a["option"] === "number" && Number.isInteger(a["option"]) && a["option"] >= 0 ? { option: a["option"] } : typeof a["text"] === "string" ? { text: a["text"].slice(0, REQUEST_LIMITS.answerTextMax) } : undefined)
+      : undefined;
+    const g = r["grant"] as Record<string, unknown> | undefined;
+    out.push({
+      id, agentId, conversationId, kind: kind as RequestView["kind"], state: state as RequestView["state"], urgency,
+      title: title.slice(0, REQUEST_LIMITS.titleMax), createdAt: r["createdAt"] as string,
+      ...(typeof r["body"] === "string" && r["body"] !== "" ? { body: r["body"].slice(0, REQUEST_LIMITS.bodyMax) } : {}),
+      ...(options ? { options } : {}),
+      ...(kind === "approval" && typeof r["action"] === "string" ? { action: r["action"].slice(0, REQUEST_LIMITS.actionMax) } : {}),
+      ...(r["tainted"] === true ? { tainted: true as const } : {}),
+      ...(ISO(r["expiresAt"]) ? { expiresAt: r["expiresAt"] as string } : {}),
+      ...(ISO(r["snoozedUntil"]) ? { snoozedUntil: r["snoozedUntil"] as string } : {}),
+      ...(answer ? { answer } : {}),
+      ...(ISO(r["answeredAt"]) ? { answeredAt: r["answeredAt"] as string } : {}),
+      ...(g && typeof g === "object" && typeof g["used"] === "boolean" && ISO(g["expiresAt"]) ? { grant: { used: g["used"], expiresAt: g["expiresAt"] as string } } : {}),
+    });
+  }
+  return out;
+}
+export function normalizeOpenCount(v: unknown): number { return typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : 0; }
 
 /** Tool calls as the page may trust them (U11): valid ids, real times, label and summary as short text. */
 export function normalizeActivity(v: unknown): ActivityEntry[] {
@@ -368,6 +411,30 @@ export class Api {
     const qs = p.toString();
     const r = await this.call<{ entries?: unknown }>("GET", `/api/audit${qs ? `?${qs}` : ""}`);
     return normalizeAudit(r?.entries);
+  }
+  /** Owner only (U6): requests in one view, and the open count for the bell. */
+  async requests(q: { state?: "open" | "snoozed" | "history" | "fyi" | "all"; agentId?: string } = {}): Promise<{ requests: RequestView[]; openCount: number }> {
+    const p = new URLSearchParams();
+    if (q.state !== undefined) { if (!["open", "snoozed", "history", "fyi", "all"].includes(q.state)) throw new Error("invalid state"); p.set("state", q.state); }
+    if (q.agentId !== undefined) p.set("agentId", Api.id(q.agentId));
+    const qs = p.toString();
+    const r = await this.call<{ requests?: unknown; openCount?: unknown }>("GET", `/api/requests${qs ? `?${qs}` : ""}`);
+    return { requests: normalizeRequests(r?.requests), openCount: normalizeOpenCount(r?.openCount) };
+  }
+  private static reqId(id: number): number { if (!Number.isSafeInteger(id) || id < 1) throw new Error("invalid request id"); return id; }
+  /** Owner only (U6): one option by position, or free text. */
+  async answerRequest(id: number, answer: RequestAnswer): Promise<RequestView | undefined> {
+    let body: RequestAnswer;
+    if ("option" in answer) { if (!Number.isInteger(answer.option) || answer.option < 0 || answer.option >= REQUEST_LIMITS.optionsMax) throw new Error("invalid option"); body = { option: answer.option }; }
+    else { const t = answer.text.trim(); if (t === "" || t.length > REQUEST_LIMITS.answerTextMax) throw new Error("invalid text"); body = { text: t }; }
+    return normalizeRequests([await this.call("POST", `/api/requests/${Api.reqId(id)}/answer`, body)])[0];
+  }
+  async snoozeRequest(id: number, minutes: number): Promise<RequestView | undefined> {
+    if (!Number.isInteger(minutes) || minutes < REQUEST_LIMITS.snoozeMinMinutes || minutes > REQUEST_LIMITS.snoozeMaxMinutes) throw new Error("invalid minutes");
+    return normalizeRequests([await this.call("POST", `/api/requests/${Api.reqId(id)}/snooze`, { minutes })])[0];
+  }
+  async dismissRequest(id: number): Promise<RequestView | undefined> {
+    return normalizeRequests([await this.call("POST", `/api/requests/${Api.reqId(id)}/dismiss`, {})])[0];
   }
   /** Owner only (U11): tool calls, newest first. */
   async activity(q: { limit?: number; before?: number; agentId?: string; conversationId?: string; replySeq?: number } = {}): Promise<ActivityEntry[]> {

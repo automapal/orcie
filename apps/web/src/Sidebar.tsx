@@ -67,7 +67,7 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
   return hit ? [hit, ...items.filter((c) => c.id !== id)] : items;
 }
 
-export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, pauseControl , onQuickSwitch}: {
+export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, pauseControl, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0 }: {
   conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void;
   onNewAgent?: () => void; onNewRoom?: () => void; hrDmId?: string | undefined; onSetUpTwoFactor?: (() => void) | undefined;
   /** Owner only: the People and Settings pages. */
@@ -81,6 +81,8 @@ export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNew
   onOpenReminders?: (() => void) | undefined; remindersOpen?: boolean;
   /** Owner only: Pause all (U8), first in the footer tools. */
   pauseControl?: ReactElement | undefined;
+  /** Owner only: the Needs you bell (U6) with the open count. */
+  onOpenNeeds?: (() => void) | undefined; needsOpen?: boolean; needsCount?: number;
   /** U9: Ctrl+K opens the quick switcher instead of focusing the filter box. */
   onQuickSwitch?: (() => void) | undefined;
   agents?: readonly SidebarAgent[]; workingIn?: ReadonlySet<string>; live?: boolean;
@@ -131,6 +133,13 @@ export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNew
         {total > 0 ? <span className="unread-total"> · <span data-testid="unread-total">{total}</span> unread</span> : <span className="unread-total" hidden><span data-testid="unread-total">0</span></span>}
       </p>
       <div className="sidebar-tools" role="toolbar" aria-label="Workspace tools">
+          {onOpenNeeds ? (
+            <button type="button" className={`icon-tool needs-bell${needsCount > 0 ? " alert" : ""}`} data-testid="open-needs" aria-current={needsOpen ? "page" : undefined}
+              title={needsCount > 0 ? `${needsCount} ${needsCount === 1 ? "request needs" : "requests need"} you` : "Needs you: requests from agents (nothing waiting)"}
+              aria-label={needsCount > 0 ? `Needs you, ${needsCount} waiting` : "Needs you"} onClick={onOpenNeeds}>
+              <Icon name="bell" />{needsCount > 0 ? <span className="bell-count" data-testid="needs-count">{needsCount > 99 ? "99+" : needsCount}</span> : null}
+            </button>
+          ) : null}
           {pauseControl ?? null}
           {onOpenPage ? <IconButton icon="people" label="People and access" testId="open-people" current={page === "people"} onClick={() => onOpenPage("people")} /> : null}
           {onOpenReminders ? <IconButton icon="clock" label="Reminders and promises" testId="open-reminders" current={!!remindersOpen} onClick={onOpenReminders} /> : null}
