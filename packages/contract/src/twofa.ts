@@ -1,10 +1,10 @@
 // Owner two-factor, TOTP (spec 04 section 2). All routes need a signed-in owner session; they work before the second factor.
 
-/** GET /api/2fa. */
+/**
+ * GET /api/2fa: details for the 2FA screens only. Which screen to show (required, enrolled, passed) comes from GET /api/session
+ * alone, so the gate and the UI read one answer. After a 403 `2fa_required`, fetch the session again and follow it.
+ */
 export interface TwoFactorStatus {
-  readonly enrolled: boolean;
-  readonly required: boolean;
-  readonly passed: boolean;
   /** Unused recovery codes; 0 when not enrolled. Warn at 2 or fewer. */
   readonly recoveryCodesLeft: number;
 }
