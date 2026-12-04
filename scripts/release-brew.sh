@@ -54,11 +54,11 @@ if [ "$(printf '%s' "$defs" | sed 's/[[:space:]]*$//')" != "export const VAULT_E
   fi
 fi
 
-# A push that must not ship yet says "do not release" in its message; that holds every release after it until a later push lifts it.
-range="${last_src:+$last_src..}$sha"
-held="$(git log --format='%h %s%n%b' "$range" 2>/dev/null | grep -i -m1 'do not release' || true)"
-lifted="$(git log --format='%b%s' "$range" 2>/dev/null | grep -i -m1 'release ok' || true)"
-if [ -n "$held" ] && [ -z "$lifted" ] && [ "${1:-}" != "--force" ]; then echo "Held: a push since the last release says 'do not release'."; exit 0; fi
+# A push that must not ship yet has a line in its message that starts with "do not release"; a later push with a line
+# starting "release ok" lifts it. The newest such line in the range decides. Only a line's start counts, so a message
+# that merely mentions the phrase mid-sentence does not hold anything.
+marker="$(git log --format='%B' "$range" 2>/dev/null | grep -i -m1 -E '^[[:space:]]*(do not release|release ok)' || true)"
+if grep -qi 'do not release' <<<"$marker" && [ "${1:-}" != "--force" ]; then echo "Held: a push since the last release says 'do not release'."; exit 0; fi
 
 IFS=. read -r ma mi pa <<<"${last_ver:-0.0.0}"; ver="$ma.$mi.$((pa + 1))"
 
