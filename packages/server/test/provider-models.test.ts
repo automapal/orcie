@@ -131,7 +131,7 @@ describe("P0 over HTTP", () => {
     expect(msgs.filter((m) => m.senderRole === "system" && /no longer exists at its provider/.test(m.text))).toHaveLength(1);
   });
 
-  it("provider_signed_out: appears and clears with a stream event each way; paused wins; the refused turn's notice carries the code", async () => {
+  it("provider_signed_out: appears and clears with a stream event each way; sent while paused too; the refused turn's notice carries the code", async () => {
     const { claude, call } = await boot();
     const ada = await (await call("POST", "/api/agents", { name: "Ada", providerId: "claude" })).json() as { id: string; dmId: string };
     const status = async () => ((await (await call("GET", "/api/agents")).json()) as { agents: Array<{ id: string; status: string; paused?: true }> }).agents.find((a) => a.id === ada.id)!;
@@ -154,9 +154,9 @@ describe("P0 over HTTP", () => {
     await srv!.idle();
     const msgs = ((await (await call("GET", `/api/conversations/${ada.dmId}/messages?limit=50`)).json()) as { messages: Array<{ senderRole: string; noticeCode?: string }> }).messages;
     expect(msgs.filter((m) => m.senderRole === "system" && m.noticeCode === "provider_signed_out")).toHaveLength(1);
-    // Paused wins; resuming shows the provider state again.
+    // Paused too: the status stays provider_signed_out; the pause shows from `paused` (the page puts it first).
     expect((await call("POST", `/api/agents/${ada.id}/pause`, {})).status).toBe(200);
-    expect(await status()).toMatchObject({ status: "idle", paused: true });
+    expect(await status()).toMatchObject({ status: "provider_signed_out", paused: true });
     expect((await call("POST", `/api/agents/${ada.id}/resume`, {})).status).toBe(200);
     expect((await status()).status).toBe("provider_signed_out");
     // Signed in again: cleared, with an event.

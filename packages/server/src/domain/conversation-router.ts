@@ -53,7 +53,7 @@ export interface Router {
   stop(agentId: string): boolean;
   /**
    * "working" while any turn of the agent runs (web-ui design §8.2); else `provider_signed_out` while its provider isn't signed
-   * in and the agent isn't paused (paused wins, lead's ruling on P0); else "idle".
+   * in, paused or not (lead's ruling: the page shows the pause first, from the pause state); else "idle".
    */
   status(agentId: string): "idle" | "working" | "provider_signed_out";
   /** Publishes the agent's current status, for a change the router doesn't see (provider sign-in, pause, resume). */
@@ -96,7 +96,7 @@ export function createRouter(d: RouterDeps): Router {
   const running = new Map<string, Map<string, number>>(); // agent -> conversation -> turns running there now
   const workingIn = (agentId: string) => [...(running.get(agentId)?.keys() ?? [])].sort();
   const statusOf = (agentId: string): "idle" | "working" | "provider_signed_out" =>
-    running.has(agentId) ? "working" : d.providerSignedOut?.(agentId) && blocked(agentId) !== "paused" ? "provider_signed_out" : "idle";
+    running.has(agentId) ? "working" : d.providerSignedOut?.(agentId) ? "provider_signed_out" : "idle";
   const publishStatus = (agentId: string) => {
     d.store.publishEvent({ type: "agent", agentId, status: statusOf(agentId), workingIn: workingIn(agentId) });
   };
