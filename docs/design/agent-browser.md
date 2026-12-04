@@ -55,6 +55,8 @@ Status: requested by the owner ("I need that capability"); priority before L2. S
 
 **Tests before shipping.** A container check like `containers.spec.ts` for the sidecar: non-root, read-only root, no capabilities, `no-new-privileges`, the seccomp file applied, memory equal to swap, no published port, nothing listening on TCP inside, and no Claude or agent token in its environment. It also checks that the sidecar mounts only `/browser`, that the agent container has no browser mount at all, and that `chrome://sandbox` reports the sandbox on, on Linux and on a Mac.
 
+**Disk bound (lead ruling with QA, 2026-12-04).** Downloads are denied in v1: set in Chromium's startup prefs or policy and again by the sidecar over CDP before the first page loads, on every start and restart. The HTTP cache is capped with `--disk-cache-size`. The server checks the size of `<data>/browser/<agent>` and the agent's storage every 10 s; over the per-agent limit (a setting, default 1 GB for the browser) it stops the sidecar or agent, audits it and tells the owner, keeping the profile. Below about 2 GB free on the host disk it stops every sidecar. A folder it cannot read counts as over the limit. `--storage-opt size=` is added where the driver supports it.
+
 **Browser hold (`BROWSER_AVAILABLE = false`) lifts only when all three are done:** the Linux CI proof that Chromium's sandbox is on, the AppArmor decision, and the disk quota (L1.9 gap above).
 
 ### B2 as built (commander, on the owner's word "legacy already has the browser; add it")
