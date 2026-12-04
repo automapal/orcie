@@ -70,6 +70,7 @@ export const BROWSER_LIVE_REPLACED = 4001;
 export type BrowserRefusal = "browser_off" | "browser_down" | "not_holding" | "bad_body";
 
 // B4, the agent's side (platform tool, not an HTTP route): request_browser_help {reason} marks help pending, notifies the owner
-// in the conversation of the agent's current turn with "Take control", and waits until the owner hands back (the note is the
-// tool's result) or cancels. Refused during a tainted turn (spec 07.1, 07.8); every browser call taints the turn, so the agent
-// asks before it browses in that turn, or in its next turn.
+// in the conversation of the agent's current turn, and waits until the owner hands back (the note is the tool's result).
+// D45: allowed in a tainted turn, but then the reason is dropped everywhere (message, sidecar, `helpReason`, audit): the owner
+// sees only "<agent> needs help in its browser on <host>". One pending request per agent; at most 6 a day reach the owner, then
+// the tool error `help_limit`. Audited `browser.help`, detail "tainted" for a tainted turn.

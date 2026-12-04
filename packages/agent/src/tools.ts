@@ -29,7 +29,7 @@ export const TOOLS: readonly ToolDef[] = [
     inputSchema: { type: "object", properties: { id: str("Promise id.", 40) }, required: ["id"], additionalProperties: false } },
   { name: "promise_cancel", description: "Cancel one of your open promises that no longer applies.",
     inputSchema: { type: "object", properties: { id: str("Promise id.", 40) }, required: ["id"], additionalProperties: false } },
-  { name: "request_browser_help", description: "Only if you have your own browser. Ask the owner to take over your browser, for a sign-in, a CAPTCHA or a payment you must not do yourself, and wait for them to hand it back. It is refused once you have read a web page in this turn, so ask before you browse, or in your next turn. Returns the owner's note; if they haven't finished, call it again to keep waiting.",
+  { name: "request_browser_help", description: "Only if you have your own browser. Ask the owner to take over your browser, for a sign-in, a CAPTCHA or a payment you must not do yourself, and wait for them to hand it back. Once you have browsed in this turn, the owner sees only that you need help and on which site, not your reason. At most 6 requests a day. Returns the owner's note; if they haven't finished, call it again to keep waiting.",
     inputSchema: { type: "object", properties: { reason: str("What you need the owner to do, in one or two sentences.", 500) }, required: ["reason"], additionalProperties: false } },
   { name: "hire_agent", description: "HR only. Hire a new agent when the owner asked for it in your direct message. The platform refuses it otherwise.",
     inputSchema: { type: "object", properties: {

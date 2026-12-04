@@ -302,9 +302,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // the owner to hand back. If the owner has not, the agent is told to call again (the owner is not told twice).
   const browserHelp: BrowserHelp = createBrowserHelp({
     hasBrowser: (agentId) => browserAvailable && !!opts.containers && store.agent(agentId)?.browser === true,
+    agentName: (agentId) => store.agent(agentId)?.name ?? agentId,
+    today: () => clock.now().toISOString().slice(0, 10),
     control: (agentId, cmd, ms) => opts.containers!.browserControl(agentId, cmd, ms).catch(() => undefined),
     tellOwner: (agentId, conversationId, text) => { router.post(agentId, conversationId, text, false); },
-    audit: (agentId) => audit.record({ kind: "browser.help", agentId, detail: "" }, clock.now()),
+    audit: (agentId, tainted) => audit.record({ kind: "browser.help", agentId, detail: tainted ? "tainted" : "" }, clock.now()),
     noteState: (agentId, st) => noteBrowserState(agentId, st),
   });
   const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring, reminders, browserHelp);

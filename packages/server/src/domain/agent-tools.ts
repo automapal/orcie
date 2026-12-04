@@ -6,9 +6,8 @@ import { flatten, line, neutralize, QUOTED_DATA_HEADER } from "./memory-block.js
 /** Tools refused during a tainted turn (spec 04.5): they read or write the owner's private memory and conversations. */
 export const GATED: ReadonlySet<string> = new Set(["remember", "recall", "read_room", "hire_agent", "create_room",
   // Reminders and promises (spec 03.3-03.4): refused while handling untrusted input.
-  "remind_me", "list_reminders", "cancel_reminder", "promise_add", "promise_list", "promise_done", "promise_cancel",
-  // Asking the owner for help in the browser (B4, spec 07.1, 07.8): a page could otherwise make the agent page the owner.
-  "request_browser_help"]);
+  "remind_me", "list_reminders", "cancel_reminder", "promise_add", "promise_list", "promise_done", "promise_cancel"]);
+// request_browser_help is not gated (D45): in a tainted turn it reaches the owner without the agent's words; see browser-state.ts.
 
 /** B4: asks the owner to take over the agent's browser and waits for the hand-back; see server.ts. */
 export type BrowserHelp = (ctx: ToolContext, reason: string) => Promise<string>;

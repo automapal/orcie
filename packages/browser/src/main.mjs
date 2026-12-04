@@ -255,7 +255,7 @@ const view = () => ({ ...control });
 async function command(c) {
   switch (c.cmd) {
     case "state": { const a = isActive(); return { ...(await pageInfo()), control: view(), active: a.active, reason: a.reason, session: session.id, since: session.since, lastCommandAt: session.lastCmd || null }; }
-    case "request": startIfIdle(); Object.assign(control, { pending: true, reason: String(c.reason ?? "").slice(0, 500) || "help needed", note: null }); return view();
+    case "request": startIfIdle(); Object.assign(control, { pending: true, reason: String(c.reason ?? "").slice(0, 500) || null, note: null }); return view(); // D45: no reason from a tainted turn
     case "wait": {
       if (control.holder === "agent" && !control.pending) return view();
       const ms = Math.min(Math.max(Number(c.timeout) || 900, 1), 3600) * 1000;
