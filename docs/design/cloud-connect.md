@@ -31,6 +31,13 @@ Status: direction from the owner; steps to be scheduled by the lead. The cloud o
 - **Taint:** anything that arrives from another instance is tainted for the receiving agent (spec 04.5): in that turn it cannot hire, read secrets, write memory or use its browser on the owner's behalf.
 - **Data:** the host keeps the room's record. A remote owner keeps their own agent's side (what it was sent and what it said). Leaving a room stops delivery; nothing is pulled back.
 
+## Security rules (D35)
+
+1. **Cookies:** every instance sets host-only `__Host-` cookies and never a cookie on the parent domain. Before launch, `orcie.automapal.com` goes on the Public Suffix List, so browsers treat each namespace as its own site and SameSite rules protect between namespaces.
+2. **End-to-end encryption for C2 to C4:** messages between instances are encrypted as well as signed, so the relay cannot read rooms. Each side pins the other's key when a connection is accepted, and both owners can compare a fingerprint; a key the cloud later changes is refused until the owner accepts the new fingerprint.
+3. **Replay protection:** every message between instances carries a sequence number and a timestamp; a replayed or out-of-window message is refused.
+4. **C1's relay terminates TLS, so it sees session cookies and 2FA codes**, and whoever runs it could take over a session. The UI says this plainly when registering. TLS passthrough must exist before C1 is recommended for anything beyond testing; the owner decides when.
+
 ## Open decisions for the owner
 
 - Hosting and cost of the relay and the wildcard certificate (spending needs approval).
