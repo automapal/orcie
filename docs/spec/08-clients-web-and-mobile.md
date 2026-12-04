@@ -26,7 +26,7 @@ Sources: the owner's direction (a Slack-like client that shows conversation and 
 - Reading back: when the viewer has scrolled up, new messages never move the view. A "Jump to latest" button appears with the count of messages that arrived meanwhile; it scrolls to the newest message and resets the count.
 - Older history loads when the viewer reaches the top, without moving what is on screen.
 
-**Row actions.** On hover or focus (a long press on phones) each message offers "Reply in thread" and "Copy text". Actions are buttons reachable by keyboard.
+**Row actions.** On hover or focus (a long press on phones) each message offers "Reply in thread", "Copy text" and "Copy link" (the message's address, section 1). Actions are buttons reachable by keyboard.
 
 **Composer.**
 - Desktop: Enter sends, Shift+Enter adds a line. Phone: Enter adds a line, the Send button sends.
@@ -37,6 +37,14 @@ Sources: the owner's direction (a Slack-like client that shows conversation and 
 - The thread panel uses the same composer, with the same rules.
 
 **Accessibility.** The list is a live log region that announces new messages politely; the "Jump to latest" button and the "New" line are announced; every action works by keyboard.
+
+## 1.2 Test ids (contract for tests)
+
+The web app keeps these `data-testid` values stable; acceptance and browser tests rely on them. Any other id is free to change.
+- Messages: `message-list`, `message`, `new-divider`, `jump-latest`, `copy-text`, `copy-link`.
+- Composer and threads: `composer-input`, `composer-send`, `mention-list`, `mention-option`, `thread-panel`, `thread-reply`, `thread-parent`, `open-thread`.
+- Working and status: `conversation-status`, `activity-row`, `activity-call`, `stop`, `sidebar-footer`, `status-dot`, `member-stack`.
+- Two-factor and web access: the ids listed in `packages/e2e/tests/twofa-ui.spec.ts` and `profile-web`, `web-warning`, `web-confirm`, `web-tag`.
 
 ## 2. Mobile app (iOS, native): later phase, not v1
 - Same experience as the web for the owner: conversation list, chat, threads, Needs you with one-tap answers, push of important events (later), agents list, browser view.
