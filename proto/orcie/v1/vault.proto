@@ -7,6 +7,15 @@ import "orcie/v1/options.proto";
 // The owner's password vault (spec 07.2, D37). Owner-only routes; agents reach it only through the
 // vault_list and vault_get tools, for services the owner granted them. A secret is never returned by
 // any route: only an agent's vault_get returns it, and every get is audited.
+//
+// The switch: VAULT_ENABLED in packages/server/src/vault-flag.ts, one literal line, with no environment
+// or settings override. While it is false the owner routes work (entries and grants can be set up), and
+// both agent tools are refused with "the vault is not switched on yet", audited as vault.off. Turning it
+// on is its own one-line commit; the release script then holds until the hook test and a fresh Mac run
+// pass.
+//
+// Grants are kept by agent id. Laying off an agent removes all of its grants (the entries stay), so an
+// agent hired later under the same name, which always gets a new id, starts with none.
 
 // One entry as the owner sees it. No secret, no secret length.
 message VaultEntryView {
@@ -52,7 +61,7 @@ message VaultGrants {
 }
 
 // Refusals on the vault routes, as {error}.
-// - secret_too_short (409): granting a secret under 8 characters, or shortening a granted one.
+// - secret_too_short (400): granting a secret under 8 characters, or shortening a granted one.
 // - duplicate_service (409): another entry has this service name.
 // - not_found (404), bad_request (400).
 message VaultRefusal {
@@ -65,4 +74,30 @@ message ToolDecision {
   bool allow = 1 [(rules).required = true];
   // Why a call was refused, for the agent; never holds a secret.
   optional string reason = 2;
+}
+
+// Agent tool vault_list {}: the entries granted to the calling agent, never a secret. Refused in a
+// tainted turn (D30), like every gated tool.
+message VaultToolEntry {
+  string service = 1 [(rules).required = true];
+  string account = 2 [(rules).required = true];
+  optional string url = 3;
+}
+message VaultToolList {
+  repeated VaultToolEntry entries = 1;
+}
+
+// Agent tool vault_get {service}: the one entry, with its secret, if it is granted to the calling agent
+// (matched case-insensitively on service). Refused in a tainted turn, for an entry not granted, and for a
+// short secret. A refusal never says whether the service exists. Every get, allowed or refused, is
+// audited as vault.get without the value. From this call on, for the rest of the turn: web and browser
+// calls may reach only the url's host (none without a url); Bash, file writes and remember are refused
+// (vault.egress_refused); the provider session is never resumed; the secret is redacted from all output.
+// A call counts as finished only at its tool_result in the stream or when the CLI exits after the
+// sweep; a PostToolUse report is only a hint.
+message VaultToolGet {
+  string service = 1 [(rules).required = true];
+  string account = 2 [(rules).required = true];
+  string secret = 3 [(rules).required = true];
+  optional string url = 4;
 }

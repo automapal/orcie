@@ -11,7 +11,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file orcie/v1/vault.proto.
  */
 export const file_orcie_v1_vault: GenFile = /*@__PURE__*/
-  fileDesc("ChRvcmNpZS92MS92YXVsdC5wcm90bxIIb3JjaWUudjEikgIKDlZhdWx0RW50cnlWaWV3EisKAmlkGAEgASgJQh+KtRgbEhdedl9bQS1aYS16MC05Xy1dezgsMzJ9JCABEj0KB3NlcnZpY2UYAiABKAlCLIq1GCgSJF5bQS1aYS16MC05XVtBLVphLXowLTkgLl9AKy1dezAsNjN9JCABEhcKB2FjY291bnQYAyABKAlCBoq1GAIgARIQCgN1cmwYBCABKAlIAIgBARISCgpncmFudGVkX3RvGAUgAygJEhUKBXNob3J0GAYgASgIQgaKtRgCIAESGgoKY3JlYXRlZF9hdBgHIAEoCUIGirUYAiABEhoKCnVwZGF0ZWRfYXQYCCABKAlCBoq1GAIgAUIGCgRfdXJsIjYKCVZhdWx0TGlzdBIpCgdlbnRyaWVzGAEgAygLMhgub3JjaWUudjEuVmF1bHRFbnRyeVZpZXciwQEKEFZhdWx0RW50cnlDcmVhdGUSPQoHc2VydmljZRgBIAEoCUIsirUYKBIkXltBLVphLXowLTldW0EtWmEtejAtOSAuX0ArLV17MCw2M30kIAESFwoHYWNjb3VudBgCIAEoCUIGirUYAiABEhYKBnNlY3JldBgDIAEoCUIGirUYAiABEjUKA3VybBgEIAEoCUIjirUYHxIdXmh0dHBzOi8vW15ccy9dezEsMjUzfSgvLiopPyRIAIgBAUIGCgRfdXJsIpYBChBWYXVsdEVudHJ5VXBkYXRlEhQKB2FjY291bnQYASABKAlIAIgBARITCgZzZWNyZXQYAiABKAlIAYgBARI4CgN1cmwYAyABKAlCJoq1GCISIF4oaHR0cHM6Ly9bXlxzL117MSwyNTN9KC8uKik/KT8kSAKIAQFCCgoIX2FjY291bnRCCQoHX3NlY3JldEIGCgRfdXJsIiAKC1ZhdWx0R3JhbnRzEhEKCWFnZW50X2lkcxgBIAMoCSJiCgxWYXVsdFJlZnVzYWwSUgoFZXJyb3IYASABKAlCQ4q1GD8KEHNlY3JldF90b29fc2hvcnQKEWR1cGxpY2F0ZV9zZXJ2aWNlCglub3RfZm91bmQKC2JhZF9yZXF1ZXN0IAEiRQoMVG9vbERlY2lzaW9uEhUKBWFsbG93GAEgASgIQgaKtRgCIAESEwoGcmVhc29uGAIgASgJSACIAQFCCQoHX3JlYXNvbmIGcHJvdG8z", [file_orcie_v1_options]);
+  fileDesc("ChRvcmNpZS92MS92YXVsdC5wcm90bxIIb3JjaWUudjEikgIKDlZhdWx0RW50cnlWaWV3EisKAmlkGAEgASgJQh+KtRgbEhdedl9bQS1aYS16MC05Xy1dezgsMzJ9JCABEj0KB3NlcnZpY2UYAiABKAlCLIq1GCgSJF5bQS1aYS16MC05XVtBLVphLXowLTkgLl9AKy1dezAsNjN9JCABEhcKB2FjY291bnQYAyABKAlCBoq1GAIgARIQCgN1cmwYBCABKAlIAIgBARISCgpncmFudGVkX3RvGAUgAygJEhUKBXNob3J0GAYgASgIQgaKtRgCIAESGgoKY3JlYXRlZF9hdBgHIAEoCUIGirUYAiABEhoKCnVwZGF0ZWRfYXQYCCABKAlCBoq1GAIgAUIGCgRfdXJsIjYKCVZhdWx0TGlzdBIpCgdlbnRyaWVzGAEgAygLMhgub3JjaWUudjEuVmF1bHRFbnRyeVZpZXciwQEKEFZhdWx0RW50cnlDcmVhdGUSPQoHc2VydmljZRgBIAEoCUIsirUYKBIkXltBLVphLXowLTldW0EtWmEtejAtOSAuX0ArLV17MCw2M30kIAESFwoHYWNjb3VudBgCIAEoCUIGirUYAiABEhYKBnNlY3JldBgDIAEoCUIGirUYAiABEjUKA3VybBgEIAEoCUIjirUYHxIdXmh0dHBzOi8vW15ccy9dezEsMjUzfSgvLiopPyRIAIgBAUIGCgRfdXJsIpYBChBWYXVsdEVudHJ5VXBkYXRlEhQKB2FjY291bnQYASABKAlIAIgBARITCgZzZWNyZXQYAiABKAlIAYgBARI4CgN1cmwYAyABKAlCJoq1GCISIF4oaHR0cHM6Ly9bXlxzL117MSwyNTN9KC8uKik/KT8kSAKIAQFCCgoIX2FjY291bnRCCQoHX3NlY3JldEIGCgRfdXJsIiAKC1ZhdWx0R3JhbnRzEhEKCWFnZW50X2lkcxgBIAMoCSJiCgxWYXVsdFJlZnVzYWwSUgoFZXJyb3IYASABKAlCQ4q1GD8KEHNlY3JldF90b29fc2hvcnQKEWR1cGxpY2F0ZV9zZXJ2aWNlCglub3RfZm91bmQKC2JhZF9yZXF1ZXN0IAEiRQoMVG9vbERlY2lzaW9uEhUKBWFsbG93GAEgASgIQgaKtRgCIAESEwoGcmVhc29uGAIgASgJSACIAQFCCQoHX3JlYXNvbiJcCg5WYXVsdFRvb2xFbnRyeRIXCgdzZXJ2aWNlGAEgASgJQgaKtRgCIAESFwoHYWNjb3VudBgCIAEoCUIGirUYAiABEhAKA3VybBgDIAEoCUgAiAEBQgYKBF91cmwiOgoNVmF1bHRUb29sTGlzdBIpCgdlbnRyaWVzGAEgAygLMhgub3JjaWUudjEuVmF1bHRUb29sRW50cnkicgoMVmF1bHRUb29sR2V0EhcKB3NlcnZpY2UYASABKAlCBoq1GAIgARIXCgdhY2NvdW50GAIgASgJQgaKtRgCIAESFgoGc2VjcmV0GAMgASgJQgaKtRgCIAESEAoDdXJsGAQgASgJSACIAQFCBgoEX3VybGIGcHJvdG8z", [file_orcie_v1_options]);
 
 /**
  * One entry as the owner sees it. No secret, no secret length.
@@ -308,7 +308,7 @@ export const VaultGrantsSchema: GenMessage<VaultGrants, {jsonType: VaultGrantsJs
 
 /**
  * Refusals on the vault routes, as {error}.
- * - secret_too_short (409): granting a secret under 8 characters, or shortening a granted one.
+ * - secret_too_short (400): granting a secret under 8 characters, or shortening a granted one.
  * - duplicate_service (409): another entry has this service name.
  * - not_found (404), bad_request (400).
  *
@@ -323,7 +323,7 @@ export type VaultRefusal = Message<"orcie.v1.VaultRefusal"> & {
 
 /**
  * Refusals on the vault routes, as {error}.
- * - secret_too_short (409): granting a secret under 8 characters, or shortening a granted one.
+ * - secret_too_short (400): granting a secret under 8 characters, or shortening a granted one.
  * - duplicate_service (409): another entry has this service name.
  * - not_found (404), bad_request (400).
  *
@@ -389,4 +389,159 @@ export type ToolDecisionJson = {
  */
 export const ToolDecisionSchema: GenMessage<ToolDecision, {jsonType: ToolDecisionJson}> = /*@__PURE__*/
   messageDesc(file_orcie_v1_vault, 6);
+
+/**
+ * Agent tool vault_list {}: the entries granted to the calling agent, never a secret. Refused in a
+ * tainted turn (D30), like every gated tool.
+ *
+ * @generated from message orcie.v1.VaultToolEntry
+ */
+export type VaultToolEntry = Message<"orcie.v1.VaultToolEntry"> & {
+  /**
+   * @generated from field: string service = 1;
+   */
+  service: string;
+
+  /**
+   * @generated from field: string account = 2;
+   */
+  account: string;
+
+  /**
+   * @generated from field: optional string url = 3;
+   */
+  url?: string | undefined;
+};
+
+/**
+ * Agent tool vault_list {}: the entries granted to the calling agent, never a secret. Refused in a
+ * tainted turn (D30), like every gated tool.
+ *
+ * @generated from message orcie.v1.VaultToolEntry
+ */
+export type VaultToolEntryJson = {
+  /**
+   * @generated from field: string service = 1;
+   */
+  service?: string;
+
+  /**
+   * @generated from field: string account = 2;
+   */
+  account?: string;
+
+  /**
+   * @generated from field: optional string url = 3;
+   */
+  url?: string;
+};
+
+/**
+ * Describes the message orcie.v1.VaultToolEntry.
+ * Use `create(VaultToolEntrySchema)` to create a new message.
+ */
+export const VaultToolEntrySchema: GenMessage<VaultToolEntry, {jsonType: VaultToolEntryJson}> = /*@__PURE__*/
+  messageDesc(file_orcie_v1_vault, 7);
+
+/**
+ * @generated from message orcie.v1.VaultToolList
+ */
+export type VaultToolList = Message<"orcie.v1.VaultToolList"> & {
+  /**
+   * @generated from field: repeated orcie.v1.VaultToolEntry entries = 1;
+   */
+  entries: VaultToolEntry[];
+};
+
+/**
+ * @generated from message orcie.v1.VaultToolList
+ */
+export type VaultToolListJson = {
+  /**
+   * @generated from field: repeated orcie.v1.VaultToolEntry entries = 1;
+   */
+  entries?: VaultToolEntryJson[];
+};
+
+/**
+ * Describes the message orcie.v1.VaultToolList.
+ * Use `create(VaultToolListSchema)` to create a new message.
+ */
+export const VaultToolListSchema: GenMessage<VaultToolList, {jsonType: VaultToolListJson}> = /*@__PURE__*/
+  messageDesc(file_orcie_v1_vault, 8);
+
+/**
+ * Agent tool vault_get {service}: the one entry, with its secret, if it is granted to the calling agent
+ * (matched case-insensitively on service). Refused in a tainted turn, for an entry not granted, and for a
+ * short secret. A refusal never says whether the service exists. Every get, allowed or refused, is
+ * audited as vault.get without the value. From this call on, for the rest of the turn: web and browser
+ * calls may reach only the url's host (none without a url); Bash, file writes and remember are refused
+ * (vault.egress_refused); the provider session is never resumed; the secret is redacted from all output.
+ * A call counts as finished only at its tool_result in the stream or when the CLI exits after the
+ * sweep; a PostToolUse report is only a hint.
+ *
+ * @generated from message orcie.v1.VaultToolGet
+ */
+export type VaultToolGet = Message<"orcie.v1.VaultToolGet"> & {
+  /**
+   * @generated from field: string service = 1;
+   */
+  service: string;
+
+  /**
+   * @generated from field: string account = 2;
+   */
+  account: string;
+
+  /**
+   * @generated from field: string secret = 3;
+   */
+  secret: string;
+
+  /**
+   * @generated from field: optional string url = 4;
+   */
+  url?: string | undefined;
+};
+
+/**
+ * Agent tool vault_get {service}: the one entry, with its secret, if it is granted to the calling agent
+ * (matched case-insensitively on service). Refused in a tainted turn, for an entry not granted, and for a
+ * short secret. A refusal never says whether the service exists. Every get, allowed or refused, is
+ * audited as vault.get without the value. From this call on, for the rest of the turn: web and browser
+ * calls may reach only the url's host (none without a url); Bash, file writes and remember are refused
+ * (vault.egress_refused); the provider session is never resumed; the secret is redacted from all output.
+ * A call counts as finished only at its tool_result in the stream or when the CLI exits after the
+ * sweep; a PostToolUse report is only a hint.
+ *
+ * @generated from message orcie.v1.VaultToolGet
+ */
+export type VaultToolGetJson = {
+  /**
+   * @generated from field: string service = 1;
+   */
+  service?: string;
+
+  /**
+   * @generated from field: string account = 2;
+   */
+  account?: string;
+
+  /**
+   * @generated from field: string secret = 3;
+   */
+  secret?: string;
+
+  /**
+   * @generated from field: optional string url = 4;
+   */
+  url?: string;
+};
+
+/**
+ * Describes the message orcie.v1.VaultToolGet.
+ * Use `create(VaultToolGetSchema)` to create a new message.
+ */
+export const VaultToolGetSchema: GenMessage<VaultToolGet, {jsonType: VaultToolGetJson}> = /*@__PURE__*/
+  messageDesc(file_orcie_v1_vault, 9);
 

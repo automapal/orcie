@@ -732,5 +732,42 @@ RULES = {
     "reason": {
       "kind": "string"
     }
+  },
+  "orcie.v1.VaultToolEntry": {
+    "service": {
+      "kind": "string",
+      "required": True
+    },
+    "account": {
+      "kind": "string",
+      "required": True
+    },
+    "url": {
+      "kind": "string"
+    }
+  },
+  "orcie.v1.VaultToolList": {
+    "entries": {
+      "kind": "message",
+      "message": "orcie.v1.VaultToolEntry",
+      "repeated": True
+    }
+  },
+  "orcie.v1.VaultToolGet": {
+    "service": {
+      "kind": "string",
+      "required": True
+    },
+    "account": {
+      "kind": "string",
+      "required": True
+    },
+    "secret": {
+      "kind": "string",
+      "required": True
+    },
+    "url": {
+      "kind": "string"
+    }
   }
 }

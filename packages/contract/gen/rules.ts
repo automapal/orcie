@@ -731,5 +731,42 @@ export const RULES = {
     "reason": {
       "kind": "string"
     }
+  },
+  "orcie.v1.VaultToolEntry": {
+    "service": {
+      "kind": "string",
+      "required": true
+    },
+    "account": {
+      "kind": "string",
+      "required": true
+    },
+    "url": {
+      "kind": "string"
+    }
+  },
+  "orcie.v1.VaultToolList": {
+    "entries": {
+      "kind": "message",
+      "message": "orcie.v1.VaultToolEntry",
+      "repeated": true
+    }
+  },
+  "orcie.v1.VaultToolGet": {
+    "service": {
+      "kind": "string",
+      "required": true
+    },
+    "account": {
+      "kind": "string",
+      "required": true
+    },
+    "secret": {
+      "kind": "string",
+      "required": true
+    },
+    "url": {
+      "kind": "string"
+    }
   }
 } as const;
