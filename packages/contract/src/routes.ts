@@ -80,6 +80,7 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   /** Direct peer pairing (C2, D44). */
   { method: "POST", pattern: "/api/peers/codes", access: "owner" },
   { method: "DELETE", pattern: "/api/peers/codes/:id", access: "owner" },
+  { method: "GET", pattern: "/api/peers/codes/:id", access: "owner" },
   { method: "POST", pattern: "/api/peers/accept", access: "owner" },
   { method: "POST", pattern: "/api/peers/:id/confirm", access: "owner" },
   { method: "POST", pattern: "/api/peers/:id/reject", access: "owner" },

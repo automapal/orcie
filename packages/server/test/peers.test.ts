@@ -14,9 +14,13 @@ let dirs: string[] = []; let servers: RunningServer[] = [];
 let now = Date.parse("2026-12-04T12:00:00Z");
 const clock = { now: () => new Date(now) };
 const j = (r: Response) => r.json() as Promise<any>;
-async function instance(name: string, peer: boolean | "off" = true) {
+async function freePort(): Promise<number> {
+  const net = await import("node:net");
+  return new Promise((ok) => { const s = net.createServer(); s.listen(0, "127.0.0.1", () => { const p = (s.address() as { port: number }).port; s.close(() => ok(p)); }); });
+}
+async function instance(name: string, peer: boolean | "off" | number = true) {
   const dir = mkdtempSync(join(tmpdir(), "orcie-peer-")); dirs.push(dir);
-  const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock, instanceName: name, peerTimers: false, ...(peer === true ? { peer: { host: "127.0.0.1", port: 0 } } : {}) });
+  const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock, instanceName: name, peerTimers: false, ...(peer === true || typeof peer === "number" ? { peer: { host: "127.0.0.1", port: typeof peer === "number" ? peer : 0 } } : {}) });
   servers.push(srv);
   const r = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` }, body: JSON.stringify({ as: "owner" }) });
   const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
@@ -96,9 +100,15 @@ describe("C2 pairing (D44)", () => {
     now = Date.parse("2026-12-04T12:00:00Z");
     const real = await j(await a.call("POST", "/api/peers/codes", {}));
     const forged = encodePairingCode({ ...decodePairingCode(real.code)!, s: toBase64Url(new Uint8Array(32).fill(7)) });
-    expect((await c.call("POST", "/api/peers/accept", { code: forged })).status).toBe(403);
-    expect((await c.call("POST", "/api/peers/accept", { code: real.code })).status).toBe(403);
-    expect((await a.audit("peer.refused")).some((d) => d.includes("proof was wrong"))).toBe(true);
+    expect((await c.call("POST", "/api/peers/accept", { code: forged })).status).toBe(410);
+    const second = await c.call("POST", "/api/peers/accept", { code: real.code });
+    expect(second.status).toBe(410);
+    expect((await j(second)).code).toBe("code_spoiled");
+    expect((await a.get(`/api/peers/codes/${real.id}`)).state).toBe("spoiled");
+    expect(await a.audit("peer.code_spoiled")).toHaveLength(1);
+    expect((await a.get(`/api/peers/codes/${code.id}`))).toMatchObject({ state: "accepted" });
+    expect((await a.get(`/api/peers/codes/${code.id}`)).peerId).toMatch(/^peer_/);
+    expect((await a.get(`/api/peers/codes/${cancelled.id}`)).state).toBe("cancelled");
   });
 
   it("refuses a listener presenting a different key, and a connection without the proof", async () => {
@@ -113,17 +123,20 @@ describe("C2 pairing (D44)", () => {
     // A raw TLS client on the right listener that sends a hello with no pairing: refused, nothing paired.
     const { privateKey, publicKey } = generateKeyPairSync("ed25519");
     const [host, port] = [body.a.split(":")[0]!, Number(body.a.split(":")[1])];
+    let got = "";
     await new Promise<void>((ok) => {
       const s = tls.connect({ host, port, key: privateKey.export({ type: "pkcs8", format: "pem" }), cert: selfSignedCert(privateKey, publicKey), rejectUnauthorized: false, checkServerIdentity: () => undefined, minVersion: "TLSv1.3" }, () => {
         const f = Buffer.from(JSON.stringify({ t: "bind", seq: 1, ts: now, code: body.c, proof: toBase64Url(new Uint8Array(32)), instanceId: "0".repeat(32), name: "x" }));
         const h = Buffer.alloc(4); h.writeUInt32BE(f.length); s.write(Buffer.concat([h, f]));
       });
+      s.on("data", (d) => { got += d.toString("utf8"); });
       s.on("close", () => ok()); s.on("error", () => ok());
     });
+    expect(got).toContain('"reason":"spoiled"'); // told why before the close
     expect(await peersOf(a)).toEqual([]);
-    // The code was used up by that attempt; with no code waiting and no pairing, the listener has closed too.
-    expect([403, 502]).toContain((await b.call("POST", "/api/peers/accept", { code: code.code })).status);
-    expect((await a.get("/api/peers/listener")).listener).toBeNull();
+    // The code was spoiled by that attempt: the honest second try hears why (the listener stays open until the code's expiry).
+    expect((await b.call("POST", "/api/peers/accept", { code: code.code })).status).toBe(410);
+    expect((await a.get(`/api/peers/codes/${code.id}`)).state).toBe("spoiled");
   });
 
   it("a frame outside the time window or out of order closes the session", async () => {
@@ -139,7 +152,7 @@ describe("C2 pairing (D44)", () => {
         const f = Buffer.from(JSON.stringify({ t: "bind", seq: 1, ts: now - 6 * 60_000, code: body.c, proof: toBase64Url(proof), instanceId: "0".repeat(32), name: "x" }));
         const h = Buffer.alloc(4); h.writeUInt32BE(f.length); s.write(Buffer.concat([h, f]));
       });
-      s.on("close", () => ok(true)); s.on("error", () => ok(true));
+      s.on("data", () => undefined); s.on("close", () => ok(true)); s.on("error", () => ok(true));
     });
     expect(closed).toBe(true);
     expect((await a.audit("peer.refused")).some((d) => d.includes("time window"))).toBe(true);
@@ -150,10 +163,11 @@ describe("C2 pairing (D44)", () => {
     const a = await instance("Alpha"), b = await instance("Beta");
     const { pa, pb } = await pair(a, b);
     expect((await a.call("DELETE", `/api/peers/${pa.id}`)).status).toBe(204);
-    await until(async () => (await peersOf(b))[0].state === "cut");
-    expect((await peersOf(b))[0].connected).toBe(false);
+    await until(async () => (await peersOf(b)).length === 0); // a cut pairing leaves the list on both sides
+    expect(await peersOf(a)).toEqual([]);
+    expect(await b.audit("peer.cut")).toHaveLength(1);
     await b.srv.peers.reconnectNow(); // B no longer dials a cut pairing
-    expect((await peersOf(a))[0]).toMatchObject({ state: "cut", connected: false });
+    expect(await a.audit("peer.refused")).toEqual([]);
     expect(pb.state).toBe("pending_confirm");
   });
 
@@ -171,11 +185,53 @@ describe("C2 pairing (D44)", () => {
     await until(async () => (await peersOf(a))[0].connected === true);
   });
 
-  it("start-up refuses a public peer address, and accepting needs no listener", async () => {
+  it("start-up refuses a public peer address; without a loopback listener a loopback code is refused unseen", async () => {
     const d = mkdtempSync(join(tmpdir(), "orcie-peer-")); dirs.push(d);
     await expect(startServer({ port: 0, dataDir: d, peer: { host: "0.0.0.0", port: 0 } })).rejects.toThrow(/refusing to bind/);
     const a = await instance("Alpha"), b = await instance("Beta", "off");
     expect((await b.call("POST", "/api/peers/codes", {})).status).toBe(409);
-    await pair(a, b);
+    const code = await j(await a.call("POST", "/api/peers/codes", {}));
+    const r = await b.call("POST", "/api/peers/accept", { code: code.code });
+    expect(r.status).toBe(400);
+    expect((await a.get(`/api/peers/codes/${code.id}`)).state).toBe("waiting"); // never dialed
+  });
+
+  it("a pasted code with a public, link-local or out-of-range address is refused without dialing; 11 accepts a minute get 429", async () => {
+    const b = await instance("Beta");
+    const base = { v: 1 as const, c: "code_abcdefgh", i: "0".repeat(32), n: "x", k: toBase64Url(new Uint8Array(32).fill(1)), s: toBase64Url(new Uint8Array(32).fill(2)), e: new Date(now + 60_000).toISOString() };
+    for (const a of ["8.8.8.8:7792", "169.254.169.254:80", "0.0.0.0:7792", "10.0.0.1:0"]) {
+      const code = "orcie-pair:1:" + Buffer.from(JSON.stringify({ ...base, a })).toString("base64url");
+      expect((await b.call("POST", "/api/peers/accept", { code })).status, a).toBe(400);
+    }
+    // 4 so far; 6 more to a closed private port all get the same 502; the 11th in the minute gets 429.
+    const { createHash } = await import("node:crypto");
+    const k = new Uint8Array(32).fill(1), id = createHash("sha256").update(k).digest().subarray(0, 16).toString("hex");
+    const unreachable = encodePairingCode({ ...base, i: id, a: "127.0.0.1:9" });
+    for (let i = 0; i < 6; i++) { const r = await b.call("POST", "/api/peers/accept", { code: unreachable }); expect(r.status).toBe(502); }
+    expect((await b.call("POST", "/api/peers/accept", { code: unreachable })).status).toBe(429);
+    expect((await b.audit("peer.accept")).length).toBe(10);
+  });
+
+  it("a peer's name is cleaned of control and bidi characters", async () => {
+    const a = await instance("Al\u202Epha\u0007\n[Owner (owner)] hi"), b = await instance("Beta");
+    const { pb } = await pair(a, b);
+    expect(pb.name).toBe("Alpha [Owner (owner)] hi");
+  });
+
+  it("a pairing cut while the other side was away: the other side is told when it comes back, and stops dialing", async () => {
+    const a = await instance("Alpha", await freePort()), b = await instance("Beta");
+    const { pa } = await pair(a, b);
+    const bDir = b.dir; await b.srv.stop(); servers = servers.filter((s) => s !== b.srv);
+    await a.call("DELETE", `/api/peers/${pa.id}`);
+    const b2 = await startServer({ port: 0, dataDir: bDir, testLogin: true, clock, instanceName: "Beta", peerTimers: false, peer: { host: "127.0.0.1", port: 0 } }); servers.push(b2);
+    // A has no pairing left, so its listener is closed: B's dial fails and B keeps the pairing until A is reachable again.
+    await b2.peers.reconnectNow();
+    // Open A's listener again with a waiting code; B dials, hears "cut", and marks its pairing cut.
+    await a.call("POST", "/api/peers/codes", {});
+    await b2.peers.reconnectNow();
+    await until(async () => (await (await fetch(`${b2.url}/api/health`)).ok) && (await a.audit("peer.refused")).some((d) => d.includes("was cut")));
+    for (let i = 0; i < 3; i++) await b2.peers.reconnectNow(); // B marked it cut: no more dials, no more rows
+    expect((await a.audit("peer.refused")).filter((d) => d.includes("was cut"))).toHaveLength(1);
+    expect((await a.audit("peer.refused")).filter((d) => d.includes("not paired"))).toHaveLength(0);
   });
 });

@@ -8,16 +8,23 @@
 //
 // POST   /api/peers/codes {label?}        -> 201 PairingCodeCreated. Opens the peer listener while the code is pending.
 // DELETE /api/peers/codes/:id             -> 204; 404 for a code already used, expired or cancelled.
+// GET    /api/peers/codes/:id             -> CodeStateView, polled by the code panel; 404 an hour after the code ended.
 // POST   /api/peers/accept {code}         -> 200 {peer: PeerView}: dials the code's address, proves the secret, pins the key.
-//                                            Refusals: 400 bad_code, 410 code_expired, 502 peer_unreachable, 409 already_paired,
-//                                            403 peer_refused (wrong key, proof refused, or the code was used up).
+//                                            Refusals: 400 bad_code (malformed, or an address outside the rules below),
+//                                            410 code_expired, 410 code_spoiled (a failed attempt used it up), 409 already_paired,
+//                                            403 peer_refused (used, cancelled or refused), 502 peer_unreachable (refused, timed
+//                                            out or failed TLS: one answer for all, so accept is no port scanner), 429 too_many
+//                                            (PEER_LIMITS.acceptsPerMinute per instance: another sign-in does not reset it).
+//                                            Every attempt is audited. The dialed address must be an IP literal on a private
+//                                            network or Tailscale (allowedPeerHost); loopback only while this instance's own peer
+//                                            listener is on loopback; ports 1 to 65535.
 // POST   /api/peers/:id/confirm {fingerprint} -> 200 {peer}. The owner says the fingerprints match; `fingerprint` must equal the
 //                                            one this side computed (409 fingerprint_mismatch otherwise). The pairing becomes
 //                                            `active` only when both sides confirmed the same fingerprint.
 // POST   /api/peers/:id/reject {}         -> 200 {peer} with state "cut": the owner says the fingerprints differ.
 // DELETE /api/peers/:id                   -> 204. Cuts the pairing: the live session ends at once, the peer is told if
 //                                            reachable, and anything it sends afterwards is refused.
-// GET    /api/peers                       -> PeersView.
+// GET    /api/peers                       -> PeersView. Cut pairings are left out (the cut stays in the audit log).
 // GET    /api/peers/listener              -> PeerListenerView.
 // ---------------------------------------------------------------------------------------------------------------------------
 
@@ -30,7 +37,18 @@ export const PEER_LIMITS = {
   frameMaxBytes: 1024 * 1024,
   pendingCodesMax: 5,
   peersMax: 50,
+  /** POST /api/peers/accept attempts per minute, per instance. */
+  acceptsPerMinute: 10,
+  /** A dial must finish the TLS handshake within this; a connection must send its first frame within this. */
+  handshakeMs: 5_000,
+  /** Open connections on the peer listener. */
+  maxConnections: 32,
+  /** How long an ended code's state can still be read. */
+  codeStateKeepMs: 60 * 60_000,
 } as const;
+
+/** GET /api/peers/codes/:id. `spoiled`: a failed attempt (wrong or missing proof) used it up; `peerId` once `accepted`. */
+export interface CodeStateView { readonly state: "waiting" | "accepted" | "expired" | "cancelled" | "spoiled"; readonly expiresAt: string; readonly peerId?: string }
 
 /** The pairing's lifecycle. `connected` and `lastSeenAt` say whether the peer is reachable right now. */
 export type PeerState = "pending_confirm" | "active" | "cut";
@@ -61,7 +79,7 @@ export interface PeerListenerView { readonly listener: { readonly host: string; 
 
 /** 201 from POST /api/peers/codes. `code` is a secret that works once: show it once, never store it, mask it in screenshots. */
 export interface PairingCodeCreated { readonly id: string; readonly code: string; readonly expiresAt: string }
-export type PeerRefusal = "bad_body" | "bad_code" | "code_expired" | "peer_unreachable" | "already_paired" | "peer_refused" | "fingerprint_mismatch" | "too_many" | "not_found" | "no_listener";
+export type PeerRefusal = "bad_body" | "bad_code" | "code_expired" | "code_spoiled" | "peer_unreachable" | "already_paired" | "peer_refused" | "fingerprint_mismatch" | "too_many" | "not_found" | "no_listener";
 
 // ---------------------------------------------------------------------------------------------------------------------------
 // The pairing code: "orcie-pair:1:" + base64url(JSON PairingCodeBody). It fits a QR code (about 300 characters).
@@ -92,6 +110,30 @@ const unb64u = (s: string): Uint8Array | undefined => {
 export const toBase64Url = b64u;
 export const fromBase64Url = unb64u;
 
+/**
+ * The peer address rules (D44, same as the external listener): an IP literal on loopback, a private network (10/8, 172.16/12,
+ * 192.168/16), Tailscale (100.64/10) or IPv6 unique-local (fc00::/7) or ::1. Never 0.0.0.0, ::, link-local or public.
+ */
+export function allowedPeerHost(h: string): boolean {
+  const v4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    if (v4.slice(1).some((x) => Number(x) > 255 || (x.length > 1 && x.startsWith("0")))) return false;
+    return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+  }
+  if (!/^[0-9a-fA-F:]+$/.test(h) || !h.includes(":") || (h.match(/::/g) ?? []).length > 1) return false;
+  const x = h.toLowerCase();
+  return x === "::1" || /^f[cd][0-9a-f]{0,2}:/.test(x);
+}
+export const isLoopbackHost = (h: string) => h === "::1" || /^127\./.test(h);
+/** "host:port" or "[v6]:port" with an allowed host and a port from 1 to 65535; undefined otherwise. */
+export function parsePeerAddress(a: string): { host: string; port: number } | undefined {
+  const m = a.match(/^(?:\[([0-9a-fA-F:]+)\]|(\d{1,3}(?:\.\d{1,3}){3})):(\d{1,5})$/);
+  if (!m) return undefined;
+  const host = m[1] ?? m[2]!, port = Number(m[3]);
+  return allowedPeerHost(host) && port >= 1 && port <= 65535 ? { host, port } : undefined;
+}
+
 export function encodePairingCode(body: PairingCodeBody): string {
   return PAIRING_CODE_PREFIX + b64u(new TextEncoder().encode(JSON.stringify(body)));
 }
@@ -114,7 +156,7 @@ export function decodePairingCode(raw: string): PairingCodeBody | undefined {
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(str("c")) || !/^[0-9a-f]{32}$/.test(str("i"))) return undefined;
   if (str("n").length < 1 || str("n").length > PEER_LIMITS.nameMax) return undefined;
   if (unb64u(str("k"))?.length !== 32 || unb64u(str("s"))?.length !== 32) return undefined;
-  if (!/^(\d{1,3}(\.\d{1,3}){3}|\[[0-9a-fA-F:]+\]):\d{1,5}$/.test(str("a"))) return undefined;
+  if (!parsePeerAddress(str("a"))) return undefined;
   if (Number.isNaN(Date.parse(str("e")))) return undefined;
   return b as unknown as PairingCodeBody;
 }
@@ -125,6 +167,11 @@ export function decodePairingCode(raw: string): PairingCodeBody | undefined {
 // it; the page only shows it (WebCrypto is missing on plain-http LAN origins).
 // ---------------------------------------------------------------------------------------------------------------------------
 export const FINGERPRINT_LABEL = "orcie-pair-v1";
+/** An instance's id: hex of the first 16 bytes of SHA-256 over its raw 32-byte Ed25519 public key. */
+export async function instanceIdFor(key: Uint8Array): Promise<string> {
+  const d = new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", Uint8Array.from(key)));
+  return [...d.slice(0, 16)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
 export async function pairingFingerprint(keyA: Uint8Array, keyB: Uint8Array): Promise<string> {
   const cmp = (x: Uint8Array, y: Uint8Array) => { for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return x[i]! - y[i]!; return x.length - y.length; };
   const [a, b] = cmp(keyA, keyB) <= 0 ? [keyA, keyB] : [keyB, keyA];
@@ -146,11 +193,16 @@ export async function pairingFingerprint(keyA: Uint8Array, keyB: Uint8Array): Pr
 // ---------------------------------------------------------------------------------------------------------------------------
 export const PEER_EXPORTER_LABEL = "orcie-pair-v1";
 export type PeerFrame =
-  /** First frame from the accepting side on a pairing connection: proof = HMAC-SHA256(secret, exportKeyingMaterial(label, 32)),
-   * base64url. Wrong, missing or relayed: the connection closes and the code is used up. */
+  /** First frame from the accepting side on a pairing connection. `code` is the code id `c`, never the whole code (the secret
+   * never crosses the wire); proof = HMAC-SHA256(secret, exportKeyingMaterial(label, 32, empty context)), base64url. Wrong,
+   * missing or relayed: a `refused` frame, the connection closes and the code is spoiled. */
   | { readonly t: "bind"; readonly seq: number; readonly ts: number; readonly code: string; readonly proof: string; readonly instanceId: string; readonly name: string }
   | { readonly t: "bound"; readonly seq: number; readonly ts: number; readonly peerId: string }
-  /** First frame on a later connection between paired instances (the pinned keys already authenticate it). */
+  /** The listener will not take this bind or hello; sent before it closes. For a hello from a key it has cut: "cut", and the
+   * other side marks the pairing cut and stops dialing. */
+  | { readonly t: "refused"; readonly seq: number; readonly ts: number; readonly reason: "spoiled" | "used" | "expired" | "cancelled" | "unknown" | "already_paired" | "cut" }
+  /** First frame on a later connection between paired instances (the pinned keys already authenticate it); `instanceId` must
+   * equal instanceIdFor(the client certificate's key). */
   | { readonly t: "hello"; readonly seq: number; readonly ts: number; readonly instanceId: string }
   /** The sender's owner confirmed; `fingerprint` is what the sender computed. A different one keeps the pairing from activating. */
   | { readonly t: "confirm"; readonly seq: number; readonly ts: number; readonly fingerprint: string }

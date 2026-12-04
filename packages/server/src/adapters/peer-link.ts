@@ -6,7 +6,7 @@ import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { constants as cryptoConstants } from "node:crypto";
 import tls, { type TLSSocket } from "node:tls";
 import {
-  PEER_EXPORTER_LABEL, PEER_LIMITS, decodePairingCode, encodePairingCode, fromBase64Url, pairingFingerprint, toBase64Url,
+  PEER_EXPORTER_LABEL, PEER_LIMITS, decodePairingCode, encodePairingCode, fromBase64Url, isLoopbackHost, pairingFingerprint, parsePeerAddress, toBase64Url,
   type PairingCodeCreated, type PeerFrame, type PeerView,
 } from "@orcie/contract";
 import type { AuditLog, Clock } from "../ports.js";
@@ -25,6 +25,18 @@ export interface PeerLinkDeps {
 export type PeerResult<T> = { ok: true; value: T } | { ok: false; status: number; code: string; error: string };
 
 const fail = (status: number, code: string, error: string) => ({ ok: false as const, status, code, error });
+
+/**
+ * The other owner's name for their instance is untrusted text: compatibility-normalised, control characters, bidi overrides and
+ * zero-width characters removed, spaces collapsed, at most PEER_LIMITS.nameMax; a reserved name gets " (peer)" (spec 04 section 5).
+ */
+export function cleanPeerName(raw: string): string {
+  let s = raw.normalize("NFKC").replace(/[\t\n\r\u2028\u2029]/g, " ").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "").replace(/\s+/g, " ").trim();
+  s = s.slice(0, PEER_LIMITS.nameMax).trim();
+  if (!s) return "Unnamed instance";
+  if (["user", "system", "owner", "orcie", "you"].includes(s.toLowerCase())) s = `${s} (peer)`;
+  return s;
+}
 const TLS_COMMON = { minVersion: "TLSv1.3" as const, maxVersion: "TLSv1.3" as const };
 const keyOf = (s: TLSSocket): Buffer | undefined => {
   try { const c = s.getPeerX509Certificate(); if (!c || c.publicKey.asymmetricKeyType !== "ed25519") return undefined; return rawEd25519(c.publicKey); } catch { return undefined; }
@@ -41,6 +53,7 @@ export interface PeerLink {
   listener(): { host: string; port: number } | null;
   createCode(label: string): Promise<PeerResult<PairingCodeCreated>>;
   cancelCode(id: string): Promise<boolean>;
+  codeState(id: string): ReturnType<PeerStore["codeState"]>;
   accept(code: string): Promise<PeerResult<PeerRow>>;
   confirm(id: string, fingerprint: string): Promise<PeerResult<PeerRow>>;
   reject(id: string): Promise<PeerResult<PeerRow>>;
@@ -61,6 +74,8 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
   let bound: { host: string; port: number } | undefined;
   let sync: Promise<void> = Promise.resolve();
   let stopped = false;
+  const acceptTimes: number[] = []; // POST /api/peers/accept attempts, per instance (QA and lead on 118a777)
+  const cutNoticeAt = new Map<string, number>(); // peer id -> last audit of a cut peer that came back
 
   const fingerprint = async (p: PeerRow) => {
     let f = fps.get(p.id);
@@ -100,7 +115,7 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
     socket.on("error", () => undefined);
     return c;
   }
-  const firstFrame = (c: Conn, ms = 10_000) => new Promise<PeerFrame | undefined>((resolve) => {
+  const firstFrame = (c: Conn, ms: number = PEER_LIMITS.handshakeMs) => new Promise<PeerFrame | undefined>((resolve) => {
     const t = setTimeout(() => { resolve(undefined); c.socket.destroy(); }, ms);
     c.onFrame = (f) => { clearTimeout(t); resolve(f); };
     c.socket.once("close", () => { clearTimeout(t); resolve(undefined); });
@@ -161,7 +176,17 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
       if (!f) return;
       if (f.t === "hello") {
         const p = d.store.byKey(key);
-        if (!p || f.instanceId !== p.instanceId) { audit("peer.refused", "a connection with a key that is not paired"); socket.destroy(); return; }
+        if (!p) {
+          const gone = d.store.anyByKey(key);
+          if (gone?.state === "cut") {
+            // Cut while it was away: tell it, so it marks the pairing cut and stops dialing; audit at most once an hour.
+            send(c, { t: "refused", reason: "cut" });
+            const last = cutNoticeAt.get(gone.id) ?? 0;
+            if (Date.now() - last > 3_600_000) { cutNoticeAt.set(gone.id, Date.now()); audit("peer.refused", `pairing ${gone.id} was cut; the other instance was told`); }
+          } else audit("peer.refused", "a connection with a key that is not paired");
+          socket.end(); setTimeout(() => socket.destroy(), 500).unref(); return;
+        }
+        if (f.instanceId !== p.instanceId || f.instanceId !== instanceIdOf(key)) { audit("peer.refused", `pairing ${p.id}: the instance id does not match the pinned key`); socket.destroy(); return; }
         establish(c, p); return;
       }
       if (f.t === "bind") { void bind(c, key, f); return; }
@@ -169,22 +194,26 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
     });
   }
   async function bind(c: Conn, key: Buffer, f: Extract<PeerFrame, { t: "bind" }>) {
-    const code = typeof f.code === "string" ? d.store.takeCode(f.code, now()) : undefined;
-    void syncListener();
-    if (!code) { audit("peer.refused", "a pairing attempt with an unknown, used, cancelled or expired code"); c.socket.destroy(); return; }
+    const refuse = (reason: string) => { send(c, { t: "refused", reason }); c.socket.end(); setTimeout(() => c.socket.destroy(), 500).unref(); };
+    const taken = typeof f.code === "string" ? d.store.takeCode(f.code, now()) : { ok: false as const, reason: "unknown" as const };
+    if (!taken.ok) { audit("peer.refused", `a pairing attempt with a code that is ${taken.reason}`); refuse(taken.reason); void syncListener(); return; }
+    const code = taken.code;
     const want = createHmac("sha256", code.secret).update(c.socket.exportKeyingMaterial(32, PEER_EXPORTER_LABEL, Buffer.alloc(0))).digest();
     const got = typeof f.proof === "string" ? fromBase64Url(f.proof) : undefined;
     if (!got || got.length !== want.length || !timingSafeEqual(Buffer.from(got), want)) {
-      audit("peer.refused", `pairing code ${code.id}: the proof was wrong or missing; the code is used up`);
-      c.socket.destroy(); return;
+      d.store.endCode(code.id, "spoiled");
+      audit("peer.code_spoiled", `pairing code ${code.id}: a connection sent a wrong or missing proof; the code is used up`);
+      refuse("spoiled"); void syncListener(); return;
     }
-    if (typeof f.instanceId !== "string" || f.instanceId !== instanceIdOf(key) || typeof f.name !== "string" || f.name.trim() === "" || f.name.length > PEER_LIMITS.nameMax) {
-      audit("peer.refused", `pairing code ${code.id}: the other instance's id or name was not valid`); c.socket.destroy(); return;
+    if (typeof f.instanceId !== "string" || f.instanceId !== instanceIdOf(key) || typeof f.name !== "string") {
+      d.store.endCode(code.id, "spoiled");
+      audit("peer.code_spoiled", `pairing code ${code.id}: the other instance's id did not match its key`); refuse("spoiled"); void syncListener(); return;
     }
-    if (d.store.byKey(key) || d.store.byInstance(f.instanceId)) { audit("peer.refused", `pairing code ${code.id}: already paired with that instance`); c.socket.destroy(); return; }
-    const p: PeerRow = { id: `peer_${randomUUID().replace(/-/g, "").slice(0, 20)}`, instanceId: f.instanceId, name: f.name.trim(), key, address: "", state: "pending_confirm",
+    if (d.store.byKey(key) || d.store.byInstance(f.instanceId)) { d.store.endCode(code.id, "spoiled"); audit("peer.refused", `pairing code ${code.id}: already paired with that instance`); refuse("already_paired"); void syncListener(); return; }
+    const p: PeerRow = { id: `peer_${randomUUID().replace(/-/g, "").slice(0, 20)}`, instanceId: f.instanceId, name: cleanPeerName(f.name), key, address: "", state: "pending_confirm",
       confirmedByMe: false, confirmedByPeer: false, createdAt: now().toISOString() };
     d.store.addPeer(p);
+    d.store.endCode(code.id, "accepted", p.id);
     audit("peer.paired", `pairing ${p.id} created from code ${code.id}${code.label ? ` (${code.label})` : ""}; waiting for both owners to confirm`);
     send(c, { t: "bound", peerId: p.id });
     establish(c, p);
@@ -198,6 +227,8 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
       secureOptions: cryptoConstants.SSL_OP_NO_TICKET, sessionTimeout: 0,
     }, onIncoming);
     s.on("tlsClientError", () => undefined);
+    s.maxConnections = PEER_LIMITS.maxConnections;
+    s.on("connection", (raw) => { raw.setTimeout(PEER_LIMITS.handshakeMs, () => raw.destroy()); });
     await new Promise<void>((ok, bad) => { s.once("error", bad); s.listen(d.listen!.port, d.listen!.host, ok); });
     const a = s.address();
     server = s; bound = { host: d.listen.host, port: typeof a === "object" && a ? a.port : d.listen.port };
@@ -209,25 +240,29 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
   }
   /** Open only while a code is pending or a pairing exists (D44). */
   const syncListener = (): Promise<void> => (sync = sync.then(async () => {
-    const want = !!d.listen && !stopped && (d.store.codes(now()).length > 0 || d.store.peers().some((p) => p.state !== "cut"));
+    const want = !!d.listen && !stopped && (d.store.liveCodes(now()) > 0 || d.store.peers().some((p) => p.state !== "cut"));
     if (want && !server) { try { await openListener(); } catch (e) { console.error("peer listener:", e instanceof Error ? e.message : "failed"); } }
     else if (!want && server) await closeListener();
   }).catch(() => undefined));
 
   // ---- the dialing side ----
   function dial(address: string, expectKey: Uint8Array): Promise<Conn | undefined> {
-    const m = address.match(/^(?:\[([0-9a-fA-F:]+)\]|([0-9.]+)):(\d{1,5})$/);
-    if (!m) return Promise.resolve(undefined);
-    const host = m[1] ?? m[2]!, port = Number(m[3]);
+    const at = parsePeerAddress(address);
+    if (!at) return Promise.resolve(undefined);
+    const { host, port } = at;
     return new Promise((resolve) => {
+      let done = false;
+      const finish = (v: Conn | undefined) => { if (!done) { done = true; clearTimeout(timer); resolve(v); } };
       const socket = tls.connect({ host, port, key: d.identity.keyPem, cert: d.identity.certPem, rejectUnauthorized: false, checkServerIdentity: () => undefined, ...TLS_COMMON }, () => {
         const k = keyOf(socket);
         // The key, not the name: anything but the pinned key ends the connection before a frame is sent.
-        if (!k || !timingSafeEqual(k, Buffer.from(expectKey))) { audit("peer.refused", `the instance at ${address} presented a key other than the pinned one`); socket.destroy(); resolve(undefined); return; }
-        resolve(attach(socket, () => undefined));
+        if (!k || !timingSafeEqual(k, Buffer.from(expectKey))) { audit("peer.refused", `the instance at ${address} presented a key other than the pinned one`); socket.destroy(); finish(undefined); return; }
+        finish(attach(socket, () => undefined));
       });
-      socket.setTimeout(10_000, () => { socket.destroy(); resolve(undefined); });
-      socket.once("error", () => resolve(undefined));
+      // The handshake must finish in time; an established session is never timed out for being quiet.
+      const timer = setTimeout(() => { socket.destroy(); finish(undefined); }, PEER_LIMITS.handshakeMs);
+      socket.once("error", () => finish(undefined));
+      socket.once("close", () => finish(undefined));
     });
   }
   async function reconnect(p: PeerRow) {
@@ -235,8 +270,16 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
     if (!c) return;
     const cur = d.store.peer(p.id);
     if (!cur || cur.state === "cut") { c.socket.destroy(); return; }
+    const first = firstFrame(c, 1500);
     send(c, { t: "hello", instanceId: d.identity.instanceId });
+    const f = await first; // either nothing yet (accepted; frames follow) or a refusal
+    if (f?.t === "refused") {
+      if (f.reason === "cut") { d.store.update(cur.id, { state: "cut" }); audit("peer.cut", `the other instance had cut pairing ${cur.id}`); void syncListener(); }
+      c.socket.destroy(); return;
+    }
+    if (c.socket.destroyed) return;
     establish(c, cur);
+    if (f) onSessionFrame(c, f);
   }
 
   const timers: NodeJS.Timeout[] = [];
@@ -245,6 +288,41 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
     t1.unref(); timers.push(t1);
   }
   void syncListener();
+
+  async function acceptOnce(raw: string): Promise<PeerResult<PeerRow>> {
+    const b = decodePairingCode(raw); // also refuses an address outside the rules (public, link-local, 0.0.0.0, bad port)
+    if (!b) return fail(400, "bad_code", "that is not a pairing code, or its address is not a private-network address");
+    const at = parsePeerAddress(b.a)!;
+    // Loopback is a target too: only while our own listener is on loopback (dev and tests), never otherwise.
+    if (isLoopbackHost(at.host) && !(d.listen && isLoopbackHost(d.listen.host))) return fail(400, "bad_code", "that code points at this machine's loopback address");
+    if (Date.parse(b.e) <= now().getTime()) return fail(410, "code_expired", "the code has expired; ask for a new one");
+    if (b.i === d.identity.instanceId) return fail(400, "bad_code", "that code is from this instance");
+    const key = fromBase64Url(b.k)!, secret = fromBase64Url(b.s)!;
+    if (instanceIdOf(key) !== b.i) return fail(400, "bad_code", "the code's instance id does not match its key");
+    if (d.store.byKey(key) || d.store.byInstance(b.i)) return fail(409, "already_paired", "this instance is already paired with that one");
+    const c = await dial(b.a, key);
+    if (!c) return fail(502, "peer_unreachable", "could not reach that instance with the key in the code");
+    const proof = createHmac("sha256", Buffer.from(secret)).update(c.socket.exportKeyingMaterial(32, PEER_EXPORTER_LABEL, Buffer.alloc(0))).digest();
+    const reply = firstFrame(c);
+    send(c, { t: "bind", code: b.c, proof: toBase64Url(proof), instanceId: d.identity.instanceId, name: d.name });
+    const f = await reply;
+    if (!f || f.t !== "bound") {
+      c.socket.destroy();
+      const why = f?.t === "refused" ? f.reason : "unknown";
+      audit("peer.refused", `the instance at ${b.a} refused the pairing code (${why})`);
+      if (why === "spoiled") return fail(410, "code_spoiled", "a failed pairing attempt used this code up; ask for a new one");
+      if (why === "expired") return fail(410, "code_expired", "the code has expired; ask for a new one");
+      if (why === "already_paired") return fail(409, "already_paired", "that instance is already paired with this one");
+      return fail(403, "peer_refused", "the other instance refused the code (used or cancelled)");
+    }
+    const p: PeerRow = { id: `peer_${randomUUID().replace(/-/g, "").slice(0, 20)}`, instanceId: b.i, name: cleanPeerName(b.n), key: Buffer.from(key), address: b.a, state: "pending_confirm",
+      confirmedByMe: false, confirmedByPeer: false, createdAt: now().toISOString() };
+    d.store.addPeer(p);
+    audit("peer.paired", `pairing ${p.id} accepted; waiting for both owners to confirm`);
+    establish(c, p);
+    await syncListener();
+    return { ok: true, value: d.store.peer(p.id)! };
+  }
 
   const link: PeerLink = {
     listener: () => (bound ? { ...bound } : null),
@@ -268,28 +346,15 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
       return ok;
     },
     async accept(raw) {
-      const b = decodePairingCode(raw);
-      if (!b) return fail(400, "bad_code", "that is not a pairing code");
-      if (Date.parse(b.e) <= now().getTime()) return fail(410, "code_expired", "the code has expired; ask for a new one");
-      if (b.i === d.identity.instanceId) return fail(400, "bad_code", "that code is from this instance");
-      const key = fromBase64Url(b.k)!, secret = fromBase64Url(b.s)!;
-      if (instanceIdOf(key) !== b.i) return fail(400, "bad_code", "the code's instance id does not match its key");
-      if (d.store.byKey(key) || d.store.byInstance(b.i)) return fail(409, "already_paired", "this instance is already paired with that one");
-      const c = await dial(b.a, key);
-      if (!c) return fail(502, "peer_unreachable", "could not reach that instance with the key in the code");
-      const proof = createHmac("sha256", Buffer.from(secret)).update(c.socket.exportKeyingMaterial(32, PEER_EXPORTER_LABEL, Buffer.alloc(0))).digest();
-      const reply = firstFrame(c);
-      send(c, { t: "bind", code: b.c, proof: toBase64Url(proof), instanceId: d.identity.instanceId, name: d.name });
-      const f = await reply;
-      if (!f || f.t !== "bound") { c.socket.destroy(); audit("peer.refused", `the instance at ${b.a} refused the pairing code`); return fail(403, "peer_refused", "the other instance refused the code (used, cancelled or expired)"); }
-      const p: PeerRow = { id: `peer_${randomUUID().replace(/-/g, "").slice(0, 20)}`, instanceId: b.i, name: b.n, key: Buffer.from(key), address: b.a, state: "pending_confirm",
-        confirmedByMe: false, confirmedByPeer: false, createdAt: now().toISOString() };
-      d.store.addPeer(p);
-      audit("peer.paired", `pairing ${p.id} accepted; waiting for both owners to confirm`);
-      establish(c, p);
-      await syncListener();
-      return { ok: true, value: d.store.peer(p.id)! };
+      const t = Date.now();
+      while (acceptTimes.length && acceptTimes[0]! <= t - 60_000) acceptTimes.shift();
+      if (acceptTimes.length >= PEER_LIMITS.acceptsPerMinute) { audit("peer.accept_refused", "too many pairing attempts this minute"); return fail(429, "too_many", "too many pairing attempts; wait a minute"); }
+      acceptTimes.push(t);
+      const r = await acceptOnce(raw);
+      audit("peer.accept", r.ok ? `paired as ${r.value.id}` : `refused: ${r.code}`);
+      return r;
     },
+    codeState: (id) => d.store.codeState(id, now()),
     async confirm(id, fp) {
       const p = d.store.peer(id);
       if (!p) return fail(404, "not_found", "no such pairing");

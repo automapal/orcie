@@ -152,6 +152,7 @@ const TEST_CONTROLS: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/test/release", access: "local" },
   { method: "POST", pattern: "/api/test/reset", access: "local" },
   { method: "POST", pattern: "/api/test/clock", access: "local" },
+  { method: "POST", pattern: "/api/test/peers/reconnect", access: "local" },
 ];
 
 export async function startServer(opts: ServerOptions): Promise<RunningServer> {
@@ -577,6 +578,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!local || !given || !sameToken(given, serviceToken)) return send(res, 401);
           req.resume();
           return send(res, 200, { link: mintSignInLink() });
+        }
+        case "POST /api/test/peers/reconnect": {
+          // Test-only (ORCIE_TEST_LOGIN=1): run the 30-second peer redial now, since moving the test clock does not.
+          const auth = req.headers.authorization ?? "";
+          const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+          req.resume();
+          if (!local || !given || !sameToken(given, serviceToken) || !opts.testLogin) return send(res, 401);
+          await peers!.reconnectNow();
+          return send(res, 200, { ok: true });
         }
         case "GET /api/test/turns":
         case "POST /api/test/script":
@@ -1020,7 +1030,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         }
         // Direct peer pairing (C2, D44).
         case "GET /api/peers": {
-          const list = await Promise.all(peerStore.peers().map((p) => peers!.view(p)));
+          const list = await Promise.all(peerStore.peers().filter((p) => p.state !== "cut").map((p) => peers!.view(p))); // a cut stays in the audit log only
           return send(res, 200, { peers: list, codes: peerStore.codes(clock.now()).map((c) => ({ id: c.id, label: c.label, expiresAt: c.expiresAt })) });
         }
         case "GET /api/peers/listener": return send(res, 200, { listener: peers!.listener() });
@@ -1032,6 +1042,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           }
           const r = await peers!.createCode(typeof b["label"] === "string" ? b["label"].trim() : "");
           return r.ok ? send(res, 201, r.value) : send(res, r.status, { error: r.error, code: r.code });
+        }
+        case "GET /api/peers/codes/:id": {
+          const st = peers!.codeState(id!);
+          return st ? send(res, 200, st) : send(res, 404, { error: "no such code", code: "not_found" });
         }
         case "DELETE /api/peers/codes/:id": {
           req.resume();
