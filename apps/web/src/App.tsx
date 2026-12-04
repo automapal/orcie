@@ -12,6 +12,7 @@ import { AgentMenu } from "./AgentMenu";
 import { AuditPage } from "./AuditPage";
 import { RemindersPage } from "./RemindersPage";
 import { PauseBanner, PauseButton } from "./PauseControls";
+import { HireForm } from "./HireForm";
 import { ActivityFeed } from "./ActivityFeed";
 import { groupByReply } from "./ToolCalls";
 import type { ActivityEntry } from "./contract";
@@ -79,7 +80,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const [state, dispatch] = useReducer(reducer, undefined, initialState);
   const [location, setLocation] = useState(() => parseLocation(window.location.pathname));
   const [, bump] = useState(0);
-  const [panel, setPanel] = useState<"none" | "room" | "profile">("none");
+  const [panel, setPanel] = useState<"none" | "room" | "profile" | "hire">("none");
   const [profileAgentId, setProfileAgentId] = useState<string | undefined>(undefined);
   const [typingSeen, setTypingSeen] = useState<Readonly<Record<string, number>>>({});
   const [now, setNow] = useState(() => Date.now());
@@ -333,12 +334,17 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   loadAgentsRef.current = loadAgents;
   // Hiring goes through HR (the owner asks in HR's DM); the form is only for a setup with no HR agent.
   const [prefill, setPrefill] = useState<{ text: string; nonce: number; id: string } | undefined>(undefined);
+  // + Hire opens the hire wizard; it writes a request into HR's message box, and HR does the hiring.
   function hire() {
+    if (!allAgents.some((a) => agentRole(a) === "hr")) return;
+    setPanel("hire");
+  }
+  function toHr(text: string) {
     const hr = allAgents.find((a) => agentRole(a) === "hr");
     if (!hr) return;
     openById(hr.dmId);
     setPanel("none");
-    setPrefill({ text: HIRE_PROMPT, nonce: Date.now(), id: hr.dmId });
+    setPrefill({ text, nonce: Date.now(), id: hr.dmId });
   }
   async function showRoomForm() {
     setPanel("room");
@@ -499,6 +505,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
           </p>
         ) : null}
         {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} web={profileAgent.web} onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
+        {panel === "hire" ? <HireForm agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name }))} takenNames={allAgents.map((a) => a.name)}
+          onDone={toHr} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {isOwner ? <PauseBanner state={pause} onResume={resumeAll} /> : null}
         {flash ? <p className="notice" role="status" data-testid="flash">{flash} <button type="button" className="gs-link" onClick={() => setFlash(undefined)}>Dismiss</button></p> : null}

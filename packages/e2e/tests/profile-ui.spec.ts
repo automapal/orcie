@@ -15,11 +15,29 @@ const formName = `Form${letters()}`;
 test.describe.configure({ mode: "serial" });
 test.beforeAll(async () => { expect((await control("POST", "/api/test/clock", { advanceMs: 61 * 60 * 1000 })).status).toBe(200); });
 
-test("Hire opens HR's DM with the box focused and pre-filled; there is no hire form", async ({ page }) => {
+test("Hire: the wizard writes the request into HR's message box; nothing is hired until it is sent; 'Just talk to HR' pre-fills", async ({ page }) => {
   await signInAsOwner(page.request);
   await page.goto("/");
   const hr = (await agents(page)).find((x) => x.role === "hr")!;
+  const before = (await agents(page)).length;
+  await page.getByTestId("hire-top").click();
+  await expect(page.getByTestId("hire-form")).toBeVisible();
+  await expect(page.getByTestId("hire-submit")).toBeDisabled();
+  await page.getByTestId("hire-name").fill("echo");
+  await expect(page.getByTestId("hire-name-error")).toContainText("already has that name");
+  await page.getByTestId("hire-name").fill("Wizard Ada");
+  await page.getByTestId("hire-role").fill("Backend engineer");
+  await page.getByTestId("hire-purpose").fill("Keep the nightly build green.");
+  await page.getByTestId("hire-web").check();
+  await page.screenshot({ path: test.info().outputPath("hire-1280.png") });
+  await page.getByTestId("hire-submit").click();
+  await expect(page).toHaveURL(new RegExp(`/c/${hr.dmId}$`));
+  await expect(page.getByTestId("composer-input")).toHaveValue(/^Please hire an agent named Wizard Ada\.\nRole: Backend engineer\nWhat it is for: Keep the nightly build green\.\nSize: Standard · 2 CPUs, 4 GB\nWeb access: yes$/);
+  expect((await agents(page)).length, "the wizard hires nothing itself").toBe(before);
+
+  await page.goto("/");
   await page.getByTestId("new-agent").click();
+  await page.getByTestId("hire-skip").click();
   await expect(page).toHaveURL(new RegExp(`/c/${hr.dmId}$`));
   const box = page.getByTestId("composer-input");
   await expect(box).toHaveValue("Please hire an agent named ");

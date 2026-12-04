@@ -543,12 +543,13 @@ describe("App: Hire goes through HR", () => {
     expect(screen.queryByTestId("new-agent")).toBeNull();
     expect(screen.getByTestId("new-room")).toBeInTheDocument();
   });
-  it("opens HR's DM with the box focused and pre-filled, and shows no hire form", async () => {
+  it("Hire opens the wizard; 'Just talk to HR' opens HR's DM pre-filled; no form creates agents directly", async () => {
     window.history.pushState({}, "", "/");
     render(<App api={fakeApi({ agents: vi.fn(async () => [hr]) })} EventSourceImpl={FakeES as never} pollMs={0} />);
     await screen.findByTestId("conversation-list");
     await waitFor(() => expect(screen.getByTestId("sidebar-footer")).toHaveTextContent("1 agent"));
     fireEvent.click(screen.getByTestId("new-agent"));
+    fireEvent.click(await screen.findByTestId("hire-skip"));
     const box = (await screen.findByTestId("composer-input")) as HTMLTextAreaElement;
     await waitFor(() => expect(box.value).toBe("Please hire an agent named "));
     expect(document.activeElement).toBe(box);
