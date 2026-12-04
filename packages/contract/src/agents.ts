@@ -29,6 +29,11 @@ export interface AgentView {
   readonly dmId: string;
   /** Always present; a field never set is "". */
   readonly profile: AgentProfile;
+  /**
+   * Web search and page reading (agent-browser design B1). On by default for a new worker, off for HR. From the first web call
+   * in a turn, the rest of that turn is handled as untrusted input.
+   */
+  readonly web: boolean;
 }
 
 /**
@@ -45,7 +50,9 @@ export const PROFILE_LIMITS = { role: 60, description: 200, instructions: 4000 }
 
 /** PATCH /api/agents/:id, owner only, CSRF. Closed body: only `profile`, with any of its three fields; a field left out is unchanged. */
 export interface UpdateAgentBody {
-  readonly profile: Partial<AgentProfile>;
+  /** At least one of `profile` and `web`. */
+  readonly profile?: Partial<AgentProfile>;
+  readonly web?: boolean;
 }
 
 /** POST /api/agents. Closed body. The server derives the id and creates the owner DM. */
@@ -58,6 +65,8 @@ export interface CreateAgentBody {
   readonly resources?: AgentResources;
   /** Optional; fields left out are "". */
   readonly profile?: Partial<AgentProfile>;
+  /** Defaults to true. */
+  readonly web?: boolean;
 }
 
 /** POST /api/rooms. Closed body. */

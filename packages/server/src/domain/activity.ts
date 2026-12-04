@@ -33,6 +33,20 @@ function cut(s: string, max: number): string {
   return chars.length <= max ? s : chars.slice(0, Math.max(0, max - 1)).join("").trimEnd() + "…";
 }
 
+/** The CLI's own web tools (agent-browser B1). Any call to one taints the rest of the turn. */
+export const WEB_TOOLS: ReadonlySet<string> = new Set(["WebSearch", "WebFetch"]);
+export const isWebTool = (name: string) => WEB_TOOLS.has(name);
+/** A bare host name (letters, digits, dots, hyphens), at most 253 characters; anything else is not shown. */
+const HOST = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
+export const safeHost = (h: unknown): string | undefined => (typeof h === "string" && HOST.test(h) ? h.toLowerCase() : undefined);
+
+/** "Searching the web", or "Reading <host>" (host only: a URL's path and query can hold tokens). */
+export function webSummary(name: string, host?: string): string {
+  if (name === "WebSearch") return "Searching the web";
+  const h = safeHost(host);
+  return h ? cut(`Reading ${h}`, ACTIVITY_SUMMARY_MAX) : "Reading a web page";
+}
+
 /** "tool" or "tool "argument"", at most ACTIVITY_SUMMARY_MAX characters. */
 export function activitySummary(name: string, args?: unknown): string {
   const label = toolLabel(name);

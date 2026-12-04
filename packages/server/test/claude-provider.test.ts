@@ -30,6 +30,21 @@ async function setup(respond: (url: string, init: RequestInit) => Response | Pro
 const drain = async (t: AsyncIterable<unknown>) => { const out: unknown[] = []; for await (const e of t) out.push(e); return out; };
 
 describe("claude provider", () => {
+  it("passes a web tool's host on only when it is a bare host name, and sends the web flag", async () => {
+    const { provider, credentials, calls } = await setup(() => ndjson(
+      { type: "session", id: "sess-1" },
+      { type: "tool", name: "WebFetch", summary: "", host: "docs.example.com" },
+      { type: "tool", name: "WebFetch", summary: "", host: "evil.example/path?token=secret" },
+      { type: "text", text: "ok" },
+    ));
+    credentials.put("provider", "claude", OAUTH);
+    const out = await drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet", web: true }));
+    expect(out.filter((e: any) => e.type === "tool")).toEqual([
+      { type: "tool", name: "WebFetch", summary: "", host: "docs.example.com" },
+      { type: "tool", name: "WebFetch", summary: "" },
+    ]);
+    expect(JSON.parse(String(calls[0]!.init.body)).web).toBe(true);
+  });
   it("closes the request to the container at once on Stop, even while no line is coming", async () => {
     let reqSignal: AbortSignal | undefined;
     const { provider, credentials } = await setup((_url, init) => {
@@ -102,7 +117,7 @@ describe("claude provider", () => {
     const port = (await runtime.inspect("alice")).hostPort;
     expect(calls[0]!.url).toBe(`http://127.0.0.1:${port}/turn`);
     expect((calls[0]!.init.headers as Record<string, string>)["Authorization"]).toBe("Bearer agent-token-1234567890");
-    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ prompt: "hi", model: "sonnet", sessionId: "s-0" });
+    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ prompt: "hi", model: "sonnet", sessionId: "s-0", web: false });
   });
   it("handles lines split across chunks", async () => {
     const enc = new TextEncoder(); const line = JSON.stringify({ type: "text", text: "split" }) + "\n" + JSON.stringify({ type: "session", id: "s-2" }) + "\n";

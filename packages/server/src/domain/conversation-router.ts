@@ -4,7 +4,7 @@ import { wakeTargets } from "./addressing.js";
 import { buildMemoryBlock } from "./memory-block.js";
 import { createToolGate, type ToolLimits } from "./tool-gate.js";
 import { frameHash, profileFrame } from "./profile.js";
-import { activitySummary, isPlatformToolEvent, toolLabel } from "./activity.js";
+import { activitySummary, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
 import { buildTurnPrompt, replyToPost, wakeNote } from "./turns.js";
 
@@ -109,11 +109,19 @@ export function createRouter(d: RouterDeps): Router {
       const turnKey = globalThis.crypto.randomUUID().slice(0, 8);
       let itemN = 0; let completed = false; let streamItem: string | undefined;
       const openItems = new Set<string>();
-      const startItem = (name: string, args?: unknown) => {
+      const startItem = (name: string, args?: unknown, summary?: string) => {
         const id = `${turnKey}-${++itemN}`;
         openItems.add(id);
-        d.store.publishEvent({ type: "activity", conversationId, agentId, item: { id, tool: toolLabel(name), summary: activitySummary(name, args), startedAt: d.clock.now().toISOString() } });
+        d.store.publishEvent({ type: "activity", conversationId, agentId, item: { id, tool: toolLabel(name), summary: summary ?? activitySummary(name, args), startedAt: d.clock.now().toISOString() } });
         return id;
+      };
+      // Web pages are untrusted text (agent-browser B1, spec 04.5): from the first web call the rest of the turn is tainted.
+      // The stream is read in order and the next tool call comes after this event, so it is always judged tainted.
+      let lateTaint = false;
+      const taintNow = () => {
+        if (ctx.tainted) return;
+        ctx.tainted = true; ctx.ownerOnly = false; lateTaint = true;
+        taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 0) + 1);
       };
       const endItem = (id: string | undefined, ok: boolean) => {
         if (id === undefined || !openItems.delete(id)) return;
@@ -121,7 +129,7 @@ export function createRouter(d: RouterDeps): Router {
       };
       try {
         const turn = found.provider.runTurn({
-          agentId, sessionRef: prior?.ref, prompt, model: agent.model, signal: abort.signal, ...(system ? { system } : {}),
+          agentId, sessionRef: prior?.ref, prompt, model: agent.model, signal: abort.signal, ...(system ? { system } : {}), web: agent.web,
           ...(handler ? {
             onToolCall: async (n: string, a: unknown) => {
               usedTools = true;
@@ -141,10 +149,15 @@ export function createRouter(d: RouterDeps): Router {
           // The provider's own tools (files, shell) are reported in the stream with no end: each one ends when the next event comes.
           if (ev.type !== "usage") { endItem(streamItem, true); streamItem = undefined; }
           if (ev.type === "text") text += ev.text;
-          else if (ev.type === "tool") { usedTools = true; if (!isPlatformToolEvent(ev.name)) streamItem = startItem(ev.name); }
+          else if (ev.type === "tool") {
+            usedTools = true;
+            if (isWebTool(ev.name)) { taintNow(); streamItem = startItem(ev.name, undefined, webSummary(ev.name, ev.host)); }
+            else if (!isPlatformToolEvent(ev.name)) streamItem = startItem(ev.name);
+          }
         }
         if (!abort.signal.aborted) { d.sessions.put(agentId, conversationId, await turn.session, false, hash); completed = true; }
       } finally {
+        if (lateTaint) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
         turnGate.end();
         for (const id of [...openItems]) endItem(id, completed); // stopped or failed: whatever is still open ends, not ok
       }
@@ -152,7 +165,7 @@ export function createRouter(d: RouterDeps): Router {
       d.delivery.advance(agentId, conversationId, unseen[unseen.length - 1]!.seq); // only after a successful turn: nothing is lost
       d.memory.touch(agentId, conversationId, d.clock.now()); // "last looked at" moves only with the position, so a failed turn loses no 'meanwhile' lines
       const out = replyToPost(text, { asked, usedTools });
-      if (out) post(agentId, conversationId, out, tainted, agent);
+      if (out) post(agentId, conversationId, out, ctx.tainted, agent);
     } finally {
       d.store.publishEvent({ type: "typing", conversationId, agentId, on: false });
       aborts.get(agentId)?.delete(abort);

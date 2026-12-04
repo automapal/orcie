@@ -37,6 +37,11 @@ describe("claude invocation", () => {
     expect(withSystem.slice(-4)).toEqual(["--resume", "s-1", "--append-system-prompt", "<agent-profile>\nrole: \"W\"\n</agent-profile>"]); // on resume too
     expect(() => claudeArgs({ prompt: "p", model: "sonnet", system: "x".repeat(8001) })).toThrow();
     expect(() => claudeArgs({ prompt: "p", model: "sonnet", system: "a\u0000b" })).toThrow();
+    const allowed = (a: string[]) => a[a.indexOf("--allowedTools") + 1]!.split(",");
+    expect(allowed(claudeArgs({ prompt: "p", model: "sonnet", web: true }))).toEqual(expect.arrayContaining(["WebSearch", "WebFetch"]));
+    const off = claudeArgs({ prompt: "p", model: "sonnet" });
+    expect(allowed(off)).not.toContain("WebFetch");
+    expect(off[off.indexOf("--disallowedTools") + 1]).toBe("WebSearch,WebFetch");
     expect(validModel("--dangerously-skip-permissions")).toBe(false);
     expect(validModel("claude-sonnet-5-5")).toBe(true);
     expect(validSession("-x")).toBe(false);
@@ -97,5 +102,16 @@ describe("agent service", () => {
     expect(tokenMatches(`Bearer ${TOKEN}x`, TOKEN)).toBe(false);
     expect(tokenMatches(undefined, TOKEN)).toBe(false);
     expect(() => createAgentService({ token: "short", runner: echo })).toThrow();
+  });
+});
+
+describe("web tool lines (agent-browser B1)", () => {
+  it("send WebFetch with the host only, never the URL, and nothing for a bad URL", async () => {
+    const { parseClaudeLine, hostOf } = await import("../src/claude.js");
+    const line = (input: unknown) => JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "WebFetch", input }] } });
+    expect(parseClaudeLine(line({ url: "https://Docs.Example.com/a/b?token=secret#x" }))).toEqual([{ type: "tool", name: "WebFetch", summary: "", host: "docs.example.com" }]);
+    expect(JSON.stringify(parseClaudeLine(line({ url: "https://x.example/p?token=secret" })))).not.toContain("secret");
+    expect(parseClaudeLine(line({ url: "file:///etc/passwd" }))).toEqual([{ type: "tool", name: "WebFetch", summary: "" }]);
+    expect(hostOf("not a url")).toBeUndefined();
   });
 });

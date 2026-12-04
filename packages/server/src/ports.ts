@@ -35,6 +35,8 @@ export interface AgentRow {
   readonly memoryMb: number;
   /** Plain text as entered (spec 02.3); framed and neutralised only when it goes into a prompt. */
   readonly profile: AgentProfile;
+  /** Web search and page reading allowed (agent-browser B1). */
+  readonly web: boolean;
 }
 
 export interface Store {
@@ -42,9 +44,9 @@ export interface Store {
   agent(id: string): AgentRow | undefined;
   agentForDm(conversationId: string): AgentRow | undefined;
   /** Derives a unique id from the name and creates the owner DM. */
-  createAgent(input: { name: string; providerId: string; model: string; role?: "hr" | "worker"; cpus?: number; memoryMb?: number; profile?: Partial<AgentProfile> }): AgentRow;
-  /** Sets the given profile fields; the others stay. Undefined for an unknown or retired agent. */
-  updateProfile(agentId: string, profile: Partial<AgentProfile>): AgentRow | undefined;
+  createAgent(input: { name: string; providerId: string; model: string; role?: "hr" | "worker"; cpus?: number; memoryMb?: number; profile?: Partial<AgentProfile>; web?: boolean }): AgentRow;
+  /** Sets the given profile fields and web; the others stay. Undefined for an unknown or retired agent. */
+  updateProfile(agentId: string, profile: Partial<AgentProfile>, web?: boolean): AgentRow | undefined;
   /** Creates the HR agent (id "hr", DM "dm-hr") once; later calls return it unchanged. */
   ensureHr(providerId: string, model?: string): AgentRow;
   /** Agents created at or after this time (for the hourly hiring cap). */
@@ -86,7 +88,8 @@ export interface SessionRef {
 
 export type TurnEvent =
   | { type: "text"; text: string }
-  | { type: "tool"; name: string; summary: string }
+  /** `host`: for a web page read, the page's host name only (never the URL), from the agent service. */
+  | { type: "tool"; name: string; summary: string; host?: string }
   | { type: "usage"; inputTokens: number; outputTokens: number };
 
 /** Runs one tool call an agent made during a turn, in the context of that turn. Throws to refuse; the message reaches the agent. */
@@ -96,12 +99,13 @@ export type ToolHandler = (name: string, args: unknown) => Promise<string>;
 export interface ToolContext {
   readonly agentId: string;
   readonly conversationId: string;
-  readonly tainted: boolean;
+  /** Read at each call: the router sets it mid-turn after the first web call (agent-browser B1). */
+  tainted: boolean;
   /**
    * Set by the router from what it delivered, never by the agent: the turn runs in the agent's own owner DM and every message
    * delivered into it was written by the owner. Hiring and room creation need it (spec 02.3, scenario 31).
    */
-  readonly ownerOnly?: boolean;
+  ownerOnly?: boolean;
 }
 
 export type LoginState = "ok" | "missing" | "expired";
@@ -113,7 +117,7 @@ export interface AiProvider {
   signIn(): Promise<void>;
   checkLogin(): Promise<LoginState>;
   /** `system` is the framed profile, appended to the agent's system instructions on every call, resumed ones included. `signal` is Stop: when it fires, the provider ends the turn at once (closes its request, so the CLI is killed). */
-  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string }): AsyncIterable<TurnEvent> & {
+  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string; web?: boolean }): AsyncIterable<TurnEvent> & {
     /** Resolves after the stream ends with the session to resume next time. */
     readonly session: Promise<SessionRef>;
   };

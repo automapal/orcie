@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { safeHost } from "../domain/activity.js";
 import type { AiProvider, ContainerRuntime, CredentialStore, LoginState, SessionRef, TurnEvent } from "../ports.js";
 
 export const CLAUDE_PROVIDER_ID = "claude";
@@ -83,7 +84,7 @@ export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
             method: "POST",
             headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
             signal: abort.signal,
-            body: JSON.stringify({ prompt: input.prompt, model: input.model, ...(input.sessionRef ? { sessionId: input.sessionRef.value } : {}), ...(input.system ? { system: input.system } : {}) }),
+            body: JSON.stringify({ prompt: input.prompt, model: input.model, ...(input.sessionRef ? { sessionId: input.sessionRef.value } : {}), ...(input.system ? { system: input.system } : {}), web: input.web === true }),
           });
           if (!r.ok || !r.body) throw new Error(`agent service answered ${r.status}`);
           let sessionValue = input.sessionRef?.value;
@@ -104,7 +105,10 @@ export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
               sessionValue = l["id"];
             }
             else if (l.type === "text" && typeof l["text"] === "string") yield { type: "text", text: l["text"] };
-            else if (l.type === "tool" && typeof l["name"] === "string") yield { type: "tool", name: l["name"], summary: typeof l["summary"] === "string" ? l["summary"] : "" };
+            else if (l.type === "tool" && typeof l["name"] === "string") {
+              const host = safeHost(l["host"]); // re-checked here: the container is not trusted to send only a host
+              yield { type: "tool", name: l["name"], summary: typeof l["summary"] === "string" ? l["summary"] : "", ...(host ? { host } : {}) };
+            }
             else if (l.type === "usage") yield { type: "usage", inputTokens: Number(l["inputTokens"]) || 0, outputTokens: Number(l["outputTokens"]) || 0 };
             else if (l.type === "toolcall" && typeof l["id"] === "string" && l["id"].length <= 64 && typeof l["name"] === "string" && l["name"].length <= 40) runCall(l["id"], l["name"], l["args"]);
             else if (l.type === "error") throw new Error(typeof l["message"] === "string" ? l["message"] : "turn failed");

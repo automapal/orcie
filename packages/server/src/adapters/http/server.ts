@@ -77,7 +77,7 @@ const MIME: Record<string, string> = {
 };
 const BODY_LIMIT = 64 * 1024;
 const REPLAY_WINDOW = 1000;
-const agentViewOf = (a: AgentRow, status: AgentView["status"], lastReplyAt: string | undefined, workingIn: readonly string[] = []): AgentView => ({ id: a.id, name: a.name, kind: "container", providerId: a.providerId, model: a.model, status, workingIn, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile });
+const agentViewOf = (a: AgentRow, status: AgentView["status"], lastReplyAt: string | undefined, workingIn: readonly string[] = []): AgentView => ({ id: a.id, name: a.name, kind: "container", providerId: a.providerId, model: a.model, status, workingIn, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile, web: a.web });
 /** A 400 body: the text, plus a stable code and field when the parser gave them. */
 const refusal = (p: { error: string; code?: string; field?: string }) => ({ error: p.error, ...(p.code ? { code: p.code } : {}), ...(p.field ? { field: p.field } : {}) });
 const LOCAL_SIGNIN: RoutePolicy = { method: "GET", pattern: "/api/local-signin", access: "local" };
@@ -377,7 +377,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             const r = b && typeof b === "object" ? b["replies"] : undefined;
             const okText = (x: unknown) => typeof x === "string" && x.length >= 1 && x.length <= 8000;
             const okCall = (c: unknown) => typeof c === "object" && c !== null && !Array.isArray(c) && ["args,name", "args,hold,name"].includes(Object.keys(c).sort().join()) && ((c as { hold?: unknown }).hold ?? true) === true
-              && typeof (c as { name: unknown }).name === "string" && /^[a-z_]{1,40}$/.test((c as { name: string }).name)
+              && typeof (c as { name: unknown }).name === "string" && /^(?:[a-z_]{1,40}|WebSearch|WebFetch)$/.test((c as { name: string }).name)
               && typeof (c as { args: unknown }).args === "object" && (c as { args: unknown }).args !== null && !Array.isArray((c as { args: unknown }).args);
             const okReply = (x: unknown) => okText(x) || (typeof x === "object" && x !== null && !Array.isArray(x)
               && Object.keys(x).every((k) => k === "text" || k === "tools") && ((x as { text?: unknown }).text === undefined || okText((x as { text?: unknown }).text))
@@ -483,7 +483,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           // Its own status per cap, so a client can tell "limit reached" from a bad body: 409 full, 429 too many this hour.
           const capped = hireCapHit(store, clock.now(), opts.hireCaps);
           if (capped) { audit.record({ kind: "hire.refused", detail: capped.reason }, clock.now()); return send(res, capped.cap === "total" ? 409 : 429, { error: capped.reason, code: capped.cap === "total" ? "agent_limit" : "hire_rate" }); }
-          const created = store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: parsed.value.model ?? parsed.value.providerId, ...(parsed.value.resources ? parsed.value.resources : {}), ...(parsed.value.profile ? { profile: parsed.value.profile } : {}) });
+          const created = store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: parsed.value.model ?? parsed.value.providerId, ...(parsed.value.resources ? parsed.value.resources : {}), ...(parsed.value.profile ? { profile: parsed.value.profile } : {}), ...(parsed.value.web !== undefined ? { web: parsed.value.web } : {}) });
           // Start the container now so the first turn is quick; a failure is retried by the first turn.
           if (opts.containers) {
             const p = opts.containers.ensure(created.id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
@@ -496,9 +496,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
           const parsed = parseUpdateAgent(body.value);
           if (!parsed.ok) return send(res, 400, refusal(parsed));
-          const updated = store.updateProfile(id!, parsed.value.profile);
+          const updated = store.updateProfile(id!, parsed.value.profile ?? {}, parsed.value.web);
           if (!updated) return notFound(res);
-          audit.record({ kind: "agent.profile_changed", agentId: id!, detail: `fields: ${Object.keys(parsed.value.profile).join(", ") || "none"}` }, clock.now());
+          const changed = [...Object.keys(parsed.value.profile ?? {}), ...(parsed.value.web !== undefined ? [`web=${parsed.value.web}`] : [])];
+          audit.record({ kind: "agent.profile_changed", agentId: id!, detail: `fields: ${changed.join(", ") || "none"}` }, clock.now());
           return send(res, 200, agentView(updated));
         }
         case "POST /api/agents/:id/stop": {

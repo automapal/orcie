@@ -5,7 +5,8 @@ export type TurnLine =
   | { type: "toolcall"; id: string; name: string; args: unknown }
   | { type: "session"; id: string }
   | { type: "text"; text: string }
-  | { type: "tool"; name: string; summary: string }
+  /** `host`: for WebFetch, the page's host name only; the URL itself never leaves the container in a turn line. */
+  | { type: "tool"; name: string; summary: string; host?: string }
   | { type: "usage"; inputTokens: number; outputTokens: number }
   | { type: "error"; message: string };
 
@@ -18,6 +19,15 @@ export const validSession = (s: unknown): s is string => typeof s === "string" &
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 
+/** The host name of an http(s) URL, or undefined. */
+export function hostOf(url: unknown): string | undefined {
+  if (typeof url !== "string" || url.length > 4096) return undefined;
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.hostname : undefined;
+  } catch { return undefined; }
+}
+
 /** Maps one line of the Claude CLI's stream-json output to turn lines. Unknown shapes give nothing. */
 export function parseClaudeLine(line: string): TurnLine[] {
   let j: unknown;
@@ -29,7 +39,10 @@ export function parseClaudeLine(line: string): TurnLine[] {
     for (const b of j["message"]["content"] as unknown[]) {
       if (!isObj(b)) continue;
       if (b["type"] === "text" && typeof b["text"] === "string" && b["text"] !== "") out.push({ type: "text", text: b["text"] });
-      else if (b["type"] === "tool_use" && typeof b["name"] === "string") out.push({ type: "tool", name: b["name"], summary: "" });
+      else if (b["type"] === "tool_use" && typeof b["name"] === "string") {
+        const host = b["name"] === "WebFetch" && isObj(b["input"]) ? hostOf(b["input"]["url"]) : undefined;
+        out.push({ type: "tool", name: b["name"], summary: "", ...(host ? { host } : {}) });
+      }
     }
   } else if (j["type"] === "result") {
     if (validSession(j["session_id"])) out.push({ type: "session", id: j["session_id"] });
@@ -50,9 +63,12 @@ export const ALLOWED_TOOLS: readonly string[] = [
   "mcp__orcie__hire_agent", "mcp__orcie__create_room",
 ];
 
+/** The CLI's web tools, added to the allowlist only for an agent whose profile has web on (agent-browser B1). */
+export const WEB_TOOLS: readonly string[] = ["WebSearch", "WebFetch"];
+
 /** How the MCP tool process reaches this service during one turn (loopback inside the container, a per-turn token). */
 export interface ToolAccess { url: string; token: string }
-export interface RunInput { prompt: string; model: string; sessionId?: string | undefined; tools?: ToolAccess | undefined; system?: string | undefined }
+export interface RunInput { prompt: string; model: string; sessionId?: string | undefined; tools?: ToolAccess | undefined; system?: string | undefined; web?: boolean | undefined }
 
 /** The framed profile from the platform (spec 02.3): text only, bounded, no NUL. */
 export const SYSTEM_MAX = 8000;
@@ -72,7 +88,8 @@ export function claudeArgs(input: RunInput): string[] {
   if (!validModel(input.model)) throw new Error("invalid model");
   if (input.sessionId !== undefined && !validSession(input.sessionId)) throw new Error("invalid session");
   // The prompt goes through stdin, never argv. Headless runs cannot ask for permission, so the tools are an explicit allowlist (D29).
-  return ["-p", "--output-format", "stream-json", "--verbose", "--allowedTools", ALLOWED_TOOLS.join(","), "--model", input.model,
+  return ["-p", "--output-format", "stream-json", "--verbose", "--allowedTools", [...ALLOWED_TOOLS, ...(input.web === true ? WEB_TOOLS : [])].join(","),
+    ...(input.web === true ? [] : ["--disallowedTools", WEB_TOOLS.join(",")]), "--model", input.model,
     ...(input.sessionId ? ["--resume", input.sessionId] : []),
     // Appended on every call, resumed ones too, so the current profile always applies. argv without a shell: no quoting issues.
     ...(input.system !== undefined ? (validSystem(input.system) ? ["--append-system-prompt", input.system] : (() => { throw new Error("invalid system text"); })()) : []),

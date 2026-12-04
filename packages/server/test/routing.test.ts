@@ -122,16 +122,17 @@ describe("turn text", () => {
 });
 
 // ---------- router over real storage with a scripted provider ----------
-type Ctx = { agentId: string; prompt: string; session: SessionRef | undefined; system?: string | undefined };
-type Scripted = { text: string; tools: Array<[string, unknown]>; stream?: string[]; failAfter?: boolean };
+type Ctx = { agentId: string; prompt: string; session: SessionRef | undefined; system?: string | undefined; web?: boolean | undefined };
+type Scripted = { text: string; tools: Array<[string, unknown]>; stream?: string[]; failAfter?: boolean; web?: Array<[string, string?]>; after?: Array<[string, unknown]> };
 type Script = (c: Ctx) => string | Scripted | Error | Promise<string | Scripted | Error>;
 
 let dir: string; let store: Store; let router: Router; let script: Script; let calls: Ctx[]; let tools: ReturnType<typeof createToolHandlers>;
+let toolOut: string[] = [];
 let audit: ReturnType<typeof openSqliteAudit>; let handles: { close(): void }[]; let providerLogin: "ok" | "missing"; let n: number;
 const clock = { now: () => new Date(Date.UTC(2026, 11, 3, 12, 0, n++)) };
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "orcie-")); n = 0; calls = []; script = () => "NO_REPLY"; providerLogin = "ok";
+  dir = mkdtempSync(join(tmpdir(), "orcie-")); n = 0; calls = []; toolOut = []; script = () => "NO_REPLY"; providerLogin = "ok";
   store = openSqliteStore(dir, clock, "w");
   const memory = openSqliteMemory(dir, "w"), sessions = openSqliteSessions(dir, "w"), delivery = openSqliteDelivery(dir, "w");
   audit = openSqliteAudit(dir, "w");
@@ -139,8 +140,8 @@ beforeEach(() => {
   let sessionN = 0;
   const provider: AiProvider = {
     id: "scripted", signIn: async () => {}, checkLogin: async () => providerLogin,
-    runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; system?: string }) {
-      const ctx = { agentId: input.agentId, prompt: input.prompt, session: input.sessionRef, system: input.system };
+    runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; system?: string; web?: boolean }) {
+      const ctx = { agentId: input.agentId, prompt: input.prompt, session: input.sessionRef, system: input.system, web: input.web };
       calls.push(ctx);
       const session: SessionRef = input.sessionRef ?? { providerId: "scripted", value: `s${++sessionN}` };
       return {
@@ -151,6 +152,8 @@ beforeEach(() => {
           if (typeof r !== "string") for (const [name, args] of r.tools) await input.onToolCall!(name, args).catch(() => {});
           if (typeof r !== "string") for (const name of r.stream ?? []) yield { type: "tool", name, summary: "secret tool output" };
           if (typeof r !== "string" && r.failAfter) throw new Error("provider broke mid-turn");
+          if (typeof r !== "string") for (const [name, host] of r.web ?? []) yield { type: "tool", name, summary: "", ...(host ? { host } : {}) };
+          if (typeof r !== "string") for (const [name, args] of r.after ?? []) await input.onToolCall!(name, args).then((out) => toolOut.push(`${name}:ok:${out}`), (e: Error) => toolOut.push(`${name}:refused:${e.message}`));
           yield { type: "text", text: typeof r === "string" ? r : r.text };
         },
       };
@@ -517,6 +520,41 @@ describe("agent profiles in turns (spec 02.3)", () => {
     owner(ada.dmId, "five"); await router.idle();
     expect(turns("ada")[4]!.session).toBeUndefined(); // a removed profile also starts fresh
     expect(turns("ada")[4]!.system).toBeUndefined();
+  });
+});
+
+describe("web access taints the rest of the turn (agent-browser B1)", () => {
+  it("passes the web flag, and after a web read refuses gated tools, audits it, and marks the reply tainted", async () => {
+    const { ada } = world();
+    const seen: any[] = [];
+    store.onEvent((_id, json) => { const e = JSON.parse(json); if (e.type === "activity" && e.item) seen.push(e.item.summary); });
+    script = () => ({ text: "I read the page", tools: [["remember", { text: "before the web: allowed" }]], web: [["WebFetch", "evil.example"]], after: [["remember", { text: "after" }], ["read_room", { conversationId: ada.dmId }]] });
+    owner(ada.dmId, "read that page"); await router.idle();
+    expect(calls[0]!.web).toBe(true);
+    expect(toolOut.map((t) => t.split(":").slice(0, 2).join(":"))).toEqual(["remember:refused", "read_room:refused"]);
+    expect(audit.recent(20).some((a: any) => a.kind === "tool.refused" && a.detail.startsWith("remember"))).toBe(true);
+    expect(seen).toContain("Reading evil.example");
+    const reply = store.messages(ada.dmId, {})!.find((m) => m.senderId === "ada")!;
+    expect(reply.text).toBe("I read the page");
+    const d = openSqliteDelivery(dir, "w");
+    expect(d.unseen("bo", ada.dmId, 50).find((m) => m.senderId === "ada")!.tainted).toBe(true); // a reader gets it as untrusted
+    d.close();
+  });
+  it("says Searching the web for a search, and never shows a bad host", async () => {
+    const { ada } = world();
+    const seen: any[] = [];
+    store.onEvent((_id, json) => { const e = JSON.parse(json); if (e.type === "activity" && e.item) seen.push(e.item.summary); });
+    script = () => ({ text: "x", tools: [], web: [["WebSearch"], ["WebFetch", "evil.example/path?token=secret"], ["WebFetch"]] });
+    owner(ada.dmId, "search"); await router.idle();
+    expect(seen).toEqual(["Searching the web", "Reading a web page", "Reading a web page"]);
+  });
+  it("keeps a turn without web calls untainted, and passes web: false for an agent with web off", async () => {
+    const { ada } = world();
+    store.updateProfile(ada.id, {}, false);
+    script = () => ({ text: "x", tools: [], after: [["remember", { text: "fine" }]] });
+    owner(ada.dmId, "hi"); await router.idle();
+    expect(calls[0]!.web).toBe(false);
+    expect(toolOut).toEqual(["remember:ok:saved"]);
   });
 });
 
