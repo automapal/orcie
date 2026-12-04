@@ -38,13 +38,20 @@ if [ -z "$sha" ] && [ "${1:-}" = "--force" ]; then sha="$(git rev-parse origin/m
 if [ -z "$sha" ]; then echo "No commit since ${last_ver:-the start} ($last_src) has a green CI run yet; not releasing."; exit 0; fi
 short="${sha:0:7}"
 
-# The vault gate (lead's rule): the advisory exception holds only while the vault ships off. If VAULT_ENABLED is true in
-# the server source at the release commit, that commit's whole CI run (hook test included) must have passed, and a commit
-# at or before it must record the real-login hook run on the Mac ("Mac hook run passed" in its message, posted in
-# #automapal). Otherwise nothing ships, and --force does not skip this.
-if git grep -qE 'VAULT_ENABLED[^=]*=[[:space:]]*true' "$sha" -- packages/server/src 2>/dev/null; then
-  if ! grep -qx "$sha" <<<"$strict"; then echo "Held: the vault is on at $short, and its CI run (with the hook test) is not fully green."; exit 0; fi
-  if ! git log --format='%s%n%b' "$sha" | grep -qi 'Mac hook run passed'; then echo "Held: the vault is on at $short; do not release until the Mac hook run has passed and is recorded."; exit 0; fi
+# The vault gate (lead's rule). The vault counts as on unless the server source at the release commit defines it exactly
+# once, as the literal line `export const VAULT_ENABLED = false;` (any other definition, or none, counts as on). When on:
+# - that commit's whole CI run (hook test included) must have passed, and
+# - a commit saying "Mac hook run passed" (made after the real-login run on the Mac is posted in #automapal) must be the
+#   last change to what the hook depends on (packages/agent/: hook script, managed settings, Dockerfile with the pinned
+#   CLI; and any vault file in the server), or come after it.
+# Otherwise nothing ships, and --force does not skip this.
+defs="$(git grep -h 'VAULT_ENABLED[[:space:]]*[:=]' "$sha" -- packages/server/src 2>/dev/null | grep -v '^[[:space:]]*//' || true)"
+if [ "$(printf '%s' "$defs" | sed 's/[[:space:]]*$//')" != "export const VAULT_ENABLED = false;" ]; then
+  if ! grep -qx "$sha" <<<"$strict"; then echo "Held: the vault counts as on at $short, and its CI run (with the hook test) is not fully green."; exit 0; fi
+  dep="$(git log -1 --format=%H "$sha" -- packages/agent ':(glob)packages/server/src/**/*vault*')"
+  if [ -z "$dep" ] || ! git log --format='%s%n%b' "$dep^..$sha" | grep -qi 'Mac hook run passed'; then
+    echo "Held: the vault counts as on at $short; do not release until the Mac hook run has passed on it and is recorded."; exit 0
+  fi
 fi
 
 # A push that must not ship yet says "do not release" in its message; that holds every release after it until a later push lifts it.
