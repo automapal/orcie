@@ -14,6 +14,7 @@ function tooLongText(field: keyof AgentProfile | undefined): string {
 export function profileErrorText(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "profile_too_long") return tooLongText(e.field);
+    if (e.code === "browser_unavailable") return "The browser isn't available in this version yet.";
     if (e.code === "needs_web") return "The browser needs web access. Turn web access on first.";
     if (e.status === 400) return "The server did not accept that profile.";
     if (e.status === 404) return "That agent was not found.";

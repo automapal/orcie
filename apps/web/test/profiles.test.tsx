@@ -152,6 +152,7 @@ describe("web access toggle", () => {
     render(<EditProfileForm name="hr" profile={profile} web browserAllowed={false} onSave={vi.fn()} onCancel={() => undefined} />);
     expect(screen.queryByTestId("profile-browser")).toBeNull();
     expect(profileErrorText(new ApiError(400, "needs_web"))).toBe("The browser needs web access. Turn web access on first.");
+    expect(profileErrorText(new ApiError(409, "browser_unavailable"))).toBe("The browser isn't available in this version yet.");
   });
   it("the api sends browser at the top level and reads it strictly", async () => {
     const f = okFetch(agent);
