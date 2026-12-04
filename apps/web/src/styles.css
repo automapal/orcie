@@ -237,3 +237,13 @@ button.replies .last { color: var(--faint); font-weight: 400; }
 .chat-title .agent-role { margin-left: 8px; font-size: 13px; font-weight: 400; color: var(--muted, #888); }
 .chat-header .edit-profile { padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
 @media (max-width: 640px) { .chat-title .agent-role { display: none; } }
+/* Room members menu: the avatar stack opens a list with each member's role and a Profile button. */
+.chat-header details.members { position: relative; margin-left: auto; }
+.chat-header details.members > summary { list-style: none; cursor: pointer; }
+.chat-header details.members > summary::-webkit-details-marker { display: none; }
+.member-list { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 240px; max-width: min(320px, 90vw); margin: 0; padding: 6px; list-style: none; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.15); }
+.member-list li { display: flex; align-items: center; gap: 8px; padding: 6px; }
+.member-list .member-name { font-weight: 600; }
+.member-list .member-role { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.member-list button { margin-left: auto; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+.chat-header details.members + .stop { margin-left: 8px; }

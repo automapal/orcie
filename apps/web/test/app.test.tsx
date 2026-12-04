@@ -541,3 +541,22 @@ describe("App: agent profiles and live workingIn", () => {
     await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("1 member"));
   });
 });
+
+describe("App: room member list", () => {
+  it("lists members with their role and opens a member's profile editor", async () => {
+    window.history.pushState({}, "", "/c/room1");
+    const list = [{ id: "room1", kind: "room", title: "Team", unread: 0, lastSeq: 0, lastMessageAt: null, memberIds: ["ada"] }];
+    const ada = { id: "ada", name: "ada", kind: "container", role: "worker", providerId: "fake", model: "m", status: "idle", dmId: "dm-ada", resources: { cpus: 1, memoryMb: 2048 }, workingIn: [], profile: { role: "Writer", description: "", instructions: "" } };
+    const updateAgentProfile = vi.fn(async () => ({ ...ada, profile: { ...ada.profile, role: "Editor" } }));
+    render(<App api={fakeApi({ conversations: vi.fn(async () => list), agents: vi.fn(async () => [ada]), messages: vi.fn(async () => []), updateAgentProfile })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    fireEvent.click(await screen.findByTestId("member-stack"));
+    const row = await screen.findByTestId("member-row");
+    expect(row).toHaveTextContent("ada");
+    expect(row).toHaveTextContent("Writer");
+    fireEvent.click(screen.getByTestId("member-profile"));
+    fireEvent.change(await screen.findByTestId("profile-role"), { target: { value: "Editor" } });
+    fireEvent.click(screen.getByTestId("profile-save"));
+    await waitFor(() => expect(updateAgentProfile).toHaveBeenCalledWith("ada", { role: "Editor" }));
+    expect(await screen.findByTestId("member-stack")).toBeInTheDocument();
+  });
+});

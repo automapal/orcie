@@ -5,10 +5,12 @@ import type { AgentStatus, ConversationView } from "./contract";
 export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string; readonly profile?: { readonly role: string } }
 
 // Conversation header (design §3): title, then a status line that says what the agents are doing.
-export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile }: {
+export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onEditMemberProfile }: {
   conversation: ConversationView; agent?: HeaderAgent | undefined; working: boolean; workingNames?: readonly string[];
   resources?: string | undefined; onBack?: () => void; onStop?: () => void; stopping?: boolean;
-  members?: readonly { name: string; status: AgentStatus | string }[];
+  members?: readonly { id?: string; name: string; status: AgentStatus | string; role?: string }[];
+  /** Owner only: opens a room member's profile editor. */
+  onEditMemberProfile?: ((agentId: string) => void) | undefined;
   /** Owner only: opens the agent's profile editor (DMs). */
   onEditProfile?: (() => void) | undefined;
 }) {
@@ -39,10 +41,24 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
         </p>
       </div>
       {isRoom && members && members.length > 0 ? (
-        <span className="member-stack" data-testid="member-stack" title={members.map((m) => m.name).join(", ")}>
-          {members.slice(0, 4).map((m, i) => <Avatar key={i} name={m.name} size="sm" status={uiStatus(m.status)} />)}
-          <span className="member-count">{members.length}</span>
-        </span>
+        <details className="members" data-testid="member-menu">
+          <summary className="member-stack" data-testid="member-stack" title={members.map((m) => m.name).join(", ")} aria-label={`${members.length} members`}>
+            {members.slice(0, 4).map((m, i) => <Avatar key={i} name={m.name} size="sm" status={uiStatus(m.status)} />)}
+            <span className="member-count">{members.length}</span>
+          </summary>
+          <ul className="member-list">
+            {members.map((m, i) => (
+              <li key={m.id ?? i} data-testid="member-row">
+                <Avatar name={m.name} size="sm" status={uiStatus(m.status)} />
+                <span className="member-name">{m.name}</span>
+                {m.role ? <span className="member-role">{m.role}</span> : null}
+                {onEditMemberProfile && m.id ? (
+                  <button type="button" data-testid="member-profile" onClick={(e) => { (e.currentTarget.closest("details") as HTMLDetailsElement | null)?.removeAttribute("open"); onEditMemberProfile(m.id!); }}>Profile</button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </details>
       ) : null}
       {!isRoom && agent && onEditProfile ? (
         <button type="button" className="edit-profile" data-testid="edit-profile" onClick={onEditProfile}>Profile</button>

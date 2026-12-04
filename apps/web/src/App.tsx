@@ -57,6 +57,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const [location, setLocation] = useState(() => parseLocation(window.location.pathname));
   const [, bump] = useState(0);
   const [panel, setPanel] = useState<"none" | "agent" | "room" | "profile">("none");
+  const [profileAgentId, setProfileAgentId] = useState<string | undefined>(undefined);
   const [typingSeen, setTypingSeen] = useState<Readonly<Record<string, number>>>({});
   const [now, setNow] = useState(() => Date.now());
   const [live, setLive] = useState(true);
@@ -233,10 +234,11 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   }
   const roomMembers = selected?.kind === "room"
     ? ((selected as { memberIds?: readonly string[] }).memberIds ?? []).map((id) => agentsLive.find((a) => a.id === id)).filter((a): a is NonNullable<typeof a> => !!a)
-        .map((a) => ({ name: a.name, status: workingHere.includes(a.id) ? "working" : a.status }))
+        .map((a) => ({ id: a.id, name: a.name, role: a.profile?.role ?? "", status: workingHere.includes(a.id) ? "working" : a.status }))
     : undefined;
   const hrDmId = allAgents.find((a) => agentRole(a) === "hr")?.dmId;
   const openAgent = selected?.kind === "owner-dm" ? agentsLive.find((a) => a.dmId === selected.id) : undefined;
+  const profileAgent = profileAgentId ? agentsLive.find((a) => a.id === profileAgentId) : undefined;
   const openResources = openAgent ? resourcesOf(openAgent) : undefined;
   const messages = useMemo(() => (selectedId ? state.messages[selectedId] ?? [] : []), [state.messages, selectedId]);
   // The "New" divider: counting back from the last message at open, skip the owner's own messages
@@ -289,6 +291,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
       openById(a.dmId);
     } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
+  function editProfile(agentId: string) { setProfileAgentId(agentId); setPanel("profile"); }
   async function saveProfile(agentId: string, changes: Partial<AgentProfile>) {
     try {
       const updated = await api.updateAgentProfile(agentId, changes);
@@ -333,7 +336,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
       <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onNewAgent={() => void showAgentForm()} onNewRoom={() => void showRoomForm()} />
       <main className="chat">
         {panel === "agent" ? <CreateAgentForm providers={providers} onCreate={createAgent} onCancel={() => setPanel("none")} /> : null}
-        {panel === "profile" && openAgent ? <EditProfileForm key={openAgent.id} name={openAgent.name} profile={openAgent.profile} onSave={(c) => saveProfile(openAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
+        {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {panel === "none" && unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}
         {panel === "none" && selected ? (
@@ -342,7 +345,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
               workingNames={workingNow.map((id) => agentsLive.find((a) => a.id === id)?.name ?? id)}
               resources={openResources ? formatResources(openResources) : undefined} onBack={goHome}
               onStop={() => void stopWorking()} stopping={stopping} members={roomMembers}
-              onEditProfile={openAgent ? () => setPanel("profile") : undefined} />
+              onEditProfile={openAgent ? () => editProfile(openAgent.id) : undefined}
+              onEditMemberProfile={editProfile} />
             <MessageList messages={messages} isOwner pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)} highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}
               newFromSeq={newFromSeq}
               emptyText={selected.kind === "room" ? `This is the start of #${selected.title}. No messages yet.` : `This is the start of your direct message with ${openAgent?.name ?? selected.title}. Say hello to get started.`} />
