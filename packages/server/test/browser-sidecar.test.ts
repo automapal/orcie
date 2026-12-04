@@ -1,0 +1,17 @@
+import { describe, expect, it } from "vitest";
+// The sidecar's pure rules (packages/browser/src/main.mjs, agent-browser B2): what the browser may connect to, and what the
+// agent may still do while the owner holds control. main() does not run on import.
+// @ts-expect-error plain JS module without types
+import { blocked, publicAddress } from "../../browser/src/main.mjs";
+
+describe("browser sidecar rules", () => {
+  it("lets the browser reach public addresses only (QA on 6709669, point 3)", () => {
+    for (const ip of ["8.8.8.8", "93.184.215.14", "2606:4700::1111", "1.1.1.1"]) expect(publicAddress(ip), ip).toBe(true);
+    for (const ip of ["127.0.0.1", "10.0.0.1", "172.16.0.1", "172.31.255.255", "192.168.5.2", "100.64.0.1", "100.127.1.1", "169.254.169.254", "0.0.0.0", "224.0.0.1",
+      "::1", "::", "fd7a:115c:a1e0::1", "fc00::1", "fe80::1", "::ffff:10.0.0.1", "::ffff:127.0.0.1", "not-an-ip"]) expect(publicAddress(ip), ip).toBe(false);
+  });
+  it("while the owner holds control, the agent may only look: no input, navigation, tabs or page scripts", () => {
+    for (const m of ["Input.dispatchMouseEvent", "Input.insertText", "Page.navigate", "Page.reload", "Target.createTarget", "Target.closeTarget", "Runtime.evaluate", "Runtime.callFunctionOn", "DOM.setAttributeValue", "Page.setDocumentContent"]) expect(blocked(m), m).toBe(true);
+    for (const m of ["Page.captureScreenshot", "DOM.getDocument", "Accessibility.getFullAXTree", "Page.enable", "Target.getTargets"]) expect(blocked(m), m).toBe(false);
+  });
+});

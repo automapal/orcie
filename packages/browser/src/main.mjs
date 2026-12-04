@@ -9,10 +9,11 @@
 import { spawn, execFile } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
-import { createServer as netServer } from "node:net";
+import { connect as netConnect, createServer as netServer, isIP } from "node:net";
+import { lookup } from "node:dns/promises";
 import { upgrade } from "./ws-lite.mjs";
 
-const DISPLAY = ":99", CDP = 9222, PROXY = 9223;
+const DISPLAY = ":99", CDP = 9222, PROXY = 9223, EGRESS = 3128;
 const PROFILE = "/browser/profile", DOWNLOADS = "/browser/downloads";
 const MCP_SOCK = "/sock/mcp.sock", CTL_SOCK = "/tmp/orcie-browser-ctl.sock";
 const MCP_CLI = "/opt/mcp/node_modules/@playwright/mcp/cli.js";
@@ -28,8 +29,12 @@ const lastHost = { host: null };
 
 // CDP methods that are housekeeping, not the agent doing something on a page.
 const isSetup = (m) => /\.(enable|disable)$/.test(m) || /^(Target\.(setAutoAttach|setDiscoverTargets|getBrowserContexts|getTargets|getTargetInfo|attachToTarget|detachFromTarget|attachToBrowserTarget)|Browser\.(getVersion|setDownloadBehavior)|Runtime\.(runIfWaitingForDebugger|addBinding)|Page\.(setLifecycleEventsEnabled|addScriptToEvaluateOnNewDocument|getFrameTree|createIsolatedWorld)|Emulation\.|Network\.(setCacheDisabled|setExtraHTTPHeaders)|Log\.|Security\.|Inspector\.|Performance\.|Fetch\.)/.test(m);
-/** What the agent may not do while the owner holds control: input, navigation, and opening or closing tabs. */
-export const blocked = (m) => /^Input\./.test(m) || /^Page\.(navigate|navigateToHistoryEntry|reload|close|handleJavaScriptDialog)$/.test(m) || /^Target\.(createTarget|closeTarget)$/.test(m) || /^Runtime\.(evaluate|callFunctionOn)$/.test(m);
+/**
+ * While the owner holds control the agent may only look: housekeeping, screenshots, layout and the DOM and accessibility trees.
+ * Everything else is refused, page scripts included (Runtime.evaluate can click and type too), not only Input.* (QA on 6709669).
+ */
+const readOnly = (m) => isSetup(m) || /^(Page\.(captureScreenshot|getLayoutMetrics|getNavigationHistory)|DOM\.(getDocument|describeNode|querySelector|querySelectorAll|getBoxModel|getOuterHTML|resolveNode|requestChildNodes)|Accessibility\.(getFullAXTree|getPartialAXTree|queryAXTree)|Target\.(getTargets|getTargetInfo))$/.test(m);
+export const blocked = (m) => !readOnly(m);
 const isActive = () => {
   if (control.holder === "human") return { active: true, reason: "human" };
   if (control.pending) return { active: true, reason: "help-request" };
@@ -59,7 +64,11 @@ const chromiumArgs = () => {
   // A crash leaves lock files that stop the next start.
   try { for (const f of readdirSync(PROFILE)) if (f.startsWith("Singleton")) rmSync(`${PROFILE}/${f}`, { force: true }); } catch { /* none */ }
   // The sandbox stays on (the container's seccomp profile allows its namespaces); never --no-sandbox.
+  // All traffic goes through the egress proxy below, loopback included (<-loopback>), and WebRTC cannot go around it. The
+  // agent cannot change these flags (QA on 6709669, point 3).
   return [`--remote-debugging-port=${CDP}`, "--remote-debugging-address=127.0.0.1", `--user-data-dir=${PROFILE}`,
+    `--proxy-server=http://127.0.0.1:${EGRESS}`, "--proxy-bypass-list=<-loopback>", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+    "--webrtc-ip-handling-policy=disable_non_proxied_udp", "--disable-quic",
     "--window-position=0,0", "--window-size=1280,800", "--no-first-run", "--no-default-browser-check", "--disable-dev-shm-usage",
     "--disable-infobars", "--hide-crash-restore-bubble", "--disable-session-crashed-bubble", "--password-store=basic", "about:blank"];
 };
@@ -126,6 +135,62 @@ function startMcpBridge() {
   srv.listen(MCP_SOCK, () => chmodSync(MCP_SOCK, 0o600));
 }
 
+// ---- egress proxy: the public internet only ----
+/**
+ * Refuses loopback, private (10/8, 172.16/12, 192.168/16), CGNAT and Tailscale (100.64/10), link-local (169.254/16, with the
+ * cloud metadata address), multicast and reserved ranges, and their IPv6 forms. The name is resolved here and the connection
+ * goes to the checked address, so a name that later resolves elsewhere (DNS rebinding) changes nothing.
+ */
+export function publicAddress(ip) {
+  const v = isIP(ip);
+  if (v === 4) {
+    const [a, b] = ip.split(".").map(Number);
+    return !(a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
+      || (a === 192 && b === 168) || (a === 192 && b === 0) || (a === 198 && (b === 18 || b === 19)) || a >= 224);
+  }
+  if (v === 6) {
+    const x = ip.toLowerCase();
+    const mapped = x.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+    if (mapped) return publicAddress(mapped[1]);
+    return !(x === "::" || x === "::1" || /^f[cd]/.test(x) || /^fe[89ab]/.test(x) || /^ff/.test(x) || x.startsWith("64:ff9b:") || x.startsWith("2001:db8:"));
+  }
+  return false;
+}
+async function resolvePublic(host) {
+  const h = host.replace(/^\[|\]$/g, "");
+  const all = isIP(h) ? [{ address: h }] : await lookup(h, { all: true, verbatim: true });
+  // Every answer must be public, so a name with one private record cannot be used to reach it.
+  if (!all.length || !all.every((r) => publicAddress(r.address))) return undefined;
+  return all[0].address;
+}
+const refusals = { count: 0 };
+function startEgress() {
+  const deny = (sock, why) => { refusals.count++; sock.end(`HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\nOrcie: ${why}\n`); };
+  const srv = createServer(async (req, res) => {
+    // Plain http:// through the proxy.
+    let u; try { u = new URL(req.url ?? ""); } catch { res.writeHead(400); return res.end(); }
+    if (u.protocol !== "http:") { res.writeHead(400); return res.end(); }
+    let ip; try { ip = await resolvePublic(u.hostname); } catch { ip = undefined; }
+    if (!ip) { refusals.count++; res.writeHead(403, { "content-type": "text/plain" }); return res.end("Orcie: this browser can only open public internet addresses\n"); }
+    const headers = { ...req.headers }; delete headers["proxy-connection"]; delete headers["proxy-authorization"];
+    const up = httpRequest({ host: ip, port: Number(u.port || 80), method: req.method, path: u.pathname + u.search, headers, setHost: false }, (r) => { res.writeHead(r.statusCode ?? 502, r.headers); r.pipe(res); });
+    up.on("error", () => { if (!res.headersSent) res.writeHead(502); res.end(); });
+    req.pipe(up);
+  });
+  // https:// and anything else: CONNECT host:port.
+  srv.on("connect", async (req, sock, head) => {
+    sock.on("error", () => {});
+    const m = /^(\[[0-9a-fA-F:.]+\]|[^:\s]+):(\d{1,5})$/.exec(req.url ?? "");
+    if (!m) return deny(sock, "bad request");
+    let ip; try { ip = await resolvePublic(m[1]); } catch { ip = undefined; }
+    if (!ip) return deny(sock, "this browser can only open public internet addresses");
+    const up = netConnect({ host: ip, port: Number(m[2]) }, () => { sock.write("HTTP/1.1 200 Connection established\r\n\r\n"); if (head?.length) up.write(head); up.pipe(sock); sock.pipe(up); });
+    up.on("error", () => sock.destroy());
+    sock.on("close", () => up.destroy());
+  });
+  srv.listen(EGRESS, "127.0.0.1");
+}
+
 // ---- control socket, used by `ctl.mjs` (the server runs it with docker exec; no port) ----
 const run = (cmd, args) => new Promise((resolve, reject) => execFile(cmd, args, { env: { ...process.env, DISPLAY }, encoding: "buffer", maxBuffer: 30 * 1024 * 1024, timeout: 15000 }, (e, out) => (e ? reject(e) : resolve(out))));
 async function pageInfo() {
@@ -138,7 +203,7 @@ async function pageInfo() {
 const view = () => ({ ...control });
 async function command(c) {
   switch (c.cmd) {
-    case "state": { const a = isActive(); return { ...(await pageInfo()), control: view(), active: a.active, reason: a.reason, session: session.id, since: session.since, lastCommandAt: session.lastCmd || null }; }
+    case "state": { const a = isActive(); return { ...(await pageInfo()), control: view(), active: a.active, reason: a.reason, session: session.id, since: session.since, lastCommandAt: session.lastCmd || null, egressRefused: refusals.count }; }
     case "request": startIfIdle(); Object.assign(control, { pending: true, reason: String(c.reason ?? "").slice(0, 500) || "help needed", note: null }); return view();
     case "wait": {
       if (control.holder === "agent" && !control.pending) return view();
@@ -186,6 +251,7 @@ async function main() {
   for (let i = 0; i < 50 && !existsSync("/tmp/.X11-unix/X99"); i++) await new Promise((r) => setTimeout(r, 100));
   // The live view (B3) reads the display through this, over `docker exec` from the server: loopback here only, never published.
   supervise("x11vnc", "x11vnc", ["-display", DISPLAY, "-forever", "-shared", "-nopw", "-rfbport", "5900", "-localhost", "-quiet"]);
+  startEgress();
   supervise("chromium", "chromium", chromiumArgs);
   startProxy();
   startMcpBridge();
