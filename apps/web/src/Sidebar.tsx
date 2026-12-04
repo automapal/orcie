@@ -60,9 +60,11 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
   return hit ? [hit, ...items.filter((c) => c.id !== id)] : items;
 }
 
-export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), live = true, onSetUpTwoFactor }: {
+export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page }: {
   conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void;
   onNewAgent?: () => void; onNewRoom?: () => void; hrDmId?: string | undefined; onSetUpTwoFactor?: (() => void) | undefined;
+  /** Owner only: the People and Settings pages. */
+  onOpenPage?: ((page: "people" | "settings") => void) | undefined; page?: "people" | "settings" | undefined;
   agents?: readonly SidebarAgent[]; workingIn?: ReadonlySet<string>; live?: boolean;
 }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(readCollapsed);
@@ -111,7 +113,13 @@ export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNew
         <span>{footerStatus(agents, live)}</span>
         {total > 0 ? <span className="unread-total"> · <span data-testid="unread-total">{total}</span> unread</span> : <span className="unread-total" hidden><span data-testid="unread-total">0</span></span>}
       </p>
-      {onSetUpTwoFactor ? <button type="button" className="twofa-setup" data-testid="twofa-setup" onClick={onSetUpTwoFactor}>Set up two-factor</button> : null}
+      {onSetUpTwoFactor || onOpenPage ? (
+        <div className="sidebar-tools">
+          {onOpenPage ? <button type="button" className="sidebar-tool" data-testid="open-people" aria-current={page === "people" ? "page" : undefined} onClick={() => onOpenPage("people")}>People</button> : null}
+          {onOpenPage ? <button type="button" className="sidebar-tool" data-testid="open-settings" aria-current={page === "settings" ? "page" : undefined} onClick={() => onOpenPage("settings")}>Settings</button> : null}
+          {onSetUpTwoFactor ? <button type="button" className="sidebar-tool twofa-setup" data-testid="twofa-setup" onClick={onSetUpTwoFactor}>Set up two-factor</button> : null}
+        </div>
+      ) : null}
     </nav>
   );
 }

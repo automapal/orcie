@@ -255,3 +255,28 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .notice.warn { margin: 8px 16px; padding: 8px 10px; border: 1px solid #e0a800; background: rgba(224,168,0,.08); border-radius: 6px; font-size: 13px; }
 .mbox-input:focus-visible { outline: none; }
 .sidebar .twofa-setup { width: auto; align-self: flex-start; }
+
+/* People, Settings, sign-in with Google, waiting for approval (spec 04 section 1, L2.2). */
+.sidebar-tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px 10px; }
+.sidebar .sidebar-tool { width: auto; padding: 4px 8px; font-size: 12px; border: 1px solid rgba(255,255,255,.2); border-radius: 6px; }
+.sidebar .twofa-setup { margin: 0; }
+.admin { max-width: 720px; padding: 16px 20px 32px; overflow-y: auto; }
+.admin h1 { font-size: 18px; margin: 0 0 12px; }
+.admin h2 { font-size: 15px; margin: 24px 0 8px; }
+.admin-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
+.admin-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; }
+.admin-row + .admin-row { border-top: 1px solid var(--line); }
+.admin-main { display: flex; flex-direction: column; min-width: 0; }
+.admin-name { font-weight: 600; overflow-wrap: anywhere; }
+.admin-sub { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.admin-tag { margin-left: 6px; padding: 0 6px; font-size: 11px; font-weight: 500; border-radius: 4px; background: color-mix(in srgb, var(--accent) 15%, transparent); }
+.admin-actions, .admin-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+.admin-actions button { padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
+.admin-actions button.danger { border-color: #c0392b; color: #c0392b; }
+.admin-note { padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.admin-ok { color: #1e7e34; }
+.admin-code { display: block; padding: 8px; margin: 6px 0 12px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 6%, transparent); overflow-wrap: anywhere; }
+.admin-form { padding: 0; }
+.google-signin { display: inline-block; padding: 8px 14px; border: 1px solid var(--line); border-radius: 6px; color: inherit; text-decoration: none; font-weight: 600; }
+.google-signin:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+button.link { border: 0; background: none; color: var(--accent); padding: 0; font: inherit; cursor: pointer; text-decoration: underline; }

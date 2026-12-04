@@ -8,3 +8,4 @@ export type { AgentRole, AgentResources } from "@orcie/contract";
 export type { AgentCreateRefusal, AgentProfile, ProfileRefusal, UpdateAgentBody } from "@orcie/contract";
 export { PROFILE_LIMITS } from "@orcie/contract";
 export type { TwoFactorStatus, TwoFactorEnrollBody, TwoFactorConfirmBody, TwoFactorVerifyRequest, TwoFactorRefusal } from "@orcie/contract";
+export type { PersonView, PersonState, SessionView, AuthMethods, GoogleSettings, SigninOutcome, PeopleRefusal } from "@orcie/contract";

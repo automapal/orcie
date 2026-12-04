@@ -5,6 +5,9 @@ import { ChatHeader } from "./ChatHeader";
 import { ActivityRow } from "./ActivityRow";
 import { pageTitle, workingByStatus, workingPlaces, type StatusAgent } from "./status";
 import { MessageBox } from "./MessageBox";
+import { PeoplePage } from "./PeoplePage";
+import { SettingsPage } from "./SettingsPage";
+import { SignedOut } from "./SignedOut";
 import { EditProfileForm, type AgentChange } from "./EditProfileForm";
 import { CreateRoomForm } from "./CreateRoomForm";
 import { MessagePane } from "./MessagePane";
@@ -16,7 +19,7 @@ import { ThreadPanel } from "./ThreadPanel";
 import { TypingIndicator, liveTyping } from "./TypingIndicator";
 import { applyEvent, clearLive, initialState, resyncDone, type StreamState } from "./stream-state";
 import { openStream } from "./stream-client";
-import type { AgentView, ConversationView, CreateRoomBody, MessageView, StreamEvent } from "./contract";
+import type { SigninOutcome, AgentView, ConversationView, CreateRoomBody, MessageView, StreamEvent } from "./contract";
 
 export interface AppProps {
   api: Api;
@@ -31,6 +34,10 @@ export interface AppProps {
   twoFactor?: { enrolled: boolean; recoveryCodesLeft?: number | undefined };
   /** Opens enrolment; given only while the owner has not enrolled. */
   onSetUpTwoFactor?: (() => void) | undefined;
+  /** The signed-in person is the owner: shows People and Settings. */
+  isOwner?: boolean;
+  /** A fixed `?signin=` outcome from a failed Google callback, shown on the signed-out screen. */
+  signinOutcome?: SigninOutcome | undefined;
 }
 
 type Action = { type: "clear-live" } | { type: "read"; id: string } | { type: "event"; ev: StreamEvent } | { type: "load"; id: string; messages: readonly MessageView[] } | { type: "resync-done" } | { type: "reset" };
@@ -54,7 +61,7 @@ function reducer(s: StreamState, a: Action): StreamState {
 
 const HIRE_PROMPT = "Please hire an agent named ";
 
-export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor }: AppProps) {
+export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor, isOwner = true, signinOutcome }: AppProps) {
   const [signedOut, setSignedOut] = useState(false);
   const [ready, setReady] = useState(false);
   const [conversations, setConversations] = useState<readonly ConversationView[]>([]);
@@ -73,6 +80,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const [thread, setThread] = useState<{ seq: number; error?: string } | undefined>(undefined);
   const [agents, setAgents] = useState<readonly AgentView[]>([]);
   const [allAgents, setAllAgents] = useState<readonly AgentView[]>([]);
+  // The People and Settings pages are offered once this server has them (GET /api/people answers).
+  const [ownerPages, setOwnerPages] = useState(false);
   const outbox = useRef(new Outbox());
   const goSignedOut = useCallback(() => { outbox.current.freeze(); dispatch({ type: "reset" }); setConversations([]); setSignedOut(true); }, []);
 
@@ -91,6 +100,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
         setConversations(list);
         // Agent details (HR pin, resources) are nice to have; the app works without them.
         void loadAgents();
+        if (isOwner) { Promise.resolve().then(() => api.people()).then(() => { if (live) setOwnerPages(true); }).catch(() => undefined); }
         setSignedOut(false);
         setReady(true);
       } catch (e) {
@@ -335,19 +345,22 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
 
   if (signedOut) {
     return (
-      <main className="signed-out" data-testid="signed-out">
-        <h1>Signed out</h1>
-        <p>Your session has ended.</p>
-        <p>Run <code>./orcie signin</code> to get a sign-in link.</p>
-      </main>
+      <SignedOut api={api} outcome={signinOutcome} />
     );
   }
   if (!ready) return <main className="loading"><p>Loading…</p></main>;
 
   const unknown = location.kind === "unknown" || (location.kind === "conversation" && !selected);
+  const page = location.kind === "people" || location.kind === "settings" ? location.kind : undefined;
+  const linkPending = page === "settings" && new URLSearchParams(window.location.search).get("link") === "pending";
+  function openPage(p: "people" | "settings") {
+    setPanel("none");
+    window.history.pushState({}, "", formatLocation({ kind: p }));
+    setLocation({ kind: p });
+  }
   return (
     <div className={`app${selected || panel !== "none" ? " has-selection" : ""}`}>
-      <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} />
+      <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} />
       <main className="chat">
         {twoFactor?.enrolled && twoFactor.recoveryCodesLeft !== undefined && twoFactor.recoveryCodesLeft <= 2 ? (
           <p className="notice warn" role="status" data-testid="recovery-low">
@@ -356,6 +369,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
         ) : null}
         {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} web={profileAgent.web} onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
+        {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} /> : null}
+        {panel === "none" && page === "settings" && isOwner ? <SettingsPage api={api} onSignedOut={goSignedOut} linkPending={linkPending} /> : null}
         {panel === "none" && unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}
         {panel === "none" && selected ? (
           <>

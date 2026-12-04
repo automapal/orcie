@@ -2,12 +2,14 @@ import { useCallback, useEffect, useState } from "react";
 import { SignedOutError, type Api } from "./api";
 import { App, type AppProps } from "./App";
 import { EnrollScreen, VerifyScreen } from "./TwoFactor";
+import { takeSigninOutcome, WaitingScreen } from "./SignedOut";
 
 type Screen =
   | { kind: "loading" }
   | { kind: "app"; enrolled: boolean; recoveryCodesLeft?: number | undefined; canEnroll?: boolean }
   | { kind: "verify" }
-  | { kind: "enroll"; required: boolean };
+  | { kind: "enroll"; required: boolean }
+  | { kind: "waiting" };
 
 /**
  * Decides between the 2FA screens and the app from GET /api/session (spec 04 section 2). A 403 `2fa_required` anywhere makes
@@ -17,10 +19,14 @@ export function Root(props: AppProps) {
   const { api } = props;
   const [screen, setScreen] = useState<Screen>({ kind: "loading" });
   const [generation, setGeneration] = useState(0);
+  const [outcome] = useState(() => takeSigninOutcome());
+  const [owner, setOwner] = useState(true);
 
   const check = useCallback(async () => {
     try {
       const s = await api.session();
+      if (s.personState === "pending") { setScreen({ kind: "waiting" }); return; }
+      setOwner(s.role === "owner");
       if (s.secondFactorRequired && !s.secondFactorPassed) {
         setScreen(s.secondFactorEnrolled ? { kind: "verify" } : { kind: "enroll", required: true });
         return;
@@ -44,10 +50,11 @@ export function Root(props: AppProps) {
 
   switch (screen.kind) {
     case "loading": return <main className="loading"><p>Loading…</p></main>;
+    case "waiting": return <WaitingScreen onSignOut={() => { api.logout().catch(() => undefined).finally(() => { setGeneration((g) => g + 1); setScreen({ kind: "app", enrolled: false }); }); }} />;
     case "verify": return <VerifyScreen api={api} onPassed={restart} onSignedOut={toApp} />;
     case "enroll": return <EnrollScreen api={api} required={screen.required} onDone={restart} onCancel={() => void check()} onSignedOut={toApp} />;
     case "app":
-      return <App key={generation} {...props} twoFactor={{ enrolled: screen.enrolled, recoveryCodesLeft: screen.recoveryCodesLeft }}
+      return <App key={generation} {...props} isOwner={owner} signinOutcome={outcome} twoFactor={{ enrolled: screen.enrolled, recoveryCodesLeft: screen.recoveryCodesLeft }}
         onSetUpTwoFactor={screen.enrolled || !screen.canEnroll ? undefined : () => setScreen({ kind: "enroll", required: false })} />;
   }
 }

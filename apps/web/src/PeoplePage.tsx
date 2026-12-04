@@ -1,0 +1,89 @@
+import { useCallback, useEffect, useState } from "react";
+import { ApiError, SignedOutError, type Api } from "./api";
+import type { PersonView, SessionView } from "./contract";
+import { ago } from "./relativeTime";
+
+const STATE_WORD: Readonly<Record<PersonView["state"], string>> = { pending: "Waiting for approval", approved: "Approved", disabled: "Turned off" };
+
+function refusalText(e: unknown): string {
+  if (e instanceof ApiError) {
+    if (e.code === "owner_record") return "The owner's own account can't be changed here.";
+    if (e.code === "not_found" || e.status === 404) return "That person or sign-in no longer exists.";
+    if (e.status === 403) return "You are not allowed to do that.";
+  }
+  return "That didn't work. Try again.";
+}
+
+/** Owner only (spec 04 section 1): approve or turn off people, and see and end sign-ins. */
+export function PeoplePage({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
+  const [people, setPeople] = useState<readonly PersonView[] | undefined>(undefined);
+  const [sessions, setSessions] = useState<readonly SessionView[]>([]);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const [confirming, setConfirming] = useState<string | undefined>(undefined);
+  const [busy, setBusy] = useState<string | undefined>(undefined);
+
+  const load = useCallback(async () => {
+    try { const [p, s] = await Promise.all([api.people(), api.sessions()]); setPeople(p); setSessions(s); }
+    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else setError(refusalText(e)); }
+  }, [api, onSignedOut]);
+  useEffect(() => { void load(); }, [load]);
+
+  async function act(key: string, f: () => Promise<unknown>) {
+    setBusy(key); setError(undefined); setConfirming(undefined);
+    try { await f(); await load(); }
+    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else setError(refusalText(e)); }
+    finally { setBusy(undefined); }
+  }
+  const nameOf = (id: string) => people?.find((p) => p.id === id)?.displayName ?? "Someone";
+  const pending = (people ?? []).filter((p) => p.state === "pending");
+
+  return (
+    <section className="admin" data-testid="people-page" aria-label="People">
+      <h1>People</h1>
+      {error ? <p className="error" role="alert" data-testid="people-error">{error}</p> : null}
+      {people === undefined ? <p>Loading…</p> : (
+        <>
+          {pending.length > 0 ? <p className="admin-note" data-testid="people-pending-note">{pending.length === 1 ? "1 person is" : `${pending.length} people are`} waiting for your approval.</p> : null}
+          <ul className="admin-list">
+            {people.map((p) => (
+              <li key={p.id} className="admin-row" data-testid="person-row" data-state={p.state}>
+                <div className="admin-main">
+                  <span className="admin-name">{p.displayName}{p.role === "owner" ? <span className="admin-tag">Owner</span> : null}</span>
+                  <span className="admin-sub">{p.email || "Local sign-in only"} · {STATE_WORD[p.state]}{p.lastSeenAt ? ` · seen ${ago(p.lastSeenAt)}` : ""}</span>
+                </div>
+                {p.role !== "owner" ? (
+                  <div className="admin-actions">
+                    {p.state !== "approved" ? <button type="button" data-testid="person-approve" disabled={busy !== undefined} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"))}>Approve</button> : null}
+                    {p.state !== "disabled" ? (confirming === p.id
+                      ? <span className="admin-confirm"><span>Turn off {p.displayName}? Their sign-ins end now.</span>
+                          <button type="button" className="danger" data-testid="person-disable-confirm" onClick={() => void act(p.id, () => api.setPersonState(p.id, "disabled"))}>Turn off</button>
+                          <button type="button" onClick={() => setConfirming(undefined)}>Cancel</button></span>
+                      : <button type="button" data-testid="person-disable" disabled={busy !== undefined} onClick={() => setConfirming(p.id)}>Turn off</button>) : null}
+                  </div>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+          <h2>Sign-ins</h2>
+          <ul className="admin-list">
+            {sessions.map((s) => (
+              <li key={s.id} className="admin-row" data-testid="session-row">
+                <div className="admin-main">
+                  <span className="admin-name">{nameOf(s.personId)}{s.current ? <span className="admin-tag">This browser</span> : null}</span>
+                  <span className="admin-sub">Signed in {ago(s.createdAt)} · last used {ago(s.lastUsedAt)}{s.secondFactorPassed ? " · two-factor passed" : ""}</span>
+                </div>
+                <div className="admin-actions">
+                  {confirming === s.id
+                    ? <span className="admin-confirm"><span>{s.current ? "This signs you out here." : "End this sign-in?"}</span>
+                        <button type="button" className="danger" data-testid="session-revoke-confirm" onClick={() => void act(s.id, () => api.revokeSession(s.id))}>End</button>
+                        <button type="button" onClick={() => setConfirming(undefined)}>Cancel</button></span>
+                    : <button type="button" data-testid="session-revoke" disabled={busy !== undefined} onClick={() => setConfirming(s.id)}>End sign-in</button>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}

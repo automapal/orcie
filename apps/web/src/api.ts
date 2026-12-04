@@ -4,7 +4,7 @@
 import {
   AGENT_NAME_PATTERN, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentProfile,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
-  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type TwoFactorRefusal, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
+  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AuthMethods, type GoogleSettings, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
 import { normalizeConversation, normalizeMessage, normalizeThread } from "./normalize";
 
@@ -17,7 +17,9 @@ export class ApiError extends Error {
 }
 
 /** The 2FA refusals, which the proto puts in `error` rather than `code`. */
-const TWO_FACTOR_CODES = ["bad_code", "not_enrolled", "already_enrolled", "2fa_key_unavailable", "2fa_required", "too_many_attempts"] as const satisfies readonly TwoFactorRefusal[];
+const TWO_FACTOR_CODES = ["bad_code", "not_enrolled", "already_enrolled", "2fa_key_unavailable", "2fa_required", "too_many_attempts",
+  // People and sessions (L2.2) use the same {error: code} shape.
+  "pending", "not_found", "owner_record", "bad_request"] as const satisfies readonly (TwoFactorRefusal | PeopleRefusal)[];
 
 const PROFILE_FIELDS: readonly (keyof AgentProfile)[] = ["role", "description", "instructions"];
 
@@ -93,7 +95,7 @@ export class Api {
     return () => { this.secondFactorListeners.delete(cb); };
   }
 
-  private async call<T>(method: "GET" | "POST" | "PATCH", path: string, body?: unknown): Promise<T> {
+  private async call<T>(method: "GET" | "POST" | "PATCH" | "PUT", path: string, body?: unknown): Promise<T> {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (method !== "GET") {
       if (this.csrf === undefined) throw new Error("session not loaded");
@@ -106,7 +108,7 @@ export class Api {
     if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
     if (!res.ok) {
       const r = await refusal(res);
-      if (res.status === 403 && r.code === "2fa_required") for (const cb of [...this.secondFactorListeners]) cb();
+      if (res.status === 403 && (r.code === "2fa_required" || r.code === "pending")) for (const cb of [...this.secondFactorListeners]) cb();
       throw new ApiError(res.status, r.code, r.field);
     }
     if (res.status === 204) return undefined as T;
@@ -144,6 +146,37 @@ export class Api {
     await this.call("POST", "/api/2fa/verify", body);
     await this.session();
   }
+  /** Open, also when signed out: which sign-in methods this instance offers. */
+  async authMethods(): Promise<AuthMethods> {
+    const r = await this.call<AuthMethods>("GET", "/api/auth/methods");
+    return { google: r?.google === true };
+  }
+  async people(): Promise<readonly PersonView[]> {
+    return (await this.call<{ people: PersonView[] }>("GET", "/api/people")).people.filter((p) => isValidId(p.id));
+  }
+  async setPersonState(personId: string, state: "approved" | "disabled"): Promise<PersonView> {
+    if (state !== "approved" && state !== "disabled") throw new Error("invalid state");
+    return this.call<PersonView>("PATCH", `/api/people/${Api.id(personId)}`, { state });
+  }
+  async sessions(): Promise<readonly SessionView[]> {
+    return (await this.call<{ sessions: SessionView[] }>("GET", "/api/sessions")).sessions.filter((s) => /^[A-Za-z0-9_-]{16,64}$/.test(s.id));
+  }
+  async revokeSession(sessionId: string): Promise<void> {
+    if (!/^[A-Za-z0-9_-]{16,64}$/.test(sessionId)) throw new Error("invalid session id");
+    await this.call("POST", `/api/sessions/${sessionId}/revoke`, {});
+  }
+  async googleSettings(): Promise<GoogleSettings> {
+    return this.call<GoogleSettings>("GET", "/api/settings/google");
+  }
+  /** Both fields every time; the secret is write-only and never read back. */
+  async saveGoogleSettings(clientId: string, clientSecret: string): Promise<void> {
+    if (!/^[A-Za-z0-9._-]{8,200}$/.test(clientId)) throw new Error("invalid client id");
+    if (!/^[A-Za-z0-9._~-]{8,200}$/.test(clientSecret)) throw new Error("invalid client secret");
+    await this.call("PUT", "/api/settings/google", { clientId, clientSecret });
+  }
+  async unlinkGoogle(): Promise<void> { await this.call("POST", "/api/auth/google/unlink", {}); }
+  /** Finishes linking in the tab that started it (same-site, with the CSRF token). */
+  async completeGoogleLink(): Promise<void> { await this.call("POST", "/api/auth/google/link/complete", {}); }
   async logout(): Promise<void> { await this.call("POST", "/api/session/logout", {}); this.csrf = undefined; }
 
   async conversations(): Promise<readonly ConversationView[]> {

@@ -5,6 +5,8 @@ import { isValidId, isValidSeq } from "./contract";
 export type Location =
   | { kind: "home" }
   | { kind: "conversation"; id: string; seq: number | undefined }
+  | { kind: "people" }
+  | { kind: "settings" }
   | { kind: "unknown" };
 
 const UNKNOWN: Location = { kind: "unknown" };
@@ -20,6 +22,8 @@ export function parseLocation(pathname: string): Location {
   if (!trimmed.startsWith("/")) return UNKNOWN;
   const parts = trimmed.slice(1).split("/");
   if (parts.some((p) => p.length === 0)) return UNKNOWN;
+  if (parts.length === 1 && parts[0] === "people") return { kind: "people" };
+  if (parts.length === 1 && parts[0] === "settings") return { kind: "settings" };
   if (parts[0] !== "c" || parts.length < 2) return UNKNOWN;
   let id: string;
   try {
@@ -38,6 +42,8 @@ export function parseLocation(pathname: string): Location {
 }
 
 export function formatLocation(loc: Location): string {
+  if (loc.kind === "people") return "/people";
+  if (loc.kind === "settings") return "/settings";
   if (loc.kind !== "conversation") return "/";
   if (!isValidConversationId(loc.id)) throw new Error("invalid conversation id");
   const base = `/c/${loc.id}`;
