@@ -675,3 +675,10 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .res-note { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
 .res-presets { display: flex; flex-wrap: wrap; gap: 6px; }
 .res-row select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; }
+/* U9 review (commander): a message hit says where it is from, and the snippet wraps to two lines on a phone. */
+.qs-hit { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.qs-where { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qs-item.on .qs-where { color: rgba(255,255,255,.8); }
+@media (max-width: 640px) {
+  .qs-snippet { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+}

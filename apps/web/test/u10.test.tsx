@@ -108,3 +108,22 @@ describe("message search in the switcher (U9)", () => {
     expect(run).toHaveBeenCalled();
   });
 });
+
+describe("review fixes (U9/U10)", () => {
+  it("a message hit says which room it is from", async () => {
+    const search = async (): Promise<readonly SwitchItem[]> => [{ key: "m1", kind: "message", label: "ada", sub: "#General", snippet: "deploy now", marks: [], run: () => undefined }];
+    render(<QuickSwitcher items={[]} onClose={() => undefined} searchMessages={search} />);
+    fireEvent.change(screen.getByTestId("quick-switch-input"), { target: { value: "deploy" } });
+    expect(await screen.findByTestId("quick-switch-where", {}, { timeout: 2000 })).toHaveTextContent("in #General");
+  });
+  it("files with no text and long names send as a count", async () => {
+    clearDrafts();
+    const onSend = vi.fn();
+    render(<MessageBox onSend={onSend} onUpload={async (f: File) => stored(f.name)} />);
+    const long = "a-very-long-file-name-that-goes-on-and-on-and-on.txt";
+    await act(async () => { fireEvent.change(screen.getByTestId("composer-file"), { target: { files: [new File(["a"], long), new File(["b"], "2" + long)] } }); });
+    await waitFor(() => expect(screen.getAllByTestId("file-chip").every((c) => c.getAttribute("data-state") === "done")).toBe(true));
+    fireEvent.click(screen.getByTestId("composer-send"));
+    expect(onSend.mock.calls[0][0]).toBe("Sent 2 files");
+  });
+});

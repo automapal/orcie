@@ -621,7 +621,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
           isOwner
           pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === thread.seq)}
           error={thread.error}
-          onReply={(t) => void send(t, thread.seq)}
+          onReply={(t, ids) => void send(t, thread.seq, ids)}
+          onUpload={filesOk && isOwner ? (f) => api.uploadFile(selected.id, f, f.name) : undefined}
           onClose={() => setThread(undefined)}
           mentionables={mentionables}
           onRetry={retryPending} onDiscard={discardPending}

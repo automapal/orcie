@@ -94,7 +94,7 @@ export function QuickSwitcher({ items, onClose, searchMessages }: {
               {i.kind === "room" ? <span className="qs-ico" aria-hidden="true">#</span> : i.kind === "page" ? <span className="qs-ico" aria-hidden="true">›</span> : <Avatar name={i.label} size="sm" />}
               <span className="qs-label">{i.label}</span>
               {i.kind === "message" && i.snippet !== undefined
-                ? <span className="qs-sub qs-snippet"><Highlighted text={i.snippet} marks={i.marks ?? []} /></span>
+                ? <span className="qs-hit">{i.sub ? <span className="qs-where" data-testid="quick-switch-where">in {i.sub}</span> : null}<span className="qs-sub qs-snippet"><Highlighted text={i.snippet} marks={i.marks ?? []} /></span></span>
                 : i.sub ? <span className="qs-sub">{i.sub}</span> : null}
               <span className="qs-kind">{KIND_WORD[i.kind]}</span>
             </li>

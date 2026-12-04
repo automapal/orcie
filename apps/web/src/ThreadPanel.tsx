@@ -2,14 +2,14 @@ import { MessageBox } from "./MessageBox";
 import { PendingItem } from "./MessagePane";
 import { MessageText } from "./MessageText";
 import { shortTime } from "./timeline";
-import type { MessageView } from "./contract";
+import type { MessageView, UploadedFile } from "./contract";
 import type { Pending } from "./outbox";
 
 // Reply thread in a side panel (spec 08 section 1). A failed refresh keeps the panel open with an
 // error notice; the composer stays usable, and the outbox keeps anything the user sent.
-export function ThreadPanel({ parent, replies, isOwner, pending = [], error, onReply, onClose, mentionables = [], onRetry, onDiscard }: {
+export function ThreadPanel({ parent, replies, isOwner, pending = [], error, onReply, onUpload, onClose, mentionables = [], onRetry, onDiscard }: {
   parent: MessageView; replies: readonly MessageView[]; isOwner: boolean; pending?: readonly Pending[];
-  error?: string | undefined; onReply: (text: string) => void; onClose: () => void; mentionables?: readonly { id: string; name: string }[];
+  error?: string | undefined; onReply: (text: string, attachmentIds?: readonly string[]) => void; onUpload?: ((file: File) => Promise<UploadedFile>) | undefined; onClose: () => void; mentionables?: readonly { id: string; name: string }[];
   onRetry?: ((clientId: string) => void) | undefined; onDiscard?: ((clientId: string) => void) | undefined;
 }) {
   const sorted = [...replies].sort((a, b) => a.seq - b.seq);
@@ -33,7 +33,7 @@ export function ThreadPanel({ parent, replies, isOwner, pending = [], error, onR
         ))}
         {pending.map((p) => <PendingItem key={p.clientId} p={p} onRetry={onRetry} onDiscard={onDiscard} />)}
       </ol>
-      <MessageBox onSend={onReply} testIdPrefix="thread-composer" mentionables={mentionables} draftKey={`${parent.conversationId}/${parent.seq}`} />
+      <MessageBox onSend={onReply} onUpload={onUpload} testIdPrefix="thread-composer" mentionables={mentionables} draftKey={`${parent.conversationId}/${parent.seq}`} />
     </aside>
   );
 }

@@ -128,7 +128,8 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
   }
   function submit() {
     if (!canSend) return;
-    const body = text.trim() || ready.map((f) => f.name).join(", ");
+    const names = ready.map((f) => f.name).join(", ");
+    const body = text.trim() || (names.length <= 80 ? names : `Sent ${ready.length} file${ready.length === 1 ? "" : "s"}`);
     if (ready.length > 0) onSend(body, ready.map((f) => f.id)); else onSend(body);
     setFiles([]);
     setText("");
@@ -184,7 +185,7 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
         {onUpload ? (
           <>
             <button type="button" className="mbox-tool" data-testid={`${testIdPrefix}-attach`} title="Attach a file" aria-label="Attach a file" disabled={disabled || files.length >= FILE_LIMITS.attachmentsPerMessage} onClick={() => picker.current?.click()}>
-              <svg className="mbox-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+              <svg className="mbox-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9-9a3.7 3.7 0 0 1 5.2 5.2l-9 9a1.8 1.8 0 0 1-2.6-2.6l8.3-8.3" /></svg>
             </button>
             <input ref={picker} type="file" multiple hidden data-testid={`${testIdPrefix}-file`} onChange={(e) => void addFiles(e.target.files)} />
           </>
