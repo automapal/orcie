@@ -1,0 +1,109 @@
+// The agent menu (web-ui-parity U4): Restart and Lay off, owner only, from the agent's DM header and the org chart.
+// Lay off needs the agent's exact name typed (the server checks it again) and can pack the agent's files first.
+// Adapted under D38 from the earlier Orcie Manage menu and its lay-off dialog: plain JSX and CSS classes only.
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { ApiError } from "./api";
+
+export interface MenuAgent { readonly id: string; readonly name: string; readonly role?: string }
+
+export interface AgentMenuActions {
+  readonly onProfile?: (() => void) | undefined;
+  readonly onRestart: (agentId: string) => Promise<void>;
+  readonly onLayoff: (agentId: string, confirm: string, archive: boolean) => Promise<{ archive?: string }>;
+}
+
+/** Text for a refused action, written here; the server's words are never shown. */
+export function agentActionErrorText(e: unknown, what: "restart" | "layoff"): string {
+  if (e instanceof ApiError) {
+    if (e.code === "confirm_mismatch") return "The name doesn't match. Type the agent's name exactly.";
+    if (e.code === "hr") return "HR can't be laid off.";
+    if (e.status === 404) return "That agent was not found. It may already have been laid off.";
+    if (e.status === 403 || e.status === 401) return "You are not allowed to do that.";
+    if (e.status === 503) return "The agent's container could not be restarted. Check that Docker is running, then try again.";
+    if (e.status === 500 && what === "layoff") return "The archive could not be made, so nothing was changed.";
+  }
+  return what === "restart" ? "Could not restart. Try again." : "Could not lay off. Try again.";
+}
+
+export function LayoffDialog({ agent, onLayoff, onClose, onDone }: {
+  agent: MenuAgent; onLayoff: AgentMenuActions["onLayoff"]; onClose: () => void; onDone: (archive: string | undefined) => void;
+}) {
+  const [typed, setTyped] = useState("");
+  const [archive, setArchive] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => { input.current?.focus(); }, []);
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onClose(); };
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, [busy, onClose]);
+  const matches = typed === agent.name;
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!matches || busy) return;
+    setBusy(true); setError(undefined);
+    try { const r = await onLayoff(agent.id, typed, archive); onDone(r.archive); }
+    catch (err) { setError(agentActionErrorText(err, "layoff")); setBusy(false); }
+  }
+  return (
+    <div className="modal-backdrop" data-testid="layoff-dialog">
+      <form className="modal" role="dialog" aria-modal="true" aria-labelledby="layoff-title" onSubmit={(e) => void submit(e)}>
+        <h2 id="layoff-title">Lay off {agent.name}?</h2>
+        <p>{agent.name} stops working at once and is removed from every room. Its messages stay, and it is never woken again. This can't be undone.</p>
+        <label className="check">
+          <input type="checkbox" data-testid="layoff-archive" checked={archive} onChange={(e) => setArchive(e.target.checked)} />
+          Keep a copy of its files (an archive in Orcie's data folder)
+        </label>
+        <label>Type <b>{agent.name}</b> to confirm
+          <input ref={input} data-testid="layoff-confirm" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} />
+        </label>
+        {error ? <p className="error" role="alert" data-testid="layoff-error">{error}</p> : null}
+        <div className="modal-actions">
+          <button type="button" data-testid="layoff-cancel" onClick={onClose} disabled={busy}>Cancel</button>
+          <button type="submit" className="danger" data-testid="layoff-submit" disabled={!matches || busy}>{busy ? "Laying off…" : "Lay off"}</button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+/** The "⋯" button with the menu. HR gets Profile and Restart only. */
+export function AgentMenu({ agent, actions, onLaidOff }: { agent: MenuAgent; actions: AgentMenuActions; onLaidOff: (archive: string | undefined) => void }) {
+  const [open, setOpen] = useState(false);
+  const [layoff, setLayoff] = useState(false);
+  const [note, setNote] = useState<{ text: string; error: boolean } | undefined>(undefined);
+  const [restarting, setRestarting] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", close); document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  async function restart() {
+    setOpen(false); setRestarting(true); setNote(undefined);
+    try { await actions.onRestart(agent.id); setNote({ text: `${agent.name} was restarted.`, error: false }); }
+    catch (e) { setNote({ text: agentActionErrorText(e, "restart"), error: true }); }
+    finally { setRestarting(false); }
+  }
+  return (
+    <div className="agent-menu" ref={box}>
+      <button type="button" className="agent-menu-button" data-testid="agent-menu" aria-haspopup="menu" aria-expanded={open}
+        aria-label={`Manage ${agent.name}`} title={`Manage ${agent.name}`} onClick={() => setOpen((o) => !o)} disabled={restarting}>
+        {restarting ? "Restarting…" : "⋯"}
+      </button>
+      {open ? (
+        <div className="agent-menu-list" role="menu" aria-label={`Manage ${agent.name}`}>
+          {actions.onProfile ? <button type="button" role="menuitem" data-testid="menu-profile" onClick={() => { setOpen(false); actions.onProfile!(); }}>Profile</button> : null}
+          <button type="button" role="menuitem" data-testid="menu-restart" onClick={() => void restart()}>Restart</button>
+          {agent.role !== "hr" ? <button type="button" role="menuitem" className="danger-text" data-testid="menu-layoff" onClick={() => { setOpen(false); setLayoff(true); }}>Lay off…</button> : null}
+        </div>
+      ) : null}
+      {note ? <span className={note.error ? "agent-menu-note error" : "agent-menu-note"} role="status" data-testid="agent-menu-note">{note.text}</span> : null}
+      {layoff ? <LayoffDialog agent={agent} onLayoff={actions.onLayoff} onClose={() => setLayoff(false)} onDone={(a) => { setLayoff(false); onLaidOff(a); }} /> : null}
+    </div>
+  );
+}

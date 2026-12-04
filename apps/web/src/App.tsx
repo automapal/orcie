@@ -8,6 +8,7 @@ import { MessageBox } from "./MessageBox";
 import { PeoplePage } from "./PeoplePage";
 import { OrgChart } from "./OrgChart";
 import { GetStarted } from "./GetStarted";
+import { AgentMenu } from "./AgentMenu";
 import { SettingsPage } from "./SettingsPage";
 import { SignedOut } from "./SignedOut";
 import { RoomControls } from "./RoomControls";
@@ -85,6 +86,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const [allAgents, setAllAgents] = useState<readonly AgentView[]>([]);
   // The People and Settings pages are offered once this server has them (GET /api/people answers).
   const [ownerPages, setOwnerPages] = useState(false);
+  // U4: a short note on the home screen after a lay-off.
+  const [flash, setFlash] = useState<string | undefined>(undefined);
   const outbox = useRef(new Outbox());
   const goSignedOut = useCallback(() => { outbox.current.freeze(); dispatch({ type: "reset" }); setConversations([]); setSignedOut(true); }, []);
 
@@ -382,6 +385,20 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
     roomsWithAgents: roomsWithAgents.length,
     roomsWithMessages: roomsWithAgents.filter((c) => c.lastSeq > 0).length,
   };
+  // U4: Restart and Lay off. After a lay-off the agent is gone from the list, so the page goes home and says so.
+  async function restartAgent(agentId: string) {
+    try { await api.restartAgent(agentId); await loadAgents(); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
+  }
+  async function layoffAgent(agentId: string, confirm: string, archive: boolean) {
+    try { return await api.layoffAgent(agentId, confirm, archive); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
+  }
+  function laidOff(name: string, archive: string | undefined) {
+    setFlash(archive ? `${name} was laid off. A copy of its files is in Orcie's data folder, under archives/${archive}.` : `${name} was laid off.`);
+    goHome();
+    void loadAgents();
+    void refreshConversations().catch(() => undefined);
+  }
+  const menuActions = { onRestart: restartAgent, onLayoff: layoffAgent };
   function openFirstRoom() {
     const r = roomsWithAgents.find((c) => c.lastSeq === 0) ?? roomsWithAgents[0];
     if (r) open(r);
@@ -406,8 +423,10 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
         ) : null}
         {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} web={profileAgent.web} onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
+        {flash ? <p className="notice" role="status" data-testid="flash">{flash} <button type="button" className="gs-link" onClick={() => setFlash(undefined)}>Dismiss</button></p> : null}
         {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} actions={{ onSetUpTwoFactor, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
-        {panel === "none" && orgOpen ? <OrgChart agents={agentsLive} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined} /> : null}
+        {panel === "none" && orgOpen ? <OrgChart agents={agentsLive} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined}
+          menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker" }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar)} /> : undefined} /> : null}
         {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} /> : null}
         {panel === "none" && page === "settings" && isOwner ? <SettingsPage api={api} onSignedOut={goSignedOut} linkPending={linkPending} linkFailed={linkFailed} /> : null}
         {panel === "none" && unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}
@@ -426,7 +445,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
                   onAdd={async (id) => { await api.addRoomMember(selected.id, id); await refreshConversations(); }}
                   onRemove={async (id) => { await api.removeRoomMember(selected.id, id); await refreshConversations(); }}
                   onUpdate={async (c) => { await api.updateRoom(selected.id, c); await refreshConversations(); }} />
-              ) : undefined} />
+              ) : undefined}
+              agentMenu={openAgent && isOwner ? <AgentMenu key={openAgent.id} agent={{ id: openAgent.id, name: openAgent.name, role: agentRole(openAgent) }} actions={menuActions} onLaidOff={(a) => laidOff(openAgent.name, a)} /> : undefined} />
             <MessagePane key={selected.id} conversationId={selected.id} messages={messages} isOwner
               pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)}
               highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}

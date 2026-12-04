@@ -1,7 +1,7 @@
 // The org chart page (web-ui-parity U3). Layout and wording adapted from the earlier Orcie web UI (D38): plain JSX,
 // CSS classes only (no inline styles, no innerHTML), so it stays within the CSP. The owner sets an agent's team,
 // manager and responsibilities with Edit on its card (PATCH /api/agents/:id {org}).
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { ApiError } from "./api";
 import { Avatar } from "./Avatar";
 import { ORG_LIMITS, type AgentOrg } from "./contract";
@@ -86,7 +86,9 @@ function OrgForm({ agent, agents, onSave, onDone }: { agent: OrgChartAgent; agen
   );
 }
 
-function Node({ node, onOpen, onEdit }: { node: OrgNode<OrgChartAgent>; onOpen: (dmId: string) => void; onEdit?: ((id: string) => void) | undefined }) {
+type MenuFor = (a: OrgChartAgent) => ReactNode;
+
+function Node({ node, onOpen, onEdit, menuFor }: { node: OrgNode<OrgChartAgent>; onOpen: (dmId: string) => void; onEdit?: ((id: string) => void) | undefined; menuFor?: MenuFor | undefined }) {
   const a = node.agent;
   const status = a.workingIn && a.workingIn.length > 0 ? "working" : uiStatus(a.status);
   const sub = [a.profile?.role, node.team ? `team ${node.team}` : undefined].filter(Boolean).join(" · ");
@@ -104,18 +106,21 @@ function Node({ node, onOpen, onEdit }: { node: OrgNode<OrgChartAgent>; onOpen: 
           </span>
         </button>
         {onEdit ? <button type="button" className="onode-edit" data-testid="org-edit" aria-label={`Edit ${a.name}'s team and manager`} onClick={() => onEdit(a.id)}>Edit</button> : null}
+        {menuFor ? menuFor(a) : null}
       </span>
       {node.children.length > 0 ? (
-        <ul>{node.children.map((c) => <Node key={c.agent.id} node={c} onOpen={onOpen} onEdit={onEdit} />)}</ul>
+        <ul>{node.children.map((c) => <Node key={c.agent.id} node={c} onOpen={onOpen} onEdit={onEdit} menuFor={menuFor} />)}</ul>
       ) : null}
     </li>
   );
 }
 
-export function OrgChart({ agents, onOpen, onBack, onSave }: {
+export function OrgChart({ agents, onOpen, onBack, onSave, menuFor }: {
   agents: readonly OrgChartAgent[]; onOpen: (dmId: string) => void; onBack?: () => void;
   /** Owner only: save an agent's org fields. Without it the chart is read-only. */
   onSave?: SaveOrg | undefined;
+  /** Owner only: the agent menu (U4) on each card. */
+  menuFor?: MenuFor | undefined;
 }) {
   const [editing, setEditing] = useState<string | undefined>(undefined);
   // HR first, like the sidebar; everyone else keeps the server's order.
@@ -142,7 +147,7 @@ export function OrgChart({ agents, onOpen, onBack, onSave }: {
               <Avatar name="You" size="sm" />
               <span className="onode-text"><b>You</b><small>{agents.length} {agents.length === 1 ? "agent" : "agents"}</small></span>
             </div>
-            {roots.length > 0 ? <ul>{roots.map((n) => <Node key={n.agent.id} node={n} onOpen={onOpen} onEdit={onSave ? setEditing : undefined} />)}</ul> : null}
+            {roots.length > 0 ? <ul>{roots.map((n) => <Node key={n.agent.id} node={n} onOpen={onOpen} onEdit={onSave ? setEditing : undefined} menuFor={menuFor} />)}</ul> : null}
           </li>
         </ul>
       </div>

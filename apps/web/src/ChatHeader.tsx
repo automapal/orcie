@@ -6,7 +6,7 @@ import type { AgentStatus, ConversationView } from "./contract";
 export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string; readonly profile?: { readonly role: string }; readonly web?: boolean }
 
 // Conversation header (design §3): title, then a status line that says what the agents are doing.
-export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onEditMemberProfile, roomControls }: {
+export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onEditMemberProfile, roomControls, agentMenu }: {
   conversation: ConversationView; agent?: HeaderAgent | undefined; working: boolean; workingNames?: readonly string[];
   resources?: string | undefined; onBack?: () => void; onStop?: () => void; stopping?: boolean;
   members?: readonly { id?: string; name: string; status: AgentStatus | string; role?: string }[];
@@ -16,6 +16,8 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   onEditProfile?: (() => void) | undefined;
   /** Owner controls for a room (U2): the Agents checklist and the room menu. */
   roomControls?: ReactNode;
+  /** Owner only: the agent menu for a DM (U4): Restart and Lay off. */
+  agentMenu?: ReactNode;
 }) {
   const role = !isRoomKind(conversation) ? agent?.profile?.role ?? "" : "";
   const isRoom = conversation.kind === "room";
@@ -69,6 +71,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
       {!isRoom && agent && onEditProfile ? (
         <button type="button" className="edit-profile" data-testid="edit-profile" onClick={onEditProfile}>Profile</button>
       ) : null}
+      {!isRoom && agent && agentMenu ? agentMenu : null}
       {working && onStop ? (
         <button type="button" className="stop" data-testid="stop" onClick={onStop} disabled={stopping}>{stopping ? "Stopping…" : "Stop"}</button>
       ) : null}

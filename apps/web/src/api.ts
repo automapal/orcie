@@ -289,4 +289,14 @@ export class Api {
   async addRoomMember(roomId: string, agentId: string): Promise<void> {
     return this.call("POST", `/api/rooms/${Api.id(roomId)}/members`, { agentId: Api.id(agentId) });
   }
+  /** Owner only (U4): stop the agent's turns and recreate its container. */
+  async restartAgent(agentId: string): Promise<void> {
+    await this.call("POST", `/api/agents/${Api.id(agentId)}/restart`, {});
+  }
+  /** Owner only (U4): retire the agent. `confirm` must be its exact name; with `archive`, its storage is packed first. */
+  async layoffAgent(agentId: string, confirm: string, archive: boolean): Promise<{ archive?: string }> {
+    if (typeof confirm !== "string" || confirm.length === 0) throw new Error("confirm the name");
+    const r = await this.call<{ retired?: unknown; archive?: unknown }>("POST", `/api/agents/${Api.id(agentId)}/layoff`, { confirm, ...(archive ? { archive: true } : {}) });
+    return typeof r?.archive === "string" && /^[A-Za-z0-9._-]{1,120}$/.test(r.archive) ? { archive: r.archive } : {};
+  }
 }
