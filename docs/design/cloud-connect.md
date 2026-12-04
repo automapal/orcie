@@ -8,6 +8,8 @@ Status: direction from the owner; steps to be scheduled by the lead. The cloud o
 
 The owner's rule: nobody sets up Google Cloud. `orcie setup` is all an install needs, and Automapal owns the Google OAuth client.
 
+Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloudflare, the project and the consent screen) is the owner's checklist in [`docs/ops/google-cloud-setup.md`](../ops/google-cloud-setup.md).
+
 - **Local use needs no cloud.** The owner signs in with the one-time link from `orcie signin` plus 2FA. That works without Google or the cloud, and keeps working when the cloud is down.
 - **Registering (optional, offered by `orcie setup` and Settings):**
   - The owner signs in with Google at orcie.automapal.com and approves the machine.
