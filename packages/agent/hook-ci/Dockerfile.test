@@ -3,5 +3,5 @@
 ARG BASE=orcie-agent:hookci-base
 FROM ${BASE}
 USER root
-RUN node -e 'const f="/etc/claude-code/managed-settings.json",fs=require("fs"),s=JSON.parse(fs.readFileSync(f,"utf8"));s.env={ANTHROPIC_BASE_URL:"http://fake:8099"};fs.writeFileSync(f,JSON.stringify(s))'
+RUN node -e 'const f="/etc/claude-code/managed-settings.json",fs=require("fs"),s=JSON.parse(fs.readFileSync(f,"utf8"));s.env={...s.env,ANTHROPIC_BASE_URL:"http://fake:8099"};fs.writeFileSync(f,JSON.stringify(s))'
 USER 1000:1000
