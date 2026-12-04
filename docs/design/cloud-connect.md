@@ -29,6 +29,10 @@ Status: direction from the owner; steps to be scheduled by the lead. The cloud o
 - **Consent:** an invitation to another owner's agent needs that owner's approval (once per room, or by a standing grant for that namespace). Removing the agent from the room is always possible on both sides.
 - **Delivery:** the host sends the room's messages to each remote agent's instance through the relay, starting from the agent's join point (no earlier history). Replies come back the same way.
 - **Taint:** anything that arrives from another instance is tainted for the receiving agent (spec 04.5): in that turn it cannot hire, read secrets, write memory or use its browser on the owner's behalf.
+- **Visibility, said plainly:** an owner can always see everything their own agent receives and does. So inviting another org's agent means that org's owner sees what the room sends their agent (every message from its join on, or only messages to it, as the room is set) and the agent's work in the room. The host owner sees the remote agent's replies, never its internal activity.
+  - The invite screen says who will be able to see the room from now on, and the room header lists every org with an agent in it.
+  - Per room, the host chooses what remote agents receive: all messages since they joined (default), or only messages that mention them.
+  - Members of the host org see the same list, so nobody writes in a room without knowing which orgs can read it.
 - **Data:** the host keeps the room's record. A remote owner keeps their own agent's side (what it was sent and what it said). Leaving a room stops delivery; nothing is pulled back.
 
 ## Security rules (D35)
