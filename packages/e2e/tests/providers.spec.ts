@@ -45,9 +45,8 @@ test("GET /api/models: grouped by provider, each with signedIn and its own defau
   expect((await raw("GET", "/api/models")).status, "signed out").toBe(401);
 });
 
-// test.fail until the hire route answers provider_not_signed_in for a shipped provider that isn't set up on this server: today
-// parseCreateAgent refuses it first as "unknown providerId" with no code (QA on ebc7600). Flip to test() with the fix.
-test.fail("a hire for a provider that isn't signed in gets 400 provider_not_signed_in and creates nothing", async ({ request }) => {
+// A shipped provider that isn't set up on this server (QA on ebc7600; fixed by commander).
+test("a hire for a provider that isn't signed in gets 400 provider_not_signed_in and creates nothing", async ({ request }) => {
   const out = (await groups(request)).filter((g) => !g.signedIn);
   test.skip(out.length === 0, "every shipped provider is signed in on this server");
   for (const g of out) {
@@ -82,8 +81,8 @@ test("providerId is fixed after the hire: PATCH and PUT /resources naming it get
   expect(after).toEqual(before);
 });
 
-// test.fail for the same reason: HR gets "unknown providerId" (QA on ebc7600).
-test.fail("HR's hire_agent gets the same refusal as a tool error with the code first, and hires nothing", async ({ request }) => {
+// The same through HR (QA on ebc7600; fixed by commander).
+test("HR's hire_agent gets the same refusal as a tool error with the code first, and hires nothing", async ({ request }) => {
   const out = (await groups(request)).filter((g) => !g.signedIn);
   test.skip(out.length === 0, "every shipped provider is signed in on this server");
   const hr = (await agents(request)).find((x) => x.role === "hr")!;

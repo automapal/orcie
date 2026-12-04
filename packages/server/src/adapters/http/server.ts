@@ -293,8 +293,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   });
   /** P0: a provider the owner has signed in to on this server (fails closed: unknown or not signed in is false). */
   const providerSignedIn = async (providerId: string) => providerId === EXTERNAL_PROVIDER || (await providers.resolve(providerId).catch(() => ({ ok: false as const }))).ok;
+  /** Ids a hire may name: every shipped provider (set up or not: the sign-in check refuses it) and every registered one. */
+  const hireableProviderIds = () => [...new Set([...Object.keys(PROVIDERS), ...providers.ids()])];
   const hiring = createHiring({
-    store, providerIds: () => providers.ids(), signedIn: providerSignedIn, host: hostSize, audit, clock, ...(opts.hireCaps ? { caps: opts.hireCaps } : {}),
+    store, providerIds: hireableProviderIds, signedIn: providerSignedIn, host: hostSize, audit, clock, ...(opts.hireCaps ? { caps: opts.hireCaps } : {}),
     started: (id) => {
       if (!opts.containers) return;
       const p = opts.containers.ensure(id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
@@ -1272,7 +1274,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case "POST /api/agents": {
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
-          const parsed = parseCreateAgent(body.value, providers.ids(), hostSize);
+          const parsed = parseCreateAgent(body.value, hireableProviderIds(), hostSize);
           if (!parsed.ok) return send(res, 400, refusal(parsed));
           if (parsed.value.browser === true && !browserAvailable) return send(res, 409, BROWSER_HELD);
           // P0: a model of the chosen provider's, and a provider the owner has signed in to.

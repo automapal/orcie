@@ -75,6 +75,18 @@ describe("P0 over HTTP", () => {
     expect([after.providerId, after.model, after.web]).toEqual(["claude", "opus", false]);
   });
 
+  it("a shipped provider that isn't set up on this server gets provider_not_signed_in, not unknown providerId (QA on ebc7600)", async () => {
+    dir = mkdtempSync(join(tmpdir(), "orcie-p0-"));
+    const providers = createProviderRegistry();
+    providers.register(new FakeProvider("fake"));
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, hrProviderId: "fake" });
+    const { cookie, csrf } = await ownerSession(srv.url, dir, false);
+    const r = await fetch(`${srv.url}/api/agents`, { method: "POST", headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, body: JSON.stringify({ name: "Ada", providerId: "claude", model: "opus" }) });
+    expect(await code(r)).toEqual([400, "provider_not_signed_in"]);
+    const u = await fetch(`${srv.url}/api/agents`, { method: "POST", headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, body: JSON.stringify({ name: "Ada", providerId: "nope" }) });
+    expect(u.status).toBe(400); // an id nobody ships stays unknown
+  });
+
   it("HR's hire_agent gets the same refusals as tool errors, code first", async () => {
     const { claude, call } = await boot();
     const hr = ((await (await call("GET", "/api/agents")).json()) as { agents: Array<{ id: string; role: string; dmId: string }> }).agents.find((a) => a.role === "hr")!;
