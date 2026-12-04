@@ -55,10 +55,14 @@ if [ -f "$main" ] && command -v node >/dev/null; then
   if ! curl -fs "http://127.0.0.1:$port/api/health" >/dev/null 2>&1; then bad "the packaged server did not start: $(grep -m1 -E 'Error|refus' "$data/log" || tail -3 "$data/log")"
   else
     tok=$(cat "$data/data/service-token" 2>/dev/null)
-    for route in "POST /api/test/login" "GET /api/test/turns" "POST /api/test/script" "POST /api/test/clock" "POST /api/test/block" "POST /api/test/release" "POST /api/test/reset" "POST /api/test/peers/reconnect" "GET /api/test/google/authorize?state=x&sub=x&email=x@example.com&verified=true"; do
+    # Every /api/test route the packaged server declares, read from its own route table, so a new one can't be missed.
+    routes=$(grep -ohE 'method: *"[A-Z]+", *pattern: *"/api/test/[^"]*"' "$pkg/packages/server/dist/adapters/http/server.js" 2>/dev/null \
+      | sed -E 's/method: *"([A-Z]+)", *pattern: *"([^"]*)"/\1 \2/' | sed 's|^GET /api/test/google/authorize$|&?state=x\&sub=x\&email=x@example.com\&verified=true|')
+    [ "$(printf '%s\n' "$routes" | grep -c /api/test/)" -ge 5 ] || bad "could not read the /api/test routes from the packaged server's route table"
+    while IFS= read -r route; do [ -n "$route" ] || continue
       code=$(curl -s -o /dev/null -w '%{http_code}' -X "${route%% *}" -H "authorization: Bearer $tok" -H 'content-type: application/json' --data-raw '{"as":"owner"}' "http://127.0.0.1:$port${route#* }")
       case "$code" in 2*) bad "$route answers $code with the service token: test controls are on by default";; esac
-    done
+    done <<<"$routes"
   fi
   kill "$srv" 2>/dev/null; wait "$srv" 2>/dev/null
   # A release refuses to start with any ORCIE_TEST_* set, however it is started.
