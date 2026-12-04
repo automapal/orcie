@@ -57,6 +57,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const [typingSeen, setTypingSeen] = useState<Readonly<Record<string, number>>>({});
   const [now, setNow] = useState(() => Date.now());
   const [live, setLive] = useState(true);
+  const [newMarker, setNewMarker] = useState<{ id: string; unread: number; lastSeq: number } | undefined>(undefined);
   const [thread, setThread] = useState<{ seq: number; error?: string } | undefined>(undefined);
   const [agents, setAgents] = useState<readonly AgentView[]>([]);
   const [allAgents, setAllAgents] = useState<readonly AgentView[]>([]);
@@ -150,6 +151,12 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
     }
   }, [api, selectedId, goSignedOut]);
   useEffect(() => { setThread(undefined); }, [selectedId]);
+  // Remember how many were unread when the conversation opened, for the "New" divider.
+  useEffect(() => {
+    if (!selectedId) { setNewMarker(undefined); return; }
+    const c = conversations.find((x) => x.id === selectedId);
+    setNewMarker({ id: selectedId, unread: c ? (state.unread[selectedId] ?? c.unread) : 0, lastSeq: c?.lastSeq ?? 0 });
+  }, [selectedId, conversations.length > 0]); // eslint-disable-line react-hooks/exhaustive-deps
   // Remember when each agent was last reported typing in the open conversation, and tick so stale ones drop.
   const typingHere = selectedId ? state.typing[selectedId] ?? [] : [];
   useEffect(() => {
@@ -173,18 +180,38 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   // server's unread count, and so the sidebar badge after leaving, true.
   const openCount = selectedId ? (state.messages[selectedId] ?? []).length : 0;
   const seenCount = useRef<{ id: string | undefined; n: number }>({ id: undefined, n: 0 });
+  const currentId = useRef<string | undefined>(undefined);
+  currentId.current = selectedId;
   useEffect(() => {
     if (!ready || !selectedId) return;
     const prev = seenCount.current;
     seenCount.current = { id: selectedId, n: openCount };
     if (prev.id !== selectedId || openCount <= prev.n) return;
-    const t = setTimeout(() => { api.messages(selectedId, { limit: 1 }).then(() => dispatch({ type: "read", id: selectedId })).catch(() => undefined); }, readDelayMs);
-    return () => clearTimeout(t);
+    const id = selectedId;
+    let done = false;
+    const markRead = () => { if (done) return; done = true; api.messages(id, { limit: 1 }).then(() => dispatch({ type: "read", id })).catch(() => undefined); };
+    const t = setTimeout(markRead, readDelayMs);
+    // Leaving the conversation (the cleanup runs after a render with a new selection) flushes the
+    // pending "read" instead of dropping it.
+    return () => { clearTimeout(t); if (!done && currentId.current !== id) markRead(); };
   }, [openCount, selectedId, ready, api, readDelayMs]);
   const hrDmId = allAgents.find((a) => agentRole(a) === "hr")?.dmId;
   const openAgent = selected?.kind === "owner-dm" ? agentsLive.find((a) => a.dmId === selected.id) : undefined;
   const openResources = openAgent ? resourcesOf(openAgent) : undefined;
   const messages = useMemo(() => (selectedId ? state.messages[selectedId] ?? [] : []), [state.messages, selectedId]);
+  // The "New" divider: counting back from the last message at open, skip the owner's own messages
+  // (they never count as unread) and anything that arrived after opening, so it stays put.
+  const newFromSeq = useMemo(() => {
+    if (!newMarker || newMarker.id !== selectedId || newMarker.unread <= 0) return undefined;
+    const tops = messages.filter((x) => x.parentSeq === undefined && (newMarker.lastSeq <= 0 || x.seq <= newMarker.lastSeq));
+    let left = newMarker.unread;
+    let first: number | undefined;
+    for (let i = tops.length - 1; i >= 0 && left > 0; i--) {
+      if (tops[i]!.senderRole === "owner") continue;
+      first = tops[i]!.seq; left--;
+    }
+    return first;
+  }, [newMarker, selectedId, messages]);
   // The conversation that is open counts as read: the server marks it read when its messages are fetched.
   const unreadFromStream = (c: ConversationView): ConversationView => ({ ...c, unread: c.id === selectedId ? 0 : (state.unread[c.id] ?? c.unread) });
   const shown = useMemo(() => conversations.map(unreadFromStream), [conversations, state.unread, selectedId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -265,7 +292,9 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
             <ChatHeader conversation={selected} agent={openAgent} working={workingIn.has(selected.id)}
               workingNames={(state.typing[selected.id] ?? []).map((id) => agentsLive.find((a) => a.id === id)?.name ?? id)}
               resources={openResources ? formatResources(openResources) : undefined} onBack={goHome} />
-            <MessageList messages={messages} isOwner pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)} highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)} />
+            <MessageList messages={messages} isOwner pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)} highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}
+              newFromSeq={newFromSeq}
+              emptyText={selected.kind === "room" ? `This is the start of #${selected.title}. No messages yet.` : `This is the start of your direct message with ${openAgent?.name ?? selected.title}. Say hello to get started.`} />
             {outbox.current.pending(selected.id).some((p) => p.state === "failed") ? (
               <button type="button" className="retry" onClick={() => { const f = outbox.current.pending(selected.id).find((p) => p.state === "failed"); if (f) void resend(api, outbox.current, f.clientId).then(() => bump((n) => n + 1)); }}>Retry sending</button>
             ) : null}

@@ -34,6 +34,7 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 - 2026-12-03, `automapal-frontend-dev`: thread side panel (`ThreadPanel`, thread fetch in `api.ts`, reply support in the outbox and sender) and the highlighted message from a `/m/:seq` address, from spec 08 section 1 (reply threads in a side panel, a failed refresh keeps the panel open, no sent reply is lost, message number in the address) and spec 01 section 6. Written from the spec and the contract only.
 - 2026-12-03, `automapal-frontend-dev`: typing indicator (`TypingIndicator`, wiring in `App`) from spec 08 section 1 and the contract's `typing` event; the timeout for a stale indicator is a client decision. Written from the spec and the contract only.
 - 2026-12-04, `automapal-frontend-dev`: Slack-style shell, step F1 (`Sidebar`, `ChatHeader`, `Avatar`, `status.ts`, styles, phone navigation, read-state upkeep) from `docs/design/web-ui.md` sections 1-3 and 5 and spec 08 section 1. Written from the spec and the design doc only.
+- 2026-12-04, `automapal-frontend-dev`: additions to the commander's F2 message list (New divider anchored at open, copy text and copy link, Reply on touch devices, per-conversation empty text, read state flushed when leaving) from `docs/design/web-ui.md` section 4 and spec 08 section 1. Written from the spec and the design doc only.
 - 2026-12-03, `automapal-lead`: D29 (agent tool allowlist) from spec 00 (default deny) and the review of the agent service, only.
 
 ## docs/ARCHITECTURE.md

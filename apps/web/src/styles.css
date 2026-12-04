@@ -192,3 +192,13 @@ button.replies .last { color: var(--faint); font-weight: 400; }
 
 .message header { font-size: 15px; color: var(--fg); }
 .message .author { font-weight: 800; }
+
+/* F2 additions: New divider, copy actions, reply on touch devices */
+.message .actions { display: flex; gap: 6px; }
+.day.new { color: var(--bad, #d64545); }
+.day.new::before, .day.new::after { border-color: var(--bad, #d64545); }
+@media (hover: none) {
+  .message .actions { height: auto; }
+  .message .act.reply { opacity: 1; position: static; }
+  .message .act.copy { display: none; }
+}

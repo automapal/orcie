@@ -370,3 +370,45 @@ describe("App unread after leaving", () => {
     expect(echoRow.querySelector(".badge")).toBeNull();
   });
 });
+
+describe("App message list extras", () => {
+  it("marks where the unread messages start when a conversation opens", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    const list = [{ id: "dm-echo", kind: "owner-dm", title: "echo", unread: 1, lastSeq: 2, lastMessageAt: null }];
+    render(<App api={fakeApi({ conversations: vi.fn(async () => list), messages: vi.fn(async () => [m(1, "old one", { senderId: "echo", senderName: "echo", senderRole: "agent" }), m(2, "unread one", { senderId: "echo", senderName: "echo", senderRole: "agent" })]) })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await screen.findByText("unread one");
+    const divider = screen.getByTestId("new-divider");
+    expect(divider.nextElementSibling).toHaveAttribute("data-seq", "2");
+  });
+  it("shows an empty state in a new DM", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    render(<App api={fakeApi({ messages: vi.fn(async () => []) })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await waitFor(() => expect(screen.getByTestId("message-list")).toHaveTextContent("direct message with echo"));
+  });
+});
+
+describe("App New divider placement", () => {
+  it("skips the owner's own messages and ignores messages that arrive after opening", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    const list = [{ id: "dm-echo", kind: "owner-dm", title: "echo", unread: 1, lastSeq: 3, lastMessageAt: null }];
+    const msgs = [m(1, "read before", { senderId: "echo", senderName: "echo", senderRole: "agent" }), m(2, "unread reply", { senderId: "echo", senderName: "echo", senderRole: "agent" }), m(3, "owner after")];
+    render(<App api={fakeApi({ conversations: vi.fn(async () => list), messages: vi.fn(async () => msgs) })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await screen.findByText("owner after");
+    expect(screen.getByTestId("new-divider").nextElementSibling).toHaveAttribute("data-seq", "2");
+    FakeES.last.emit({ id: 1, type: "message", message: m(4, "later one", { senderId: "echo", senderName: "echo", senderRole: "agent" }) });
+    await screen.findByText("later one");
+    expect(screen.getByTestId("new-divider").nextElementSibling).toHaveAttribute("data-seq", "2");
+  });
+  it("still marks the conversation read on the server when leaving right after a message lands", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    const api = fakeApi();
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} readDelayMs={5000} />);
+    await screen.findByText("hello there");
+    const calls = () => (api.messages as unknown as ReturnType<typeof vi.fn>).mock.calls;
+    FakeES.last.emit({ id: 1, type: "message", message: m(2, "just landed", { senderId: "echo", senderName: "echo", senderRole: "agent" }) });
+    await screen.findByText("just landed");
+    const before = calls().length;
+    fireEvent.click(screen.getAllByTestId("conversation-item").find((i) => i.getAttribute("data-id") === "room1")!);
+    await waitFor(() => expect(calls().slice(before).some((c) => c[0] === "dm-echo")).toBe(true));
+  });
+});

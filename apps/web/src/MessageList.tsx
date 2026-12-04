@@ -5,6 +5,12 @@ import { Avatar } from "./Avatar";
 import type { MessageView } from "./contract";
 import type { Pending } from "./outbox";
 import { ago, clock, groupRows } from "./messageRows";
+import { formatLocation } from "./routes";
+
+function copy(text: string) {
+  void navigator.clipboard?.writeText(text).catch(() => undefined);
+}
+const linkTo = (m: MessageView) => `${window.location.origin}${formatLocation({ kind: "conversation", id: m.conversationId, seq: m.seq })}`;
 
 // Only a same-origin path under the API prefix becomes a link; the server already enforces this,
 // and this keeps a bad value from sending the browser anywhere else.
@@ -41,9 +47,10 @@ function Body({ m, isOwner }: { m: MessageView; isOwner: boolean }) {
 
 const roleChip = (r: MessageView["senderRole"]) => (r === "agent" ? "Agent" : r === "system" ? "System" : r === "owner" ? "" : "Member");
 
-export function MessageList({ messages, isOwner, pending = [], highlightSeq, onOpenThread }: { messages: readonly MessageView[]; isOwner: boolean; pending?: readonly Pending[]; highlightSeq?: number | undefined; onOpenThread?: (seq: number) => void }) {
+export function MessageList({ messages, isOwner, pending = [], highlightSeq, onOpenThread, newFromSeq, emptyText }: { messages: readonly MessageView[]; isOwner: boolean; pending?: readonly Pending[]; highlightSeq?: number | undefined; onOpenThread?: (seq: number) => void; newFromSeq?: number | undefined; emptyText?: string | undefined }) {
   const top = messages.filter((m) => m.parentSeq === undefined);
-  const rows = groupRows(top);
+  // A "New" divider goes before the first message that was unread when the conversation opened, and starts a new header.
+  const rows = groupRows(top).map((r) => (r.m.seq === newFromSeq ? { ...r, head: true, isNew: true } : { ...r, isNew: false }));
   const ref = useRef<HTMLOListElement>(null);
   const atBottom = useRef(true);
   const [behind, setBehind] = useState(0);
@@ -67,10 +74,11 @@ export function MessageList({ messages, isOwner, pending = [], highlightSeq, onO
   return (
     <div className="messages-wrap">
       <ol className="messages" data-testid="message-list" ref={ref} onScroll={onScroll}>
-        {top.length === 0 && pending.length === 0 ? <li className="empty-conv">No messages yet. Say hello.</li> : null}
-        {rows.map(({ m, head, day }) => (
+        {top.length === 0 && pending.length === 0 ? <li className="empty-conv">{emptyText ?? "No messages yet. Say hello."}</li> : null}
+        {rows.map(({ m, head, day, isNew }) => (
           <li key={m.seq} className="row">
             {day ? <div className="day" role="separator"><span>{day}</span></div> : null}
+            {isNew ? <div className="day new" data-testid="new-divider" role="separator"><span>New</span></div> : null}
             <div data-testid="message" data-seq={m.seq} data-highlighted={m.seq === highlightSeq ? "true" : undefined}
               className={`message role-${m.senderRole}${head ? " head" : " cont"}${m.seq === highlightSeq ? " highlighted" : ""}`}
               ref={m.seq === highlightSeq ? (el) => el?.scrollIntoView?.({ block: "center" }) : undefined}>
@@ -85,15 +93,18 @@ export function MessageList({ messages, isOwner, pending = [], highlightSeq, onO
                   </header>
                 ) : isOwner && m.tainted ? <span className="tainted">tainted</span> : null}
                 <Body m={m} isOwner={isOwner} />
-                {onOpenThread && m.senderRole !== "system" ? (
-                  m.replyCount ? (
-                    <button type="button" className="replies" data-testid="open-thread" onClick={() => onOpenThread(m.seq)}>
-                      {m.replyCount} {m.replyCount === 1 ? "reply" : "replies"}{m.lastReplyAt ? <span className="last"> · last reply {ago(m.lastReplyAt)}</span> : null}
-                    </button>
-                  ) : (
-                    <div className="actions"><button type="button" className="act" data-testid="open-thread" onClick={() => onOpenThread(m.seq)}>Reply</button></div>
-                  )
-                ) : m.replyCount ? <span className="replies">{m.replyCount} {m.replyCount === 1 ? "reply" : "replies"}</span> : null}
+                {onOpenThread && m.senderRole !== "system" && m.replyCount ? (
+                  <button type="button" className="replies" data-testid="open-thread" onClick={() => onOpenThread(m.seq)}>
+                    {m.replyCount} {m.replyCount === 1 ? "reply" : "replies"}{m.lastReplyAt ? <span className="last"> · last reply {ago(m.lastReplyAt)}</span> : null}
+                  </button>
+                ) : !onOpenThread && m.replyCount ? <span className="replies">{m.replyCount} {m.replyCount === 1 ? "reply" : "replies"}</span> : null}
+                {m.senderRole !== "system" ? (
+                  <div className="actions">
+                    {onOpenThread && !m.replyCount ? <button type="button" className="act reply" data-testid="open-thread" onClick={() => onOpenThread(m.seq)}>Reply</button> : null}
+                    <button type="button" className="act copy" data-testid="copy-text" onClick={() => copy(m.text)}>Copy text</button>
+                    <button type="button" className="act copy" data-testid="copy-link" onClick={() => copy(linkTo(m))}>Copy link</button>
+                  </div>
+                ) : null}
               </div>
             </div>
           </li>
