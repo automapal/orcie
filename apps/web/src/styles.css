@@ -516,3 +516,23 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .mbox-left { margin-right: 8px; }
 .mbox textarea:disabled { cursor: not-allowed; }
 @media (hover: none), (max-width: 640px) { .mbox-hint { display: none; } }
+
+/* L2 headers, after the earlier Orcie look: status, role and model on one line; Restart and Manage as plain buttons. */
+.chat-status .sep { color: var(--muted); }
+.chat-status .agent-role, .chat-status .agent-model { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-status .agent-role { margin-left: 0; font-size: 12px; }
+.chat-header .hdr-btn, .chat-header .edit-profile { height: 30px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.chat-header .hdr-btn:hover, .chat-header .edit-profile:hover { background: color-mix(in srgb, var(--fg) 6%, var(--bg)); }
+.chat-header .agent-menu { display: flex; align-items: center; gap: 8px; }
+.chat-header details.members > summary { border: 1px solid var(--line); border-radius: 8px; padding: 3px 10px 3px 6px; }
+.chat-header .member-count { margin-left: 6px; font-weight: 500; color: var(--fg); }
+@media (max-width: 640px) {
+  .chat-status .agent-resources, .chat-status .agent-model, .chat-status .agent-role, .chat-status .sep { display: none; }
+  .chat-header [data-testid="header-restart"] { display: none; }
+  .chat-header .member-count { display: none; }
+}
+.seg { display: inline-flex; padding: 2px; border: 1px solid var(--line); border-radius: 8px; gap: 2px; }
+.seg button { height: 24px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
+.seg button[aria-checked="true"] { background: color-mix(in srgb, var(--fg) 8%, var(--bg)); color: var(--fg); font-weight: 600; }
+.room-controls { display: flex; align-items: center; gap: 8px; }
+@media (max-width: 640px) { .room-controls .seg { display: none; } }

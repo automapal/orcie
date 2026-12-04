@@ -32,7 +32,9 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
     line = "Working…"; dot = "working";
   } else if (dot === "stopped") line = "Stopped";
   else if (dot === "unhealthy") line = "Unavailable";
-  else line = `Idle · ${agent.model}`;
+  else line = "Idle";
+  // As the earlier Orcie header: "Idle · Backend engineer · opus-5-5" on one line under the name (L2).
+  const model = !isRoom && agent && dot !== "stopped" && dot !== "unhealthy" && !working ? agent.model.replace(/^claude-/, "") : "";
   return (
     <header className="chat-header">
       {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}
@@ -40,10 +42,11 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
       <div className="chat-heading">
         <h1 className="chat-title" data-testid="chat-title">{isRoom ? `#${conversation.title}` : conversation.title}
           {isRoom && (conversation as { archived?: boolean }).archived ? <span className="tag archived-tag" data-testid="room-archived">Archived</span> : null}
-          {role ? <span className="agent-role" data-testid="agent-role">{role}</span> : null}
           {!isRoom && agent?.web ? <span className="tag web-tag" data-testid="web-tag" title="Web access is on">Web</span> : null}</h1>
         <p className="chat-status" data-testid="conversation-status">
           {line ? <><StatusDot status={dot} /> {line}</> : null}
+          {role ? <><span className="sep" aria-hidden="true"> · </span><span className="agent-role" data-testid="agent-role">{role}</span></> : null}
+          {model ? <><span className="sep" aria-hidden="true"> · </span><span className="agent-model" data-testid="agent-model">{model}</span></> : null}
           {resources ? <span className="agent-resources" data-testid="agent-resources">{resources}</span> : null}
         </p>
       </div>
@@ -51,7 +54,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
         <details className="members" data-testid="member-menu">
           <summary className="member-stack" data-testid="member-stack" title={members.map((m) => m.name).join(", ")} aria-label={`${members.length} members`}>
             {members.slice(0, 4).map((m, i) => <Avatar key={i} name={m.name} size="sm" status={uiStatus(m.status)} />)}
-            <span className="member-count">{members.length}</span>
+            <span className="member-count">{members.length} {members.length === 1 ? "member" : "members"}</span>
           </summary>
           <ul className="member-list">
             {members.map((m, i) => (

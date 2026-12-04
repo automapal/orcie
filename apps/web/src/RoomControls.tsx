@@ -61,9 +61,18 @@ export function RoomControls({ title, memberIds, agents, replyMode = "parallel",
 
   return (
     <div className="room-controls">
+      {!archived ? (
+        <div className="seg" role="radiogroup" aria-label="How agents reply" title="How agents reply when a message is posted">
+          {(["parallel", "sequential"] as const).map((m) => (
+            <button key={m} type="button" role="radio" aria-checked={replyMode === m} data-testid={`reply-seg-${m}`} disabled={busy !== undefined}
+              title={m === "parallel" ? "All agents reply at the same time" : "Agents reply one at a time, each seeing the earlier replies"}
+              onClick={() => { if (m !== replyMode) void run("mode", () => onUpdate({ replyMode: m })); }}>{m === "parallel" ? "Parallel" : "In turn"}</button>
+          ))}
+        </div>
+      ) : null}
       <div className="hdr-pop" ref={people.box}>
         <button type="button" className="hdr-btn" data-testid="room-agents" aria-expanded={people.open} onClick={() => { setError(undefined); people.setOpen((o) => !o); }}>
-          Agents ({memberIds.length})
+          <span aria-hidden="true">+ </span>Agents ({memberIds.length})
         </button>
         {people.open ? (
           <div className="pop" role="dialog" aria-label="Agents in this room" data-testid="room-agents-menu">

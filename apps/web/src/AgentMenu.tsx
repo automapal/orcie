@@ -74,7 +74,8 @@ export function LayoffDialog({ agent, onLayoff, onClose, onDone }: {
 }
 
 /** The "⋯" button with the menu. HR gets Profile and Restart only. */
-export function AgentMenu({ agent, actions, onLaidOff }: { agent: MenuAgent; actions: AgentMenuActions; onLaidOff: (archive: string | undefined) => void }) {
+/** In a DM header the menu reads "Manage" with Restart beside it, as the earlier Orcie header (L2); on org chart cards it is a compact "⋯". */
+export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, compact = false }: { agent: MenuAgent; actions: AgentMenuActions; onLaidOff: (archive: string | undefined) => void; showRestart?: boolean; compact?: boolean }) {
   const [open, setOpen] = useState(false);
   const [layoff, setLayoff] = useState(false);
   const [note, setNote] = useState<{ text: string; error: boolean } | undefined>(undefined);
@@ -100,9 +101,14 @@ export function AgentMenu({ agent, actions, onLaidOff }: { agent: MenuAgent; act
   }
   return (
     <div className="agent-menu" ref={box}>
-      <button type="button" className="agent-menu-button" data-testid="agent-menu" aria-haspopup="menu" aria-expanded={open}
+      {showRestart ? (
+        <button type="button" className="hdr-btn" data-testid="header-restart" title="Restart this agent's process: running work stops, memory and files stay" onClick={() => void restart()} disabled={restarting}>
+          {restarting ? "Restarting…" : "Restart"}
+        </button>
+      ) : null}
+      <button type="button" className="hdr-btn agent-menu-button" data-testid="agent-menu" aria-haspopup="menu" aria-expanded={open}
         aria-label={`Manage ${agent.name}`} title={`Manage ${agent.name}`} onClick={() => setOpen((o) => !o)} disabled={restarting}>
-        {restarting ? "Restarting…" : "⋯"}
+        {compact ? "⋯" : "Manage"}
       </button>
       {open ? (
         <div className="agent-menu-list" role="menu" aria-label={`Manage ${agent.name}`}>
