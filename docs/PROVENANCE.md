@@ -36,6 +36,7 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 - 2026-12-04, `automapal-frontend-dev`: Slack-style shell, step F1 (`Sidebar`, `ChatHeader`, `Avatar`, `status.ts`, styles, phone navigation, read-state upkeep) from `docs/design/web-ui.md` sections 1-3 and 5 and spec 08 section 1. Written from the spec and the design doc only.
 - 2026-12-04, `automapal-frontend-dev`: additions to the commander's F2 message list (New divider anchored at open, copy text and copy link, Reply on touch devices, per-conversation empty text, read state flushed when leaving) from `docs/design/web-ui.md` section 4 and spec 08 section 1. Written from the spec and the design doc only.
 - 2026-12-04, `automapal-frontend-dev`: @-mention autocomplete, step F3 (`mentions.ts`, `Composer`, room members from `memberIds`) from `docs/design/web-ui.md` section 7 and spec 01 section 4. Written from the spec and the design doc only.
+- 2026-12-04, `automapal-frontend-dev`: live activity, Stop and status, step F4 (`ActivityRow`, activity in `stream-state.ts`, Stop in `ChatHeader` and `api.ts`, room member stack, live-state reset and agent refetch on reconnect) from `docs/design/web-ui.md` sections 3, 5 and 6, spec 01 section 9 and the contract's activity and stop shapes. Written from the spec, the design doc and the contract only.
 - 2026-12-03, `automapal-lead`: D29 (agent tool allowlist) from spec 00 (default deny) and the review of the agent service, only.
 
 ## docs/ARCHITECTURE.md

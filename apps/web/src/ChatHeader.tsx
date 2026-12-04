@@ -5,9 +5,10 @@ import type { AgentStatus, ConversationView } from "./contract";
 export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string }
 
 // Conversation header (design §3): title, then a status line that says what the agents are doing.
-export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack }: {
+export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members }: {
   conversation: ConversationView; agent?: HeaderAgent | undefined; working: boolean; workingNames?: readonly string[];
-  resources?: string | undefined; onBack?: () => void;
+  resources?: string | undefined; onBack?: () => void; onStop?: () => void; stopping?: boolean;
+  members?: readonly { name: string; status: AgentStatus | string }[];
 }) {
   const isRoom = conversation.kind === "room";
   let line: string;
@@ -31,6 +32,15 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
           {resources ? <span className="agent-resources" data-testid="agent-resources">{resources}</span> : null}
         </p>
       </div>
+      {isRoom && members && members.length > 0 ? (
+        <span className="member-stack" data-testid="member-stack" title={members.map((m) => m.name).join(", ")}>
+          {members.slice(0, 4).map((m, i) => <Avatar key={i} name={m.name} size="sm" status={uiStatus(m.status)} />)}
+          <span className="member-count">{members.length}</span>
+        </span>
+      ) : null}
+      {working && onStop ? (
+        <button type="button" className="stop" data-testid="stop" onClick={onStop} disabled={stopping}>{stopping ? "Stopping…" : "Stop"}</button>
+      ) : null}
     </header>
   );
 }

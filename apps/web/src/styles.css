@@ -208,3 +208,20 @@ button.replies .last { color: var(--faint); font-weight: 400; }
 .mention-list { position: absolute; left: 12px; bottom: calc(100% - 4px); z-index: 3; min-width: 200px; max-width: calc(100% - 24px); max-height: 240px; overflow-y: auto; margin: 0; padding: 4px; list-style: none; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.18); }
 .mention-list li { padding: 6px 10px; border-radius: 6px; cursor: pointer; }
 .mention-list li.active { background: var(--accent); color: #fff; }
+
+/* F4: live activity, Stop, member stack (design §3, §6) */
+.activity { margin: 0 16px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--side, #f4f5f7); font-size: 13px; }
+.activity-agent summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; min-width: 0; }
+.activity-agent summary::-webkit-details-marker { display: none; }
+.activity .who { font-weight: 700; }
+.activity .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.activity .count { font-size: 12px; color: var(--muted); }
+.activity-calls { margin: 6px 0 2px 18px; padding: 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.activity-calls .failed { color: var(--bad, #d64545); }
+.stop { margin-left: auto; padding: 6px 14px; border: 1px solid var(--bad, #d64545); border-radius: 6px; background: var(--bg); color: var(--bad, #d64545); font: inherit; font-weight: 600; cursor: pointer; }
+.stop:hover { background: var(--bad, #d64545); color: #fff; }
+.stop:disabled { opacity: .6; cursor: default; }
+.member-stack { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.member-stack .avatar .dot { border-color: var(--bg); }
+.member-count { margin-left: 6px; font-size: 12px; color: var(--muted); }
+.member-stack + .stop { margin-left: 8px; }

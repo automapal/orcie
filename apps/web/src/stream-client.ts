@@ -1,7 +1,7 @@
 import { normalizeEvent } from "./normalize";
 import type { StreamEvent } from "./contract";
 
-const KNOWN = new Set(["message", "conversation", "agent", "typing", "session-revoked", "resync"]);
+const KNOWN = new Set(["message", "conversation", "agent", "typing", "activity", "session-revoked", "resync"]);
 
 interface ES { onmessage: ((e: { data: string }) => void) | null; onerror: (() => void) | null; onopen?: (() => void) | null; close(): void }
 export interface StreamOptions {

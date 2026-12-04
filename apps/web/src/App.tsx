@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import { SignedOutError, type Api, type ProviderInfo } from "./api";
 import { agentRole, formatResources, resourcesOf } from "./agentInfo";
 import { ChatHeader } from "./ChatHeader";
+import { ActivityRow } from "./ActivityRow";
 import { pageTitle } from "./status";
 import { Composer } from "./Composer";
 import { CreateAgentForm } from "./CreateAgentForm";
@@ -13,7 +14,7 @@ import { resend, sendMessage } from "./send";
 import { Sidebar } from "./Sidebar";
 import { ThreadPanel } from "./ThreadPanel";
 import { TypingIndicator, liveTyping } from "./TypingIndicator";
-import { applyEvent, initialState, resyncDone, type StreamState } from "./stream-state";
+import { applyEvent, clearLive, initialState, resyncDone, type StreamState } from "./stream-state";
 import { openStream } from "./stream-client";
 import type { AgentView, ConversationView, CreateAgentBody, CreateRoomBody, MessageView, StreamEvent } from "./contract";
 
@@ -28,12 +29,13 @@ export interface AppProps {
   readDelayMs?: number;
 }
 
-type Action = { type: "read"; id: string } | { type: "event"; ev: StreamEvent } | { type: "load"; id: string; messages: readonly MessageView[] } | { type: "resync-done" } | { type: "reset" };
+type Action = { type: "clear-live" } | { type: "read"; id: string } | { type: "event"; ev: StreamEvent } | { type: "load"; id: string; messages: readonly MessageView[] } | { type: "resync-done" } | { type: "reset" };
 
 function reducer(s: StreamState, a: Action): StreamState {
   switch (a.type) {
     case "event": return applyEvent(s, a.ev);
     case "resync-done": return resyncDone(s);
+    case "clear-live": return clearLive(s);
     case "read": return { ...s, unread: { ...s.unread, [a.id]: 0 } };
     case "reset": return initialState();
     case "load": {
@@ -57,6 +59,9 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const [typingSeen, setTypingSeen] = useState<Readonly<Record<string, number>>>({});
   const [now, setNow] = useState(() => Date.now());
   const [live, setLive] = useState(true);
+  const wasDown = useRef(false);
+  const loadAgentsRef = useRef<() => Promise<void>>(async () => undefined);
+  const [stopping, setStopping] = useState(false);
   const [newMarker, setNewMarker] = useState<{ id: string; unread: number; lastSeq: number } | undefined>(undefined);
   const [thread, setThread] = useState<{ seq: number; error?: string } | undefined>(undefined);
   const [agents, setAgents] = useState<readonly AgentView[]>([]);
@@ -93,7 +98,12 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   // Live stream. A revoke ends everything; a resync means refetch.
   useEffect(() => {
     if (!ready) return;
-    const stream = openStream({ ...(EventSourceImpl ? { EventSourceImpl: EventSourceImpl as never } : {}), onError: () => setLive(false), onOpen: () => setLive(true), onEvent: (ev) => {
+    const stream = openStream({ ...(EventSourceImpl ? { EventSourceImpl: EventSourceImpl as never } : {}), onError: () => { setLive(false); wasDown.current = true; }, onOpen: () => {
+      setLive(true);
+      // Live state (typing, activity, agent status) is not replayed: after a reconnect, drop what we
+      // had and take current status from the server.
+      if (wasDown.current) { wasDown.current = false; dispatch({ type: "clear-live" }); void loadAgentsRef.current(); }
+    }, onEvent: (ev) => {
       setLive(true);
       if (ev.type === "session-revoked") { goSignedOut(); return; }
       dispatch({ type: "event", ev });
@@ -201,6 +211,22 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
     const ids = new Set((selected as { memberIds?: readonly string[] }).memberIds ?? []);
     return allAgents.filter((a) => ids.has(a.id)).map((a) => ({ id: a.id, name: a.name }));
   }, [selected, allAgents]);
+  const workingHere = selectedId ? state.typing[selectedId] ?? [] : [];
+  const workingAgents = typingNow.map((id) => ({
+    agentId: id, name: agentsLive.find((a) => a.id === id)?.name ?? id, calls: (selectedId ? state.activity[selectedId]?.[id] : undefined) ?? [],
+  }));
+  async function stopWorking() {
+    const ids = selected?.kind === "owner-dm" && openAgent ? [openAgent.id] : workingHere;
+    if (ids.length === 0) return;
+    setStopping(true);
+    try { await Promise.all(ids.map((id) => api.stopAgent(id))); }
+    catch (e) { if (e instanceof SignedOutError) goSignedOut(); }
+    finally { setStopping(false); }
+  }
+  const roomMembers = selected?.kind === "room"
+    ? ((selected as { memberIds?: readonly string[] }).memberIds ?? []).map((id) => agentsLive.find((a) => a.id === id)).filter((a): a is NonNullable<typeof a> => !!a)
+        .map((a) => ({ name: a.name, status: workingIn.has(selected.id) && workingHere.includes(a.id) ? "working" : a.status }))
+    : undefined;
   const hrDmId = allAgents.find((a) => agentRole(a) === "hr")?.dmId;
   const openAgent = selected?.kind === "owner-dm" ? agentsLive.find((a) => a.dmId === selected.id) : undefined;
   const openResources = openAgent ? resourcesOf(openAgent) : undefined;
@@ -237,6 +263,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
     try { setAllAgents(await api.agents()); }
     catch (e) { if (e instanceof SignedOutError) goSignedOut(); }
   }
+  loadAgentsRef.current = loadAgents;
   async function showAgentForm() {
     setPanel("agent");
     try { setProviders(await api.providers()); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); }
@@ -295,16 +322,17 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
         {panel === "none" && unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}
         {panel === "none" && selected ? (
           <>
-            <ChatHeader conversation={selected} agent={openAgent} working={workingIn.has(selected.id)}
-              workingNames={(state.typing[selected.id] ?? []).map((id) => agentsLive.find((a) => a.id === id)?.name ?? id)}
-              resources={openResources ? formatResources(openResources) : undefined} onBack={goHome} />
+            <ChatHeader conversation={selected} agent={openAgent} working={typingNow.length > 0}
+              workingNames={typingNow.map((id) => agentsLive.find((a) => a.id === id)?.name ?? id)}
+              resources={openResources ? formatResources(openResources) : undefined} onBack={goHome}
+              onStop={() => void stopWorking()} stopping={stopping} members={roomMembers} />
             <MessageList messages={messages} isOwner pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)} highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}
               newFromSeq={newFromSeq}
               emptyText={selected.kind === "room" ? `This is the start of #${selected.title}. No messages yet.` : `This is the start of your direct message with ${openAgent?.name ?? selected.title}. Say hello to get started.`} />
             {outbox.current.pending(selected.id).some((p) => p.state === "failed") ? (
               <button type="button" className="retry" onClick={() => { const f = outbox.current.pending(selected.id).find((p) => p.state === "failed"); if (f) void resend(api, outbox.current, f.clientId).then(() => bump((n) => n + 1)); }}>Retry sending</button>
             ) : null}
-            <TypingIndicator agentIds={typingNow} names={agentNames} />
+            {workingAgents.length > 0 ? <ActivityRow working={workingAgents} /> : <TypingIndicator agentIds={typingNow} names={agentNames} />}
             <Composer onSend={(t) => void send(t)} mentionables={mentionables} placeholder={`Message ${selected.kind === "room" ? "#" : ""}${selected.title}`} />
           </>
         ) : null}

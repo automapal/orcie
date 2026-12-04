@@ -7,6 +7,8 @@ export interface StreamState {
   readonly agents: Readonly<Record<string, AgentStatus>>;
   /** Agent ids currently typing, per conversation. */
   readonly typing: Readonly<Record<string, readonly string[]>>;
+  /** Live tool calls of the running turn, per conversation and agent (owner only; design §6). */
+  readonly activity: Readonly<Record<string, Readonly<Record<string, readonly ActivityCall[]>>>>;
   /** Sent as Last-Event-ID when the stream reconnects. */
   readonly lastEventId: number;
   /** The server said the replay window was missed: refetch lists and message tails. */
@@ -15,8 +17,25 @@ export interface StreamState {
   readonly revoked: boolean;
 }
 
+export interface ActivityCall {
+  readonly id: string; readonly tool: string; readonly summary: string; readonly startedAt: string;
+  readonly done: boolean; readonly ok?: boolean;
+}
+const MAX_CALLS = 50;
+
+function setCalls(state: StreamState, cid: string, agentId: string, calls: readonly ActivityCall[]): StreamState["activity"] {
+  const here = { ...(state.activity[cid] ?? {}) };
+  if (calls.length === 0) delete here[agentId]; else here[agentId] = calls;
+  return { ...state.activity, [cid]: here };
+}
+
+/** Live state is not replayed, so after a reconnect it is dropped and rebuilt from fresh events. */
+export function clearLive(state: StreamState): StreamState {
+  return { ...state, typing: {}, activity: {} };
+}
+
 export function initialState(): StreamState {
-  return { messages: {}, unread: {}, agents: {}, typing: {}, lastEventId: 0, needsResync: false, revoked: false };
+  return { messages: {}, unread: {}, agents: {}, typing: {}, activity: {}, lastEventId: 0, needsResync: false, revoked: false };
 }
 
 function insertMessage(list: readonly MessageView[], m: MessageView): readonly MessageView[] {
@@ -49,7 +68,7 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
       if (ev.thread) list = applyThread(list, ev.thread); // applies even if the reply was a duplicate
       // An agent's message ends its typing indicator.
       const typingHere = (state.typing[id] ?? []).filter((a) => a !== ev.message.senderId);
-      return { ...base, messages: { ...state.messages, [id]: list }, typing: { ...state.typing, [id]: typingHere } };
+      return { ...base, messages: { ...state.messages, [id]: list }, typing: { ...state.typing, [id]: typingHere }, activity: setCalls(state, id, ev.message.senderId, []) };
     }
     case "conversation":
       return { ...base, unread: { ...state.unread, [ev.conversationId]: ev.unread } };
@@ -57,10 +76,20 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
       return { ...base, agents: { ...state.agents, [ev.agentId]: ev.status } };
     case "typing": {
       const now = (state.typing[ev.conversationId] ?? []).filter((a) => a !== ev.agentId);
-      return { ...base, typing: { ...state.typing, [ev.conversationId]: ev.on ? [...now, ev.agentId] : now } };
+      const typing = { ...state.typing, [ev.conversationId]: ev.on ? [...now, ev.agentId] : now };
+      // A turn that ends clears its live calls; the finished ones are in the message's work log.
+      return { ...base, typing, activity: ev.on ? state.activity : setCalls(state, ev.conversationId, ev.agentId, []) };
     }
-    case "activity":
-      return base; // shown by the live activity row (web-ui design §6), not kept in this state yet
+    case "activity": {
+      const calls = state.activity[ev.conversationId]?.[ev.agentId] ?? [];
+      if ("item" in ev) {
+        if (calls.some((c) => c.id === ev.item.id)) return base;
+        const next = [...calls, { id: ev.item.id, tool: ev.item.tool, summary: ev.item.summary, startedAt: ev.item.startedAt, done: false }].slice(-MAX_CALLS);
+        return { ...base, activity: setCalls(state, ev.conversationId, ev.agentId, next) };
+      }
+      const next = calls.map((c) => (c.id === ev.update.id ? { ...c, done: true, ok: ev.update.ok } : c));
+      return { ...base, activity: setCalls(state, ev.conversationId, ev.agentId, next) };
+    }
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.
       return assertNever(ev);

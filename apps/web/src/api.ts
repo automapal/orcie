@@ -108,6 +108,10 @@ export class Api {
     const t = await this.call<ThreadView>("GET", `/api/conversations/${Api.id(conversationId)}/threads/${seq}`);
     return { parent: normalizeMessage(t.parent), replies: (t.replies ?? []).map(normalizeMessage) };
   }
+  /** Stop an agent: cancels its running turn and clears its queue (spec 01.9). Owner only. */
+  async stopAgent(agentId: string): Promise<void> {
+    await this.call("POST", `/api/agents/${Api.id(agentId)}/stop`, {});
+  }
   async agents(): Promise<readonly AgentView[]> {
     return (await this.call<{ agents: AgentView[] }>("GET", "/api/agents")).agents;
   }
