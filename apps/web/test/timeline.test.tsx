@@ -130,3 +130,34 @@ describe("MessageBox", () => {
     expect(screen.getByTestId("composer-left")).toHaveTextContent("10");
   });
 });
+
+describe("MessageBox tools (U5)", () => {
+  afterEach(() => { clearDrafts(); });
+  it("Bold and Code wrap the selection, or leave an empty pair at the caret", () => {
+    render(<MessageBox onSend={() => undefined} />);
+    const box = screen.getByTestId("composer-input") as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "make this bold" } });
+    box.setSelectionRange(5, 9);
+    fireEvent.click(screen.getByTestId("composer-bold"));
+    expect(box.value).toBe("make **this** bold");
+    box.setSelectionRange(box.value.length, box.value.length);
+    fireEvent.click(screen.getByTestId("composer-code"));
+    expect(box.value).toBe("make **this** bold``");
+  });
+  it("@ types a mention marker and opens the member list; it only shows when there are members", () => {
+    const { rerender } = render(<MessageBox onSend={() => undefined} />);
+    expect(screen.queryByTestId("composer-at")).toBeNull();
+    rerender(<MessageBox onSend={() => undefined} mentionables={[{ id: "ada", name: "ada" }]} />);
+    const box = screen.getByTestId("composer-input") as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "hi" } });
+    box.setSelectionRange(2, 2);
+    fireEvent.click(screen.getByTestId("composer-at"));
+    expect(box.value).toBe("hi @");
+    expect(screen.getAllByTestId("mention-option").map((o) => o.textContent)).toEqual(["ada"]);
+  });
+  it("the send button is an icon with a label, and the hint names Shift+Enter", () => {
+    render(<MessageBox onSend={() => undefined} />);
+    expect(screen.getByTestId("composer-send")).toHaveAttribute("aria-label", "Send");
+    expect(document.querySelector(".mbox-hint")).toHaveTextContent("Shift+Enter for a new line");
+  });
+});

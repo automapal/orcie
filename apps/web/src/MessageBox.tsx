@@ -31,6 +31,7 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
   const [pick, setPick] = useState(0);
   const box = useRef<HTMLTextAreaElement>(null);
   const caretTo = useRef<number | undefined>(undefined);
+  const selectTo = useRef<[number, number] | undefined>(undefined);
   const keyRef = useRef(draftKey);
 
   // Switching conversations: park this draft, bring back the other one.
@@ -56,6 +57,7 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
     if (caretTo.current !== undefined) { el.setSelectionRange(caretTo.current, caretTo.current); caretTo.current = undefined; }
+    if (selectTo.current) { el.setSelectionRange(selectTo.current[0], selectTo.current[1]); selectTo.current = undefined; }
   }, [text]);
 
   const options = mention && mentionables.length > 0 ? matchMentionables(mentionables, mention.query) : [];
@@ -70,6 +72,29 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
     caretTo.current = next.caret;
     setText(next.text);
     setMention(undefined);
+  }
+  /** Bold and Code (U5): wrap the selection in the marker, or put an empty pair at the caret. */
+  function wrap(marker: string) {
+    const el = box.current; if (!el || disabled) return;
+    const s = el.selectionStart ?? text.length, e = el.selectionEnd ?? s;
+    const next = text.slice(0, s) + marker + text.slice(s, e) + marker + text.slice(e);
+    if (next.length > MESSAGE_LIMIT) return;
+    selectTo.current = [s + marker.length, e + marker.length];
+    setText(next);
+    el.focus();
+  }
+  /** The @ button (U5): type an @ at the caret and open the member list. */
+  function startMention() {
+    const el = box.current; if (!el || disabled) return;
+    const s = el.selectionStart ?? text.length, e = el.selectionEnd ?? s;
+    const before = text.slice(0, s);
+    const at = (before === "" || /\s$/.test(before) ? "" : " ") + "@";
+    const next = before + at + text.slice(e);
+    if (next.length > MESSAGE_LIMIT) return;
+    caretTo.current = s + at.length;
+    setText(next);
+    track(next, s + at.length);
+    el.focus();
   }
   function submit() {
     if (!canSend) return;
@@ -104,8 +129,25 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
         onChange={(e) => { setText(e.target.value); track(e.target.value, e.target.selectionStart ?? e.target.value.length); }}
         onSelect={(e) => { const t = e.currentTarget; track(t.value, t.selectionStart ?? t.value.length); }}
         onKeyDown={onKey} />
-      {left < SHOW_LEFT_BELOW ? <span className={`mbox-left${left < 0 ? " over" : ""}`} data-testid={`${testIdPrefix}-left`} aria-live="polite">{left}</span> : null}
-      <button type="submit" className="mbox-send" data-testid={`${testIdPrefix}-send`} disabled={!canSend}>Send</button>
+      <div className="mbox-bar">
+        <button type="button" className="mbox-tool" data-testid={`${testIdPrefix}-bold`} title="Bold" aria-label="Bold" disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={() => wrap("**")}>
+          <svg className="mbox-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h6a3.5 3.5 0 010 7H7zM7 12h7a3.5 3.5 0 010 7H7z" /></svg>
+        </button>
+        <button type="button" className="mbox-tool" data-testid={`${testIdPrefix}-code`} title="Code" aria-label="Code" disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={() => wrap("`")}>
+          <svg className="mbox-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5" /></svg>
+        </button>
+        {mentionables.length > 0 ? (
+          <button type="button" className="mbox-tool" data-testid={`${testIdPrefix}-at`} title="Mention an agent" aria-label="Mention an agent" disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={startMention}>
+            <svg className="mbox-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.5" /><path d="M15.5 12v1.5a2.5 2.5 0 005 0V12a8.5 8.5 0 10-3.4 6.8" /></svg>
+          </button>
+        ) : null}
+        <span className="mbox-space" />
+        {left < SHOW_LEFT_BELOW ? <span className={`mbox-left${left < 0 ? " over" : ""}`} data-testid={`${testIdPrefix}-left`} aria-live="polite">{left}</span> : null}
+        <span className="mbox-hint" aria-hidden="true"><kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line</span>
+        <button type="submit" className="mbox-send" data-testid={`${testIdPrefix}-send`} disabled={!canSend} aria-label="Send" title="Send">
+          <svg className="mbox-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-3-7-7-1z" /></svg>
+        </button>
+      </div>
     </form>
   );
 }
