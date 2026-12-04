@@ -1,4 +1,4 @@
-import { OWNER_ONLY_EVENT_TYPES } from "@orcie/contract";
+import { noticeVisibleToMembers, OWNER_ONLY_EVENT_TYPES, type NoticeCode } from "@orcie/contract";
 
 /**
  * Who reads a stream. The owner sees everything; a member sees only the conversations granted to them and the agents
@@ -15,11 +15,14 @@ export type Viewer =
 
 export const OWNER_VIEWER: Viewer = { role: "owner" };
 
-/** A message as this viewer may see it: `tainted` is for the owner only (MessageView, spec 04 section 5). */
-export function messageForViewer<M extends { readonly tainted?: boolean }>(viewer: Viewer, m: M): M {
-  if (viewer.role === "owner" || !("tainted" in m)) return m;
+/**
+ * A message as this viewer may see it: `tainted` is for the owner only (MessageView, spec 04 section 5), and an owner-only
+ * notice code becomes `agent-unavailable` (events.ts, noticeVisibleToMembers).
+ */
+export function messageForViewer<M extends { readonly tainted?: boolean; readonly noticeCode?: NoticeCode }>(viewer: Viewer, m: M): M {
+  if (viewer.role === "owner") return m;
   const { tainted: _drop, ...rest } = m;
-  return rest as M;
+  return (rest.noticeCode !== undefined && !noticeVisibleToMembers(rest.noticeCode) ? { ...rest, noticeCode: "agent-unavailable" } : rest) as M;
 }
 
 /** The event as written to this viewer's stream, or undefined when canSend refuses it. */
@@ -27,7 +30,7 @@ export function eventForViewer(viewer: Viewer, event: Record<string, unknown>): 
   if (!canSend(viewer, event)) return undefined;
   if (viewer.role === "owner" || event["type"] !== "message") return event;
   const m = event["message"];
-  return typeof m === "object" && m !== null ? { ...event, message: messageForViewer(viewer, m as { tainted?: boolean }) } : event;
+  return typeof m === "object" && m !== null ? { ...event, message: messageForViewer(viewer, m as { tainted?: boolean; noticeCode?: NoticeCode }) } : event;
 }
 
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);

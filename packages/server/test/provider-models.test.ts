@@ -130,4 +130,41 @@ describe("P0 over HTTP", () => {
     const msgs = ((await (await call("GET", `/api/conversations/${ada.dmId}/messages?limit=50`)).json()) as { messages: Array<{ senderRole: string; text: string }> }).messages;
     expect(msgs.filter((m) => m.senderRole === "system" && /no longer exists at its provider/.test(m.text))).toHaveLength(1);
   });
+
+  it("provider_signed_out: appears and clears with a stream event each way; paused wins; the refused turn's notice carries the code", async () => {
+    const { claude, call } = await boot();
+    const ada = await (await call("POST", "/api/agents", { name: "Ada", providerId: "claude" })).json() as { id: string; dmId: string };
+    const status = async () => ((await (await call("GET", "/api/agents")).json()) as { agents: Array<{ id: string; status: string; paused?: true }> }).agents.find((a) => a.id === ada.id)!;
+    expect((await status()).status).toBe("idle");
+    // Read the owner stream while the provider signs out and in.
+    const ctl = new AbortController();
+    const { cookie } = await ownerSession(srv!.url, dir, false);
+    const es = await fetch(`${srv!.url}/api/events`, { headers: { cookie }, signal: ctl.signal });
+    let seen = "";
+    const reading = (async () => { const dec = new TextDecoder(); try { for await (const c of es.body as unknown as AsyncIterable<Uint8Array>) seen += dec.decode(c, { stream: true }); } catch { /* aborted */ } })();
+    const agentEvents = () => seen.split("\n").filter((l) => l.startsWith("data:")).map((l) => JSON.parse(l.slice(5)) as { type: string; agentId?: string; status?: string })
+      .filter((e) => e.type === "agent" && e.agentId === ada.id).map((e) => e.status);
+    const tick = () => new Promise((r) => setTimeout(r, 3300)); // the server checks sign-in every 3 s
+    claude.login = "missing";
+    await tick();
+    expect((await status()).status).toBe("provider_signed_out");
+    expect(agentEvents()).toContain("provider_signed_out");
+    // A message now: the turn is refused, and the notice carries the code.
+    await call("POST", `/api/conversations/${ada.dmId}/messages`, { text: "hi", clientMessageId: "s1" });
+    await srv!.idle();
+    const msgs = ((await (await call("GET", `/api/conversations/${ada.dmId}/messages?limit=50`)).json()) as { messages: Array<{ senderRole: string; noticeCode?: string }> }).messages;
+    expect(msgs.filter((m) => m.senderRole === "system" && m.noticeCode === "provider_signed_out")).toHaveLength(1);
+    // Paused wins; resuming shows the provider state again.
+    expect((await call("POST", `/api/agents/${ada.id}/pause`, {})).status).toBe(200);
+    expect(await status()).toMatchObject({ status: "idle", paused: true });
+    expect((await call("POST", `/api/agents/${ada.id}/resume`, {})).status).toBe(200);
+    expect((await status()).status).toBe("provider_signed_out");
+    // Signed in again: cleared, with an event.
+    const before = agentEvents().length;
+    claude.login = "ok";
+    await tick();
+    expect((await status()).status).toBe("idle");
+    expect(agentEvents().slice(before)).toContain("idle");
+    ctl.abort(); await reading;
+  }, 20000);
 });

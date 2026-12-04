@@ -33,7 +33,7 @@ export class FakeProvider implements AiProvider {
   }
   private holds: Array<() => void> = [];
   release() { this.gate?.open(); this.waiting?.open(); this.waiting = undefined; for (const h of this.holds.splice(0)) h(); }
-  reset() { this.turns.length = 0; this.scripted = []; this.release(); }
+  reset() { this.turns.length = 0; this.scripted = []; this.release(); this.login = "ok"; }
   /** What a scripted "model not found" moves an agent to (P0b). */
   readonly defaultModel = "fake-default";
   constructor(readonly id = "fake") {}

@@ -53,3 +53,14 @@ describe("tainted is for the owner only (MessageView, spec 04 section 5)", () =>
     expect(eventForViewer(member, { id: 4, type: "message", message: { ...tainted, conversationId: "room-b" } })).toBeUndefined();
   });
 });
+
+describe("notice codes for members (P0)", () => {
+  it("an owner-only code becomes agent-unavailable for a member; the owner keeps it; a member-visible code is kept", () => {
+    const n = { conversationId: "room-a", text: "Ada cannot answer", noticeCode: "provider_signed_out" as const, tainted: false };
+    expect(messageForViewer(OWNER_VIEWER, n).noticeCode).toBe("provider_signed_out");
+    expect(messageForViewer(member, n)).toEqual({ conversationId: "room-a", text: "Ada cannot answer", noticeCode: "agent-unavailable" });
+    expect(messageForViewer(member, { ...n, noticeCode: "agent-failed" as const }).noticeCode).toBe("agent-failed");
+    const ev = eventForViewer(member, { type: "message", message: n }) as { message: { noticeCode: string } };
+    expect(ev.message.noticeCode).toBe("agent-unavailable");
+  });
+});

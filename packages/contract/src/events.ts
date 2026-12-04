@@ -80,13 +80,16 @@ export interface WorkLogEntry {
  *   owner-only by where it lives.
  * - `budget-stop`: owner views only, because budgets are owner-only (04 section 3). In a room,
  *   members get `agent-unavailable` instead.
+ * - `provider_signed_out` (P0): the agent's AI provider isn't signed in, so its turn was refused.
+ *   Owner views only, like the provider state itself; members get `agent-unavailable`.
  */
 export type NoticeCode =
   | "paused-fan-out"
   | "agent-failed"
   | "approval-expired"
   | "budget-stop"
-  | "agent-unavailable";
+  | "agent-unavailable"
+  | "provider_signed_out";
 
 /** Codes a member may ever see. Owner-only codes must be replaced or withheld for members. */
 export function noticeVisibleToMembers(code: NoticeCode): boolean {
@@ -97,6 +100,7 @@ export function noticeVisibleToMembers(code: NoticeCode): boolean {
       return true;
     case "approval-expired":
     case "budget-stop":
+    case "provider_signed_out":
       return false;
     default:
       return assertNever(code);
@@ -158,7 +162,12 @@ export interface ActivityUpdate {
 /** Events only the owner's stream carries; a member's stream must drop them. */
 export const OWNER_ONLY_EVENT_TYPES: readonly StreamEventType[] = ["activity", "pause", "request", "browser"];
 
-export type AgentStatus = "idle" | "working" | "queued" | "browsing" | "stopped" | "unhealthy";
+/**
+ * `provider_signed_out` (P0, lead's ruling): the agent's AI provider isn't signed in on this server, so it can't answer. Set when
+ * the provider signs out and cleared when it signs in again, each with an `agent` event. A paused agent shows its live status
+ * instead (pausing is the owner's own act; `paused` on the agent view says so), and the provider state returns on resume.
+ */
+export type AgentStatus = "idle" | "working" | "queued" | "browsing" | "stopped" | "unhealthy" | "provider_signed_out";
 
 export type StreamEventType = StreamEvent["type"];
 

@@ -1,4 +1,4 @@
-import type { ActivityEntry, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, AgentOrg, AgentProfile, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent } from "@orcie/contract";
+import type { NoticeCode, ActivityEntry, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, AgentOrg, AgentProfile, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent } from "@orcie/contract";
 
 export interface NewMessage {
   readonly conversationId: string;
@@ -8,6 +8,8 @@ export interface NewMessage {
   readonly text: string;
   readonly clientMessageId?: string;
   readonly parentSeq?: number;
+  /** Set by the platform on its own notices only (system messages); clients show their fixed text for it. */
+  readonly noticeCode?: NoticeCode;
   /**
    * Set by the platform, never by a client body: the message was written while working on tainted input (spec 04.5). A member's
    * message is always tainted, whatever is passed here.

@@ -8,6 +8,7 @@ export const NOTICE_TEXT: Readonly<Record<NoticeCode, string>> = {
   "approval-expired": "An approval request expired.",
   "budget-stop": "An agent stopped because its budget ran out.",
   "agent-unavailable": "An agent is unavailable right now.",
+  "provider_signed_out": "An agent could not answer because its AI provider is signed out. Sign in again in Settings.",
 };
 export const GENERIC_NOTICE = "A system notice.";
 

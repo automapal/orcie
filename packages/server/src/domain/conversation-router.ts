@@ -1,4 +1,4 @@
-import type { ReminderView } from "@orcie/contract";
+import type { NoticeCode, ReminderView } from "@orcie/contract";
 import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js";
 import { ProviderTurnError } from "../ports.js";
 import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, MemoryStore, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler } from "../ports.js";
@@ -36,6 +36,8 @@ export interface RouterDeps {
   containsLiveToken?: ((text: string) => boolean) | undefined;
   /** Whether agents may use their browser (B2, browser-flag.ts); off unless given, so a stored `browser: true` alone gives nothing. */
   browserAvailable?: boolean | undefined;
+  /** P0: true while the agent's AI provider isn't signed in (the server keeps this current); shown as `provider_signed_out`. */
+  providerSignedOut?: ((agentId: string) => boolean) | undefined;
 }
 
 export interface Router {
@@ -49,8 +51,13 @@ export interface Router {
    * messages stay unseen, so the next turn gets them again. Returns whether anything was running.
    */
   stop(agentId: string): boolean;
-  /** "working" while any turn of the agent runs, else "idle" (web-ui design §8.2). */
-  status(agentId: string): "idle" | "working";
+  /**
+   * "working" while any turn of the agent runs (web-ui design §8.2); else `provider_signed_out` while its provider isn't signed
+   * in and the agent isn't paused (paused wins, lead's ruling on P0); else "idle".
+   */
+  status(agentId: string): "idle" | "working" | "provider_signed_out";
+  /** Publishes the agent's current status, for a change the router doesn't see (provider sign-in, pause, resume). */
+  publishStatus(agentId: string): void;
   /** The conversations where the agent has a turn running now, sorted; [] when idle. */
   workingIn(agentId: string): string[];
   /** True while any in-flight turn of the agent handles tainted input (D30: taint is agent-wide). */
@@ -88,17 +95,18 @@ export function createRouter(d: RouterDeps): Router {
   const taintedInFlight = new Map<string, number>();
   const running = new Map<string, Map<string, number>>(); // agent -> conversation -> turns running there now
   const workingIn = (agentId: string) => [...(running.get(agentId)?.keys() ?? [])].sort();
+  const statusOf = (agentId: string): "idle" | "working" | "provider_signed_out" =>
+    running.has(agentId) ? "working" : d.providerSignedOut?.(agentId) && blocked(agentId) !== "paused" ? "provider_signed_out" : "idle";
   const publishStatus = (agentId: string) => {
-    const where = workingIn(agentId);
-    d.store.publishEvent({ type: "agent", agentId, status: where.length > 0 ? "working" : "idle", workingIn: where });
+    d.store.publishEvent({ type: "agent", agentId, status: statusOf(agentId), workingIn: workingIn(agentId) });
   };
   const aborts = new Map<string, Set<AbortController>>(); // agent -> its running turns, for Stop
   const held = new Set<string>(); // agents being laid off: no turn starts, nothing is posted
   const agentTainted = (agentId: string) => (taintedInFlight.get(agentId) ?? 0) > 0;
   const gate = createToolGate({ clock: d.clock, audit: d.audit, agentTainted, ...(d.toolLimits ? { limits: d.toolLimits } : {}) });
-  const notice = (conversationId: string, text: string) => {
+  const notice = (conversationId: string, text: string, noticeCode?: NoticeCode) => {
     if (d.delivery.recentNotices(conversationId, 10).includes(text)) return; // one notice per condition, not one per attempt
-    d.store.append({ conversationId, senderId: "system", senderName: "System", senderRole: "system", text });
+    d.store.append({ conversationId, senderId: "system", senderName: "System", senderRole: "system", text, ...(noticeCode ? { noticeCode } : {}) });
   };
 
   // Per-agent pause and daily limits (spec 06.2, D42): every agent, whatever its autonomy.
@@ -151,7 +159,7 @@ export function createRouter(d: RouterDeps): Router {
   async function turnBody(agent: AgentRow, agentId: string, conversationId: string, kind: "owner-dm" | "room" | "agent-pair", asked: boolean, unseen: ReturnType<DeliveryStore["unseen"]>, tainted: boolean) {
     const found = await d.providers.resolve(agent.providerId);
     if (!found.ok) { // fail closed: no turn, no other provider; say so once (spec 09.1)
-      notice(conversationId, `${agent.name} cannot answer: its AI provider is ${found.reason === "unknown-provider" ? "not available" : "not signed in"}.`);
+      notice(conversationId, `${agent.name} cannot answer: its AI provider is ${found.reason === "unknown-provider" ? "not available" : "not signed in"}.`, "provider_signed_out");
       return;
     }
     // The UI's "working" line (web-ui design §8.1): on for every turn that runs, off however it ends.
@@ -343,7 +351,8 @@ export function createRouter(d: RouterDeps): Router {
       d.audit.record({ kind: "agent.stopped", agentId, detail: live.length > 0 ? `cancelled ${live.length} turn(s)` : "nothing was running" }, d.clock.now());
       return live.length > 0;
     },
-    status: (agentId: string) => (running.has(agentId) ? "working" : "idle"),
+    status: statusOf,
+    publishStatus,
     workingIn,
     agentTainted,
     onMessage,

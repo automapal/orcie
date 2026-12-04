@@ -165,6 +165,7 @@ const TEST_CONTROLS: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/test/release", access: "local" },
   { method: "POST", pattern: "/api/test/reset", access: "local" },
   { method: "POST", pattern: "/api/test/clock", access: "local" },
+  { method: "POST", pattern: "/api/test/provider-login", access: "local" },
   { method: "POST", pattern: "/api/test/peers/reconnect", access: "local" },
 ];
 
@@ -337,7 +338,23 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   };
   /** A system line in a room (member joined or left): stored and streamed, wakes nobody, not unread. */
   const roomLine = (roomId: string, text: string) => { store.append({ conversationId: roomId, senderId: "system", senderName: "System", senderRole: "system", text }); };
-  const router = createRouter({ store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, reminders, control, activity,
+  // P0 (lead's ruling): providers that aren't signed in on this server, kept current by checkProviders. Each change publishes
+  // the status of every agent on that provider, so the owner sees provider_signed_out appear and clear without a reload.
+  const signedOut = new Set<string>();
+  const providerSignedOut = (agentId: string) => { const a = store.agent(agentId); return !!a && a.providerId !== EXTERNAL_PROVIDER && signedOut.has(a.providerId); };
+  let checking: Promise<void> | undefined;
+  const checkProviders = (): Promise<void> => (checking ??= (async () => {
+    const ids = [...new Set(store.agents().map((a) => a.providerId).filter((p) => p !== EXTERNAL_PROVIDER))];
+    for (const pid of ids) {
+      const out = !(await providerSignedIn(pid));
+      if (out === signedOut.has(pid)) continue;
+      if (out) signedOut.add(pid); else signedOut.delete(pid);
+      for (const a of store.agents()) if (a.providerId === pid) router.publishStatus(a.id);
+    }
+  })().catch((e: unknown) => { console.error("provider sign-in check failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => { checking = undefined; }));
+  const providerPoll = setInterval(() => { void checkProviders(); }, 3000);
+  providerPoll.unref();
+  const router = createRouter({ store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, reminders, control, activity, providerSignedOut,
     containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
   // Due reminders (spec 03.4): checked every 5 s against the server clock, and at once when a test moves the clock.
   const fireDue = () => { if (control.paused()) return; try { for (const r of reminders.due(clock.now())) router.remind(r); } catch (e) { console.error("reminders failed:", e instanceof Error ? e.message : "unknown error"); } };
@@ -669,7 +686,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case "POST /api/test/block":
         case "POST /api/test/release":
         case "POST /api/test/reset":
-        case "POST /api/test/clock": {
+        case "POST /api/test/clock":
+        case "POST /api/test/provider-login": {
           const auth = req.headers.authorization ?? "";
           const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
           if (!local || !given || !sameToken(given, serviceToken) || !defaultFake) { req.resume(); return send(res, 401); }
@@ -697,6 +715,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             defaultFake.script(r as ScriptedReply[]);
             return send(res, 200, { queued: r.length });
           }
+          // P0: signs the default fake provider out or in, so e2e can see provider_signed_out appear and clear.
+          if (key === "POST /api/test/provider-login") {
+            const body = await readJson(req);
+            if (!body.ok) return send(res, body.status, { error: "bad_body" });
+            const b = body.value as Record<string, unknown> | null;
+            if (!b || typeof b !== "object" || Object.keys(b).join() !== "signedIn" || typeof b["signedIn"] !== "boolean") return send(res, 400, { error: "send {signedIn: boolean}" });
+            defaultFake.login = b["signedIn"] ? "ok" : "missing";
+            await checkProviders();
+            return send(res, 200, { signedIn: b["signedIn"] });
+          }
           if (key === "POST /api/test/clock") {
             const body = await readJson(req);
             if (!body.ok) return send(res, body.status, { error: "bad_body" });
@@ -712,7 +740,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           req.resume();
           if (key === "POST /api/test/block") defaultFake.blockNext();
           else if (key === "POST /api/test/release") defaultFake.release();
-          else defaultFake.reset();
+          else { defaultFake.reset(); await checkProviders(); }
           return send(res, 200, { ok: true });
         }
         case "POST /api/test/login": {
@@ -1105,6 +1133,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
               audit.record({ kind: "agent.resume", agentId: a.id, detail: "resumed" }, clock.now());
               router.wakeAgent(a.id);
             }
+            router.publishStatus(a.id); // paused wins over provider_signed_out; resuming shows the provider state again
           }
           return send(res, 200, limitsView(a));
         }
@@ -1588,6 +1617,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     })().catch(() => refuseUpgrade(sock, 500));
   });
 
+  await checkProviders(); // the first agent view already shows provider_signed_out
   await new Promise<void>((ok, bad) => { server.once("error", bad); server.listen(opts.port, host, ok); });
   const addr = server.address() as AddressInfo;
   const urlHost = host === "::1" ? "[::1]" : host;
@@ -1605,7 +1635,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     pendingSignInLinks: () => signInTokens.size,
     async idle() { do { while (pending.size > 0) await Promise.allSettled([...pending]); await router.idle(); } while (pending.size > 0); },
     async stop() {
-      clearInterval(streamCheck); clearInterval(browserPoll); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
+      clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(providerPoll); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
       clearInterval(reminderTimer);
       await peers?.stop();
       peerStore.close();
