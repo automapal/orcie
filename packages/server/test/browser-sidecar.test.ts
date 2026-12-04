@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 // agent may still do while the owner holds control. main() does not run on import.
 // @ts-expect-error plain JS module without types
 import { BROWSER_TOOLS, blocked, publicAddress } from "../../browser/src/main.mjs";
+import { portAllowed } from "../../browser/src/egress.mjs";
 import { BROWSER_DENIED, BROWSER_TOOLS as AGENT_BROWSER_TOOLS } from "../../agent/src/claude.js";
 
 describe("browser sidecar rules", () => {
@@ -23,5 +24,9 @@ describe("browser sidecar rules", () => {
       expect(BROWSER_TOOLS).not.toContain(t);
       expect(BROWSER_DENIED).toContain(`mcp__browser__${t}`);
     }
+  });
+  it("the egress proxy opens only web ports (QA on f264bfc)", () => {
+    for (const p of [80, 443]) expect(portAllowed(p), String(p)).toBe(true);
+    for (const p of [22, 25, 465, 587, 3128, 3306, 5432, 6379, 8080, 9222, 0, 65535]) expect(portAllowed(p), String(p)).toBe(false);
   });
 });

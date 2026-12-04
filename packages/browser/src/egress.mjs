@@ -7,6 +7,9 @@ import { connect as netConnect, isIP } from "node:net";
 import { lookup } from "node:dns/promises";
 
 const PORT = 3128;
+/** Only the web's ports (QA on f264bfc): no SMTP, SSH or databases on the public internet. Widen with an explicit list. */
+export const ALLOWED_PORTS = new Set([80, 443]);
+export const portAllowed = (port) => ALLOWED_PORTS.has(port);
 /**
  * Refuses loopback, private (10/8, 172.16/12, 192.168/16), CGNAT and Tailscale (100.64/10), link-local (169.254/16, with the
  * cloud metadata address), multicast and reserved ranges, and their IPv6 forms. The name is resolved here and the connection
@@ -41,6 +44,7 @@ export function startEgress(host = "0.0.0.0") {
     // Plain http:// through the proxy.
     let u; try { u = new URL(req.url ?? ""); } catch { res.writeHead(400); return res.end(); }
     if (u.protocol !== "http:") { res.writeHead(400); return res.end(); }
+    if (!portAllowed(Number(u.port || 80))) { refusals.count++; res.writeHead(403, { "content-type": "text/plain" }); return res.end("Orcie: this browser can only open web ports (80 and 443)\n"); }
     let ip; try { ip = await resolvePublic(u.hostname); } catch { ip = undefined; }
     if (!ip) { refusals.count++; res.writeHead(403, { "content-type": "text/plain" }); return res.end("Orcie: this browser can only open public internet addresses\n"); }
     const headers = { ...req.headers }; delete headers["proxy-connection"]; delete headers["proxy-authorization"];
@@ -53,6 +57,7 @@ export function startEgress(host = "0.0.0.0") {
     sock.on("error", () => {});
     const m = /^(\[[0-9a-fA-F:.]+\]|[^:\s]+):(\d{1,5})$/.exec(req.url ?? "");
     if (!m) return deny(sock, "bad request");
+    if (!portAllowed(Number(m[2]))) return deny(sock, "this browser can only open web ports (80 and 443)");
     let ip; try { ip = await resolvePublic(m[1]); } catch { ip = undefined; }
     if (!ip) return deny(sock, "this browser can only open public internet addresses");
     const up = netConnect({ host: ip, port: Number(m[2]) }, () => { sock.write("HTTP/1.1 200 Connection established\r\n\r\n"); if (head?.length) up.write(head); up.pipe(sock); sock.pipe(up); });
