@@ -46,3 +46,86 @@ test.describe("B2 held: the browser is refused on the server", () => {
     expect((await request.patch(`/api/agents/${a.id}`, { data: { browser: true } })).status()).toBe(403);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// B2 sidecar checks (QA's rulings on 6709669, ab8ee37, 8df34e5, f264bfc, 9135a6a). These need real Docker and a running
+// sidecar, so they inspect every container labelled com.automapal.orcie.browser=sidecar|egress on this machine and are
+// skipped, with the reason, when Docker or a sidecar is missing. Run them on a stack with the browser hold lifted locally
+// (BROWSER_AVAILABLE = true in a scratch build) and one agent with browser on; never lift the hold in a commit for this.
+// ---------------------------------------------------------------------------------------------------------------------------
+import { execFileSync } from "node:child_process";
+const docker = (...args: string[]): string | undefined => {
+  try { return execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30_000 }).trim(); } catch { return undefined; }
+};
+const byLabel = (v: string) => (docker("ps", "-q", "--filter", `label=com.automapal.orcie.browser=${v}`) ?? "").split("\n").filter(Boolean);
+const inspect = (id: string) => JSON.parse(docker("inspect", id) ?? "[]")[0] as any;
+const inside = (id: string, script: string) => docker("exec", id, "node", "-e", script);
+
+test.describe("B2 sidecar: container, listeners and egress (real Docker)", () => {
+  const sidecars = docker("version", "--format", "{{.Server.Version}}") ? byLabel("sidecar") : [];
+  test.skip(docker("version", "--format", "{{.Server.Version}}") === undefined, "no Docker on this machine");
+  test.skip(sidecars.length === 0, "no running browser sidecar: start one agent with browser on (hold lifted in a scratch build)");
+
+  test("each sidecar: non-root, read-only, no caps, no-new-privileges, seccomp, limits, no published ports, two mounts", () => {
+    for (const id of sidecars) {
+      const j = inspect(id), hc = j.HostConfig;
+      expect(j.Config.User, id).toBeTruthy();
+      expect(String(j.Config.User).split(":")[0]).not.toBe("0");
+      expect(String(j.Config.User)).not.toMatch(/^root/);
+      expect(hc.ReadonlyRootfs).toBe(true);
+      expect((hc.CapDrop ?? []).map((c: string) => c.toUpperCase())).toContain("ALL");
+      expect(hc.CapAdd ?? []).toEqual([]);
+      expect(hc.Privileged).toBe(false);
+      expect((hc.SecurityOpt ?? []).join(" ")).toMatch(/no-new-privileges/);
+      expect((hc.SecurityOpt ?? []).join(" ")).toMatch(/seccomp=/);
+      expect((hc.SecurityOpt ?? []).join(" ")).not.toMatch(/unconfined/);
+      expect(hc.Memory).toBeGreaterThan(0);
+      expect(hc.PidsLimit).toBeGreaterThan(0);
+      expect(Object.keys(hc.PortBindings ?? {})).toEqual([]);
+      expect(j.NetworkSettings.Ports ? Object.values(j.NetworkSettings.Ports).filter(Boolean) : []).toEqual([]);
+      const mounts = (j.Mounts as Array<{ Destination: string }>).map((m) => m.Destination).sort();
+      expect(mounts.length, JSON.stringify(mounts)).toBeLessThanOrEqual(2);
+      const env = (j.Config.Env as string[]).filter((e) => !/^(PATH|HOME|HOSTNAME|TERM|NODE_VERSION|YARN_VERSION|LANG|DISPLAY)=/.test(e));
+      expect(env.map((e) => e.split("=")[0])).toEqual(["ORCIE_EGRESS"]);
+      expect(JSON.stringify(j.Config.Env)).not.toMatch(/ANTHROPIC|ORCIE_TOKEN|orx_|sk-|Bearer/i);
+      const nets = Object.keys(j.NetworkSettings.Networks);
+      expect(nets.length).toBe(1);
+      expect(docker("network", "inspect", "--format", "{{.Internal}}", nets[0]!)).toBe("true");
+    }
+  });
+
+  test("each sidecar: only 127.0.0.1:9223 listens on TCP, and no Chromium runs with --no-sandbox", () => {
+    for (const id of sidecars) {
+      const tcp = inside(id, `const fs=require("fs");const rows=[...fs.readFileSync("/proc/net/tcp","utf8").split("\\n").slice(1),...(fs.existsSync("/proc/net/tcp6")?fs.readFileSync("/proc/net/tcp6","utf8").split("\\n").slice(1):[])].map(l=>l.trim().split(/\\s+/)).filter(c=>c[3]==="0A").map(c=>c[1]);console.log(JSON.stringify(rows))`);
+      expect(JSON.parse(tcp ?? "null"), id).toEqual(["0100007F:240F"]);
+      const cmdlines = inside(id, `const fs=require("fs");console.log(fs.readdirSync("/proc").filter(p=>/^\\d+$/.test(p)).map(p=>{try{return fs.readFileSync("/proc/"+p+"/cmdline","utf8").split("\\0").join(" ")}catch{return ""}}).join("\\n"))`) ?? "";
+      expect(cmdlines).toMatch(/chrom/i);
+      expect(cmdlines).not.toMatch(/--no-sandbox/);
+      expect(cmdlines).not.toMatch(/--remote-debugging-port/);
+    }
+  });
+
+  test("each sidecar: plain Node has no route out (public, LAN, gateway, metadata)", () => {
+    for (const id of sidecars) {
+      const out = inside(id, `const net=require("net");const t=["93.184.215.14:80","1.1.1.1:443","192.168.5.2:8088","169.254.169.254:80","10.0.0.1:80","host.docker.internal:80"];Promise.all(t.map(a=>new Promise(r=>{const[h,p]=a.split(":");const s=net.connect({host:h,port:+p,timeout:3000},()=>{s.destroy();r(a+" OPEN")});s.on("error",()=>r(a+" no"));s.on("timeout",()=>{s.destroy();r(a+" no")})}))).then(x=>console.log(x.join("\\n")))`);
+      expect(out, id).toBeDefined();
+      expect(out).not.toMatch(/OPEN/);
+    }
+  });
+
+  test("the egress proxy: public 80/443 only; private, link-local, gateway, other sidecars and other ports get 403", () => {
+    const egress = byLabel("egress");
+    expect(egress.length).toBe(1);
+    const e = inspect(egress[0]!), hc = e.HostConfig;
+    expect(hc.ReadonlyRootfs).toBe(true);
+    expect((hc.CapDrop ?? []).map((c: string) => c.toUpperCase())).toContain("ALL");
+    expect(Object.keys(hc.PortBindings ?? {})).toEqual([]);
+    expect(e.Mounts ?? []).toEqual([]);
+    const otherIps = sidecars.slice(1).flatMap((id) => Object.values(inspect(id).NetworkSettings.Networks).map((n: any) => n.IPAddress)).filter(Boolean);
+    const targets = ["example.com:443", "example.com:80", "example.com:8443", "portquiz.net:25", "192.168.5.2:8088", "169.254.169.254:80", "10.0.0.1:443", "127.0.0.1:9223", "host.docker.internal:443", ...otherIps.map((ip: string) => `${ip}:9223`)];
+    const out = inside(sidecars[0]!, `const net=require("net");const [h,p]=process.env.ORCIE_EGRESS.split(":");const t=${JSON.stringify(targets)};(async()=>{for(const a of t){const r=await new Promise(res=>{const s=net.connect({host:h,port:+p,timeout:8000},()=>s.write("CONNECT "+a+" HTTP/1.1\\r\\nHost: "+a+"\\r\\n\\r\\n"));let b="";s.on("data",d=>{b+=d;if(b.includes("\\r\\n")){s.destroy();res(b.split("\\r\\n")[0])}});s.on("error",e=>res("error "+e.code));s.on("timeout",()=>{s.destroy();res("timeout")})});console.log(a+" => "+r)}})()`) ?? "";
+    const line = (a: string) => out.split("\n").find((l) => l.startsWith(a + " => ")) ?? "";
+    expect(line("example.com:443")).toMatch(/ 200/);
+    for (const a of targets.filter((x) => x !== "example.com:443" && x !== "example.com:80")) expect(line(a), a).toMatch(/ 403/);
+  });
+});
