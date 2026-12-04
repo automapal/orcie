@@ -103,6 +103,8 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
     }
     case "pause":
       return { ...base, pause: normalizePauseEvent(ev) };
+    case "request":
+      return base; // U6 Needs you: the inbox reads this event once it is built
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.
       return assertNever(ev);

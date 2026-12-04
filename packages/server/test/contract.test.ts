@@ -55,6 +55,7 @@ describe("stream events", () => {
         case "session-revoked": return "revoked";
         case "resync": return "resync";
         case "pause": return ev.paused ? "paused" : "running";
+        case "request": return `request ${ev.request.id}`;
         default: return assertNever(ev);
       }
     };

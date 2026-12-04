@@ -1,4 +1,5 @@
 import type { ThreadSummary } from "./conversations.js";
+import type { RequestView } from "./requests.js";
 import type { UploadResponse } from "./index.js";
 
 // Push stream (SSE). Spec 08 section 1 and 04 section 1. Every event carries an integer id that
@@ -129,6 +130,8 @@ export type StreamEvent =
   | (Base & { readonly type: "activity"; readonly conversationId: string; readonly agentId: string; readonly update: ActivityUpdate })
   /** Pause all switched on or off (U8). Owner stream only. */
   | (Base & { readonly type: "pause"; readonly paused: boolean; readonly since?: string })
+  /** A request was asked, answered, snoozed, woken, dismissed or expired (spec 05.5): its current view. Owner only. */
+  | (Base & { readonly type: "request"; readonly request: RequestView; readonly openCount: number })
   /** The session was revoked or the person disabled; the server closes the stream next. */
   | (Base & { readonly type: "session-revoked" })
   /** Last-Event-ID is older than the replay window: refetch lists and message tails. */
@@ -150,7 +153,7 @@ export interface ActivityUpdate {
 }
 
 /** Events only the owner's stream carries; a member's stream must drop them. */
-export const OWNER_ONLY_EVENT_TYPES: readonly StreamEventType[] = ["activity", "pause"];
+export const OWNER_ONLY_EVENT_TYPES: readonly StreamEventType[] = ["activity", "pause", "request"];
 
 export type AgentStatus = "idle" | "working" | "queued" | "browsing" | "stopped" | "unhealthy";
 
