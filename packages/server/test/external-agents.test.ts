@@ -64,7 +64,9 @@ describe("external agents (07.5)", () => {
     expect(c.token).toMatch(/^orx_/);
     expect((await send(s, "POST", "/api/agents/external", { name: "Remote" })).status).toBe(409);
     expect(readFileSync(join(dir, "orcie.db")).includes(Buffer.from(c.token))).toBe(false);
+    expect(c.agent.lastSeenAt).toBeUndefined();
     expect(await j(await x(c.token, "GET", "/me"))).toEqual({ agentId: c.agent.id, name: "remote" });
+    expect((await get(s, "/api/agents")).agents.find((v: any) => v.id === c.agent.id).lastSeenAt).toMatch(/^\d{4}-/);
     expect((await x("orx_wrongwrongwrongwrongwrong", "GET", "/me")).status).toBe(401);
     const again = await j(await send(s, "POST", `/api/agents/${c.agent.id}/token`, {}));
     expect((await x(c.token, "GET", "/me")).status).toBe(401);

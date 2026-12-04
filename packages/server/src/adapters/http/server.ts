@@ -273,7 +273,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const level = control.autonomy(a.id);
     const stop = router.blocked(a.id);
     return { ...agentViewOf(a, router.status(a.id), store.lastReplyAt(a.id), router.workingIn(a.id)), ...(level !== "off" ? { autonomy: level } : {}),
-      ...(stop === "paused" ? { paused: true as const } : stop ? { overLimit: stop } : {}) };
+      ...(stop === "paused" ? { paused: true as const } : stop ? { overLimit: stop } : {}),
+      ...(a.providerId === EXTERNAL_PROVIDER && external.lastSeen(a.id) ? { lastSeenAt: external.lastSeen(a.id)! } : {}) };
   };
   // Per-agent pause and daily limits (spec 06.2).
   const limitsView = (a: AgentRow): AgentLimitsView => {
