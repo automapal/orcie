@@ -421,7 +421,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           return send(res, 200, { ok: true });
         }
         case "GET /api/session": {
-          const body: SessionBody = { personId: "owner", displayName: "Owner", role: "owner", secondFactorPassed: true, csrfToken: session!.csrf };
+          const body: SessionBody = { personId: "owner", displayName: "Owner", role: "owner", secondFactorPassed: true, secondFactorRequired: false, secondFactorEnrolled: false, csrfToken: session!.csrf };
           return send(res, 200, body);
         }
         case "POST /api/session/logout": {

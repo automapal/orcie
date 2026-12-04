@@ -20,6 +20,11 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/status", access: "local" },
   { method: "GET", pattern: "/api/session", access: "session" },
   { method: "POST", pattern: "/api/session/logout", access: "session" },
+  /** Owner 2FA (spec 04 section 2): open to an owner session before the second factor; see twofa.ts. */
+  { method: "GET", pattern: "/api/2fa", access: "session" },
+  { method: "POST", pattern: "/api/2fa/enroll", access: "session" },
+  { method: "POST", pattern: "/api/2fa/confirm", access: "session" },
+  { method: "POST", pattern: "/api/2fa/verify", access: "session" },
   { method: "GET", pattern: "/api/events", access: "viewer" },
   { method: "GET", pattern: "/api/conversations", access: "viewer" },
   { method: "GET", pattern: "/api/conversations/:id", access: "viewer" },
