@@ -1,4 +1,4 @@
-import type { AgentProfile, ConversationView, MessageView, ThreadSummary, StreamEvent } from "@orcie/contract";
+import type { AgentOrg, AgentProfile, ConversationView, MessageView, ThreadSummary, StreamEvent } from "@orcie/contract";
 
 export interface NewMessage {
   readonly conversationId: string;
@@ -37,6 +37,8 @@ export interface AgentRow {
   readonly profile: AgentProfile;
   /** Web search and page reading allowed (agent-browser B1). */
   readonly web: boolean;
+  /** Team, manager (agent id or "" for the owner) and responsibilities, for the org chart (U3). */
+  readonly org: AgentOrg;
 }
 
 export interface Store {
@@ -46,7 +48,7 @@ export interface Store {
   /** Derives a unique id from the name and creates the owner DM. */
   createAgent(input: { name: string; providerId: string; model: string; role?: "hr" | "worker"; cpus?: number; memoryMb?: number; profile?: Partial<AgentProfile>; web?: boolean }): AgentRow;
   /** Sets the given profile fields and web; the others stay. Undefined for an unknown or retired agent. */
-  updateProfile(agentId: string, profile: Partial<AgentProfile>, web?: boolean): AgentRow | undefined;
+  updateProfile(agentId: string, profile: Partial<AgentProfile>, web?: boolean, org?: Partial<AgentOrg>): AgentRow | undefined;
   /** Creates the HR agent (id "hr", DM "dm-hr") once; later calls return it unchanged. */
   ensureHr(providerId: string, model?: string): AgentRow;
   /** Agents created at or after this time (for the hourly hiring cap). */

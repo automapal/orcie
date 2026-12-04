@@ -16,6 +16,10 @@ export interface ConversationView {
   readonly memberIds: readonly string[];
   /** Plain text of the last top-level message, whitespace collapsed, at most 80 characters; "" when empty. */
   readonly lastPreview: string;
+  /** Rooms only: how agents answer (absent for DMs and agent chats). */
+  readonly replyMode?: "parallel" | "sequential";
+  /** An archived room is read-only and wakes no agent. Absent means not archived. */
+  readonly archived?: boolean;
 }
 
 /** Longest lastPreview, in characters. */

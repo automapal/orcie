@@ -703,6 +703,30 @@ describe("agent profiles over HTTP (spec 02.3)", () => {
   });
 });
 
+describe("agent org: team, manager, responsibilities (U3)", () => {
+  const patch = (path: string, body: unknown, s: { cookie: string; csrf: string }) =>
+    fetch(`${srv.url}${path}`, { method: "PATCH", headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, body: JSON.stringify(body) });
+  it("sets and clears the org, and refuses a manager that is itself, unknown, or makes a loop", async () => {
+    const s = await login();
+    for (const name of ["Ann", "Bob", "Cy"]) await post("/api/agents", { name, providerId: "fake" }, s);
+    const ok = await patch("/api/agents/bob", { org: { team: "Writing", manager: "ann", responsibilities: "Drafts copy.\nChecks tone." } }, s);
+    expect(ok.status).toBe(200);
+    expect((await j(ok)).org).toEqual({ team: "Writing", manager: "ann", responsibilities: "Drafts copy.\nChecks tone." });
+    await patch("/api/agents/cy", { org: { manager: "bob" } }, s);
+    for (const [who, manager] of [["ann", "ann"], ["ann", "cy"], ["ann", "nobody"], ["ann", "../x"]] as const) {
+      const r = await patch(`/api/agents/${who}`, { org: { manager } }, s);
+      expect([manager, r.status, (await j(r)).code]).toEqual([manager, 400, "bad_manager"]);
+    }
+    expect((await patch("/api/agents/bob", { org: { team: "x".repeat(61) } }, s)).status).toBe(400);
+    expect((await patch("/api/agents/bob", { org: { boss: "ann" } }, s)).status).toBe(400);
+    const cleared = await j(await patch("/api/agents/bob", { org: { manager: "" } }, s));
+    expect(cleared.org).toMatchObject({ manager: "", team: "Writing" });
+    const list = (await j(await fetch(`${srv.url}/api/agents`, { headers: { cookie: s.cookie } }))).agents;
+    expect(list.find((a: any) => a.id === "cy").org.manager).toBe("bob");
+    expect(list.find((a: any) => a.id === "echo").org).toEqual({ team: "", manager: "", responsibilities: "" });
+  });
+});
+
 describe("web access over HTTP (agent-browser B1)", () => {
   it("is off by default for every agent; the owner turns it on with POST or PATCH, HR cannot set it", async () => {
     const d = dir + "-web";

@@ -1,5 +1,5 @@
 // Pure body parsing for agents and rooms. Closed bodies; no I/O.
-import { AGENT_NAME_PATTERN, ROOM_TITLE_MAX, isValidId, type AddRoomMemberBody, type AgentResources, type CreateAgentBody, type CreateRoomBody, type UpdateAgentBody } from "@orcie/contract";
+import { AGENT_NAME_PATTERN, ROOM_TITLE_MAX, isValidId, type AddRoomMemberBody, type AgentResources, type CreateAgentBody, type CreateRoomBody, type UpdateAgentBody, type AgentOrg, ORG_LIMITS } from "@orcie/contract";
 import type { Parsed } from "./messages.js";
 import { parseProfile } from "./profile.js";
 import { checkResources, type HostResources } from "./resources.js";
@@ -48,13 +48,28 @@ export function parseCreateAgent(raw: unknown, providerIds: readonly string[], h
 
 /** PATCH /api/agents/:id: closed body, `profile` and/or `web`. */
 export function parseUpdateAgent(raw: unknown): Parsed<UpdateAgentBody> {
-  const o = closedObject(raw, ["profile", "web"]);
+  const o = closedObject(raw, ["profile", "web", "org"]);
   if (typeof o === "string") return { ok: false, error: o };
-  if (o["profile"] === undefined && o["web"] === undefined) return { ok: false, error: "nothing to change: send profile or web" };
+  if (o["profile"] === undefined && o["web"] === undefined && o["org"] === undefined) return { ok: false, error: "nothing to change: send profile, org or web" };
+  let org: Partial<AgentOrg> | undefined;
+  if (o["org"] !== undefined) {
+    const g = closedObject(o["org"], ["team", "manager", "responsibilities"]);
+    if (typeof g === "string") return { ok: false, error: `org: ${g}` };
+    const out: { -readonly [K in keyof AgentOrg]?: string } = {};
+    for (const [k, v] of Object.entries(g)) {
+      if (typeof v !== "string") return { ok: false, error: `org.${k} must be text` };
+      if (k === "manager" && v !== "" && !isValidId(v)) return { ok: false, error: "org.manager must be an agent id or empty", code: "bad_manager" };
+      const max = k === "team" ? ORG_LIMITS.team : k === "responsibilities" ? ORG_LIMITS.responsibilities : 64;
+      if ([...v].length > max) return { ok: false, error: `org.${k} must be at most ${max} characters` };
+      if (k !== "manager" && CONTROL_CHARS.test(v.replace(/\n/g, ""))) return { ok: false, error: `org.${k} has control characters` };
+      out[k as keyof AgentOrg] = v;
+    }
+    org = out;
+  }
   if (o["web"] !== undefined && typeof o["web"] !== "boolean") return { ok: false, error: "web must be true or false" };
   const p = o["profile"] === undefined ? undefined : parseProfile(o["profile"]);
   if (p && !p.ok) return p;
-  return { ok: true, value: { ...(p ? { profile: p.value } : {}), ...(o["web"] !== undefined ? { web: o["web"] as boolean } : {}) } };
+  return { ok: true, value: { ...(p ? { profile: p.value } : {}), ...(org ? { org } : {}), ...(o["web"] !== undefined ? { web: o["web"] as boolean } : {}) } };
 }
 
 export function parseCreateRoom(raw: unknown): Parsed<CreateRoomBody> {

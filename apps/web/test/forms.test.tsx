@@ -4,7 +4,7 @@ import { ApiError } from "../src/api";
 import { CreateRoomForm } from "../src/CreateRoomForm";
 import type { AgentView } from "../src/contract";
 
-const agent = (id: string, name: string): AgentView => ({ id, name, kind: "container", providerId: "fake", model: "m", status: "idle", workingIn: [], role: "worker", resources: { cpus: 1, memoryMb: 2048 }, dmId: `dm-${id}`, profile: { role: "", description: "", instructions: "" }, web: true });
+const agent = (id: string, name: string): AgentView => ({ id, name, kind: "container", providerId: "fake", model: "m", status: "idle", workingIn: [], role: "worker", resources: { cpus: 1, memoryMb: 2048 }, dmId: `dm-${id}`, profile: { role: "", description: "", instructions: "" }, web: true, org: { team: "", manager: "", responsibilities: "" } });
 
 describe("CreateRoomForm", () => {
   const agents = [agent("a1", "Ann"), agent("b1", "Bob")];

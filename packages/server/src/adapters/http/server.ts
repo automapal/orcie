@@ -99,7 +99,7 @@ const MIME: Record<string, string> = {
 };
 const BODY_LIMIT = 64 * 1024;
 const REPLAY_WINDOW = 1000;
-const agentViewOf = (a: AgentRow, status: AgentView["status"], lastReplyAt: string | undefined, workingIn: readonly string[] = []): AgentView => ({ id: a.id, name: a.name, kind: "container", providerId: a.providerId, model: a.model, status, workingIn, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile, web: a.web });
+const agentViewOf = (a: AgentRow, status: AgentView["status"], lastReplyAt: string | undefined, workingIn: readonly string[] = []): AgentView => ({ id: a.id, name: a.name, kind: "container", providerId: a.providerId, model: a.model, status, workingIn, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile, web: a.web, org: a.org });
 /** A 400 body: the text, plus a stable code and field when the parser gave them. */
 const refusal = (p: { error: string; code?: string; field?: string }) => ({ error: p.error, ...(p.code ? { code: p.code } : {}), ...(p.field ? { field: p.field } : {}) });
 const LOCAL_SIGNIN: RoutePolicy = { method: "GET", pattern: "/api/local-signin", access: "local" };
@@ -837,9 +837,20 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
           const parsed = parseUpdateAgent(body.value);
           if (!parsed.ok) return send(res, 400, refusal(parsed));
-          const updated = store.updateProfile(id!, parsed.value.profile ?? {}, parsed.value.web);
+          const org = parsed.value.org;
+          if (org?.manager) {
+            // The manager must be another active agent, and the chain upwards must never come back to this one.
+            const known = new Map(store.agents().map((a) => [a.id, a]));
+            if (!known.has(id!)) return notFound(res);
+            let at: string | undefined = org.manager, steps = 0;
+            while (at) {
+              if (at === id || !known.has(at) || ++steps > known.size) return send(res, 400, { error: "the manager must be another agent, without a loop", code: "bad_manager" });
+              at = known.get(at)!.org.manager || undefined;
+            }
+          }
+          const updated = store.updateProfile(id!, parsed.value.profile ?? {}, parsed.value.web, org);
           if (!updated) return notFound(res);
-          const changed = [...Object.keys(parsed.value.profile ?? {}), ...(parsed.value.web !== undefined ? [`web=${parsed.value.web}`] : [])];
+          const changed = [...Object.keys(parsed.value.profile ?? {}), ...Object.keys(org ?? {}).map((k) => `org.${k}`), ...(parsed.value.web !== undefined ? [`web=${parsed.value.web}`] : [])];
           audit.record({ kind: "agent.profile_changed", agentId: id!, detail: `fields: ${changed.join(", ") || "none"}` }, clock.now());
           return send(res, 200, agentView(updated));
         }
