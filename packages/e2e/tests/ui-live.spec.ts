@@ -140,3 +140,26 @@ test("a reload during a running turn still shows Working… and Stop", async ({ 
   await expect(page.getByTestId("stop")).toHaveCount(0);
   await expect(page.getByTestId("activity-row")).toHaveCount(0);
 });
+
+test("a reload during a room turn still shows who is working there, and Stop (workingIn)", async ({ page }) => {
+  const session = await signInAsOwner(page.request);
+  const room = (await (await page.request.post("/api/rooms", { data: { title: `reload room ${letters()}`, agentIds: ["echo"] }, headers: { [CSRF]: session.csrfToken } })).json()) as { id: string };
+  await page.goto(`/c/${room.id}`);
+  await expect(page.getByTestId("message-list")).toBeVisible();
+  expect((await control("POST", "/api/test/block")).status).toBe(200);
+  await page.getByTestId("composer-input").fill(`@echo work in the room ${letters()}`);
+  await page.getByTestId("composer-send").click();
+  await expect(page.getByTestId("conversation-status")).toContainText(/echo working/i, { timeout: 2000 });
+  await page.reload();
+  await expect(page.getByTestId("message-list")).toBeVisible();
+  await expect(page.getByTestId("conversation-status")).toContainText(/echo working/i, { timeout: 3000 });
+  await expect(page.getByTestId("stop")).toBeVisible();
+  // The agent's own DM is not where it works, so it does not show Working… there.
+  await page.goto(`/c/${ECHO_DM}`);
+  await expect(page.getByTestId("message-list")).toBeVisible();
+  await expect(page.getByTestId("conversation-status")).not.toContainText(/Working/i);
+  await control("POST", "/api/test/release");
+  await page.goto(`/c/${room.id}`);
+  await expect(page.getByTestId("conversation-status")).not.toContainText(/working/i, { timeout: 5000 });
+  await expect(page.getByTestId("stop")).toHaveCount(0);
+});
