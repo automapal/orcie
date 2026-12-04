@@ -61,6 +61,7 @@ export interface Store {
   minEventId(): number;
   onEvent(listener: (id: number, json: string) => void): () => void;
   /** Puts a platform event (typing, agent status, activity) on the stream, with the next event id. */
+  /** Sends a live-only event: it gets the next event id but is not stored, so it is never replayed after Last-Event-ID. */
   publishEvent(event: { type: "typing" | "agent" | "activity"; [k: string]: unknown }): void;
   close(): void;
 }
@@ -107,7 +108,8 @@ export interface AiProvider {
   /** Interactive sign-in, run by setup and the provider commands. */
   signIn(): Promise<void>;
   checkLogin(): Promise<LoginState>;
-  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler }): AsyncIterable<TurnEvent> & {
+  /** `signal` is Stop: when it fires, the provider ends the turn at once (closes its request, so the CLI is killed). */
+  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal }): AsyncIterable<TurnEvent> & {
     /** Resolves after the stream ends with the session to resume next time. */
     readonly session: Promise<SessionRef>;
   };

@@ -1,0 +1,37 @@
+import { describe, expect, it } from "vitest";
+import { canSend, OWNER_VIEWER, type Viewer } from "../src/domain/stream-filter.js";
+
+// A member who can see room-a only, which has agent ada; bo works elsewhere.
+const member: Viewer = { role: "member", canSeeConversation: (c) => c === "room-a", sharesAgent: (a) => a === "ada" };
+const msg = (conversationId: string) => ({ id: 1, type: "message", message: { conversationId, seq: 1, text: "x" } });
+
+describe("stream filter (web-ui design §8, §9)", () => {
+  it("lets the owner see every event", () => {
+    for (const e of [msg("room-b"), { type: "activity", conversationId: "room-b", agentId: "bo", item: {} }, { type: "agent", agentId: "bo", status: "working" }, { type: "typing", conversationId: "dm-bo", agentId: "bo", on: true }])
+      expect(canSend(OWNER_VIEWER, e)).toBe(true);
+  });
+  it("never sends activity to a member, even for a conversation they can see", () => {
+    expect(canSend(member, { type: "activity", conversationId: "room-a", agentId: "ada", item: { id: "1" } })).toBe(false);
+    expect(canSend(member, { type: "activity", conversationId: "room-a", agentId: "ada", update: { id: "1" } })).toBe(false);
+  });
+  it("sends messages, conversation updates and typing only for conversations the member can see", () => {
+    expect(canSend(member, msg("room-a"))).toBe(true);
+    expect(canSend(member, msg("room-b"))).toBe(false);
+    expect(canSend(member, { type: "message", message: null })).toBe(false);
+    expect(canSend(member, { type: "conversation", conversationId: "room-a", unread: 1 })).toBe(true);
+    expect(canSend(member, { type: "conversation", conversationId: "dm-ada", unread: 1 })).toBe(false);
+    expect(canSend(member, { type: "typing", conversationId: "room-a", agentId: "ada", on: true })).toBe(true);
+    expect(canSend(member, { type: "typing", conversationId: "dm-ada", agentId: "ada", on: true })).toBe(false); // the owner's DM with ada
+  });
+  it("sends agent status only for agents the member shares a conversation with, never naming one they cannot see", () => {
+    expect(canSend(member, { type: "agent", agentId: "ada", status: "working" })).toBe(true);
+    expect(canSend(member, { type: "agent", agentId: "bo", status: "working" })).toBe(false);
+    expect(canSend(member, { type: "agent", agentId: "ada", status: "working", conversationId: "dm-ada" })).toBe(false);
+  });
+  it("denies unknown or malformed events to members", () => {
+    expect(canSend(member, { type: "something-new", conversationId: "room-a" })).toBe(false);
+    expect(canSend(member, { conversationId: "room-a" })).toBe(false);
+    expect(canSend(member, { type: 5 })).toBe(false);
+    expect(canSend(member, { type: "resync" })).toBe(true);
+  });
+});

@@ -30,6 +30,30 @@ async function setup(respond: (url: string, init: RequestInit) => Response | Pro
 const drain = async (t: AsyncIterable<unknown>) => { const out: unknown[] = []; for await (const e of t) out.push(e); return out; };
 
 describe("claude provider", () => {
+  it("closes the request to the container at once on Stop, even while no line is coming", async () => {
+    let reqSignal: AbortSignal | undefined;
+    const { provider, credentials } = await setup((_url, init) => {
+      reqSignal = init.signal ?? undefined;
+      const body = new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(new TextEncoder().encode(JSON.stringify({ type: "session", id: "sess-1" }) + "\n"));
+          init.signal?.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError")));
+          // then nothing: the model is thinking
+        },
+      });
+      return new Response(body);
+    });
+    credentials.put("provider", "claude", OAUTH);
+    const stop = new AbortController();
+    const turn = provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet", signal: stop.signal });
+    turn.session.catch(() => {});
+    const done = drain(turn).then(() => "ended", () => "ended");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(reqSignal?.aborted).toBe(false);
+    stop.abort();
+    expect(reqSignal?.aborted).toBe(true); // the agent service sees the close and kills the CLI
+    expect(await done).toBe("ended");
+  });
   it("signs in by storing the token, and reports the login state", async () => {
     const { provider, credentials } = await setup(() => ndjson());
     expect(await provider.checkLogin()).toBe("missing");

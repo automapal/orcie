@@ -107,7 +107,7 @@ export function createRouter(d: RouterDeps): Router {
       };
       try {
         const turn = found.provider.runTurn({
-          agentId, sessionRef: prior?.ref, prompt, model: agent.model,
+          agentId, sessionRef: prior?.ref, prompt, model: agent.model, signal: abort.signal,
           ...(handler ? {
             onToolCall: async (n: string, a: unknown) => {
               usedTools = true;
@@ -121,7 +121,7 @@ export function createRouter(d: RouterDeps): Router {
         const stopped = new Promise<"stopped">((r) => abort.signal.addEventListener("abort", () => r("stopped"), { once: true }));
         for (;;) {
           const next = await Promise.race([it.next(), stopped]);
-          if (next === "stopped") { void it.return?.(); break; }
+          if (next === "stopped") { Promise.resolve(it.return?.()).catch(() => {}); break; }
           if (next.done) break;
           const ev = next.value;
           // The provider's own tools (files, shell) are reported in the stream with no end: each one ends when the next event comes.

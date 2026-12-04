@@ -71,6 +71,9 @@ export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
       session.catch(() => {}); // the stream's own error is the one the caller sees
       async function* events(): AsyncGenerator<TurnEvent> {
         const abort = new AbortController(); // stops the request when a stream breaks a limit or the caller stops reading
+        // Stop: closing the request makes the agent service kill the CLI in the container, even mid-thought with no line coming.
+        const onStop = () => abort.abort();
+        if (input.signal?.aborted) abort.abort(); else input.signal?.addEventListener("abort", onStop, { once: true });
         try {
           const info = await opts.runtime.inspect(input.agentId);
           if (info.state !== "running" || !info.hostPort) throw new Error("agent container is not running");
@@ -123,6 +126,10 @@ export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
           abort.abort();
           rejectSession(e);
           throw e;
+        } finally {
+          input.signal?.removeEventListener("abort", onStop);
+          abort.abort(); // ended early (return) or done: never leave the request open
+          rejectSession(new Error("turn ended without a session")); // no effect after a resolve
         }
       }
       return Object.assign(events(), { session });

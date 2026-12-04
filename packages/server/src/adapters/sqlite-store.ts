@@ -233,7 +233,15 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     minEventId() {
       return (q("SELECT COALESCE(MIN(id),0) AS n FROM events WHERE workspace_id=?").get(workspaceId) as { n: number }).n;
     },
-    publishEvent(event) { publish(event); },
+    publishEvent(event) {
+      // Live state (typing, agent status, activity) is never written to the replay log (web-ui design §8, QA): a resumed client
+      // would replay a "working" whose end was never written, and activity summaries would sit on disk. It takes an id from the
+      // same counter, so ids stay in order, and the row that reserved it is deleted at once.
+      const id = Number(q("INSERT INTO events (workspace_id, json) VALUES (?, '{}')").run(workspaceId).lastInsertRowid);
+      q("DELETE FROM events WHERE id=?").run(id);
+      const json = JSON.stringify({ ...event, id });
+      for (const l of listeners) l(id, json);
+    },
     onEvent(l) { listeners.add(l); return () => listeners.delete(l); },
     close() { db.close(); },
   };

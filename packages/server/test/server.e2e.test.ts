@@ -878,6 +878,33 @@ describe("stream", () => {
     expect(ev[0].type).toBe("resync");
   });
 
+  it("sends typing, agent and activity live only: a resumed stream never replays them, and agents are idle after a restart", async () => {
+    const s = await login();
+    await fetch(`${srv.url}/api/test/script`, {
+      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${serviceToken()}` },
+      body: JSON.stringify({ replies: [{ text: "noted", tools: [{ name: "remember", args: { text: "canary-live-only" } }] }] }),
+    });
+    const live = readEvents({ cookie: s.cookie }, (e) => e.some((x) => x.type === "message" && x.message.senderId === "echo") && e.some((x) => x.type === "agent" && x.status === "idle"));
+    await new Promise((r) => setTimeout(r, 100));
+    await post("/api/conversations/dm-echo/messages", { text: "hi", clientMessageId: "lv1" }, s);
+    const got = await live;
+    const kinds = new Set(got.map((x) => x.type));
+    for (const k of ["typing", "agent", "activity", "message"]) expect(kinds.has(k), k).toBe(true);
+    const ids = got.map((x) => x.id);
+    expect([...ids].sort((a, b) => a - b)).toEqual(ids); // one counter, in order
+    const lastLive = Math.max(...got.filter((x) => x.type !== "message" && x.type !== "conversation").map((x) => x.id));
+
+    await srv.stop();
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true });
+    const replay = await readEvents({ cookie: s.cookie, "last-event-id": "0" }, (e) => e.some((x) => x.type === "message" && x.message.senderId === "echo"));
+    expect(replay.some((x) => x.type === "message")).toBe(true);
+    expect(replay.filter((x) => ["typing", "agent", "activity"].includes(x.type))).toEqual([]);
+    const fromLive = await readEvents({ cookie: s.cookie, "last-event-id": String(lastLive) }, (e) => e.length >= 1);
+    expect(fromLive.some((x) => x.type === "resync")).toBe(false); // a live-only id is a valid resume point
+    const agents = (await j(await fetch(`${srv.url}/api/agents`, { headers: { cookie: s.cookie } }))).agents;
+    expect(agents.every((a: any) => a.status === "idle")).toBe(true);
+  });
+
   it("keeps ids growing across a restart on the same data folder", async () => {
     const s = await login();
     const first = await j(await post("/api/conversations/general/messages", { text: "a", clientMessageId: "x1" }, s));

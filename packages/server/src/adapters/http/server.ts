@@ -9,6 +9,7 @@ import { openSqliteStore } from "../sqlite-store.js";
 import { FakeProvider, type ScriptedReply } from "../fake-provider.js";
 import { openSqliteSessions } from "../sqlite-sessions.js";
 import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
+import { canSend, OWNER_VIEWER, type Viewer } from "../../domain/stream-filter.js";
 import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
 import { cpus, totalmem } from "node:os";
@@ -239,12 +240,19 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   function sse(req: IncomingMessage, res: ServerResponse) {
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
     res.write(": ok\n\n");
+    const viewer: Viewer = OWNER_VIEWER; // every session is the owner's until members exist (L2); they plug in here
+    // Every event passes canSend, on the live path and on replay, before it is written to this stream.
+    const send1 = (id: number, json: string) => {
+      let ev: unknown;
+      try { ev = JSON.parse(json); } catch { return; }
+      if (typeof ev === "object" && ev !== null && canSend(viewer, ev as Record<string, unknown>)) res.write(frame(id, json));
+    };
     const frame = (id: number, json: string) => `id: ${id}\ndata: ${json}\n\n`;
     const lastRaw = req.headers["last-event-id"];
     const last = typeof lastRaw === "string" && /^\d{1,15}$/.test(lastRaw) ? Number(lastRaw) : undefined;
     let live = true;
     const queue: Array<[number, string]> = [];
-    const off = store.onEvent((id, json) => { if (live) res.write(frame(id, json)); else queue.push([id, json]); });
+    const off = store.onEvent((id, json) => { if (live) send1(id, json); else queue.push([id, json]); });
     live = false;
     const max = store.maxEventId();
     if (last !== undefined) {
@@ -257,9 +265,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         for (;;) {
           const batch = store.eventsAfter(cursor, 200);
           if (batch.length === 0) break;
-          for (const e of batch) { res.write(frame(e.id, e.json)); cursor = e.id; }
+          for (const e of batch) { send1(e.id, e.json); cursor = e.id; }
         }
-        for (const [id, json] of queue) if (id > cursor) res.write(frame(id, json));
+        for (const [id, json] of queue) if (id > cursor) send1(id, json);
       }
     }
     queue.length = 0;
