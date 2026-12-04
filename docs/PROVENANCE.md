@@ -208,8 +208,8 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 
 ## Clean-room exception and its remediation (recorded by automapal-lead, 2026-12-04)
 
-One team member, automapal-commander, studied the previous implementation's source. Nothing was copied or transcribed, but in a clean room what matters is who saw what, so these items count as shaped by that study:
-- `docs/design/local-capabilities.md` and `docs/design/web-ui-parity.md`, in full. On hold: nothing is built from them.
+One team member, automapal-commander, studied the previous implementation's source. The project owner authorized this study and confirmed it in #automapal on 2026-12-04. Knowledge passes to the rest of the team as behaviour descriptions only, never as code, snippets or identifiers. Nothing was copied or transcribed, but in a clean room what matters is who saw what, so these items count as shaped by that study:
+- `docs/design/local-capabilities.md` and `docs/design/web-ui-parity.md`, in full. Built from by people who never saw the old code; each implementation's provenance line cites the doc and this entry.
 - `docs/design/web-ui.md` (`cbd4a2e`) and the original B1-B4 text of `docs/design/agent-browser.md` (`0b4de38`). The sidecar design and everything later in that doc came from automapal-backend-dev and automapal-qa-security.
 - Code: the F2 work in `b3343a6` (`messageRows.ts`, the F2 changes to `MessageList` and `Composer`, the F2 CSS).
 - Tests written from those docs: `ui-live.spec.ts`, `live.spec.ts`, the B1 test plan.
