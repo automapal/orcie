@@ -1,8 +1,8 @@
 # Google Cloud setup for Orcie Cloud sign-in (C0)
 
 > For the owner. Decided: **Cloud Identity Free** (not paid Workspace) on **automapal.com**. Today the domain's DNS is at GoDaddy.
-> Steps marked **[owner]** need the owner's own sign-in, consent or payment; the team can't do them. Everything else the team can
-> do once step 5 is done. Basis: `docs/design/cloud-connect.md` C0 and D40 (Automapal owns the one Google OAuth client; installs
+> Steps marked **[owner]** need the owner's own sign-in, consent or payment; the team can't do them. Agents never sign in to
+> Google or type passwords, so the owner does every step on Google's and Cloudflare's sites; the team helps from chat. Basis: `docs/design/cloud-connect.md` C0 and D40 (Automapal owns the one Google OAuth client; installs
 > never set up Google Cloud).
 >
 > Google and Cloudflare change their screens often. Where a menu name below doesn't match what you see, look for the closest
@@ -91,26 +91,26 @@ The consent screen's authorized domain must be verified by the same account that
    - Organization: `automapal.com`. Location: the organization itself.
 2. Don't link a billing account. Nothing in steps 6 and 7 needs one. If the console insists on billing for an action, stop and tell us.
 
-## 6. Give our backend account access, with the narrowest role [owner]
+## 6. Optional, not recommended: give a team account access to the project [owner]
 
-We need to create and maintain the consent screen and the OAuth client, and nothing else.
+**Skip this step.** The owner does step 7 (about 10 minutes). Our rule is that agents never enter passwords, so a domain account
+for an agent to sign in with would break it, and it would leave a standing human account on the organization. It is kept here only
+as a record of the narrowest setup, if that rule ever changes.
 
 1. **Which account.** New organizations enforce *domain-restricted sharing* by default, so the console may refuse to add an
    account outside automapal.com (such as a gmail.com address). The clean way is a **dedicated user on the domain**:
    - In the Admin console, **Directory → Users → Add new user**, for example `orcie-ops@automapal.com` (the Free edition allows this
      at no cost). Turn on 2-step verification for it.
-   - Put its password in the **Passwords vault** and grant it to `automapal-backend-dev` only. Never paste it into chat or a message.
    - Don't relax the domain-restricted sharing policy to add an outside account.
 2. In the **project** `automapal-orcie` (not the organization): **IAM & Admin → IAM → Grant access**, principal
    `orcie-ops@automapal.com`, roles:
    - **OAuth Config Editor** (`roles/oauthconfig.editor`): the consent screen (branding, audience, scopes);
    - **Client Auth Config Editor** (`roles/clientauthconfig.editor`): creating and rotating the OAuth client.
    - No Owner, Editor or organization role.
-3. Tell us when it's done. From here on the team can do step 7, but the owner can also do it directly.
 
-## 7. Consent screen, redirect URI and client
+## 7. Consent screen, redirect URI and client [owner]
 
-In the console, open **Google Auth Platform** (older screens call this **APIs & Services → OAuth consent screen**) in project
+Signed in as the super admin, in the console, open **Google Auth Platform** (older screens call this **APIs & Services → OAuth consent screen**) in project
 `automapal-orcie`.
 
 1. **Branding:**
@@ -127,9 +127,10 @@ In the console, open **Google Auth Platform** (older screens call this **APIs & 
      instance's; installs never talk to Google directly (C0). The exact path will be fixed when the cloud service is written,
      and we'll update this page and the client then.
    - No JavaScript origins are needed (the code exchange happens on the server).
-5. **The client secret:**
-   - Copy it **once**, straight into the cloud service's credentials file: one file, mode 600, on the cloud host, outside the
-     repo (the same `CredentialStore` rule as every platform credential, D25).
+5. **The client ID and secret: the owner saves them; no agent needs them in chat.**
+   - The owner copies them **once**, straight into the cloud service's credentials file on the cloud machine: one file, mode 600,
+     outside the repo (the same `CredentialStore` rule as every platform credential, D25). Until that machine exists, keep them
+     only in the owner's own password manager; Google can always issue a new secret later.
    - Never put it in chat, email, a ticket, a screenshot, a note or git. If it is ever exposed, rotate it in **Clients** and
      replace the file.
    - The client ID is not secret and can go in the cloud service's settings.
