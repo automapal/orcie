@@ -45,6 +45,8 @@ export interface Store {
   ensureHr(providerId: string, model?: string): AgentRow;
   /** Agents created at or after this time (for the hourly hiring cap). */
   agentsCreatedSince(since: Date): number;
+  /** Time of the agent's newest message, if any. */
+  lastReplyAt(agentId: string): string | undefined;
   createRoom(input: { title: string; agentIds: readonly string[] }): ConversationView | "no-agent";
   addRoomMember(roomId: string, agentId: string): "ok" | "no-room" | "no-agent";
   conversations(): ConversationView[];

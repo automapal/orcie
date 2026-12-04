@@ -434,3 +434,27 @@ describe("typing events (web-ui design §8.1)", () => {
     expect(seen.filter((e) => e.type === "typing")).toEqual([]);
   });
 });
+
+describe("agent status (web-ui design §8.2)", () => {
+  it("goes working when a turn starts and idle when it ends, with an agent event each time", async () => {
+    const { ada } = world();
+    const seen: any[] = [];
+    store.onEvent((_id, json) => seen.push(JSON.parse(json)));
+    script = () => "hello";
+    expect(router.status("ada")).toBe("idle");
+    owner(ada.dmId, "hi"); await router.idle();
+    expect(seen.filter((e) => e.type === "agent").map((e) => `${e.agentId}:${e.status}`)).toEqual(["ada:working", "ada:idle"]);
+    expect(router.status("ada")).toBe("idle");
+  });
+  it("stays working while two of its turns overlap, and goes idle only after the last one", async () => {
+    const { ada, room } = world();
+    const seen: any[] = [];
+    store.onEvent((_id, json) => seen.push(JSON.parse(json)));
+    script = () => "ok";
+    owner(ada.dmId, "one"); owner(room.id, "Ada, two"); await router.idle();
+    const statuses = seen.filter((e) => e.type === "agent" && e.agentId === "ada").map((e) => e.status);
+    expect(statuses[0]).toBe("working");
+    expect(statuses.at(-1)).toBe("idle");
+    expect(statuses.filter((s) => s === "idle")).toHaveLength(1);
+  });
+});

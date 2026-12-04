@@ -124,6 +124,10 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       }
       return { id, name, providerId, model, dmId, role, cpus, memoryMb };
     },
+    lastReplyAt(agentId) {
+      const r = q("SELECT MAX(created_at) AS t FROM messages WHERE workspace_id=? AND sender_id=? AND sender_role='agent'").get(workspaceId, agentId) as { t: string | null };
+      return r.t ?? undefined;
+    },
     agentsCreatedSince(since) {
       return (q("SELECT COUNT(*) AS n FROM agents WHERE workspace_id=? AND created_at >= ?").get(workspaceId, since.toISOString()) as { n: number }).n;
     },

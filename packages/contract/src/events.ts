@@ -124,7 +124,7 @@ export type StreamEvent =
   /** Last-Event-ID is older than the replay window: refetch lists and message tails. */
   | (Base & { readonly type: "resync" });
 
-export type AgentStatus = "idle" | "working" | "browsing" | "stopped" | "unhealthy";
+export type AgentStatus = "idle" | "working" | "queued" | "browsing" | "stopped" | "unhealthy";
 
 export type StreamEventType = StreamEvent["type"];
 

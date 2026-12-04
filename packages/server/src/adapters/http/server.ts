@@ -75,7 +75,7 @@ const MIME: Record<string, string> = {
 };
 const BODY_LIMIT = 64 * 1024;
 const REPLAY_WINDOW = 1000;
-const agentView = (a: AgentRow): AgentView => ({ id: a.id, name: a.name, kind: "container", providerId: a.providerId, model: a.model, status: "idle", role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId });
+const agentViewOf = (a: AgentRow, status: AgentView["status"], lastReplyAt: string | undefined): AgentView => ({ id: a.id, name: a.name, kind: "container", providerId: a.providerId, model: a.model, status, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId });
 const LOCAL_SIGNIN: RoutePolicy = { method: "GET", pattern: "/api/local-signin", access: "local" };
 const MINT_LINK: RoutePolicy = { method: "POST", pattern: "/api/local-signin/new", access: "local" };
 const SIGNIN_TTL_MS = 10 * 60_000;
@@ -141,6 +141,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     },
   });
   const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring);
+  // An agent as the API shows it: its live status from the router and the time of its last reply.
+  const agentView = (a: AgentRow): AgentView => agentViewOf(a, router.status(a.id), store.lastReplyAt(a.id));
   const router = createRouter({ store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
   const registry = createRouteRegistry();
   for (const p of M1_ROUTES) registry.register(p);

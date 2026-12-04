@@ -26,11 +26,14 @@ export interface Router {
   /** An agent posts into a conversation it takes part in (the send tool). */
   post(agentId: string, conversationId: string, text: string, tainted?: boolean): boolean;
   idle(): Promise<void>;
+  /** "working" while any turn of the agent runs, else "idle" (web-ui design §8.2). */
+  status(agentId: string): "idle" | "working";
 }
 
 export function createRouter(d: RouterDeps): Router {
   // Tainted turns in flight per agent (D30): while any is running, that agent's gated tools are refused in every turn.
   const taintedInFlight = new Map<string, number>();
+  const running = new Map<string, number>(); // agent -> turns running now, across its conversations
   const agentTainted = (agentId: string) => (taintedInFlight.get(agentId) ?? 0) > 0;
   const gate = createToolGate({ clock: d.clock, audit: d.audit, agentTainted, ...(d.toolLimits ? { limits: d.toolLimits } : {}) });
   const notice = (conversationId: string, text: string) => {
@@ -63,6 +66,9 @@ export function createRouter(d: RouterDeps): Router {
     }
     // The UI's "working" line (web-ui design §8.1): on for every turn that runs, off however it ends.
     d.store.publishEvent({ type: "typing", conversationId, agentId, on: true });
+    const runningNow = (running.get(agentId) ?? 0) + 1;
+    running.set(agentId, runningNow);
+    if (runningNow === 1) d.store.publishEvent({ type: "agent", agentId, status: "working" });
     try {
       await d.containers?.ensure(agentId); // recreates a missing or outdated container before the turn (02.4)
       const prior = d.sessions.get(agentId, conversationId);
@@ -89,6 +95,8 @@ export function createRouter(d: RouterDeps): Router {
       if (out) post(agentId, conversationId, out, tainted, agent);
     } finally {
       d.store.publishEvent({ type: "typing", conversationId, agentId, on: false });
+      const left = (running.get(agentId) ?? 1) - 1;
+      if (left <= 0) { running.delete(agentId); d.store.publishEvent({ type: "agent", agentId, status: "idle" }); } else running.set(agentId, left);
     }
   }
 
@@ -123,6 +131,7 @@ export function createRouter(d: RouterDeps): Router {
   }
 
   return {
+    status: (agentId: string) => ((running.get(agentId) ?? 0) > 0 ? "working" : "idle"),
     onMessage,
     post(agentId, conversationId, text, tainted = false) {
       if (!d.delivery.members(conversationId).some((a) => a.id === agentId)) return false;

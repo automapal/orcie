@@ -19,6 +19,8 @@ export interface AgentView {
   readonly providerId: string;
   readonly model: string;
   readonly status: AgentStatus;
+  /** When the agent last posted a message; absent if never (missing means null, D28 wire rule). */
+  readonly lastReplyAt?: string;
   readonly role: AgentRole;
   readonly resources: AgentResources;
   /** The owner's DM with this agent. */

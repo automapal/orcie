@@ -594,6 +594,20 @@ describe("agent create refusal codes", () => {
   });
 });
 
+describe("agent status in the agent list", () => {
+  it("shows idle and the time of the agent's last reply", async () => {
+    const s = await login();
+    let echo = (await j(await fetch(`${srv.url}/api/agents`, { headers: { cookie: s.cookie } }))).agents.find((a: any) => a.id === "echo");
+    expect(echo.status).toBe("idle");
+    expect(echo.lastReplyAt).toBeUndefined();
+    await post("/api/conversations/dm-echo/messages", { text: "hi", clientMessageId: "st1" }, s);
+    await srv.idle();
+    echo = (await j(await fetch(`${srv.url}/api/agents`, { headers: { cookie: s.cookie } }))).agents.find((a: any) => a.id === "echo");
+    expect(echo.status).toBe("idle");
+    expect(typeof echo.lastReplyAt).toBe("string");
+  });
+});
+
 describe("providers list", () => {
   it("lists the registered providers with their login state, owner only", async () => {
     expect((await fetch(`${srv.url}/api/providers`)).status).toBe(401);
