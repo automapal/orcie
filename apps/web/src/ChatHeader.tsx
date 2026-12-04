@@ -42,7 +42,9 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
       <div className="chat-heading">
         <h1 className="chat-title" data-testid="chat-title">{isRoom ? `#${conversation.title}` : conversation.title}
           {isRoom && (conversation as { archived?: boolean }).archived ? <span className="tag archived-tag" data-testid="room-archived">Archived</span> : null}
-          {!isRoom && agent?.web ? <span className="tag web-tag" data-testid="web-tag" title="Web access is on">Web</span> : null}</h1>
+          {!isRoom && agent?.web ? <span className="tag web-tag" data-testid="web-tag" title="Web access is on">Web</span> : null}
+          {!isRoom && (agent as { paused?: boolean } | undefined)?.paused ? <span className="tag paused-agent-tag" data-testid="agent-paused-tag" title="You paused this agent: nothing wakes it until you resume it">Paused</span> : null}
+          {!isRoom && !(agent as { paused?: boolean } | undefined)?.paused && (agent as { overLimit?: string } | undefined)?.overLimit ? <span className="tag paused-agent-tag" data-testid="agent-limit-tag" title="It reached a daily limit: it continues at 00:00 UTC or when you raise the limit">Daily limit reached</span> : null}</h1>
         <p className="chat-status" data-testid="conversation-status">
           {line ? <><StatusDot status={dot} /> {line}</> : null}
           {role ? <><span className="sep" aria-hidden="true"> · </span><span className="agent-role" data-testid="agent-role">{role}</span></> : null}

@@ -4,7 +4,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import type { AddressInfo } from "node:net";
-import { AUTONOMY_LEVELS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type RoutePolicy, type SessionBody } from "@orcie/contract";
+import { AUTONOMY_LEVELS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type AgentLimitsView, type RoutePolicy, type SessionBody } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
 import { FakeProvider, type ScriptedReply } from "../fake-provider.js";
@@ -22,6 +22,7 @@ import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
 import { cpus, totalmem } from "node:os";
 import { checkResourceChange, hostView, type HostResources } from "../../domain/resources.js";
+import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
 import { AGENT_MODELS, WEB_MEMORY_MB } from "@orcie/contract";
 import { agentNameKey, parseAddMember, parseCreateAgent, parseCreateRoom, parseUpdateAgent, parseUpdateRoom } from "../../domain/agents.js";
 import { createToolHandlers } from "../../domain/agent-tools.js";
@@ -239,14 +240,26 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // An agent as the API shows it: its live status from the router and the time of its last reply.
   const agentView = (a: AgentRow): AgentView => {
     const level = control.autonomy(a.id);
-    return { ...agentViewOf(a, router.status(a.id), store.lastReplyAt(a.id), router.workingIn(a.id)), ...(level !== "off" ? { autonomy: level } : {}) };
+    const stop = router.blocked(a.id);
+    return { ...agentViewOf(a, router.status(a.id), store.lastReplyAt(a.id), router.workingIn(a.id)), ...(level !== "off" ? { autonomy: level } : {}),
+      ...(stop === "paused" ? { paused: true as const } : stop ? { overLimit: stop } : {}) };
+  };
+  // Per-agent pause and daily limits (spec 06.2).
+  const limitsView = (a: AgentRow): AgentLimitsView => {
+    const now = clock.now();
+    const own = control.agentLimits(a.id), lim = effectiveLimits(own), used = control.usage(a.id, utcDay(now));
+    const level = control.autonomy(a.id), since = control.agentPausedSince(a.id);
+    const over = overLimit(used, lim);
+    return { agentId: a.id, autonomy: level, paused: since !== undefined, ...(since ? { pausedSince: since } : {}),
+      dailyTokens: own.dailyTokens, dailyActions: own.dailyActions, effectiveDailyTokens: lim.tokens, effectiveDailyActions: lim.actions,
+      usedTokens: used.tokens, usedActions: used.actions, resetsAt: nextReset(now), ...(over ? { overLimit: over } : {}) };
   };
   /** A system line in a room (member joined or left): stored and streamed, wakes nobody, not unread. */
   const roomLine = (roomId: string, text: string) => { store.append({ conversationId: roomId, senderId: "system", senderName: "System", senderRole: "system", text }); };
   const router = createRouter({ store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, reminders, control, activity, onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
   // Due reminders (spec 03.4): checked every 5 s against the server clock, and at once when a test moves the clock.
   const fireDue = () => { if (control.paused()) return; try { for (const r of reminders.due(clock.now())) router.remind(r); } catch (e) { console.error("reminders failed:", e instanceof Error ? e.message : "unknown error"); } };
-  const reminderTimer = setInterval(fireDue, 5000);
+  const reminderTimer = setInterval(() => { fireDue(); try { router.tick(); } catch (e) { console.error("limits check failed:", e instanceof Error ? e.message : "unknown error"); } }, 5000);
   reminderTimer.unref();
   fireDue(); // reminders that fell due while the server was down
   const registry = createRouteRegistry();
@@ -910,6 +923,47 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const before = control.setAutonomy(a.id, level);
           if (before !== level) audit.record({ kind: "agent.autonomy", agentId: a.id, detail: `${before} -> ${level}` }, clock.now());
           return send(res, 200, agentView(a));
+        }
+        case "GET /api/agents/:id/limits": {
+          const a = store.agents().find((x) => x.id === id);
+          return a ? send(res, 200, limitsView(a)) : notFound(res);
+        }
+        case "PUT /api/agents/:id/limits": {
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_limits" });
+          const a = store.agents().find((x) => x.id === id);
+          if (!a) return notFound(res);
+          const checked = checkLimitsBody(body.value);
+          if (!checked.ok) return send(res, 400, { error: checked.error, code: "bad_limits" });
+          const before = control.agentLimits(a.id);
+          const next = { dailyTokens: checked.value.dailyTokens !== undefined ? checked.value.dailyTokens : before.dailyTokens, dailyActions: checked.value.dailyActions !== undefined ? checked.value.dailyActions : before.dailyActions };
+          if (next.dailyTokens !== before.dailyTokens || next.dailyActions !== before.dailyActions) {
+            control.setAgentLimits(a.id, next);
+            const w = (l: typeof next) => `tokens ${l.dailyTokens ?? "default"}, actions ${l.dailyActions ?? "default"}`;
+            audit.record({ kind: "agent.limits", agentId: a.id, detail: `${w(before)} -> ${w(next)}` }, clock.now());
+            router.tick(); // a raised limit releases the agent
+          }
+          return send(res, 200, limitsView(a));
+        }
+        case "POST /api/agents/:id/pause":
+        case "POST /api/agents/:id/resume": {
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const b = body.value;
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).length > 0) return send(res, 400, { error: "send {}" });
+          const a = store.agents().find((x) => x.id === id);
+          if (!a) return notFound(res);
+          const on = key.endsWith("/pause");
+          if (control.setAgentPaused(a.id, on, clock.now())) {
+            if (on) {
+              const n = router.pauseAgent(a.id);
+              audit.record({ kind: "agent.pause", agentId: a.id, detail: `cancelled ${n} running turn(s)` }, clock.now());
+            } else {
+              audit.record({ kind: "agent.resume", agentId: a.id, detail: "resumed" }, clock.now());
+              router.wakeAgent(a.id);
+            }
+          }
+          return send(res, 200, limitsView(a));
         }
         case "GET /api/resources": return send(res, 200, hostView(await engineSize()));
         case "GET /api/models": return send(res, 200, { models: AGENT_MODELS });

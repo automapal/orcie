@@ -93,6 +93,16 @@ export interface ControlStore {
   autonomy(agentId: string): AutonomyLevel;
   /** Returns the level before. */
   setAutonomy(agentId: string, level: AutonomyLevel): AutonomyLevel;
+  /** Per-agent pause (spec 06.2): when it was paused, or undefined. Stored, so it survives a restart. */
+  agentPausedSince(agentId: string): string | undefined;
+  /** True when it changed. */
+  setAgentPaused(agentId: string, on: boolean, now: Date): boolean;
+  /** The owner's own daily limits; null means the default. */
+  agentLimits(agentId: string): { dailyTokens: number | null; dailyActions: number | null };
+  setAgentLimits(agentId: string, l: { dailyTokens: number | null; dailyActions: number | null }): void;
+  /** Usage on one UTC day ("YYYY-MM-DD"). */
+  usage(agentId: string, day: string): { tokens: number; actions: number };
+  addUsage(agentId: string, day: string, tokens: number, actions: number): void;
 }
 
 /** Reminders and promises (spec 03.3-03.4, U7). `agentId` on an end call limits it to that agent's own (agent tools). */

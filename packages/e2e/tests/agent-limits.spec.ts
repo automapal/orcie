@@ -8,14 +8,12 @@ import { CSRF, PORT, raw, serviceToken, signInAsOwner } from "./helpers";
 //   D42: pause and limits apply to every agent, autonomy off included; changing autonomy does not lift a pause. Audit kinds agent.pause, agent.resume, agent.limits; repeats write
 //   nothing. At or over a limit no turn starts and the DM gets one system notice; an action is one tool call, checked during
 //   the turn too (cancelled, nothing posted, message stays unread); a raised limit or resume wakes the agent.
-// Marked as expected to fail until the step lands; remove the beforeEach test.fail line in that commit.
-const PENDING = "per-agent pause and daily limits not on main yet";
 
 const control = (method: string, route: string, body?: unknown) => raw(method, route, { authorization: `Bearer ${serviceToken()}` }, body === undefined ? undefined : JSON.stringify(body));
 const letters = () => Array.from({ length: 8 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
 let csrf = "";
 
-type Msg = { seq: number; senderId: string; text: string; kind?: string };
+type Msg = { seq: number; senderId: string; senderRole: string; text: string };
 const messages = async (r: APIRequestContext, id: string) => ((await (await r.get(`/api/conversations/${id}/messages`)).json()) as { messages: Msg[] }).messages;
 const turns = async () => (JSON.parse((await control("GET", "/api/test/turns")).body) as { turns: Array<{ agentId: string }> }).turns;
 const turnsOf = async (id: string) => (await turns()).filter((t) => t.agentId === id).length;
@@ -41,7 +39,6 @@ test.describe("per-agent pause and daily limits (06.2)", () => {
   test.beforeAll(nextHour);
   test.afterAll(nextHour);
   test.beforeEach(async ({ request }) => {
-    test.fail(true, PENDING);
     csrf = (await signInAsOwner(request)).csrfToken;
     expect((await control("POST", "/api/test/reset")).status).toBe(200);
   });
@@ -162,7 +159,7 @@ test.describe("per-agent pause and daily limits (06.2)", () => {
     await say(request, a.dmId, `more ${letters()}`);
     await new Promise((r) => setTimeout(r, 1500));
     expect(await turnsOf(a.id), "no turn starts while over the limit").toBe(started);
-    const notices = (await messages(request, a.dmId)).filter((m) => m.senderId !== a.id && /limit/i.test(m.text) && m.kind === "system");
+    const notices = (await messages(request, a.dmId)).filter((m) => m.senderId !== a.id && /limit/i.test(m.text) && m.senderRole === "system");
     expect(notices.length, "one system notice, not one per message").toBe(1);
     expect((await request.put(`/api/agents/${a.id}/limits`, { data: { dailyActions: null }, headers: { [CSRF]: csrf } })).status()).toBe(200);
     await expect.poll(() => replies(request, a), { timeout: 10_000 }).toBe(1);

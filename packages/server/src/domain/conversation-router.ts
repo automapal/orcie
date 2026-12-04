@@ -1,4 +1,5 @@
 import type { ReminderView } from "@orcie/contract";
+import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js";
 import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, MemoryStore, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler } from "../ports.js";
 import type { AgentContainers } from "./agent-containers.js";
 import { wakeTargets } from "./addressing.js";
@@ -60,6 +61,14 @@ export interface Router {
   hold(agentId: string): boolean;
   /** Ends a hold. The agent gets a turn wherever it has unseen messages (a rolled-back lay-off loses nothing). */
   release(agentId: string): void;
+  /** Per-agent pause (spec 06.2): cancels the agent's running and queued turns; returns how many running turns were cancelled. */
+  pauseAgent(agentId: string): number;
+  /** Wakes the agent once in each conversation with unseen messages (resume, a raised limit, a new day). */
+  wakeAgent(agentId: string): void;
+  /** Wakes agents a limit stopped once the limit no longer applies (a new UTC day). Call on a timer. */
+  tick(): void;
+  /** What stops the agent now: its own pause, or a daily limit (every agent, D42). */
+  blocked(agentId: string): "paused" | "tokens" | "actions" | undefined;
 }
 
 export function createRouter(d: RouterDeps): Router {
@@ -80,9 +89,35 @@ export function createRouter(d: RouterDeps): Router {
     d.store.append({ conversationId, senderId: "system", senderName: "System", senderRole: "system", text });
   };
 
+  // Per-agent pause and daily limits (spec 06.2, D42): every agent, whatever its autonomy.
+  const overBudget = new Set<string>(); // agents a limit stopped, woken by tick() when it no longer applies
+  function limitState(agentId: string) {
+    const c = d.control!;
+    const lim = effectiveLimits(c.agentLimits(agentId));
+    const used = c.usage(agentId, utcDay(d.clock.now()));
+    return { lim, used, over: overLimit(used, lim) };
+  }
+  function blocked(agentId: string): "paused" | "tokens" | "actions" | undefined {
+    const c = d.control;
+    if (!c) return undefined;
+    if (c.agentPausedSince(agentId) !== undefined) return "paused"; // every agent, autonomy off included (D42)
+    return limitState(agentId).over;
+  }
+  function limitNotice(agentId: string, which: "tokens" | "actions") {
+    const agent = d.store.agent(agentId);
+    if (!agent) return;
+    overBudget.add(agentId);
+    const { lim } = limitState(agentId);
+    const what = which === "tokens" ? `daily token limit (${lim.tokens.toLocaleString("en-US")})` : `daily action limit (${lim.actions.toLocaleString("en-US")} tool calls)`;
+    notice(agent.dmId, `${agent.name} reached its ${what} for ${utcDay(d.clock.now())} and stopped. It continues at 00:00 UTC, or when you raise the limit.`);
+  }
+
   async function runTurn(agentId: string, conversationId: string, asked: boolean) {
     if (d.control?.paused()) return; // paused: the messages stay unseen and are delivered on resume
     if (held.has(agentId)) return; // being laid off: the messages stay unseen and are delivered if the lay-off rolls back
+    const stop = blocked(agentId);
+    if (stop === "paused") return; // the owner paused this agent: delivered on resume
+    if (stop) { limitNotice(agentId, stop); return; } // a daily limit: delivered on a new day, a raised limit or resume
     const agent: AgentRow | undefined = d.store.agent(agentId);
     const kind = d.delivery.kind(conversationId);
     if (!agent || !kind) return;
@@ -131,6 +166,23 @@ export function createRouter(d: RouterDeps): Router {
       const inner = d.toolsFor?.(ctx);
       const handler = inner ? turnGate.wrap(inner) : undefined;
       let text = "";
+      // Usage (spec 06.2): tokens as the runtime reports them, else estimated; one action per tool call, checked as it happens.
+      const day = utcDay(d.clock.now());
+      let sawUsage = false;
+      const cancelForActions = () => { if (!abort.signal.aborted) { abort.abort(); limitNotice(agentId, "actions"); } };
+      /** Before a platform tool call: at the action limit the call is refused and the turn cancelled; else it is counted. */
+      const takeAction = (): boolean => {
+        if (abort.signal.aborted) return false;
+        if (blocked(agentId) === "actions") { cancelForActions(); return false; }
+        d.control?.addUsage(agentId, day, 0, 1);
+        return true;
+      };
+      /** The provider's own tools are reported after they ran: count, then stop the turn if that reached the limit. */
+      const countRanAction = () => {
+        if (abort.signal.aborted) return;
+        d.control?.addUsage(agentId, day, 0, 1);
+        if (blocked(agentId) === "actions") cancelForActions();
+      };
       // Live activity for the owner (web-ui design §8.3): one item per tool call, started and ended; the summary never holds output.
       const turnKey = globalThis.crypto.randomUUID().slice(0, 8);
       let itemN = 0; let completed = false; let streamItem: string | undefined;
@@ -162,6 +214,7 @@ export function createRouter(d: RouterDeps): Router {
           ...(handler ? {
             onToolCall: async (n: string, a: unknown) => {
               usedTools = true;
+              if (!takeAction()) throw new Error("the daily action limit was reached; this turn is cancelled");
               const id = startItem(n, a);
               try { const r = await handler(n, a); endItem(id, true); return r; } catch (e) { endItem(id, false); throw e; }
             },
@@ -178,14 +231,17 @@ export function createRouter(d: RouterDeps): Router {
           // The provider's own tools (files, shell) are reported in the stream with no end: each one ends when the next event comes.
           if (ev.type !== "usage") { endItem(streamItem, true); streamItem = undefined; }
           if (ev.type === "text") text += ev.text;
+          else if (ev.type === "usage") { sawUsage = true; d.control?.addUsage(agentId, day, (ev.inputTokens || 0) + (ev.outputTokens || 0), 0); }
           else if (ev.type === "tool") {
             usedTools = true;
+            if (!isPlatformToolEvent(ev.name)) countRanAction();
             if (isWebTool(ev.name)) { taintNow(); streamItem = startItem(ev.name, undefined, webSummary(ev.name, ev.host)); }
             else if (!isPlatformToolEvent(ev.name)) streamItem = startItem(ev.name);
           }
         }
         if (!abort.signal.aborted) { d.sessions.put(agentId, conversationId, await turn.session, false, hash); completed = true; }
       } finally {
+        if (!sawUsage) d.control?.addUsage(agentId, day, estimateTokens(prompt.length + text.length), 0);
         if (lateTaint) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
         turnGate.end();
         for (const id of [...openItems]) endItem(id, completed); // stopped or failed: whatever is still open ends, not ok
@@ -217,7 +273,7 @@ export function createRouter(d: RouterDeps): Router {
   });
 
   function post(agentId: string, conversationId: string, text: string, tainted: boolean, agent = d.store.agent(agentId), onSeq?: (seq: number) => void): boolean {
-    if (!agent || d.control?.paused() || held.has(agentId)) return false;
+    if (!agent || d.control?.paused() || held.has(agentId) || blocked(agentId) === "paused") return false;
     if (!d.delivery.members(conversationId).some((a) => a.id === agentId)) return false; // laid off, removed, or the room was archived mid-turn
     // A message written while handling tainted input is itself tainted, in this turn or any other turn of the agent (spec 04.5).
     const r = d.store.append({ conversationId, senderId: agent.id, senderName: agent.name, senderRole: "agent", text, tainted: tainted || agentTainted(agentId) });
@@ -277,6 +333,28 @@ export function createRouter(d: RouterDeps): Router {
     resumeAll() {
       for (const c of d.store.conversations()) {
         for (const m of d.delivery.members(c.id)) if (d.delivery.unseen(m.id, c.id, 1).length > 0) scheduler.wake(m.id, c.id, c.kind === "owner-dm");
+      }
+    },
+    blocked,
+    pauseAgent(agentId) {
+      scheduler.cancel(agentId);
+      let n = 0;
+      for (const a of [...(aborts.get(agentId) ?? [])]) { a.abort(); n++; }
+      return n;
+    },
+    wakeAgent(agentId) {
+      if (d.control?.paused() || held.has(agentId)) return;
+      overBudget.delete(agentId);
+      for (const c of d.store.conversations()) {
+        if (d.delivery.members(c.id).some((m) => m.id === agentId) && d.delivery.unseen(agentId, c.id, 1).length > 0) scheduler.wake(agentId, c.id, c.kind === "owner-dm");
+      }
+    },
+    tick() {
+      for (const id of [...overBudget]) {
+        const b = blocked(id);
+        if (b === "tokens" || b === "actions") continue;
+        overBudget.delete(id);
+        if (b === undefined) this.wakeAgent(id);
       }
     },
     hold(agentId) {

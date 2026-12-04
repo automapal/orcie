@@ -33,3 +33,49 @@ export interface PauseState {
 export type AutonomyRefusal = "not_available";
 
 export const AUTONOMY_LEVELS: readonly AutonomyLevel[] = ["off", "supervised", "autonomous"];
+
+// Per-agent pause and daily limits (spec 06.2; legacy "Pause and daily limits"). They apply to every agent, autonomy off included
+// (D42); changing autonomy never lifts a pause. Pause all is separate and also covers every agent (D41).
+
+export const AGENT_LIMIT_DEFAULTS = { dailyTokens: 5_000_000, dailyActions: 1_000 } as const;
+export const AGENT_LIMIT_BOUNDS = { tokensMin: 1_000, tokensMax: 100_000_000, actionsMin: 1, actionsMax: 100_000 } as const;
+
+/**
+ * GET /api/agents/:id/limits, owner only (2FA-passed session). `dailyTokens` and `dailyActions` are the owner's own values, null
+ * when the default applies. Usage is for the current UTC day; `resetsAt` is the next 00:00 UTC. `overLimit` says which limit
+ * stops the agent now (absent when none does).
+ */
+export interface AgentLimitsView {
+  readonly agentId: string;
+  readonly autonomy: AutonomyLevel;
+  readonly paused: boolean;
+  readonly pausedSince?: string;
+  readonly dailyTokens: number | null;
+  readonly dailyActions: number | null;
+  readonly effectiveDailyTokens: number;
+  readonly effectiveDailyActions: number;
+  readonly usedTokens: number;
+  readonly usedActions: number;
+  readonly resetsAt: string;
+  readonly overLimit?: "tokens" | "actions";
+}
+
+/**
+ * PUT /api/agents/:id/limits, owner only, CSRF. Closed body, at least one field; each a whole number inside AGENT_LIMIT_BOUNDS, or
+ * null for the default. A real change is audited once (agent.limits, from -> to); the same values again write nothing. A raised
+ * limit wakes the agent where it has unread messages. 400 bad_limits; 404 for an unknown or laid-off agent.
+ */
+export interface SetAgentLimitsBody { readonly dailyTokens?: number | null; readonly dailyActions?: number | null }
+
+// POST /api/agents/:id/pause  {} owner only, CSRF -> AgentLimitsView. Cancels the agent's running and queued turns (nothing from
+//   them is posted, their messages stay unread); while paused nothing wakes it and its posts are refused. Stored, so it survives
+//   a restart. Any autonomy level (D42). A repeat is a no-op (not audited). Audited as agent.pause.
+// POST /api/agents/:id/resume {} owner only, CSRF -> AgentLimitsView. Wakes the agent once in each conversation with unread
+//   messages (reminder notes that came due while paused are among them). Does nothing while Pause all is on, and a global resume
+//   never lifts a per-agent pause. Audited as agent.resume.
+// Limits: tokens = input + output as reported by the runtime, else estimated at 4 characters per token; an action is one tool
+//   call. At or over a limit no turn starts and one system notice goes to the agent's DM naming the limit and the reset; actions
+//   are also checked mid-turn (the turn is cancelled, nothing posted, the message stays unread). A new UTC day, a raised limit or
+//   resume wakes the agent. The token check is at turn start only, so a turn can overshoot; the action cap is the reliable one.
+// Audit kinds: agent.pause, agent.resume, agent.limits.
+export type AgentLimitsRefusal = "bad_limits";

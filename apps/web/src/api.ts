@@ -2,7 +2,7 @@
 // everywhere: ids are validated before they reach a path, writes carry the anti-forgery token
 // (from the session body, never a URL), and a 401 anywhere means signed out.
 import {
-  AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, REQUEST_LIMITS, type ResourceHostView, type PromiseView, type ReminderView,
+  AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
   type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
@@ -59,6 +59,27 @@ export function normalizeAgent(a: AgentView): AgentView {
     org: normalizeOrg((a as { org?: unknown }).org),
     autonomy: normalizeAutonomy((a as { autonomy?: unknown }).autonomy),
     workingIn: Array.isArray(w) ? w.filter((x): x is string => typeof x === "string" && isValidId(x)) : [],
+    paused: (a as { paused?: unknown }).paused === true ? true : undefined,
+    overLimit: ["tokens", "actions"].includes((a as { overLimit?: unknown }).overLimit as string) ? (a as { overLimit: "tokens" | "actions" }).overLimit : undefined,
+  } as AgentView;
+}
+
+/** Per-agent limits (spec 06.2) as the page may trust them; undefined when the answer is unusable. */
+export function normalizeLimits(v: unknown): AgentLimitsView | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const r = v as Record<string, unknown>;
+  const n = (x: unknown) => typeof x === "number" && Number.isSafeInteger(x) && x >= 0;
+  const nn = (x: unknown) => x === null || (n(x) && (x as number) > 0);
+  if (typeof r["agentId"] !== "string" || !isValidId(r["agentId"]) || typeof r["paused"] !== "boolean") return undefined;
+  if (!nn(r["dailyTokens"]) || !nn(r["dailyActions"]) || !n(r["effectiveDailyTokens"]) || !n(r["effectiveDailyActions"]) || !n(r["usedTokens"]) || !n(r["usedActions"])) return undefined;
+  if (typeof r["resetsAt"] !== "string" || Number.isNaN(Date.parse(r["resetsAt"]))) return undefined;
+  return {
+    agentId: r["agentId"], autonomy: normalizeAutonomy(r["autonomy"]) ?? "off", paused: r["paused"],
+    ...(typeof r["pausedSince"] === "string" && !Number.isNaN(Date.parse(r["pausedSince"])) ? { pausedSince: r["pausedSince"] } : {}),
+    dailyTokens: r["dailyTokens"] as number | null, dailyActions: r["dailyActions"] as number | null,
+    effectiveDailyTokens: r["effectiveDailyTokens"] as number, effectiveDailyActions: r["effectiveDailyActions"] as number,
+    usedTokens: r["usedTokens"] as number, usedActions: r["usedActions"] as number, resetsAt: r["resetsAt"],
+    ...(r["overLimit"] === "tokens" || r["overLimit"] === "actions" ? { overLimit: r["overLimit"] } : {}),
   };
 }
 
@@ -496,6 +517,30 @@ export class Api {
   async setAutonomy(agentId: string, level: AutonomyLevel): Promise<void> {
     if (level !== "off" && level !== "supervised" && level !== "autonomous") throw new Error("invalid level");
     await this.call("PUT", `/api/agents/${Api.id(agentId)}/autonomy`, { level });
+  }
+  /** Owner only (spec 06.2): the agent's pause, daily limits and today's usage. */
+  async agentLimits(agentId: string): Promise<AgentLimitsView> {
+    const v = normalizeLimits(await this.call("GET", `/api/agents/${Api.id(agentId)}/limits`));
+    if (!v) throw new Error("bad response");
+    return v;
+  }
+  async setAgentLimits(agentId: string, l: { dailyTokens?: number | null; dailyActions?: number | null }): Promise<AgentLimitsView> {
+    const body: Record<string, number | null> = {};
+    for (const k of ["dailyTokens", "dailyActions"] as const) {
+      const v = l[k];
+      if (v === undefined) continue;
+      if (v !== null && (!Number.isSafeInteger(v) || v < 1)) throw new Error("invalid limit");
+      body[k] = v;
+    }
+    if (Object.keys(body).length === 0) throw new Error("nothing to change");
+    const v = normalizeLimits(await this.call("PUT", `/api/agents/${Api.id(agentId)}/limits`, body));
+    if (!v) throw new Error("bad response");
+    return v;
+  }
+  async pauseAgent(agentId: string, on: boolean): Promise<AgentLimitsView> {
+    const v = normalizeLimits(await this.call("POST", `/api/agents/${Api.id(agentId)}/${on ? "pause" : "resume"}`, {}));
+    if (!v) throw new Error("bad response");
+    return v;
   }
   /** Owner only (R): the engine's totals, the bounds for one agent, and presets. Unusable answers become undefined. */
   async resourceHost(): Promise<ResourceHostView | undefined> {

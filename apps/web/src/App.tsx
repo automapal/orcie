@@ -522,7 +522,12 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   }
   const loadResources = async () => { const [host, models] = await Promise.all([api.resourceHost(), api.models()]); return { host, models }; };
   const sizeOf = (a: { resources?: { cpus: number; memoryMb: number }; model?: string }) => (a.resources && a.model ? { cpus: a.resources.cpus, memoryMb: a.resources.memoryMb, model: a.model } : undefined);
-  const menuActions = { onRestart: restartAgent, onLayoff: layoffAgent, onReminders: (id: string) => openReminders(id), onAutonomy: setAutonomy, onResources: setResources, loadResources };
+  const menuActions = { onRestart: restartAgent, onLayoff: layoffAgent, onReminders: (id: string) => openReminders(id), onAutonomy: setAutonomy, onResources: setResources, loadResources,
+    limits: {
+      load: (id: string) => api.agentLimits(id),
+      save: async (id: string, l: { dailyTokens?: number | null; dailyActions?: number | null }) => { const v = await api.setAgentLimits(id, l); void loadAgents(); return v; },
+      pause: async (id: string, on: boolean) => { const v = await api.pauseAgent(id, on); void loadAgents(); return v; },
+    } };
   function openFirstRoom() {
     const r = roomsWithAgents.find((c) => c.lastSeq === 0) ?? roomsWithAgents[0];
     if (r) open(r);
