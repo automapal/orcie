@@ -1,0 +1,45 @@
+# Install without a clone: release package and Homebrew tap
+
+Status: agreed with the owner. The tap stays private until the owner decides to publish.
+
+## Goal
+
+```
+brew install automapal/tap/orcie
+orcie setup        # checks Docker, signs in to Claude, starts, prints a sign-in link
+orcie up | down | status | signin | provider …
+```
+
+No clone, no `npm install`, no build on the user's machine. Docker Desktop (or another Docker engine) is still required, because every agent runs in its own container.
+
+## Pieces
+
+1. **Release package** (`orcie-<version>.tar.gz`, built in CI on a version tag):
+   - the built server, web app and contract, plus production `node_modules` only;
+   - the `orcie` command as `bin/orcie`;
+   - the agent image is built locally on first `setup` from the Dockerfile in the package, as today. Publishing a prebuilt image to a registry is a later, separate owner decision.
+   - attached to a GitHub release, with its SHA-256 in the release notes.
+2. **The `orcie` command works from an installed package**, not only from a clone:
+   - it never runs `npm install` or a build when it finds a prebuilt package (a `RELEASE` marker file next to it);
+   - from a clone it behaves exactly as `./orcie` does now.
+3. **Data folder outside the package**, so upgrades never touch it:
+   - macOS: `~/Library/Application Support/automapal-orcie/<workspace>`;
+   - Linux: `$XDG_DATA_HOME/automapal-orcie/<workspace>` (default `~/.local/share/…`);
+   - `ORCIE_DATA_DIR` still overrides it; a clone keeps using `.data/local`.
+   - It must never be a dot-folder that another tool already uses in the home directory.
+4. **Homebrew tap** in the repo `automapal/homebrew-tap`, holding `Formula/orcie.rb`:
+   - `depends_on "node@22"`; installs the package into `libexec` and links `bin/orcie`;
+   - a `test do` block that runs `orcie help`;
+   - CI in the main repo opens a pull request on the tap with the new URL and SHA-256 for each release.
+5. **Upgrades:** `brew upgrade orcie`, then `orcie up` restarts the server on the new version. The database migrates on start, as it does now. `down` before upgrading is recommended, but not required.
+
+## Acceptance
+
+- On a Mac with Docker and no clone: `brew install automapal/tap/orcie && orcie setup` reaches a working DM with HR.
+- `brew upgrade` keeps conversations, agents, memory and sign-ins.
+- `brew uninstall orcie` leaves the data folder in place and says where it is.
+- The package contains no tests, fixtures, `.data`, source maps with local paths, or development dependencies.
+
+## Blocked on the owner
+
+The tap and the release files must be public for anyone else to install. Until the owner decides to publish, both stay private, and only machines signed in to GitHub with access can test them.
