@@ -97,7 +97,10 @@ test.describe("B2 sidecar: container, listeners and egress (real Docker)", () =>
   test("each sidecar: only 127.0.0.1:9223 listens on TCP, and no Chromium runs with --no-sandbox", () => {
     for (const id of sidecars) {
       const tcp = inside(id, `const fs=require("fs");const rows=[...fs.readFileSync("/proc/net/tcp","utf8").split("\\n").slice(1),...(fs.existsSync("/proc/net/tcp6")?fs.readFileSync("/proc/net/tcp6","utf8").split("\\n").slice(1):[])].map(l=>l.trim().split(/\\s+/)).filter(c=>c[3]==="0A").map(c=>c[1]);console.log(JSON.stringify(rows))`);
-      expect(JSON.parse(tcp ?? "null"), id).toEqual(["0100007F:240F"]);
+      // 127.0.0.1:9223 is 0100007F:2407. Docker's embedded resolver (127.0.0.11, 0B00007F:<random>) is in every container on a
+      // user-defined network; it isn't ours and only answers names on that network (the no-route check covers resolution).
+      const rows = (JSON.parse(tcp ?? "null") as string[]).filter((r) => !r.startsWith("0B00007F:"));
+      expect(rows, id).toEqual(["0100007F:2407"]);
       const cmdlines = inside(id, `const fs=require("fs");console.log(fs.readdirSync("/proc").filter(p=>/^\\d+$/.test(p)).map(p=>{try{return fs.readFileSync("/proc/"+p+"/cmdline","utf8").split("\\0").join(" ")}catch{return ""}}).join("\\n"))`) ?? "";
       expect(cmdlines).toMatch(/chrom/i);
       expect(cmdlines).not.toMatch(/--no-sandbox/);
