@@ -1,5 +1,6 @@
 import { request } from "node:http";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { keyPath, ownerSession } from "./browser-auth.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
@@ -44,10 +45,11 @@ let dir = ""; let srv: RunningServer | undefined;
 afterEach(async () => { await srv?.stop(); srv = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); });
 
 function fakes() {
-  const st = { holder: "agent" as "agent" | "human", received: [] as Buffer[], opened: 0, closed: 0, pipes: [] as Array<(d: Buffer) => void> };
+  const st = { down: false, holder: "agent" as "agent" | "human", received: [] as Buffer[], opened: 0, closed: 0, pipes: [] as Array<(d: Buffer) => void> };
   const containers = {
     useBrowser: () => undefined, useLimits: () => undefined, ensure: async () => undefined, stopBrowser: async () => undefined,
     browserControl: async (_id: string, c: Record<string, unknown>) => {
+      if (st.down) return undefined;
       if (c["cmd"] === "take") st.holder = "human";
       if (c["cmd"] === "release") st.holder = "agent";
       return { running: true, control: { holder: st.holder, since: 1, pending: false }, session: 1 };
@@ -66,13 +68,11 @@ function fakes() {
   return { st, containers };
 }
 
-async function boot() {
+async function boot(enroll = true) {
   dir = mkdtempSync(join(tmpdir(), "orcie-live-"));
   const f = fakes();
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, containers: f.containers, browserAvailable: true });
-  const l = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` }, body: JSON.stringify({ as: "owner" }) });
-  const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
-  const csrf = (await (await fetch(`${srv.url}/api/session`, { headers: { cookie } })).json() as { csrfToken: string }).csrfToken;
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, containers: f.containers, browserAvailable: true, serverKeyPath: keyPath() });
+  const { cookie, csrf } = await ownerSession(srv.url, dir, enroll);
   const call = (method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   await call("POST", "/api/agents", { name: "Cy", providerId: "fake", web: true, browser: true });
   return { ...f, cookie, call, host: new URL(srv.url).host };
@@ -145,6 +145,43 @@ describe("the live view over WebSocket (B3)", () => {
     // A message type the filter doesn't know ends the view.
     b.send(HS); b.send(Buffer.from([9, 9, 9])); await tick();
     expect(b.closeCode).toBe(1008);
+  });
+
+  it("needs 2FA set up and passed, even when the gate doesn't require it yet (QA on ba5f01c)", async () => {
+    const { cookie, host } = await boot(false);
+    expect((await open(`${srv!.url}/api/agents/cy/browser/live`, { cookie, origin: `http://${host}` })).status).toBe(403);
+  });
+
+  it("fails closed: when the sidecar stops answering, input is dropped even if the owner held control", async () => {
+    const { cookie, host, call, st } = await boot();
+    const a = await open(`${srv!.url}/api/agents/cy/browser/live`, { cookie, origin: `http://${host}` });
+    a.send(HS);
+    await call("POST", "/api/agents/cy/browser/take", {});
+    st.received.length = 0;
+    a.send(KEY); await tick();
+    expect(Buffer.concat(st.received)).toEqual(KEY);
+    st.down = true; st.received.length = 0;
+    await tick(1700); // the view's 1.5 s check gets no answer
+    a.send(PTR); await tick();
+    expect(st.received.filter((b) => b[0] === 5 && b[1] !== 0)).toEqual([]); // the owner's pointer is dropped
+  });
+
+  it("lets go of held keys and buttons when control goes back to the agent, from any tab (QA on ba5f01c)", async () => {
+    const { cookie, host, call, st } = await boot();
+    const a = await open(`${srv!.url}/api/agents/cy/browser/live`, { cookie, origin: `http://${host}` });
+    a.send(HS);
+    await call("POST", "/api/agents/cy/browser/take", {});
+    const ctrlDown = Buffer.from([4, 1, 0, 0, 0, 0, 0xff, 0xe3]); // Control_L down
+    const btnDown = Buffer.from([5, 1, 0, 20, 0, 30]);
+    a.send(Buffer.concat([ctrlDown, btnDown])); await tick();
+    st.received.length = 0;
+    await call("POST", "/api/agents/cy/browser/release", {}); // over HTTP, not from the view's own code
+    await tick();
+    expect(Buffer.concat(st.received)).toEqual(Buffer.concat([Buffer.from([4, 0, 0, 0, 0, 0, 0xff, 0xe3]), Buffer.from([5, 0, 0, 20, 0, 30])]));
+    // Nothing left to release a second time.
+    st.received.length = 0;
+    await call("POST", "/api/agents/cy/browser/take", {}); await call("POST", "/api/agents/cy/browser/release", {}); await tick();
+    expect(st.received).toEqual([]);
   });
 
   it("ends the view when the owner signs out", async () => {

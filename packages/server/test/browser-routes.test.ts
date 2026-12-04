@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { keyPath, ownerSession } from "./browser-auth.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -33,13 +34,11 @@ function sidecar() {
   return { s, containers };
 }
 
-async function boot(available = true) {
+async function boot(available = true, enroll = true) {
   dir = mkdtempSync(join(tmpdir(), "orcie-brr-"));
   const sc = sidecar();
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, containers: sc.containers, browserAvailable: available });
-  const l = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` }, body: JSON.stringify({ as: "owner" }) });
-  const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
-  const csrf = (await (await fetch(`${srv.url}/api/session`, { headers: { cookie } })).json() as { csrfToken: string }).csrfToken;
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, containers: sc.containers, browserAvailable: available, serverKeyPath: keyPath() });
+  const { cookie, csrf } = await ownerSession(srv.url, dir, enroll);
   const call = (method: string, path: string, body?: unknown, extra: Record<string, string> = {}) =>
     fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf, ...extra }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   return { sc, call, cookie };
@@ -94,6 +93,36 @@ describe("browser routes (B3)", () => {
     expect(sc.s.calls).toEqual([]);
   });
 
+  it("controlling or watching needs 2FA set up and passed, even when the gate doesn't require it yet (QA on ca26f1b); state stays open", async () => {
+    const { sc, call } = await boot(true, false);
+    await call("POST", "/api/agents", { name: "Cy", providerId: "fake", web: true, browser: true });
+    expect((await call("GET", "/api/agents/cy/browser")).status).toBe(200);
+    for (const [m, p, b] of [["POST", "/take", {}], ["POST", "/release", {}], ["POST", "/type", { text: "x" }], ["POST", "/restart", {}], ["GET", "/screenshot", undefined]] as const) {
+      const r = await call(m, `/api/agents/cy/browser${p}`, b);
+      expect([p, r.status, (await r.json() as { code: string }).code]).toEqual([p, 403, "2fa_required"]);
+    }
+    expect(sc.s.calls.filter((c) => c !== "state")).toEqual([]);
+  });
+
+  it("a sidecar's out-of-range since can't crash the server (QA on ca26f1b)", async () => {
+    const { sc, call, cookie } = await boot();
+    await call("POST", "/api/agents", { name: "Cy", providerId: "fake", web: true, browser: true });
+    let polled = 0;
+    (sc.containers as unknown as { browserControl: unknown }).browserControl = async () => { polled++; return { running: true, control: { holder: "agent", since: 1e300 }, session: 1 }; };
+    const r = await call("GET", "/api/agents/cy/browser");
+    expect(r.status).toBe(200);
+    expect((await r.json() as { since: string }).since).toBe(new Date(0).toISOString());
+    // The owner stream's poll gets the same answer and the server keeps answering.
+    const ctl = new AbortController();
+    const es = await fetch(`${srv!.url}/api/events`, { headers: { cookie }, signal: ctl.signal });
+    expect(es.status).toBe(200);
+    const before = polled;
+    await new Promise((res) => setTimeout(res, 2300));
+    expect(polled).toBeGreaterThan(before); // the poll ran on that answer
+    expect((await call("GET", "/api/agents/cy/browser")).status).toBe(200);
+    ctl.abort();
+  });
+
   it("browserStateOf keeps only checked fields: a hostile host, title, reason or session is dropped or bounded", () => {
     const st = browserStateOf({ running: true, host: "evil.com/../x", title: "\u0000".repeat(5), session: -1, active: "yes", control: { holder: "root", since: "now", pending: true, reason: "r".repeat(600) } })!;
     expect(st.host).toBeUndefined();
@@ -102,6 +131,8 @@ describe("browser routes (B3)", () => {
     expect(st.holder).toBe("agent");
     expect(st.helpReason).toHaveLength(500);
     expect(st.active).toBe(true); // help pending
+    for (const since of [1e300, -5, 1.5, Number.NaN, 8.64e15 + 1]) expect(browserStateOf({ control: { since } })!.since).toBe(new Date(0).toISOString());
+    expect(browserStateOf({ control: { since: 8.64e15 } })!.since).toBe(new Date(8.64e15).toISOString());
     expect(browserStateOf("x")).toBeUndefined();
     expect(browserStateOf([1])).toBeUndefined();
   });

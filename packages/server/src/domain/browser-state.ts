@@ -19,7 +19,8 @@ export function browserStateOf(raw: unknown): (BrowserState & { readonly running
   const r = raw as Record<string, unknown>;
   const c = (typeof r["control"] === "object" && r["control"] !== null ? r["control"] : {}) as Record<string, unknown>;
   const holder = c["holder"] === "human" ? "owner" : "agent";
-  const sinceMs = typeof c["since"] === "number" && Number.isFinite(c["since"]) && c["since"] > 0 ? c["since"] : 0;
+  // Bounded to what a Date can hold (QA on ca26f1b): 1e300 would make toISOString throw.
+  const sinceMs = typeof c["since"] === "number" && Number.isSafeInteger(c["since"]) && c["since"] > 0 && c["since"] <= 8.64e15 ? c["since"] : 0;
   const pending = c["pending"] === true;
   const host = typeof r["host"] === "string" && HOST.test(r["host"].toLowerCase()) ? r["host"].toLowerCase() : undefined;
   const title = cleanText(r["title"], 200);
