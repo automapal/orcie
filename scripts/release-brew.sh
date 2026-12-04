@@ -44,9 +44,13 @@ if ! "$work/src/tools/check-release-package.sh" "$work/pkg"; then echo "The pack
 ( cd "$work/rel" && git rm -rq . && cp -R "$work/pkg/." . && printf '%s\n%s\n' "$ver" "$sha" > RELEASE \
   && git add -A && git commit -q -s -m "orcie $ver (built from $SRC_REPO $short)" \
   && git tag "v$ver" && git push -q origin HEAD:main "v$ver" )
+# The cask pins the release commit as well as the tag: Homebrew refuses the download if the tag was moved since.
+rel_sha="$(cd "$work/rel" && git rev-parse HEAD)"
 git worktree remove --force "$work/src"
 
 gh repo clone "$TAP_REPO" "$work/tap" -- -q
-( cd "$work/tap" && sed -i.bak "s/^  version \".*\"/  version \"$ver\"/" Casks/orcie.rb && rm Casks/orcie.rb.bak \
+( cd "$work/tap" && sed -i.bak -e "s/^  version \".*\"/  version \"$ver\"/" \
+    -e "s|^  url .*|  url \"https://github.com/$REL_REPO.git\", using: :git, tag: \"v#{version}\", revision: \"$rel_sha\"|" Casks/orcie.rb \
+  && rm Casks/orcie.rb.bak \
   && git commit -q -s -am "orcie $ver" && git push -q origin HEAD:main )
 echo "Released orcie $ver from $short. Update with: brew update && brew upgrade --cask automapal/tap/orcie"
