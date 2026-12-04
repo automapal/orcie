@@ -1,5 +1,4 @@
-# The CI job for the D39 hook test. To be added to .github/workflows/ci.yml under `jobs:` (before `release-package:`) by
-# someone whose token has the `workflow` scope; the shared agent token cannot push workflow files.
+# The D39 hook test job, now live in .github/workflows/ci.yml (hook-test). Kept here as the reference copy.
   hook-test:
     name: D39 hook test (pinned CLI, fake API)
     runs-on: ubuntu-24.04

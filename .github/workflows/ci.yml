@@ -117,6 +117,21 @@ jobs:
           npx playwright test decoy.spec.ts --project=desktop --reporter=list 2>&1 | tee /tmp/decoy.log
           grep -q "1 passed" /tmp/decoy.log || { echo "decoy test did not pass (skipped?)" >&2; exit 1; }
 
+  hook-test:
+    name: D39 hook test (pinned CLI, fake API)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs: build-test
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: "22" }
+      - name: Hook cases must run and pass, not skip (the vault cases are todo until V)
+        run: |
+          node --test --test-reporter=tap packages/agent/hook-ci/run.mjs 2>&1 | tee /tmp/hook.log
+          grep -q "^# pass 5$" /tmp/hook.log || { echo "expected exactly 5 passing hook cases" >&2; exit 1; }
+          grep -q "^# fail 0$" /tmp/hook.log || exit 1
+
   release-package:
     name: Release package check
     runs-on: ubuntu-24.04
