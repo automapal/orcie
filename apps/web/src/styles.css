@@ -127,3 +127,68 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
   .app:not(.has-selection) .chat { display: none; }
   .back { display: inline-block; }
 }
+
+/* ---- F2: message list and composer (design §4, §7) ---- */
+:root { --faint: #8b8a8b; --hover: #f6f6f6; --card: #f4f4f5; --link: #1264a3; --line-strong: #c9c9cb; --focus: 0 0 0 3px rgba(18, 100, 163, .3); }
+@media (prefers-color-scheme: dark) { :root { --faint: #7d7e80; --hover: #222529; --card: #222529; --link: #1d9bd1; --line-strong: #4a4d52; } }
+.app { grid-template-rows: minmax(0, 1fr); }
+.chat { min-height: 0; overflow: hidden; }
+.message.role-system .gutter .avatar, .message.role-system header { display: none; }
+.message.role-system .notice { font-size: 13px; }
+.messages-wrap { position: relative; flex: 1; min-height: 0; display: flex; }
+.messages { list-style: none; margin: 0; padding: 12px 0 8px; overflow-y: auto; flex: 1; }
+.empty-conv { color: var(--muted); padding: 24px 20px; }
+.day { display: flex; align-items: center; margin: 14px 0 6px; }
+.day::before, .day::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.day span { font-size: 12px; font-weight: 700; padding: 2px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.message { display: flex; gap: 8px; padding: 2px 20px; overflow-wrap: anywhere; }
+.message.head { padding-top: 8px; }
+.message:hover { background: var(--hover); }
+.message .gutter { width: 36px; flex: none; display: flex; justify-content: center; }
+.message .hover-time { visibility: hidden; font-size: 11px; color: var(--faint); line-height: 22px; }
+.message:hover .hover-time { visibility: visible; }
+.message .content { flex: 1; min-width: 0; }
+.message header { display: flex; gap: 8px; align-items: baseline; }
+.message .author { font-weight: 800; }
+.message header time { font-size: 12px; color: var(--faint); }
+.chip { font-size: 10px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; padding: 1px 5px; border-radius: 4px; background: var(--card); color: var(--muted); }
+.chip.agent { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+.message .text p { margin: 2px 0; }
+.message .text pre, .message .text code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.message .text pre { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; overflow-x: auto; }
+.message .text :not(pre) > code { background: var(--card); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; color: #c0204f; }
+.message .text a { color: var(--link); }
+.message .notice, .notice { color: var(--muted); font-style: italic; margin: 2px 0; }
+.message.pending { opacity: .6; }
+.message.failed .state { color: var(--bad); }
+.message .state { font-size: 12px; color: var(--faint); }
+.message .actions { height: 0; overflow: visible; }
+.message .act { opacity: 0; position: relative; top: -2px; border: 1px solid var(--line); background: var(--bg); border-radius: 6px; padding: 0 8px; font-size: 12px; color: var(--muted); cursor: pointer; }
+.message:hover .act, .message .act:focus-visible { opacity: 1; }
+.message.role-system .gutter .avatar, .message.role-system header { display: none; }
+.message.role-system .notice { font-size: 13px; }
+button.replies { border: 0; background: none; color: var(--link); padding: 2px 0; cursor: pointer; font-size: 13px; font-weight: 700; }
+button.replies .last { color: var(--faint); font-weight: 400; }
+.replies { font-size: 13px; color: var(--muted); }
+.tainted { font-size: 11px; color: #a15c00; background: #fff4d6; border-radius: 4px; padding: 0 5px; }
+.worklog { font-size: 13px; color: var(--muted); margin-top: 4px; }
+.worklog summary { cursor: pointer; }
+.worklog ul { margin: 4px 0; padding-left: 18px; }
+.attachments { list-style: none; padding: 0; margin: 4px 0; display: flex; gap: 6px; flex-wrap: wrap; }
+.attachments li { border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; font-size: 13px; }
+.message.highlighted { background: color-mix(in srgb, #f2c744 22%, transparent); }
+.jump { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); border: 0; border-radius: 16px; padding: 6px 14px; background: var(--link); color: #fff; font-size: 13px; font-weight: 600; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, .2); }
+
+.typing { margin: 0; padding: 2px 20px 0; min-height: 20px; font-size: 12px; color: var(--muted); }
+.retry { align-self: flex-start; margin: 0 20px 6px; padding: 4px 12px; border: 1px solid var(--bad); border-radius: 6px; background: var(--bg); color: var(--bad); cursor: pointer; font-size: 13px; }
+
+/* ---------- composer ---------- */
+.composer { display: flex; align-items: flex-end; gap: 8px; margin: 0 20px 16px; padding: 8px 8px 8px 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--bg); }
+.composer:focus-within { border-color: var(--muted); box-shadow: var(--focus); }
+.composer textarea { flex: 1; resize: none; border: 0; outline: 0; background: none; color: inherit; font: inherit; padding: 6px 0; max-height: 40vh; overflow-y: auto; }
+.composer textarea:focus-visible { box-shadow: none; }
+.composer button { height: 32px; padding: 0 14px; border: 0; border-radius: 6px; background: var(--accent); color: #fff; font-weight: 700; cursor: pointer; }
+.composer button:disabled { background: var(--card); color: var(--faint); cursor: default; }
+
+.message header { font-size: 15px; color: var(--fg); }
+.message .author { font-weight: 800; }

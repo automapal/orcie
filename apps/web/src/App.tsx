@@ -270,7 +270,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
               <button type="button" className="retry" onClick={() => { const f = outbox.current.pending(selected.id).find((p) => p.state === "failed"); if (f) void resend(api, outbox.current, f.clientId).then(() => bump((n) => n + 1)); }}>Retry sending</button>
             ) : null}
             <TypingIndicator agentIds={typingNow} names={agentNames} />
-            <Composer onSend={(t) => void send(t)} />
+            <Composer onSend={(t) => void send(t)} placeholder={`Message ${selected.kind === "room" ? "#" : ""}${selected.title}`} />
           </>
         ) : null}
       </main>
