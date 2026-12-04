@@ -157,6 +157,13 @@ jobs:
           npx vitest run test/codex-mock --reporter=verbose 2>&1 | tee /tmp/codex-gate.log
           test "${PIPESTATUS[0]}" -eq 0 || exit 1
           if grep -qiE "skipped|todo" /tmp/codex-gate.log; then echo "a Codex gate case was skipped" >&2; exit 1; fi
+      - name: exec-reaper, nothing an exec call starts outlives it (setsid, double fork, fork loop), never skip
+        working-directory: packages/agent
+        run: |
+          gcc -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/exec-reaper" reaper/reaper.c
+          EXEC_REAPER="$RUNNER_TEMP/exec-reaper" npx vitest run test/exec.test.ts --reporter=verbose 2>&1 | tee /tmp/exec-reaper.log
+          test "${PIPESTATUS[0]}" -eq 0 || exit 1
+          if grep -qiE "skipped|todo" /tmp/exec-reaper.log; then echo "an exec-reaper case was skipped" >&2; exit 1; fi
       - name: Hardened container still refuses user namespaces (Codex's workspace-write sandbox stays unusable; see row P)
         run: |
           out=$(docker run --rm --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --read-only \

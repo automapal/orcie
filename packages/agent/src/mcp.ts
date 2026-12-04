@@ -10,6 +10,9 @@ const token = process.env["ORCIE_TURN_TOKEN"] ?? "";
 // turns Codex's own shell off. Claude agents keep their Bash and never see it.
 const localExec = process.env["ORCIE_LOCAL_EXEC"] === "1";
 const execCwd = process.env["ORCIE_EXEC_CWD"] || process.cwd();
+// The subreaper helper, built into the agent image; required there, so a missing helper fails closed instead of falling
+// back to the group kill that a setsid child escapes.
+const reaper = process.env["ORCIE_EXEC_REAPER"] || undefined;
 const offered = localExec ? [...TOOLS, EXEC_TOOL] : TOOLS;
 for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => { killAll(); process.exit(0); });
 process.on("exit", killAll);
@@ -40,7 +43,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     case "tools/call": {
       const name = String(m.params?.["name"] ?? "");
       if (localExec && name === EXEC_TOOL.name) {
-        const r = await runExec(m.params?.["arguments"], { cwd: execCwd });
+        const r = process.platform === "linux" && !reaper ? { text: "exec is not available: its process reaper is missing", isError: true } : await runExec(m.params?.["arguments"], { cwd: execCwd, ...(reaper ? { reaper } : {}) });
         return send({ id: m.id, result: { content: [{ type: "text", text: r.text }], isError: r.isError } });
       }
       if (!TOOLS.some((t) => t.name === name)) return send({ id: m.id, error: { code: -32602, message: "unknown tool" } });

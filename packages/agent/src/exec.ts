@@ -5,7 +5,9 @@ import { spawn } from "node:child_process";
  * is its only way to run a command, and the call reaches the PreToolUse hook as `mcp__orcie__exec`, under the same /decide
  * policy as Claude's Bash. One call, one process tree, nothing left behind:
  * - `sh -c <command>`, stdin closed, so no later call can feed a running process (the write_stdin gap);
- * - its own process group, killed as a whole when the command ends, times out or the server exits;
+ * - under exec-reaper (reaper/reaper.c) in the container: a child subreaper, so whatever the command starts, after setsid or a
+ *   double fork too, stays its descendant and is stopped and killed when sh exits, at the timeout or if this server dies.
+ *   Without the reaper (a developer's machine) only the process group is killed, which a setsid child escapes;
  * - a minimal environment: PATH, HOME, LANG and TERM only. The provider's token never reaches the command;
  * - output capped, in the workspace folder.
  */
@@ -31,7 +33,7 @@ const killGroup = (pid: number) => { try { process.kill(-pid, "SIGKILL"); } catc
 /** Kill every command still running; for the MCP server's exit. */
 export function killAll() { for (const pid of live) killGroup(pid); live.clear(); }
 
-export function runExec(args: unknown, opts: { cwd: string; env?: NodeJS.ProcessEnv; maxOut?: number }): Promise<ExecResult> {
+export function runExec(args: unknown, opts: { cwd: string; env?: NodeJS.ProcessEnv; maxOut?: number; reaper?: string }): Promise<ExecResult> {
   const a = (args ?? {}) as Record<string, unknown>;
   const command = a["command"];
   if (typeof command !== "string" || command.length === 0 || command.length > 16_000 || command.includes("\u0000")) return Promise.resolve({ text: "command must be a non-empty string", isError: true });
@@ -39,13 +41,15 @@ export function runExec(args: unknown, opts: { cwd: string; env?: NodeJS.Process
   if (typeof t !== "number" || !Number.isInteger(t) || t < 1 || t > 600) return Promise.resolve({ text: "timeoutSec must be 1 to 600", isError: true });
   const max = opts.maxOut ?? EXEC_OUTPUT_MAX;
   return new Promise((resolve) => {
-    const child = spawn("/bin/sh", ["-c", command], { cwd: opts.cwd, env: opts.env ?? execEnv(process.env, opts.cwd), stdio: ["ignore", "pipe", "pipe"], detached: true });
+    const [bin, argv] = opts.reaper ? [opts.reaper, [String(t), command]] : ["/bin/sh", ["-c", command]];
+    const child = spawn(bin, argv, { cwd: opts.cwd, env: opts.env ?? execEnv(process.env, opts.cwd), stdio: ["ignore", "pipe", "pipe"], detached: true });
     const pid = child.pid;
     if (pid !== undefined) live.add(pid);
     let out = "", cut = false, timedOut = false;
     const take = (d: Buffer) => { if (out.length >= max) { cut = true; return; } out += d.toString(); if (out.length > max) { out = out.slice(0, max); cut = true; } };
     child.stdout.on("data", take); child.stderr.on("data", take);
-    const timer = setTimeout(() => { timedOut = true; if (pid !== undefined) killGroup(pid); }, t * 1000);
+    // The reaper keeps its own time (exit 124) and sweeps; this timer is the backstop: SIGTERM makes the reaper sweep too.
+    const timer = setTimeout(() => { timedOut = true; if (pid === undefined) return; if (opts.reaper) { try { process.kill(pid, "SIGTERM"); } catch { /* gone */ } setTimeout(() => killGroup(pid), 3000).unref(); } else killGroup(pid); }, (t + (opts.reaper ? 5 : 0)) * 1000);
     const done = (code: number | null, err?: Error) => {
       clearTimeout(timer);
       // Whatever the command left running in its group goes with it.
@@ -57,7 +61,7 @@ export function runExec(args: unknown, opts: { cwd: string; env?: NodeJS.Process
     child.on("error", (e) => done(null, e));
     // sh exits first; a background child would keep the pipes (and "close") open, so its group is killed right then.
     let code: number | null = null;
-    child.on("exit", (c) => { code = c; if (pid !== undefined) killGroup(pid); });
+    child.on("exit", (c) => { code = c; if (opts.reaper && c === 124) timedOut = true; if (pid !== undefined) killGroup(pid); });
     child.on("close", () => done(code));
   });
 }
