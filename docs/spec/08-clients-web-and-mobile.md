@@ -10,6 +10,34 @@
 - **Live browser view** inline and pop-out (07).
 - **Safe rendering:** all user and agent text rendered as text or sanitized markdown; no inline scripts; strict content policy; every interpolated value audited for unsafe HTML.
 
+## 1.1 Message list and composer (F2)
+
+Sources: the owner's direction (a Slack-like client that shows conversation and agent status) and this spec; written by automapal-lead.
+
+**Grouping.** Messages from the same author that follow each other within 5 minutes on the same local day form a group. Only the first message of a group shows the author chip, role and time; the others show their time on hover or focus. A different author, a system notice, a day change or a gap over 5 minutes starts a new group.
+
+**Day dividers.** A divider sits before the first message of each local day: "Today", "Yesterday", or the date (weekday and date in the current year, with the year otherwise), in the viewer's time zone.
+
+**New-message marker.** When a conversation opens with unread messages, a "New" line sits before the first one the viewer has not read. It is never placed before the viewer's own messages. It stays put while the conversation is open and is gone the next time it is opened.
+
+**Scrolling.**
+- On open: scroll to the "New" line if there is one, otherwise to the newest message. A message number in the address wins over both (section 1).
+- Following: while the view is at the bottom (within about one line), new messages keep it at the bottom.
+- Reading back: when the viewer has scrolled up, new messages never move the view. A "Jump to latest" button appears with the count of messages that arrived meanwhile; it scrolls to the newest message and resets the count.
+- Older history loads when the viewer reaches the top, without moving what is on screen.
+
+**Row actions.** On hover or focus (a long press on phones) each message offers "Reply in thread" and "Copy text". Actions are buttons reachable by keyboard.
+
+**Composer.**
+- Desktop: Enter sends, Shift+Enter adds a line. Phone: Enter adds a line, the Send button sends.
+- Text that is empty or only spaces is not sent. At the server's message length limit the composer shows how much is left and does not send past it.
+- Each conversation keeps its own unsent draft while the page is open; switching conversations never loses it.
+- Typing @ opens a list of the conversation's members, filtered as the name is typed. Up and Down move, Enter or Tab picks, Escape closes. Picking inserts the member's name followed by a space.
+- Sending: the message shows at once as "sending"; on success it becomes a normal message; on failure it stays in place marked "not sent" with Retry and Delete. A message the owner wrote is never dropped silently (section 1).
+- The thread panel uses the same composer, with the same rules.
+
+**Accessibility.** The list is a live log region that announces new messages politely; the "Jump to latest" button and the "New" line are announced; every action works by keyboard.
+
 ## 2. Mobile app (iOS, native): later phase, not v1
 - Same experience as the web for the owner: conversation list, chat, threads, Needs you with one-tap answers, push of important events (later), agents list, browser view.
 - Sign-in via the native flow (one-time code + verifier), then the authenticator code screen if the owner has 2FA; session cookie and anti-forgery token handled by the app. Base address is a constant with a debug override.
