@@ -15,7 +15,7 @@ Order: V (vault) and R (resources and disk) next to L2.1; then LC (lifecycle); t
 - Matching is forgiving where it is safe: service names case-insensitively, and an email with a `+tag` matches the entry for the plain address.
 - The agent's instructions tell it to fetch right before use, type the value straight into the form or command, and never write it into chat, files, notes, memory or logs.
 - **Redaction:** before any agent output is stored or shown (replies, activity rows, work logs, audit, memory, events, logs), every granted secret is replaced by `[password:<service>]`, longest first.
-- **Short secrets:** a password under 8 characters can be stored, but cannot be granted to an agent: redacting very short strings would mangle ordinary text, and leaving them unredacted leaks them. The panel says why.
+- **Short secrets (D37):** the server refuses to store a password under 8 characters (`secret_too_short`), so every stored secret is long enough to redact.
 - **Redaction is a net, not the wall:** an encoded secret gets past it. What stops exfiltration is QA's rule set for D36 rule 2 (after a `vault get`, web and browser only to the entry's own host; Bash, file writes and `remember` refused; that session never resumed). The panel says this alongside D36 rule 1.
 - Refused during a tainted turn (spec 04.5).
 
