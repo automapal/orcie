@@ -38,7 +38,7 @@ body { font: 15px/1.45 system-ui, sans-serif; background: var(--bg); color: var(
 .create-form { max-width: 460px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
 .create-form h1 { font-size: 16px; margin: 0; }
 .create-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
-.create-form input[type="text"], .create-form input:not([type]), .create-form select { padding: 8px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.create-form input[type="text"], .create-form input[type="password"], .create-form input:not([type]), .create-form select { padding: 8px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
 .create-form fieldset { border: 1px solid var(--line); border-radius: 6px; }
 .create-form .check { flex-direction: row; align-items: center; gap: 8px; }
 .create-form .actions { display: flex; gap: 8px; }
