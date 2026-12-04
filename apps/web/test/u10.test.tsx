@@ -66,6 +66,17 @@ describe("attach in the message box (U10)", () => {
   });
 });
 
+describe("storage full (U10, 3b02f42)", () => {
+  it("gives the 507 disk_quota refusal its own words, apart from the per-file limit", async () => {
+    clearDrafts();
+    render(<MessageBox onSend={() => undefined} onUpload={async () => { throw new ApiError(507, "disk_quota"); }} />);
+    await act(async () => { fireEvent.change(screen.getByTestId("composer-file"), { target: { files: [new File(["x"], "a.txt")] } }); });
+    const chip = await screen.findByTestId("file-chip");
+    expect(chip).toHaveTextContent("Storage is full");
+    expect(chip).not.toHaveTextContent("25 MB");
+  });
+});
+
 describe("attachments in messages (U10)", () => {
   const m = (attachments: MessageView["attachments"]): MessageView => ({ conversationId: "c1", seq: 1, senderId: "a", senderName: "a", senderRole: "agent", text: "here", createdAt: "2026-12-04T10:00:00Z", attachments } as MessageView);
   it("shows an image inline only when the server's type is an inline image type, and links only the server's url", () => {

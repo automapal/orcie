@@ -217,7 +217,9 @@ function uploadErrorText(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.status === 413) return "Too large (25 MB at most)";
     if (e.status === 409) return "This room is archived";
-    if (e.status === 429 || e.status === 507) return "No room for more files right now";
+    // 507 disk_quota (3b02f42): the instance's total store (FILE_LIMITS.instanceBytes) is full; not the per-file limit.
+    if (e.status === 507) return "Storage is full (5 GB in total); no more files fit";
+    if (e.status === 429) return "Too many uploads; try again shortly";
     if (e.status === 501) return "This server can't take files yet";
   }
   return "Couldn't upload";
