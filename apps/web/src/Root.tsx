@@ -50,7 +50,7 @@ export function Root(props: AppProps) {
 
   switch (screen.kind) {
     case "loading": return <main className="loading"><p>Loading…</p></main>;
-    case "waiting": return <WaitingScreen onSignOut={() => { api.logout().catch(() => undefined).finally(() => { setGeneration((g) => g + 1); setScreen({ kind: "app", enrolled: false }); }); }} />;
+    case "waiting": return <WaitingScreen onRecheck={() => void check()} onSignOut={() => { api.logout().catch(() => undefined).finally(() => { setGeneration((g) => g + 1); setScreen({ kind: "app", enrolled: false }); }); }} />;
     case "verify": return <VerifyScreen api={api} onPassed={restart} onSignedOut={toApp} />;
     case "enroll": return <EnrollScreen api={api} required={screen.required} onDone={restart} onCancel={() => void check()} onSignedOut={toApp} />;
     case "app":

@@ -13,7 +13,7 @@ function errorText(e: unknown): string {
 }
 
 /** Owner only (spec 04 section 1): the Google sign-in client, and linking the owner's Google account. */
-export function SettingsPage({ api, onSignedOut, linkPending }: { api: Api; onSignedOut: () => void; linkPending: boolean }) {
+export function SettingsPage({ api, onSignedOut, linkPending, linkFailed = false }: { api: Api; onSignedOut: () => void; linkPending: boolean; linkFailed?: boolean }) {
   const [google, setGoogle] = useState<GoogleSettings | undefined>(undefined);
   const [linked, setLinked] = useState<boolean | undefined>(undefined);
   const [clientId, setClientId] = useState("");
@@ -32,6 +32,12 @@ export function SettingsPage({ api, onSignedOut, linkPending }: { api: Api; onSi
     } catch (e) { fail(e); }
   }, [api, fail]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    if (!linkFailed) return;
+    window.history.replaceState(window.history.state, "", "/settings");
+    setNote({ ok: false, text: "Linking your Google account didn't work. Try again." });
+  }, [linkFailed]);
 
   // Back from Google: finish the link in this tab, which holds the session that started it.
   useEffect(() => {

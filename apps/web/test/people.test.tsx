@@ -148,3 +148,21 @@ describe("people api", () => {
     await expect(api.saveGoogleSettings("abc.apps.example", "bad secret!")).rejects.toThrow();
   });
 });
+
+describe("small L2.2 follow-ups", () => {
+  it("the waiting screen looks again on a timer", () => {
+    vi.useFakeTimers();
+    const onRecheck = vi.fn();
+    render(<WaitingScreen onSignOut={() => undefined} onRecheck={onRecheck} recheckMs={1000} />);
+    vi.advanceTimersByTime(2100);
+    expect(onRecheck).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+  });
+  it("a failed link says so and cleans the address", async () => {
+    window.history.replaceState({}, "", "/settings?link=failed");
+    const api = { googleSettings: vi.fn(async () => ({ configured: true, redirectUri: "x" })), people: vi.fn(async () => []) } as unknown as Api;
+    render(<SettingsPage api={api} onSignedOut={() => undefined} linkPending={false} linkFailed />);
+    expect(await screen.findByTestId("settings-note")).toHaveTextContent("didn't work");
+    expect(window.location.search).toBe("");
+  });
+});

@@ -352,7 +352,9 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
 
   const unknown = location.kind === "unknown" || (location.kind === "conversation" && !selected);
   const page = location.kind === "people" || location.kind === "settings" ? location.kind : undefined;
-  const linkPending = page === "settings" && new URLSearchParams(window.location.search).get("link") === "pending";
+  const linkParam = page === "settings" ? new URLSearchParams(window.location.search).get("link") : null;
+  const linkPending = linkParam === "pending";
+  const linkFailed = linkParam === "failed";
   function openPage(p: "people" | "settings") {
     setPanel("none");
     window.history.pushState({}, "", formatLocation({ kind: p }));
@@ -370,7 +372,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
         {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} web={profileAgent.web} onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} /> : null}
-        {panel === "none" && page === "settings" && isOwner ? <SettingsPage api={api} onSignedOut={goSignedOut} linkPending={linkPending} /> : null}
+        {panel === "none" && page === "settings" && isOwner ? <SettingsPage api={api} onSignedOut={goSignedOut} linkPending={linkPending} linkFailed={linkFailed} /> : null}
         {panel === "none" && unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}
         {panel === "none" && selected ? (
           <>

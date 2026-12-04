@@ -34,7 +34,13 @@ export function SignedOut({ api, outcome }: { api: Api; outcome?: SigninOutcome 
 }
 
 /** A signed-in person the owner hasn't approved yet: nothing to see until they do. */
-export function WaitingScreen({ onSignOut }: { onSignOut: () => void }) {
+export function WaitingScreen({ onSignOut, onRecheck, recheckMs = 15_000 }: { onSignOut: () => void; onRecheck?: () => void; recheckMs?: number }) {
+  // Look again now and then, so approval shows without a reload.
+  useEffect(() => {
+    if (!onRecheck || recheckMs <= 0) return;
+    const t = setInterval(onRecheck, recheckMs);
+    return () => clearInterval(t);
+  }, [onRecheck, recheckMs]);
   return (
     <main className="signed-out" data-testid="waiting-approval">
       <h1>Waiting for approval</h1>
