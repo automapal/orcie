@@ -121,9 +121,8 @@ test("unread agrees everywhere: bold row, badge, page title, then the New divide
 });
 
 // Commander's finding on F4: live state is not replayed, so after a reload the page must rebuild "working" from
-// GET /api/agents. Known defect at 3196cad: marked failing until the client (and workingIn on the server) land; remove test.fail then.
+// GET /api/agents. Fixed on the client in 721ccaf (status-based working); the room case waits for workingIn on the server.
 test("a reload during a running turn still shows Working… and Stop", async ({ page }) => {
-  test.fail(true, "reload mid-turn loses Working… and Stop (commander's F4 review)");
   await signInAsOwner(page.request);
   await page.goto(`/c/${ECHO_DM}`);
   await expect(page.getByTestId("message-list")).toBeVisible();
