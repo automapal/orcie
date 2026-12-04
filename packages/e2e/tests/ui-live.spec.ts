@@ -119,3 +119,20 @@ test("unread agrees everywhere: bold row, badge, page title, then the New divide
   await expect.poll(titleCount, { message: "the title drops back" }).toBe(totalBefore);
   await clean();
 });
+
+// Commander's finding on F4: live state is not replayed, so after a reload the page must rebuild "working" from
+// GET /api/agents. Known defect at 3196cad: marked failing until the client (and workingIn on the server) land; remove test.fail then.
+test("a reload during a running turn still shows Working… and Stop", async ({ page }) => {
+  test.fail(true, "reload mid-turn loses Working… and Stop (commander's F4 review)");
+  await signInAsOwner(page.request);
+  await page.goto(`/c/${ECHO_DM}`);
+  await expect(page.getByTestId("message-list")).toBeVisible();
+  expect((await control("POST", "/api/test/block")).status).toBe(200);
+  await page.getByTestId("composer-input").fill(`reload me ${letters()}`);
+  await page.getByTestId("composer-send").click();
+  await expect(page.getByTestId("conversation-status")).toContainText(/Working/i, { timeout: 2000 });
+  await page.reload();
+  await expect(page.getByTestId("message-list")).toBeVisible();
+  await expect(page.getByTestId("conversation-status")).toContainText(/Working/i, { timeout: 3000 });
+  await expect(page.getByTestId("stop")).toBeVisible();
+});
