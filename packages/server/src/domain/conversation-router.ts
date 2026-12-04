@@ -92,7 +92,7 @@ export function createRouter(d: RouterDeps): Router {
       await d.containers?.ensure(agentId); // recreates a missing or outdated container before the turn (02.4)
       // The profile goes into the system instructions (spec 02.3). A session made under another profile is not resumed, so an
       // edited or removed instruction can never linger in an old conversation; the memory block carries continuity instead.
-      const system = profileFrame(agent.name, agent.profile);
+      const system = profileFrame(agent.name, agent.profile, agent.org);
       const hash = system ? frameHash(system) : "";
       const saved = d.sessions.get(agentId, conversationId);
       const prior = saved && saved.profileHash === hash ? saved : undefined;

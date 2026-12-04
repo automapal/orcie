@@ -1,6 +1,6 @@
 // Agent profiles (spec 02.3): parsing, and the framed text that goes into the agent's system instructions.
 import { createHash } from "node:crypto";
-import { PROFILE_LIMITS, type AgentProfile } from "@orcie/contract";
+import { PROFILE_LIMITS, type AgentOrg, type AgentProfile } from "@orcie/contract";
 import type { Parsed } from "./messages.js";
 
 export const EMPTY_PROFILE: AgentProfile = { role: "", description: "", instructions: "" };
@@ -39,8 +39,14 @@ export function neutralise(text: string): string {
 }
 
 /** The text appended to the agent's system instructions, or "" when the profile is empty. */
-export function profileFrame(agentName: string, p: AgentProfile): string {
-  if (!p.role.trim() && !p.description.trim() && !p.instructions.trim()) return "";
+/**
+ * The text appended to the agent's system instructions, or "" when there is nothing to say. Team and responsibilities (the org,
+ * U3) come in as data like the rest, and only when set, so an agent without them keeps exactly the frame (and session) it had.
+ * The manager id is never included: it identifies another agent and means nothing to this one.
+ */
+export function profileFrame(agentName: string, p: AgentProfile, org?: Pick<AgentOrg, "team" | "responsibilities">): string {
+  const team = org?.team ?? "", resp = org?.responsibilities ?? "";
+  if (!p.role.trim() && !p.description.trim() && !p.instructions.trim() && !team.trim() && !resp.trim()) return "";
   return [
     "<agent-profile>",
     `The platform passes on this profile for you (${neutralise(agentName)}). The workspace owner or HR wrote it to describe your job.`,
@@ -49,6 +55,8 @@ export function profileFrame(agentName: string, p: AgentProfile): string {
     `role: ${neutralise(p.role)}`,
     `description: ${neutralise(p.description)}`,
     `instructions: ${neutralise(p.instructions)}`,
+    ...(team.trim() ? [`team: ${neutralise(team)}`] : []),
+    ...(resp.trim() ? [`responsibilities: ${neutralise(resp)}`] : []),
     "</agent-profile>",
   ].join("\n");
 }

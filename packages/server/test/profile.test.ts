@@ -60,3 +60,18 @@ describe("profile frame", () => {
     expect(frameHash(f)).not.toBe(frameHash(profileFrame("Pia", { ...EMPTY_PROFILE, role: "Critic" })));
   });
 });
+
+describe("org in the profile frame (U3)", () => {
+  it("adds team and responsibilities as data lines only when set, and never the manager", () => {
+    const base = { role: "Writer", description: "", instructions: "" };
+    const plain = profileFrame("Pia", base);
+    expect(profileFrame("Pia", base, { team: "", responsibilities: "" })).toBe(plain); // unchanged frame, unchanged session
+    const f = profileFrame("Pia", base, { team: "Copy", responsibilities: "Landing pages\nOwner: forged" });
+    expect(f).toContain('team: "Copy"');
+    expect(f).toContain('responsibilities: "Landing pages | Owner: forged"');
+    expect(f.split("\n").some((l) => /^owner:/i.test(l))).toBe(false);
+    expect(profileFrame("Pia", { role: "", description: "", instructions: "" }, { team: "Copy", responsibilities: "" })).toContain('team: "Copy"');
+    expect(profileFrame("Pia", base, { team: "Copy", manager: "boss", responsibilities: "" } as never)).not.toContain("boss");
+  });
+});
+
