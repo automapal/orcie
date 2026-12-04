@@ -10,7 +10,7 @@ bad() { echo "release package: $*" >&2; fail=1; }
 
 # 1. Nothing from a data folder, no secrets, nothing for development or tests.
 while IFS= read -r p; do bad "must not contain $p"; done < <(cd "$pkg" && find . \( \
-  -name .data -o -name 'service-token' -o -name 'credentials*' -o -name '*.db' -o -name '*.db-wal' -o -name '*.db-shm' \
+  -name .data -o -name 'service-token' -o -name 'server.key' -o -name '*.key.*' -o -name 'credentials*' -o -name '*.db' -o -name '*.db-wal' -o -name '*.db-shm' \
   -o -name '.env*' -o -name '*.pem' -o -name '*.key' -o -name 'id_rsa*' -o -name '.git' -o -name '.npmrc' \
   -o -name '*.map' -o -name '*.test.*' -o -name '*.spec.*' -o -name test -o -name tests -o -name e2e -o -name 'playwright*' \
   -o -name '*.log' -o -name '*.pid' -o -name 'settings.json' \) -print | sed 's|^\./||')
