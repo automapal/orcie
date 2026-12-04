@@ -48,20 +48,19 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   if (!agentCols.includes("memory_mb")) db.exec("ALTER TABLE agents ADD COLUMN memory_mb INTEGER NOT NULL DEFAULT 2048");
   // When an agent was created, for the hourly hiring cap (spec 02.3). Older rows have none and never count as recent.
   if (!agentCols.includes("created_at")) db.exec("ALTER TABLE agents ADD COLUMN created_at TEXT NOT NULL DEFAULT ''");
+  // Retired agents keep their rows and history but take part in nothing (spec 02.4).
+  if (!agentCols.includes("retired")) db.exec("ALTER TABLE agents ADD COLUMN retired INTEGER NOT NULL DEFAULT 0");
   const seed = db.prepare("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title) VALUES (?, ?, ?, ?)");
   seed.run(workspaceId, "general", "room", "General");
   if (opts.seedEcho ?? true) {
     seed.run(workspaceId, "dm-echo", "owner-dm", "echo");
     db.prepare("INSERT OR IGNORE INTO agents (workspace_id, id, name, provider_id, model, dm_id, created_at) VALUES (?,?,?,?,?,?,?)")
       .run(workspaceId, "echo", "echo", "fake", "fake", "dm-echo", clock.now().toISOString());
-  } else if (db.prepare("SELECT 1 FROM agents WHERE workspace_id=? AND id='echo' AND provider_id='fake'").get(workspaceId)) {
-    // The fake echo agent cannot answer without the fake provider: remove it, its DM and its room seats.
-    for (const sql of [
-      "DELETE FROM room_members WHERE workspace_id=? AND agent_id='echo'",
-      "DELETE FROM messages WHERE workspace_id=? AND conversation_id='dm-echo'",
-      "DELETE FROM conversations WHERE workspace_id=? AND id='dm-echo'",
-      "DELETE FROM agents WHERE workspace_id=? AND id='echo'",
-    ]) db.prepare(sql).run(workspaceId);
+    db.prepare("UPDATE agents SET retired=0 WHERE workspace_id=? AND id='echo' AND provider_id='fake'").run(workspaceId); // back in fake mode
+  } else {
+    // A data folder first set up in fake mode keeps the echo agent's history (spec 02.4: nothing is deleted without the owner).
+    // The agent is retired: no longer a member anywhere, so it is never woken, starts no turn and gets no container.
+    db.prepare("UPDATE agents SET retired=1 WHERE workspace_id=? AND id='echo' AND provider_id='fake'").run(workspaceId);
   }
 
   const listeners = new Set<(id: number, json: string) => void>();
@@ -113,7 +112,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
 
   return {
     agents() {
-      return (q("SELECT * FROM agents WHERE workspace_id=? ORDER BY id").all(workspaceId) as any[]).map(agentRow);
+      return (q("SELECT * FROM agents WHERE workspace_id=? AND retired=0 ORDER BY id").all(workspaceId) as any[]).map(agentRow);
     },
     agent(id) {
       const r = q("SELECT * FROM agents WHERE workspace_id=? AND id=?").get(workspaceId, id);

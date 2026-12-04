@@ -19,10 +19,10 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
   return {
     kind: (c) => (q("SELECT kind FROM conversations WHERE workspace_id=? AND id=?").get(workspaceId, c) as { kind: "owner-dm" | "room" | "agent-pair" } | undefined)?.kind,
     title: (c) => (q("SELECT title FROM conversations WHERE workspace_id=? AND id=?").get(workspaceId, c) as { title: string } | undefined)?.title,
-    members(c) {
-      const dm = q("SELECT id, name FROM agents WHERE workspace_id=? AND dm_id=?").all(workspaceId, c) as Array<{ id: string; name: string }>;
+    members(c) { // retired agents (spec 02.4) are members of nothing: never woken, never posting
+      const dm = q("SELECT id, name FROM agents WHERE workspace_id=? AND dm_id=? AND retired=0").all(workspaceId, c) as Array<{ id: string; name: string }>;
       if (dm.length) return dm;
-      return q("SELECT a.id, a.name FROM room_members r JOIN agents a ON a.workspace_id=r.workspace_id AND a.id=r.agent_id WHERE r.workspace_id=? AND r.room_id=? ORDER BY a.id").all(workspaceId, c) as Array<{ id: string; name: string }>;
+      return q("SELECT a.id, a.name FROM room_members r JOIN agents a ON a.workspace_id=r.workspace_id AND a.id=r.agent_id WHERE r.workspace_id=? AND r.room_id=? AND a.retired=0 ORDER BY a.id").all(workspaceId, c) as Array<{ id: string; name: string }>;
     },
     position: (a, c) => (q("SELECT seq FROM delivery_positions WHERE workspace_id=? AND agent_id=? AND conversation_id=?").get(workspaceId, a, c) as { seq: number } | undefined)?.seq ?? 0,
     advance(a, c, seq) {

@@ -748,18 +748,37 @@ describe("providers list", () => {
 });
 
 describe("starting agents (D33)", () => {
-  it("creates no echo agent without the fake provider, and removes one left from a fake setup", async () => {
-    const d = dir + "-real";
-    const fakeFirst = await startServer({ port: 0, dataDir: d });
-    expect(fakeFirst.store.agent("echo")).toBeDefined();
-    await fakeFirst.store.append({ conversationId: "dm-echo", senderId: "owner", senderName: "Owner", senderRole: "owner", text: "old trial" });
-    await fakeFirst.stop();
-    const reg = createProviderRegistry();
-    reg.register(new FakeProvider("realish"));
+  it("creates no echo agent without the fake provider", async () => {
+    const d = dir + "-new-real";
+    const reg = createProviderRegistry(); reg.register(new FakeProvider("realish"));
     const s2 = await startServer({ port: 0, dataDir: d, providers: reg, hrProviderId: "realish", hrModel: "m" });
     expect(s2.store.agents().map((a) => a.id)).toEqual(["hr"]);
     expect(s2.store.conversation("dm-echo")).toBeUndefined();
-    expect(s2.store.conversation("general")).toBeDefined();
+    await s2.stop();
+    rmSync(d, { recursive: true, force: true });
+  });
+  it("retires an echo agent left from a fake setup, keeping its DM and room messages (spec 02.4)", async () => {
+    const d = dir + "-real";
+    const fakeFirst = await startServer({ port: 0, dataDir: d });
+    fakeFirst.store.append({ conversationId: "dm-echo", senderId: "owner", senderName: "Owner", senderRole: "owner", text: "old trial" });
+    fakeFirst.store.append({ conversationId: "dm-echo", senderId: "echo", senderName: "echo", senderRole: "agent", text: "echo: old trial" });
+    fakeFirst.store.addRoomMember("general", "echo");
+    fakeFirst.store.append({ conversationId: "general", senderId: "echo", senderName: "echo", senderRole: "agent", text: "echo in a room" });
+    await fakeFirst.stop();
+    const reg = createProviderRegistry(); reg.register(new FakeProvider("realish"));
+    const s2 = await startServer({ port: 0, dataDir: d, providers: reg, hrProviderId: "realish", hrModel: "m", testLogin: true });
+    expect(s2.store.agents().map((a) => a.id)).toEqual(["hr"]); // not listed, not counted
+    expect(s2.store.messages("dm-echo", {})!.map((m) => m.text)).toEqual(["old trial", "echo: old trial"]);
+    expect(s2.store.messages("general", {})!.some((m) => m.text === "echo in a room")).toBe(true);
+    // A new message in its DM or the room wakes nothing: no turn, no notice, no container.
+    const tok = readFileSync(join(d, "service-token"), "utf8").trim();
+    const l = await fetch(`${s2.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tok}` }, body: JSON.stringify({ as: "owner" }) });
+    const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const csrf = (await j(await fetch(`${s2.url}/api/session`, { headers: { cookie } }))).csrfToken;
+    const r = await fetch(`${s2.url}/api/conversations/dm-echo/messages`, { method: "POST", headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, body: JSON.stringify({ text: "anyone?", clientMessageId: "rt1" }) });
+    expect(r.status).toBe(201);
+    await s2.idle();
+    expect(s2.store.messages("dm-echo", {})!.map((m) => m.text)).toEqual(["old trial", "echo: old trial", "anyone?"]);
     await s2.stop();
     rmSync(d, { recursive: true, force: true });
   });
