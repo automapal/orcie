@@ -25,6 +25,19 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/2fa/enroll", access: "session" },
   { method: "POST", pattern: "/api/2fa/confirm", access: "session" },
   { method: "POST", pattern: "/api/2fa/verify", access: "session" },
+  /** Sign-in methods and Google sign-in (spec 04 section 1, L2.2): open, also signed out. The callback always redirects to "/". */
+  { method: "GET", pattern: "/api/auth/methods", access: "public" },
+  { method: "GET", pattern: "/api/auth/google/start", access: "public" },
+  { method: "GET", pattern: "/api/auth/google/callback", access: "public" },
+  /** Link the owner's Google account: starts the flow for this session only; unlink removes it. Owner, 2FA. */
+  { method: "GET", pattern: "/api/auth/google/link", access: "owner" },
+  { method: "POST", pattern: "/api/auth/google/unlink", access: "owner" },
+  { method: "GET", pattern: "/api/settings/google", access: "owner" },
+  { method: "PUT", pattern: "/api/settings/google", access: "owner" },
+  { method: "GET", pattern: "/api/people", access: "owner" },
+  { method: "PATCH", pattern: "/api/people/:id", access: "owner" },
+  { method: "GET", pattern: "/api/sessions", access: "owner" },
+  { method: "POST", pattern: "/api/sessions/:id/revoke", access: "owner" },
   /** Lost phone: `orcie 2fa-reset` on the machine (local request and the service token). The only way to remove 2FA. */
   { method: "POST", pattern: "/api/2fa/reset", access: "local" },
   { method: "GET", pattern: "/api/events", access: "viewer" },

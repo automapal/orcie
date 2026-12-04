@@ -10,7 +10,13 @@ export type MemberStreamEventType = "message" | "conversation" | "agent" | "typi
 export type MemberStreamEventStatus = "idle" | "working" | "browsing" | "stopped" | "unhealthy";
 export type OwnerStreamEventType = "message" | "conversation" | "agent" | "typing" | "session-revoked" | "resync";
 export type OwnerStreamEventStatus = "idle" | "working" | "browsing" | "stopped" | "unhealthy";
+export type PersonViewState = "pending" | "approved" | "disabled";
+export type PersonViewRole = "owner" | "member" | "viewer";
+export type PersonPatchState = "approved" | "disabled";
+export type SigninOutcomeSignin = "failed" | "rate_limited" | "disabled";
+export type PeopleRefusalError = "pending" | "not_found" | "owner_record" | "bad_request";
 export type SessionBodyRole = "owner" | "member" | "viewer";
+export type SessionBodyPersonState = "pending" | "approved" | "disabled";
 export type TooManyAttemptsError = "too_many_attempts";
 export type TwoFactorRefusalError = "bad_code" | "not_enrolled" | "already_enrolled" | "2fa_key_unavailable" | "2fa_required";
 
@@ -352,6 +358,156 @@ export const RULES = {
       "kind": "bool"
     }
   },
+  "orcie.v1.PersonView": {
+    "id": {
+      "kind": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+      "required": true
+    },
+    "displayName": {
+      "kind": "string",
+      "required": true
+    },
+    "email": {
+      "kind": "string",
+      "required": true
+    },
+    "state": {
+      "kind": "string",
+      "allowed": [
+        "pending",
+        "approved",
+        "disabled"
+      ],
+      "required": true
+    },
+    "role": {
+      "kind": "string",
+      "allowed": [
+        "owner",
+        "member",
+        "viewer"
+      ],
+      "required": true
+    },
+    "createdAt": {
+      "kind": "string",
+      "required": true
+    },
+    "lastSeenAt": {
+      "kind": "string"
+    },
+    "googleLinked": {
+      "kind": "bool",
+      "required": true
+    }
+  },
+  "orcie.v1.PeopleList": {
+    "people": {
+      "kind": "message",
+      "message": "orcie.v1.PersonView",
+      "repeated": true
+    }
+  },
+  "orcie.v1.PersonPatch": {
+    "state": {
+      "kind": "string",
+      "allowed": [
+        "approved",
+        "disabled"
+      ],
+      "required": true
+    }
+  },
+  "orcie.v1.SessionView": {
+    "id": {
+      "kind": "string",
+      "pattern": "^[A-Za-z0-9_-]{16,64}$",
+      "required": true
+    },
+    "personId": {
+      "kind": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+      "required": true
+    },
+    "createdAt": {
+      "kind": "string",
+      "required": true
+    },
+    "lastUsedAt": {
+      "kind": "string",
+      "required": true
+    },
+    "current": {
+      "kind": "bool",
+      "required": true
+    },
+    "secondFactorPassed": {
+      "kind": "bool",
+      "required": true
+    }
+  },
+  "orcie.v1.SessionList": {
+    "sessions": {
+      "kind": "message",
+      "message": "orcie.v1.SessionView",
+      "repeated": true
+    }
+  },
+  "orcie.v1.AuthMethods": {
+    "google": {
+      "kind": "bool",
+      "required": true
+    }
+  },
+  "orcie.v1.GoogleSettings": {
+    "configured": {
+      "kind": "bool",
+      "required": true
+    },
+    "clientId": {
+      "kind": "string"
+    },
+    "redirectUri": {
+      "kind": "string",
+      "required": true
+    }
+  },
+  "orcie.v1.GoogleSettingsUpdate": {
+    "clientId": {
+      "kind": "string",
+      "pattern": "^[A-Za-z0-9._-]{8,200}$",
+      "required": true
+    },
+    "clientSecret": {
+      "kind": "string",
+      "pattern": "^[A-Za-z0-9._~-]{8,200}$",
+      "required": true
+    }
+  },
+  "orcie.v1.SigninOutcome": {
+    "signin": {
+      "kind": "string",
+      "allowed": [
+        "failed",
+        "rate_limited",
+        "disabled"
+      ],
+      "required": true
+    }
+  },
+  "orcie.v1.PeopleRefusal": {
+    "error": {
+      "kind": "string",
+      "allowed": [
+        "pending",
+        "not_found",
+        "owner_record",
+        "bad_request"
+      ],
+      "required": true
+    }
+  },
   "orcie.v1.SessionBody": {
     "personId": {
       "kind": "string",
@@ -385,6 +541,15 @@ export const RULES = {
     },
     "secondFactorEnrolled": {
       "kind": "bool",
+      "required": true
+    },
+    "personState": {
+      "kind": "string",
+      "allowed": [
+        "pending",
+        "approved",
+        "disabled"
+      ],
       "required": true
     }
   },

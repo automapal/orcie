@@ -1,0 +1,9 @@
+{
+  "id": "p_ada",
+  "displayName": "Ada",
+  "email": "ada@example.com",
+  "state": "suspended",
+  "role": "member",
+  "createdAt": "2026-12-04T10:00:00Z",
+  "googleLinked": true
+}

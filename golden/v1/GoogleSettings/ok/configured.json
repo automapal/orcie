@@ -1,0 +1,5 @@
+{
+  "configured": true,
+  "clientId": "123-abc.apps.googleusercontent.com",
+  "redirectUri": "http://127.0.0.1:8088/api/auth/google/callback"
+}

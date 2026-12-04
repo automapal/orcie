@@ -1,0 +1,8 @@
+{
+  "id": "s_0123456789abcdef",
+  "personId": "owner",
+  "createdAt": "2026-12-04T10:00:00Z",
+  "lastUsedAt": "2026-12-04T10:05:00Z",
+  "current": true,
+  "secondFactorPassed": true
+}

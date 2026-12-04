@@ -11,7 +11,13 @@ MemberStreamEventType = Literal["message", "conversation", "agent", "typing", "s
 MemberStreamEventStatus = Literal["idle", "working", "browsing", "stopped", "unhealthy"]
 OwnerStreamEventType = Literal["message", "conversation", "agent", "typing", "session-revoked", "resync"]
 OwnerStreamEventStatus = Literal["idle", "working", "browsing", "stopped", "unhealthy"]
+PersonViewState = Literal["pending", "approved", "disabled"]
+PersonViewRole = Literal["owner", "member", "viewer"]
+PersonPatchState = Literal["approved", "disabled"]
+SigninOutcomeSignin = Literal["failed", "rate_limited", "disabled"]
+PeopleRefusalError = Literal["pending", "not_found", "owner_record", "bad_request"]
 SessionBodyRole = Literal["owner", "member", "viewer"]
+SessionBodyPersonState = Literal["pending", "approved", "disabled"]
 TooManyAttemptsError = Literal["too_many_attempts"]
 TwoFactorRefusalError = Literal["bad_code", "not_enrolled", "already_enrolled", "2fa_key_unavailable", "2fa_required"]
 
@@ -353,6 +359,156 @@ RULES = {
       "kind": "bool"
     }
   },
+  "orcie.v1.PersonView": {
+    "id": {
+      "kind": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+      "required": True
+    },
+    "displayName": {
+      "kind": "string",
+      "required": True
+    },
+    "email": {
+      "kind": "string",
+      "required": True
+    },
+    "state": {
+      "kind": "string",
+      "allowed": [
+        "pending",
+        "approved",
+        "disabled"
+      ],
+      "required": True
+    },
+    "role": {
+      "kind": "string",
+      "allowed": [
+        "owner",
+        "member",
+        "viewer"
+      ],
+      "required": True
+    },
+    "createdAt": {
+      "kind": "string",
+      "required": True
+    },
+    "lastSeenAt": {
+      "kind": "string"
+    },
+    "googleLinked": {
+      "kind": "bool",
+      "required": True
+    }
+  },
+  "orcie.v1.PeopleList": {
+    "people": {
+      "kind": "message",
+      "message": "orcie.v1.PersonView",
+      "repeated": True
+    }
+  },
+  "orcie.v1.PersonPatch": {
+    "state": {
+      "kind": "string",
+      "allowed": [
+        "approved",
+        "disabled"
+      ],
+      "required": True
+    }
+  },
+  "orcie.v1.SessionView": {
+    "id": {
+      "kind": "string",
+      "pattern": "^[A-Za-z0-9_-]{16,64}$",
+      "required": True
+    },
+    "personId": {
+      "kind": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+      "required": True
+    },
+    "createdAt": {
+      "kind": "string",
+      "required": True
+    },
+    "lastUsedAt": {
+      "kind": "string",
+      "required": True
+    },
+    "current": {
+      "kind": "bool",
+      "required": True
+    },
+    "secondFactorPassed": {
+      "kind": "bool",
+      "required": True
+    }
+  },
+  "orcie.v1.SessionList": {
+    "sessions": {
+      "kind": "message",
+      "message": "orcie.v1.SessionView",
+      "repeated": True
+    }
+  },
+  "orcie.v1.AuthMethods": {
+    "google": {
+      "kind": "bool",
+      "required": True
+    }
+  },
+  "orcie.v1.GoogleSettings": {
+    "configured": {
+      "kind": "bool",
+      "required": True
+    },
+    "clientId": {
+      "kind": "string"
+    },
+    "redirectUri": {
+      "kind": "string",
+      "required": True
+    }
+  },
+  "orcie.v1.GoogleSettingsUpdate": {
+    "clientId": {
+      "kind": "string",
+      "pattern": "^[A-Za-z0-9._-]{8,200}$",
+      "required": True
+    },
+    "clientSecret": {
+      "kind": "string",
+      "pattern": "^[A-Za-z0-9._~-]{8,200}$",
+      "required": True
+    }
+  },
+  "orcie.v1.SigninOutcome": {
+    "signin": {
+      "kind": "string",
+      "allowed": [
+        "failed",
+        "rate_limited",
+        "disabled"
+      ],
+      "required": True
+    }
+  },
+  "orcie.v1.PeopleRefusal": {
+    "error": {
+      "kind": "string",
+      "allowed": [
+        "pending",
+        "not_found",
+        "owner_record",
+        "bad_request"
+      ],
+      "required": True
+    }
+  },
   "orcie.v1.SessionBody": {
     "personId": {
       "kind": "string",
@@ -386,6 +542,15 @@ RULES = {
     },
     "secondFactorEnrolled": {
       "kind": "bool",
+      "required": True
+    },
+    "personState": {
+      "kind": "string",
+      "allowed": [
+        "pending",
+        "approved",
+        "disabled"
+      ],
       "required": True
     }
   },

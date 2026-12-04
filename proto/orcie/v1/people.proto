@@ -1,0 +1,84 @@
+syntax = "proto3";
+
+package orcie.v1;
+
+import "orcie/v1/options.proto";
+
+// People, sessions and Google sign-in (spec 04 section 1, L2.2). Owner-only routes need an owner
+// session that passed 2FA. Roles and grants come in L2.3; here a role is read-only.
+
+// One person, as the owner sees them in GET /api/people.
+message PersonView {
+  string id = 1 [(rules) = {pattern: "^[A-Za-z0-9_-]{1,64}$", required: true}];
+  string display_name = 2 [(rules).required = true];
+  // Verified email from Google, lowercased; "" for the owner when signed in only with the local link.
+  string email = 3 [(rules).required = true];
+  string state = 4 [(rules) = {allowed: ["pending", "approved", "disabled"], required: true}];
+  string role = 5 [(rules) = {allowed: ["owner", "member", "viewer"], required: true}];
+  string created_at = 6 [(rules).required = true];
+  optional string last_seen_at = 7;
+  // The person has a Google account bound (for the owner: linked in Settings).
+  bool google_linked = 8 [(rules).required = true];
+}
+
+message PeopleList {
+  repeated PersonView people = 1;
+}
+
+// PATCH /api/people/:id. The owner's own record cannot be changed; role is not settable here.
+// Disabling revokes every session of that person and closes their live streams within 5 seconds.
+message PersonPatch {
+  string state = 1 [(rules) = {allowed: ["approved", "disabled"], required: true}];
+}
+
+// One sign-in, as the owner sees it in GET /api/sessions. The id is its own random value, never the
+// cookie or a hash of it.
+message SessionView {
+  string id = 1 [(rules) = {pattern: "^[A-Za-z0-9_-]{16,64}$", required: true}];
+  string person_id = 2 [(rules) = {pattern: "^[A-Za-z0-9_-]{1,64}$", required: true}];
+  string created_at = 3 [(rules).required = true];
+  string last_used_at = 4 [(rules).required = true];
+  // This is the session making the request.
+  bool current = 5 [(rules).required = true];
+  bool second_factor_passed = 6 [(rules).required = true];
+}
+
+message SessionList {
+  repeated SessionView sessions = 1;
+}
+
+// GET /api/auth/methods: open, also signed out; nothing else is revealed. google is true only when a
+// client id and secret are both configured.
+message AuthMethods {
+  bool google = 1 [(rules).required = true];
+}
+
+// GET /api/settings/google (owner, 2FA): whether sign-in with Google is configured. The secret is
+// never returned.
+message GoogleSettings {
+  bool configured = 1 [(rules).required = true];
+  optional string client_id = 2;
+  // The address to register in the Google console as the authorized redirect URI.
+  string redirect_uri = 3 [(rules).required = true];
+}
+
+// PUT /api/settings/google (owner, 2FA). Both fields, every time; stored in the credential store.
+message GoogleSettingsUpdate {
+  string client_id = 1 [(rules) = {pattern: "^[A-Za-z0-9._-]{8,200}$", required: true}];
+  string client_secret = 2 [(rules) = {pattern: "^[A-Za-z0-9._~-]{8,200}$", required: true}];
+}
+
+// The fixed outcome a failed Google callback adds to its redirect to "/" (?signin=...). Never taken
+// from the request; no code on success.
+message SigninOutcome {
+  string signin = 1 [(rules) = {allowed: ["failed", "rate_limited", "disabled"], required: true}];
+}
+
+// Refusals on the people, session and settings routes, as {error}.
+// - pending (403): any route but the session, sign-out and auth methods, for a pending person.
+// - not_found (404): unknown id, or one the caller may not see.
+// - owner_record (409): the owner's own record cannot be changed.
+// - bad_request (400): a body that does not match.
+message PeopleRefusal {
+  string error = 1 [(rules) = {allowed: ["pending", "not_found", "owner_record", "bad_request"], required: true}];
+}

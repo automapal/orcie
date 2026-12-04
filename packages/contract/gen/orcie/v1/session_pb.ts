@@ -11,7 +11,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file orcie/v1/session.proto.
  */
 export const file_orcie_v1_session: GenFile = /*@__PURE__*/
-  fileDesc("ChZvcmNpZS92MS9zZXNzaW9uLnByb3RvEghvcmNpZS52MSKcAgoLU2Vzc2lvbkJvZHkSMAoJcGVyc29uX2lkGAEgASgJQh2KtRgZEhVeW0EtWmEtejAtOV8tXXsxLDY0fSQgARIcCgxkaXNwbGF5X25hbWUYAiABKAlCBoq1GAIgARIrCgRyb2xlGAMgASgJQh2KtRgZCgVvd25lcgoGbWVtYmVyCgZ2aWV3ZXIgARIkChRzZWNvbmRfZmFjdG9yX3Bhc3NlZBgEIAEoCEIGirUYAiABEhoKCmNzcmZfdG9rZW4YBSABKAlCBoq1GAIgARImChZzZWNvbmRfZmFjdG9yX3JlcXVpcmVkGAYgASgIQgaKtRgCIAESJgoWc2Vjb25kX2ZhY3Rvcl9lbnJvbGxlZBgHIAEoCEIGirUYAiABIlsKD1Rvb01hbnlBdHRlbXB0cxIoCgVlcnJvchgBIAEoCUIZirUYFQoRdG9vX21hbnlfYXR0ZW1wdHMgARIeCgtyZXRyeV9hZnRlchgCIAEoDUIJirUYBRiEByABYgZwcm90bzM", [file_orcie_v1_options]);
+  fileDesc("ChZvcmNpZS92MS9zZXNzaW9uLnByb3RvEghvcmNpZS52MSLXAgoLU2Vzc2lvbkJvZHkSMAoJcGVyc29uX2lkGAEgASgJQh2KtRgZEhVeW0EtWmEtejAtOV8tXXsxLDY0fSQgARIcCgxkaXNwbGF5X25hbWUYAiABKAlCBoq1GAIgARIrCgRyb2xlGAMgASgJQh2KtRgZCgVvd25lcgoGbWVtYmVyCgZ2aWV3ZXIgARIkChRzZWNvbmRfZmFjdG9yX3Bhc3NlZBgEIAEoCEIGirUYAiABEhoKCmNzcmZfdG9rZW4YBSABKAlCBoq1GAIgARImChZzZWNvbmRfZmFjdG9yX3JlcXVpcmVkGAYgASgIQgaKtRgCIAESJgoWc2Vjb25kX2ZhY3Rvcl9lbnJvbGxlZBgHIAEoCEIGirUYAiABEjkKDHBlcnNvbl9zdGF0ZRgIIAEoCUIjirUYHwoHcGVuZGluZwoIYXBwcm92ZWQKCGRpc2FibGVkIAEiWwoPVG9vTWFueUF0dGVtcHRzEigKBWVycm9yGAEgASgJQhmKtRgVChF0b29fbWFueV9hdHRlbXB0cyABEh4KC3JldHJ5X2FmdGVyGAIgASgNQgmKtRgFGIQHIAFiBnByb3RvMw", [file_orcie_v1_options]);
 
 /**
  * GET /api/session: who am I. Callable before the second factor. A revoked, expired or unknown
@@ -63,6 +63,14 @@ export type SessionBody = Message<"orcie.v1.SessionBody"> & {
    * @generated from field: bool second_factor_enrolled = 7;
    */
   secondFactorEnrolled: boolean;
+
+  /**
+   * The person's state (spec 04 section 1). A pending person sees only this body and sign-out; every
+   * other route answers 403 {error: "pending"}. Clients pick the waiting screen from this field.
+   *
+   * @generated from field: string person_state = 8;
+   */
+  personState: string;
 };
 
 /**
@@ -115,6 +123,14 @@ export type SessionBodyJson = {
    * @generated from field: bool second_factor_enrolled = 7;
    */
   secondFactorEnrolled?: boolean;
+
+  /**
+   * The person's state (spec 04 section 1). A pending person sees only this body and sign-out; every
+   * other route answers 403 {error: "pending"}. Clients pick the waiting screen from this field.
+   *
+   * @generated from field: string person_state = 8;
+   */
+  personState?: string;
 };
 
 /**

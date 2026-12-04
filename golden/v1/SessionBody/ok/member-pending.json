@@ -5,5 +5,6 @@
   "secondFactorPassed": false,
   "csrfToken": "c_0123456789abcdef",
   "secondFactorRequired": true,
-  "secondFactorEnrolled": true
+  "secondFactorEnrolled": true,
+  "personState": "pending"
 }

@@ -6,7 +6,8 @@ export type Access =
   | "member" // approved person with a grant for the target conversation
   | "viewer" // read-only member
   | "session" // any signed-in session (profile, sign-out)
-  | "health" // data-free health check, the only public route
+  | "health" // data-free health check
+  | "public" // no session needed: sign-in methods and the Google sign-in flow (spec 04 section 1)
   | "local"; // loopback socket, local Host, no proxy headers (04 section 4)
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -41,6 +42,7 @@ export * from "./ids.js";
 export * from "./events.js";
 export * from "./session.js";
 export * from "./twofa.js";
+export * from "./people.js";
 export * from "./routes.js";
 export * from "./harness.js";
 export * from "./conversations.js";

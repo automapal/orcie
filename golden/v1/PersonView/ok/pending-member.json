@@ -1,0 +1,10 @@
+{
+  "id": "p_ada",
+  "displayName": "Ada",
+  "email": "ada@example.com",
+  "state": "pending",
+  "role": "member",
+  "createdAt": "2026-12-04T10:00:00Z",
+  "lastSeenAt": "2026-12-04T10:05:00Z",
+  "googleLinked": true
+}

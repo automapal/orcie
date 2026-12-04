@@ -25,7 +25,7 @@ _sym_db = _symbol_database.Default()
 from orcie.v1 import options_pb2 as orcie_dot_v1_dot_options__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x16orcie/v1/session.proto\x12\x08orcie.v1\x1a\x16orcie/v1/options.proto\"\x84\x03\n\x0bSessionBody\x12:\n\tperson_id\x18\x01 \x01(\tB\x1d\x8a\xb5\x18\x19\x12\x15^[A-Za-z0-9_-]{1,64}$ \x01R\x08personId\x12)\n\x0c\x64isplay_name\x18\x02 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x0b\x64isplayName\x12\x31\n\x04role\x18\x03 \x01(\tB\x1d\x8a\xb5\x18\x19\n\x05owner\n\x06member\n\x06viewer \x01R\x04role\x12\x38\n\x14second_factor_passed\x18\x04 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x12secondFactorPassed\x12%\n\ncsrf_token\x18\x05 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\tcsrfToken\x12<\n\x16second_factor_required\x18\x06 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x14secondFactorRequired\x12<\n\x16second_factor_enrolled\x18\x07 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x14secondFactorEnrolled\"n\n\x0fTooManyAttempts\x12/\n\x05\x65rror\x18\x01 \x01(\tB\x19\x8a\xb5\x18\x15\n\x11too_many_attempts \x01R\x05\x65rror\x12*\n\x0bretry_after\x18\x02 \x01(\rB\t\x8a\xb5\x18\x05\x18\x84\x07 \x01R\nretryAfterb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x16orcie/v1/session.proto\x12\x08orcie.v1\x1a\x16orcie/v1/options.proto\"\xcc\x03\n\x0bSessionBody\x12:\n\tperson_id\x18\x01 \x01(\tB\x1d\x8a\xb5\x18\x19\x12\x15^[A-Za-z0-9_-]{1,64}$ \x01R\x08personId\x12)\n\x0c\x64isplay_name\x18\x02 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x0b\x64isplayName\x12\x31\n\x04role\x18\x03 \x01(\tB\x1d\x8a\xb5\x18\x19\n\x05owner\n\x06member\n\x06viewer \x01R\x04role\x12\x38\n\x14second_factor_passed\x18\x04 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x12secondFactorPassed\x12%\n\ncsrf_token\x18\x05 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\tcsrfToken\x12<\n\x16second_factor_required\x18\x06 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x14secondFactorRequired\x12<\n\x16second_factor_enrolled\x18\x07 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x14secondFactorEnrolled\x12\x46\n\x0cperson_state\x18\x08 \x01(\tB#\x8a\xb5\x18\x1f\n\x07pending\n\x08\x61pproved\n\x08\x64isabled \x01R\x0bpersonState\"n\n\x0fTooManyAttempts\x12/\n\x05\x65rror\x18\x01 \x01(\tB\x19\x8a\xb5\x18\x15\n\x11too_many_attempts \x01R\x05\x65rror\x12*\n\x0bretry_after\x18\x02 \x01(\rB\t\x8a\xb5\x18\x05\x18\x84\x07 \x01R\nretryAfterb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -46,12 +46,14 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_SESSIONBODY'].fields_by_name['second_factor_required']._serialized_options = b'\212\265\030\002 \001'
   _globals['_SESSIONBODY'].fields_by_name['second_factor_enrolled']._loaded_options = None
   _globals['_SESSIONBODY'].fields_by_name['second_factor_enrolled']._serialized_options = b'\212\265\030\002 \001'
+  _globals['_SESSIONBODY'].fields_by_name['person_state']._loaded_options = None
+  _globals['_SESSIONBODY'].fields_by_name['person_state']._serialized_options = b'\212\265\030\037\n\007pending\n\010approved\n\010disabled \001'
   _globals['_TOOMANYATTEMPTS'].fields_by_name['error']._loaded_options = None
   _globals['_TOOMANYATTEMPTS'].fields_by_name['error']._serialized_options = b'\212\265\030\025\n\021too_many_attempts \001'
   _globals['_TOOMANYATTEMPTS'].fields_by_name['retry_after']._loaded_options = None
   _globals['_TOOMANYATTEMPTS'].fields_by_name['retry_after']._serialized_options = b'\212\265\030\005\030\204\007 \001'
   _globals['_SESSIONBODY']._serialized_start=61
-  _globals['_SESSIONBODY']._serialized_end=449
-  _globals['_TOOMANYATTEMPTS']._serialized_start=451
-  _globals['_TOOMANYATTEMPTS']._serialized_end=561
+  _globals['_SESSIONBODY']._serialized_end=521
+  _globals['_TOOMANYATTEMPTS']._serialized_start=523
+  _globals['_TOOMANYATTEMPTS']._serialized_end=633
 # @@protoc_insertion_point(module_scope)

@@ -13,6 +13,9 @@ import { SessionBodySchema, TooManyAttemptsSchema } from "../gen/orcie/v1/sessio
 import {
   TwoFactorConfirmBodySchema, TwoFactorConfirmRequestSchema, TwoFactorEnrollBodySchema, TwoFactorRefusalSchema, TwoFactorStatusSchema, TwoFactorVerifyRequestSchema,
 } from "../gen/orcie/v1/twofa_pb.js";
+import {
+  AuthMethodsSchema, GoogleSettingsSchema, GoogleSettingsUpdateSchema, PeopleRefusalSchema, PersonPatchSchema, PersonViewSchema, SessionViewSchema, SigninOutcomeSchema,
+} from "../gen/orcie/v1/people_pb.js";
 import { ConversationViewSchema, PostMessageBodySchema } from "../gen/orcie/v1/conversations_pb.js";
 import { MessageMemberViewSchema, MessageOwnerViewSchema } from "../gen/orcie/v1/messages_pb.js";
 import { MemberStreamEventSchema, OwnerStreamEventSchema } from "../gen/orcie/v1/events_pb.js";
@@ -26,6 +29,8 @@ const SCHEMAS: DescMessage[] = [
   MemberStreamEventSchema, OwnerStreamEventSchema,
   TwoFactorStatusSchema, TwoFactorEnrollBodySchema, TwoFactorConfirmRequestSchema, TwoFactorConfirmBodySchema,
   TwoFactorVerifyRequestSchema, TwoFactorRefusalSchema,
+  PersonViewSchema, PersonPatchSchema, SessionViewSchema, AuthMethodsSchema, GoogleSettingsSchema, GoogleSettingsUpdateSchema,
+  SigninOutcomeSchema, PeopleRefusalSchema,
 ];
 
 function cases(type: string, kind: "ok" | "bad"): [string, JsonValue][] {

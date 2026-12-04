@@ -19,6 +19,9 @@ message SessionBody {
   bool second_factor_required = 6 [(rules).required = true];
   // The owner has a confirmed authenticator. Required and not enrolled means: enroll now.
   bool second_factor_enrolled = 7 [(rules).required = true];
+  // The person's state (spec 04 section 1). A pending person sees only this body and sign-out; every
+  // other route answers 403 {error: "pending"}. Clients pick the waiting screen from this field.
+  string person_state = 8 [(rules) = {allowed: ["pending", "approved", "disabled"], required: true}];
 }
 
 // Same body for every locked attempt, whichever scope tripped (spec 04 section 2).
