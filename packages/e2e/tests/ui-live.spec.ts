@@ -163,3 +163,28 @@ test("a reload during a room turn still shows who is working there, and Stop (wo
   await expect(page.getByTestId("conversation-status")).not.toContainText(/working/i, { timeout: 5000 });
   await expect(page.getByTestId("stop")).toHaveCount(0);
 });
+
+test("the live row shows Running `tool` while a call is held, shows no argument it should not, and clears when the turn ends", async ({ page }) => {
+  await signInAsOwner(page.request);
+  await page.goto(`/c/${ECHO_DM}`);
+  await expect(page.getByTestId("message-list")).toBeVisible();
+  const marker = `<b>q${letters()}</b>`;
+  expect((await control("POST", "/api/test/script", { replies: [{ text: "done", tools: [
+    { name: "web_search", args: { query: marker }, hold: true },
+    { name: "recall", args: { query: marker } },
+  ] }] })).status).toBe(200);
+  await page.getByTestId("composer-input").fill(`search please ${letters()}`);
+  await page.getByTestId("composer-send").click();
+  const row = page.getByTestId("activity-row");
+  await expect(row).toContainText(/Running/i, { timeout: 3000 });
+  await expect(row).toContainText("web_search");
+  await expect(page.getByTestId("stop")).toBeVisible();
+  expect(await row.locator("b").count(), "summaries are text, never markup").toBe(0);
+  await expect(row, "web_search arguments are not on the allow-list").not.toContainText(marker.replace(/<\/?b>/g, ""));
+  await row.click();
+  await expect(page.getByTestId("activity-call")).toHaveCount(1);
+  await control("POST", "/api/test/release");
+  await expect(row).toHaveCount(0, { timeout: 5000 });
+  await expect(page.getByTestId("conversation-status")).not.toContainText(/Working/i);
+  await expect(page.getByTestId("stop")).toHaveCount(0);
+});
