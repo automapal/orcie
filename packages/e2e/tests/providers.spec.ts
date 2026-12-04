@@ -227,9 +227,8 @@ test("provider_signed_out: set and cleared in the view and the stream, notice co
   }
 });
 
-// test.fail: the lead's ruling (option a) is that a paused, signed-out agent still has status provider_signed_out in
-// GET /api/agents, with the pause shown by `paused`, not by the status. 9d10e72 answers "idle" (QA on 9d10e72). Flip with the fix.
-test.fail("provider_signed_out while paused: the status still reads provider_signed_out, with paused set", async ({ request }) => {
+// The lead's ruling (option a, revised): a paused, signed-out agent still reads provider_signed_out, with `paused` set (1651388).
+test("provider_signed_out while paused: the status still reads provider_signed_out, with paused set", async ({ request }) => {
   const name = `Psp${letters()}`;
   const h = await request.post("/api/agents", { data: { name, providerId: "fake" }, headers: { [CSRF]: csrf } });
   expect(h.status(), await h.text()).toBe(201);
