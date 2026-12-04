@@ -2,7 +2,7 @@
 // everywhere: ids are validated before they reach a path, writes carry the anti-forgery token
 // (from the session body, never a URL), and a 401 anywhere means signed out.
 import {
-  AGENT_NAME_PATTERN, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentProfile,
+  AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
   type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AuthMethods, type GoogleSettings, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
@@ -35,6 +35,14 @@ async function refusal(res: Response): Promise<{ code?: string; field?: keyof Ag
   } catch { return {}; }
 }
 
+function closedOrg(o: Partial<AgentOrg>): Partial<AgentOrg> {
+  const out: { -readonly [K in keyof AgentOrg]?: string } = {};
+  if (o.team !== undefined) { if (typeof o.team !== "string" || profileLength(o.team) > ORG_LIMITS.team) throw new Error("invalid org team"); out.team = o.team; }
+  if (o.responsibilities !== undefined) { if (typeof o.responsibilities !== "string" || profileLength(o.responsibilities) > ORG_LIMITS.responsibilities) throw new Error("invalid org responsibilities"); out.responsibilities = o.responsibilities; }
+  if (o.manager !== undefined) { if (o.manager !== "" && !isValidId(o.manager)) throw new Error("invalid org manager"); out.manager = o.manager; }
+  return out;
+}
+
 /** Length as the server counts it: characters (code points), not UTF-16 units. */
 export function profileLength(s: string): number { return [...s].length; }
 
@@ -47,8 +55,17 @@ export function normalizeAgent(a: AgentView): AgentView {
     ...a,
     profile: { role: str(p.role), description: str(p.description), instructions: str(p.instructions) },
     web: (a as { web?: unknown }).web === true,
+    org: normalizeOrg((a as { org?: unknown }).org),
     workingIn: Array.isArray(w) ? w.filter((x): x is string => typeof x === "string" && isValidId(x)) : [],
   };
+}
+
+/** The org fields (U3), always three strings; anything else becomes "". A manager that isn't a valid id is dropped. */
+export function normalizeOrg(o: unknown): AgentOrg {
+  const r = (o && typeof o === "object" ? o : {}) as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
+  const m = str(r["manager"]);
+  return { team: str(r["team"]), manager: m !== "" && isValidId(m) ? m : "", responsibilities: str(r["responsibilities"]) };
 }
 
 function closedProfile(p: Partial<AgentProfile>): Partial<AgentProfile> {
@@ -241,9 +258,10 @@ export class Api {
     return this.updateAgent(agentId, { profile });
   }
   /** Owner only: change the profile and/or web access. At least one must be given. */
-  async updateAgent(agentId: string, change: { profile?: Partial<AgentProfile>; web?: boolean }): Promise<AgentView> {
+  async updateAgent(agentId: string, change: { profile?: Partial<AgentProfile>; org?: Partial<AgentOrg>; web?: boolean }): Promise<AgentView> {
     const body: Record<string, unknown> = {};
     if (change.profile !== undefined) { const p = closedProfile(change.profile); if (Object.keys(p).length > 0) body["profile"] = p; }
+    if (change.org !== undefined) { const o = closedOrg(change.org); if (Object.keys(o).length > 0) body["org"] = o; }
     if (change.web !== undefined) { if (typeof change.web !== "boolean") throw new Error("invalid web"); body["web"] = change.web; }
     if (Object.keys(body).length === 0) throw new Error("nothing to change");
     return normalizeAgent(await this.call<AgentView>("PATCH", `/api/agents/${Api.id(agentId)}`, body));

@@ -46,7 +46,7 @@ The web app keeps these `data-testid` values stable; acceptance and browser test
 - Working and status: `conversation-status`, `activity-row`, `activity-call`, `stop`, `sidebar-footer`, `status-dot`, `member-stack`.
 - Sidebar and sign-in: `conversation-list`, `conversation-item`, `signed-out`, `new-agent`.
 - Profile and members: `edit-profile`, `profile-role`, `profile-form`, `profile-save`, `agent-role`, `member-row`, `member-profile`, `agent-name`, `form-error`, `profile-description`, `profile-description-count`, `profile-instructions`, `profile-instructions-count`, `profile-role-count`.
-- Org chart (U3): `open-org`, `org-chart`, `org-you`, `org-node`, `org-sub`.
+- Org chart (U3): `open-org`, `org-chart`, `org-you`, `org-node`, `org-sub`, `org-edit`, `org-form`, `org-team`, `org-manager`, `org-responsibilities`, `org-save`, `org-cancel`, `org-error`.
 - Two-factor and web access: the ids listed in `packages/e2e/tests/twofa-ui.spec.ts` and `profile-web`, `web-warning`, `web-confirm`, `web-tag`.
 
 ## 2. Mobile app (iOS, native): later phase, not v1

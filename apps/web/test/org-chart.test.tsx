@@ -1,12 +1,13 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { buildOrgTree, type OrgAgent } from "../src/orgTree";
-import { OrgChart, type OrgChartAgent } from "../src/OrgChart";
+import { ApiError, normalizeOrg } from "../src/api";
+import { OrgChart, orgErrorText, type OrgChartAgent } from "../src/OrgChart";
 import { formatLocation, parseLocation } from "../src/routes";
 
 const ag = (id: string, manager?: unknown, team?: unknown, over: Partial<OrgChartAgent> = {}): OrgChartAgent => ({
   id, name: id.toUpperCase(), status: "idle", dmId: `dm-${id}`, role: "worker",
-  profile: { role: `${id} role`, manager, team }, ...over,
+  profile: { role: `${id} role` }, org: { manager, team }, ...over,
 });
 const shape = (agents: readonly OrgAgent[]) => {
   const walk = (n: ReturnType<typeof buildOrgTree>[number]): unknown => (n.children.length ? { [n.agent.id]: n.children.map(walk) } : n.agent.id);
@@ -17,8 +18,8 @@ describe("org tree", () => {
   it("puts everyone under You when no manager is set (today's contract)", () => {
     expect(shape([ag("a"), ag("b"), ag("c")])).toEqual(["a", "b", "c"]);
   });
-  it("puts each agent under its manager, by id or by name", () => {
-    expect(shape([ag("lead"), ag("dev", "lead"), ag("qa", "LEAD"), ag("intern", "dev")])).toEqual([{ lead: [{ dev: ["intern"] }, "qa"] }]);
+  it("puts each agent under its manager, by id only", () => {
+    expect(shape([ag("lead"), ag("dev", "lead"), ag("qa", "LEAD"), ag("intern", "dev")])).toEqual([{ lead: [{ dev: ["intern"] }] }, "qa"]);
   });
   it("ignores a manager that is unknown, the agent itself, or not text", () => {
     expect(shape([ag("a", "ghost"), ag("b", "b"), ag("c", 42), ag("d", "  ")])).toEqual(["a", "b", "c", "d"]);
@@ -73,5 +74,38 @@ describe("org route", () => {
     expect(parseLocation("/org")).toEqual({ kind: "org" });
     expect(parseLocation("/org/")).toEqual({ kind: "org" });
     expect(formatLocation({ kind: "org" })).toBe("/org");
+  });
+});
+
+describe("editing team and manager", () => {
+  it("sends only what changed, and never offers the agent itself or anyone under it as manager", async () => {
+    const onSave = vi.fn(async () => undefined);
+    render(<OrgChart agents={[ag("lead"), ag("dev", "lead"), ag("intern", "dev"), ag("qa")]} onOpen={() => undefined} onSave={onSave} />);
+    fireEvent.click(screen.getAllByTestId("org-edit")[0]!); // lead
+    const options = [...(screen.getByTestId("org-manager") as HTMLSelectElement).options].map((o) => o.value);
+    expect(options).toEqual(["", "qa"]);
+    fireEvent.change(screen.getByTestId("org-team"), { target: { value: "Core" } });
+    fireEvent.click(screen.getByTestId("org-save"));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith("lead", { team: "Core" }));
+    await waitFor(() => expect(screen.queryByTestId("org-form")).toBeNull());
+  });
+  it("blocks Save over the limit and shows its own text for a refused manager", async () => {
+    const onSave = vi.fn(async () => { throw new ApiError(400, "bad_manager"); });
+    render(<OrgChart agents={[ag("a"), ag("b")]} onOpen={() => undefined} onSave={onSave} />);
+    fireEvent.click(screen.getAllByTestId("org-edit")[0]!);
+    fireEvent.change(screen.getByTestId("org-team"), { target: { value: "x".repeat(61) } });
+    expect(screen.getByTestId("org-save")).toBeDisabled();
+    fireEvent.change(screen.getByTestId("org-team"), { target: { value: "" } });
+    fireEvent.change(screen.getByTestId("org-manager"), { target: { value: "b" } });
+    fireEvent.click(screen.getByTestId("org-save"));
+    expect(await screen.findByTestId("org-error")).toHaveTextContent(orgErrorText(new ApiError(400, "bad_manager")));
+  });
+  it("is read-only without onSave", () => {
+    render(<OrgChart agents={[ag("a")]} onOpen={() => undefined} />);
+    expect(screen.queryByTestId("org-edit")).toBeNull();
+  });
+  it("normalizes org from the server: three strings, and a manager that isn't an id is dropped", () => {
+    expect(normalizeOrg(undefined)).toEqual({ team: "", manager: "", responsibilities: "" });
+    expect(normalizeOrg({ team: 3, manager: "../x", responsibilities: "r" })).toEqual({ team: "", manager: "", responsibilities: "r" });
   });
 });

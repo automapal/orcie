@@ -1,6 +1,10 @@
 // The org chart page (web-ui-parity U3). Layout and wording adapted from the earlier Orcie web UI (D38): plain JSX,
-// CSS classes only (no inline styles, no innerHTML), so it stays within the CSP.
+// CSS classes only (no inline styles, no innerHTML), so it stays within the CSP. The owner sets an agent's team,
+// manager and responsibilities with Edit on its card (PATCH /api/agents/:id {org}).
+import { useState, type FormEvent } from "react";
+import { ApiError } from "./api";
 import { Avatar } from "./Avatar";
+import { ORG_LIMITS, type AgentOrg } from "./contract";
 import { buildOrgTree, type OrgAgent, type OrgNode } from "./orgTree";
 import { uiStatus } from "./status";
 
@@ -8,33 +12,115 @@ export interface OrgChartAgent extends OrgAgent {
   readonly status: string;
   readonly dmId: string;
   readonly workingIn?: readonly string[];
+  readonly org?: { readonly team?: unknown; readonly manager?: unknown; readonly responsibilities?: unknown };
 }
 
-function Node({ node, onOpen }: { node: OrgNode<OrgChartAgent>; onOpen: (dmId: string) => void }) {
+type SaveOrg = (agentId: string, org: Partial<AgentOrg>) => Promise<void>;
+
+const chars = (s: string) => [...s].length;
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+
+/** Text for a refused save, written here; the server's words are never shown. */
+export function orgErrorText(e: unknown): string {
+  if (e instanceof ApiError) {
+    if (e.code === "bad_manager") return "That manager can't be used. Pick another agent, and not one that reports to this agent.";
+    if (e.status === 400) return "The server did not accept that. Team can be up to 60 characters and responsibilities 1,000.";
+    if (e.status === 404) return "That agent was not found.";
+    if (e.status === 403 || e.status === 401) return "You are not allowed to do that.";
+  }
+  return "Could not save. Try again.";
+}
+
+/** Everyone under `id`, so the manager list never offers a choice the server would refuse as a loop. */
+function reportsOf(agents: readonly OrgChartAgent[], id: string): Set<string> {
+  const out = new Set<string>();
+  const walk = (m: string) => { for (const a of agents) if (str(a.org?.manager) === m && !out.has(a.id)) { out.add(a.id); walk(a.id); } };
+  walk(id);
+  return out;
+}
+
+function OrgForm({ agent, agents, onSave, onDone }: { agent: OrgChartAgent; agents: readonly OrgChartAgent[]; onSave: SaveOrg; onDone: () => void }) {
+  const was = { team: str(agent.org?.team), manager: str(agent.org?.manager), responsibilities: str(agent.org?.responsibilities) };
+  const [team, setTeam] = useState(was.team);
+  const [manager, setManager] = useState(was.manager);
+  const [resp, setResp] = useState(was.responsibilities);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const [saving, setSaving] = useState(false);
+  const below = reportsOf(agents, agent.id);
+  const choices = agents.filter((a) => a.id !== agent.id && !below.has(a.id));
+  const tooLong = chars(team) > ORG_LIMITS.team || chars(resp) > ORG_LIMITS.responsibilities;
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (tooLong || saving) return;
+    const change: { -readonly [K in keyof AgentOrg]?: string } = {};
+    if (team !== was.team) change.team = team;
+    if (manager !== was.manager) change.manager = manager;
+    if (resp !== was.responsibilities) change.responsibilities = resp;
+    if (Object.keys(change).length === 0) { onDone(); return; }
+    setSaving(true); setError(undefined);
+    try { await onSave(agent.id, change); onDone(); } catch (err) { setError(orgErrorText(err)); setSaving(false); }
+  }
+  return (
+    <form className="org-form" data-testid="org-form" onSubmit={(e) => void submit(e)} aria-label={`Team and manager for ${agent.name}`}>
+      <h2>{agent.name}</h2>
+      <label>Team
+        <input data-testid="org-team" value={team} onChange={(e) => setTeam(e.target.value)} />
+        <small className={chars(team) > ORG_LIMITS.team ? "count over" : "count"}>{chars(team)}/{ORG_LIMITS.team}</small>
+      </label>
+      <label>Reports to
+        <select data-testid="org-manager" value={manager} onChange={(e) => setManager(e.target.value)}>
+          <option value="">You</option>
+          {choices.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+        </select>
+      </label>
+      <label>Responsibilities
+        <textarea data-testid="org-responsibilities" rows={4} value={resp} onChange={(e) => setResp(e.target.value)} />
+        <small className={chars(resp) > ORG_LIMITS.responsibilities ? "count over" : "count"}>{chars(resp)}/{ORG_LIMITS.responsibilities}</small>
+      </label>
+      {error ? <p className="error" role="alert" data-testid="org-error">{error}</p> : null}
+      <div className="org-form-actions">
+        <button type="submit" data-testid="org-save" disabled={tooLong || saving}>{saving ? "Saving…" : "Save"}</button>
+        <button type="button" data-testid="org-cancel" onClick={onDone}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function Node({ node, onOpen, onEdit }: { node: OrgNode<OrgChartAgent>; onOpen: (dmId: string) => void; onEdit?: ((id: string) => void) | undefined }) {
   const a = node.agent;
   const status = a.workingIn && a.workingIn.length > 0 ? "working" : uiStatus(a.status);
   const sub = [a.profile?.role, node.team ? `team ${node.team}` : undefined].filter(Boolean).join(" · ");
+  const resp = str(a.org?.responsibilities);
   return (
     <li>
-      <button type="button" className="onode" data-testid="org-node" data-id={a.id} onClick={() => onOpen(a.dmId)}
-        title={`Open your direct message with ${a.name}`}>
-        <Avatar name={a.name} size="sm" status={status} />
-        <span className="onode-text">
-          <b>{a.name}</b>
-          {sub ? <small>{sub}</small> : null}
-          {a.role === "hr" ? <span className="onode-tag" data-testid="org-tag">HR</span> : null}
-        </span>
-      </button>
+      <span className="onode-card">
+        <button type="button" className="onode" data-testid="org-node" data-id={a.id} onClick={() => onOpen(a.dmId)}
+          title={resp || `Open your direct message with ${a.name}`}>
+          <Avatar name={a.name} size="sm" status={status} />
+          <span className="onode-text">
+            <b>{a.name}</b>
+            {sub ? <small>{sub}</small> : null}
+            {a.role === "hr" ? <span className="onode-tag" data-testid="org-tag">HR</span> : null}
+          </span>
+        </button>
+        {onEdit ? <button type="button" className="onode-edit" data-testid="org-edit" aria-label={`Edit ${a.name}'s team and manager`} onClick={() => onEdit(a.id)}>Edit</button> : null}
+      </span>
       {node.children.length > 0 ? (
-        <ul>{node.children.map((c) => <Node key={c.agent.id} node={c} onOpen={onOpen} />)}</ul>
+        <ul>{node.children.map((c) => <Node key={c.agent.id} node={c} onOpen={onOpen} onEdit={onEdit} />)}</ul>
       ) : null}
     </li>
   );
 }
 
-export function OrgChart({ agents, onOpen, onBack }: { agents: readonly OrgChartAgent[]; onOpen: (dmId: string) => void; onBack?: () => void }) {
+export function OrgChart({ agents, onOpen, onBack, onSave }: {
+  agents: readonly OrgChartAgent[]; onOpen: (dmId: string) => void; onBack?: () => void;
+  /** Owner only: save an agent's org fields. Without it the chart is read-only. */
+  onSave?: SaveOrg | undefined;
+}) {
+  const [editing, setEditing] = useState<string | undefined>(undefined);
   // HR first, like the sidebar; everyone else keeps the server's order.
   const roots = buildOrgTree([...agents.filter((a) => a.role === "hr"), ...agents.filter((a) => a.role !== "hr")]);
+  const target = editing ? agents.find((a) => a.id === editing) : undefined;
   return (
     <section className="admin org-page" data-testid="org-chart" aria-label="Org chart">
       <h1 className="org-title">
@@ -44,8 +130,11 @@ export function OrgChart({ agents, onOpen, onBack }: { agents: readonly OrgChart
       <p className="admin-note" data-testid="org-sub">
         {agents.length === 0
           ? "No agents yet."
-          : "Who reports to whom. Set an agent's manager and team in its profile. Click an agent to open its direct message."}
+          : onSave
+            ? "Who reports to whom. Use Edit on a card to set its team, manager and responsibilities. Click an agent to open its direct message."
+            : "Who reports to whom. Click an agent to open its direct message."}
       </p>
+      {target && onSave ? <OrgForm key={target.id} agent={target} agents={agents} onSave={onSave} onDone={() => setEditing(undefined)} /> : null}
       <div className="org">
         <ul>
           <li>
@@ -53,7 +142,7 @@ export function OrgChart({ agents, onOpen, onBack }: { agents: readonly OrgChart
               <Avatar name="You" size="sm" />
               <span className="onode-text"><b>You</b><small>{agents.length} {agents.length === 1 ? "agent" : "agents"}</small></span>
             </div>
-            {roots.length > 0 ? <ul>{roots.map((n) => <Node key={n.agent.id} node={n} onOpen={onOpen} />)}</ul> : null}
+            {roots.length > 0 ? <ul>{roots.map((n) => <Node key={n.agent.id} node={n} onOpen={onOpen} onEdit={onSave ? setEditing : undefined} />)}</ul> : null}
           </li>
         </ul>
       </div>

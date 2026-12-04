@@ -334,3 +334,13 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; fon
 .onode-text b { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .onode-text small { color: var(--muted); font-size: 12px; line-height: 1.3; }
 .onode-tag { align-self: flex-start; margin-top: 2px; padding: 0 6px; border: 1px solid var(--line); border-radius: 99px; font-size: 11px; color: var(--muted); }
+.onode-card { display: inline-flex; align-items: center; gap: 4px; }
+.onode-edit { border: 1px solid transparent; background: none; color: var(--muted); font: inherit; font-size: 12px; padding: 4px 8px; border-radius: 6px; cursor: pointer; }
+.onode-edit:hover, .onode-edit:focus-visible { border-color: var(--line); color: var(--fg); }
+.org-form { display: flex; flex-direction: column; gap: 10px; max-width: 480px; margin: 8px 0 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; }
+.org-form h2 { margin: 0; font-size: 15px; }
+.org-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.org-form input, .org-form select, .org-form textarea { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
+.org-form .count { color: var(--muted); font-size: 11px; align-self: flex-end; }
+.org-form .count.over { color: var(--bad); }
+.org-form-actions { display: flex; gap: 8px; }

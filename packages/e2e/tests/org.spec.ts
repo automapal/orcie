@@ -25,6 +25,26 @@ test("org chart lists every agent under You and opens the DM on click", async ({
   await expect(page.getByTestId("org-chart")).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("org-390.png"), fullPage: true });
 
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // Set a manager in the chart: the second worker reports to the first, and its card moves under it.
+  const workers = agents.filter((a) => (a as { role?: string }).role !== "hr");
+  const [boss, report] = [workers[0]!, workers[1]!];
+  const card = (id: string) => page.locator(`li:has(> .onode-card [data-testid="org-node"][data-id="${id}"])`);
+  await card(report.id).getByTestId("org-edit").first().click();
+  await page.getByTestId("org-manager").selectOption(boss.id);
+  await page.getByTestId("org-team").fill("Platform");
+  await page.getByTestId("org-save").click();
+  await expect(page.getByTestId("org-form")).toHaveCount(0);
+  await expect(card(boss.id).locator(`ul [data-testid="org-node"][data-id="${report.id}"]`)).toBeVisible();
+  await expect(card(report.id).getByTestId("org-node").first()).toContainText("team Platform");
+  await page.screenshot({ path: test.info().outputPath("org-nested-1280.png"), fullPage: true });
+  // And back to You, so the run leaves the data as it found it.
+  await card(report.id).getByTestId("org-edit").first().click();
+  await page.getByTestId("org-manager").selectOption("");
+  await page.getByTestId("org-team").fill("");
+  await page.getByTestId("org-save").click();
+  await expect(page.getByTestId("org-form")).toHaveCount(0);
+
   const first = agents[0]!;
   await page.locator(`[data-testid="org-node"][data-id="${first.id}"]`).click();
   await expect(page).toHaveURL(new RegExp(`/c/${first.dmId}$`));

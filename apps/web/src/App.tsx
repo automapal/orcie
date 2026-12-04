@@ -20,7 +20,7 @@ import { ThreadPanel } from "./ThreadPanel";
 import { TypingIndicator, liveTyping } from "./TypingIndicator";
 import { applyEvent, clearLive, initialState, resyncDone, type StreamState } from "./stream-state";
 import { openStream } from "./stream-client";
-import type { SigninOutcome, AgentView, ConversationView, CreateRoomBody, MessageView, StreamEvent } from "./contract";
+import type { SigninOutcome, AgentOrg, AgentView, ConversationView, CreateRoomBody, MessageView, StreamEvent } from "./contract";
 
 export interface AppProps {
   api: Api;
@@ -362,6 +362,12 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
     window.history.pushState({}, "", formatLocation({ kind: "org" }));
     setLocation({ kind: "org" });
   }
+  async function saveOrg(agentId: string, org: Partial<AgentOrg>) {
+    try {
+      const updated = await api.updateAgent(agentId, { org });
+      setAllAgents((list) => list.map((a) => (a.id === updated.id ? updated : a)));
+    } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
+  }
   function openDm(dmId: string) {
     const c = conversations.find((x) => x.id === dmId);
     if (c) open(c);
@@ -382,7 +388,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
         ) : null}
         {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} web={profileAgent.web} onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
-        {panel === "none" && orgOpen ? <OrgChart agents={agentsLive} onOpen={openDm} onBack={goHome} /> : null}
+        {panel === "none" && orgOpen ? <OrgChart agents={agentsLive} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined} /> : null}
         {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} /> : null}
         {panel === "none" && page === "settings" && isOwner ? <SettingsPage api={api} onSignedOut={goSignedOut} linkPending={linkPending} linkFailed={linkFailed} /> : null}
         {panel === "none" && unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}
