@@ -19,6 +19,30 @@ Status: requested by the owner ("I need that capability"); priority before L2. S
 - Resource preset for browser agents: at least 2 CPU and 4 GB.
 - Agent status becomes `browsing` while it issues page commands.
 
+### B2 sandbox plan (for QA review before building)
+
+**Switch.** A top-level `browser` flag on the agent, like `web`: off by default, owner only (POST/PATCH), never HR. `browser` requires `web` (both mean the open internet); PATCH refuses `browser: true` while `web` is off, and turning `web` off turns `browser` off.
+
+**Image.** `orcie-agent-browser:<n>`, built from the same agent image plus pinned packages: Chromium (distribution package), Xvfb, and a pinned browser-automation MCP server that the CLI starts over stdio. Same entry point, same non-root user 1000:1000. Changing `browser` recreates the container on the other image; `/data` is kept.
+
+**Container flags.** Everything the agent container has today stays: `--user 1000:1000`, `--cap-drop ALL`, `--security-opt no-new-privileges`, `--read-only`, `--memory-swap` equal to `--memory`, `--pids-limit`, loopback-only publish of the one service port, and the label. Added:
+- `--shm-size 1g` (Chromium needs a real /dev/shm), and `/tmp` tmpfs raised to 512 MB (the X socket and crash files live there).
+- Resource floor of 2 CPU and 4 GB; a hire or PATCH below it is refused while `browser` is on.
+- No new published port. Chromium is driven over a pipe (`--remote-debugging-pipe`), never a TCP debug port. Xvfb listens on its Unix socket only (`-nolisten tcp`). No VNC server in B2.
+
+**Chromium's own sandbox: the exception QA must rule on.** With all capabilities dropped and Docker's default seccomp profile, Chromium cannot create the user namespace its sandbox needs. Options:
+1. **Recommended:** a custom seccomp profile, Docker's default plus `clone`/`unshare` with `CLONE_NEWUSER`, shipped in the repo and passed with `--security-opt seccomp=<file>`. Capabilities stay dropped, `no-new-privileges` stays on, and the renderer sandbox works. If the host kernel refuses unprivileged user namespaces, the browser does not start: fail closed, with a clear error, never a silent fallback.
+2. `--no-sandbox`: simpler, but a renderer exploit then runs as the agent's user, with the agent's Claude token, its platform token and `/data`. Not proposed.
+3. Setuid `chrome-sandbox`: needs `no-new-privileges` off. Rejected.
+
+**Storage.** The browser profile is `/data/browser/profile` and downloads go to `/data/browser/downloads`, both in the agent's own storage, never shared and never mounted elsewhere. Downloads have no size quota in B2; the container's memory limit and the host disk are the bound. QA: say if a quota is a blocker.
+
+**Taint and status.** Every browser tool call taints the rest of the turn, exactly like a web call (B1), and the activity row shows the host only. Status is `browsing` while a page command runs. The browser tools are on the CLI's allowlist only when `browser` is on, and explicitly denied otherwise.
+
+**Secrets.** No new secret goes into the container. The Claude token and the agent's platform token stay as today. The browser profile may hold the agent's own site logins; it is the agent's storage and is never read by the server.
+
+**Tests before shipping.** A container check like `containers.spec.ts` for the browser image: non-root, read-only root, no capabilities, `no-new-privileges`, the seccomp file applied, memory equals swap, no published port other than the service port, nothing listening on TCP inside except the service, and `chrome://sandbox` reporting the sandbox on.
+
 ## B3. Live view and take control (owner only)
 
 - The display is streamed to the server over the agent service's existing connection. **No extra published ports.** The server relays it to the owner's browser over a WebSocket on the same origin; members never get it.
