@@ -728,6 +728,31 @@ describe("agent org: team, manager, responsibilities (U3)", () => {
   });
 });
 
+describe("audit read route (U11)", () => {
+  it("pages newest first, filters by kind or prefix, refuses bad queries, and is owner only", async () => {
+    const s = await login();
+    const get = (q: string) => fetch(`${srv.url}/api/audit${q}`, { headers: { cookie: s.cookie } });
+    await post("/api/agents", { name: "Ann", providerId: "fake" }, s);
+    for (let i = 0; i < 3; i++) await post("/api/agents/ann/restart", {}, s);
+    const room = await j(await post("/api/rooms", { title: "A", agentIds: ["ann"] }, s));
+    await fetch(`${srv.url}/api/rooms/${room.id}`, { method: "PATCH", headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, body: JSON.stringify({ title: "B" }) });
+    const all = (await j(await get(""))).entries;
+    expect(all[0]).toMatchObject({ kind: "room.updated" });
+    expect(all.map((e: any) => e.id)).toEqual([...all.map((e: any) => e.id)].sort((a: number, b: number) => b - a));
+    const restarts = (await j(await get("?kind=agent.restarted"))).entries;
+    expect(restarts).toHaveLength(3);
+    expect(restarts[0]).toMatchObject({ kind: "agent.restarted", agentId: "ann" });
+    expect(typeof restarts[0].at).toBe("string");
+    const page1 = (await j(await get("?kind=agent.restarted&limit=2"))).entries;
+    const page2 = (await j(await get(`?kind=agent.restarted&limit=2&before=${page1[1].id}`))).entries;
+    expect([...page1, ...page2].map((e: any) => e.id)).toEqual(restarts.map((e: any) => e.id));
+    expect((await j(await get("?kind=room."))).entries.every((e: any) => e.kind.startsWith("room."))).toBe(true);
+    expect((await j(await get("?kind=room"))).entries).toEqual([]); // exact kind, not a prefix
+    for (const q of ["?limit=0", "?limit=501", "?limit=x", "?before=-1", "?kind=Robert');", "?kind=a..b"]) expect((await get(q)).status, q).toBe(400);
+    expect((await fetch(`${srv.url}/api/audit`)).status).toBe(401);
+  });
+});
+
 describe("restart and lay off (U4, spec 02.4)", () => {
   it("restarts an agent with {} only, and 404 for an unknown one", async () => {
     const s = await login();

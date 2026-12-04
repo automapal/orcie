@@ -829,6 +829,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           return send(res, 200, { providers: list });
         }
         case "GET /api/agents": return send(res, 200, { agents: store.agents().map(agentView) });
+        case "GET /api/audit": {
+          const p = url.searchParams;
+          const num = (k: string) => (p.has(k) ? (/^[0-9]{1,15}$/.test(p.get(k)!) ? Number(p.get(k)) : NaN) : undefined);
+          const limit = num("limit"), before = num("before"), kind = p.get("kind") ?? undefined;
+          if (Number.isNaN(limit) || (limit !== undefined && (limit < 1 || limit > 500))) return send(res, 400, { error: "limit must be 1 to 500" });
+          if (Number.isNaN(before)) return send(res, 400, { error: "before must be an entry id" });
+          if (kind !== undefined && !/^[a-z0-9_]+(\.[a-z0-9_]+)*\.?$/.test(kind)) return send(res, 400, { error: "kind is not a valid kind" });
+          return send(res, 200, { entries: audit.page({ limit: limit ?? 100, ...(before !== undefined ? { before } : {}), ...(kind !== undefined ? { kind } : {}) }) });
+        }
         case "POST /api/agents": {
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });

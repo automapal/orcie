@@ -67,6 +67,12 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "PATCH", pattern: "/api/rooms/:id", access: "owner" },
   { method: "POST", pattern: "/api/agents/:id/restart", access: "owner" },
   { method: "POST", pattern: "/api/agents/:id/layoff", access: "owner" },
+  /** Reminders and promises (U7, spec 03.3-03.4): read by the owner; the owner may cancel a pending reminder. */
+  { method: "GET", pattern: "/api/reminders", access: "owner" },
+  { method: "DELETE", pattern: "/api/reminders/:id", access: "owner" },
+  { method: "GET", pattern: "/api/promises", access: "owner" },
+  /** The owner's audit log (U11), newest first. */
+  { method: "GET", pattern: "/api/audit", access: "owner" },
   { method: "POST", pattern: "/api/files", access: "owner" },
   { method: "GET", pattern: "/api/files/:id", access: "viewer" },
 ];

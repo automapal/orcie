@@ -1,4 +1,4 @@
-import type { AgentOrg, AgentProfile, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent } from "@orcie/contract";
+import type { AuditEntry, AgentOrg, AgentProfile, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent } from "@orcie/contract";
 
 export interface NewMessage {
   readonly conversationId: string;
@@ -272,4 +272,6 @@ export interface AuditEvent {
 export interface AuditLog {
   record(e: AuditEvent, at: Date): void;
   recent(limit: number): Array<AuditEvent & { at: string }>;
+  /** GET /api/audit (U11): newest first; `before` is an entry id; `kind` is an exact kind or a prefix ending in ".". */
+  page(q: { limit: number; before?: number; kind?: string }): AuditEntry[];
 }

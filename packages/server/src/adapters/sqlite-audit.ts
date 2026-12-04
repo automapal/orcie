@@ -22,6 +22,16 @@ export function openSqliteAudit(dataDir: string, workspaceId: string): AuditLog 
       return (db.prepare("SELECT at, kind, agent_id, conversation_id, detail FROM audit WHERE workspace_id=? ORDER BY id DESC LIMIT ?").all(workspaceId, Math.max(1, limit)) as Array<{ at: string; kind: string; agent_id: string | null; conversation_id: string | null; detail: string }>)
         .map((r) => ({ at: r.at, kind: r.kind, detail: r.detail, ...(r.agent_id ? { agentId: r.agent_id } : {}), ...(r.conversation_id ? { conversationId: r.conversation_id } : {}) }));
     },
+    page({ limit, before, kind }) {
+      const where = ["workspace_id=?"]; const args: Array<string | number> = [workspaceId];
+      if (before !== undefined) { where.push("id<?"); args.push(before); }
+      if (kind !== undefined) {
+        if (kind.endsWith(".")) { where.push("substr(kind, 1, ?)=?"); args.push(kind.length, kind); } else { where.push("kind=?"); args.push(kind); }
+      }
+      args.push(Math.min(Math.max(1, limit), 500));
+      return (db.prepare(`SELECT id, at, kind, agent_id, conversation_id, detail FROM audit WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT ?`).all(...args) as Array<{ id: number; at: string; kind: string; agent_id: string | null; conversation_id: string | null; detail: string }>)
+        .map((r) => ({ id: Number(r.id), at: r.at, kind: r.kind, detail: r.detail, ...(r.agent_id ? { agentId: r.agent_id } : {}), ...(r.conversation_id ? { conversationId: r.conversation_id } : {}) }));
+    },
     close: () => db.close(),
   };
 }
