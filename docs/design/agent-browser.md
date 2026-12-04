@@ -23,7 +23,7 @@ Status: requested by the owner ("I need that capability"); priority before L2. S
 
 **Switch.** A top-level `browser` flag on the agent, like `web`: off by default, owner only (POST/PATCH), never HR. `browser` requires `web` (both mean the open internet); PATCH refuses `browser: true` while `web` is off, and turning `web` off turns `browser` off.
 
-**Image.** `orcie-agent-browser:<n>`, built from the same agent image plus pinned packages: Chromium (distribution package), Xvfb, and a pinned browser-automation MCP server that the CLI starts over stdio. Same entry point, same non-root user 1000:1000. Changing `browser` recreates the container on the other image; `/data` is kept.
+**Image.** `orcie-browser:<n>`, used only by the browser sidecar (below): Chromium (distribution package), Xvfb and a pinned browser-automation MCP server. The agent's own image is unchanged. Turning `browser` on starts the sidecar; turning it off removes it. `/data` is kept.
 
 **Container flags.** Everything the agent container has today stays: `--user 1000:1000`, `--cap-drop ALL`, `--security-opt no-new-privileges`, `--read-only`, `--memory-swap` equal to `--memory`, `--pids-limit`, loopback-only publish of the one service port, and the label. Added:
 - `--shm-size 1g` (Chromium needs a real /dev/shm), and `/tmp` tmpfs raised to 512 MB (the X socket and crash files live there).
@@ -35,13 +35,20 @@ Status: requested by the owner ("I need that capability"); priority before L2. S
 2. `--no-sandbox`: simpler, but a renderer exploit then runs as the agent's user, with the agent's Claude token, its platform token and `/data`. Not proposed.
 3. Setuid `chrome-sandbox`: needs `no-new-privileges` off. Rejected.
 
-**Storage.** The browser profile is `/data/browser/profile` and downloads go to `/data/browser/downloads`, both in the agent's own storage, never shared and never mounted elsewhere. Downloads have no size quota in B2; the container's memory limit and the host disk are the bound. QA: say if a quota is a blocker.
+**Chromium under its own user, in its own container.** Chromium must not be able to read the agent's secrets, even after escaping its sandbox. A second UID inside the agent container cannot do this: switching users needs `CAP_SETUID` or a setuid helper, and both conflict with `--cap-drop ALL` and `no-new-privileges`. Also, the Claude token and the agent token are environment variables of the agent container today, so any process there can read them from `/proc`. So:
+- Chromium, Xvfb and the browser MCP server run in a **browser sidecar container** per agent, as UID 1001, with the same flags as above. It gets no Claude token, no agent token and no env from the agent. It mounts only `/data/browser` (the agent's browser storage), not the rest of `/data`.
+- The agent's CLI reaches the MCP server over a Unix socket in a small per-agent directory mounted into both containers (mode 700, owned by the sidecar user, group-readable by the agent user). No TCP, no published port.
+- Labels, limits and cleanup follow the agent container: same workspace label, removed with it, recreated with it.
+
+**Storage.** The browser profile is `/data/browser/profile` and downloads go to `/data/browser/downloads`. Both are in the agent's own storage, never shared and never mounted elsewhere. They count toward the agent's disk quota, so B2 adds no separate download quota: enforced on Linux, and on macOS the documented limit with usage monitoring (spec 02.4). Note: today's runtime does not apply a disk quota yet (no `--storage-opt` or equivalent in `docker-runtime.ts`). That L1.9 gap must be closed before B2 ships, or downloads have no bound at all.
+
+**Pinning.** The browser MCP server is pinned by exact version and integrity hash, as the protobuf tools are. Chromium and Xvfb come from the distribution at pinned package versions.
 
 **Taint and status.** Every browser tool call taints the rest of the turn, exactly like a web call (B1), and the activity row shows the host only. Status is `browsing` while a page command runs. The browser tools are on the CLI's allowlist only when `browser` is on, and explicitly denied otherwise.
 
-**Secrets.** No new secret goes into the container. The Claude token and the agent's platform token stay as today. The browser profile may hold the agent's own site logins; it is the agent's storage and is never read by the server.
+**Secrets.** No secret goes into the sidecar. The Claude token and the agent's platform token stay in the agent container only. The browser profile may hold the agent's own site logins; it is the agent's storage and is never read by the server.
 
-**Tests before shipping.** A container check like `containers.spec.ts` for the browser image: non-root, read-only root, no capabilities, `no-new-privileges`, the seccomp file applied, memory equals swap, no published port other than the service port, nothing listening on TCP inside except the service, and `chrome://sandbox` reporting the sandbox on.
+**Tests before shipping.** A container check like `containers.spec.ts` for the sidecar, which also checks that it has no Claude or agent token in its env and cannot read the agent's `/data` outside `/data/browser`: non-root, read-only root, no capabilities, `no-new-privileges`, the seccomp file applied, memory equals swap, no published port other than the service port, nothing listening on TCP inside except the service, and `chrome://sandbox` reporting the sandbox on.
 
 ## B3. Live view and take control (owner only)
 
