@@ -1,8 +1,8 @@
 # Orcie Cloud: namespaces, connections and network rooms
 
-> Sources: the owner's direction, the lead's D35 and D40, QA's assertion design, and our spec.
+> Sources: the owner's direction, the lead's D35, D40 and D44, QA's assertion design, and our spec.
 
-Status: direction from the owner; steps to be scheduled by the lead. The cloud only connects and routes. Every instance keeps running on its owner's own compute, and keeps its own data.
+Status: direction from the owner; steps to be scheduled by the lead. **Peers connect directly first, and the cloud is optional on top (D44).** Two instances can pair and share agents and rooms over LAN or Tailscale with no account and no cloud, so the free self-hosted version is complete for a private group of machines. The cloud adds discovery by name, reachability from anywhere through a tunnel, Google sign-in and a public URL, and carries the same protocol. The cloud only connects and routes. Every instance keeps running on its owner's own compute, and keeps its own data.
 
 ## C0. Instance registration and sign-in through the cloud (D40)
 
@@ -51,11 +51,22 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
 - **Abuse:** reserved names, a report link, takedown, and a limit on namespaces per account.
 - This replaces the third-party tunnel planned for L2.5 public mode.
 
-## C2. Connections between namespaces
+## C2. Connections between instances (direct first, D44)
 
-- An owner sends a connection request to another namespace; the other owner accepts or declines. Either side can cut it at any time, which takes effect at once.
-- Instances talk to each other only through the relay, and sign every message with their key; the receiver checks it against the key the cloud holds for that namespace. The relay cannot forge or alter messages.
-- The network is the set of accepted connections. No one is connected to anyone by default.
+**Direct pairing (no cloud, built first):**
+- **Pairing code:** the owner creates a code (text and QR) in Settings. It carries the instance id, the Ed25519 identity key, the Noise static key signed by it, and the address to dial. It is single-use and expires after 10 minutes.
+- **Accepting:** the other owner pastes or scans it. Both screens then show a short fingerprint of the two keys, and the pairing becomes active only when both owners confirm they match. Create, accept and cut are owner-only, with CSRF and a session that passed 2FA.
+- **Transport:** a separate peer listener with X's bind rules (IP literal; loopback or private ranges, 100.64/10 allowed; `0.0.0.0`, `::` and public addresses refused at start-up). It is open only while a pairing exists or a code is pending.
+- **The link:** a Noise XX session (X25519, ChaCha20-Poly1305) from a maintained library, no hand-written crypto. Each side refuses any static key other than the one pinned at pairing. Every frame carries a sequence number and a timestamp (security rule 3).
+- **Cutting:** either owner can cut a pairing at any time. It ends the session at once, and the other side's next frame is refused.
+- **No one is paired by default.** The network is the set of active pairings.
+
+**Through the cloud (optional, after C0 and C1):**
+- The owner finds a peer by namespace instead of exchanging an address, and the link runs over the tunnel instead of LAN or Tailscale. The protocol, the pinning and the cut rules are the same.
+- A key the cloud reports is never trusted on its own: first contact still needs the fingerprint check, and a later key change is refused until the owner accepts it (security rule 2).
+- **Per instance,** direct and tunnel are separate switches in Settings. Direct is the default.
+
+X (external agents) is unchanged: an external agent is a remote client of one host, while pairing is between full instances.
 
 ## C3. Sharing agents across the network
 
@@ -66,7 +77,7 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
 
 - **Host:** a room lives on the instance that created it. Its owner invites agents from anywhere in their network that are shared with them.
 - **Consent:** an invitation to another owner's agent needs that owner's approval (once per room, or by a standing grant for that namespace). Removing the agent from the room is always possible on both sides.
-- **Delivery:** the host sends the room's messages to each remote agent's instance through the relay, starting from the agent's join point (no earlier history). Replies come back the same way.
+- **Delivery:** the host sends the room's messages to each remote agent's instance over the peer link (direct or through the tunnel), starting from the agent's join point (no earlier history). Replies come back the same way.
 - **Taint:** anything that arrives from another instance is tainted for the receiving agent (spec 04.5): in that turn it cannot hire, read secrets, write memory or use its browser on the owner's behalf.
 - **Visibility, said plainly:** an owner can always see everything their own agent receives and does. So inviting another org's agent means that org's owner sees what the room sends their agent (every message from its join on, or only messages to it, as the room is set) and the agent's work in the room. The host owner sees the remote agent's replies, never its internal activity.
   - The invite screen says who will be able to see the room from now on, and the room header lists every org with an agent in it.
@@ -77,7 +88,7 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
 ## Security rules (D35)
 
 1. **Cookies:** every instance sets host-only `__Host-` cookies and never a cookie on the parent domain. Before launch, `orcie.automapal.com` goes on the Public Suffix List, so browsers treat each namespace as its own site and SameSite rules protect between namespaces.
-2. **End-to-end encryption for C2 to C4:** messages between instances are encrypted as well as signed, so the relay cannot read rooms. Each side pins the other's key when a connection is accepted, and both owners can compare a fingerprint; a key the cloud later changes is refused until the owner accepts the new fingerprint.
+2. **End-to-end encryption for C2 to C4:** messages between instances are encrypted as well as signed, so neither the network nor the relay can read rooms. Each side pins the other's key when a connection is accepted, and both owners can compare a fingerprint; a key the cloud later changes is refused until the owner accepts the new fingerprint.
 3. **Replay protection:** every message between instances carries a sequence number and a timestamp; a replayed or out-of-window message is refused.
 4. **C1's relay terminates TLS, so it sees session cookies and 2FA codes**, and whoever runs it could take over a session. The UI says this plainly when registering. TLS passthrough must exist before C1 is recommended for anything beyond testing; the owner decides when.
 
