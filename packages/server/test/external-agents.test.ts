@@ -99,6 +99,8 @@ describe("external agents (07.5)", () => {
     expect((await j(await x(c.token, "GET", "/inbox"))).conversations).toEqual([]);
     const msgs = (await get(s, `/api/conversations/${dm}/messages`)).messages.map((m: any) => `${m.senderRole}:${m.text}`);
     expect(msgs).toEqual(["owner:hello remote", "agent:hi owner"]);
+    const view = (await get(s, `/api/conversations/${dm}/messages`)).messages;
+    expect(view.map((m: any) => m.tainted ?? false)).toEqual([false, true]); // the owner's view carries the D43 mark
     expect((await audit(s, "external.reply"))[0].detail).not.toMatch(/hi owner/);
     // Closed bodies and a too-long text.
     expect((await x(c.token, "POST", "/reply", { conversationId: dm, text: "x", upto, extra: 1 })).status).toBe(400);

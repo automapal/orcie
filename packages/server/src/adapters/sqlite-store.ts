@@ -11,7 +11,7 @@ const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof
 
 type MsgRow = {
   conversation_id: string; seq: number; sender_id: string; sender_name: string; sender_role: string;
-  text: string; created_at: string; parent_seq: number | null; client_message_id: string | null;
+  text: string; created_at: string; parent_seq: number | null; client_message_id: string | null; tainted?: number;
 };
 
 /** `seedEcho: false` (a real-provider setup, D33): no echo test agent; one left from an earlier fake setup is removed. */
@@ -79,6 +79,8 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     attachments: [],
     ...(r.parent_seq !== null ? { parentSeq: r.parent_seq } : {}),
     ...(r.client_message_id !== null ? { clientMessageId: r.client_message_id } : {}),
+    // Owner views only (events.ts): members see no conversation yet (L2.3), and their stream drops every message event.
+    ...(r.tainted === 1 ? { tainted: true } : {}),
     ...(extra && r.parent_seq === null ? extra : {}),
   });
   const q = (sql: string) => db.prepare(sql);
