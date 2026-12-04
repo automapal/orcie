@@ -42,8 +42,10 @@ Sources: the owner's direction (a Slack-like client that shows conversation and 
 
 The web app keeps these `data-testid` values stable; acceptance and browser tests rely on them. Any other id is free to change.
 - Messages: `message-list`, `message`, `new-divider`, `jump-latest`, `copy-text`, `copy-link`.
-- Composer and threads: `composer-input`, `composer-send`, `mention-list`, `mention-option`, `thread-panel`, `thread-reply`, `thread-parent`, `open-thread`.
+- Composer and threads: `composer-input`, `composer-send`, `mention-list`, `mention-option`, `thread-panel`, `thread-reply`, `thread-parent`, `open-thread`, `thread-close`, `thread-composer-input`, `thread-composer-send`.
 - Working and status: `conversation-status`, `activity-row`, `activity-call`, `stop`, `sidebar-footer`, `status-dot`, `member-stack`.
+- Sidebar and sign-in: `conversation-list`, `conversation-item`, `signed-out`, `new-agent`.
+- Profile and members: `edit-profile`, `profile-role`, `profile-form`, `profile-save`, `agent-role`, `member-row`, `member-profile`, `agent-name`, `form-error`, `profile-description`, `profile-description-count`, `profile-instructions`, `profile-instructions-count`, `profile-role-count`.
 - Two-factor and web access: the ids listed in `packages/e2e/tests/twofa-ui.spec.ts` and `profile-web`, `web-warning`, `web-confirm`, `web-tag`.
 
 ## 2. Mobile app (iOS, native): later phase, not v1
