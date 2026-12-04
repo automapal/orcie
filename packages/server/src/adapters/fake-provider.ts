@@ -8,7 +8,11 @@ export function lastMessageText(prompt: string): string {
 }
 
 /** A scripted reply: plain text, or text plus tool calls made during the turn (test control surface only). */
-export type ScriptedReply = string | { text?: string; tools: Array<{ name: string; args: Record<string, unknown> }> };
+/**
+ * A scripted call with `hold: true` runs as the provider's own tool (like the CLI's Bash): it shows in the stream as running
+ * until POST /api/test/release, then ends ok. It does not reach the platform's tool handler.
+ */
+export type ScriptedReply = string | { text?: string; tools: Array<{ name: string; args: Record<string, unknown>; hold?: true }> };
 
 /** Scripted provider for CI: no Docker, no token. Replies "echo: <prompt>" and numbers its sessions. */
 export class FakeProvider implements AiProvider {
@@ -25,7 +29,8 @@ export class FakeProvider implements AiProvider {
     let open!: () => void;
     this.gate = { promise: new Promise<void>((r) => (open = r)), open };
   }
-  release() { this.gate?.open(); this.waiting?.open(); this.waiting = undefined; }
+  private holds: Array<() => void> = [];
+  release() { this.gate?.open(); this.waiting?.open(); this.waiting = undefined; for (const h of this.holds.splice(0)) h(); }
   reset() { this.turns.length = 0; this.scripted = []; this.release(); }
   constructor(readonly id = "fake") {}
   async signIn() { this.login = "ok"; }
@@ -44,12 +49,19 @@ export class FakeProvider implements AiProvider {
       { type: "text", text: reply },
       { type: "usage", inputTokens: input.prompt.length, outputTokens: input.prompt.length + 6 },
     ];
+    const holds = this.holds;
     return {
       session: Promise.resolve(session),
       async *[Symbol.asyncIterator]() {
         if (gate) await gate.promise;
         // Scripted tool calls go through the same handler a real provider would use, so the platform's checks apply.
         for (const c of calls) {
+          if (c.hold) {
+            yield { type: "tool" as const, name: c.name, summary: "" };
+            await new Promise<void>((r) => holds.push(r));
+            toolResults.push({ name: c.name, ok: true, out: "held, then released" });
+            continue;
+          }
           if (!input.onToolCall) { toolResults.push({ name: c.name, ok: false, out: "no tools in this turn" }); continue; }
           try { toolResults.push({ name: c.name, ok: true, out: String(await input.onToolCall(c.name, c.args)) }); }
           catch (e) { toolResults.push({ name: c.name, ok: false, out: e instanceof Error ? e.message : "error" }); }

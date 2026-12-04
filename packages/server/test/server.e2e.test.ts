@@ -1033,6 +1033,27 @@ describe("stream", () => {
     expect(after.filter((x) => x.type === "conversation")).toEqual([expect.objectContaining({ conversationId: "dm-echo", unread: 0 })]);
   });
 
+  it("holds a scripted call with hold: true as a running tool until release, then ends it ok", async () => {
+    const s = await login();
+    const auth = { "content-type": "application/json", authorization: `Bearer ${serviceToken()}` };
+    const bad = await fetch(`${srv.url}/api/test/script`, { method: "POST", headers: auth, body: JSON.stringify({ replies: [{ tools: [{ name: "x", args: {}, hold: false }] }] }) });
+    expect(bad.status).toBe(400);
+    await fetch(`${srv.url}/api/test/script`, { method: "POST", headers: auth, body: JSON.stringify({ replies: [{ text: "done", tools: [{ name: "web_search", args: {}, hold: true }, { name: "remember", args: { text: "x" } }] }] }) });
+    const live = readEvents({ cookie: s.cookie }, (e) => e.some((x) => x.type === "activity" && x.item));
+    await new Promise((r) => setTimeout(r, 100));
+    await post("/api/conversations/dm-echo/messages", { text: "go", clientMessageId: "hd1" }, s);
+    const started = await live;
+    expect(started.find((x) => x.type === "activity" && x.item).item).toMatchObject({ tool: "web_search", summary: "web_search" });
+    const agentsDuring = (await j(await fetch(`${srv.url}/api/agents`, { headers: { cookie: s.cookie } }))).agents;
+    expect(agentsDuring.find((a: any) => a.id === "echo")).toMatchObject({ status: "working", workingIn: ["dm-echo"] });
+    const rest = readEvents({ cookie: s.cookie }, (e) => e.filter((x) => x.type === "activity" && x.update).length >= 2);
+    await new Promise((r) => setTimeout(r, 100));
+    await fetch(`${srv.url}/api/test/release`, { method: "POST", headers: { authorization: `Bearer ${serviceToken()}` } });
+    const ended = await rest;
+    expect(ended.filter((x) => x.type === "activity" && x.update).map((x) => x.update.ok)).toEqual([true, true]);
+    await srv.idle();
+  });
+
   it("keeps ids growing across a restart on the same data folder", async () => {
     const s = await login();
     const first = await j(await post("/api/conversations/general/messages", { text: "a", clientMessageId: "x1" }, s));

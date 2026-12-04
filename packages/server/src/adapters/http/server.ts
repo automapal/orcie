@@ -376,14 +376,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             const b = body.value as Record<string, unknown> | null;
             const r = b && typeof b === "object" ? b["replies"] : undefined;
             const okText = (x: unknown) => typeof x === "string" && x.length >= 1 && x.length <= 8000;
-            const okCall = (c: unknown) => typeof c === "object" && c !== null && !Array.isArray(c) && Object.keys(c).sort().join() === "args,name"
+            const okCall = (c: unknown) => typeof c === "object" && c !== null && !Array.isArray(c) && ["args,name", "args,hold,name"].includes(Object.keys(c).sort().join()) && ((c as { hold?: unknown }).hold ?? true) === true
               && typeof (c as { name: unknown }).name === "string" && /^[a-z_]{1,40}$/.test((c as { name: string }).name)
               && typeof (c as { args: unknown }).args === "object" && (c as { args: unknown }).args !== null && !Array.isArray((c as { args: unknown }).args);
             const okReply = (x: unknown) => okText(x) || (typeof x === "object" && x !== null && !Array.isArray(x)
               && Object.keys(x).every((k) => k === "text" || k === "tools") && ((x as { text?: unknown }).text === undefined || okText((x as { text?: unknown }).text))
               && Array.isArray((x as { tools?: unknown }).tools) && (x as { tools: unknown[] }).tools.length >= 1 && (x as { tools: unknown[] }).tools.length <= 5 && (x as { tools: unknown[] }).tools.every(okCall));
             if (!b || Object.keys(b).join() !== "replies" || !Array.isArray(r) || r.length > 20 || !r.every(okReply)) {
-              return send(res, 400, { error: "replies must be up to 20 entries: a string, or { text?, tools: [{ name, args }] } with 1 to 5 calls" });
+              return send(res, 400, { error: "replies must be up to 20 entries: a string, or { text?, tools: [{ name, args, hold? }] } with 1 to 5 calls" });
             }
             defaultFake.script(r as ScriptedReply[]);
             return send(res, 200, { queued: r.length });
