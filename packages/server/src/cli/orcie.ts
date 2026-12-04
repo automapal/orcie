@@ -62,7 +62,7 @@ const deps: Deps = {
       // external agents' listener address (07.5: an IP on loopback or a private network, checked by the server) are.
       env: {
         PATH: process.env["PATH"] ?? "", HOME: process.env["HOME"] ?? "",
-        ...Object.fromEntries(["XDG_CONFIG_HOME", "ORCIE_REQUIRE_2FA", "ORCIE_SERVER_KEY", "ORCIE_OWNER_EMAIL", "ORCIE_EXTERNAL_HOST", "ORCIE_EXTERNAL_PORT"].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : []))),
+        ...Object.fromEntries(["XDG_CONFIG_HOME", "ORCIE_REQUIRE_2FA", "ORCIE_SERVER_KEY", "ORCIE_OWNER_EMAIL", "ORCIE_EXTERNAL_HOST", "ORCIE_EXTERNAL_PORT", "ORCIE_PEER_HOST", "ORCIE_PEER_PORT", "ORCIE_INSTANCE_NAME"].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : []))),
         ...env,
       },
     });

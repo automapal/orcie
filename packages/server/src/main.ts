@@ -73,6 +73,9 @@ const server = await startServer({
   ...(env["ORCIE_SERVER_KEY"] ? { serverKey: env["ORCIE_SERVER_KEY"] } : {}),
   repoDir: resolve(dirname(fileURLToPath(import.meta.url)), "../../.."),
   // External agents' listener (spec 07.5): loopback by default; a private-network address to reach it from other machines. "off" disables it.
+  // Peer listener for direct pairing (C2, D44): same rules; "off" disables it. It opens only while a code waits or a pairing exists.
+  ...(env["ORCIE_PEER_HOST"] === "off" ? {} : { peer: { host: env["ORCIE_PEER_HOST"] ?? "127.0.0.1", port: Number(env["ORCIE_PEER_PORT"] ?? 7792) } }),
+  ...(env["ORCIE_INSTANCE_NAME"] ? { instanceName: env["ORCIE_INSTANCE_NAME"] } : {}),
   ...(env["ORCIE_EXTERNAL_HOST"] === "off" ? {} : { external: { host: env["ORCIE_EXTERNAL_HOST"] ?? "127.0.0.1", port: Number(env["ORCIE_EXTERNAL_PORT"] ?? 7790) } }),
 });
 console.log(`orcie listening on ${server.url}`);
