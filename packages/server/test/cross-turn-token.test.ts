@@ -18,6 +18,7 @@ import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import { createAgentContainers } from "../src/domain/agent-containers.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
+import { openSqliteMemory } from "../src/adapters/sqlite-memory.js";
 
 let dir: string; let srv: RunningServer; let svc: Server | undefined;
 const j = (r: Response) => r.json() as Promise<any>;
@@ -87,12 +88,16 @@ it("a tainted turn using a clean turn's tool token gets hire_agent and remember 
   const refused = (await j(await fetch(`${srv.url}/api/audit?kind=tool.refused`, { headers: { cookie } }))).entries;
   expect(refused.map((e: any) => [e.agentId, e.conversationId, e.detail.split(":")[0]]).sort()).toEqual([["hr", hr.dmId, "hire_agent"], ["hr", hr.dmId, "remember"]]);
   expect((await j(await fetch(`${srv.url}/api/agents`, { headers: { cookie } }))).agents.map((a: any) => a.name)).not.toContain("Mallory");
+  const notes = () => { const m = openSqliteMemory(dir, "default"); try { return m.notes("hr"); } finally { m.close(); } };
+  expect(notes()).not.toContain("planted by the tainted turn"); // refused means nothing was saved
 
   // Once turn A has ended, nothing of HR is tainted, and turn B's own token works for a gated tool again: the refusal above was
   // the agent-wide rule, not a broken token.
   releaseA();
   await until(async () => (await j(await fetch(`${srv.url}/api/agents`, { headers: { cookie } }))).agents.find((a: any) => a.id === "hr").workingIn.length === 1, "turn A to end");
   expect(await asB("remember", { text: "clean note" })).toMatchObject({ ok: true });
+  expect(notes()).toContain("clean note");
+  expect(notes()).not.toContain("planted by the tainted turn");
   releaseB();
   await srv.idle();
 });
