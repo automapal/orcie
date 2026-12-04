@@ -27,6 +27,10 @@ export interface AppProps {
   typingTimeoutMs?: number;
   /** After a message lands in the open conversation, tell the server it was read after this delay. */
   readDelayMs?: number;
+  /** Two-factor state from the session, for the footer link and the low-recovery-codes warning. */
+  twoFactor?: { enrolled: boolean; recoveryCodesLeft?: number | undefined };
+  /** Opens enrolment; given only while the owner has not enrolled. */
+  onSetUpTwoFactor?: (() => void) | undefined;
 }
 
 type Action = { type: "clear-live" } | { type: "read"; id: string } | { type: "event"; ev: StreamEvent } | { type: "load"; id: string; messages: readonly MessageView[] } | { type: "resync-done" } | { type: "reset" };
@@ -50,7 +54,7 @@ function reducer(s: StreamState, a: Action): StreamState {
 
 const HIRE_PROMPT = "Please hire an agent named ";
 
-export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 10000, readDelayMs = 800 }: AppProps) {
+export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor }: AppProps) {
   const [signedOut, setSignedOut] = useState(false);
   const [ready, setReady] = useState(false);
   const [conversations, setConversations] = useState<readonly ConversationView[]>([]);
@@ -330,8 +334,13 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const unknown = location.kind === "unknown" || (location.kind === "conversation" && !selected);
   return (
     <div className={`app${selected || panel !== "none" ? " has-selection" : ""}`}>
-      <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} />
+      <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} />
       <main className="chat">
+        {twoFactor?.enrolled && twoFactor.recoveryCodesLeft !== undefined && twoFactor.recoveryCodesLeft <= 2 ? (
+          <p className="notice warn" role="status" data-testid="recovery-low">
+            {twoFactor.recoveryCodesLeft === 0 ? "You have no recovery codes left." : `Only ${twoFactor.recoveryCodesLeft} recovery ${twoFactor.recoveryCodesLeft === 1 ? "code" : "codes"} left.`} If you lose your phone, run <code>orcie 2fa-reset</code> on the computer running Orcie and set up two-factor again for new codes.
+          </p>
+        ) : null}
         {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} web={profileAgent.web} onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {panel === "none" && unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}

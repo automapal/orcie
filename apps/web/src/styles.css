@@ -251,3 +251,25 @@ button.replies .last { color: var(--faint); font-weight: 400; }
 .web-warning { border: 1px solid #e0a800; background: rgba(224,168,0,.08); border-radius: 6px; padding: 8px 10px; font-size: 13px; }
 .web-warning p { margin: 0 0 6px; }
 .chat-title .web-tag { margin-left: 8px; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; border: 1px solid #e0a800; color: #a77d00; vertical-align: middle; }
+
+/* Owner two-factor screens. */
+.twofa { min-height: 100vh; display: flex; align-items: flex-start; justify-content: center; padding: 48px 16px; box-sizing: border-box; }
+.twofa-card { width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: 12px; }
+.twofa-card form { display: flex; flex-direction: column; gap: 12px; }
+.twofa-card h1 { font-size: 20px; margin: 0; }
+.twofa-card p { margin: 0; }
+.twofa-card button { padding: 10px 14px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; font: inherit; cursor: pointer; }
+.twofa-card button:disabled { opacity: .5; cursor: default; }
+.twofa-card button.link, .twofa-card .row button { background: none; color: var(--accent); border-color: var(--line); }
+.twofa-card button.link { border: none; padding: 4px 0; text-align: left; }
+.twofa-card input { padding: 10px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.twofa-card .code-input { font-size: 24px; letter-spacing: .3em; font-variant-numeric: tabular-nums; text-align: center; }
+.twofa-card .qr { align-self: center; border: 1px solid var(--line); border-radius: 6px; }
+.twofa-card .secret-text { display: block; padding: 8px; word-break: break-all; background: rgba(127,127,127,.1); border-radius: 6px; margin-top: 6px; }
+.twofa-card .recovery-codes { columns: 2; font-size: 15px; padding-left: 24px; margin: 0; }
+.twofa-card .row { display: flex; gap: 8px; }
+.twofa-card .check { display: flex; gap: 8px; align-items: center; }
+.twofa-card .hint { font-size: 12px; color: var(--muted); }
+.twofa-card .error { color: #c0392b; }
+.sidebar .twofa-setup { margin: 0 12px 10px; padding: 4px 8px; font-size: 12px; background: none; border: 1px solid rgba(255,255,255,.2); color: inherit; border-radius: 6px; cursor: pointer; }
+.notice.warn { margin: 8px 16px; padding: 8px 10px; border: 1px solid #e0a800; background: rgba(224,168,0,.08); border-radius: 6px; font-size: 13px; }

@@ -1,0 +1,162 @@
+import { useState, type FormEvent } from "react";
+import { ApiError, cleanRecoveryCode, SignedOutError, type Api } from "./api";
+import { QrCode } from "./QrCode";
+
+// Owner two-factor screens (spec 04 section 2): the code screen, enrolment with a QR code and recovery codes shown once.
+// Every message is written here; the server's text is never shown.
+
+export function twoFactorErrorText(e: unknown): string {
+  if (e instanceof ApiError) {
+    if (e.status === 429 || e.code === "locked") return "Too many attempts. Try again later.";
+    if (e.code === "bad_code" || e.status === 400) return "That code didn't work. Check the code and your phone's clock, then try again.";
+    if (e.code === "2fa_key_unavailable" || e.status === 503) return "This server can't check two-factor codes right now: its key is missing or has changed. On the computer running Orcie, run orcie 2fa-reset, then sign in again.";
+    if (e.code === "not_enrolled") return "Two-factor isn't set up yet.";
+    if (e.code === "already_enrolled") return "Two-factor is already set up.";
+  }
+  if (e instanceof Error && /invalid (recovery )?code/.test(e.message)) return "Enter the 6-digit code from your authenticator app.";
+  return "Something went wrong. Try again.";
+}
+
+const digitsOnly = (s: string) => s.replace(/[^0-9]/g, "").slice(0, 6);
+
+function CodeInput({ value, onChange, testId = "twofa-code", autoFocus = true }: { value: string; onChange: (v: string) => void; testId?: string; autoFocus?: boolean }) {
+  return (
+    <input data-testid={testId} className="code-input" value={value} onChange={(e) => onChange(digitsOnly(e.target.value))}
+      inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} placeholder="123456" aria-label="6-digit code" autoFocus={autoFocus} />
+  );
+}
+
+/** Shown while the session must pass 2FA and the owner has enrolled. */
+export function VerifyScreen({ api, onPassed, onSignedOut }: { api: Api; onPassed: () => void; onSignedOut: () => void }) {
+  const [useRecovery, setUseRecovery] = useState(false);
+  const [code, setCode] = useState("");
+  const [recovery, setRecovery] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const ready = useRecovery ? cleanRecoveryCode(recovery).length >= 4 : code.length === 6;
+
+  async function submit(e?: FormEvent) {
+    e?.preventDefault();
+    if (!ready || busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api.twoFactorVerify(useRecovery ? { recoveryCode: recovery } : { code });
+      onPassed();
+    } catch (err) {
+      if (err instanceof SignedOutError) { onSignedOut(); return; }
+      setError(twoFactorErrorText(err));
+      setCode("");
+    } finally { setBusy(false); }
+  }
+  return (
+    <main className="twofa" data-testid="twofa-verify">
+      <form onSubmit={(e) => void submit(e)} className="twofa-card">
+        <h1>Two-factor check</h1>
+        {useRecovery ? (
+          <>
+            <p>Enter one of your recovery codes. Each code works once.</p>
+            <input data-testid="twofa-recovery" value={recovery} onChange={(e) => setRecovery(e.target.value)} autoComplete="off" spellCheck={false} aria-label="Recovery code" autoFocus />
+          </>
+        ) : (
+          <>
+            <p>Enter the 6-digit code from your authenticator app.</p>
+            <CodeInput value={code} onChange={setCode} />
+          </>
+        )}
+        {error ? <p className="error" role="alert" data-testid="twofa-error">{error}</p> : null}
+        <button type="submit" data-testid="twofa-submit" disabled={!ready || busy}>{busy ? "Checking…" : "Continue"}</button>
+        <button type="button" className="link" data-testid="twofa-switch" onClick={() => { setUseRecovery((v) => !v); setError(undefined); }}>
+          {useRecovery ? "Use a code from my app" : "Use a recovery code"}
+        </button>
+        <p className="hint">Lost your phone and your recovery codes? On the computer running Orcie, run <code>orcie 2fa-reset</code>.</p>
+      </form>
+    </main>
+  );
+}
+
+/** Enrolment: start, scan the QR code (or type the secret), confirm with a first code, then save the recovery codes. */
+export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut }: {
+  api: Api; required: boolean; onDone: () => void; onCancel?: () => void; onSignedOut: () => void;
+}) {
+  const [step, setStep] = useState<"start" | "scan" | "codes">("start");
+  const [secret, setSecret] = useState<{ secret: string; otpauthUri: string } | undefined>(undefined);
+  const [code, setCode] = useState("");
+  const [codes, setCodes] = useState<readonly string[]>([]);
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const [copied, setCopied] = useState(false);
+
+  async function run<T>(f: () => Promise<T>): Promise<T | undefined> {
+    setBusy(true);
+    setError(undefined);
+    try { return await f(); }
+    catch (err) { if (err instanceof SignedOutError) { onSignedOut(); return undefined; } setError(twoFactorErrorText(err)); return undefined; }
+    finally { setBusy(false); }
+  }
+  async function start() {
+    const s = await run(() => api.twoFactorEnroll());
+    if (s) { setSecret({ secret: s.secret, otpauthUri: s.otpauthUri }); setStep("scan"); }
+  }
+  async function confirm(e?: FormEvent) {
+    e?.preventDefault();
+    if (code.length !== 6 || busy) return;
+    const body = await run(() => api.twoFactorConfirm(code));
+    if (body) { setCodes(body.recoveryCodes.filter((c) => typeof c === "string")); setSecret(undefined); setStep("codes"); }
+    else setCode("");
+  }
+  const codesText = codes.join("\n");
+  async function copy() {
+    try { await navigator.clipboard.writeText(codesText); setCopied(true); } catch { /* clipboard may be unavailable */ }
+  }
+  function download() {
+    const url = URL.createObjectURL(new Blob([`Orcie recovery codes. Each works once.\n\n${codesText}\n`], { type: "text/plain" }));
+    const a = document.createElement("a");
+    a.href = url; a.download = "orcie-recovery-codes.txt";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  return (
+    <main className="twofa" data-testid="twofa-enroll">
+      <div className="twofa-card">
+        <h1>Set up two-factor</h1>
+        {step === "start" ? (
+          <>
+            <p>{required ? "This Orcie needs a second step at sign-in. " : ""}You'll need an authenticator app on your phone, such as Google Authenticator, 1Password or Authy.</p>
+            {error ? <p className="error" role="alert" data-testid="twofa-error">{error}</p> : null}
+            <button type="button" data-testid="twofa-start" disabled={busy} onClick={() => void start()}>{busy ? "Starting…" : "Start"}</button>
+            {onCancel && !required ? <button type="button" className="link" data-testid="twofa-cancel" onClick={onCancel}>Not now</button> : null}
+          </>
+        ) : null}
+        {step === "scan" && secret ? (
+          <form onSubmit={(e) => void confirm(e)}>
+            <p>Scan this with your authenticator app.</p>
+            <QrCode text={secret.otpauthUri} label="QR code for your authenticator app" />
+            <details className="secret">
+              <summary>Can't scan it? Type this key instead</summary>
+              <code data-testid="twofa-secret" className="secret-text">{secret.secret.replace(/(.{4})/g, "$1 ").trim()}</code>
+            </details>
+            <p>Then enter the 6-digit code it shows.</p>
+            <CodeInput value={code} onChange={setCode} autoFocus={false} />
+            {error ? <p className="error" role="alert" data-testid="twofa-error">{error}</p> : null}
+            <button type="submit" data-testid="twofa-confirm" disabled={code.length !== 6 || busy}>{busy ? "Checking…" : "Turn on two-factor"}</button>
+          </form>
+        ) : null}
+        {step === "codes" ? (
+          <>
+            <p><strong>Save your recovery codes.</strong> If you lose your phone, each code lets you in once. They won't be shown again.</p>
+            <ol className="recovery-codes" data-testid="recovery-codes">{codes.map((c, i) => <li key={i}><code>{c}</code></li>)}</ol>
+            <div className="row">
+              <button type="button" data-testid="recovery-copy" onClick={() => void copy()}>{copied ? "Copied" : "Copy"}</button>
+              <button type="button" data-testid="recovery-download" onClick={download}>Download</button>
+            </div>
+            <label className="check"><input type="checkbox" data-testid="recovery-saved" checked={saved} onChange={(e) => setSaved(e.target.checked)} /> I saved these codes somewhere safe</label>
+            <button type="button" data-testid="twofa-done" disabled={!saved} onClick={onDone}>Continue</button>
+          </>
+        ) : null}
+      </div>
+    </main>
+  );
+}

@@ -4,7 +4,7 @@
 import {
   AGENT_NAME_PATTERN, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentProfile,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
-  type MessageView, type MessagesQuery, type PostMessageBody, type SessionBody, type ThreadSummary,
+  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
 import { normalizeConversation, normalizeMessage, normalizeThread } from "./normalize";
 
@@ -21,7 +21,7 @@ const PROFILE_FIELDS: readonly (keyof AgentProfile)[] = ["role", "description", 
 async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile }> {
   try {
     const body = (await res.json()) as { code?: unknown; field?: unknown };
-    const code = typeof body?.code === "string" && /^[a-z_]{1,40}$/.test(body.code) ? body.code : undefined;
+    const code = typeof body?.code === "string" && /^[a-z0-9_]{1,40}$/.test(body.code) ? body.code : undefined;
     const field = PROFILE_FIELDS.find((f) => f === body?.field);
     return { ...(code ? { code } : {}), ...(field ? { field } : {}) };
   } catch { return {}; }
@@ -60,6 +60,10 @@ export interface ApiOptions {
   onSignedOut?: () => void;
 }
 
+const TOTP_CODE = /^[0-9]{6}$/;
+/** Recovery codes as the owner may type them: letters, digits and dashes, spaces dropped. */
+export function cleanRecoveryCode(s: string): string { return s.replace(/\s+/g, ""); }
+
 export interface ProviderInfo { readonly id: string; readonly label: string; readonly ready: boolean }
 export interface ThreadView { readonly parent: MessageView; readonly replies: readonly MessageView[] }
 export interface PostResult { readonly message: MessageView; readonly thread?: ThreadSummary }
@@ -76,6 +80,13 @@ export class Api {
 
   csrfToken(): string | undefined { return this.csrf; }
 
+  private readonly secondFactorListeners = new Set<() => void>();
+  /** Called whenever a route answers 403 `2fa_required`; the app then reads the session again. Returns an unsubscribe. */
+  onSecondFactorRequired(cb: () => void): () => void {
+    this.secondFactorListeners.add(cb);
+    return () => { this.secondFactorListeners.delete(cb); };
+  }
+
   private async call<T>(method: "GET" | "POST" | "PATCH", path: string, body?: unknown): Promise<T> {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (method !== "GET") {
@@ -87,7 +98,11 @@ export class Api {
     if (body !== undefined) init.body = JSON.stringify(body);
     const res = await this.doFetch(path, init);
     if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
-    if (!res.ok) { const r = await refusal(res); throw new ApiError(res.status, r.code, r.field); }
+    if (!res.ok) {
+      const r = await refusal(res);
+      if (res.status === 403 && r.code === "2fa_required") for (const cb of [...this.secondFactorListeners]) cb();
+      throw new ApiError(res.status, r.code, r.field);
+    }
     if (res.status === 204) return undefined as T;
     return (await res.json()) as T;
   }
@@ -101,6 +116,27 @@ export class Api {
     const s = await this.call<SessionBody>("GET", "/api/session");
     this.csrf = s.csrfToken;
     return s;
+  }
+  async twoFactorStatus(): Promise<TwoFactorStatus> {
+    return this.call<TwoFactorStatus>("GET", "/api/2fa");
+  }
+  async twoFactorEnroll(): Promise<TwoFactorEnrollBody> {
+    return this.call<TwoFactorEnrollBody>("POST", "/api/2fa/enroll", {});
+  }
+  /** First code from the new authenticator. The session rotates: the CSRF token is read again before returning. */
+  async twoFactorConfirm(code: string): Promise<TwoFactorConfirmBody> {
+    if (!TOTP_CODE.test(code)) throw new Error("invalid code");
+    const body = await this.call<TwoFactorConfirmBody>("POST", "/api/2fa/confirm", { code });
+    await this.session();
+    return body;
+  }
+  /** A 6-digit code or a recovery code. The session rotates: the CSRF token is read again before returning. */
+  async twoFactorVerify(input: { code: string } | { recoveryCode: string }): Promise<void> {
+    let body: Record<string, string>;
+    if ("code" in input) { if (!TOTP_CODE.test(input.code)) throw new Error("invalid code"); body = { code: input.code }; }
+    else { const r = cleanRecoveryCode(input.recoveryCode); if (!/^[A-Za-z0-9-]{4,64}$/.test(r)) throw new Error("invalid recovery code"); body = { recoveryCode: r }; }
+    await this.call("POST", "/api/2fa/verify", body);
+    await this.session();
   }
   async logout(): Promise<void> { await this.call("POST", "/api/session/logout", {}); this.csrf = undefined; }
 

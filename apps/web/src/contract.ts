@@ -7,3 +7,4 @@ export { AGENT_NAME_PATTERN, ROOM_TITLE_MAX } from "@orcie/contract";
 export type { AgentRole, AgentResources } from "@orcie/contract";
 export type { AgentCreateRefusal, AgentProfile, ProfileRefusal, UpdateAgentBody } from "@orcie/contract";
 export { PROFILE_LIMITS } from "@orcie/contract";
+export type { TwoFactorStatus, TwoFactorEnrollBody, TwoFactorConfirmBody, TwoFactorVerifyRequest, TwoFactorRefusal } from "@orcie/contract";

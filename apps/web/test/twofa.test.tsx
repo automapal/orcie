@@ -1,0 +1,180 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { Api, ApiError } from "../src/api";
+import { QrCode } from "../src/QrCode";
+import { Root } from "../src/Root";
+import { EnrollScreen, twoFactorErrorText, VerifyScreen } from "../src/TwoFactor";
+
+const sess = (over: Record<string, unknown> = {}) => ({ personId: "o", displayName: "Owner", role: "owner", secondFactorPassed: true, secondFactorRequired: false, secondFactorEnrolled: false, csrfToken: "t", ...over });
+const json = (body: unknown, status = 200) => new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+function routedFetch(routes: Record<string, (init?: RequestInit) => Response>) {
+  return vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+    const key = `${init?.method ?? "GET"} ${String(url)}`;
+    const h = routes[key];
+    if (!h) return json({ error: "x" }, 404);
+    return h(init);
+  });
+}
+
+describe("2FA api", () => {
+  it("confirms with a 6-digit code and rereads the session for the new CSRF token", async () => {
+    let token = "t1";
+    const f = routedFetch({
+      "GET /api/session": () => json(sess({ csrfToken: token })),
+      "POST /api/2fa/confirm": (init) => { expect(JSON.parse(String(init!.body))).toEqual({ code: "123456" }); token = "t2"; return json({ recoveryCodes: ["a-1", "b-2"] }); },
+    });
+    const api = new Api({ fetch: f as unknown as typeof fetch });
+    await api.session();
+    const body = await api.twoFactorConfirm("123456");
+    expect(body.recoveryCodes).toEqual(["a-1", "b-2"]);
+    expect(api.csrfToken()).toBe("t2");
+    await expect(api.twoFactorConfirm("12345")).rejects.toThrow();
+  });
+  it("verifies with exactly one of code or recoveryCode, spaces dropped from a recovery code", async () => {
+    const bodies: unknown[] = [];
+    const f = routedFetch({ "GET /api/session": () => json(sess()), "POST /api/2fa/verify": (init) => { bodies.push(JSON.parse(String(init!.body))); return new Response(null, { status: 204 }); } });
+    const api = new Api({ fetch: f as unknown as typeof fetch });
+    await api.session();
+    await api.twoFactorVerify({ code: "000111" });
+    await api.twoFactorVerify({ recoveryCode: " abcd-efgh " });
+    expect(bodies).toEqual([{ code: "000111" }, { recoveryCode: "abcd-efgh" }]);
+    await expect(api.twoFactorVerify({ recoveryCode: "<b>" })).rejects.toThrow();
+  });
+  it("keeps codes with digits such as 2fa_required, and tells listeners on a 403 2fa_required", async () => {
+    const f = routedFetch({ "GET /api/conversations": () => json({ error: "x", code: "2fa_required" }, 403) });
+    const api = new Api({ fetch: f as unknown as typeof fetch });
+    const cb = vi.fn();
+    const off = api.onSecondFactorRequired(cb);
+    const e = await api.conversations().catch((x) => x);
+    expect(e).toMatchObject({ status: 403, code: "2fa_required" });
+    expect(cb).toHaveBeenCalledTimes(1);
+    off();
+    await api.conversations().catch(() => undefined);
+    expect(cb).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("2FA messages", () => {
+  it("are fixed texts, with no countdown for a lockout", () => {
+    expect(twoFactorErrorText(new ApiError(429, "locked"))).toBe("Too many attempts. Try again later.");
+    expect(twoFactorErrorText(new ApiError(400, "bad_code"))).toMatch(/didn't work/);
+    expect(twoFactorErrorText(new ApiError(503, "2fa_key_unavailable"))).toMatch(/orcie 2fa-reset/);
+  });
+});
+
+describe("QrCode", () => {
+  it("draws the code as an SVG path, with no image or markup string", () => {
+    render(<QrCode text="otpauth://totp/Orcie:owner?secret=JBSWY3DPEHPK3PXP&issuer=Orcie" label="QR" />);
+    const svg = screen.getByTestId("qr-code");
+    expect(svg.tagName.toLowerCase()).toBe("svg");
+    expect(svg.querySelector("path")!.getAttribute("d")!.length).toBeGreaterThan(100);
+    expect(document.querySelector("img")).toBeNull();
+  });
+});
+
+describe("VerifyScreen", () => {
+  it("sends the code and moves on when it passes", async () => {
+    const api = { twoFactorVerify: vi.fn(async () => undefined) } as unknown as Api;
+    const onPassed = vi.fn();
+    render(<VerifyScreen api={api} onPassed={onPassed} onSignedOut={() => undefined} />);
+    fireEvent.change(screen.getByTestId("twofa-code"), { target: { value: "12 34 56x" } });
+    expect((screen.getByTestId("twofa-code") as HTMLInputElement).value).toBe("123456");
+    fireEvent.click(screen.getByTestId("twofa-submit"));
+    await waitFor(() => expect(onPassed).toHaveBeenCalled());
+    expect(api.twoFactorVerify).toHaveBeenCalledWith({ code: "123456" });
+  });
+  it("shows the fixed lockout text and clears the code", async () => {
+    const api = { twoFactorVerify: vi.fn(async () => { throw new ApiError(429, "locked"); }) } as unknown as Api;
+    render(<VerifyScreen api={api} onPassed={vi.fn()} onSignedOut={() => undefined} />);
+    fireEvent.change(screen.getByTestId("twofa-code"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByTestId("twofa-submit"));
+    expect(await screen.findByTestId("twofa-error")).toHaveTextContent("Too many attempts. Try again later.");
+    expect((screen.getByTestId("twofa-code") as HTMLInputElement).value).toBe("");
+  });
+  it("can use a recovery code instead", async () => {
+    const api = { twoFactorVerify: vi.fn(async () => undefined) } as unknown as Api;
+    render(<VerifyScreen api={api} onPassed={vi.fn()} onSignedOut={() => undefined} />);
+    fireEvent.click(screen.getByTestId("twofa-switch"));
+    fireEvent.change(screen.getByTestId("twofa-recovery"), { target: { value: "abcd-efgh" } });
+    fireEvent.click(screen.getByTestId("twofa-submit"));
+    await waitFor(() => expect(api.twoFactorVerify).toHaveBeenCalledWith({ recoveryCode: "abcd-efgh" }));
+  });
+});
+
+describe("EnrollScreen", () => {
+  it("starts, shows the QR and the key, confirms, then shows the recovery codes once and needs 'saved' to continue", async () => {
+    const api = {
+      twoFactorEnroll: vi.fn(async () => ({ secret: "JBSWY3DPEHPK3PXP", otpauthUri: "otpauth://totp/Orcie:owner?secret=JBSWY3DPEHPK3PXP&issuer=Orcie" })),
+      twoFactorConfirm: vi.fn(async () => ({ recoveryCodes: ["aaaa-1111", "bbbb-2222"] })),
+    } as unknown as Api;
+    const onDone = vi.fn();
+    render(<EnrollScreen api={api} required onDone={onDone} onSignedOut={() => undefined} />);
+    expect(screen.queryByTestId("twofa-cancel")).toBeNull(); // required: no "Not now"
+    fireEvent.click(screen.getByTestId("twofa-start"));
+    expect(await screen.findByTestId("qr-code")).toBeInTheDocument();
+    expect(screen.getByTestId("twofa-secret")).toHaveTextContent("JBSW Y3DP EHPK 3PXP");
+    fireEvent.change(screen.getByTestId("twofa-code"), { target: { value: "654321" } });
+    fireEvent.click(screen.getByTestId("twofa-confirm"));
+    expect(await screen.findByTestId("recovery-codes")).toHaveTextContent("aaaa-1111");
+    expect(screen.queryByTestId("twofa-secret")).toBeNull();
+    expect(screen.getByTestId("twofa-done")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("recovery-saved"));
+    fireEvent.click(screen.getByTestId("twofa-done"));
+    expect(onDone).toHaveBeenCalled();
+  });
+});
+
+describe("Root", () => {
+  class ES { onmessage = null; onerror = null; onopen = null; constructor(public url: string) { /* */ } close() { /* */ } }
+  it("shows the code screen when 2FA is required and not passed, then the app after it passes", async () => {
+    let passed = false;
+    const f = routedFetch({
+      "GET /api/session": () => json(sess({ secondFactorRequired: true, secondFactorEnrolled: true, secondFactorPassed: passed })),
+      "POST /api/2fa/verify": () => { passed = true; return new Response(null, { status: 204 }); },
+      "GET /api/2fa": () => json({ recoveryCodesLeft: 2 }),
+      "GET /api/conversations": () => json({ conversations: [] }),
+      "GET /api/agents": () => json({ agents: [] }),
+    });
+    render(<Root api={new Api({ fetch: f as unknown as typeof fetch })} EventSourceImpl={ES as never} pollMs={0} />);
+    fireEvent.change(await screen.findByTestId("twofa-code"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByTestId("twofa-submit"));
+    expect(await screen.findByTestId("conversation-list")).toBeInTheDocument();
+    expect(await screen.findByTestId("recovery-low")).toHaveTextContent("Only 2 recovery codes left");
+    expect(screen.queryByTestId("twofa-setup")).toBeNull();
+  });
+  it("shows enrolment when required and not enrolled", async () => {
+    const f = routedFetch({ "GET /api/session": () => json(sess({ secondFactorRequired: true, secondFactorEnrolled: false, secondFactorPassed: false })) });
+    render(<Root api={new Api({ fetch: f as unknown as typeof fetch })} EventSourceImpl={ES as never} pollMs={0} />);
+    expect(await screen.findByTestId("twofa-enroll")).toBeInTheDocument();
+  });
+  it("offers optional set-up from the sidebar when not required, and rechecks the session on a 403 2fa_required", async () => {
+    let required = false;
+    const f = routedFetch({
+      "GET /api/session": () => json(sess({ secondFactorRequired: required, secondFactorEnrolled: required, secondFactorPassed: !required })),
+      "GET /api/conversations": () => (required ? json({ code: "2fa_required" }, 403) : json({ conversations: [] })),
+      "GET /api/agents": () => json({ agents: [] }),
+      "GET /api/2fa": () => json({ recoveryCodesLeft: 0 }),
+    });
+    const api = new Api({ fetch: f as unknown as typeof fetch });
+    render(<Root api={api} EventSourceImpl={ES as never} pollMs={0} />);
+    fireEvent.click(await screen.findByTestId("twofa-setup"));
+    expect(await screen.findByTestId("twofa-enroll")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("twofa-cancel"));
+    await screen.findByTestId("conversation-list");
+    required = true;
+    await act(async () => { await api.conversations().catch(() => undefined); });
+    expect(await screen.findByTestId("twofa-verify")).toBeInTheDocument();
+  });
+});
+
+describe("Root on a server without two-factor yet", () => {
+  class ES { onmessage = null; onerror = null; onopen = null; constructor(public url: string) { /* */ } close() { /* */ } }
+  it("offers no set-up when GET /api/2fa does not answer", async () => {
+    const f = routedFetch({ "GET /api/session": () => json(sess()), "GET /api/conversations": () => json({ conversations: [] }), "GET /api/agents": () => json({ agents: [] }) });
+    render(<Root api={new Api({ fetch: f as unknown as typeof fetch })} EventSourceImpl={ES as never} pollMs={0} />);
+    await screen.findByTestId("conversation-list");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByTestId("twofa-setup")).toBeNull();
+  });
+});
