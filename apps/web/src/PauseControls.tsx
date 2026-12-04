@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ApiError } from "./api";
 import type { PauseState } from "./contract";
+import { Icon } from "./Icons";
 
 export function pauseErrorText(e: unknown, what: "pause" | "resume"): string {
   if (e instanceof ApiError) {
@@ -44,11 +45,11 @@ export function PauseButton({ paused, onPause }: { paused: boolean; onPause: () 
     setBusy(true); setError(undefined);
     try { await onPause(); } catch (e) { setError(pauseErrorText(e, "pause")); } finally { setBusy(false); }
   }
-  if (paused) return <span className="sidebar-tool pause-on" data-testid="paused-tag">Paused</span>;
+  if (paused) return <span className="icon-tool pause-on" data-testid="paused-tag" title="All agents are paused. Resume from the banner." role="img" aria-label="Paused"><Icon name="pause" /><span className="vh">Paused</span></span>;
   return (
     <>
-      <button type="button" className="sidebar-tool pause-all" data-testid="pause-all" disabled={busy} onClick={() => void pause()}
-        title="Stop every agent now. Nothing wakes until you resume.">{busy ? "Pausing…" : "Pause all"}</button>
+      <button type="button" className="icon-tool pause-all" data-testid="pause-all" disabled={busy} onClick={() => void pause()}
+        title="Pause all: stop every agent now. Nothing wakes until you resume." aria-label={busy ? "Pausing…" : "Pause all"}><Icon name="pause" /></button>
       {error ? <span className="sidebar-error" role="alert" data-testid="pause-error">{error}</span> : null}
     </>
   );

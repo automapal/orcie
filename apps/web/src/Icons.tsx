@@ -1,0 +1,30 @@
+// Line icons for the web client (L1, visual parity). Shapes adapted under D38 from the earlier Orcie web/index.html sprite.
+// Plain SVG in JSX: no inline styles; size and stroke come from the .ic class.
+import type { ReactElement } from "react";
+
+const P: Readonly<Record<string, ReactElement>> = {
+  org: <><rect x="9" y="3" width="6" height="5" rx="1" /><rect x="2.5" y="16" width="6" height="5" rx="1" /><rect x="15.5" y="16" width="6" height="5" rx="1" /><path d="M12 8v4M5.5 16v-4h13v4" /></>,
+  plus: <path d="M12 5v14M5 12h14" />,
+  bell: <path d="M6 9a6 6 0 0112 0c0 5 2 6 2 6H4s2-1 2-6M10 19a2 2 0 004 0" />,
+  key: <><circle cx="8" cy="15" r="4" /><path d="M11 12l9-9M17 6l3 3M14 9l2 2" /></>,
+  pause: <path d="M9 5v14M15 5v14" />,
+  play: <path d="M8 5l11 7-11 7z" />,
+  people: <><circle cx="9" cy="8" r="3.2" /><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 5.5a3 3 0 010 5.6M18 14.3c1.9.7 3 2.5 3 5.7" /></>,
+  signout: <path d="M9 4H5v16h4M16 8l4 4-4 4M20 12H9" />,
+  palette: <><path d="M12 3a9 9 0 100 18c1.3 0 2-.8 2-1.8 0-.5-.2-.9-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1 .8-1.8 1.8-1.8H17a4 4 0 004-4c0-4-4-7.8-9-7.8z" /><circle cx="7.5" cy="11" r="1" /><circle cx="10" cy="7.5" r="1" /><circle cx="14.5" cy="7.5" r="1" /></>,
+  gear: <><circle cx="12" cy="12" r="3" /><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" /></>,
+  clock: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></>,
+  list: <path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />,
+  shield: <path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z" />,
+};
+
+export type IconName = keyof typeof P;
+
+export function Icon({ name }: { name: IconName }) {
+  return <svg className="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false">{P[name]}</svg>;
+}
+
+/** The Orcie mark (filled). */
+export function Logo() {
+  return <svg className="logo" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fillRule="evenodd" d="M12 2.5a9.5 9.5 0 100 19 9.5 9.5 0 000-19zm0 4a5.5 5.5 0 110 11 5.5 5.5 0 010-11z" /><circle cx="12" cy="12" r="2.5" /></svg>;
+}

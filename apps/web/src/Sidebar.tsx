@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactElement } from "react";
 import { Avatar } from "./Avatar";
 import { countsTowardOwnerUnread, type AgentStatus, type ConversationView } from "./contract";
 import { footerStatus, uiStatus } from "./status";
+import { Icon, Logo, type IconName } from "./Icons";
 import { applyTheme, savedTheme, THEMES, type ThemeId } from "./themes";
 
 export interface SidebarAgent {
@@ -111,8 +112,9 @@ export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNew
     <nav className="sidebar" data-testid="conversation-list" aria-label="Conversations">
       <div className="sidebar-head">
         <div className="workspace-row">
-          <p className="workspace">Orcie</p>
-          {onOpenOrg ? <button type="button" className="sidebar-tool org-button" data-testid="open-org" aria-current={orgOpen ? "page" : undefined} onClick={onOpenOrg}>Org chart</button> : null}
+          <p className="workspace"><Logo />Orcie</p>
+          {onOpenOrg ? <button type="button" className="ws-btn icon-only org-button" data-testid="open-org" title="Org chart of all agents" aria-label="Org chart" aria-current={orgOpen ? "page" : undefined} onClick={onOpenOrg}><Icon name="org" /></button> : null}
+          {onNewAgent ? <button type="button" className="ws-btn" data-testid="hire-top" title="Hire a new agent through HR" onClick={onNewAgent}><Icon name="plus" />Hire</button> : null}
         </div>
         <input ref={search} className="search" data-testid="sidebar-search" type="search" placeholder="Search (Ctrl+K)" aria-label="Search conversations" value={query} onChange={(e) => setQuery(e.target.value)} />
       </div>
@@ -125,17 +127,26 @@ export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNew
         <span>{footerStatus(agents, live)}</span>
         {total > 0 ? <span className="unread-total"> · <span data-testid="unread-total">{total}</span> unread</span> : <span className="unread-total" hidden><span data-testid="unread-total">0</span></span>}
       </p>
-      <div className="sidebar-tools">
+      <div className="sidebar-tools" role="toolbar" aria-label="Workspace tools">
           {pauseControl ?? null}
+          {onOpenPage ? <IconButton icon="people" label="People and access" testId="open-people" current={page === "people"} onClick={() => onOpenPage("people")} /> : null}
+          {onOpenReminders ? <IconButton icon="clock" label="Reminders and promises" testId="open-reminders" current={!!remindersOpen} onClick={onOpenReminders} /> : null}
+          {onOpenAudit ? <IconButton icon="list" label="Audit log" testId="open-audit" current={!!auditOpen} onClick={onOpenAudit} /> : null}
+          {onOpenPage ? <IconButton icon="gear" label="Settings" testId="open-settings" current={page === "settings"} onClick={() => onOpenPage("settings")} /> : null}
+          {onSetUpTwoFactor ? <IconButton icon="shield" label="Set up two-factor" testId="twofa-setup" extra="twofa-setup attention" onClick={onSetUpTwoFactor} /> : null}
           <ThemePicker />
-          {onSignOut ? <button type="button" className="sidebar-tool" data-testid="sign-out" onClick={onSignOut}>Sign out</button> : null}
-          {onOpenPage ? <button type="button" className="sidebar-tool" data-testid="open-people" aria-current={page === "people" ? "page" : undefined} onClick={() => onOpenPage("people")}>People</button> : null}
-          {onOpenPage ? <button type="button" className="sidebar-tool" data-testid="open-settings" aria-current={page === "settings" ? "page" : undefined} onClick={() => onOpenPage("settings")}>Settings</button> : null}
-          {onOpenReminders ? <button type="button" className="sidebar-tool" data-testid="open-reminders" aria-current={remindersOpen ? "page" : undefined} onClick={onOpenReminders}>Reminders</button> : null}
-          {onOpenAudit ? <button type="button" className="sidebar-tool" data-testid="open-audit" aria-current={auditOpen ? "page" : undefined} onClick={onOpenAudit}>Audit log</button> : null}
-          {onSetUpTwoFactor ? <button type="button" className="sidebar-tool twofa-setup" data-testid="twofa-setup" onClick={onSetUpTwoFactor}>Set up two-factor</button> : null}
+          {onSignOut ? <IconButton icon="signout" label="Sign out" testId="sign-out" onClick={onSignOut} /> : null}
       </div>
     </nav>
+  );
+}
+
+/** A footer tool: an icon with its name as tooltip and accessible name (L1, as the earlier Orcie footer). */
+export function IconButton({ icon, label, testId, current, extra, onClick }: { icon: IconName; label: string; testId: string; current?: boolean; extra?: string; onClick: () => void }) {
+  return (
+    <button type="button" className={`icon-tool${extra ? ` ${extra}` : ""}`} data-testid={testId} title={label} aria-label={label} aria-current={current ? "page" : undefined} onClick={onClick}>
+      <Icon name={icon} />
+    </button>
   );
 }
 
@@ -154,7 +165,7 @@ function ThemePicker() {
   }, [open]);
   return (
     <div className="theme-picker" ref={box}>
-      <button type="button" className="sidebar-tool" data-testid="theme-button" aria-expanded={open} onClick={() => setOpen((o) => !o)}>Theme</button>
+      <button type="button" className="icon-tool" data-testid="theme-button" title="Change theme" aria-label="Change theme" aria-expanded={open} onClick={() => setOpen((o) => !o)}><Icon name="palette" /></button>
       {open ? (
         <div className="themes" role="dialog" aria-label="Sidebar theme" data-testid="theme-menu">
           <h4>Sidebar theme</h4>

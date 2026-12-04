@@ -53,6 +53,7 @@ The web app keeps these `data-testid` values stable; acceptance and browser test
 - Reminders and promises (U7): `open-reminders`, `menu-reminders`, `reminders-page`, `plans-agent`, `plans-all`, `plans-error`, `promise-row`, `reminder-row`, `reminder-cancel`, `reminder-cancel-confirm`, `reminder-cancel-keep`, `promises-empty`, `reminders-empty`, `overdue-count`.
 - Pause all and autonomy (U8): `pause-all`, `paused-tag`, `pause-banner`, `resume-all`, `pause-error`, `autonomy-off`, `autonomy-supervised`, `autonomy-autonomous`.
 - Tool calls (U11 activity): `audit-tab-changes`, `audit-tab-calls`, `activity-feed`, `activity-agent`, `activity-row`, `activity-state`, `activity-conversation`, `activity-more`, `activity-error`, `activity-empty`.
+- Sidebar (L1): `hire-top` (the + Hire button at the top). The footer tools keep their ids as icon buttons named by `aria-label`.
 - Two-factor and web access: the ids listed in `packages/e2e/tests/twofa-ui.spec.ts` and `profile-web`, `web-warning`, `web-confirm`, `web-tag`.
 
 ## 2. Mobile app (iOS, native): later phase, not v1

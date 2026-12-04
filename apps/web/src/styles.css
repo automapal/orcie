@@ -480,3 +480,22 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .activity-state.running { color: var(--accent); }
 .activity-feed .audit-row { grid-template-columns: 96px 1fr auto; }
 @media (max-width: 640px) { .activity-feed .audit-row { grid-template-columns: 72px 1fr; } .activity-feed .activity-state { grid-column: 2; } }
+
+/* L1 sidebar, after the earlier Orcie look: logo, icon org button and + Hire at the top; one row of icon tools below. */
+.ic { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.sidebar .workspace { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+.sidebar .workspace .logo { width: 22px; height: 22px; fill: currentColor; }
+.sidebar .ws-btn { width: auto; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 0; border-radius: 6px; background: var(--side-soft); color: var(--side-title); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.sidebar .ws-btn.icon-only { padding: 0 8px; }
+.sidebar .ws-btn:hover, .sidebar .ws-btn[aria-current="page"] { background: color-mix(in srgb, var(--side-title) 22%, transparent); }
+.sidebar-tools { flex-wrap: nowrap; gap: 0; padding: 0 4px 8px; align-items: center; position: relative; }
+.sidebar .icon-tool { width: 30px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--side-muted); cursor: pointer; position: relative; flex-shrink: 0; }
+.sidebar .icon-tool:hover, .sidebar .icon-tool[aria-current="page"], .sidebar .icon-tool[aria-expanded="true"] { background: var(--side-soft); color: var(--side-title); }
+.sidebar .icon-tool.pause-all:hover { color: #ffb4a8; }
+.sidebar .icon-tool.pause-on { background: var(--warn); color: #000; cursor: default; }
+.sidebar .icon-tool.attention::after { content: ""; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: #e01e5a; }
+/* The theme menu opens from the tools row, inside the sidebar (the sidebar clips what leaves it). */
+.sidebar .theme-picker { position: static; }
+.sidebar-tools .themes { left: 8px; }
+@media (pointer: coarse) { .sidebar .icon-tool { width: 40px; height: 40px; } }
