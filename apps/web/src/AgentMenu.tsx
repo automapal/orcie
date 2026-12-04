@@ -33,7 +33,7 @@ export interface AgentMenuActions {
     endpoint: () => Promise<string | null>;
     loadDeny: (agentId: string) => Promise<readonly string[]>;
     saveDeny: (agentId: string, ids: readonly string[]) => Promise<readonly string[]>;
-    /** Agents it could be kept from: every other agent but HR. */
+    /** Agents it could be kept from: every other agent, HR included (commander: HR sits in rooms like any agent). */
     others: (agentId: string) => readonly DenyChoice[];
   } | undefined;
   readonly onRestart: (agentId: string) => Promise<void>;

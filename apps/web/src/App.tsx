@@ -533,7 +533,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
       endpoint: () => api.externalEndpoint(),
       loadDeny: (id: string) => api.externalDeny(id),
       saveDeny: (id: string, ids: readonly string[]) => api.setExternalDeny(id, ids),
-      others: (id: string) => allAgents.filter((a) => a.id !== id && agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name })),
+      others: (id: string) => allAgents.filter((a) => a.id !== id).map((a) => ({ id: a.id, name: a.name })),
     },
     limits: {
       load: (id: string) => api.agentLimits(id),
@@ -647,7 +647,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
         />
       ) : null}
       {externalOpen ? (
-        <AddExternalDialog agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name }))}
+        <AddExternalDialog agents={allAgents.map((a) => ({ id: a.id, name: a.name }))}
           onCreate={async (name, deny) => {
             const r = await api.createExternalAgent(name, deny);
             void loadAgents();
