@@ -109,7 +109,7 @@ describe("App signed-out screen", () => {
     const api = fakeApi({ session: vi.fn(async () => { throw new SignedOutError(); }) });
     render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
     const screenEl = await screen.findByTestId("signed-out");
-    expect(screenEl).toHaveTextContent("./orcie signin");
+    expect(screenEl).toHaveTextContent("orcie signin");
     expect(screen.queryByTestId("local-sign-in")).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
   });

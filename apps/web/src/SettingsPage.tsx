@@ -60,7 +60,7 @@ export function SettingsPage({ api, onSignedOut, linkPending, linkFailed = false
         ? <p>Linked. Signing in with it still asks for your two-factor code. <button type="button" className="link" data-testid="google-unlink" disabled={busy} onClick={() => void unlink()}>Unlink</button></p>
         : google
           ? <p>Link your Google account to sign in as the owner from other devices. <a className="google-signin" data-testid="google-link" href="/api/auth/google/link">Link my Google account</a></p>
-          : <p className="admin-sub" data-testid="google-status">Sign-in with Google comes with connecting this Orcie to the Automapal cloud. Until then, sign in on this computer with <code>./orcie signin</code>.</p>}
+          : <p className="admin-sub" data-testid="google-status">Sign-in with Google comes with connecting this Orcie to the Automapal cloud. Until then, sign in on this computer with <code>orcie signin</code>.</p>}
     </section>
   );
 }

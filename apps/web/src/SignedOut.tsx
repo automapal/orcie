@@ -30,9 +30,9 @@ export function SignedOut({ api, outcome }: { api: Api; outcome?: Outcome | unde
   return (
     <main className="signed-out" data-testid="signed-out">
       <h1>Signed out</h1>
-      {outcome ? <p className="error" role="alert" data-testid="signin-outcome">{OUTCOME_TEXT[outcome]}{outcome === "failed" || outcome === "cloud_unreachable" ? " On the computer running Orcie, ./orcie signin always works." : ""}</p> : <p>Your session has ended.</p>}
+      {outcome ? <p className="error" role="alert" data-testid="signin-outcome">{OUTCOME_TEXT[outcome]}</p> : <p>Your session has ended.</p>}
       {google ? <p><a className="google-signin" data-testid="google-signin" href="/api/auth/google/start">Sign in with Google</a></p> : null}
-      <p>{google ? "Or, on the computer running Orcie, run" : "Run"} <code>./orcie signin</code> to get a sign-in link.</p>
+      <p>{google ? "Or, on the computer running Orcie, run" : "On the computer running Orcie, run"} <code>orcie signin</code> to get a sign-in link.</p>
     </main>
   );
 }
