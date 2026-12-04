@@ -153,7 +153,7 @@ describe("MessageBox tools (U5)", () => {
     box.setSelectionRange(2, 2);
     fireEvent.click(screen.getByTestId("composer-at"));
     expect(box.value).toBe("hi @");
-    expect(screen.getAllByTestId("mention-option").map((o) => o.textContent)).toEqual(["ada"]);
+    expect(screen.getAllByTestId("mention-option").map((o) => o.querySelector(".mention-name")?.textContent)).toEqual(["ada"]);
   });
   it("the send button is an icon with a label, and the hint names Shift+Enter", () => {
     render(<MessageBox onSend={() => undefined} />);

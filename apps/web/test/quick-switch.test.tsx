@@ -33,3 +33,10 @@ describe("quick switcher (U9)", () => {
     expect(screen.getByText(/Nothing matches/)).toBeInTheDocument();
   });
 });
+
+describe("quick switcher order (U9 review)", () => {
+  it("puts any name match above a match on the role line", () => {
+    const items = [item("a", "Writer", "agent", "Second role"), item("b", "Deco"), item("c", "Echo")];
+    expect(rankItems(items, "ec").map((i) => i.label)).toEqual(["Echo", "Deco", "Writer"]);
+  });
+});

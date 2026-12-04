@@ -17,9 +17,11 @@ const MAX_SHOWN = 30;
 export function rankItems(items: readonly SwitchItem[], query: string): SwitchItem[] {
   const q = query.trim().toLowerCase();
   if (!q) return items.slice(0, MAX_SHOWN);
-  const starts = items.filter((i) => i.label.toLowerCase().startsWith(q));
-  const contains = items.filter((i) => !i.label.toLowerCase().startsWith(q) && (i.label.toLowerCase().includes(q) || (i.sub ?? "").toLowerCase().includes(q)));
-  return [...starts, ...contains].slice(0, MAX_SHOWN);
+  const name = (i: SwitchItem) => i.label.toLowerCase();
+  const starts = items.filter((i) => name(i).startsWith(q));
+  const inName = items.filter((i) => !name(i).startsWith(q) && name(i).includes(q));
+  const inSub = items.filter((i) => !name(i).includes(q) && (i.sub ?? "").toLowerCase().includes(q));
+  return [...starts, ...inName, ...inSub].slice(0, MAX_SHOWN);
 }
 
 /**

@@ -272,7 +272,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const mentionables = useMemo(() => {
     if (!selected || selected.kind !== "room") return [];
     const ids = new Set((selected as { memberIds?: readonly string[] }).memberIds ?? []);
-    return allAgents.filter((a) => ids.has(a.id)).map((a) => ({ id: a.id, name: a.name }));
+    return allAgents.filter((a) => ids.has(a.id)).map((a) => ({ id: a.id, name: a.name, role: a.profile?.role || undefined }));
   }, [selected, allAgents]);
   // Working here: typing (live) plus agents whose status says they are working here (survives a reload).
   const statusHere = workingByStatus(agentsLive as readonly StatusAgent[], selectedId);

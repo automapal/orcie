@@ -118,7 +118,8 @@ export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNew
           {onOpenOrg ? <button type="button" className="ws-btn icon-only org-button" data-testid="open-org" title="Org chart of all agents" aria-label="Org chart" aria-current={orgOpen ? "page" : undefined} onClick={onOpenOrg}><Icon name="org" /></button> : null}
           {onNewAgent ? <button type="button" className="ws-btn" data-testid="hire-top" title="Hire a new agent through HR" onClick={onNewAgent}><Icon name="plus" />Hire</button> : null}
         </div>
-        <input ref={search} className="search" data-testid="sidebar-search" type="search" placeholder="Search (Ctrl+K)" aria-label="Search conversations" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <input ref={search} className="search" data-testid="sidebar-search" type="search" placeholder="Search (Ctrl+K)" aria-label="Search conversations" value={query} onChange={(e) => setQuery(e.target.value)}
+          onFocus={(e) => { if (onQuickSwitch && touchFirst()) { e.currentTarget.blur(); onQuickSwitch(); } }} />
       </div>
       <div className="sidebar-sections">
         {sections.map(([id, label, items, add]) => (
@@ -184,4 +185,9 @@ function ThemePicker() {
       ) : null}
     </div>
   );
+}
+
+/** On a phone there is no Ctrl+K, so tapping the search box opens the quick switcher (U9). */
+function touchFirst(): boolean {
+  try { return window.matchMedia?.("(pointer: coarse)").matches === true; } catch { return false; }
 }

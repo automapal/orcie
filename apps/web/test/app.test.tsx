@@ -405,7 +405,7 @@ describe("App mentions", () => {
     fireEvent.change(box, { target: { value: "@" } });
     box.setSelectionRange(1, 1);
     fireEvent.select(box);
-    expect((await screen.findAllByTestId("mention-option")).map((o) => o.textContent)).toEqual(["ada"]);
+    expect((await screen.findAllByTestId("mention-option")).map((o) => o.querySelector(".mention-name")?.textContent)).toEqual(["ada"]);
   });
 });
 

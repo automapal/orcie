@@ -35,7 +35,7 @@ describe("Composer mentions", () => {
     const box = screen.getByTestId("composer-input") as HTMLTextAreaElement;
     type(box, "hey @b");
     expect(screen.getByTestId("mention-list")).toBeInTheDocument();
-    expect(screen.getAllByTestId("mention-option").map((o) => o.textContent)).toEqual(["bo"]);
+    expect(screen.getAllByTestId("mention-option").map((o) => o.querySelector(".mention-name")?.textContent)).toEqual(["bo"]);
     fireEvent.keyDown(box, { key: "Enter" });
     expect(onSend).not.toHaveBeenCalled();
     expect(box.value).toBe("hey @bo ");

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Avatar } from "./Avatar";
 import { insertMention, matchMentionables, mentionQuery, type Mentionable, type MentionQuery } from "./mentions";
 
 /** The server's longest message, in characters (spec 01). */
@@ -119,7 +120,9 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
         <ul className="mbox-mentions mention-list" id={listId} role="listbox" data-testid="mention-list" aria-label="Members">
           {options.map((o, i) => (
             <li key={o.id} role="option" aria-selected={i === pick} data-testid="mention-option" className={i === pick ? "picked" : undefined}
-              onMouseDown={(e) => { e.preventDefault(); choose(o); }}>{o.name}</li>
+              onMouseDown={(e) => { e.preventDefault(); choose(o); }}>
+              <Avatar name={o.name} size="sm" /><span className="mention-name">{o.name}</span>{o.role ? <span className="mention-role">{o.role}</span> : null}
+            </li>
           ))}
         </ul>
       ) : null}
