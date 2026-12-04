@@ -89,7 +89,7 @@ export function AgentMenu({ agent, actions, onLaidOff }: { agent: MenuAgent; act
   }, [open]);
   async function autonomy(level: "off" | "supervised") {
     setOpen(false); setNote(undefined);
-    try { await actions.onAutonomy!(agent.id, level); setNote({ text: level === "off" ? `${agent.name} acts only when asked.` : `${agent.name} can now act on its own reminders and tasks, within its limits.`, error: false }); }
+    try { await actions.onAutonomy!(agent.id, level); setNote({ text: level === "off" ? `${agent.name} acts only when asked.` : `${agent.name} is set to Supervised. Tasks it starts on its own come in a later version.`, error: false }); }
     catch { setNote({ text: "Could not change autonomy. Try again.", error: true }); }
   }
   async function restart() {

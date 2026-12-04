@@ -1,3 +1,4 @@
+import { normalizePauseEvent } from "./pause-state";
 import { assertNever, isValidId, type AgentStatus, type MessageView, type StreamEvent, type ThreadSummary } from "./contract";
 
 export interface StreamState {
@@ -101,7 +102,7 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
       return { ...base, activity: setCalls(state, ev.conversationId, ev.agentId, next) };
     }
     case "pause":
-      return { ...base, pause: ev.paused === true ? { paused: true, ...(typeof ev.since === "string" ? { since: ev.since } : {}) } : { paused: false } };
+      return { ...base, pause: normalizePauseEvent(ev) };
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.
       return assertNever(ev);

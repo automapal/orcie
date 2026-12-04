@@ -6,7 +6,7 @@ import type { PauseState } from "./contract";
 
 export function pauseErrorText(e: unknown, what: "pause" | "resume"): string {
   if (e instanceof ApiError) {
-    if (e.code === "2fa_required") return "Confirm with your two-factor code first, then resume.";
+    if (e.code === "2fa_required") return `Confirm with your two-factor code first, then ${what} again.`;
     if (e.status === 403 || e.status === 401) return "You are not allowed to do that.";
     if (e.status === 501) return "This server can't do that yet.";
   }

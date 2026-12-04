@@ -6,6 +6,7 @@ import {
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
   type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
+import { normalizePauseEvent } from "./pause-state";
 import { normalizeConversation, normalizeMessage, normalizeThread } from "./normalize";
 
 export class SignedOutError extends Error {
@@ -135,10 +136,7 @@ export function normalizePromises(v: unknown): PromiseView[] {
 export function normalizeAutonomy(v: unknown): AutonomyLevel {
   return v === "supervised" || v === "autonomous" ? v : "off";
 }
-function normalizePause(v: unknown): PauseState {
-  const r = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
-  return r["paused"] === true ? { paused: true, ...(typeof r["since"] === "string" && !Number.isNaN(Date.parse(r["since"])) ? { since: r["since"] } : {}) } : { paused: false };
-}
+export function normalizePause(v: unknown): PauseState { return normalizePauseEvent(v); }
 
 /** The org fields (U3), always three strings; anything else becomes "". A manager that isn't a valid id is dropped. */
 export function normalizeOrg(o: unknown): AgentOrg {

@@ -30,7 +30,10 @@ describe("Pause all (U8)", () => {
     rerender(<PauseBanner state={{ paused: true, since: "2026-12-04T10:00:00Z" }} onResume={onResume} />);
     expect(screen.getByTestId("pause-banner")).toHaveTextContent("All agents are paused since");
     fireEvent.click(screen.getByTestId("resume-all"));
-    expect(await screen.findByTestId("pause-error")).toHaveTextContent("two-factor");
+    expect(await screen.findByTestId("pause-error")).toHaveTextContent("two-factor code first, then resume again");
+  });
+  it("words a 2FA refusal for the action that was refused", () => {
+    expect(pauseErrorText(new ApiError(403, "2fa_required"), "pause")).toContain("then pause again");
   });
   it("words 501 and permissions", () => {
     expect(pauseErrorText(new ApiError(501, "not_implemented"), "pause")).toBe("This server can't do that yet.");
@@ -43,6 +46,8 @@ describe("Pause all (U8)", () => {
     expect(s.pause).toEqual({ paused: false });
     s = applyEvent(s, { id: 3, type: "pause", paused: "yes", since: 5 } as never);
     expect(s.pause).toEqual({ paused: false });
+    s = applyEvent(s, { id: 4, type: "pause", paused: true, since: "not a date" } as never);
+    expect(s.pause).toEqual({ paused: true });
   });
 });
 
@@ -60,6 +65,6 @@ describe("autonomy (U8)", () => {
     expect(screen.getByTestId("autonomy-autonomous")).toBeDisabled();
     fireEvent.click(screen.getByTestId("autonomy-supervised"));
     await waitFor(() => expect(onAutonomy).toHaveBeenCalledWith("w1", "supervised"));
-    expect(await screen.findByTestId("agent-menu-note")).toHaveTextContent("Writer can now act on its own");
+    expect(await screen.findByTestId("agent-menu-note")).toHaveTextContent("Writer is set to Supervised.");
   });
 });

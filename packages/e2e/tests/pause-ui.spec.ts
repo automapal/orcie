@@ -46,7 +46,7 @@ test("autonomy from the agent menu: supervised, then off; autonomous not offered
   await expect(page.getByTestId("autonomy-off")).toHaveAttribute("aria-checked", "true");
   await expect(page.getByTestId("autonomy-autonomous")).toBeDisabled();
   await page.getByTestId("autonomy-supervised").click();
-  await expect(page.getByTestId("agent-menu-note")).toContainText("can now act on its own");
+  await expect(page.getByTestId("agent-menu-note")).toContainText("is set to Supervised");
   const echo = async () => ((await (await page.request.get("/api/agents")).json()) as { agents: { id: string; autonomy?: string }[] }).agents.find((a) => a.id === "echo");
   expect((await echo())?.autonomy).toBe("supervised");
   await page.getByTestId("agent-menu").click();

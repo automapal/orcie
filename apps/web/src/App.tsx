@@ -113,7 +113,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
         // Agent details (HR pin, resources) are nice to have; the app works without them.
         void loadAgents();
         if (isOwner) { Promise.resolve().then(() => api.people()).then(() => { if (live) setOwnerPages(true); }).catch(() => undefined); }
-        if (isOwner) { Promise.resolve().then(() => api.pauseState()).then((p) => { if (live) setPause(p); }).catch(() => undefined); }
+        if (isOwner) { Promise.resolve().then(() => api.pauseState()).then((p) => { if (live && !pauseEventSeen.current) setPause(p); }).catch(() => undefined); }
         setSignedOut(false);
         setReady(true);
       } catch (e) {
@@ -124,8 +124,10 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   }, [api, goSignedOut]);
 
 
-  useEffect(() => { if (state.pause) setPause(state.pause); }, [state.pause]);
-  useEffect(() => { if (state.needsResync && isOwner) Promise.resolve().then(() => api.pauseState()).then(setPause).catch(() => undefined); }, [state.needsResync]); // eslint-disable-line react-hooks/exhaustive-deps
+  // An event is newer than any GET still in flight, so once one has arrived a slower GET answer is ignored (QA on 0ee6c9b).
+  const pauseEventSeen = useRef(false);
+  useEffect(() => { if (state.pause) { pauseEventSeen.current = true; setPause(state.pause); } }, [state.pause]);
+  useEffect(() => { if (state.needsResync && isOwner) { pauseEventSeen.current = false; Promise.resolve().then(() => api.pauseState()).then((p) => { if (!pauseEventSeen.current) setPause(p); }).catch(() => undefined); } }, [state.needsResync]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Live stream. A revoke ends everything; a resync means refetch.
   useEffect(() => {
