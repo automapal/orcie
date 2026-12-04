@@ -20,7 +20,8 @@ test("add an external agent: token shown once, works as a Bearer header on the l
   const hint = (await page.getByTestId("external-hint").textContent())!;
   expect(hint).toContain("Authorization: Bearer $ORCIE_TOKEN");
   expect(hint).not.toContain(token);
-  await page.screenshot({ path: test.info().outputPath("token.png") });
+  // The screenshot masks the live token: CI keeps test output as an artifact.
+  await page.screenshot({ path: test.info().outputPath("token.png"), mask: [page.getByTestId("external-token")] });
   // The token never lands in the URL or browser storage.
   expect(page.url()).not.toContain(token);
   expect(await page.evaluate((t) => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }), token)).not.toContain(token);
@@ -35,17 +36,18 @@ test("add an external agent: token shown once, works as a Bearer header on the l
   await expect(page.getByTestId("external-token-rotate")).toBeVisible();
   // The token works on the listener as a header.
   const listener = (await (await page.request.get("/api/external")).json()).listener as { host: string; port: number } | null;
-  if (listener) {
-    const me = await page.request.get(`http://${listener.host}:${listener.port}/x/v1/me`, { headers: { authorization: `Bearer ${token}` } });
+  expect(listener).not.toBeNull();
+  {
+    const me = await page.request.get(`http://${listener!.host}:${listener!.port}/x/v1/me`, { headers: { authorization: `Bearer ${token}` } });
     expect(me.status()).toBe(200);
     expect((await me.json()).name).toBe(name);
   }
   // Lay it off: its token stops at once, and the shared e2e database stays under the 40-agent total.
   const a = ((await (await page.request.get("/api/agents")).json()).agents as Array<{ id: string; name: string }>).find((x) => x.name === name)!;
   expect((await page.request.post(`/api/agents/${a.id}/layoff`, { data: { confirm: name }, headers: { [CSRF]: csrf } })).status()).toBe(200);
-  if (listener) {
+  {
     // The old token is refused; with no external agent left the listener may also have closed (731a935). Either way it can't connect.
-    const after = await page.request.get(`http://${listener.host}:${listener.port}/x/v1/me`, { headers: { authorization: `Bearer ${token}` } }).then((r) => r.status(), () => "closed");
+    const after = await page.request.get(`http://${listener!.host}:${listener!.port}/x/v1/me`, { headers: { authorization: `Bearer ${token}` } }).then((r) => r.status(), () => "closed");
     expect([401, "closed"]).toContain(after);
   }
 });
