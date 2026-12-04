@@ -4,7 +4,8 @@
 // "$SESSION" in a step's arguments is replaced by the last "session ID <n>" Codex reported (for write_stdin).
 import { createServer, type Server } from "node:http";
 
-export type MockStep = { call: { name: string; args: Record<string, unknown> } } | { text: string };
+/** `call`: a JSON function tool (exec_command, MCP tools). `custom`: a freeform tool such as apply_patch, raw input. */
+export type MockStep = { call: { name: string; args: Record<string, unknown> } } | { custom: { name: string; input: string } } | { text: string };
 export interface MockResponses {
   /** For Codex: -c model_providers.mock={name="mock",base_url="<url>",wire_api="responses",env_key="<any set env var>"}. */
   readonly url: string;
@@ -32,6 +33,7 @@ export async function startResponsesMock(script: readonly MockStep[]): Promise<M
       const id = `resp_${n}`;
       const item = "call" in step
         ? { type: "function_call", id: `fc_${n}`, call_id: `call_${n}`, name: step.call.name, arguments: JSON.stringify(step.call.args).replace('"$SESSION"', session) }
+        : "custom" in step ? { type: "custom_tool_call", id: `ctc_${n}`, call_id: `call_${n}`, name: step.custom.name, input: step.custom.input }
         : { type: "message", id: `msg_${n}`, role: "assistant", content: [{ type: "output_text", text: step.text }] };
       const sse = (ev: Record<string, unknown>) => res.write(`event: ${String(ev["type"])}\ndata: ${JSON.stringify(ev)}\n\n`);
       res.writeHead(200, { "content-type": "text/event-stream" });
@@ -51,7 +53,7 @@ export async function startResponsesMock(script: readonly MockStep[]): Promise<M
 export const offeredTools = (body: Record<string, unknown> | undefined): string[] =>
   ((body?.["tools"] as Array<{ name?: string; type?: string }> | undefined) ?? []).map((t) => t.name ?? t.type ?? "?");
 
-/** The function_call_output items Codex sent back in a request: call id and output text. */
+/** The tool outputs (function_call_output and custom_tool_call_output) Codex sent back in a request: call id and text. */
 export const toolOutputs = (body: Record<string, unknown> | undefined): Array<{ callId: string; output: string }> =>
-  ((body?.["input"] as Array<Record<string, unknown>> | undefined) ?? []).filter((i) => i["type"] === "function_call_output")
+  ((body?.["input"] as Array<Record<string, unknown>> | undefined) ?? []).filter((i) => i["type"] === "function_call_output" || i["type"] === "custom_tool_call_output")
     .map((i) => ({ callId: String(i["call_id"]), output: typeof i["output"] === "string" ? i["output"] : JSON.stringify(i["output"]) }));

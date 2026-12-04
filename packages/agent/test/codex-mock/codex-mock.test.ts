@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -62,5 +62,33 @@ describe.runIf(REQUIRED || (!!CODEX && existsSync(CODEX)))("Codex CLI against th
     });
     expect(existsSync(marker)).toBe(false);
     expect(toolOutputs(mock.requests[1]?.body).map((o) => o.output).join("\n")).toMatch(/blocked by PreToolUse hook: refused by test/);
+  }, 90_000);
+
+  // Codex's file edit is a freeform tool. With its shell off (option c, row P), the hook still sees every apply_patch as
+  // tool_name "apply_patch" with the patch in tool_input.command, and a deny stops the write.
+  it.each(MODELS)("%s: with shell_tool off, a deny hook blocks apply_patch; no file is written", async (model) => {
+    dir = mkdtempSync(join(tmpdir(), "codex-mock-"));
+    const home = join(dir, "home"), work = join(dir, "work"), hook = join(dir, "hook.sh"), seen = join(dir, "seen.jsonl");
+    mkdirSync(home); mkdirSync(work);
+    writeFileSync(hook, `#!/bin/sh
+cat >> '${seen}'
+echo >> '${seen}'
+echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"refused by test"}}'
+`, { mode: 0o755 });
+    writeFileSync(join(home, "hooks.json"), JSON.stringify({ hooks: { PreToolUse: [{ matcher: ".*", hooks: [{ type: "command", command: hook, timeout: 30 }] }] } }));
+    mock = await startResponsesMock([{ custom: { name: "apply_patch", input: "*** Begin Patch\n*** Add File: patched.txt\n+hello\n*** End Patch\n" } }, { text: "after" }]);
+    await new Promise<void>((done) => {
+      const child = execFile(CODEX!, ["exec", "--json", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--dangerously-bypass-hook-trust",
+        "-s", "danger-full-access", "-c", 'approval_policy="never"', "--disable", "shell_tool", "-c", 'model_provider="mock"',
+        "-c", `model_providers.mock={name="mock",base_url="${mock!.url}",wire_api="responses",env_key="MOCK_KEY"}`, "-m", model, "go"],
+      { cwd: work, env: { ...process.env, CODEX_HOME: home, MOCK_KEY: "x" }, timeout: 60_000 }, () => done());
+      child.stdin?.end();
+    });
+    expect(offeredTools(mock.requests[0]?.body)).not.toContain("write_stdin");
+    expect(offeredTools(mock.requests[0]?.body)).not.toContain("exec_command");
+    expect(existsSync(join(work, "patched.txt"))).toBe(false);
+    const calls = readFileSync(seen, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { tool_name: string; tool_input: { command: string } });
+    expect(calls.map((c) => c.tool_name)).toEqual(["apply_patch"]);
+    expect(calls[0]!.tool_input.command).toContain("*** Add File: patched.txt");
   }, 90_000);
 });
