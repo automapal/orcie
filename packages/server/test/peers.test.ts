@@ -1,3 +1,4 @@
+import { connect } from "node:net";
 // C2 (D44): two instances pair directly over TLS 1.3 with pinned Ed25519 keys. Real handshakes on loopback, so CI proves
 // Ed25519 certificates work on our builds.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -6,7 +7,7 @@ import { join } from "node:path";
 import tls from "node:tls";
 import { generateKeyPairSync, createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { decodePairingCode, encodePairingCode, fromBase64Url, toBase64Url } from "@orcie/contract";
+import { PEER_LIMITS, decodePairingCode, encodePairingCode, fromBase64Url, toBase64Url } from "@orcie/contract";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { selfSignedCert } from "../src/adapters/peer-identity.js";
 
@@ -83,6 +84,26 @@ describe("C2 pairing (D44)", () => {
     const again = await c.call("POST", "/api/peers/accept", { code: (await j(await a.call("POST", "/api/peers/codes", {}))).code });
     expect(again.status).toBe(200);
   });
+
+  it("a session the listener accepted stays up past the handshake timeout while idle (commander's two-instance review)", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    await pair(a, b);
+    await new Promise((r) => setTimeout(r, PEER_LIMITS.handshakeMs + 1500)); // idle, no pings (peerTimers: false)
+    expect((await peersOf(a))[0].connected).toBe(true);
+    expect((await peersOf(b))[0].connected).toBe(true);
+  }, 15000);
+
+  it("a connection that never starts TLS is still dropped within the handshake limit", async () => {
+    const a = await instance("Alpha");
+    const code = await j(await a.call("POST", "/api/peers/codes", {})); // opens the listener
+    const at = decodePairingCode(code.code)!.a;
+    const sock = connect(Number(at.split(":")[1]), at.split(":")[0]!);
+    const closed = new Promise<number>((r) => { const t0 = Date.now(); sock.on("close", () => r(Date.now() - t0)); sock.on("error", () => undefined); });
+    const ms = await Promise.race([closed, new Promise<number>((r) => setTimeout(() => r(-1), PEER_LIMITS.handshakeMs + 3000))]);
+    sock.destroy();
+    expect(ms).toBeGreaterThan(0);
+    expect(ms).toBeLessThan(PEER_LIMITS.handshakeMs + 1500);
+  }, 15000);
 
   it("a code works once, an expired or cancelled one is refused, and a wrong proof uses it up", async () => {
     const a = await instance("Alpha"), b = await instance("Beta"), c = await instance("Gamma");

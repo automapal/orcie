@@ -5,6 +5,7 @@
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { constants as cryptoConstants } from "node:crypto";
 import tls, { type TLSSocket } from "node:tls";
+import type { Socket } from "node:net";
 import {
   PEER_EXPORTER_LABEL, PEER_LIMITS, decodePairingCode, encodePairingCode, fromBase64Url, isLoopbackHost, pairingFingerprint, parsePeerAddress, toBase64Url,
   type PairingCodeCreated, type PeerFrame, type PeerView,
@@ -219,16 +220,30 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
     establish(c, p);
   }
 
+  const pendingRaw = new Map<string, Socket>(); // accepted TCP connections whose TLS handshake hasn't finished
   async function openListener(): Promise<void> {
     if (server || !d.listen || stopped) return;
     if (!allowedExternalHost(d.listen.host)) throw new Error(`peer listener: refusing to bind ${d.listen.host}`);
     const s = tls.createServer({
       key: d.identity.keyPem, cert: d.identity.certPem, requestCert: true, rejectUnauthorized: false, ...TLS_COMMON,
       secureOptions: cryptoConstants.SSL_OP_NO_TICKET, sessionTimeout: 0,
-    }, onIncoming);
+      handshakeTimeout: PEER_LIMITS.handshakeMs,
+    }, (socket) => {
+      // The raw socket's handshake timeout ends once TLS is up: firstFrame bounds hello or bind after it, and an established
+      // session must stay up while idle (before, every session this listener accepted died after handshakeMs without traffic).
+      const k = `${socket.remoteAddress}|${socket.remotePort}`;
+      pendingRaw.get(k)?.setTimeout(0); pendingRaw.delete(k);
+      onIncoming(socket);
+    });
     s.on("tlsClientError", () => undefined);
+    // A connection that never finishes TLS (silent, or stuck mid-handshake) is dropped after handshakeMs.
+    s.on("connection", (raw: Socket) => {
+      const k = `${raw.remoteAddress}|${raw.remotePort}`;
+      pendingRaw.set(k, raw);
+      raw.setTimeout(PEER_LIMITS.handshakeMs, () => raw.destroy());
+      raw.once("close", () => { if (pendingRaw.get(k) === raw) pendingRaw.delete(k); });
+    });
     s.maxConnections = PEER_LIMITS.maxConnections;
-    s.on("connection", (raw) => { raw.setTimeout(PEER_LIMITS.handshakeMs, () => raw.destroy()); });
     await new Promise<void>((ok, bad) => { s.once("error", bad); s.listen(d.listen!.port, d.listen!.host, ok); });
     const a = s.address();
     server = s; bound = { host: d.listen.host, port: typeof a === "object" && a ? a.port : d.listen.port };
