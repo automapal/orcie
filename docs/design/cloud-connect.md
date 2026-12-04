@@ -54,10 +54,10 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
 ## C2. Connections between instances (direct first, D44)
 
 **Direct pairing (no cloud, built first):**
-- **Pairing code:** the owner creates a code (text and QR) in Settings. It carries the instance id, the Ed25519 identity key, the Noise static key signed by it, and the address to dial. It is single-use and expires after 10 minutes.
+- **Pairing code:** the owner creates a code (text and QR) in Settings. It carries the instance id, the Ed25519 identity key and the address to dial. It is single-use and expires after 10 minutes.
 - **Accepting:** the other owner pastes or scans it. Both screens then show a short fingerprint of the two keys, and the pairing becomes active only when both owners confirm they match. Create, accept and cut are owner-only, with CSRF and a session that passed 2FA.
 - **Transport:** a separate peer listener with X's bind rules (IP literal; loopback or private ranges, 100.64/10 allowed; `0.0.0.0`, `::` and public addresses refused at start-up). It is open only while a pairing exists or a code is pending.
-- **The link:** a Noise XX session (X25519, ChaCha20-Poly1305) from a maintained library, no hand-written crypto. Each side refuses any static key other than the one pinned at pairing. Every frame carries a sequence number and a timestamp (security rule 3).
+- **The link:** Node's built-in TLS 1.3 with mutual authentication, no new crypto dependency. Each instance presents a self-signed certificate for its Ed25519 key, no certificate authority is consulted, and each side refuses any public key other than the one pinned at pairing (checked on both sides before any data; session resumption off). Every frame carries a sequence number and a timestamp (security rule 3).
 - **Cutting:** either owner can cut a pairing at any time. It ends the session at once, and the other side's next frame is refused.
 - **No one is paired by default.** The network is the set of active pairings.
 
