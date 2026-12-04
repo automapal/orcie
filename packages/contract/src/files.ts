@@ -3,9 +3,12 @@ import type { UploadResponse } from "./index.js";
 
 export const FILE_LIMITS = {
   maxBytes: 25 * 1024 * 1024, nameMax: 120, attachmentsPerMessage: 10,
-  /** share_file bytes per agent per UTC day; over it: 429 file_quota, audited as file.refused. */
+  /** share_file bytes per agent per UTC day; over it: 429 file_quota. Every quota refusal is audited as file.refused, with
+   *  the limit's name (agentBytesPerDay, agentTotalBytes or instanceBytes) in the detail. */
   agentBytesPerDay: 200 * 1024 * 1024,
-  /** All stored files of the instance, owner uploads included; over it: 507 disk_quota, audited as file.refused. */
+  /** All files agents shared, together; over it: 507 agent_disk_quota, so the owner always keeps room for uploads. */
+  agentTotalBytes: 4 * 1024 * 1024 * 1024,
+  /** All stored files of the instance, owner uploads included; over it: 507 disk_quota. */
   instanceBytes: 5 * 1024 * 1024 * 1024,
 } as const;
 /** Shown inline (as an image) only when the bytes are one of these; everything else, SVG included, always downloads. */
@@ -44,6 +47,7 @@ export type UploadedFile = UploadResponse & { readonly id: string; readonly conv
  *   removal from the room or a lay-off it is the same 404 as a missing file. Fetching any file the owner did not upload taints
  *   the rest of the turn, since another agent may have written it from untrusted input (a downloaded web page, say).
  * - share_file {path}: uploads from the agent's own storage into the current conversation. Refused in a tainted turn. Same
- *   size, name and type rules, plus FILE_LIMITS.agentBytesPerDay (429 file_quota) and the instance total (507 disk_quota).
+ *   size, name and type rules, plus FILE_LIMITS.agentBytesPerDay (429 file_quota), agentTotalBytes (507 agent_disk_quota) and the instance total (507
+ *   disk_quota).
  */
 export const FILE_NAME_HEADER = "X-Orcie-File-Name";
