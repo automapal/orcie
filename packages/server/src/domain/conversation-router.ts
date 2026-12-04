@@ -1,4 +1,5 @@
-import type { AgentRow, AuditLog, Clock, DeliveryStore, MemoryStore, ProviderRegistry, SessionStore, Store, ToolContext, ToolHandler } from "../ports.js";
+import type { ReminderView } from "@orcie/contract";
+import type { AgentRow, AuditLog, Clock, DeliveryStore, MemoryStore, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler } from "../ports.js";
 import type { AgentContainers } from "./agent-containers.js";
 import { wakeTargets } from "./addressing.js";
 import { buildMemoryBlock } from "./memory-block.js";
@@ -18,6 +19,8 @@ export interface RouterDeps {
   /** Builds the tool handler for one turn; its caller (agent and conversation) is fixed by the turn. */
   toolsFor?: ((ctx: ToolContext) => ToolHandler) | undefined;
   audit: AuditLog;
+  /** Reminders and promises (U7): open promises go in the memory block; due reminders are delivered by `remind`. */
+  reminders?: ReminderStore | undefined;
   toolLimits?: Partial<ToolLimits>;
   onError?: (e: unknown) => void;
 }
@@ -37,6 +40,11 @@ export interface Router {
   status(agentId: string): "idle" | "working";
   /** The conversations where the agent has a turn running now, sorted; [] when idle. */
   workingIn(agentId: string): string[];
+  /**
+   * A reminder is due (spec 03.4): a system line goes into the agent's DM and the agent is woken there with the note. A reminder of
+   * a retired or unknown agent is cancelled instead.
+   */
+  remind(r: ReminderView): void;
 }
 
 export function createRouter(d: RouterDeps): Router {
@@ -96,7 +104,7 @@ export function createRouter(d: RouterDeps): Router {
       const hash = system ? frameHash(system) : "";
       const saved = d.sessions.get(agentId, conversationId);
       const prior = saved && saved.profileHash === hash ? saved : undefined;
-      const block = tainted ? "" : buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew: prior === undefined });
+      const block = tainted ? "" : buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew: prior === undefined, ...(d.reminders ? { promises: d.reminders.promises({ agentId }, d.clock.now()) } : {}) });
       const prompt = buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked }), memoryBlock: block, messages: unseen });
       let usedTools = false;
       const ownerOnly = kind === "owner-dm" && !tainted && unseen.length > 0 && unseen.every((m) => m.senderRole === "owner" && !m.tainted);
@@ -234,5 +242,13 @@ export function createRouter(d: RouterDeps): Router {
       return post(agentId, conversationId, text, tainted);
     },
     idle: () => scheduler.idle(),
+    remind(r) {
+      const agent = d.store.agent(r.agentId);
+      const now = d.clock.now();
+      if (!agent || !d.delivery.members(agent.dmId).some((m) => m.id === agent.id)) { d.reminders?.endReminder(r.id, "cancelled", now); return; }
+      if (!d.reminders?.endReminder(r.id, "fired", now)) return; // cancelled meanwhile, or already fired
+      d.store.append({ conversationId: agent.dmId, senderId: "reminder", senderName: "Reminder", senderRole: "system", text: `Reminder for ${agent.name}: ${r.note}` });
+      scheduler.wake(agent.id, agent.dmId, true);
+    },
   };
 }

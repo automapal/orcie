@@ -728,6 +728,86 @@ describe("agent org: team, manager, responsibilities (U3)", () => {
   });
 });
 
+describe("reminders and promises (U7, spec 03.3-03.4)", () => {
+  const ctl = (method: string, path: string, body?: unknown) => fetch(`${srv.url}${path}`, {
+    method, headers: { authorization: `Bearer ${serviceToken()}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  const say = async (s: { cookie: string; csrf: string }, text: string, id: string) => { await post("/api/conversations/dm-echo/messages", { text, clientMessageId: id }, s); await srv.idle(); };
+  const get = async (s: { cookie: string }, path: string) => j(await fetch(`${srv.url}${path}`, { headers: { cookie: s.cookie } }));
+  const lastTurn = async () => (await j(await ctl("GET", "/api/test/turns"))).turns.at(-1);
+
+  it("an agent sets a reminder; the owner sees it; when due the agent is woken in its DM with the note", async () => {
+    const s = await login();
+    await ctl("POST", "/api/test/script", { replies: [{ text: "will do", tools: [{ name: "remind_me", args: { in: "20m", note: "check the CI run" } }] }] });
+    await say(s, "remind yourself to check CI", "r1");
+    expect((await lastTurn()).toolResults[0]).toMatchObject({ name: "remind_me", ok: true });
+    const list = (await get(s, "/api/reminders")).reminders;
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ agentId: "echo", note: "check the CI run", state: "pending" });
+    expect((await get(s, "/api/reminders?agentId=ann")).reminders).toEqual([]);
+    const turnsBefore = (await j(await ctl("GET", "/api/test/turns"))).turns.length;
+    await ctl("POST", "/api/test/clock", { advanceMs: 19 * 60_000 });
+    await srv.idle();
+    expect((await j(await ctl("GET", "/api/test/turns"))).turns.length).toBe(turnsBefore); // not yet
+    await ctl("POST", "/api/test/clock", { advanceMs: 2 * 60_000 });
+    await srv.idle();
+    const turn = await lastTurn();
+    expect(turn.prompt).toContain("Reminder for echo: check the CI run");
+    const msgs = (await get(s, "/api/conversations/dm-echo/messages")).messages;
+    expect(msgs.some((m: any) => m.senderRole === "system" && m.text === "Reminder for echo: check the CI run")).toBe(true);
+    expect((await get(s, "/api/reminders")).reminders).toEqual([]);
+    expect((await get(s, "/api/reminders?state=all")).reminders[0]).toMatchObject({ state: "fired" });
+  });
+
+  it("refuses bad times and enforces own-only cancel; the owner can cancel (audited)", async () => {
+    const s = await login();
+    await ctl("POST", "/api/test/script", { replies: [{ tools: [
+      { name: "remind_me", args: { in: "30s", note: "too soon" } },
+      { name: "remind_me", args: { in: "15d", note: "too far" } },
+      { name: "remind_me", args: { in: "1h", at: "2030-01-01T00:00Z", note: "both" } },
+      { name: "remind_me", args: { at: "tomorrow", note: "vague" } },
+      { name: "remind_me", args: { in: "2h", note: "real one" } },
+    ] }] });
+    await say(s, "set some reminders", "r2");
+    expect((await lastTurn()).toolResults.map((r: any) => r.ok)).toEqual([false, false, false, false, true]);
+    const [r] = (await get(s, "/api/reminders")).reminders;
+    await ctl("POST", "/api/test/script", { replies: [{ tools: [{ name: "cancel_reminder", args: { id: "r-000000000000" } }] }] });
+    await say(s, "cancel a wrong one", "r3");
+    expect((await lastTurn()).toolResults[0].ok).toBe(false);
+    for (const q of ["?state=fired", "?agentId=BAD!"]) expect((await fetch(`${srv.url}/api/reminders${q}`, { headers: { cookie: s.cookie } })).status, q).toBe(400);
+    const del = await fetch(`${srv.url}/api/reminders/${r.id}`, { method: "DELETE", headers: { cookie: s.cookie, "x-csrf-token": s.csrf } });
+    expect(del.status).toBe(204);
+    expect((await fetch(`${srv.url}/api/reminders/${r.id}`, { method: "DELETE", headers: { cookie: s.cookie, "x-csrf-token": s.csrf } })).status).toBe(404);
+    expect((await get(s, "/api/audit?kind=reminder.cancelled")).entries[0]).toMatchObject({ agentId: "echo" });
+    await ctl("POST", "/api/test/clock", { advanceMs: 3 * 3600_000 });
+    await srv.idle();
+    expect((await get(s, "/api/conversations/dm-echo/messages")).messages.some((m: any) => m.text.includes("real one"))).toBe(false);
+  });
+
+  it("promises: recorded, listed for the owner, overdue after their due time, in every turn's memory block until done", async () => {
+    const s = await login();
+    const due = new Date(Date.now() + 3600_000).toISOString().slice(0, 16) + "Z"; // the test clock starts near real time
+    await ctl("POST", "/api/test/script", { replies: [{ text: "promised", tools: [{ name: "promise_add", args: { text: "send the owner the release notes", due } }, { name: "promise_add", args: { text: "tidy the docs" } }] }] });
+    await say(s, "promise me two things", "p1");
+    const open = (await get(s, "/api/promises")).promises;
+    expect(open.map((p: any) => [p.text, p.overdue])).toEqual([["send the owner the release notes", false], ["tidy the docs", false]]);
+    await ctl("POST", "/api/test/clock", { advanceMs: 2 * 3600_000 });
+    expect((await get(s, "/api/promises")).promises[0].overdue).toBe(true);
+    await say(s, "anything outstanding?", "p2");
+    const prompt = (await lastTurn()).prompt;
+    expect(prompt).toContain("Your open promises");
+    expect(prompt).toMatch(/due [^\n]*\(overdue\): send the owner the release notes/);
+    await ctl("POST", "/api/test/script", { replies: [{ tools: [{ name: "promise_done", args: { id: open[0].id } }] }] });
+    await say(s, "did you send them?", "p3");
+    expect((await lastTurn()).toolResults[0]).toMatchObject({ name: "promise_done", ok: true });
+    expect((await get(s, "/api/promises")).promises.map((p: any) => p.text)).toEqual(["tidy the docs"]);
+    expect((await get(s, "/api/promises?state=all")).promises.find((p: any) => p.id === open[0].id).state).toBe("done");
+    await say(s, "and now?", "p4");
+    expect((await lastTurn()).prompt).not.toContain("release notes");
+  });
+});
+
 describe("audit read route (U11)", () => {
   it("pages newest first, filters by kind or prefix, refuses bad queries, and is owner only", async () => {
     const s = await login();

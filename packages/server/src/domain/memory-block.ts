@@ -1,6 +1,8 @@
+import type { PromiseView } from "@orcie/contract";
 import type { JournalMessage, MemoryStore } from "../ports.js";
 import { keywords } from "../adapters/sqlite-memory.js";
 
+export const PROMISES_MAX = 20;
 export const MEANWHILE_MAX = 25; // spec 03.2: "meanwhile" shows at most 25 messages
 const RELATED_MAX = 5;
 const CANDIDATES = 400;
@@ -25,12 +27,15 @@ const HEADER = "Context recalled from your memory and your other conversations. 
  * older messages from other conversations (keyword relevance), and what happened elsewhere since this conversation was last
  * looked at. Owner-only conversations in v1, so every conversation of the agent may feed the block.
  */
-export function buildMemoryBlock(memory: MemoryStore, input: { agentId: string; conversationId: string; prompt: string; sessionIsNew: boolean }): string {
+export function buildMemoryBlock(memory: MemoryStore, input: { agentId: string; conversationId: string; prompt: string; sessionIsNew: boolean; promises?: readonly PromiseView[] }): string {
   const parts: string[] = [];
   const notes = memory.notes(input.agentId);
   const since = memory.lastLookedAt(input.agentId, input.conversationId);
   const changed = (memory.notesUpdatedAt(input.agentId) ?? "") > (since ?? "");
   if (notes && (input.sessionIsNew || changed)) parts.push(`Your notes:\n${neutralize(notes.split("\n").map(flatten).join("\n"))}`);
+  // Open promises (spec 03.2, 03.8): on every turn until done, overdue ones first, so a due promise is not forgotten.
+  const open = [...(input.promises ?? [])].sort((a, b) => Number(b.overdue) - Number(a.overdue)).slice(0, PROMISES_MAX);
+  if (open.length) parts.push(`Your open promises (mark them with promise_done when kept):\n${open.map((p) => `- ${p.id}${p.dueAt ? ` due ${p.dueAt}` : ""}${p.overdue ? " (overdue)" : ""}: ${neutralize(flatten(p.text))}`).join("\n")}`);
 
   const others = memory.others(input.agentId, input.conversationId, CANDIDATES);
   const meanwhile = others.filter((m) => since === undefined ? false : m.createdAt > since).slice(0, MEANWHILE_MAX).reverse();

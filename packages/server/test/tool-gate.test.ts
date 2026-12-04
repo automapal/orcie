@@ -102,3 +102,10 @@ describe("claude provider limits (D32)", () => {
     expect((await turn(JSON.stringify({ type: "session", id: "ab-12" }) + "\n")).err).toBeUndefined();
   });
 });
+
+describe("reminders and promises are refused while handling untrusted input (spec 03.3-03.4, 04.5)", () => {
+  it("every one of the seven tools is gated", async () => {
+    const { GATED } = await import("../src/domain/agent-tools.js");
+    for (const t of ["remind_me", "list_reminders", "cancel_reminder", "promise_add", "promise_list", "promise_done", "promise_cancel"]) expect(GATED.has(t), t).toBe(true);
+  });
+});

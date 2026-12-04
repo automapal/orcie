@@ -59,6 +59,9 @@ export function parseClaudeLine(line: string): TurnLine[] {
 export const ALLOWED_TOOLS: readonly string[] = [
   "Read", "Write", "Edit", "Glob", "Grep", "Bash",
   "mcp__orcie__remember", "mcp__orcie__recall", "mcp__orcie__read_room", "mcp__orcie__send_message",
+  // Reminders and promises (spec 03.3-03.4): the caller's own only; refused while handling untrusted input.
+  "mcp__orcie__remind_me", "mcp__orcie__list_reminders", "mcp__orcie__cancel_reminder",
+  "mcp__orcie__promise_add", "mcp__orcie__promise_list", "mcp__orcie__promise_done", "mcp__orcie__promise_cancel",
   // HR only: the server refuses them for any other agent and outside an owner-only turn (spec 02.3).
   "mcp__orcie__hire_agent", "mcp__orcie__create_room",
 ];

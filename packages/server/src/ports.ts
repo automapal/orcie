@@ -1,4 +1,4 @@
-import type { AuditEntry, AgentOrg, AgentProfile, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent } from "@orcie/contract";
+import type { AuditEntry, PromiseView, ReminderView, AgentOrg, AgentProfile, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent } from "@orcie/contract";
 
 export interface NewMessage {
   readonly conversationId: string;
@@ -78,6 +78,21 @@ export interface Store {
   /** Sends a live-only event: it gets the next event id but is not stored, so it is never replayed after Last-Event-ID. */
   publishEvent(event: { type: "typing" | "agent" | "activity"; [k: string]: unknown }): void;
   close(): void;
+}
+
+/** Reminders and promises (spec 03.3-03.4, U7). `agentId` on an end call limits it to that agent's own (agent tools). */
+export interface ReminderStore {
+  addReminder(agentId: string, note: string, dueAt: Date, now: Date): ReminderView | "limit";
+  reminder(id: string): ReminderView | undefined;
+  /** Pending ones by due time, or with `all` every state, newest first; at most 500. */
+  reminders(q: { agentId?: string | undefined; all?: boolean }): ReminderView[];
+  /** Ends a pending reminder (fired or cancelled). False when unknown, not pending, or not the given agent's. */
+  endReminder(id: string, state: "fired" | "cancelled", now: Date, agentId?: string): boolean;
+  /** Pending reminders due at or before now, oldest first, at most 100 per call. */
+  due(now: Date): ReminderView[];
+  addPromise(agentId: string, text: string, dueAt: Date | undefined, now: Date): PromiseView | "limit";
+  promises(q: { agentId?: string | undefined; all?: boolean }, now: Date): PromiseView[];
+  endPromise(agentId: string, id: string, state: "done" | "cancelled", now: Date): boolean;
 }
 
 export interface AiAdapter {
@@ -251,7 +266,7 @@ export interface DeliveryStore {
   position(agentId: string, conversationId: string): number;
   /** Moves the position forward, never back. */
   advance(agentId: string, conversationId: string, seq: number): void;
-  /** Messages after the agent's position from others (not its own, not system notices), oldest first. */
+  /** Messages after the agent's position from others (not its own, not system notices except a due reminder), oldest first. */
   unseen(agentId: string, conversationId: string, limit: number): DeliveredMessage[];
   /** Consecutive agent messages at the end of the conversation with no person in between; system notices neither count nor reset. */
   trailingAgentRun(conversationId: string): number;

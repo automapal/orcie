@@ -24,6 +24,8 @@ describe("claude invocation", () => {
   it("runs with the fixed tool allowlist and never a bypass or acceptEdits (D29)", () => {
     expect(ALLOWED_TOOLS).toEqual(["Read", "Write", "Edit", "Glob", "Grep", "Bash",
       "mcp__orcie__remember", "mcp__orcie__recall", "mcp__orcie__read_room", "mcp__orcie__send_message",
+      "mcp__orcie__remind_me", "mcp__orcie__list_reminders", "mcp__orcie__cancel_reminder",
+      "mcp__orcie__promise_add", "mcp__orcie__promise_list", "mcp__orcie__promise_done", "mcp__orcie__promise_cancel",
       "mcp__orcie__hire_agent", "mcp__orcie__create_room"]);
     for (const t of ALLOWED_TOOLS) expect(t).toMatch(/^[A-Za-z][A-Za-z0-9_]*$/); // exact names, no patterns or wildcards
     const args = claudeArgs({ prompt: "p", model: "sonnet" });

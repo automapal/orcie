@@ -1,10 +1,33 @@
-import type { Clock, MemoryStore, ToolContext, ToolHandler } from "../ports.js";
-import { isValidId } from "@orcie/contract";
+import type { Clock, MemoryStore, ReminderStore, ToolContext, ToolHandler } from "../ports.js";
+import { isValidId, PROMISE_LIMITS, REMINDER_LIMITS } from "@orcie/contract";
 import { flatten, line, neutralize, QUOTED_DATA_HEADER } from "./memory-block.js";
 
 
 /** Tools refused during a tainted turn (spec 04.5): they read or write the owner's private memory and conversations. */
-export const GATED: ReadonlySet<string> = new Set(["remember", "recall", "read_room", "hire_agent", "create_room"]);
+export const GATED: ReadonlySet<string> = new Set(["remember", "recall", "read_room", "hire_agent", "create_room",
+  // Reminders and promises (spec 03.3-03.4): refused while handling untrusted input.
+  "remind_me", "list_reminders", "cancel_reminder", "promise_add", "promise_list", "promise_done", "promise_cancel"]);
+
+const UNIT_MS = { m: 60_000, h: 3600_000, d: 24 * 3600_000 } as const;
+const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z$/;
+
+/** When a reminder is due: exactly one of `in` ("20m", "2h", "1d") or `at` (ISO UTC), 1 minute to 14 days ahead. */
+export function reminderDue(a: Record<string, unknown>, now: Date): Date {
+  if ((a["in"] === undefined) === (a["at"] === undefined)) throw new Error('give exactly one of "in" (like "20m", "2h", "1d") or "at" (UTC time like 2026-12-05T09:00Z)');
+  let due: Date;
+  if (a["in"] !== undefined) {
+    const m = typeof a["in"] === "string" ? /^(\d{1,5})([mhd])$/.exec(a["in"]) : null;
+    if (!m) throw new Error('"in" must look like 20m, 2h or 1d');
+    due = new Date(now.getTime() + Number(m[1]) * UNIT_MS[m[2] as keyof typeof UNIT_MS]);
+  } else {
+    if (typeof a["at"] !== "string" || !ISO_UTC.test(a["at"]) || Number.isNaN(Date.parse(a["at"]))) throw new Error('"at" must be a UTC time like 2026-12-05T09:00Z');
+    due = new Date(Date.parse(a["at"]));
+  }
+  const ahead = due.getTime() - now.getTime();
+  if (ahead < REMINDER_LIMITS.minAheadMs || ahead > REMINDER_LIMITS.maxAheadMs) throw new Error("a reminder must be 1 minute to 14 days ahead");
+  return due;
+}
+const oneLine = (s: string) => flatten(s).slice(0, 600);
 
 /** HR's tools (spec 02.3): the platform decides who may use them; see domain/hiring.ts. */
 export interface HiringTools {
@@ -30,7 +53,7 @@ const count = (v: unknown, def: number, max: number): number => {
  * Executes the agent's tool calls (D29 allowlist, default deny). The caller is fixed by the running turn, never by an argument,
  * so an agent can only reach its own notes and its own conversations. Unknown tools and extra arguments are refused.
  */
-export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean, hiring?: HiringTools): (ctx: ToolContext) => ToolHandler {
+export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean, hiring?: HiringTools, reminders?: ReminderStore): (ctx: ToolContext) => ToolHandler {
   return (ctx) => async (name, args) => {
     // Defence in depth (D30): the gate already refuses these while any turn of the agent is tainted; refuse here too.
     if (ctx.tainted && GATED.has(name)) throw new Error("not available while handling untrusted input");
@@ -59,6 +82,53 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         const ok = send !== undefined && isValidId(id) && memory.conversationIds(ctx.agentId).includes(id) && send(ctx.agentId, id, body, ctx.tainted);
         if (!ok) throw new Error("not a conversation you are part of");
         return "sent";
+      }
+      case "remind_me": {
+        if (!reminders) throw new Error("unknown tool");
+        const a = obj(args, ["in", "at", "note"]);
+        const now = clock.now();
+        const r = reminders.addReminder(ctx.agentId, text(a["note"], "note", REMINDER_LIMITS.note), reminderDue(a, now), now);
+        if (r === "limit") throw new Error(`you already have ${REMINDER_LIMITS.pendingPerAgent} pending reminders; cancel one first`);
+        return `reminder ${r.id} set for ${r.dueAt}`;
+      }
+      case "list_reminders": {
+        if (!reminders) throw new Error("unknown tool");
+        obj(args ?? {}, []);
+        const rs = reminders.reminders({ agentId: ctx.agentId });
+        return rs.length ? rs.map((r) => `${r.id} due ${r.dueAt}: ${oneLine(r.note)}`).join("\n") : "no pending reminders";
+      }
+      case "cancel_reminder": {
+        if (!reminders) throw new Error("unknown tool");
+        const a = obj(args, ["id"]);
+        const id = text(a["id"], "id", 40);
+        if (!reminders.endReminder(id, "cancelled", clock.now(), ctx.agentId)) throw new Error("no pending reminder of yours with that id");
+        return "cancelled";
+      }
+      case "promise_add": {
+        if (!reminders) throw new Error("unknown tool");
+        const a = obj(args, ["text", "due"]);
+        let due: Date | undefined;
+        if (a["due"] !== undefined) {
+          if (typeof a["due"] !== "string" || !ISO_UTC.test(a["due"]) || Number.isNaN(Date.parse(a["due"]))) throw new Error('"due" must be a UTC time like 2026-12-05T09:00Z');
+          due = new Date(Date.parse(a["due"]));
+        }
+        const p = reminders.addPromise(ctx.agentId, text(a["text"], "text", PROMISE_LIMITS.text), due, clock.now());
+        if (p === "limit") throw new Error(`you already have ${PROMISE_LIMITS.openPerAgent} open promises; mark some done first`);
+        return `promise ${p.id} recorded${p.dueAt ? `, due ${p.dueAt}` : ""}`;
+      }
+      case "promise_list": {
+        if (!reminders) throw new Error("unknown tool");
+        const a = obj(args ?? {}, ["all"]);
+        if (a["all"] !== undefined && typeof a["all"] !== "boolean") throw new Error("all must be true or false");
+        const ps = reminders.promises({ agentId: ctx.agentId, all: a["all"] === true }, clock.now());
+        return ps.length ? ps.map((p) => `${p.id} [${p.state}${p.overdue ? ", overdue" : ""}]${p.dueAt ? ` due ${p.dueAt}` : ""}: ${oneLine(p.text)}`).join("\n") : "no promises";
+      }
+      case "promise_done":
+      case "promise_cancel": {
+        if (!reminders) throw new Error("unknown tool");
+        const a = obj(args, ["id"]);
+        if (!reminders.endPromise(ctx.agentId, text(a["id"], "id", 40), name === "promise_done" ? "done" : "cancelled", clock.now())) throw new Error("no open promise of yours with that id");
+        return name === "promise_done" ? "marked done" : "cancelled";
       }
       case "hire_agent":
       case "create_room":
