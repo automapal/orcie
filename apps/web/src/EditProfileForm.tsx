@@ -40,7 +40,9 @@ export function EditProfileForm({ name, profile, web = false, browser = false, b
       ...(browserChanged ? { browser: browserOn } : {}),
     };
     try { await onSave(change); }
-    catch (err) { setError({ text: profileErrorText(err), ...(err instanceof ApiError && err.field ? { field: err.field } : {}) }); }
+    catch (err) {
+      if (err instanceof ApiError && err.code === "browser_unavailable") setBrowserOn(web && browser);
+      setError({ text: profileErrorText(err), ...(err instanceof ApiError && err.field ? { field: err.field } : {}) }); }
     finally { setBusy(false); }
   }
   return (
@@ -64,6 +66,7 @@ export function EditProfileForm({ name, profile, web = false, browser = false, b
             <input type="checkbox" data-testid="profile-browser" checked={browserOn} disabled={!webOn} onChange={(e) => setBrowserOn(e.target.checked)} />
             Its own browser (a real Chromium it can click and type in)
           </label>
+          <p className="hint" data-testid="browser-note">Its browser keeps the sites it signs in to between turns. Pages it opens count as untrusted, like web reads. It can reach only the public internet.</p>
           {!webOn ? <p className="hint" data-testid="browser-needs-web">Turn on web access first.</p> : null}
           {browserChanged ? <p className="hint" data-testid="browser-restart" role="note">Saving restarts {name}'s container.</p> : null}
         </>

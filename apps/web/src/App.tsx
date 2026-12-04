@@ -409,9 +409,19 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   function editProfile(agentId: string) { setProfileAgentId(agentId); setPanel("profile"); }
   async function saveProfile(agentId: string, change: AgentChange) {
     try {
-      const updated = await api.updateAgent(agentId, change);
+      let note: string | undefined;
+      let updated;
+      try { updated = await api.updateAgent(agentId, change); }
+      catch (e) {
+        // While the browser is held on the server (409 browser_unavailable), save the rest rather than lose it.
+        const { browser, ...rest } = change;
+        if (!(e instanceof ApiError && e.code === "browser_unavailable" && browser !== undefined && Object.keys(rest).length > 0)) throw e;
+        updated = await api.updateAgent(agentId, rest);
+        note = "Saved without the browser: it isn't available in this version yet.";
+      }
       setAllAgents((list) => list.map((a) => (a.id === updated.id ? updated : a)));
       setPanel("none");
+      if (note) setFlash(note);
     } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
   async function refreshConversations() {

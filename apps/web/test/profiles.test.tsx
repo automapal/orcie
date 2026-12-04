@@ -154,6 +154,16 @@ describe("web access toggle", () => {
     expect(profileErrorText(new ApiError(400, "needs_web"))).toBe("The browser needs web access. Turn web access on first.");
     expect(profileErrorText(new ApiError(409, "browser_unavailable"))).toBe("The browser isn't available in this version yet.");
   });
+  it("a browser_unavailable refusal of a browser-only save unticks the browser and says why", async () => {
+    const onSave = vi.fn(async () => { throw new ApiError(409, "browser_unavailable"); });
+    render(<EditProfileForm name="ada" profile={profile} web onSave={onSave} onCancel={() => undefined} />);
+    expect(screen.getByTestId("browser-note")).toHaveTextContent("only the public internet");
+    fireEvent.click(screen.getByTestId("profile-browser"));
+    fireEvent.click(screen.getByTestId("profile-save"));
+    await waitFor(() => expect(screen.getByTestId("form-error")).toHaveTextContent("isn't available in this version yet"));
+    expect(screen.getByTestId("profile-browser")).not.toBeChecked();
+    expect(screen.getByTestId("profile-web")).toBeChecked();
+  });
   it("the api sends browser at the top level and reads it strictly", async () => {
     const f = okFetch(agent);
     const api = await signedIn(f);

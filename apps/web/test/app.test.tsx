@@ -1,7 +1,7 @@
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "../src/App";
-import { SignedOutError, type Api } from "../src/api";
+import { ApiError, SignedOutError, type Api } from "../src/api";
 
 class FakeES {
   static last: FakeES;
@@ -501,6 +501,23 @@ describe("App: agent profiles and live workingIn", () => {
     fireEvent.click(screen.getByTestId("profile-save"));
     await waitFor(() => expect(updateAgent).toHaveBeenCalledWith("ada", { profile: { role: "Editor" } }));
     expect(await screen.findByTestId("agent-role")).toHaveTextContent("Editor");
+  });
+  it("when the browser is held (409 browser_unavailable), Web still saves and a note says why", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    const updateAgent = vi.fn(async (_id: string, c: { browser?: boolean }) => {
+      if (c.browser !== undefined) throw new ApiError(409, "browser_unavailable");
+      return { ...ada, web: true };
+    });
+    render(<App api={fakeApi({ agents: vi.fn(async () => [ada]), updateAgent: updateAgent as never })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    fireEvent.click(await screen.findByTestId("edit-profile"));
+    fireEvent.click(await screen.findByTestId("profile-web"));
+    fireEvent.click(screen.getByTestId("web-confirm"));
+    fireEvent.click(screen.getByTestId("profile-browser"));
+    fireEvent.click(screen.getByTestId("profile-save"));
+    await waitFor(() => expect(updateAgent).toHaveBeenLastCalledWith("ada", { web: true }));
+    expect(updateAgent).toHaveBeenCalledWith("ada", { web: true, browser: true });
+    expect(await screen.findByTestId("flash")).toHaveTextContent("Saved without the browser");
+    expect(screen.queryByTestId("profile-form")).toBeNull();
   });
   it("follows workingIn on agent events in a room: working, then moved elsewhere", async () => {
     window.history.pushState({}, "", "/c/room1");
