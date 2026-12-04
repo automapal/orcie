@@ -58,10 +58,11 @@ const deps: Deps = {
     const fd = openSync(logFile(deps), "a", 0o600);
     const child = spawn(process.execPath, ["--no-warnings", join(root, "packages/server/dist/main.js")], {
       cwd: root, detached: true, stdio: ["ignore", fd, fd],
-      // Nothing else from this shell is passed on; the 2FA settings and the config folder (where the server key lives) are.
+      // Nothing else from this shell is passed on; the 2FA settings, the config folder (where the server key lives) and the
+      // external agents' listener address (07.5: an IP on loopback or a private network, checked by the server) are.
       env: {
         PATH: process.env["PATH"] ?? "", HOME: process.env["HOME"] ?? "",
-        ...Object.fromEntries(["XDG_CONFIG_HOME", "ORCIE_REQUIRE_2FA", "ORCIE_SERVER_KEY", "ORCIE_OWNER_EMAIL"].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : []))),
+        ...Object.fromEntries(["XDG_CONFIG_HOME", "ORCIE_REQUIRE_2FA", "ORCIE_SERVER_KEY", "ORCIE_OWNER_EMAIL", "ORCIE_EXTERNAL_HOST", "ORCIE_EXTERNAL_PORT"].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : []))),
         ...env,
       },
     });
