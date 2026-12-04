@@ -58,7 +58,12 @@ const deps: Deps = {
     const fd = openSync(logFile(deps), "a", 0o600);
     const child = spawn(process.execPath, ["--no-warnings", join(root, "packages/server/dist/main.js")], {
       cwd: root, detached: true, stdio: ["ignore", fd, fd],
-      env: { PATH: process.env["PATH"] ?? "", HOME: process.env["HOME"] ?? "", ...env }, // nothing else from this shell is passed on
+      // Nothing else from this shell is passed on; the 2FA settings and the config folder (where the server key lives) are.
+      env: {
+        PATH: process.env["PATH"] ?? "", HOME: process.env["HOME"] ?? "",
+        ...Object.fromEntries(["XDG_CONFIG_HOME", "ORCIE_REQUIRE_2FA", "ORCIE_SERVER_KEY"].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : []))),
+        ...env,
+      },
     });
     child.unref(); closeSync(fd);
     return child.pid ?? -1;

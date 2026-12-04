@@ -25,6 +25,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/2fa/enroll", access: "session" },
   { method: "POST", pattern: "/api/2fa/confirm", access: "session" },
   { method: "POST", pattern: "/api/2fa/verify", access: "session" },
+  /** Lost phone: `orcie 2fa-reset` on the machine (local request and the service token). The only way to remove 2FA. */
+  { method: "POST", pattern: "/api/2fa/reset", access: "local" },
   { method: "GET", pattern: "/api/events", access: "viewer" },
   { method: "GET", pattern: "/api/conversations", access: "viewer" },
   { method: "GET", pattern: "/api/conversations/:id", access: "viewer" },

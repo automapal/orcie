@@ -17,7 +17,25 @@ Setup is safe to re-run. It ends by printing the local address (loopback only, p
 | `npm run up` | starts the server in the background from this checkout |
 | `npm run down` | stops the server and the agent containers (agent storage and conversations are kept) |
 | `npm run signin` | prints a fresh one-time sign-in link |
+| `./orcie 2fa-reset` | lost phone: removes the owner's two-factor sign-in and signs the owner out everywhere |
 | `npm run provider -- list` / `signin claude [--paste]` / `remove claude` | manage the AI login. If the Claude tool's output holds no token we recognise, you are asked to paste it (not shown, not logged); `--paste` skips the tool and asks straight away |
 
 Settings and data live in `.data/local` (override with `ORCIE_DATA_DIR`): `settings.json`, the database, one folder per agent,
 `credentials/` (one file per token, mode 600), `server.log`. Containers are named `orcie-<workspace>-<agent>`.
+
+## Owner two-factor sign-in (2FA)
+
+- **Turning it on:** set it up from the web app (an authenticator app scans a QR code; you get 10 recovery codes once). From then on every
+  owner session must pass a 6-digit code or a recovery code; there is no switch to turn it off again in the product.
+  `ORCIE_REQUIRE_2FA=1` requires it from the first sign-in, before anything is set up.
+- **Too many wrong codes:** verification locks for 15 minutes (5 failures for the account or one session, 10 from one address), even
+  for a correct code or a recovery code, and the lock survives a restart.
+- **The server key:** a random key in `~/Library/Application Support/automapal-orcie/server.key` (macOS) or
+  `${XDG_CONFIG_HOME:-~/.config}/automapal-orcie/server.key` (Linux), mode 600, outside the data folder so a backup of the data
+  alone does not carry it. `ORCIE_SERVER_KEY` (32 bytes, base64) replaces the file. It encrypts the authenticator secret; recovery
+  codes are stored only as keyed hashes. If the key is lost or replaced, the server cannot check codes and says so; it never
+  falls back to "no 2FA". Run `./orcie 2fa-reset`.
+- **What `2fa-reset` trusts:** it needs a request from this machine and the service token in the data folder. So **anyone who can
+  read the service token on this machine can remove 2FA.** That is acceptable for your own computer; protect the data folder like
+  the machine itself. It is the only way to remove 2FA, also in public mode, and every reset is written to the audit log.
+

@@ -9,8 +9,7 @@ import { expect, test } from "@playwright/test";
 // Owner 2FA, spec 04 section 2: scenarios 16 and 17, black box over HTTP.
 // Each describe runs its own server with its own data folder and a temporary HOME, so enrolling here never touches the
 // suite's shared server or a real key file. Codes are computed from the secret that enroll returns (RFC 6238, SHA-1).
-// Written before the server (L2.1): every test is marked as expected to fail until it lands; remove the test.fail lines then.
-const PENDING = "L2.1 owner 2FA server not on main yet (routes answer 501)";
+// Written before the server (L2.1), which made them pass.
 
 const ROOT = path.resolve(__dirname, "../../..");
 const freePort = () => new Promise<number>((res, rej) => { const s = net.createServer(); s.once("error", rej); s.listen(0, "127.0.0.1", () => { const p = (s.address() as net.AddressInfo).port; s.close(() => res(p)); }); });
@@ -99,7 +98,6 @@ test.describe("scenario 16: owner routes need an owner session that passed 2FA",
   let secret = ""; let recovery: string[] = [];
 
   test("before enrolling nothing is required; enrolling and confirming pass 2FA and rotate the session", async () => {
-    test.fail(true, PENDING);
     const c = await x.login();
     const s = (await c.session()).json;
     expect(s).toMatchObject({ secondFactorRequired: false, secondFactorEnrolled: false });
@@ -112,7 +110,6 @@ test.describe("scenario 16: owner routes need an owner session that passed 2FA",
   });
 
   test("a session that has not passed 2FA gets 403 2fa_required with no data, no stream, and cannot re-enroll", async () => {
-    test.fail(true, PENDING);
     const c = await x.login();
     expect((await c.session()).json).toMatchObject({ secondFactorRequired: true, secondFactorEnrolled: true, secondFactorPassed: false });
     for (const [method, route, body] of [["GET", "/api/agents"], ["GET", "/api/conversations"], ["GET", "/api/conversations/dm-hr/messages"], ["POST", "/api/rooms", { title: "x", agentIds: [] }], ["PATCH", "/api/agents/hr", { profile: { role: "x" } }], ["GET", "/api/nothing-here"]] as const) {
@@ -135,7 +132,6 @@ test.describe("scenario 16: owner routes need an owner session that passed 2FA",
   });
 
   test("verify with a code passes 2FA and rotates the session; the same step cannot be used again", async () => {
-    test.fail(true, PENDING);
     const c = await x.login();
     const code = totp(secret, x.now());
     const before = c.cookie;
@@ -150,7 +146,6 @@ test.describe("scenario 16: owner routes need an owner session that passed 2FA",
   });
 
   test("a recovery code works once, then is spent", async () => {
-    test.fail(true, PENDING);
     const c = await x.login();
     expect((await c.req("POST", "/api/2fa/verify", { recoveryCode: recovery[0] })).status).toBe(204);
     await c.session();
@@ -168,7 +163,6 @@ test.describe("scenario 17: five wrong codes lock verification, even for a corre
   let secret = ""; let recovery: string[] = [];
 
   test("five wrong codes, then a correct code and a recovery code both get the same 429", async () => {
-    test.fail(true, PENDING);
     ({ secret, recovery } = await enroll(await x.login(), x));
     // Spread over sessions, so it is the account limit (5), not the session limit, that trips.
     for (let i = 0; i < 5; i++) {
@@ -187,7 +181,6 @@ test.describe("scenario 17: five wrong codes lock verification, even for a corre
   });
 
   test("the lock survives a restart, and lifts after the 15-minute window", async () => {
-    test.fail(true, PENDING);
     await x.stop(); await x.start();
     const c = await x.login();
     const r = await c.req("POST", "/api/2fa/verify", { code: totp(secret, x.now()) });
@@ -199,7 +192,6 @@ test.describe("scenario 17: five wrong codes lock verification, even for a corre
   });
 
   test("a lost key file keeps the gate shut and says so: 503 2fa_key_unavailable, never no-2FA", async () => {
-    test.fail(true, PENDING);
     await x.stop();
     const keys = fs.readdirSync(path.join(x.h.home, ".config"), { recursive: true }).map(String).filter((f) => f.endsWith("server.key"));
     expect(keys, "the key file lives under the config folder, outside the data folder").toHaveLength(1);

@@ -1,4 +1,5 @@
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createClaudeProvider } from "./adapters/claude-provider.js";
 import { openFileCredentials } from "./adapters/file-credentials.js";
 import { createDockerRuntime } from "./adapters/docker-runtime.js";
@@ -43,6 +44,10 @@ const server = await startServer({
   ...(env["ORCIE_WEB_DIR"] ? { webDir: resolve(env["ORCIE_WEB_DIR"]) } : {}),
   testLogin: env["ORCIE_TEST_LOGIN"] === "1",
   publicMode: env["ORCIE_PUBLIC_MODE"] === "1",
+  // Owner 2FA (spec 04 section 2): required once enrolled, or from the start with ORCIE_REQUIRE_2FA=1.
+  require2fa: env["ORCIE_REQUIRE_2FA"] === "1",
+  ...(env["ORCIE_SERVER_KEY"] ? { serverKey: env["ORCIE_SERVER_KEY"] } : {}),
+  repoDir: resolve(dirname(fileURLToPath(import.meta.url)), "../../.."),
 });
 console.log(`orcie listening on ${server.url}`);
 console.log(`Open this one-time sign-in link in your browser (valid for 10 minutes, works once, this machine only):\n${server.newSignInLink()}`);

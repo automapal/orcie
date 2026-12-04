@@ -16,6 +16,7 @@ Usage: ./orcie <command>
   down                                          stop the platform and the agent containers
   status                                        show what is running
   signin                                        print a fresh one-time sign-in link
+  2fa-reset                                     lost phone: remove the owner's 2FA and sign out everywhere
   provider list | signin claude [--paste] | remove claude
   help                                          this text
 USAGE
@@ -24,7 +25,7 @@ USAGE
 cmd="${1:-help}"
 case "$cmd" in
   help|-h|--help) usage; exit 0 ;;
-  setup|up|down|status|signin|provider) ;;
+  setup|up|down|status|signin|2fa-reset|provider) ;;
   *) echo "orcie: unknown command '$cmd'" >&2; usage >&2; exit 2 ;;
 esac
 
@@ -63,5 +64,8 @@ fi
 
 if [ "$cmd" = "signin" ]; then
   exec node --no-warnings packages/server/dist/cli/signin.js
+fi
+if [ "$cmd" = "2fa-reset" ]; then
+  exec node --no-warnings packages/server/dist/cli/twofa-reset.js
 fi
 exec node --no-warnings packages/server/dist/cli/orcie.js "$@"
