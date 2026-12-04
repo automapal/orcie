@@ -93,6 +93,10 @@ test("unread agrees everywhere: bold row, badge, page title, then the New divide
   await expect(page.getByTestId("message-list")).toBeVisible();
   const row = page.locator(`[data-testid="conversation-item"][data-id="${ECHO_DM}"]`);
   await expect(row).not.toHaveAttribute("data-unread", "true");
+  // Other files leave unread conversations behind, so compare against the total before, and against the badges.
+  const titleCount = async () => Number(/^\((\d+)\)/.exec(await page.title())?.[1] ?? 0);
+  const badgeSum = async () => (await page.locator('[data-testid="conversation-item"] .badge').allTextContents()).reduce((a, t) => a + Number(t), 0);
+  const totalBefore = await titleCount();
 
   const marker = `unread-check-${letters()}`;
   const r = await page.request.post(`/api/conversations/${ECHO_DM}/messages`, { data: { text: marker, clientMessageId: `ui-${letters()}` }, headers: { [CSRF]: session.csrfToken } });
@@ -100,7 +104,8 @@ test("unread agrees everywhere: bold row, badge, page title, then the New divide
   await expect(row).toHaveAttribute("data-unread", "true", { timeout: 10_000 });
   await expect(row.locator(".badge")).toHaveText("1");
   expect(await row.evaluate((el) => Number(getComputedStyle(el.querySelector(".title") ?? el).fontWeight))).toBeGreaterThanOrEqual(600);
-  await expect(page).toHaveTitle(/^\(1\)/);
+  await expect.poll(titleCount, { message: "the title counts one more unread" }).toBe(totalBefore + 1);
+  expect(await titleCount(), "the title total equals the sidebar badges").toBe(await badgeSum());
 
   await row.click();
   await expect(page.getByTestId("new-divider")).toBeVisible();
@@ -111,6 +116,6 @@ test("unread agrees everywhere: bold row, badge, page title, then the New divide
   });
   expect(nextIsEcho).not.toBe("");
   await expect(row).not.toHaveAttribute("data-unread", "true", { timeout: 5000 });
-  await expect(page).not.toHaveTitle(/^\(\d+\)/);
+  await expect.poll(titleCount, { message: "the title drops back" }).toBe(totalBefore);
   await clean();
 });
