@@ -208,4 +208,21 @@ test.describe("Google sign-in and linking across browsers", () => {
     const done = await o.req("POST", "/api/auth/google/link/complete", {});
     expect(done.status, done.text).toBeLessThan(300);
   });
+
+  // D40 (each instance gets its own sub): an account is never found by email. A new sub with the same verified email as an
+  // approved person arrives as a new pending person; it never signs in as the old account.
+  test("a new sub with an approved person's email arrives as a new pending person, never as the old account", async () => {
+    const o = await owner();
+    const email = `same-${uniq()}@example.com`;
+    const first = new Browser(h.port);
+    expect((await first.req("GET", await authorize(await start(first), `old-sub-${uniq()}`, email))).location).toBe("/");
+    const old = (await first.session()).json as { personId: string };
+    expect((await o.req("PATCH", `/api/people/${old.personId}`, { state: "approved" })).status).toBe(200);
+    const second = new Browser(h.port);
+    expect((await second.req("GET", await authorize(await start(second), `new-sub-${uniq()}`, email))).location).toBe("/");
+    const now = (await second.session()).json as { personId: string; personState: string };
+    expect(now.personId, "a new person, not the old account").not.toBe(old.personId);
+    expect(now.personState).toBe("pending");
+    expect((await second.req("GET", "/api/agents")).status, "the new person sees nothing until approved").toBe(403);
+  });
 });
