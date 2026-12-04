@@ -20,6 +20,12 @@ if [ "$last_src" = "$short" ] && [ "${1:-}" != "--force" ]; then echo "No new wo
 ci="$(gh api "repos/$SRC_REPO/commits/$sha/check-runs" --jq '[.check_runs[] | .conclusion] | if length == 0 then "none" elif all(. == "success" or . == "skipped") then "green" elif any(. == null) then "running" else "red" end')"
 if [ "$ci" != "green" ] && [ "${1:-}" != "--force" ]; then echo "CI on $short is $ci; not releasing."; exit 0; fi
 
+# A push that must not ship yet says "do not release" in its message; that holds every release after it until a later push lifts it.
+range="${last_src:+$last_src..}$sha"
+held="$(git log --format='%h %s%n%b' "$range" 2>/dev/null | grep -i -m1 'do not release' || true)"
+lifted="$(git log --format='%b%s' "$range" 2>/dev/null | grep -i -m1 'release ok' || true)"
+if [ -n "$held" ] && [ -z "$lifted" ] && [ "${1:-}" != "--force" ]; then echo "Held: a push since the last release says 'do not release'."; exit 0; fi
+
 IFS=. read -r ma mi pa <<<"${last_ver:-0.0.0}"; ver="$ma.$mi.$((pa + 1))"
 
 git worktree add -q --detach "$work/src" "$sha"
