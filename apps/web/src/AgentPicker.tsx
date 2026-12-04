@@ -1,0 +1,41 @@
+import { useMemo, useState } from "react";
+import { Avatar } from "./Avatar";
+import { uiStatus } from "./status";
+import type { AgentStatus } from "./contract";
+
+export interface PickableAgent { readonly id: string; readonly name: string; readonly status: AgentStatus | string; readonly role?: string | undefined }
+
+/** Show a filter box once the list is longer than this. */
+export const FILTER_FROM = 8;
+
+/**
+ * A checklist of agents (U2): ticked agents first, a filter box once there are more than a few, and each agent's role in
+ * small text so generic names can be told apart.
+ */
+export function AgentPicker({ agents, checked, onToggle, disabled = false, testId, idPrefix }: {
+  agents: readonly PickableAgent[]; checked: (id: string) => boolean; onToggle: (id: string) => void;
+  disabled?: boolean; testId: string; idPrefix: string;
+}) {
+  const [q, setQ] = useState("");
+  const needle = q.trim().toLowerCase();
+  const shown = useMemo(() => {
+    const hit = needle ? agents.filter((a) => a.name.toLowerCase().includes(needle) || (a.role ?? "").toLowerCase().includes(needle)) : agents;
+    return [...hit.filter((a) => checked(a.id)), ...hit.filter((a) => !checked(a.id))];
+  }, [agents, needle, checked]);
+  return (
+    <div className="agent-picker">
+      {agents.length > FILTER_FROM ? (
+        <input className="picker-filter" data-testid={`${idPrefix}-filter`} type="search" placeholder="Filter agents" aria-label="Filter agents"
+          value={q} onChange={(e) => setQ(e.target.value)} autoComplete="off" />
+      ) : null}
+      {shown.map((a) => (
+        <label key={a.id} className="pop-row pick-agent">
+          <input type="checkbox" data-testid={testId} aria-label={a.name} checked={checked(a.id)} disabled={disabled} onChange={() => onToggle(a.id)} />
+          <Avatar name={a.name} size="sm" status={uiStatus(a.status)} />
+          <span className="grow">{a.name}{a.role ? <span className="pick-role"> {a.role}</span> : null}</span>
+        </label>
+      ))}
+      {needle && shown.length === 0 ? <p className="pop-hint">No agent matches “{q.trim()}”.</p> : null}
+    </div>
+  );
+}

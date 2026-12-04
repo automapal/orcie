@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Avatar } from "./Avatar";
+import { AgentPicker } from "./AgentPicker";
 import { ApiError } from "./api";
-import { uiStatus } from "./status";
 import { ROOM_TITLE_MAX, type AgentStatus } from "./contract";
 
-export interface RoomAgent { readonly id: string; readonly name: string; readonly status: AgentStatus | string }
+export interface RoomAgent { readonly id: string; readonly name: string; readonly status: AgentStatus | string; readonly role?: string | undefined }
 export type ReplyMode = "parallel" | "sequential";
 
 function roomErrorText(e: unknown): string {
@@ -70,21 +69,12 @@ export function RoomControls({ title, memberIds, agents, replyMode = "parallel",
           <div className="pop" role="dialog" aria-label="Agents in this room" data-testid="room-agents-menu">
             <p className="pop-hint">Ticked agents are in the room. An agent you add sees messages from now on.</p>
             {agents.length === 0 ? <p className="pop-hint">No agents yet.</p> : null}
-            {agents.map((a) => {
-              const on = memberIds.includes(a.id);
-              const shown = intent[a.id] ?? on;
-              return (
-                <label key={a.id} className="pop-row">
-                  <input type="checkbox" data-testid="room-agent-toggle" aria-label={a.name} checked={shown} disabled={busy !== undefined}
-                    onChange={() => {
-                      setIntent((m) => ({ ...m, [a.id]: !on }));
-                      void run(a.id, () => (on ? onRemove(a.id) : onAdd(a.id))).finally(() => setIntent((m) => { const n = { ...m }; delete n[a.id]; return n; }));
-                    }} />
-                  <Avatar name={a.name} size="sm" status={uiStatus(a.status)} />
-                  <span className="grow">{a.name}</span>
-                </label>
-              );
-            })}
+            <AgentPicker agents={agents} checked={(id) => intent[id] ?? memberIds.includes(id)} disabled={busy !== undefined} testId="room-agent-toggle" idPrefix="room-agents"
+              onToggle={(id) => {
+                const on = memberIds.includes(id);
+                setIntent((m) => ({ ...m, [id]: !on }));
+                void run(id, () => (on ? onRemove(id) : onAdd(id))).finally(() => setIntent((m) => { const n = { ...m }; delete n[id]; return n; }));
+              }} />
             {error ? <p className="error" role="alert" data-testid="room-controls-error">{error}</p> : null}
           </div>
         ) : null}

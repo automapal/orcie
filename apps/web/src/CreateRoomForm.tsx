@@ -1,6 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Avatar } from "./Avatar";
-import { uiStatus } from "./status";
+import { AgentPicker } from "./AgentPicker";
 import { ROOM_TITLE_MAX, type AgentView, type CreateRoomBody } from "./contract";
 import { createErrorText } from "./formError";
 
@@ -34,13 +33,8 @@ export function CreateRoomForm({ agents, onCreate, onCancel }: { agents: readonl
       <fieldset className="pick-agents">
         <legend>Agents</legend>
         {agents.length === 0 ? <p className="hint">No agents yet. Hire one first, or add them later.</p> : null}
-        {agents.map((a) => (
-          <label key={a.id} className="check pick-agent">
-            <input type="checkbox" aria-label={a.name} checked={chosen.includes(a.id)} onChange={() => toggle(a.id)} />
-            <Avatar name={a.name} size="sm" status={uiStatus(a.status)} />
-            <span>{a.name}</span>
-          </label>
-        ))}
+        <AgentPicker agents={agents.map((a) => ({ id: a.id, name: a.name, status: a.status, role: (a as { profile?: { role?: string } }).profile?.role }))}
+          checked={(id) => chosen.includes(id)} onToggle={toggle} testId="room-pick-agent" idPrefix="room-create" />
       </fieldset>
       <label>Replies
         <select data-testid="room-reply-mode" value={mode} onChange={(e) => setMode(e.target.value === "sequential" ? "sequential" : "parallel")}>

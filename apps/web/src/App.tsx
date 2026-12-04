@@ -440,7 +440,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
               onEditMemberProfile={editProfile}
               roomControls={selected.kind === "room" && isOwner ? (
                 <RoomControls title={selected.title} memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []}
-                  agents={agentsLive.map((a) => ({ id: a.id, name: a.name, status: a.status }))}
+                  agents={agentsLive.map((a) => ({ id: a.id, name: a.name, status: a.status, role: a.profile?.role }))}
                   replyMode={(selected as { replyMode?: "parallel" | "sequential" }).replyMode} archived={(selected as { archived?: boolean }).archived === true}
                   onAdd={async (id) => { await api.addRoomMember(selected.id, id); await refreshConversations(); }}
                   onRemove={async (id) => { await api.removeRoomMember(selected.id, id); await refreshConversations(); }}

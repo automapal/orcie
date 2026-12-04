@@ -410,3 +410,8 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .modal-actions button { font: inherit; padding: 8px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
 .modal-actions button.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
 .modal-actions button:disabled { opacity: .5; cursor: default; }
+/* Agent checklists (U2 follow-up): filter box, ticked first, role after the name. */
+.agent-picker { display: flex; flex-direction: column; }
+.picker-filter { margin: 0 6px 6px; padding: 6px 8px; font: inherit; font-size: 13px; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.pick-role { font-size: 12px; color: var(--muted); }
+.create-form .agent-picker .pop-row { padding: 4px 2px; }

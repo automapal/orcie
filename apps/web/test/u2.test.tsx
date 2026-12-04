@@ -71,3 +71,21 @@ describe("room api", () => {
     expect(JSON.parse(String(calls.at(-1)![1]!.body))).toEqual({ title: "x", agentIds: [] });
   });
 });
+
+describe("agent checklists (U2 follow-up)", () => {
+  const many = Array.from({ length: 12 }, (_, i) => ({ id: `a${i}`, name: `agent${i}`, status: "idle", role: i === 7 ? "Critic" : "" }));
+  it("lists room members first, shows roles, and filters by name or role once the list is long", () => {
+    render(<RoomControls title="r" memberIds={["a9"]} agents={many} onAdd={vi.fn()} onRemove={vi.fn()} onUpdate={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("room-agents"));
+    const rows = screen.getAllByTestId("room-agent-toggle");
+    expect(rows[0]).toHaveAttribute("aria-label", "agent9");
+    expect(screen.getByText("Critic")).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("room-agents-filter"), { target: { value: "crit" } });
+    expect(screen.getAllByTestId("room-agent-toggle").map((r) => r.getAttribute("aria-label"))).toEqual(["agent7"]);
+  });
+  it("shows no filter box for a short list", () => {
+    render(<RoomControls title="r" memberIds={[]} agents={many.slice(0, 3)} onAdd={vi.fn()} onRemove={vi.fn()} onUpdate={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("room-agents"));
+    expect(screen.queryByTestId("room-agents-filter")).toBeNull();
+  });
+});
