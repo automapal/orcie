@@ -1009,6 +1009,9 @@ describe("the agent's browser while it is held (browser-flag.ts)", () => {
     s3.store.updateProfile(bo.id, {}, undefined, undefined, true);
     expect(s3.store.agent(bo.id)?.browser).toBe(true);
     expect(browserFor(bo.id)).toBe(false);
+    // ...and its view says so: the owner never sees the switch on for a browser it doesn't have.
+    const views = (await j(await fetch(`${s3.url}/api/agents`, { headers: { cookie } }))).agents;
+    expect(views.find((x: { id: string }) => x.id === bo.id).browser).toBe(false);
     await s3.stop();
   });
 });

@@ -127,7 +127,8 @@ const MIME: Record<string, string> = {
 };
 const BODY_LIMIT = 64 * 1024;
 const REPLAY_WINDOW = 1000;
-const agentViewOf = (a: AgentRow, status: AgentView["status"], lastReplyAt: string | undefined, workingIn: readonly string[] = []): AgentView => ({ id: a.id, name: a.name, kind: a.providerId === EXTERNAL_PROVIDER ? "external" : "container", providerId: a.providerId, model: a.model, status, workingIn, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile, web: a.web, browser: a.browser, org: a.org });
+// `browser` shows what the agent really has: false while the browser is held (browser-flag.ts), whatever is stored.
+const agentViewOf = (a: AgentRow, browserOn: boolean, status: AgentView["status"], lastReplyAt: string | undefined, workingIn: readonly string[] = []): AgentView => ({ id: a.id, name: a.name, kind: a.providerId === EXTERNAL_PROVIDER ? "external" : "container", providerId: a.providerId, model: a.model, status, workingIn, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile, web: a.web, browser: a.browser && browserOn, org: a.org });
 /** Packs a folder into a .tar.gz with tar (argument list, no shell) and checks it lists back. */
 function packArchive(dir: string, out: string): Promise<boolean> {
   return new Promise((resolve) => {
@@ -296,7 +297,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const agentView = (a: AgentRow): AgentView => {
     const level = control.autonomy(a.id);
     const stop = router.blocked(a.id);
-    return { ...agentViewOf(a, router.status(a.id), store.lastReplyAt(a.id), router.workingIn(a.id)), ...(level !== "off" ? { autonomy: level } : {}),
+    return { ...agentViewOf(a, browserAvailable, router.status(a.id), store.lastReplyAt(a.id), router.workingIn(a.id)), ...(level !== "off" ? { autonomy: level } : {}),
       ...(stop === "paused" ? { paused: true as const } : stop ? { overLimit: stop } : {}),
       ...(a.providerId === EXTERNAL_PROVIDER && external.lastSeen(a.id) ? { lastSeenAt: external.lastSeen(a.id)! } : {}) };
   };
@@ -939,7 +940,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const inc = url.searchParams.get("include");
           if (inc !== null && inc !== "retired") return send(res, 400, { error: 'include must be "retired"' });
           // Laid-off agents only on request (the audit log names them); shown as retired and stopped, never as working.
-          const retired = inc === "retired" ? store.retiredAgents().map((a) => ({ ...agentViewOf(a, "stopped", store.lastReplyAt(a.id)), retired: true as const })) : [];
+          const retired = inc === "retired" ? store.retiredAgents().map((a) => ({ ...agentViewOf(a, browserAvailable, "stopped", store.lastReplyAt(a.id)), retired: true as const })) : [];
           return send(res, 200, { agents: [...store.agents().map(agentView), ...retired] });
         }
         case "GET /api/reminders":
