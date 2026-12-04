@@ -1,10 +1,18 @@
 import { createInterface } from "node:readline";
+import { EXEC_TOOL, killAll, runExec } from "./exec.js";
 import { TOOLS } from "./tools.js";
 
 // A minimal MCP server over stdio (newline-delimited JSON-RPC). It holds no logic: every call is forwarded to the agent
 // service of this container, which hands it to the platform server. The container is never trusted to decide anything.
 const url = process.env["ORCIE_TOOL_URL"] ?? "";
 const token = process.env["ORCIE_TURN_TOKEN"] ?? "";
+// The exec tool runs here, in the container, and only for the Codex runner (row P, (c)), which sets ORCIE_LOCAL_EXEC=1 and
+// turns Codex's own shell off. Claude agents keep their Bash and never see it.
+const localExec = process.env["ORCIE_LOCAL_EXEC"] === "1";
+const execCwd = process.env["ORCIE_EXEC_CWD"] || process.cwd();
+const offered = localExec ? [...TOOLS, EXEC_TOOL] : TOOLS;
+for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => { killAll(); process.exit(0); });
+process.on("exit", killAll);
 
 type Rpc = { jsonrpc: "2.0"; id?: number | string | null; method?: string; params?: Record<string, unknown> };
 const send = (m: object) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...m })}\n`);
@@ -28,9 +36,13 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     case "initialize":
       return send({ id: m.id, result: { protocolVersion: (m.params?.["protocolVersion"] as string | undefined) ?? "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "orcie", version: "0.0.0" } } });
     case "tools/list":
-      return send({ id: m.id, result: { tools: TOOLS } });
+      return send({ id: m.id, result: { tools: offered } });
     case "tools/call": {
       const name = String(m.params?.["name"] ?? "");
+      if (localExec && name === EXEC_TOOL.name) {
+        const r = await runExec(m.params?.["arguments"], { cwd: execCwd });
+        return send({ id: m.id, result: { content: [{ type: "text", text: r.text }], isError: r.isError } });
+      }
       if (!TOOLS.some((t) => t.name === name)) return send({ id: m.id, error: { code: -32602, message: "unknown tool" } });
       const r = await callTool(name, m.params?.["arguments"] ?? {});
       return send({ id: m.id, result: { content: [{ type: "text", text: r.text }], isError: r.isError } });
