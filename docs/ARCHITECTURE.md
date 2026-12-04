@@ -172,6 +172,7 @@ Spec 04, 08 and 09.3. Each step starts with its spec 10 scenarios as failing tes
 ## 8. Open items
 
 - **L2 (members):** owner-only agent routes (stop, profile edit, create) give one shared refusal to a member, a request without a CSRF token and an unknown agent; today an unknown agent gets 404 and a missing CSRF token 403.
+- **Before the repository goes public:** the `reference/legacy` branch (old Orcie code kept for reference under D38) is deleted, and the public repository is created from `main` only, so no reference-only code is published. The cask switches to a release tarball with its `sha256`.
 - **Public mode (M8):** session cookies get `Secure` and the `__Host-` prefix before the server may run in public mode (QA's D29 review).
 - **Python's role** beyond the generated model and conformance suite (agent runtime, tooling, a second server?) is the owner's call;
   it decides which boundaries get a proto service definition.
