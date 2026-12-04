@@ -1,0 +1,63 @@
+#!/bin/bash
+# Release package check (lead's rule for every release): check-release-package.sh <package-dir>
+# Fails if the package carries data, tokens or credentials, development or test files, content the D16 scan denies,
+# or if the test controls or the fake provider would be on by default.
+set -u
+pkg=${1:?package dir}
+[ -d "$pkg" ] && [ -f "$pkg/RELEASE" ] || { echo "not a release package: $pkg" >&2; exit 2; }
+fail=0
+bad() { echo "release package: $*" >&2; fail=1; }
+
+# 1. Nothing from a data folder, no secrets, nothing for development or tests.
+while IFS= read -r p; do bad "must not contain $p"; done < <(cd "$pkg" && find . \( \
+  -name .data -o -name 'service-token' -o -name 'credentials*' -o -name '*.db' -o -name '*.db-wal' -o -name '*.db-shm' \
+  -o -name '.env*' -o -name '*.pem' -o -name '*.key' -o -name 'id_rsa*' -o -name '.git' -o -name '.npmrc' \
+  -o -name '*.map' -o -name '*.test.*' -o -name '*.spec.*' -o -name test -o -name tests -o -name e2e -o -name 'playwright*' \
+  -o -name '*.log' -o -name '*.pid' -o -name 'settings.json' \) -print | sed 's|^\./||')
+# Secret-shaped strings anywhere (tokens, private keys).
+if grep -rIlE 'gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----' "$pkg" >/dev/null 2>&1; then
+  bad "contains a token or private key: $(grep -rIlE 'gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----' "$pkg" | head -3 | tr '\n' ' ')"
+fi
+
+# 2. The D16 content scan over every file: the built-in patterns, plus ORCIE_DENY_PATTERNS when set (CI secret).
+patterns='/Users/[A-Za-z0-9._-]+
+/home/[A-Za-z0-9._-]+
+@orcie\.local'
+[ -n "${ORCIE_DENY_PATTERNS:-}" ] && patterns="$patterns
+$ORCIE_DENY_PATTERNS"
+while IFS= read -r pat; do
+  [ -z "$pat" ] && continue
+  hits=$(grep -rIilE -- "$pat" "$pkg" 2>/dev/null | sed "s|^$pkg/||" | head -3)
+  [ -n "$hits" ] && bad "content scan: a denied pattern matches in $(echo "$hits" | tr '\n' ' ')"
+done <<< "$patterns"
+
+# 3. Defaults: the test controls and the fake provider are never on unless asked for.
+main="$pkg/packages/server/dist/main.js"; ops="$pkg/packages/server/dist/cli/ops.js"
+[ -f "$main" ] && [ -f "$ops" ] || bad "server build missing (main.js, cli/ops.js)"
+if [ -f "$main" ]; then
+  grep -q 'ORCIE_TEST_LOGIN"\] === "1"' "$main" || bad "test login is not strictly opt-in (ORCIE_TEST_LOGIN === \"1\") in main.js"
+fi
+if [ -f "$ops" ]; then
+  grep -q 'ORCIE_TEST_LOGIN' "$ops" && bad "orcie up/setup passes ORCIE_TEST_LOGIN to the server"
+  grep -q 'prior?.mode ?? "docker"' "$ops" || bad "setup no longer defaults to Docker mode (the fake provider would be the default)"
+fi
+# Behaviour: start the packaged server exactly as \`orcie up\` does in fake mode and confirm the test routes stay shut.
+if [ -f "$main" ] && command -v node >/dev/null; then
+  data=$(mktemp -d); port=$(node -e 's=require("net").createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
+  ( cd "$pkg" && env -i PATH="$PATH" HOME="$data" ORCIE_PORT="$port" ORCIE_HOST=127.0.0.1 ORCIE_DATA_DIR="$data" ORCIE_WORKSPACE=pkgcheck \
+      ORCIE_WEB_DIR="$pkg/apps/web/dist" ORCIE_HR=1 node --no-warnings packages/server/dist/main.js >"$data/log" 2>&1 ) &
+  srv=$!
+  for _ in $(seq 1 50); do curl -fs "http://127.0.0.1:$port/api/health" >/dev/null 2>&1 && break; sleep 0.2; done
+  if ! curl -fs "http://127.0.0.1:$port/api/health" >/dev/null 2>&1; then bad "the packaged server did not start: $(tail -3 "$data/log")"
+  else
+    tok=$(cat "$data/service-token" 2>/dev/null)
+    for route in "POST /api/test/login" "GET /api/test/turns" "POST /api/test/script" "POST /api/test/clock"; do
+      code=$(curl -s -o /dev/null -w '%{http_code}' -X "${route%% *}" -H "authorization: Bearer $tok" -H 'content-type: application/json' --data-raw '{"as":"owner"}' "http://127.0.0.1:$port${route#* }")
+      case "$code" in 2*) bad "$route answers $code with the service token: test controls are on by default";; esac
+    done
+  fi
+  kill "$srv" 2>/dev/null; wait "$srv" 2>/dev/null; rm -rf "$data"
+fi
+
+[ "$fail" = 0 ] && echo "release package check passed: $pkg"
+exit $fail

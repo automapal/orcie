@@ -17,7 +17,9 @@ last_ver="$(cd "$work/rel" && git tag --list 'v*' --sort=-v:refname | head -1)";
 if [ "$last_src" = "$short" ] && [ "${1:-}" != "--force" ]; then echo "No new work on main since $last_ver ($short)."; exit 0; fi
 
 # Only release a commit whose CI passed.
-ci="$(gh api "repos/$SRC_REPO/commits/$sha/check-runs" --jq '[.check_runs[] | .conclusion] | if length == 0 then "none" elif all(. == "success" or . == "skipped") then "green" elif any(. == null) then "running" else "red" end')"
+# The whole ci workflow run must have finished and passed: per-job check runs are not enough, because jobs that wait on
+# another (e2e and the Docker decoy need build-test) have no check run yet while the first jobs are already green.
+ci="$(gh run list -R "$SRC_REPO" --commit "$sha" --workflow ci --json status,conclusion --jq 'if length == 0 then "none" elif any(.[]; .status == "completed" and .conclusion == "success") then "green" elif any(.[]; .status != "completed") then "running" else "red" end')"
 if [ "$ci" != "green" ] && [ "${1:-}" != "--force" ]; then echo "CI on $short is $ci; not releasing."; exit 0; fi
 
 # A push that must not ship yet says "do not release" in its message; that holds every release after it until a later push lifts it.
@@ -31,6 +33,9 @@ IFS=. read -r ma mi pa <<<"${last_ver:-0.0.0}"; ver="$ma.$mi.$((pa + 1))"
 git worktree add -q --detach "$work/src" "$sha"
 ( cd "$work/src" && scripts/package-release.sh "$ver" "$work/pkg" >/dev/null )
 rm -rf "$work/pkg/.git"
+# Every package is checked before it ships (lead's rule): no data, tokens or test files, the content scan, and no test
+# controls or fake provider by default. Uses the check from the commit being released. --force does not skip it.
+if ! "$work/src/tools/check-release-package.sh" "$work/pkg"; then echo "The package for $short failed its check; not releasing."; exit 1; fi
 ( cd "$work/rel" && git rm -rq . && cp -R "$work/pkg/." . && printf '%s\n%s\n' "$ver" "$sha" > RELEASE \
   && git add -A && git commit -q -s -m "orcie $ver (built from $SRC_REPO $short)" \
   && git tag "v$ver" && git push -q origin HEAD:main "v$ver" )
