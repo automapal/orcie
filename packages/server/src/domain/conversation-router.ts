@@ -1,5 +1,5 @@
 import type { ReminderView } from "@orcie/contract";
-import type { AgentRow, AuditLog, Clock, DeliveryStore, MemoryStore, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler } from "../ports.js";
+import type { AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, MemoryStore, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler } from "../ports.js";
 import type { AgentContainers } from "./agent-containers.js";
 import { wakeTargets } from "./addressing.js";
 import { buildMemoryBlock } from "./memory-block.js";
@@ -21,6 +21,8 @@ export interface RouterDeps {
   audit: AuditLog;
   /** Reminders and promises (U7): open promises go in the memory block; due reminders are delivered by `remind`. */
   reminders?: ReminderStore | undefined;
+  /** Pause all (U8): while paused no turn starts and nothing is posted; messages stay unseen until resume. */
+  control?: ControlStore | undefined;
   toolLimits?: Partial<ToolLimits>;
   onError?: (e: unknown) => void;
 }
@@ -45,6 +47,10 @@ export interface Router {
    * a retired or unknown agent is cancelled instead.
    */
   remind(r: ReminderView): void;
+  /** Pause all (U8): cancels every running and queued turn of every agent; returns how many turns were cancelled. */
+  pauseAll(): number;
+  /** After resume: every agent with unseen messages in a conversation it belongs to gets a turn there. */
+  resumeAll(): void;
 }
 
 export function createRouter(d: RouterDeps): Router {
@@ -65,6 +71,7 @@ export function createRouter(d: RouterDeps): Router {
   };
 
   async function runTurn(agentId: string, conversationId: string, asked: boolean) {
+    if (d.control?.paused()) return; // paused: the messages stay unseen and are delivered on resume
     const agent: AgentRow | undefined = d.store.agent(agentId);
     const kind = d.delivery.kind(conversationId);
     if (!agent || !kind) return;
@@ -195,7 +202,7 @@ export function createRouter(d: RouterDeps): Router {
   });
 
   function post(agentId: string, conversationId: string, text: string, tainted: boolean, agent = d.store.agent(agentId)): boolean {
-    if (!agent) return false;
+    if (!agent || d.control?.paused()) return false;
     if (!d.delivery.members(conversationId).some((a) => a.id === agentId)) return false; // laid off, removed, or the room was archived mid-turn
     // A message written while handling tainted input is itself tainted, in this turn or any other turn of the agent (spec 04.5).
     const r = d.store.append({ conversationId, senderId: agent.id, senderName: agent.name, senderRole: "agent", text, tainted: tainted || agentTainted(agentId) });
@@ -206,7 +213,7 @@ export function createRouter(d: RouterDeps): Router {
 
   function onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string }) {
     const kind = d.delivery.kind(conversationId);
-    if (!kind || m.senderRole === "system") return;
+    if (!kind || m.senderRole === "system" || d.control?.paused()) return;
     if (m.senderRole === "agent") {
       const limit = LOOP_LIMITS[kind];
       if (d.delivery.trailingAgentRun(conversationId) >= limit) {
@@ -242,6 +249,20 @@ export function createRouter(d: RouterDeps): Router {
       return post(agentId, conversationId, text, tainted);
     },
     idle: () => scheduler.idle(),
+    pauseAll() {
+      const ids = new Set([...aborts.keys(), ...d.store.agents().map((a) => a.id)]);
+      let n = 0;
+      for (const id of ids) {
+        scheduler.cancel(id);
+        for (const a of [...(aborts.get(id) ?? [])]) { a.abort(); n++; }
+      }
+      return n;
+    },
+    resumeAll() {
+      for (const c of d.store.conversations()) {
+        for (const m of d.delivery.members(c.id)) if (d.delivery.unseen(m.id, c.id, 1).length > 0) scheduler.wake(m.id, c.id, c.kind === "owner-dm");
+      }
+    },
     remind(r) {
       const agent = d.store.agent(r.agentId);
       const now = d.clock.now();

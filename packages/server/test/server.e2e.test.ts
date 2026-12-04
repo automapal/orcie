@@ -1385,6 +1385,69 @@ describe("stream", () => {
     await srv.idle();
   });
 
+  it("Pause all (U8): cancels a held turn fast, wakes nobody while paused, survives a restart, resume delivers what was missed", async () => {
+    const s = await login();
+    const ctl = { "content-type": "application/json", authorization: `Bearer ${serviceToken()}` };
+    const call = (path: string, body: unknown, sess = s) => fetch(`${srv.url}${path}`, { method: "POST", headers: { "content-type": "application/json", cookie: sess.cookie, "x-csrf-token": sess.csrf }, body: JSON.stringify(body) });
+    const msgs = async (sess = s) => (await j(await fetch(`${srv.url}/api/conversations/dm-echo/messages`, { headers: { cookie: sess.cookie } }))).messages.map((m: any) => `${m.senderRole}:${m.text}`);
+    expect(await j(await fetch(`${srv.url}/api/pause`, { headers: { cookie: s.cookie } }))).toEqual({ paused: false });
+    // A turn holding a long tool call.
+    await fetch(`${srv.url}/api/test/script`, { method: "POST", headers: ctl, body: JSON.stringify({ replies: [{ text: "should never be posted", tools: [{ name: "web_search", args: {}, hold: true }] }] }) });
+    const live = readEvents({ cookie: s.cookie }, (e) => e.some((x) => x.type === "activity" && x.item));
+    await new Promise((r) => setTimeout(r, 100));
+    await post("/api/conversations/dm-echo/messages", { text: "long job", clientMessageId: "pa1" }, s);
+    await live;
+    const pauseEvent = readEvents({ cookie: s.cookie }, (e) => e.some((x) => x.type === "pause"));
+    await new Promise((r) => setTimeout(r, 100));
+    const t0 = Date.now();
+    expect((await fetch(`${srv.url}/api/pause`, { method: "POST", headers: { "content-type": "application/json", cookie: s.cookie }, body: "{}" })).status).toBe(403); // CSRF
+    const p = await j(await call("/api/pause", {}));
+    expect(p.paused).toBe(true);
+    expect((await pauseEvent).find((x) => x.type === "pause")).toMatchObject({ paused: true });
+    await srv.idle();
+    expect(Date.now() - t0).toBeLessThan(5000);
+    const echo = (await j(await fetch(`${srv.url}/api/agents`, { headers: { cookie: s.cookie } }))).agents.find((a: any) => a.id === "echo");
+    expect(echo).toMatchObject({ status: "idle", workingIn: [] });
+    expect(await msgs()).toEqual(["owner:long job"]); // nothing from the cancelled turn
+    expect((await j(await call("/api/pause", {}))).since).toBe(p.since); // a second pause is a no-op
+    // While paused: stored and shown, nobody wakes; also after a restart.
+    await post("/api/conversations/dm-echo/messages", { text: "are you there?", clientMessageId: "pa2" }, s);
+    await srv.idle();
+    expect(await msgs()).toEqual(["owner:long job", "owner:are you there?"]);
+    await srv.stop();
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true });
+    const s2 = await login();
+    expect((await j(await fetch(`${srv.url}/api/pause`, { headers: { cookie: s2.cookie } }))).paused).toBe(true);
+    await post("/api/conversations/dm-echo/messages", { text: "still paused?", clientMessageId: "pa3" }, s2);
+    await srv.idle();
+    expect((await msgs(s2)).length).toBe(3);
+    expect((await fetch(`${srv.url}/api/resume`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(401);
+    // Resume: the agent answers what it missed, once.
+    expect(await j(await call("/api/resume", {}, s2))).toEqual({ paused: false });
+    await srv.idle();
+    const after = await msgs(s2);
+    expect(after.length).toBe(4);
+    expect(after[3]).toMatch(/^agent:/);
+    const kinds = (await j(await fetch(`${srv.url}/api/audit?kind=pause.`, { headers: { cookie: s2.cookie } }))).entries.map((e: any) => e.kind);
+    expect(kinds).toEqual(["pause.off", "pause.on"]);
+  });
+
+  it("autonomy (U8): owner sets off or supervised; autonomous refused; real changes audited, no-ops not", async () => {
+    const s = await login();
+    const put = (body: unknown, id = "echo") => fetch(`${srv.url}/api/agents/${id}/autonomy`, { method: "PUT", headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, body: JSON.stringify(body) });
+    expect((await j(await fetch(`${srv.url}/api/agents`, { headers: { cookie: s.cookie } }))).agents.find((a: any) => a.id === "echo").autonomy).toBeUndefined();
+    const r = await put({ level: "supervised" });
+    expect([r.status, (await j(r)).autonomy]).toEqual([200, "supervised"]);
+    await put({ level: "supervised" });
+    const auto = await put({ level: "autonomous" });
+    expect([auto.status, (await j(auto)).code]).toEqual([400, "not_available"]);
+    for (const bad of [{}, { level: "max" }, { level: "off", x: 1 }]) expect((await put(bad)).status, JSON.stringify(bad)).toBe(400);
+    expect((await put({ level: "off" }, "nobody")).status).toBe(404);
+    expect((await j(await put({ level: "off" }))).autonomy).toBeUndefined();
+    const rows = (await j(await fetch(`${srv.url}/api/audit?kind=agent.autonomy`, { headers: { cookie: s.cookie } }))).entries.map((e: any) => e.detail);
+    expect(rows).toEqual(["supervised -> off", "off -> supervised"]);
+  });
+
   it("keeps ids growing across a restart on the same data folder", async () => {
     const s = await login();
     const first = await j(await post("/api/conversations/general/messages", { text: "a", clientMessageId: "x1" }, s));

@@ -4,7 +4,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import type { AddressInfo } from "node:net";
-import { M1_ROUTES, isValidId, isValidSeq, type AgentView, type RoutePolicy, type SessionBody } from "@orcie/contract";
+import { AUTONOMY_LEVELS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type RoutePolicy, type SessionBody } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
 import { FakeProvider, type ScriptedReply } from "../fake-provider.js";
@@ -28,6 +28,7 @@ import { createHiring, hireCapHit, type HireCaps } from "../../domain/hiring.js"
 import { createRouter } from "../../domain/conversation-router.js";
 import { openSqliteAudit } from "../sqlite-audit.js";
 import { openSqliteReminders } from "../sqlite-reminders.js";
+import { openSqliteControl } from "../sqlite-control.js";
 import { openSqliteDelivery } from "../sqlite-delivery.js";
 import { openSqliteMemory } from "../sqlite-memory.js";
 import type { AgentContainers } from "../../domain/agent-containers.js";
@@ -177,6 +178,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const delivery = openSqliteDelivery(opts.dataDir, workspaceId);
   const audit = openSqliteAudit(opts.dataDir, workspaceId);
   const reminders = openSqliteReminders(opts.dataDir, workspaceId);
+  const control = openSqliteControl(opts.dataDir, workspaceId);
   const twofaStore = openSqliteTwoFactor(opts.dataDir, workspaceId);
   const people = openSqlitePeople(opts.dataDir, workspaceId, clock.now());
   const credentials = opts.credentials ?? openFileCredentials(opts.dataDir, workspaceId);
@@ -225,12 +227,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   });
   const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring, reminders);
   // An agent as the API shows it: its live status from the router and the time of its last reply.
-  const agentView = (a: AgentRow): AgentView => agentViewOf(a, router.status(a.id), store.lastReplyAt(a.id), router.workingIn(a.id));
+  const agentView = (a: AgentRow): AgentView => {
+    const level = control.autonomy(a.id);
+    return { ...agentViewOf(a, router.status(a.id), store.lastReplyAt(a.id), router.workingIn(a.id)), ...(level !== "off" ? { autonomy: level } : {}) };
+  };
   /** A system line in a room (member joined or left): stored and streamed, wakes nobody, not unread. */
   const roomLine = (roomId: string, text: string) => { store.append({ conversationId: roomId, senderId: "system", senderName: "System", senderRole: "system", text }); };
-  const router = createRouter({ store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, reminders, onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
+  const router = createRouter({ store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, reminders, control, onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
   // Due reminders (spec 03.4): checked every 5 s against the server clock, and at once when a test moves the clock.
-  const fireDue = () => { try { for (const r of reminders.due(clock.now())) router.remind(r); } catch (e) { console.error("reminders failed:", e instanceof Error ? e.message : "unknown error"); } };
+  const fireDue = () => { if (control.paused()) return; try { for (const r of reminders.due(clock.now())) router.remind(r); } catch (e) { console.error("reminders failed:", e instanceof Error ? e.message : "unknown error"); } };
   const reminderTimer = setInterval(fireDue, 5000);
   reminderTimer.unref();
   fireDue(); // reminders that fell due while the server was down
@@ -854,6 +859,42 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           res.writeHead(204).end();
           return;
         }
+        case "GET /api/pause": return send(res, 200, control.pauseState());
+        case "POST /api/pause":
+        case "POST /api/resume": {
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const b = body.value;
+          if (typeof b !== "object" || b === null || Array.isArray(b) || Object.keys(b).length > 0) return send(res, 400, { error: "the body must be {}" });
+          const on = key === "POST /api/pause";
+          if (control.setPaused(on, clock.now())) {
+            if (on) {
+              const n = router.pauseAll(); // flag first, so nothing new starts while the running turns are cancelled
+              audit.record({ kind: "pause.on", detail: `cancelled ${n} running turn(s)` }, clock.now());
+            } else {
+              audit.record({ kind: "pause.off", detail: "resumed" }, clock.now());
+              router.resumeAll();
+              fireDue();
+            }
+            store.publishEvent({ type: "pause", ...control.pauseState() });
+          }
+          return send(res, 200, control.pauseState());
+        }
+        case "PUT /api/agents/:id/autonomy": {
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const b = body.value as Record<string, unknown> | null;
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "level" || !AUTONOMY_LEVELS.includes(b["level"] as AutonomyLevel)) {
+            return send(res, 400, { error: 'send {level: "off" | "supervised"}' });
+          }
+          const level = b["level"] as AutonomyLevel;
+          if (level === "autonomous") return send(res, 400, { error: "autonomous is not available yet", code: "not_available" });
+          const a = store.agents().find((x) => x.id === id);
+          if (!a) return notFound(res);
+          const before = control.setAutonomy(a.id, level);
+          if (before !== level) audit.record({ kind: "agent.autonomy", agentId: a.id, detail: `${before} -> ${level}` }, clock.now());
+          return send(res, 200, agentView(a));
+        }
         case "GET /api/audit": {
           const p = url.searchParams;
           const num = (k: string) => (p.has(k) ? (/^[0-9]{1,15}$/.test(p.get(k)!) ? Number(p.get(k)) : NaN) : undefined);
@@ -1035,6 +1076,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       delivery.close();
       audit.close();
       reminders.close();
+      control.close();
     },
   };
 }

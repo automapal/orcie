@@ -1,4 +1,4 @@
-import type { AuditEntry, PromiseView, ReminderView, AgentOrg, AgentProfile, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent } from "@orcie/contract";
+import type { AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, AgentOrg, AgentProfile, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent } from "@orcie/contract";
 
 export interface NewMessage {
   readonly conversationId: string;
@@ -76,8 +76,19 @@ export interface Store {
   onEvent(listener: (id: number, json: string) => void): () => void;
   /** Puts a platform event (typing, agent status, activity) on the stream, with the next event id. */
   /** Sends a live-only event: it gets the next event id but is not stored, so it is never replayed after Last-Event-ID. */
-  publishEvent(event: { type: "typing" | "agent" | "activity"; [k: string]: unknown }): void;
+  publishEvent(event: { type: "typing" | "agent" | "activity" | "pause"; [k: string]: unknown }): void;
   close(): void;
+}
+
+/** Pause all and autonomy (spec 06, U8). */
+export interface ControlStore {
+  pauseState(): PauseState;
+  paused(): boolean;
+  /** True when it changed (a repeated pause or resume is a no-op). */
+  setPaused(on: boolean, now: Date): boolean;
+  autonomy(agentId: string): AutonomyLevel;
+  /** Returns the level before. */
+  setAutonomy(agentId: string, level: AutonomyLevel): AutonomyLevel;
 }
 
 /** Reminders and promises (spec 03.3-03.4, U7). `agentId` on an end call limits it to that agent's own (agent tools). */
