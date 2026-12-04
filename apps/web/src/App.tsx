@@ -6,6 +6,7 @@ import { ActivityRow } from "./ActivityRow";
 import { pageTitle, workingByStatus, workingPlaces, type StatusAgent } from "./status";
 import { MessageBox } from "./MessageBox";
 import { PeoplePage } from "./PeoplePage";
+import { OrgChart } from "./OrgChart";
 import { SettingsPage } from "./SettingsPage";
 import { SignedOut } from "./SignedOut";
 import { EditProfileForm, type AgentChange } from "./EditProfileForm";
@@ -355,14 +356,24 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const linkParam = page === "settings" ? new URLSearchParams(window.location.search).get("link") : null;
   const linkPending = linkParam === "pending";
   const linkFailed = linkParam === "failed";
+  const orgOpen = location.kind === "org";
+  function openOrg() {
+    setPanel("none");
+    window.history.pushState({}, "", formatLocation({ kind: "org" }));
+    setLocation({ kind: "org" });
+  }
+  function openDm(dmId: string) {
+    const c = conversations.find((x) => x.id === dmId);
+    if (c) open(c);
+  }
   function openPage(p: "people" | "settings") {
     setPanel("none");
     window.history.pushState({}, "", formatLocation({ kind: p }));
     setLocation({ kind: p });
   }
   return (
-    <div className={`app${selected || panel !== "none" ? " has-selection" : ""}`}>
-      <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} />
+    <div className={`app${selected || panel !== "none" || orgOpen ? " has-selection" : ""}`}>
+      <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} />
       <main className="chat">
         {twoFactor?.enrolled && twoFactor.recoveryCodesLeft !== undefined && twoFactor.recoveryCodesLeft <= 2 ? (
           <p className="notice warn" role="status" data-testid="recovery-low">
@@ -371,6 +382,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
         ) : null}
         {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} web={profileAgent.web} onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
+        {panel === "none" && orgOpen ? <OrgChart agents={agentsLive} onOpen={openDm} onBack={goHome} /> : null}
         {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} /> : null}
         {panel === "none" && page === "settings" && isOwner ? <SettingsPage api={api} onSignedOut={goSignedOut} linkPending={linkPending} linkFailed={linkFailed} /> : null}
         {panel === "none" && unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}

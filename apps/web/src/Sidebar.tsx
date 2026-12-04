@@ -66,12 +66,14 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
   return hit ? [hit, ...items.filter((c) => c.id !== id)] : items;
 }
 
-export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut }: {
+export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen }: {
   conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void;
   onNewAgent?: () => void; onNewRoom?: () => void; hrDmId?: string | undefined; onSetUpTwoFactor?: (() => void) | undefined;
   /** Owner only: the People and Settings pages. */
   onOpenPage?: ((page: "people" | "settings") => void) | undefined; page?: "people" | "settings" | undefined;
   onSignOut?: (() => void) | undefined;
+  /** The org chart page (U3). */
+  onOpenOrg?: (() => void) | undefined; orgOpen?: boolean;
   agents?: readonly SidebarAgent[]; workingIn?: ReadonlySet<string>; live?: boolean;
 }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(readCollapsed);
@@ -102,7 +104,10 @@ export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNew
   return (
     <nav className="sidebar" data-testid="conversation-list" aria-label="Conversations">
       <div className="sidebar-head">
-        <p className="workspace">Orcie</p>
+        <div className="workspace-row">
+          <p className="workspace">Orcie</p>
+          {onOpenOrg ? <button type="button" className="sidebar-tool org-button" data-testid="open-org" aria-current={orgOpen ? "page" : undefined} onClick={onOpenOrg}>Org chart</button> : null}
+        </div>
         <input ref={search} className="search" data-testid="sidebar-search" type="search" placeholder="Search (Ctrl+K)" aria-label="Search conversations" value={query} onChange={(e) => setQuery(e.target.value)} />
       </div>
       <div className="sidebar-sections">
