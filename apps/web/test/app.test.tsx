@@ -144,24 +144,8 @@ describe("App unread badges", () => {
   });
 });
 
-describe("App create agent and room", () => {
+describe("App create room", () => {
   const agentView = { id: "ann", name: "Ann", kind: "container", providerId: "fake", model: "m", status: "idle", dmId: "dm-ann" };
-  it("creates an agent from the form, then opens its direct message", async () => {
-    window.history.pushState({}, "", "/");
-    const list = [...convs];
-    const api = fakeApi({
-      conversations: vi.fn(async () => list),
-      createAgent: vi.fn(async () => { list.push({ id: "dm-ann", kind: "owner-dm", title: "Ann", unread: 0, lastSeq: 0, lastMessageAt: null }); return agentView; }),
-    });
-    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
-    fireEvent.click(await screen.findByTestId("new-agent"));
-    await screen.findByRole("option", { name: "Echo" }); // the provider list comes from the server
-    fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "Ann" } });
-    fireEvent.click(screen.getByTestId("agent-create"));
-    await waitFor(() => expect(window.location.pathname).toBe("/c/dm-ann"));
-    expect((api.createAgent as unknown as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toEqual({ name: "Ann", providerId: "fake" });
-    expect(screen.queryByTestId("agent-name")).toBeNull();
-  });
   it("creates a room with the chosen agents, then opens it", async () => {
     window.history.pushState({}, "", "/");
     const list = [...convs];
@@ -178,25 +162,13 @@ describe("App create agent and room", () => {
     await waitFor(() => expect(window.location.pathname).toBe("/c/room-new"));
     expect((api.createRoom as unknown as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toEqual({ title: "Crew", agentIds: ["ann"] });
   });
-  it("keeps the form open and shows an error when creation fails", async () => {
-    window.history.pushState({}, "", "/");
-    const { ApiError } = await import("../src/api");
-    const api = fakeApi({ createAgent: vi.fn(async () => { throw new ApiError(400); }) });
-    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
-    fireEvent.click(await screen.findByTestId("new-agent"));
-    await screen.findByRole("option", { name: "Echo" });
-    fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "Ann" } });
-    fireEvent.click(screen.getByTestId("agent-create"));
-    expect(await screen.findByTestId("form-error")).toBeInTheDocument();
-    expect(screen.getByTestId("agent-name")).toBeInTheDocument();
-  });
   it("closes the form when a conversation is picked", async () => {
     window.history.pushState({}, "", "/");
     render(<App api={fakeApi()} EventSourceImpl={FakeES as never} pollMs={0} />);
-    fireEvent.click(await screen.findByTestId("new-agent"));
-    expect(screen.getByTestId("agent-name")).toBeInTheDocument();
+    fireEvent.click(await screen.findByTestId("new-room"));
+    expect(await screen.findByTestId("room-title")).toBeInTheDocument();
     fireEvent.click(screen.getAllByTestId("conversation-item")[0]!);
-    await waitFor(() => expect(screen.queryByTestId("agent-name")).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId("room-title")).toBeNull());
   });
 });
 
@@ -563,6 +535,13 @@ describe("App: room member list", () => {
 
 describe("App: Hire goes through HR", () => {
   const hr = { id: "hr", name: "HR", kind: "container", role: "hr", providerId: "fake", model: "m", status: "idle", dmId: "dm-echo", resources: { cpus: 1, memoryMb: 2048 }, workingIn: [], profile: { role: "", description: "", instructions: "" } };
+  it("shows no Hire button without an HR agent", async () => {
+    window.history.pushState({}, "", "/");
+    render(<App api={fakeApi()} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await screen.findByTestId("conversation-list");
+    expect(screen.queryByTestId("new-agent")).toBeNull();
+    expect(screen.getByTestId("new-room")).toBeInTheDocument();
+  });
   it("opens HR's DM with the box focused and pre-filled, and shows no hire form", async () => {
     window.history.pushState({}, "", "/");
     render(<App api={fakeApi({ agents: vi.fn(async () => [hr]) })} EventSourceImpl={FakeES as never} pollMs={0} />);

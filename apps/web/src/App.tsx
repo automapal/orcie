@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { SignedOutError, type Api, type ProviderInfo } from "./api";
+import { SignedOutError, type Api } from "./api";
 import { agentRole, formatResources, resourcesOf } from "./agentInfo";
 import { ChatHeader } from "./ChatHeader";
 import { ActivityRow } from "./ActivityRow";
 import { pageTitle, workingByStatus, workingPlaces, type StatusAgent } from "./status";
 import { Composer } from "./Composer";
-import { CreateAgentForm } from "./CreateAgentForm";
 import { EditProfileForm } from "./EditProfileForm";
 import { CreateRoomForm } from "./CreateRoomForm";
 import { MessageList } from "./MessageList";
@@ -17,7 +16,7 @@ import { ThreadPanel } from "./ThreadPanel";
 import { TypingIndicator, liveTyping } from "./TypingIndicator";
 import { applyEvent, clearLive, initialState, resyncDone, type StreamState } from "./stream-state";
 import { openStream } from "./stream-client";
-import type { AgentProfile, AgentView, ConversationView, CreateAgentBody, CreateRoomBody, MessageView, StreamEvent } from "./contract";
+import type { AgentProfile, AgentView, ConversationView, CreateRoomBody, MessageView, StreamEvent } from "./contract";
 
 export interface AppProps {
   api: Api;
@@ -58,7 +57,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const [state, dispatch] = useReducer(reducer, undefined, initialState);
   const [location, setLocation] = useState(() => parseLocation(window.location.pathname));
   const [, bump] = useState(0);
-  const [panel, setPanel] = useState<"none" | "agent" | "room" | "profile">("none");
+  const [panel, setPanel] = useState<"none" | "room" | "profile">("none");
   const [profileAgentId, setProfileAgentId] = useState<string | undefined>(undefined);
   const [typingSeen, setTypingSeen] = useState<Readonly<Record<string, number>>>({});
   const [now, setNow] = useState(() => Date.now());
@@ -70,7 +69,6 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const [thread, setThread] = useState<{ seq: number; error?: string } | undefined>(undefined);
   const [agents, setAgents] = useState<readonly AgentView[]>([]);
   const [allAgents, setAllAgents] = useState<readonly AgentView[]>([]);
-  const [providers, setProviders] = useState<readonly ProviderInfo[]>([]);
   const outbox = useRef(new Outbox());
   const goSignedOut = useCallback(() => { outbox.current.freeze(); dispatch({ type: "reset" }); setConversations([]); setSignedOut(true); }, []);
 
@@ -280,27 +278,14 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const [prefill, setPrefill] = useState<{ text: string; nonce: number; id: string } | undefined>(undefined);
   function hire() {
     const hr = allAgents.find((a) => agentRole(a) === "hr");
-    if (!hr) { void showAgentForm(); return; }
+    if (!hr) return;
     openById(hr.dmId);
     setPanel("none");
     setPrefill({ text: HIRE_PROMPT, nonce: Date.now(), id: hr.dmId });
   }
-  async function showAgentForm() {
-    setPanel("agent");
-    try { setProviders(await api.providers()); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); }
-  }
   async function showRoomForm() {
     setPanel("room");
     try { setAgents(await api.agents()); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); }
-  }
-  async function createAgent(body: CreateAgentBody) {
-    try {
-      const a = await api.createAgent(body);
-      setConversations(await api.conversations());
-      void loadAgents();
-      setPanel("none");
-      openById(a.dmId);
-    } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
   function editProfile(agentId: string) { setProfileAgentId(agentId); setPanel("profile"); }
   async function saveProfile(agentId: string, changes: Partial<AgentProfile>) {
@@ -345,9 +330,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const unknown = location.kind === "unknown" || (location.kind === "conversation" && !selected);
   return (
     <div className={`app${selected || panel !== "none" ? " has-selection" : ""}`}>
-      <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onNewAgent={hire} onNewRoom={() => void showRoomForm()} />
+      <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} />
       <main className="chat">
-        {panel === "agent" ? <CreateAgentForm providers={providers} onCreate={createAgent} onCancel={() => setPanel("none")} /> : null}
         {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {panel === "none" && unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}

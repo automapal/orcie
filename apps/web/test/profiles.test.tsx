@@ -1,7 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Api, ApiError, normalizeAgent, profileLength } from "../src/api";
-import { CreateAgentForm } from "../src/CreateAgentForm";
 import { EditProfileForm } from "../src/EditProfileForm";
 import { createErrorText, profileErrorText } from "../src/formError";
 import { applyEvent, clearLive, initialState } from "../src/stream-state";
@@ -73,35 +72,6 @@ describe("profile error text", () => {
     expect(profileErrorText(new ApiError(400, "profile_too_long", "instructions"))).toBe("Instructions is too long. The most it can be is 4,000 characters.");
     expect(createErrorText(new ApiError(400, "profile_too_long", "role"), "agent")).toContain("Role is too long");
     expect(profileErrorText(new ApiError(400, "profile_too_long"))).toContain("Role can be up to 60");
-  });
-});
-
-describe("hire form profile fields", () => {
-  const providers = [{ id: "fake", label: "fake", ready: true }];
-  it("sends role and description that were filled, and counts as you type", async () => {
-    const onCreate = vi.fn(async () => undefined);
-    render(<CreateAgentForm providers={providers} onCreate={onCreate} onCancel={() => undefined} />);
-    fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "ada" } });
-    fireEvent.change(screen.getByTestId("profile-role"), { target: { value: "Writer" } });
-    expect(screen.getByTestId("profile-role-count")).toHaveTextContent("6/60");
-    fireEvent.click(screen.getByTestId("agent-create"));
-    await waitFor(() => expect(onCreate).toHaveBeenCalledWith({ name: "ada", providerId: "fake", profile: { role: "Writer" } }));
-  });
-  it("blocks Create while a field is over its limit, and marks it", () => {
-    render(<CreateAgentForm providers={providers} onCreate={vi.fn()} onCancel={() => undefined} />);
-    fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "ada" } });
-    fireEvent.change(screen.getByTestId("profile-role"), { target: { value: "x".repeat(61) } });
-    expect(screen.getByTestId("agent-create")).toBeDisabled();
-    expect(screen.getByTestId("profile-role")).toHaveAttribute("aria-invalid", "true");
-  });
-  it("shows the server's too-long refusal against the named field", async () => {
-    const onCreate = vi.fn(async () => { throw new ApiError(400, "profile_too_long", "description"); });
-    render(<CreateAgentForm providers={providers} onCreate={onCreate} onCancel={() => undefined} />);
-    fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "ada" } });
-    fireEvent.change(screen.getByTestId("profile-description"), { target: { value: "d" } });
-    fireEvent.click(screen.getByTestId("agent-create"));
-    expect(await screen.findByTestId("form-error")).toHaveTextContent("Description is too long. The most it can be is 200 characters.");
-    expect(screen.getByTestId("profile-description")).toHaveAttribute("aria-invalid", "true");
   });
 });
 
