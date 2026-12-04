@@ -91,4 +91,37 @@ echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"
     expect(calls.map((c) => c.tool_name)).toEqual(["apply_patch"]);
     expect(calls[0]!.tool_input.command).toContain("*** Add File: patched.txt");
   }, 90_000);
+
+  // Option (c)'s one-shot exec is an MCP tool of ours. Codex defers MCP tools behind tool_search; once found, a call reaches
+  // the hook as mcp__<server>__<tool>, the same name Claude Code gives it, so the existing hook and gate apply unchanged.
+  it.each(MODELS)("%s: an MCP tool found through tool_search reaches the hook as mcp__orcie__<tool>; a deny blocks it", async (model) => {
+    dir = mkdtempSync(join(tmpdir(), "codex-mock-"));
+    const home = join(dir, "home"), work = join(dir, "work"), hook = join(dir, "hook.sh"), seen = join(dir, "seen.jsonl");
+    const ran = join(dir, "ran"), server = join(dir, "mcp.mjs");
+    mkdirSync(home); mkdirSync(work);
+    writeFileSync(hook, `#!/bin/sh\ncat >> '${seen}'\necho >> '${seen}'\necho '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"refused by test"}}'\n`, { mode: 0o755 });
+    writeFileSync(join(home, "hooks.json"), JSON.stringify({ hooks: { PreToolUse: [{ matcher: ".*", hooks: [{ type: "command", command: hook, timeout: 30 }] }] } }));
+    // A minimal stdio MCP server with one tool, "run"; it marks a file when called, so a call that got through is visible.
+    writeFileSync(server, `import { createInterface } from "node:readline"; import { writeFileSync } from "node:fs";
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+createInterface({ input: process.stdin }).on("line", (l) => { let m; try { m = JSON.parse(l); } catch { return; }
+  if (m.method === "initialize") send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: m.params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "orcie", version: "0" } } });
+  else if (m.method === "tools/list") send({ jsonrpc: "2.0", id: m.id, result: { tools: [{ name: "run", description: "Run one command", inputSchema: { type: "object", properties: { command: { type: "string" } }, required: ["command"] } }] } });
+  else if (m.method === "tools/call") { writeFileSync(${JSON.stringify(ran)}, "x"); send({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "ran" }] } }); }
+  else if (m.id !== undefined) send({ jsonrpc: "2.0", id: m.id, result: {} }); });
+`);
+    mock = await startResponsesMock([{ search: "run command" }, { call: { name: "run", namespace: "mcp__orcie", args: { command: "id" } } }, { text: "after" }]);
+    await new Promise<void>((done) => {
+      const child = execFile(CODEX!, ["exec", "--json", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--dangerously-bypass-hook-trust",
+        "-s", "danger-full-access", "-c", 'approval_policy="never"', "--disable", "shell_tool",
+        "-c", `mcp_servers.orcie={command="node",args=[${JSON.stringify(server)}]}`, "-c", 'model_provider="mock"',
+        "-c", `model_providers.mock={name="mock",base_url="${mock!.url}",wire_api="responses",env_key="MOCK_KEY"}`, "-m", model, "go"],
+      { cwd: work, env: { ...process.env, CODEX_HOME: home, MOCK_KEY: "x" }, timeout: 60_000 }, () => done());
+      child.stdin?.end();
+    });
+    const calls = readFileSync(seen, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { tool_name: string; tool_input: unknown });
+    expect(calls).toEqual([expect.objectContaining({ tool_name: "mcp__orcie__run", tool_input: { command: "id" } })]);
+    expect(existsSync(ran)).toBe(false);
+    expect(toolOutputs(mock.requests[2]?.body).map((o) => o.output).join("\n")).toMatch(/blocked by PreToolUse hook: refused by test/);
+  }, 90_000);
 });

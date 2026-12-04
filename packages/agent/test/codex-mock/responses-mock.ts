@@ -4,8 +4,13 @@
 // "$SESSION" in a step's arguments is replaced by the last "session ID <n>" Codex reported (for write_stdin).
 import { createServer, type Server } from "node:http";
 
-/** `call`: a JSON function tool (exec_command, MCP tools). `custom`: a freeform tool such as apply_patch, raw input. */
-export type MockStep = { call: { name: string; args: Record<string, unknown> } } | { custom: { name: string; input: string } } | { text: string };
+/**
+ * `call`: a JSON function tool; an MCP tool is `{ name: "run", namespace: "mcp__orcie" }` after a `search` step.
+ * `custom`: a freeform tool such as apply_patch, raw input. `search`: Codex's client-side tool_search, which loads deferred
+ * tools (in 0.174 every MCP tool is deferred, so a model reaches one only through a search first).
+ */
+export type MockStep = { call: { name: string; namespace?: string; args: Record<string, unknown> } } | { custom: { name: string; input: string } }
+  | { search: string } | { text: string };
 export interface MockResponses {
   /** For Codex: -c model_providers.mock={name="mock",base_url="<url>",wire_api="responses",env_key="<any set env var>"}. */
   readonly url: string;
@@ -31,8 +36,10 @@ export async function startResponsesMock(script: readonly MockStep[]): Promise<M
       const step = script[Math.min(n++, script.length - 1)] ?? { text: "done" };
       const session = [...raw.matchAll(/session ID (\d+)/g)].pop()?.[1] ?? "0";
       const id = `resp_${n}`;
-      const item = "call" in step
-        ? { type: "function_call", id: `fc_${n}`, call_id: `call_${n}`, name: step.call.name, arguments: JSON.stringify(step.call.args).replace('"$SESSION"', session) }
+      const item = "search" in step
+        ? { type: "tool_search_call", id: `ts_${n}`, call_id: `call_${n}`, execution: "client", status: "completed", arguments: { query: step.search } }
+        : "call" in step
+        ? { type: "function_call", id: `fc_${n}`, call_id: `call_${n}`, name: step.call.name, ...(step.call.namespace ? { namespace: step.call.namespace } : {}), arguments: JSON.stringify(step.call.args).replace('"$SESSION"', session) }
         : "custom" in step ? { type: "custom_tool_call", id: `ctc_${n}`, call_id: `call_${n}`, name: step.custom.name, input: step.custom.input }
         : { type: "message", id: `msg_${n}`, role: "assistant", content: [{ type: "output_text", text: step.text }] };
       const sse = (ev: Record<string, unknown>) => res.write(`event: ${String(ev["type"])}\ndata: ${JSON.stringify(ev)}\n\n`);

@@ -38,4 +38,8 @@ Findings from the spike with Codex CLI 0.174 (commander, 2026-12-04):
   `tool_mode: code_mode_only`, and is offered no `tools` array. Those models aren't approved until code mode is reviewed.
 - **Codex's own sandbox:** `workspace-write` needs bubblewrap and user namespaces. Docker's default seccomp refuses them in
   the hardened container, so it doesn't start. The `codex-gate` CI job checks that this still holds.
+- **MCP tools are deferred:** in 0.174 every MCP tool sits behind the client-side `tool_search`. Script a `{ search }` step,
+  then `{ call: { name, namespace: "mcp__<server>" } }`. A call reaches the hook as `mcp__<server>__<tool>`, the name
+  Claude Code uses, and a deny blocks it. MCP servers also bring `list_mcp_resources`, `list_mcp_resource_templates`
+  and `read_mcp_resource`; our server lists no resources.
 
