@@ -5,7 +5,7 @@ import { CSRF, PORT, raw, serviceToken, signInAsOwner } from "./helpers";
 // in #automapal). Owner only with CSRF and a passed-2FA session; 404 for an unknown or laid-off agent.
 //   GET /api/agents/:id/limits, PUT /api/agents/:id/limits {dailyTokens?, dailyActions?} (whole number or null; tokens
 //   1000..100,000,000, actions 1..100,000; defaults 5,000,000 and 1,000), POST /api/agents/:id/pause {} and /resume {}.
-//   Pausing an agent at autonomy off is 409 autonomy_off. Audit kinds agent.pause, agent.resume, agent.limits; repeats write
+//   D42: pause and limits apply to every agent, autonomy off included; changing autonomy does not lift a pause. Audit kinds agent.pause, agent.resume, agent.limits; repeats write
 //   nothing. At or over a limit no turn starts and the DM gets one system notice; an action is one tool call, checked during
 //   the turn too (cancelled, nothing posted, message stays unread); a raised limit or resume wakes the agent.
 // Marked as expected to fail until the step lands; remove the beforeEach test.fail line in that commit.
@@ -24,7 +24,7 @@ const audit = async (r: APIRequestContext, kind: string, id: string) =>
 const post = (r: APIRequestContext, path: string, data: unknown = {}, headers: Record<string, string> = { [CSRF]: csrf }) => r.post(path, { data: data as object, headers });
 const say = (r: APIRequestContext, dm: string, text: string) => post(r, `/api/conversations/${dm}/messages`, { text, clientMessageId: `al-${letters()}` });
 
-async function agent(r: APIRequestContext, autonomy: "off" | "supervised" = "supervised") {
+async function agent(r: APIRequestContext, autonomy: "off" | "supervised" = "off") {
   const res = await post(r, "/api/agents", { name: `Lim${letters()}`, providerId: "fake" });
   expect(res.status(), await res.text()).toBe(201);
   const a = (await res.json()) as { id: string; name: string; dmId: string };
@@ -69,7 +69,7 @@ test.describe("per-agent pause and daily limits (06.2)", () => {
   test("GET limits shows the defaults, the day's usage and the next 00:00 UTC", async ({ request }) => {
     const a = await agent(request);
     const l = await (await request.get(`/api/agents/${a.id}/limits`)).json();
-    expect(l).toMatchObject({ agentId: a.id, autonomy: "supervised", paused: false, dailyTokens: null, dailyActions: null, effectiveDailyTokens: 5_000_000, effectiveDailyActions: 1000, usedTokens: 0, usedActions: 0 });
+    expect(l).toMatchObject({ agentId: a.id, autonomy: "off", paused: false, dailyTokens: null, dailyActions: null, effectiveDailyTokens: 5_000_000, effectiveDailyActions: 1000, usedTokens: 0, usedActions: 0 });
     expect(l.resetsAt).toMatch(/T00:00:00(\.000)?Z$/);
     expect(l.overLimit).toBeUndefined();
   });
@@ -90,12 +90,20 @@ test.describe("per-agent pause and daily limits (06.2)", () => {
     expect((await (await request.get(`/api/agents/${a.id}/limits`)).json()).effectiveDailyActions).toBe(1000);
   });
 
-  test("an agent at autonomy off cannot be paused on its own (409 autonomy_off)", async ({ request }) => {
+  test("D42: an agent at autonomy off can be paused, and changing its autonomy does not lift the pause", async ({ request }) => {
     const a = await agent(request, "off");
-    const res = await post(request, `/api/agents/${a.id}/pause`);
-    expect(res.status()).toBe(409);
-    expect((await res.json()).code).toBe("autonomy_off");
-    expect(await audit(request, "agent.pause", a.id)).toEqual([]);
+    expect((await post(request, `/api/agents/${a.id}/pause`)).status()).toBe(200);
+    expect((await (await request.get(`/api/agents/${a.id}/limits`)).json()).paused).toBe(true);
+    for (const level of ["supervised", "off"]) {
+      expect((await request.put(`/api/agents/${a.id}/autonomy`, { data: { level }, headers: { [CSRF]: csrf } })).status()).toBe(200);
+      expect((await (await request.get(`/api/agents/${a.id}/limits`)).json()).paused, `still paused after autonomy ${level}`).toBe(true);
+    }
+    await say(request, a.dmId, `hello ${letters()}`);
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(await replies(request, a), "a paused agent at off is not woken").toBe(0);
+    expect((await audit(request, "agent.pause", a.id)).length).toBe(1);
+    expect((await post(request, `/api/agents/${a.id}/resume`)).status()).toBe(200);
+    await expect.poll(() => replies(request, a), { timeout: 10_000 }).toBe(1);
   });
 
   test("pause cancels the running turn and posts nothing; while paused nothing wakes it; resume answers once", async ({ request }) => {
