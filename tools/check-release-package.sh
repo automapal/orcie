@@ -44,13 +44,15 @@ fi
 # Behaviour: start the packaged server exactly as \`orcie up\` does in fake mode and confirm the test routes stay shut.
 if [ -f "$main" ] && command -v node >/dev/null; then
   data=$(mktemp -d); port=$(node -e 's=require("net").createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
-  ( cd "$pkg" && env -i PATH="$PATH" HOME="$data" ORCIE_PORT="$port" ORCIE_HOST=127.0.0.1 ORCIE_DATA_DIR="$data" ORCIE_WORKSPACE=pkgcheck \
+  # A HOME of its own, apart from the data folder: the server refuses a 2FA key file inside the data folder.
+  mkdir -p "$data/userhome" "$data/data"
+  ( cd "$pkg" && env -i PATH="$PATH" HOME="$data/userhome" XDG_CONFIG_HOME="$data/userhome/.config" ORCIE_PORT="$port" ORCIE_HOST=127.0.0.1 ORCIE_DATA_DIR="$data/data" ORCIE_WORKSPACE=pkgcheck \
       ORCIE_WEB_DIR="$pkg/apps/web/dist" ORCIE_HR=1 node --no-warnings packages/server/dist/main.js >"$data/log" 2>&1 ) &
   srv=$!
   for _ in $(seq 1 50); do curl -fs "http://127.0.0.1:$port/api/health" >/dev/null 2>&1 && break; sleep 0.2; done
-  if ! curl -fs "http://127.0.0.1:$port/api/health" >/dev/null 2>&1; then bad "the packaged server did not start: $(tail -3 "$data/log")"
+  if ! curl -fs "http://127.0.0.1:$port/api/health" >/dev/null 2>&1; then bad "the packaged server did not start: $(grep -m1 -E 'Error|refus' "$data/log" || tail -3 "$data/log")"
   else
-    tok=$(cat "$data/service-token" 2>/dev/null)
+    tok=$(cat "$data/data/service-token" 2>/dev/null)
     for route in "POST /api/test/login" "GET /api/test/turns" "POST /api/test/script" "POST /api/test/clock"; do
       code=$(curl -s -o /dev/null -w '%{http_code}' -X "${route%% *}" -H "authorization: Bearer $tok" -H 'content-type: application/json' --data-raw '{"as":"owner"}' "http://127.0.0.1:$port${route#* }")
       case "$code" in 2*) bad "$route answers $code with the service token: test controls are on by default";; esac
