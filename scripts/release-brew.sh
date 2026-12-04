@@ -18,9 +18,10 @@ last_ver="$(cd "$work/rel" && git tag --list 'v*' --sort=-v:refname | head -1)";
 # and a newer run cancels an older one, so the tip of main is rarely green itself; an older green commit still ships.
 # (Per-job check runs are not enough: jobs that wait on another have no check run yet while the first are green.)
 green="$(gh run list -R "$SRC_REPO" --branch main --workflow ci --status success -L 50 --json headSha --jq '.[].headSha')"
+strict="$green"
 # Advisory jobs: a run that finished with only these failing still counts as green. The D39 hook test guards the vault,
-# which ships off (routes answer 501) until V lands, so a red hook test must not stop every other release. When V is
-# enabled on main, empty this list in the same push, and that push says "do not release" until the Mac run passes.
+# which ships off (routes answer 501) until V lands, so a red hook test must not stop every other release. Once
+# VAULT_ENABLED is true at the release commit, the vault gate below ignores this exception.
 ADVISORY_JOBS='D39 hook test (pinned CLI, fake API)'
 for id in $(gh run list -R "$SRC_REPO" --branch main --workflow ci --status failure -L 20 --json databaseId --jq '.[].databaseId'); do
   bad="$(gh run view "$id" -R "$SRC_REPO" --json jobs --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .name')"
@@ -36,6 +37,15 @@ done
 if [ -z "$sha" ] && [ "${1:-}" = "--force" ]; then sha="$(git rev-parse origin/main)"; fi
 if [ -z "$sha" ]; then echo "No commit since ${last_ver:-the start} ($last_src) has a green CI run yet; not releasing."; exit 0; fi
 short="${sha:0:7}"
+
+# The vault gate (lead's rule): the advisory exception holds only while the vault ships off. If VAULT_ENABLED is true in
+# the server source at the release commit, that commit's whole CI run (hook test included) must have passed, and a commit
+# at or before it must record the real-login hook run on the Mac ("Mac hook run passed" in its message, posted in
+# #automapal). Otherwise nothing ships, and --force does not skip this.
+if git grep -qE 'VAULT_ENABLED[^=]*=[[:space:]]*true' "$sha" -- packages/server/src 2>/dev/null; then
+  if ! grep -qx "$sha" <<<"$strict"; then echo "Held: the vault is on at $short, and its CI run (with the hook test) is not fully green."; exit 0; fi
+  if ! git log --format='%s%n%b' "$sha" | grep -qi 'Mac hook run passed'; then echo "Held: the vault is on at $short; do not release until the Mac hook run has passed and is recorded."; exit 0; fi
+fi
 
 # A push that must not ship yet says "do not release" in its message; that holds every release after it until a later push lifts it.
 range="${last_src:+$last_src..}$sha"
