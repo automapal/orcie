@@ -1,5 +1,6 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
-import { CSRF, raw, serviceToken, signInAsOwner } from "./helpers";
+import http from "node:http";
+import { CSRF, PORT, raw, serviceToken, signInAsOwner } from "./helpers";
 
 // P0a (plan row P, owner's rule; contract providers.ts, 9efdcf1, 2151b3b; built in ebc7600): QA's black-box cases.
 // The provider is chosen at the hire and fixed after it; a hire for a provider that isn't signed in is refused, on the owner's
@@ -156,4 +157,92 @@ test("model reset: transient keeps the model; model_not_found moves to the defau
   expect(await model()).toBe("fake-default");
   expect(await resets(a.id)).toBe(1);
   expect((await msgs(a.dmId)).filter((m) => m.senderId === "system" && m.text.includes("no longer exists at its provider")).length).toBe(1);
+});
+
+// provider_signed_out (lead's ruling, option a; built in 9d10e72): the status is in GET /api/agents and in `agent` events, set on
+// sign-out and cleared on sign-in for every agent on that provider; a refused turn's notice carries noticeCode; nothing is
+// deleted; a paused agent still reads provider_signed_out (the pause shows on the page, not in the status).
+type Ev = { id: number; type: string; agentId?: string; status?: string };
+function openStream(cookie: string) {
+  const events: Ev[] = [];
+  let req: http.ClientRequest;
+  const ready = new Promise<void>((resolve, reject) => {
+    req = http.get({ host: "127.0.0.1", port: Number(PORT), path: "/api/events", headers: { cookie } }, (res) => {
+      let buf = "";
+      res.on("data", (d) => {
+        buf += d;
+        let i;
+        while ((i = buf.indexOf("\n\n")) >= 0) {
+          const f = buf.slice(0, i); buf = buf.slice(i + 2);
+          const data = /^data: (.*)$/m.exec(f);
+          if (data) events.push(JSON.parse(data[1]!) as Ev);
+        }
+      });
+      resolve();
+    });
+    req.on("error", reject);
+  });
+  return { events, ready, close: () => req.destroy() };
+}
+
+test("provider_signed_out: set and cleared in the view and the stream, notice coded, nothing deleted", async ({ request }) => {
+  const name = `Pso${letters()}`;
+  const h = await request.post("/api/agents", { data: { name, providerId: "fake" }, headers: { [CSRF]: csrf } });
+  expect(h.status(), await h.text()).toBe(201);
+  const a = (await h.json()) as Agent & { dmId: string };
+  made.push(a);
+  const view = async () => (await agents(request)).find((x) => x.id === a.id) as (Agent & { status: string; paused?: true }) | undefined;
+  const cookie = (await request.storageState()).cookies.map((c) => `${c.name}=${c.value}`).join("; ");
+  const s = openStream(cookie);
+  await s.ready;
+  const mine = (st: string) => s.events.filter((e) => e.type === "agent" && e.agentId === a.id && e.status === st).length;
+  try {
+    expect((await view())!.status).not.toBe("provider_signed_out");
+    expect((await control("POST", "/api/test/provider-login", { signedIn: false })).status).toBe(200);
+    await expect.poll(async () => (await view())!.status, { timeout: 10_000 }).toBe("provider_signed_out");
+    await expect.poll(() => mine("provider_signed_out"), { timeout: 10_000 }).toBeGreaterThan(0);
+
+    // A message while signed out: refused with a coded notice; the agent and its DM stay.
+    const before = (await (await request.get(`/api/conversations/${a.dmId}/messages`)).json()).messages.length as number;
+    const r = await request.post(`/api/conversations/${a.dmId}/messages`, { data: { text: "hello?", clientMessageId: `ps-${Date.now()}-${letters()}` }, headers: { [CSRF]: csrf } });
+    expect(r.ok(), await r.text()).toBe(true);
+    type M = { senderId: string; noticeCode?: string };
+    await expect.poll(async () => ((await (await request.get(`/api/conversations/${a.dmId}/messages`)).json()).messages as M[]).some((m) => m.senderId === "system" && m.noticeCode === "provider_signed_out"), { timeout: 10_000 }).toBe(true);
+    expect(((await (await request.get(`/api/conversations/${a.dmId}/messages`)).json()).messages as M[]).length).toBeGreaterThan(before);
+    expect(await view()).toBeDefined();
+
+    // Sign in again: cleared in the view and with an event, and the same agent answers.
+    const signedOutEvents = mine("provider_signed_out");
+    expect((await control("POST", "/api/test/provider-login", { signedIn: true })).status).toBe(200);
+    await expect.poll(async () => (await view())!.status, { timeout: 10_000 }).not.toBe("provider_signed_out");
+    await expect.poll(() => s.events.filter((e) => e.type === "agent" && e.agentId === a.id && e.status !== "provider_signed_out").length, { timeout: 10_000 }).toBeGreaterThan(0);
+    expect(mine("provider_signed_out")).toBe(signedOutEvents);
+    expect((await control("POST", "/api/test/reset")).status).toBe(200);
+    expect((await control("POST", "/api/test/script", { replies: ["back"] })).status).toBe(200);
+    await request.post(`/api/conversations/${a.dmId}/messages`, { data: { text: "again", clientMessageId: `ps-${Date.now()}-${letters()}` }, headers: { [CSRF]: csrf } });
+    await expect.poll(async () => (await turns()).filter((t) => t.agentId === a.id).length, { timeout: 15_000 }).toBeGreaterThan(0);
+  } finally {
+    s.close();
+    await control("POST", "/api/test/provider-login", { signedIn: true });
+  }
+});
+
+// test.fail: the lead's ruling (option a) is that a paused, signed-out agent still has status provider_signed_out in
+// GET /api/agents, with the pause shown by `paused`, not by the status. 9d10e72 answers "idle" (QA on 9d10e72). Flip with the fix.
+test.fail("provider_signed_out while paused: the status still reads provider_signed_out, with paused set", async ({ request }) => {
+  const name = `Psp${letters()}`;
+  const h = await request.post("/api/agents", { data: { name, providerId: "fake" }, headers: { [CSRF]: csrf } });
+  expect(h.status(), await h.text()).toBe(201);
+  const a = (await h.json()) as Agent;
+  made.push(a);
+  const view = async () => (await agents(request)).find((x) => x.id === a.id) as (Agent & { status: string; paused?: true });
+  try {
+    expect((await request.post(`/api/agents/${a.id}/pause`, { data: {}, headers: { [CSRF]: csrf } })).status()).toBe(200);
+    expect((await control("POST", "/api/test/provider-login", { signedIn: false })).status).toBe(200);
+    expect((await view()).paused).toBe(true);
+    await expect.poll(async () => (await view()).status, { timeout: 5_000 }).toBe("provider_signed_out");
+  } finally {
+    await control("POST", "/api/test/provider-login", { signedIn: true });
+    await request.post(`/api/agents/${a.id}/resume`, { data: {}, headers: { [CSRF]: csrf } });
+  }
 });
