@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactElement } from "react";
 import { Avatar } from "./Avatar";
 import { countsTowardOwnerUnread, type AgentStatus, type ConversationView } from "./contract";
 import { footerStatus, uiStatus } from "./status";
+import { applyTheme, savedTheme, THEMES, type ThemeId } from "./themes";
 
 export interface SidebarAgent {
   readonly id: string; readonly name: string; readonly status: AgentStatus | string; readonly dmId: string;
@@ -39,15 +40,20 @@ function Row({ c, selected, pinned, working, agent, onSelect }: RowProps) {
   );
 }
 
-function Section({ id, label, items, collapsed, onToggle, render }: {
+function Section({ id, label, items, collapsed, onToggle, render, add }: {
   id: string; label: string; items: readonly ConversationView[]; collapsed: boolean; onToggle: () => void;
   render: (c: ConversationView) => ReactElement;
+  /** The small + at the right of the heading (shown on hover, always on touch). */
+  add?: { label: string; testId: string; onClick: () => void } | undefined;
 }) {
   return (
-    <section data-testid={id} aria-label={label}>
-      <button type="button" className="section-toggle" data-testid={`toggle-${id}`} aria-expanded={!collapsed} onClick={onToggle}>
-        <span className="caret" aria-hidden="true">{collapsed ? "▸" : "▾"}</span>{label}
-      </button>
+    <section data-testid={id} aria-label={label} className="side-section">
+      <div className="section-head">
+        <button type="button" className="section-toggle" data-testid={`toggle-${id}`} aria-expanded={!collapsed} onClick={onToggle}>
+          <span className="caret" aria-hidden="true">{collapsed ? "▸" : "▾"}</span>{label}
+        </button>
+        {add ? <button type="button" className="section-add" data-testid={add.testId} title={add.label} aria-label={add.label} onClick={add.onClick}>+</button> : null}
+      </div>
       {collapsed ? null : <ul>{items.map(render)}</ul>}
     </section>
   );
@@ -60,11 +66,12 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
   return hit ? [hit, ...items.filter((c) => c.id !== id)] : items;
 }
 
-export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page }: {
+export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut }: {
   conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void;
   onNewAgent?: () => void; onNewRoom?: () => void; hrDmId?: string | undefined; onSetUpTwoFactor?: (() => void) | undefined;
   /** Owner only: the People and Settings pages. */
   onOpenPage?: ((page: "people" | "settings") => void) | undefined; page?: "people" | "settings" | undefined;
+  onSignOut?: (() => void) | undefined;
   agents?: readonly SidebarAgent[]; workingIn?: ReadonlySet<string>; live?: boolean;
 }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(readCollapsed);
@@ -87,39 +94,67 @@ export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNew
     <Row key={c.id} c={c} selected={c.id === selectedId} pinned={c.kind === "owner-dm" && c.id === hrDmId} working={workingIn.has(c.id)}
       agent={c.kind === "owner-dm" ? byDm.get(c.id) : undefined} onSelect={onSelect} />
   );
-  const sections: [string, string, readonly ConversationView[]][] = [
-    ["section-rooms", "Rooms", shown.filter((c) => c.kind === "room")],
-    ["section-direct", "Direct messages", pinFirst(shown.filter((c) => c.kind === "owner-dm"), hrDmId)],
-    ["section-agent-chats", "Agent chats", shown.filter((c) => c.kind === "agent-pair")],
+  const sections: [string, string, readonly ConversationView[], { label: string; testId: string; onClick: () => void } | undefined][] = [
+    ["section-rooms", "Rooms", shown.filter((c) => c.kind === "room"), onNewRoom ? { label: "Create a room", testId: "new-room", onClick: onNewRoom } : undefined],
+    ["section-direct", "Agents", pinFirst(shown.filter((c) => c.kind === "owner-dm"), hrDmId), onNewAgent ? { label: "Hire an agent", testId: "new-agent", onClick: onNewAgent } : undefined],
+    ["section-agent-chats", "Agent chats", shown.filter((c) => c.kind === "agent-pair"), undefined],
   ];
   return (
     <nav className="sidebar" data-testid="conversation-list" aria-label="Conversations">
       <div className="sidebar-head">
         <p className="workspace">Orcie</p>
-        {onNewAgent || onNewRoom ? (
-          <div className="new-actions">
-            {onNewAgent ? <button type="button" data-testid="new-agent" className="new" onClick={onNewAgent}>Hire</button> : null}
-            {onNewRoom ? <button type="button" data-testid="new-room" className="new" onClick={onNewRoom}>New room</button> : null}
-          </div>
-        ) : null}
         <input ref={search} className="search" data-testid="sidebar-search" type="search" placeholder="Search (Ctrl+K)" aria-label="Search conversations" value={query} onChange={(e) => setQuery(e.target.value)} />
       </div>
       <div className="sidebar-sections">
-        {sections.map(([id, label, items]) => (
-          <Section key={id} id={id} label={label} items={items} collapsed={!!collapsed[id]} onToggle={() => toggle(id)} render={row} />
+        {sections.map(([id, label, items, add]) => (
+          <Section key={id} id={id} label={label} items={items} collapsed={!!collapsed[id]} onToggle={() => toggle(id)} render={row} add={add} />
         ))}
       </div>
       <p className="sidebar-footer" data-testid="sidebar-footer">
         <span>{footerStatus(agents, live)}</span>
         {total > 0 ? <span className="unread-total"> · <span data-testid="unread-total">{total}</span> unread</span> : <span className="unread-total" hidden><span data-testid="unread-total">0</span></span>}
       </p>
-      {onSetUpTwoFactor || onOpenPage ? (
-        <div className="sidebar-tools">
+      <div className="sidebar-tools">
+          <ThemePicker />
+          {onSignOut ? <button type="button" className="sidebar-tool" data-testid="sign-out" onClick={onSignOut}>Sign out</button> : null}
           {onOpenPage ? <button type="button" className="sidebar-tool" data-testid="open-people" aria-current={page === "people" ? "page" : undefined} onClick={() => onOpenPage("people")}>People</button> : null}
           {onOpenPage ? <button type="button" className="sidebar-tool" data-testid="open-settings" aria-current={page === "settings" ? "page" : undefined} onClick={() => onOpenPage("settings")}>Settings</button> : null}
           {onSetUpTwoFactor ? <button type="button" className="sidebar-tool twofa-setup" data-testid="twofa-setup" onClick={onSetUpTwoFactor}>Set up two-factor</button> : null}
+      </div>
+    </nav>
+  );
+}
+
+/** The sidebar colour picker in the footer (U1): eight palettes, saved in this browser. */
+function ThemePicker() {
+  const [open, setOpen] = useState(false);
+  const [current, setCurrent] = useState<ThemeId>(savedTheme);
+  const [hovered, setHovered] = useState<string | undefined>(undefined);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", close); document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  return (
+    <div className="theme-picker" ref={box}>
+      <button type="button" className="sidebar-tool" data-testid="theme-button" aria-expanded={open} onClick={() => setOpen((o) => !o)}>Theme</button>
+      {open ? (
+        <div className="themes" role="dialog" aria-label="Sidebar theme" data-testid="theme-menu">
+          <h4>Sidebar theme</h4>
+          <div className="themes-grid">
+            {THEMES.map((t) => (
+              <button key={t.id} type="button" className={`sw sw-${t.id}${t.id === current ? " on" : ""}`} title={t.name} aria-label={t.name}
+                aria-pressed={t.id === current} data-testid="theme-option"
+                onMouseEnter={() => setHovered(t.name)} onFocus={() => setHovered(t.name)}
+                onClick={() => { applyTheme(t.id, true); setCurrent(t.id); }} />
+            ))}
+          </div>
+          <div className="themes-name">{hovered ?? THEMES.find((t) => t.id === current)?.name}</div>
         </div>
       ) : null}
-    </nav>
+    </div>
   );
 }

@@ -91,10 +91,24 @@ describe("Sidebar (Slack-style)", () => {
     render(<Sidebar {...base} />);
     expect(screen.getByTestId("sidebar-footer")).toHaveTextContent("2 agents · 1 working");
   });
-  it("labels the buttons Hire and New room", () => {
-    render(<Sidebar {...base} onNewAgent={() => undefined} onNewRoom={() => undefined} />);
-    expect(screen.getByTestId("new-agent")).toHaveTextContent("Hire");
-    expect(screen.getByTestId("new-room")).toHaveTextContent("New room");
+  it("puts a + on the Rooms and Agents headings, labelled for screen readers", () => {
+    const onNewAgent = vi.fn(); const onNewRoom = vi.fn();
+    render(<Sidebar {...base} onNewAgent={onNewAgent} onNewRoom={onNewRoom} />);
+    expect(within(screen.getByTestId("section-rooms")).getByTestId("new-room")).toHaveAttribute("aria-label", "Create a room");
+    expect(within(screen.getByTestId("section-direct")).getByTestId("new-agent")).toHaveAttribute("aria-label", "Hire an agent");
+    fireEvent.click(screen.getByTestId("new-agent")); fireEvent.click(screen.getByTestId("new-room"));
+    expect(onNewAgent).toHaveBeenCalled(); expect(onNewRoom).toHaveBeenCalled();
+  });
+  it("picks a sidebar theme in the footer and keeps it in this browser", () => {
+    render(<Sidebar {...base} />);
+    fireEvent.click(screen.getByTestId("theme-button"));
+    const opts = screen.getAllByTestId("theme-option");
+    expect(opts).toHaveLength(8);
+    fireEvent.click(screen.getByLabelText("Ocean"));
+    expect(document.documentElement.dataset.theme).toBe("ocean");
+    expect(window.localStorage.getItem("orcie.theme")).toBe("ocean");
+    fireEvent.click(screen.getByLabelText("Aubergine"));
+    expect(document.documentElement.dataset.theme).toBeUndefined();
   });
   it("uses a preview as the row's tooltip when the server sends one", () => {
     const withPreview = [{ ...conv("design", "room", 0, "design"), lastPreview: "the last thing said" } as ConversationView];
