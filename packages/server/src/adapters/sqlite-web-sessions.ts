@@ -1,20 +1,31 @@
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { randomBytes } from "node:crypto";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
 /** One browser sign-in. Only the sha256 of the cookie token is stored, never the token. Times are epoch milliseconds. */
-export interface WebSession { csrf: string; created: number; last: number; /** Passed the second factor (spec 04 section 2). */ passed: boolean }
+export interface WebSession {
+  csrf: string; created: number; last: number;
+  /** Passed the second factor (spec 04 section 2). */ passed: boolean;
+  /** Whose sign-in it is ("owner" for the owner). */ personId: string;
+  /** A random id the owner sees in the sessions list; never the cookie or its hash. */ publicId: string;
+}
+export interface WebSessionRow extends WebSession { keyHash: string }
 
 export interface WebSessionStore {
   get(keyHash: string): WebSession | undefined;
-  /** Adds a sign-in and ends the oldest ones beyond `max` (spec 04 section 1). */
+  /** Adds a sign-in and ends that person's earliest-added ones beyond `max` (spec 04 section 1: per person). */
   add(keyHash: string, s: WebSession, max: number): void;
   touch(keyHash: string, last: number): void;
   delete(keyHash: string): void;
   /** Ends every sign-in but `keep`; with `unpassedOnly`, only those that have not passed 2FA. */
   deleteOthers(keep: string, unpassedOnly: boolean): void;
+  list(): WebSessionRow[];
+  byPublicId(publicId: string): WebSessionRow | undefined;
+  /** Ends every sign-in of a person; returns their key hashes, so live streams can be cut. */
+  deletePerson(personId: string): string[];
   /** Removes every sign-in past the idle or absolute limit. */
   purge(now: number, idleMs: number, maxMs: number): void;
   close(): void;
@@ -31,23 +42,42 @@ export function openSqliteWebSessions(dataDir: string, workspaceId: string): Web
       workspace_id TEXT NOT NULL, key_hash TEXT NOT NULL, csrf TEXT NOT NULL, created INTEGER NOT NULL, last INTEGER NOT NULL,
       PRIMARY KEY (workspace_id, key_hash));
   `);
-  if (!(db.prepare("PRAGMA table_info(web_sessions)").all() as Array<{ name: string }>).some((c) => c.name === "passed")) db.exec("ALTER TABLE web_sessions ADD COLUMN passed INTEGER NOT NULL DEFAULT 0");
+  const cols = (db.prepare("PRAGMA table_info(web_sessions)").all() as Array<{ name: string }>).map((c) => c.name);
+  if (!cols.includes("passed")) db.exec("ALTER TABLE web_sessions ADD COLUMN passed INTEGER NOT NULL DEFAULT 0");
+  // People (L2.2): sign-ins made before them were the owner's.
+  if (!cols.includes("person_id")) db.exec("ALTER TABLE web_sessions ADD COLUMN person_id TEXT NOT NULL DEFAULT 'owner'");
+  if (!cols.includes("public_id")) {
+    db.exec("ALTER TABLE web_sessions ADD COLUMN public_id TEXT NOT NULL DEFAULT ''");
+    for (const r of db.prepare("SELECT rowid AS id FROM web_sessions").all() as Array<{ id: number }>) db.prepare("UPDATE web_sessions SET public_id=? WHERE rowid=?").run(randomBytes(16).toString("base64url"), r.id);
+  }
+  const row = (r: any): WebSessionRow => ({ keyHash: r.key_hash, csrf: r.csrf, created: Number(r.created), last: Number(r.last), passed: Number(r.passed) === 1, personId: r.person_id, publicId: r.public_id });
   const q = (sql: string) => db.prepare(sql);
   return {
     get(keyHash) {
-      const r = q("SELECT csrf, created, last, passed FROM web_sessions WHERE workspace_id=? AND key_hash=?").get(workspaceId, keyHash) as any;
-      return r && { csrf: r.csrf, created: Number(r.created), last: Number(r.last), passed: Number(r.passed) === 1 };
+      const r = q("SELECT * FROM web_sessions WHERE workspace_id=? AND key_hash=?").get(workspaceId, keyHash) as any;
+      if (!r) return undefined;
+      const { keyHash: _k, ...rest } = row(r);
+      return rest;
     },
     add(keyHash, s, max) {
-      q("INSERT OR REPLACE INTO web_sessions (workspace_id, key_hash, csrf, created, last, passed) VALUES (?,?,?,?,?,?)").run(workspaceId, keyHash, s.csrf, s.created, s.last, s.passed ? 1 : 0);
+      q("INSERT OR REPLACE INTO web_sessions (workspace_id, key_hash, csrf, created, last, passed, person_id, public_id) VALUES (?,?,?,?,?,?,?,?)")
+        .run(workspaceId, keyHash, s.csrf, s.created, s.last, s.passed ? 1 : 0, s.personId, s.publicId);
       // Oldest first by the order they were added (rowid), not by their clock time: a clock set back must not make the new
       // sign-in look oldest. The one just added is never removed.
-      q(`DELETE FROM web_sessions WHERE workspace_id=? AND key_hash<>? AND key_hash NOT IN
-           (SELECT key_hash FROM web_sessions WHERE workspace_id=? ORDER BY rowid DESC LIMIT ?)`).run(workspaceId, keyHash, workspaceId, Math.max(1, max));
+      q(`DELETE FROM web_sessions WHERE workspace_id=? AND person_id=? AND key_hash<>? AND key_hash NOT IN
+           (SELECT key_hash FROM web_sessions WHERE workspace_id=? AND person_id=? ORDER BY rowid DESC LIMIT ?)`).run(workspaceId, s.personId, keyHash, workspaceId, s.personId, Math.max(1, max));
     },
     touch(keyHash, last) { q("UPDATE web_sessions SET last=MAX(last, ?) WHERE workspace_id=? AND key_hash=?").run(last, workspaceId, keyHash); },
     delete(keyHash) { q("DELETE FROM web_sessions WHERE workspace_id=? AND key_hash=?").run(workspaceId, keyHash); },
-    deleteOthers(keep, unpassedOnly) { q(`DELETE FROM web_sessions WHERE workspace_id=? AND key_hash<>?${unpassedOnly ? " AND passed=0" : ""}`).run(workspaceId, keep); },
+    // 2FA is the owner's: passing or enrolling ends only the owner's other sign-ins, never a member's.
+    deleteOthers(keep, unpassedOnly) { q(`DELETE FROM web_sessions WHERE workspace_id=? AND person_id='owner' AND key_hash<>?${unpassedOnly ? " AND passed=0" : ""}`).run(workspaceId, keep); },
+    list() { return (q("SELECT * FROM web_sessions WHERE workspace_id=? ORDER BY rowid").all(workspaceId) as any[]).map(row); },
+    byPublicId(publicId) { const r = q("SELECT * FROM web_sessions WHERE workspace_id=? AND public_id=?").get(workspaceId, publicId); return r ? row(r) : undefined; },
+    deletePerson(personId) {
+      const keys = (q("SELECT key_hash FROM web_sessions WHERE workspace_id=? AND person_id=?").all(workspaceId, personId) as Array<{ key_hash: string }>).map((r) => r.key_hash);
+      q("DELETE FROM web_sessions WHERE workspace_id=? AND person_id=?").run(workspaceId, personId);
+      return keys;
+    },
     purge(now, idleMs, maxMs) { q("DELETE FROM web_sessions WHERE workspace_id=? AND (? - last > ? OR ? - created > ?)").run(workspaceId, now, idleMs, now, maxMs); },
     close() { db.close(); },
   };

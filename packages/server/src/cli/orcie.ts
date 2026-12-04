@@ -61,7 +61,7 @@ const deps: Deps = {
       // Nothing else from this shell is passed on; the 2FA settings and the config folder (where the server key lives) are.
       env: {
         PATH: process.env["PATH"] ?? "", HOME: process.env["HOME"] ?? "",
-        ...Object.fromEntries(["XDG_CONFIG_HOME", "ORCIE_REQUIRE_2FA", "ORCIE_SERVER_KEY"].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : []))),
+        ...Object.fromEntries(["XDG_CONFIG_HOME", "ORCIE_REQUIRE_2FA", "ORCIE_SERVER_KEY", "ORCIE_OWNER_EMAIL"].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : []))),
         ...env,
       },
     });

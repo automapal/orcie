@@ -12,6 +12,10 @@ import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
 import { openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { openServerKey } from "../server-key.js";
 import { createTwoFactor, type Refusal as TwoFactorRefusalCode } from "../../domain/twofa.js";
+import { openSqlitePeople, OWNER_ID, type Person } from "../sqlite-people.js";
+import { openFileCredentials } from "../file-credentials.js";
+import { createFakeIdp, createGoogleIdp, pkceChallenge, verifyIdToken, type IdentityProvider } from "../google-idp.js";
+import { preSigninCookie, preSigninCookieName, readCookie, sessionCookieAttrs, sessionCookieName } from "./cookies.js";
 import { canSend, OWNER_VIEWER, type Viewer } from "../../domain/stream-filter.js";
 import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
@@ -25,7 +29,7 @@ import { openSqliteAudit } from "../sqlite-audit.js";
 import { openSqliteDelivery } from "../sqlite-delivery.js";
 import { openSqliteMemory } from "../sqlite-memory.js";
 import type { AgentContainers } from "../../domain/agent-containers.js";
-import type { AgentRow, Clock, ProviderRegistry, Store } from "../../ports.js";
+import type { AgentRow, Clock, CredentialStore, ProviderRegistry, Store } from "../../ports.js";
 
 export interface ServerOptions {
   readonly port: number;
@@ -61,6 +65,12 @@ export interface ServerOptions {
   readonly repoDir?: string;
   /** A header set by a trusted tunnel that carries the client address; read only when given (spec 04 section 2). */
   readonly clientAddressHeader?: string;
+  /** Optional pre-seed (ORCIE_OWNER_EMAIL): the first Google sign-in with this verified email binds to the owner (L2.2). */
+  readonly ownerEmail?: string;
+  /** Where the Google sign-in client is kept (default: the file store in the data folder). */
+  readonly credentials?: CredentialStore;
+  /** Google's endpoints; tests inject one. With testLogin the fake issuer is used instead, and only then. */
+  readonly googleIdp?: IdentityProvider;
   /** Providers by id. Defaults to the fake provider only. */
   readonly providers?: ProviderRegistry;
   readonly clock?: Clock;
@@ -102,6 +112,7 @@ const DEFAULT_SESSION_MAX_MS = 30 * 24 * 3600_000;
 const TEST_LOGIN: RoutePolicy = { method: "POST", pattern: "/api/test/login", access: "local" };
 /** Test-only control surface for the fake provider (QA's L1 done test). Same guard as test login: local plus the service token. */
 const TEST_CONTROLS: readonly RoutePolicy[] = [
+  { method: "GET", pattern: "/api/test/google/authorize", access: "local" },
   { method: "GET", pattern: "/api/test/turns", access: "local" },
   { method: "POST", pattern: "/api/test/script", access: "local" },
   { method: "POST", pattern: "/api/test/block", access: "local" },
@@ -120,10 +131,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // With the test flag and no clock given, the server's clock can be moved from outside (POST /api/test/clock).
   let clockOffsetMs = 0;
   const clock: Clock = opts.clock ?? (opts.testLogin ? { now: () => new Date(Date.now() + clockOffsetMs) } : { now: () => new Date() });
+  // Public mode is refused at start until L2.5; the cookie settings already follow it (see cookies.ts and its test).
+  const publicMode: boolean = Boolean(opts.publicMode);
   const sessionIdleMs = opts.sessionIdleMs ?? DEFAULT_SESSION_IDLE_MS;
   const sessionMaxMs = opts.sessionMaxMs ?? DEFAULT_SESSION_MAX_MS;
   // The cookie lasts as long as the absolute limit, so closing the browser does not sign out either; the server still ends it when idle.
-  const cookieAttrs = `Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(sessionMaxMs / 1000)}`;
+  const cookieAttrs = sessionCookieAttrs({ publicMode: publicMode, maxAgeSec: Math.floor(sessionMaxMs / 1000) });
   const workspaceId = opts.workspaceId ?? "default";
   const defaultFake = opts.providers ? undefined : new FakeProvider();
   const providers = opts.providers ?? (() => { const r = createProviderRegistry(); r.register(defaultFake!); return r; })();
@@ -152,6 +165,39 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const delivery = openSqliteDelivery(opts.dataDir, workspaceId);
   const audit = openSqliteAudit(opts.dataDir, workspaceId);
   const twofaStore = openSqliteTwoFactor(opts.dataDir, workspaceId);
+  const people = openSqlitePeople(opts.dataDir, workspaceId, clock.now());
+  const credentials = opts.credentials ?? openFileCredentials(opts.dataDir, workspaceId);
+  // Google sign-in (spec 04 section 1). With test login on, and only then, the fake issuer stands in for Google.
+  const fakeIdp = opts.testLogin ? createFakeIdp(clock) : undefined;
+  const idp: IdentityProvider = fakeIdp ?? opts.googleIdp ?? createGoogleIdp();
+  const googleClient = () => {
+    const clientId = credentials.get("signin", "google-client-id"), clientSecret = credentials.get("signin", "google-client-secret");
+    if (clientId && clientSecret) return { clientId, clientSecret };
+    return fakeIdp ? { clientId: "test-client", clientSecret: "test-secret" } : undefined;
+  };
+  const googleConfigured = () => !!(credentials.get("signin", "google-client-id") && credentials.get("signin", "google-client-secret"));
+  type Flow = { kind: "signin" | "link"; preHash?: string; sessionKey?: string; nonce: string; verifier: string; redirectUri: string; created: number; used: boolean; result?: { sub: string; email: string }; done?: boolean };
+  const FLOW_MS = 10 * 60_000;
+  const flows = new Map<string, Flow>(); // keyed by the state value
+  const newFlow = (f: Omit<Flow, "created" | "used" | "nonce" | "verifier">) => {
+    const now = clock.now().getTime();
+    for (const [k, v] of flows) if (now - v.created > FLOW_MS) flows.delete(k);
+    while (flows.size >= 1000) flows.delete(flows.keys().next().value as string);
+    const state = randomBytes(24).toString("base64url");
+    const flow: Flow = { ...f, created: now, used: false, nonce: randomBytes(24).toString("base64url"), verifier: randomBytes(48).toString("base64url") };
+    flows.set(state, flow);
+    return { state, flow };
+  };
+  // Rate limits for sign-in (spec 04 section 1), in memory as the spec allows.
+  const hits = new Map<string, number[]>();
+  /** With `count`, records one more and says whether that one is over `max`; without, says whether `max` is already used up. */
+  const limited = (key: string, max: number, windowMs: number, count: boolean) => {
+    const now = clock.now().getTime();
+    const list = (hits.get(key) ?? []).filter((t) => now - t < windowMs);
+    if (count) list.push(now);
+    hits.set(key, list);
+    return count ? list.length > max : list.length >= max;
+  };
   const twofa = createTwoFactor({
     store: twofaStore, clock, audit, alwaysRequired: opts.require2fa === true, // public mode will also require it; it is refused at start until L2.5
     key: openServerKey({ dataDir: opts.dataDir, ...(opts.serverKeyPath ? { path: opts.serverKeyPath } : {}), ...(opts.serverKey ? { envKey: opts.serverKey } : {}), ...(opts.repoDir ? { repoDir: opts.repoDir } : {}) }),
@@ -187,6 +233,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   chmodSync(join(opts.dataDir, "service-token"), 0o600); // writeFileSync keeps the mode of an existing file
   const signInTokens = new Map<string, number>(); // sha256 of the token -> expiry (ms since epoch)
   const streams = new Set<ServerResponse>();
+  const streamsByKey = new Map<string, Set<ServerResponse>>();
+  // A second guard for the 5-second bound: every open stream re-checks its sign-in every 2 seconds.
+  const streamCheck = setInterval(() => {
+    for (const [k, set] of streamsByKey) {
+      const s = sessions.get(k);
+      const p = s ? people.get(s.personId) : undefined;
+      if (!s || !p || p.state === "disabled") for (const r of set) { r.end(); r.destroy(); }
+    }
+  }, 2000);
+  streamCheck.unref();
   const webRoot = opts.webDir && existsSync(opts.webDir) ? realpathSync(opts.webDir) : undefined;
 
   const baseHeaders = (res: ServerResponse) => {
@@ -202,13 +258,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Content-Length": Buffer.byteLength(data) });
     res.end(data);
   };
-  const cookieToken = (req: IncomingMessage) => {
-    for (const part of (req.headers.cookie ?? "").split(";")) {
-      const [k, ...v] = part.trim().split("=");
-      if (k === "sid") return v.join("=");
-    }
-    return undefined;
-  };
+  const SID = sessionCookieName(publicMode);
+  const cookieToken = (req: IncomingMessage) => readCookie(req.headers.cookie, SID);
   const sessionOf = (req: IncomingMessage) => {
     const t = cookieToken(req);
     if (!t) return undefined;
@@ -218,8 +269,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const now = clock.now().getTime();
     // Ends after the idle limit without use, or the absolute limit after sign-in, whichever comes first.
     if (now - s.last > sessionIdleMs || now - s.created > sessionMaxMs) { sessions.delete(key); return undefined; }
-    if (now - s.last >= touchEvery) sessions.touch(key, now);
-    return { ...s, key };
+    // A disabled or removed person has no session (spec 04 section 1).
+    const person = people.get(s.personId);
+    if (!person || person.state === "disabled") { sessions.delete(key); return undefined; }
+    if (now - s.last >= touchEvery) { sessions.touch(key, now); people.seen(person.id, clock.now()); }
+    return { ...s, key, person };
   };
   /** The client address for the 2FA lockout: the socket's, or the trusted tunnel's header when one is configured. */
   const clientAddress = (req: IncomingMessage) => {
@@ -238,7 +292,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     sessions.delete(oldKey);
     const sid = randomBytes(32).toString("base64url");
     addSession(sid, randomBytes(24).toString("base64url"), passed);
-    res.setHeader("Set-Cookie", `sid=${sid}; ${cookieAttrs}`);
+    res.setHeader("Set-Cookie", `${SID}=${sid}; ${cookieAttrs}`);
     return hash(sid);
   };
   const sameToken = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -277,10 +331,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     res.end(req.method === "HEAD" ? undefined : data);
   }
 
-  function sse(req: IncomingMessage, res: ServerResponse) {
+  function sse(req: IncomingMessage, res: ServerResponse, sessionKey: string, person: Person) {
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
     res.write(": ok\n\n");
-    const viewer: Viewer = OWNER_VIEWER; // every session is the owner's until members exist (L2); they plug in here
+    // A member sees only what is granted to them; grants come in L2.3, so for now a member is granted nothing.
+    const viewer: Viewer = person.role === "owner" ? OWNER_VIEWER : { role: "member", canSeeConversation: () => false, sharesAgent: () => false };
+    if (!streamsByKey.has(sessionKey)) streamsByKey.set(sessionKey, new Set());
+    streamsByKey.get(sessionKey)!.add(res);
     // Every event passes canSend, on the live path and on replay, before it is written to this stream.
     const send1 = (id: number, json: string) => {
       let ev: unknown;
@@ -313,12 +370,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     queue.length = 0;
     live = true;
     streams.add(res);
-    req.on("close", () => { off(); streams.delete(res); });
+    // The response's close is the connection going away; the request's close fires as soon as its (empty) body is read.
+    res.on("close", () => { off(); streams.delete(res); streamsByKey.get(sessionKey)?.delete(res); if (streamsByKey.get(sessionKey)?.size === 0) streamsByKey.delete(sessionKey); });
   }
 
-  const addSession = (sid: string, csrf: string, passed = false) => {
+  const addSession = (sid: string, csrf: string, passed = false, personId: string = OWNER_ID) => {
     const now = clock.now().getTime();
-    sessions.add(hash(sid), { csrf, created: now, last: now, passed }, MAX_SESSIONS);
+    sessions.add(hash(sid), { csrf, created: now, last: now, passed, personId, publicId: randomBytes(16).toString("base64url") }, MAX_SESSIONS);
+  };
+  /** Ends sign-ins and cuts their live streams at once (spec 04 section 1: within 5 seconds; this is immediate). */
+  const cutStreams = (keys: readonly string[]) => {
+    for (const k of keys) for (const r of streamsByKey.get(k) ?? []) { r.end(); r.destroy(); }
   };
   const mintSignInLink = () => {
     const now = clock.now().getTime();
@@ -352,7 +414,21 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       // The 2FA gate (spec 04 section 2): a session that must pass the second factor and has not gets only the refusal, on
       // every owner or viewer route and on unknown ones, before anything else is looked at. Session, sign-out and the 2FA
       // routes stay open; routes that never use a session (health, local sign-in, test controls) are not affected.
-      if (session && !session.passed && twofa.required() && (!hit || hit.policy.access === "owner" || hit.policy.access === "viewer")) {
+      // People who are not the owner (spec 04 sections 1 and 3, L2.2). Pending: only their session, sign-out and the public
+      // routes. Approved members: no grants exist before L2.3, so the event stream (filtered to nothing) and an empty
+      // conversation list; every other route looks like it does not exist.
+      if (session && session.person.role !== "owner") {
+        const open = !!hit && (hit.policy.access === "public" || hit.policy.access === "health" || (hit.policy.access === "session"
+          && !hit.policy.pattern.startsWith("/api/2fa")));
+        if (!open) {
+          if (session.person.state === "pending") { req.resume(); return send(res, 403, { error: "pending" }); }
+          const memberOk = hit && method === "GET" && (hit.policy.pattern === "/api/events" || hit.policy.pattern === "/api/conversations");
+          if (!memberOk) { req.resume(); return send(res, 404, { error: "not_found" }); }
+          if (hit.policy.pattern === "/api/conversations") return send(res, 200, { conversations: [] });
+          return sse(req, res, session.key, session.person);
+        }
+      }
+      if (session && session.person.role === "owner" && !session.passed && twofa.required() && (!hit || hit.policy.access === "owner" || hit.policy.access === "viewer")) {
         req.resume();
         return send(res, 403, { error: "2fa_required" });
       }
@@ -364,7 +440,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       });
       const { access } = hit.policy;
       if (access !== "health" && access !== "public") {
-        const allowed = access === "local" ? local || !!session : !!session;
+        const allowed = access === "local" ? local || (!!session && session.person.role === "owner") : !!session;
         if (!allowed) return send(res, 401);
       }
       if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy !== MINT_LINK && !TEST_CONTROLS.includes(hit.policy) && !(method === "POST" && hit.policy.pattern === "/api/2fa/reset")) {
@@ -389,7 +465,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           signInTokens.delete(key);
           const sid = randomBytes(32).toString("base64url");
           addSession(sid, randomBytes(24).toString("base64url"));
-          res.writeHead(303, { Location: "/", "Set-Cookie": `sid=${sid}; ${cookieAttrs}`, "Content-Length": 0 });
+          res.writeHead(303, { Location: "/", "Set-Cookie": `${SID}=${sid}; ${cookieAttrs}`, "Content-Length": 0 });
           return res.end();
         }
         case "POST /api/local-signin/new": {
@@ -458,18 +534,190 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
           const b = body.value as Record<string, unknown> | null;
-          if (!b || typeof b !== "object" || Object.keys(b).join() !== "as" || b["as"] !== "owner") return send(res, 400, { error: "only {\"as\":\"owner\"} is supported" });
+          const asOwner = !!b && typeof b === "object" && Object.keys(b).join() === "as" && b["as"] === "owner";
+          const asPerson = !!b && typeof b === "object" && Object.keys(b).sort().join() === "as,email" && b["as"] === "person" && typeof b["email"] === "string" && /^[^\s@]{1,64}@[^\s@]{1,190}$/.test(b["email"]);
+          if (!asOwner && !asPerson) return send(res, 400, { error: "only {\"as\":\"owner\"} or {\"as\":\"person\",\"email\"} is supported" });
+          let personId = OWNER_ID;
+          if (asPerson) {
+            // Stands in for a Google sign-in by someone who is not the owner: the same person on every call with that email.
+            const email = (b!["email"] as string).toLowerCase();
+            const found = people.list().find((p) => p.role !== "owner" && p.email === email) ?? people.create({ displayName: email.split("@")[0]!, email, googleSub: null }, clock.now());
+            if (found.state === "disabled") return send(res, 403, { error: "disabled" });
+            personId = found.id;
+          }
           const token = randomBytes(32).toString("base64url");
-          addSession(token, randomBytes(24).toString("base64url"));
-          res.setHeader("Set-Cookie", `sid=${token}; ${cookieAttrs}`);
+          addSession(token, randomBytes(24).toString("base64url"), false, personId);
+          res.setHeader("Set-Cookie", `${SID}=${token}; ${cookieAttrs}`);
           return send(res, 200, { ok: true });
         }
+        case "GET /api/auth/methods": return send(res, 200, { google: googleConfigured() });
+        case "GET /api/auth/google/start":
+        case "GET /api/auth/google/link": {
+          req.resume();
+          const client = googleClient();
+          const redirect = (where: string) => { res.writeHead(302, { Location: where, "Content-Length": 0 }); return res.end(); };
+          const linking = key === "GET /api/auth/google/link";
+          const client0 = clientAddress(req);
+          if (!linking && limited(`start:${client0}`, 10, 5 * 60_000, true)) return redirect("/?signin=rate_limited");
+          if (!client) return redirect(linking ? "/settings?link=failed" : "/?signin=failed");
+          const redirectUri = `http://${linkHost()}/api/auth/google/callback`;
+          if (linking) {
+            // Tied to this owner session, which must complete the link itself after the callback (QA, lead).
+            const { state, flow } = newFlow({ kind: "link", sessionKey: session!.key, redirectUri });
+            audit.record({ kind: "google.link_started", detail: "" }, clock.now());
+            return redirect(idp.authorizeUrl({ clientId: client.clientId, redirectUri, state, nonce: flow.nonce, codeChallenge: pkceChallenge(flow.verifier) }));
+          }
+          const pre = randomBytes(24).toString("base64url");
+          const { state, flow } = newFlow({ kind: "signin", preHash: hash(pre), redirectUri });
+          res.setHeader("Set-Cookie", preSigninCookie({ publicMode: publicMode, value: pre, maxAgeSec: FLOW_MS / 1000 }));
+          return redirect(idp.authorizeUrl({ clientId: client.clientId, redirectUri, state, nonce: flow.nonce, codeChallenge: pkceChallenge(flow.verifier) }));
+        }
+        case "GET /api/auth/google/callback": {
+          req.resume();
+          const client0 = clientAddress(req);
+          const clearPre = `${preSigninCookieName(publicMode)}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${publicMode ? "; Secure" : ""}`;
+          // Always "/" (or the settings page for a link), with a code from a fixed list: nothing from the request goes in.
+          const land = (where: string, extra: string[] = []) => { res.writeHead(302, { Location: where, "Set-Cookie": [clearPre, ...extra], "Content-Length": 0 }); return res.end(); };
+          const fail = (why: string, email?: string) => {
+            audit.record({ kind: "google.signin_failed", detail: why }, clock.now());
+            limited(`fail:${client0}`, 5, 15 * 60_000, true);
+            if (email) limited(`failmail:${email}`, 5, 15 * 60_000, true);
+            return land("/?signin=failed");
+          };
+          if (limited(`fail:${client0}`, 5, 15 * 60_000, false)) return land("/?signin=rate_limited");
+          const state = url.searchParams.get("state") ?? "", code = url.searchParams.get("code") ?? "";
+          const flow = flows.get(state);
+          if (!flow || flow.used || clock.now().getTime() - flow.created > FLOW_MS || !code) return fail("unknown, used or expired state");
+          flow.used = true;
+          if (flow.kind === "signin") {
+            const pre = readCookie(req.headers.cookie, preSigninCookieName(publicMode));
+            if (!pre || !flow.preHash || !sameToken(hash(pre), flow.preHash)) return fail("the sign-in was started in another browser");
+          }
+          const client = googleClient();
+          if (!client) return fail("sign-in is not configured");
+          let claims;
+          try {
+            const token = await idp.exchange({ code, codeVerifier: flow.verifier, clientId: client.clientId, clientSecret: client.clientSecret, redirectUri: flow.redirectUri });
+            claims = await verifyIdToken(idp, token, { clientId: client.clientId, nonce: flow.nonce, now: clock.now() });
+          } catch { claims = undefined; }
+          if (!claims) return fail("the code or the ID token did not check out");
+          if (!claims.emailVerified) return fail("the email is not verified", claims.email);
+          if (limited(`failmail:${claims.email}`, 5, 15 * 60_000, false)) return land("/?signin=rate_limited");
+          if (flow.kind === "link") {
+            // Recorded only; the owner's own tab completes it with a same-site POST from the session that started it.
+            flow.result = { sub: claims.sub, email: claims.email };
+            res.writeHead(302, { Location: "/settings?link=pending", "Content-Length": 0 });
+            return res.end();
+          }
+          let person = people.bySub(claims.sub);
+          if (!person) {
+            const owner = people.get(OWNER_ID)!;
+            const ownerEmail = opts.ownerEmail?.trim().toLowerCase();
+            if (ownerEmail && claims.email === ownerEmail) {
+              // One owner record: the pre-seeded email binds once; another account with that email is refused.
+              if (owner.googleSub) return fail("another Google account with the owner's email", claims.email);
+              people.setSub(OWNER_ID, claims.sub, claims.email);
+              audit.record({ kind: "google.owner_bound", detail: "by the configured owner email" }, clock.now());
+              person = people.get(OWNER_ID)!;
+            } else {
+              person = people.create({ displayName: claims.name, email: claims.email, googleSub: claims.sub }, clock.now());
+              audit.record({ kind: "person.signed_up", detail: person.id }, clock.now());
+            }
+          }
+          if (person.state === "disabled") { audit.record({ kind: "google.signin_refused", detail: `${person.id} is disabled` }, clock.now()); return land("/?signin=disabled"); }
+          const sid = randomBytes(32).toString("base64url");
+          addSession(sid, randomBytes(24).toString("base64url"), false, person.id);
+          audit.record({ kind: "person.signed_in", detail: `${person.id} with Google` }, clock.now());
+          return land("/", [`${SID}=${sid}; ${cookieAttrs}`]);
+        }
+        case "POST /api/auth/google/link/complete": {
+          req.resume();
+          let match: Flow | undefined;
+          for (const f of flows.values()) if (f.kind === "link" && f.sessionKey === session!.key && f.result && !f.done && clock.now().getTime() - f.created <= FLOW_MS) match = f;
+          if (!match) { audit.record({ kind: "google.link_refused", detail: "no finished link flow for this session" }, clock.now()); return send(res, 404, { error: "not_found" }); }
+          match.done = true;
+          const other = people.bySub(match.result!.sub);
+          if (other && other.id !== OWNER_ID) { audit.record({ kind: "google.link_refused", detail: "that Google account belongs to another person" }, clock.now()); return send(res, 400, { error: "bad_request" }); }
+          people.setSub(OWNER_ID, match.result!.sub, match.result!.email);
+          audit.record({ kind: "google.linked", detail: "owner" }, clock.now());
+          return send(res, 204);
+        }
+        case "POST /api/auth/google/unlink": {
+          req.resume();
+          people.setSub(OWNER_ID, null);
+          audit.record({ kind: "google.unlinked", detail: "owner" }, clock.now());
+          return send(res, 204);
+        }
+        case "GET /api/settings/google": {
+          const id = credentials.get("signin", "google-client-id");
+          return send(res, 200, { configured: googleConfigured(), ...(id ? { clientId: id } : {}), redirectUri: `http://${linkHost()}/api/auth/google/callback` });
+        }
+        case "PUT /api/settings/google": {
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          const ok = b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).sort().join() === "clientId,clientSecret"
+            && typeof b["clientId"] === "string" && /^[A-Za-z0-9._-]{8,200}$/.test(b["clientId"])
+            && typeof b["clientSecret"] === "string" && /^[A-Za-z0-9._~-]{8,200}$/.test(b["clientSecret"]);
+          if (!ok) return send(res, 400, { error: "bad_request" });
+          credentials.put("signin", "google-client-id", b!["clientId"] as string);
+          credentials.put("signin", "google-client-secret", b!["clientSecret"] as string);
+          audit.record({ kind: "settings.google_client", detail: "set" }, clock.now());
+          return send(res, 200, { configured: true, clientId: b!["clientId"], redirectUri: `http://${linkHost()}/api/auth/google/callback` });
+        }
+        case "GET /api/people": {
+          const list = people.list().map((p) => ({
+            id: p.id, displayName: p.displayName, email: p.email, state: p.state, role: p.role, createdAt: p.createdAt,
+            ...(p.lastSeenAt ? { lastSeenAt: p.lastSeenAt } : {}), googleLinked: p.googleSub !== null,
+          }));
+          return send(res, 200, { people: list });
+        }
+        case "PATCH /api/people/:id": {
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "state" || (b["state"] !== "approved" && b["state"] !== "disabled")) return send(res, 400, { error: "bad_request" });
+          const person = people.get(id!);
+          if (!person) return send(res, 404, { error: "not_found" });
+          if (person.role === "owner") return send(res, 409, { error: "owner_record" });
+          people.setState(person.id, b["state"]);
+          audit.record({ kind: "person.state", detail: `${person.id}: ${person.state} -> ${b["state"]}` }, clock.now());
+          if (b["state"] === "disabled") cutStreams(sessions.deletePerson(person.id));
+          const p = people.get(person.id)!;
+          return send(res, 200, { id: p.id, displayName: p.displayName, email: p.email, state: p.state, role: p.role, createdAt: p.createdAt, ...(p.lastSeenAt ? { lastSeenAt: p.lastSeenAt } : {}), googleLinked: p.googleSub !== null });
+        }
+        case "GET /api/sessions":
+          return send(res, 200, { sessions: sessions.list().map((r) => ({
+            id: r.publicId, personId: r.personId, createdAt: new Date(r.created).toISOString(), lastUsedAt: new Date(r.last).toISOString(),
+            current: r.keyHash === session!.key, secondFactorPassed: r.passed,
+          })) });
+        case "POST /api/sessions/:id/revoke": {
+          req.resume();
+          const r = /^[A-Za-z0-9_-]{16,64}$/.test(id!) ? sessions.byPublicId(id!) : undefined;
+          if (!r) return send(res, 404, { error: "not_found" });
+          sessions.delete(r.keyHash);
+          cutStreams([r.keyHash]);
+          audit.record({ kind: "session.revoked", detail: r.personId }, clock.now());
+          if (r.keyHash === session!.key) res.setHeader("Set-Cookie", `${SID}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
+          return send(res, 204);
+        }
+        case "GET /api/test/google/authorize": {
+          // The test stand-in for the user at Google (ORCIE_TEST_LOGIN=1 only, local, service token). The real checks run after it.
+          const auth = req.headers.authorization ?? "";
+          const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+          if (!fakeIdp || !local || !given || !sameToken(given, serviceToken)) return send(res, 401);
+          const state = url.searchParams.get("state") ?? "", sub = url.searchParams.get("sub") ?? "", email = (url.searchParams.get("email") ?? "").toLowerCase();
+          const flow = flows.get(state);
+          if (!flow || !/^[A-Za-z0-9_-]{1,255}$/.test(sub) || !email.includes("@")) return send(res, 400, { error: "bad_request" });
+          const code = fakeIdp.issue({ clientId: googleClient()!.clientId, redirectUri: flow.redirectUri, challenge: pkceChallenge(flow.verifier), nonce: flow.nonce, sub, email, verified: url.searchParams.get("verified") !== "false", ...(url.searchParams.get("name") ? { name: url.searchParams.get("name")! } : {}) });
+          return send(res, 200, { callback: `/api/auth/google/callback?${new URLSearchParams({ code, state })}` });
+        }
         case "GET /api/session": {
-          const required = twofa.required();
+          const me = session!.person;
+          const isOwner = me.role === "owner";
+          const required = isOwner && twofa.required(); // 2FA is the owner's (spec 04 section 2)
           const body: SessionBody = {
-            personId: "owner", displayName: "Owner", role: "owner", csrfToken: session!.csrf,
-            secondFactorPassed: session!.passed || !required, secondFactorRequired: required, secondFactorEnrolled: twofa.enrolled(),
-            personState: "approved", // every session is the owner's until people land (L2.2)
+            personId: me.id, displayName: me.displayName, role: me.role, csrfToken: session!.csrf,
+            secondFactorPassed: !isOwner || session!.passed || !required, secondFactorRequired: required, secondFactorEnrolled: isOwner && twofa.enrolled(),
+            personState: me.state,
           };
           return send(res, 200, body);
         }
@@ -513,10 +761,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case "POST /api/session/logout": {
           const t = cookieToken(req);
           if (t) sessions.delete(hash(t));
-          res.setHeader("Set-Cookie", "sid=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");
+          res.setHeader("Set-Cookie", `${SID}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
           return send(res, 204);
         }
-        case "GET /api/events": return sse(req, res);
+        case "GET /api/events": return sse(req, res, session!.key, session!.person);
         case "GET /api/conversations": return send(res, 200, { conversations: store.conversations() });
         case "GET /api/conversations/:id": {
           const c = store.conversation(id!);
@@ -630,6 +878,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     pendingSignInLinks: () => signInTokens.size,
     async idle() { do { while (pending.size > 0) await Promise.allSettled([...pending]); await router.idle(); } while (pending.size > 0); },
     async stop() {
+      clearInterval(streamCheck);
       for (const s of streams) s.end();
       server.closeAllConnections();
       await new Promise<void>((ok) => server.close(() => ok()));
@@ -637,6 +886,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       sessionStore.close();
       sessions.close();
       twofaStore.close();
+      people.close();
       memory.close();
       delivery.close();
       audit.close();

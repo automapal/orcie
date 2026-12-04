@@ -39,3 +39,19 @@ Settings and data live in `.data/local` (override with `ORCIE_DATA_DIR`): `setti
   read the service token on this machine can remove 2FA.** That is acceptable for your own computer; protect the data folder like
   the machine itself. It is the only way to remove 2FA, also in public mode, and every reset is written to the audit log.
 
+## People and Google sign-in
+
+- **Who is who:** you, the owner, sign in with the one-time link (`./orcie signin`). Everyone else signs in with Google and starts
+  **pending**: they see only a waiting screen until you approve them on the People screen. You can disable someone there; that
+  signs them out and cuts their live connection at once. The Sessions screen lists every sign-in and lets you end any of them.
+- **Your own Google sign-in client:** each install uses its own OAuth client, so nobody else is involved.
+  1. In the Google Cloud console, create a project, then an "OAuth client ID" of type "Web application".
+  2. Under "Authorized redirect URIs", add the address shown in Orcie's Settings (for a local install it is
+     `http://127.0.0.1:<port>/api/auth/google/callback`).
+  3. Paste the client ID and client secret into Settings. The secret is stored in the data folder's credential store and is never
+     shown again.
+- **Linking your own Google account:** in Settings, "Link my Google account" binds your Google account to the owner. After that,
+  a Google sign-in as that account is you, and still asks for your 2FA code. Unlinking is in the same place.
+- `ORCIE_OWNER_EMAIL` (optional, for setups without a screen): the first Google sign-in with that verified email becomes the
+  owner. Accounts are bound by Google's account id, not by email, so a different account with the same email is refused.
+

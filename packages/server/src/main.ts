@@ -46,6 +46,8 @@ const server = await startServer({
   publicMode: env["ORCIE_PUBLIC_MODE"] === "1",
   // Owner 2FA (spec 04 section 2): required once enrolled, or from the start with ORCIE_REQUIRE_2FA=1.
   require2fa: env["ORCIE_REQUIRE_2FA"] === "1",
+  // Optional pre-seed for setups without a screen: the first Google sign-in with this verified email becomes the owner (L2.2).
+  ...(env["ORCIE_OWNER_EMAIL"] ? { ownerEmail: env["ORCIE_OWNER_EMAIL"] } : {}),
   ...(env["ORCIE_SERVER_KEY"] ? { serverKey: env["ORCIE_SERVER_KEY"] } : {}),
   repoDir: resolve(dirname(fileURLToPath(import.meta.url)), "../../.."),
 });

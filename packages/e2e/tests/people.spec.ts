@@ -5,8 +5,7 @@ import { CSRF, PORT, serviceToken, signInAsOwner } from "./helpers";
 // L2.2, people and sessions (spec 04 section 1), scenario 12: disabling a member ends their live stream within seconds.
 // Black box over HTTP against the suite's server. A person other than the owner is signed in with the test control
 // POST /api/test/login {as: "person", email}, which stands in for a Google sign-in (the Google flow itself is checked
-// against a fake issuer in the server's own tests). Written before the server: marked as expected to fail until it lands.
-const PENDING = "L2.2 people server not on main yet";
+// against a fake issuer in the server's own tests). Written before the server, which made them pass.
 
 async function signInAsPerson(ctx: APIRequestContext, email: string) {
   const r = await ctx.post("/api/test/login", { data: { as: "person", email }, headers: { authorization: `Bearer ${serviceToken()}` } });
@@ -38,14 +37,12 @@ test.describe("L2.2 people and sessions, scenario 12", () => {
   test.describe.configure({ mode: "serial" });
 
   test("sign-in methods are open and reveal only whether Google is set up", async ({ request }) => {
-    test.fail(true, PENDING);
     const r = await request.get("/api/auth/methods");
     expect(r.status()).toBe(200);
     expect(await r.json()).toEqual({ google: false });
   });
 
   test("a new person starts pending: only their session and sign-out, everything else 403 pending", async ({ playwright }) => {
-    test.fail(true, PENDING);
     const ctx = await playwright.request.newContext({ baseURL: `http://127.0.0.1:${PORT}` });
     const me = await signInAsPerson(ctx, `pending-${Date.now()}@example.com`);
     expect(me).toMatchObject({ role: "member", personState: "pending" });
@@ -59,7 +56,6 @@ test.describe("L2.2 people and sessions, scenario 12", () => {
   });
 
   test("the owner sees people, approves one, and cannot change their own record", async ({ request, playwright }) => {
-    test.fail(true, PENDING);
     const owner = await signInAsOwner(request);
     const ctx = await playwright.request.newContext({ baseURL: `http://127.0.0.1:${PORT}` });
     const email = `approve-${Date.now()}@example.com`;
@@ -79,7 +75,6 @@ test.describe("L2.2 people and sessions, scenario 12", () => {
   });
 
   test("scenario 12: disabling a member ends their live stream within 5 seconds and signs them out", async ({ request, playwright }) => {
-    test.fail(true, PENDING);
     const owner = await signInAsOwner(request);
     const ctx = await playwright.request.newContext({ baseURL: `http://127.0.0.1:${PORT}` });
     const me = await signInAsPerson(ctx, `disable-${Date.now()}@example.com`);
@@ -104,7 +99,6 @@ test.describe("L2.2 people and sessions, scenario 12", () => {
   });
 
   test("the owner lists sessions and revokes one; its stream ends within 5 seconds", async ({ request, playwright }) => {
-    test.fail(true, PENDING);
     const owner = await signInAsOwner(request);
     const ctx = await playwright.request.newContext({ baseURL: `http://127.0.0.1:${PORT}` });
     const me = await signInAsPerson(ctx, `revoke-${Date.now()}@example.com`);
@@ -127,7 +121,6 @@ test.describe("L2.2 people and sessions, scenario 12", () => {
   });
 
   test("an approved member still gets no owner route: people, sessions, settings, approving or revoking", async ({ request, playwright }) => {
-    test.fail(true, PENDING);
     const owner = await signInAsOwner(request);
     const ctx = await playwright.request.newContext({ baseURL: `http://127.0.0.1:${PORT}` });
     const me = await signInAsPerson(ctx, `member-${Date.now()}@example.com`);

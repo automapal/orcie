@@ -147,7 +147,7 @@ export interface SessionStore {
 }
 
 /** "agent" holds each agent's own platform token (spec 02.5); it is not a provider token and never leaves its own container. */
-export type CredentialKind = "provider" | "connector" | "agent";
+export type CredentialKind = "provider" | "connector" | "agent" | "signin";
 
 /** Platform credentials (provider tokens, connector credentials); not the owner's vault (D25). */
 export interface CredentialStore {
