@@ -112,7 +112,8 @@ export type StreamEvent =
    */
   | (Base & { readonly type: "message"; readonly message: MessageView; readonly thread?: ThreadSummary })
   | (Base & { readonly type: "conversation"; readonly conversationId: string; readonly unread: number })
-  | (Base & { readonly type: "agent"; readonly agentId: string; readonly status: AgentStatus })
+  /** Sent when the status or the set of conversations it works in changes. `workingIn` as on AgentView. Live only, not replayed. */
+  | (Base & { readonly type: "agent"; readonly agentId: string; readonly status: AgentStatus; readonly workingIn?: readonly string[] })
   /**
    * Typing indicator: an agent started or stopped working in a conversation. Transient, not
    * stored. Goes through the same per-viewer filter as messages: nobody is told about an

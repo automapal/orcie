@@ -1,7 +1,8 @@
 // Pure message rules. No I/O, no clock (docs/ARCHITECTURE.md section 11).
 import { FORBIDDEN_POST_FIELDS, POST_MESSAGE_FIELDS, isValidId, isValidSeq, type PostMessageBody } from "@orcie/contract";
 
-export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
+/** `code` and `field`, when set, are stable for clients; `error` is for people and may change. */
+export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string; code?: string; field?: string };
 
 export const MEMBER_TEXT_MAX = 8000;
 

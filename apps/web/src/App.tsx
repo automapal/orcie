@@ -3,7 +3,7 @@ import { SignedOutError, type Api, type ProviderInfo } from "./api";
 import { agentRole, formatResources, resourcesOf } from "./agentInfo";
 import { ChatHeader } from "./ChatHeader";
 import { ActivityRow } from "./ActivityRow";
-import { pageTitle, workingByStatus, workingPlace, type StatusAgent } from "./status";
+import { pageTitle, workingByStatus, workingPlaces, type StatusAgent } from "./status";
 import { Composer } from "./Composer";
 import { CreateAgentForm } from "./CreateAgentForm";
 import { CreateRoomForm } from "./CreateRoomForm";
@@ -186,7 +186,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const agentsLive = useMemo(() => allAgents.map((a) => ({ ...a, status: state.agents[a.id] ?? a.status })), [allAgents, state.agents]);
   const workingIn = useMemo(() => {
     const set = new Set(Object.entries(state.typing).filter(([, ids]) => ids.length > 0).map(([cid]) => cid));
-    for (const a of agentsLive) { const at = workingPlace(a as StatusAgent); if (at) set.add(at); }
+    for (const a of agentsLive) for (const at of workingPlaces(a as StatusAgent)) set.add(at);
     return set;
   }, [state.typing, agentsLive]);
   // The server marks a conversation read when its messages are fetched. A message that lands while

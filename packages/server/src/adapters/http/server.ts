@@ -77,7 +77,9 @@ const MIME: Record<string, string> = {
 };
 const BODY_LIMIT = 64 * 1024;
 const REPLAY_WINDOW = 1000;
-const agentViewOf = (a: AgentRow, status: AgentView["status"], lastReplyAt: string | undefined): AgentView => ({ id: a.id, name: a.name, kind: "container", providerId: a.providerId, model: a.model, status, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile });
+const agentViewOf = (a: AgentRow, status: AgentView["status"], lastReplyAt: string | undefined, workingIn: readonly string[] = []): AgentView => ({ id: a.id, name: a.name, kind: "container", providerId: a.providerId, model: a.model, status, workingIn, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile });
+/** A 400 body: the text, plus a stable code and field when the parser gave them. */
+const refusal = (p: { error: string; code?: string; field?: string }) => ({ error: p.error, ...(p.code ? { code: p.code } : {}), ...(p.field ? { field: p.field } : {}) });
 const LOCAL_SIGNIN: RoutePolicy = { method: "GET", pattern: "/api/local-signin", access: "local" };
 const MINT_LINK: RoutePolicy = { method: "POST", pattern: "/api/local-signin/new", access: "local" };
 const SIGNIN_TTL_MS = 10 * 60_000;
@@ -147,7 +149,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   });
   const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring);
   // An agent as the API shows it: its live status from the router and the time of its last reply.
-  const agentView = (a: AgentRow): AgentView => agentViewOf(a, router.status(a.id), store.lastReplyAt(a.id));
+  const agentView = (a: AgentRow): AgentView => agentViewOf(a, router.status(a.id), store.lastReplyAt(a.id), router.workingIn(a.id));
   const router = createRouter({ store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
   const registry = createRouteRegistry();
   for (const p of M1_ROUTES) registry.register(p);
@@ -476,7 +478,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
           const parsed = parseCreateAgent(body.value, providers.ids(), hostSize);
-          if (!parsed.ok) return send(res, 400, { error: parsed.error });
+          if (!parsed.ok) return send(res, 400, refusal(parsed));
           if (store.agents().some((a) => agentNameKey(a.name) === agentNameKey(parsed.value.name))) return send(res, 409, { error: "an agent with that name exists", code: "name_taken" });
           // Its own status per cap, so a client can tell "limit reached" from a bad body: 409 full, 429 too many this hour.
           const capped = hireCapHit(store, clock.now(), opts.hireCaps);
@@ -493,7 +495,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
           const parsed = parseUpdateAgent(body.value);
-          if (!parsed.ok) return send(res, 400, { error: parsed.error });
+          if (!parsed.ok) return send(res, 400, refusal(parsed));
           const updated = store.updateProfile(id!, parsed.value.profile);
           if (!updated) return notFound(res);
           audit.record({ kind: "agent.profile_changed", agentId: id!, detail: `fields: ${Object.keys(parsed.value.profile).join(", ") || "none"}` }, clock.now());

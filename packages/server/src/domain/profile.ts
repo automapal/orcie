@@ -16,7 +16,7 @@ export function parseProfile(raw: unknown): Parsed<Partial<AgentProfile>> {
     const v = o[k];
     const f = k as (typeof FIELDS)[number];
     if (typeof v !== "string") return { ok: false, error: `profile.${f} must be text` };
-    if ([...v].length > PROFILE_LIMITS[f]) return { ok: false, error: `profile.${f} must be at most ${PROFILE_LIMITS[f]} characters` };
+    if ([...v].length > PROFILE_LIMITS[f]) return { ok: false, error: `profile.${f} must be at most ${PROFILE_LIMITS[f]} characters`, code: "profile_too_long", field: f };
     out[f] = v;
   }
   return { ok: true, value: out };

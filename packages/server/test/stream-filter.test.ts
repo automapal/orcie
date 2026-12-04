@@ -27,6 +27,9 @@ describe("stream filter (web-ui design §8, §9)", () => {
     expect(canSend(member, { type: "agent", agentId: "ada", status: "working" })).toBe(true);
     expect(canSend(member, { type: "agent", agentId: "bo", status: "working" })).toBe(false);
     expect(canSend(member, { type: "agent", agentId: "ada", status: "working", conversationId: "dm-ada" })).toBe(false);
+    expect(canSend(member, { type: "agent", agentId: "ada", status: "working", workingIn: ["room-a"] })).toBe(true);
+    expect(canSend(member, { type: "agent", agentId: "ada", status: "working", workingIn: ["room-a", "dm-ada"] })).toBe(false);
+    expect(canSend(member, { type: "agent", agentId: "ada", status: "working", workingIn: "room-a" })).toBe(false);
   });
   it("denies unknown or malformed events to members", () => {
     expect(canSend(member, { type: "something-new", conversationId: "room-a" })).toBe(false);

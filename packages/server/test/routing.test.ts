@@ -542,6 +542,24 @@ describe("agent status (web-ui design §8.2)", () => {
     expect(statuses.at(-1)).toBe("idle");
     expect(statuses.filter((s) => s === "idle")).toHaveLength(1);
   });
+  it("names where it works: workingIn on every agent event and from router.workingIn, [] when idle", async () => {
+    const { ada, room } = world();
+    const seen: any[] = [];
+    let during: string[] = [];
+    store.onEvent((_id, json) => { const e = JSON.parse(json); if (e.type === "agent" && e.agentId === "ada") seen.push(e); });
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    script = async () => { await held; return "ok"; };
+    owner(ada.dmId, "one"); owner(room.id, "Ada, two");
+    await new Promise((r) => setTimeout(r, 30));
+    during = router.workingIn("ada");
+    release(); await router.idle();
+    expect(during).toEqual([ada.dmId, room.id].sort());
+    expect(seen[0]).toMatchObject({ status: "working", workingIn: [expect.any(String)] });
+    expect(seen.some((e) => e.workingIn.length === 2)).toBe(true);
+    expect(seen.at(-1)).toMatchObject({ status: "idle", workingIn: [] });
+    expect(router.workingIn("ada")).toEqual([]);
+  });
 });
 
 describe("stop (web-ui design §8.4, spec 01.9)", () => {

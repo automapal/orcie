@@ -43,8 +43,12 @@ export function canSend(viewer: Viewer, event: Record<string, unknown>): boolean
     case "agent": {
       const aid = str(event["agentId"]);
       if (aid === undefined || !viewer.sharesAgent(aid)) return false;
-      const cid = event["conversationId"]; // agent events carry none today; one they cannot see would leak it
-      return cid === undefined || (typeof cid === "string" && viewer.canSeeConversation(cid));
+      // A conversation they cannot see must not be named. Until members get their own trimmed copy, any such id withholds the event.
+      const cid = event["conversationId"];
+      if (cid !== undefined && (typeof cid !== "string" || !viewer.canSeeConversation(cid))) return false;
+      const where = event["workingIn"];
+      if (where === undefined) return true;
+      return Array.isArray(where) && where.every((c) => typeof c === "string" && viewer.canSeeConversation(c));
     }
     case "session-revoked":
     case "resync":

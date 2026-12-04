@@ -19,6 +19,8 @@ export interface AgentView {
   readonly providerId: string;
   readonly model: string;
   readonly status: AgentStatus;
+  /** Conversations where a turn of this agent is running now, sorted; [] when not working. Live state, never replayed. */
+  readonly workingIn: readonly string[];
   /** When the agent last posted a message; absent if never (missing means null, D28 wire rule). */
   readonly lastReplyAt?: string;
   readonly role: AgentRole;
@@ -88,3 +90,6 @@ export interface ProviderListBody { readonly providers: readonly ProviderView[] 
  * status; 429 is hire_rate. The `error` text next to it is for people and may change.
  */
 export type AgentCreateRefusal = "name_taken" | "agent_limit" | "hire_rate";
+
+/** 400 on POST /api/agents or PATCH /api/agents/:id when a profile field is too long: `{ error, code: "profile_too_long", field }`. */
+export type ProfileRefusal = { readonly code: "profile_too_long"; readonly field: keyof AgentProfile };

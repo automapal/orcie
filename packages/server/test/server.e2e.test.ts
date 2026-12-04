@@ -628,6 +628,11 @@ describe("agent profiles over HTTP (spec 02.3)", () => {
     for (const bad of [{ profile: { role: "X" }, name: "Y" }, { profile: { role: "X", model: "m" } }, { profile: { role: "x".repeat(61) } }, { profile: { instructions: "i".repeat(4001) } }, {}])
       expect((await patch("/api/agents/pia", bad, s)).status, JSON.stringify(bad).slice(0, 60)).toBe(400);
     expect((await patch("/api/agents/nobody", { profile: { role: "X" } }, s)).status).toBe(404);
+    const long = await patch("/api/agents/pia", { profile: { description: "d".repeat(201) } }, s);
+    expect(await j(long)).toMatchObject({ code: "profile_too_long", field: "description" });
+    const longCreate = await post("/api/agents", { name: "Long", providerId: "fake", profile: { role: "r".repeat(61) } }, s);
+    expect(longCreate.status).toBe(400);
+    expect(await j(longCreate)).toMatchObject({ code: "profile_too_long", field: "role" });
     expect((await agentOf(s, "pia")).profile.role).toBe("Writer");
   });
 
@@ -667,6 +672,10 @@ describe("agent profiles over HTTP (spec 02.3)", () => {
     expect(agents.find((a: any) => a.id === "writer").profile).toEqual({ role: "Writer", description: "drafts short, clear product copy", instructions: "" });
     expect(agents.some((a: any) => a.id === "bad")).toBe(false);
     expect(agents.find((a: any) => a.id === "hr").profile.role).toBe("");
+    // The owner can brief HR itself; only HR has no way to.
+    const edit = await fetch(`${s3.url}/api/agents/hr`, { method: "PATCH", headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, body: JSON.stringify({ profile: { role: "Hiring lead" } }) });
+    expect(edit.status).toBe(200);
+    expect((await j(edit)).profile.role).toBe("Hiring lead");
     const turns = (await j(await fetch(`${s3.url}/api/test/turns`, { headers: auth }))).turns;
     expect(turns.at(-1).toolResults.map((r: any) => r.ok)).toEqual([true, false, false]);
     await s3.stop();

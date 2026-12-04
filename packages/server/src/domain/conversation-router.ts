@@ -35,12 +35,19 @@ export interface Router {
   stop(agentId: string): boolean;
   /** "working" while any turn of the agent runs, else "idle" (web-ui design §8.2). */
   status(agentId: string): "idle" | "working";
+  /** The conversations where the agent has a turn running now, sorted; [] when idle. */
+  workingIn(agentId: string): string[];
 }
 
 export function createRouter(d: RouterDeps): Router {
   // Tainted turns in flight per agent (D30): while any is running, that agent's gated tools are refused in every turn.
   const taintedInFlight = new Map<string, number>();
-  const running = new Map<string, number>(); // agent -> turns running now, across its conversations
+  const running = new Map<string, Map<string, number>>(); // agent -> conversation -> turns running there now
+  const workingIn = (agentId: string) => [...(running.get(agentId)?.keys() ?? [])].sort();
+  const publishStatus = (agentId: string) => {
+    const where = workingIn(agentId);
+    d.store.publishEvent({ type: "agent", agentId, status: where.length > 0 ? "working" : "idle", workingIn: where });
+  };
   const aborts = new Map<string, Set<AbortController>>(); // agent -> its running turns, for Stop
   const agentTainted = (agentId: string) => (taintedInFlight.get(agentId) ?? 0) > 0;
   const gate = createToolGate({ clock: d.clock, audit: d.audit, agentTainted, ...(d.toolLimits ? { limits: d.toolLimits } : {}) });
@@ -77,9 +84,10 @@ export function createRouter(d: RouterDeps): Router {
     const abort = new AbortController();
     if (!aborts.has(agentId)) aborts.set(agentId, new Set());
     aborts.get(agentId)!.add(abort);
-    const runningNow = (running.get(agentId) ?? 0) + 1;
-    running.set(agentId, runningNow);
-    if (runningNow === 1) d.store.publishEvent({ type: "agent", agentId, status: "working" });
+    if (!running.has(agentId)) running.set(agentId, new Map());
+    const here = running.get(agentId)!;
+    here.set(conversationId, (here.get(conversationId) ?? 0) + 1);
+    if (here.get(conversationId) === 1) publishStatus(agentId); // working, or working in one more conversation
     try {
       await d.containers?.ensure(agentId); // recreates a missing or outdated container before the turn (02.4)
       // The profile goes into the system instructions (spec 02.3). A session made under another profile is not resumed, so an
@@ -148,8 +156,14 @@ export function createRouter(d: RouterDeps): Router {
     } finally {
       d.store.publishEvent({ type: "typing", conversationId, agentId, on: false });
       aborts.get(agentId)?.delete(abort);
-      const left = (running.get(agentId) ?? 1) - 1;
-      if (left <= 0) { running.delete(agentId); d.store.publishEvent({ type: "agent", agentId, status: "idle" }); } else running.set(agentId, left);
+      const where = running.get(agentId);
+      const left = (where?.get(conversationId) ?? 1) - 1;
+      if (left > 0) where?.set(conversationId, left);
+      else {
+        where?.delete(conversationId);
+        if (where && where.size === 0) running.delete(agentId);
+        publishStatus(agentId); // idle, or working in one conversation fewer
+      }
     }
   }
 
@@ -191,7 +205,8 @@ export function createRouter(d: RouterDeps): Router {
       d.audit.record({ kind: "agent.stopped", agentId, detail: live.length > 0 ? `cancelled ${live.length} turn(s)` : "nothing was running" }, d.clock.now());
       return live.length > 0;
     },
-    status: (agentId: string) => ((running.get(agentId) ?? 0) > 0 ? "working" : "idle"),
+    status: (agentId: string) => (running.has(agentId) ? "working" : "idle"),
+    workingIn,
     onMessage,
     post(agentId, conversationId, text, tainted = false) {
       if (!d.delivery.members(conversationId).some((a) => a.id === agentId)) return false;

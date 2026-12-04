@@ -30,14 +30,22 @@ export function pageTitle(unread: number, open: Pick<ConversationView, "kind" | 
 // Agents working in a conversation according to their status, not typing (typing is not replayed,
 // so after a reload status is all we have). `workingIn`, when the server sends it, says where; an
 // agent without it is placed in its own DM.
-export interface StatusAgent { readonly id: string; readonly status: AgentStatus | string; readonly dmId?: string | undefined; readonly workingIn?: string | undefined }
+export interface StatusAgent { readonly id: string; readonly status: AgentStatus | string; readonly dmId?: string | undefined; readonly workingIn?: readonly string[] | string | undefined }
+
+/** Every conversation the agent works in now: the server's `workingIn` list, else its own DM. */
+export function workingPlaces(a: StatusAgent): string[] {
+  if (uiStatus(a.status) !== "working") return [];
+  const w = a.workingIn;
+  if (typeof w === "string") return [w];
+  if (w && w.length > 0) return [...w];
+  return a.dmId ? [a.dmId] : [];
+}
 
 export function workingPlace(a: StatusAgent): string | undefined {
-  if (uiStatus(a.status) !== "working") return undefined;
-  return a.workingIn ?? a.dmId;
+  return workingPlaces(a)[0];
 }
 
 export function workingByStatus(agents: readonly StatusAgent[], conversationId: string | undefined): string[] {
   if (!conversationId) return [];
-  return agents.filter((a) => workingPlace(a) === conversationId).map((a) => a.id);
+  return agents.filter((a) => workingPlaces(a).includes(conversationId)).map((a) => a.id);
 }
