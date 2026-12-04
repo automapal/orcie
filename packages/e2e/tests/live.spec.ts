@@ -112,9 +112,7 @@ test("an activity summary never carries message text or remembered text", async 
 
 // Lead's decision on QA's point 2: typing, agent status and activity are live state, not history. They must not be
 // written to the replayable event log, or a client resuming from before a turn replays stale "working" and old tool calls.
-// Known defect at b0fb279 (publishEvent stores them in the events table): marked as failing until fixed; remove test.fail then.
 test("a resuming client gets messages replayed, but no typing, agent status or activity", async ({ request }) => {
-  test.fail(true, "live state is still written to the replayable event log (QA finding on b0fb279)");
   const cookie = await cookieOf(request);
   const from = await maxEventId(cookie);
   await control("POST", "/api/test/script", { replies: [{ text: "ok", tools: [{ name: "remember", args: { text: "x" } }] }] });
