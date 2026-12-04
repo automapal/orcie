@@ -99,3 +99,61 @@ test("HR's hire_agent gets the same refusal as a tool error with the code first,
   expect(t.toolResults![0]!.out).toMatch(/^.{0,40}provider_not_signed_in/);
   expect((await agents(request)).some((a) => a.name === name)).toBe(false);
 });
+
+// P0b reset (b) (2151b3b, built in eedba06): only the provider's own "model not found" code moves an agent to its provider's
+// default model, with one agent.model_reset audit row and one note in its DM; a transient failure never touches the model, and
+// a second "model not found" on the default adds nothing.
+test("model reset: transient keeps the model; model_not_found moves to the default once, with one audit row and one DM note", async ({ request }) => {
+  type Msg = { senderId: string; text: string };
+  const msgs = async (id: string) => ((await (await request.get(`/api/conversations/${id}/messages`)).json()) as { messages: Msg[] }).messages;
+  const resets = async (id: string) => ((await (await request.get("/api/audit?kind=agent.model_reset&limit=500")).json()).entries as Array<{ agentId?: string }>).filter((e) => e.agentId === id).length;
+  const name = `Pmr${letters()}`;
+  const h = await request.post("/api/agents", { data: { name, providerId: "fake", model: "opus" }, headers: { [CSRF]: csrf } });
+  expect(h.status(), await h.text()).toBe(201);
+  const a = (await h.json()) as Agent & { dmId: string };
+  made.push(a);
+  const model = async () => (await agents(request)).find((x) => x.id === a.id)!.model;
+  expect(await model()).toBe("opus");
+  const say = async (text: string) => {
+    const r = await request.post(`/api/conversations/${a.dmId}/messages`, { data: { text, clientMessageId: `pr-${Date.now()}-${letters()}` }, headers: { [CSRF]: csrf } });
+    expect(r.ok(), await r.text()).toBe(true);
+  };
+  const systemCount = async () => (await msgs(a.dmId)).filter((m) => m.senderId === "system").length;
+
+  // Transient: a notice, and nothing else changes.
+  let sys = await systemCount();
+  expect((await control("POST", "/api/test/script", { replies: [{ fail: "transient" }] })).status).toBe(200);
+  await say("one");
+  await expect.poll(systemCount, { timeout: 15_000 }).toBeGreaterThan(sys);
+  expect(await model()).toBe("opus");
+  expect(await resets(a.id)).toBe(0);
+
+  // model_not_found: moved to the default, one audit row, one DM note naming both models.
+  sys = await systemCount();
+  expect((await control("POST", "/api/test/script", { replies: [{ fail: "model_not_found" }] })).status).toBe(200);
+  await say("two");
+  await expect.poll(model, { timeout: 15_000 }).toBe("fake-default");
+  expect(await resets(a.id)).toBe(1);
+  const notes = (await msgs(a.dmId)).filter((m) => m.senderId === "system" && m.text.includes("no longer exists at its provider"));
+  expect(notes.length).toBe(1);
+  expect(notes[0]!.text).toContain("opus");
+  expect(notes[0]!.text).toContain("fake-default");
+
+  // The next turn runs on the default.
+  expect((await control("POST", "/api/test/reset")).status).toBe(200);
+  expect((await control("POST", "/api/test/script", { replies: ["ok"] })).status).toBe(200);
+  await say("three");
+  await expect.poll(async () => (await turns()).filter((t) => t.agentId === a.id).length, { timeout: 15_000 }).toBeGreaterThan(0);
+  expect(((await turns()).filter((t) => t.agentId === a.id).at(-1) as Turn & { model?: string }).model).toBe("fake-default");
+
+  // A second model_not_found, already on the default: no new row, no new note.
+  // (Its notice repeats an earlier one and is deduplicated, so wait for the agent's next good turn instead: turns run in order.)
+  expect((await control("POST", "/api/test/reset")).status).toBe(200);
+  expect((await control("POST", "/api/test/script", { replies: [{ fail: "model_not_found" }, "ok"] })).status).toBe(200);
+  await say("four");
+  await say("five");
+  await expect.poll(async () => (await turns()).filter((t) => t.agentId === a.id).length, { timeout: 15_000 }).toBeGreaterThan(0);
+  expect(await model()).toBe("fake-default");
+  expect(await resets(a.id)).toBe(1);
+  expect((await msgs(a.dmId)).filter((m) => m.senderId === "system" && m.text.includes("no longer exists at its provider")).length).toBe(1);
+});
