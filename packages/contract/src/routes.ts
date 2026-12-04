@@ -87,6 +87,13 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "DELETE", pattern: "/api/peers/:id", access: "owner" },
   { method: "GET", pattern: "/api/peers", access: "owner" },
   { method: "GET", pattern: "/api/peers/listener", access: "owner" },
+  { method: "GET", pattern: "/api/agents/:id/browser", access: "owner" },
+  { method: "POST", pattern: "/api/agents/:id/browser/take", access: "owner" },
+  { method: "POST", pattern: "/api/agents/:id/browser/release", access: "owner" },
+  { method: "POST", pattern: "/api/agents/:id/browser/type", access: "owner" },
+  { method: "POST", pattern: "/api/agents/:id/browser/restart", access: "owner" },
+  { method: "GET", pattern: "/api/agents/:id/browser/screenshot", access: "owner" },
+  { method: "GET", pattern: "/api/agents/:id/browser/live", access: "owner" },
   /** External agents (spec 07.5, milestone X). */
   { method: "POST", pattern: "/api/agents/external", access: "owner" },
   { method: "POST", pattern: "/api/agents/:id/token", access: "owner" },

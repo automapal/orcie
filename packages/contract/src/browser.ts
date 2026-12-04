@@ -1,0 +1,74 @@
+// The owner's view of an agent's browser (agent-browser B3 and B4). Every route is owner only; writes need CSRF and a session
+// that passed 2FA, and are audited. Members never see a browser. 404 for an unknown agent, 409 `browser_off` when the agent has
+// no browser on, 503 `browser_down` when its sidecar does not answer.
+//
+// GET  /api/agents/:id/browser                -> BrowserView.
+// POST /api/agents/:id/browser/take      {}   -> BrowserView. The owner holds control: the sidecar refuses the agent everything
+//                                                but reads (screenshots, DOM and accessibility trees); input, navigation, tabs
+//                                                and page scripts are refused. Audited browser.take.
+// POST /api/agents/:id/browser/release {note?} -> BrowserView. Control goes back to the agent; `note` (at most
+//                                                BROWSER_LIMITS.noteMax, plain text) reaches the agent with the hand-back.
+//                                                Audited browser.release (without the note's text).
+// POST /api/agents/:id/browser/type {text, submit?} -> {ok: true}. Types into the focused field; only while the owner holds
+//                                                control (409 `not_holding`). For a phone, where the live view has no keyboard.
+// POST /api/agents/:id/browser/restart  {}    -> BrowserView. Restarts Chromium (the profile stays); control returns to the agent.
+// GET  /api/agents/:id/browser/screenshot     -> image/png, `cache-control: no-store`. The fallback when the live view fails;
+//                                                the page polls it every BROWSER_LIMITS.screenshotEveryMs.
+// GET  /api/agents/:id/browser/live           -> WebSocket (same origin; the server checks the session cookie and Origin),
+//                                                subprotocol "binary". Raw RFB (VNC) both ways, relayed by the server over
+//                                                `docker exec`; no port is published and VNC has no password of its own.
+//                                                **View-only unless the owner holds control:** the server drops the page's key,
+//                                                pointer and clipboard messages (RFB client types 4, 5, 6) while the agent holds
+//                                                control, so the page must not rely on its own state. At most one live view per
+//                                                agent per session; a second closes the first (code 4001).
+//
+// Owner stream: an event `browser` {agentId, BrowserState} whenever the state changes (polled about every 2 s, spec 07.1).
+// Members get nothing.
+
+/** Who drives the browser now. */
+export type BrowserHolder = "agent" | "owner";
+
+export interface BrowserState {
+  /** A page command in the last 60 s, the owner holding control, or a pending help request (spec 07.1). */
+  readonly active: boolean;
+  readonly holder: BrowserHolder;
+  /** When control last changed hands. */
+  readonly since: string;
+  /** B4: the agent asked for help (request_browser_help) and is waiting; `helpReason` is its reason, untrusted text. */
+  readonly helpPending: boolean;
+  readonly helpReason?: string;
+  /** The current page's host and title only (never the URL: a query string can hold a token). Untrusted text. */
+  readonly host?: string;
+  readonly title?: string;
+  /** Increases each time the browser becomes active after being idle; the inline view attaches to one session. */
+  readonly session: number;
+}
+
+export interface BrowserView extends BrowserState {
+  readonly agentId: string;
+  /** False while the sidecar is starting or stopped. */
+  readonly running: boolean;
+}
+
+export interface BrowserReleaseBody { readonly note?: string }
+export interface BrowserTypeBody { readonly text: string; readonly submit?: boolean }
+
+export const BROWSER_LIMITS = {
+  noteMax: 1000,
+  typeMax: 10_000,
+  helpReasonMax: 500,
+  /** Screenshot fallback refresh. */
+  screenshotEveryMs: 3_000,
+  /** A session collapses to "browser session ended" after two quiet checks (never while the owner holds control). */
+  quietChecks: 2,
+} as const;
+
+/** WebSocket close code when a newer live view of the same agent replaces this one. */
+export const BROWSER_LIVE_REPLACED = 4001;
+
+export type BrowserRefusal = "browser_off" | "browser_down" | "not_holding" | "bad_body";
+
+// B4, the agent's side (platform tool, not an HTTP route): request_browser_help {reason} marks help pending, notifies the owner
+// in the conversation of the agent's current turn with "Take control", and waits until the owner hands back (the note is the
+// tool's result) or cancels. Refused during a tainted turn (spec 07.1, 07.8); every browser call taints the turn, so the agent
+// asks before it browses in that turn, or in its next turn.
