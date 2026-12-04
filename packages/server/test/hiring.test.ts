@@ -49,7 +49,7 @@ beforeEach(() => {
     },
   };
   const providers = createProviderRegistry(); providers.register(provider);
-  const hiring = createHiring({ store, providerIds: () => providers.ids(), host: HOST, audit, clock, started: (id) => started.push(id) });
+  const hiring = createHiring({ store, providerIds: () => providers.ids(), signedIn: async () => true, host: HOST, audit, clock, started: (id) => started.push(id) });
   const tools = createToolHandlers(memory, clock, (a, c, t, taint) => router.post(a, c, t, taint), hiring);
   router = createRouter({ store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, onError: () => {} });
 });
@@ -165,24 +165,38 @@ describe("HR hiring: each guard holds on its own (QA)", () => {
     expect(store.agents().map((a) => a.id).sort()).toEqual(["echo", "hr"]);
   });
 
-  it("the guard refuses HR outside its own DM even when a turn is marked owner-only", () => {
+  it("the guard refuses HR outside its own DM even when a turn is marked owner-only", async () => {
     const hr = store.ensureHr("fake");
     const other = store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
-    const hiring = createHiring({ store, providerIds: () => ["fake"], host: HOST, audit, clock });
+    const hiring = createHiring({ store, providerIds: () => ["fake"], signedIn: async () => true, host: HOST, audit, clock });
     const call = (conversationId: string) => hiring.call({ agentId: hr.id, conversationId, tainted: false, ownerOnly: true }, "hire_agent", { name: "Nope" });
     expect(() => call(other.dmId)).toThrow();
     expect(store.agent("nope")).toBeUndefined();
-    expect(() => call(hr.dmId)).not.toThrow();
+    await expect(call(hr.dmId)).resolves.toMatch(/hired Nope/);
     expect(store.agent("nope")).toBeDefined();
   });
 
   it("the guard refuses a turn not marked owner-only, whatever the caller passes", () => {
     const hr = store.ensureHr("fake");
-    const hiring = createHiring({ store, providerIds: () => ["fake"], host: HOST, audit, clock });
+    const hiring = createHiring({ store, providerIds: () => ["fake"], signedIn: async () => true, host: HOST, audit, clock });
     for (const ctx of [{ ownerOnly: false }, {}, { ownerOnly: "true" as unknown as boolean }]) {
       expect(() => hiring.call({ agentId: hr.id, conversationId: hr.dmId, tainted: false, ...ctx }, "create_room", { title: "t", agentIds: [] })).toThrow();
     }
     expect(store.conversations().some((c) => c.title === "t")).toBe(false);
+  });
+});
+
+describe("P0 in HR's hire", () => {
+  it("refuses a provider that isn't signed in, and a model that isn't the provider's, with the code first; nothing is hired", async () => {
+    const hr = store.ensureHr("claude");
+    const ctx = { agentId: hr.id, conversationId: hr.dmId, tainted: false, ownerOnly: true };
+    const out = createHiring({ store, providerIds: () => ["claude"], signedIn: async () => false, host: HOST, audit, clock });
+    await expect(out.call(ctx, "hire_agent", { name: "Cy", model: "haiku" })).rejects.toThrow(/^provider_not_signed_in: /);
+    const on = createHiring({ store, providerIds: () => ["claude"], signedIn: async () => true, host: HOST, audit, clock });
+    await expect(Promise.resolve().then(() => on.call(ctx, "hire_agent", { name: "Cy", model: "gpt-5" }))).rejects.toThrow(/^model_not_for_provider: /);
+    expect(store.agent("cy")).toBeUndefined();
+    await expect(on.call(ctx, "hire_agent", { name: "Cy", model: "haiku" })).resolves.toMatch(/hired Cy/);
+    expect(store.agent("cy")?.model).toBe("haiku");
   });
 });
 

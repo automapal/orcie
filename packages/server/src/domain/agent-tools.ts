@@ -35,7 +35,7 @@ const oneLine = (s: string) => flatten(s).slice(0, 600);
 
 /** HR's tools (spec 02.3): the platform decides who may use them; see domain/hiring.ts. */
 export interface HiringTools {
-  call(ctx: ToolContext, name: "hire_agent" | "create_room", args: unknown): string;
+  call(ctx: ToolContext, name: "hire_agent" | "create_room", args: unknown): string | Promise<string>;
 }
 
 const obj = (v: unknown, keys: readonly string[]): Record<string, unknown> => {

@@ -31,6 +31,8 @@ import { loadPeerIdentity } from "../peer-identity.js";
 import { createPeerLink, type PeerLink } from "../peer-link.js";
 import { allowedExternalHost, startExternalApi, type ExternalApi } from "./external-api.js";
 import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
+import { PROVIDERS, defaultModel } from "@orcie/contract";
+import { PROVIDER_FIXED, checkModelFor, crossProviderModels, providerNotSignedIn, touchesProvider } from "../../domain/provider-models.js";
 import { BROWSER_LIMITS, BROWSER_LIVE_REPLACED, type BrowserHolder, type BrowserState } from "@orcie/contract";
 import { acceptUpgrade, refuseUpgrade, type WsConn } from "./ws.js";
 import { RfbClientFilter } from "../../domain/rfb-filter.js";
@@ -289,8 +291,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     store: twofaStore, clock, audit, alwaysRequired: opts.require2fa === true, // public mode will also require it; it is refused at start until L2.5
     key: openServerKey({ dataDir: opts.dataDir, ...(opts.serverKeyPath ? { path: opts.serverKeyPath } : {}), ...(opts.serverKey ? { envKey: opts.serverKey } : {}), ...(opts.repoDir ? { repoDir: opts.repoDir } : {}) }),
   });
+  /** P0: a provider the owner has signed in to on this server (fails closed: unknown or not signed in is false). */
+  const providerSignedIn = async (providerId: string) => providerId === EXTERNAL_PROVIDER || (await providers.resolve(providerId).catch(() => ({ ok: false as const }))).ok;
   const hiring = createHiring({
-    store, providerIds: () => providers.ids(), host: hostSize, audit, clock, ...(opts.hireCaps ? { caps: opts.hireCaps } : {}),
+    store, providerIds: () => providers.ids(), signedIn: providerSignedIn, host: hostSize, audit, clock, ...(opts.hireCaps ? { caps: opts.hireCaps } : {}),
     started: (id) => {
       if (!opts.containers) return;
       const p = opts.containers.ensure(id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
@@ -1208,14 +1212,21 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           return send(res, 200, { agentIds: external.deny(a.id) });
         }
         case "GET /api/resources": return send(res, 200, hostView(await engineSize()));
-        case "GET /api/models": return send(res, 200, { models: AGENT_MODELS });
+        case "GET /api/models": {
+          const groups = await Promise.all(Object.entries(PROVIDERS).map(async ([pid, p]) => ({ id: pid, name: p.name, signedIn: providers.ids().includes(pid) && await providerSignedIn(pid), models: p.models, defaultModel: p.models[0]! })));
+          return send(res, 200, { providers: groups, models: AGENT_MODELS });
+        }
         case "PUT /api/agents/:id/resources": {
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_resources" });
           const a = store.agents().find((x) => x.id === id);
           if (!a) return notFound(res);
           if (a.providerId === EXTERNAL_PROVIDER) return send(res, 409, { error: "an external agent has no container", code: "no_container" });
-          const checked = checkResourceChange(body.value, await engineSize(), AGENT_MODELS);
+          if (touchesProvider(body.value)) return send(res, 400, PROVIDER_FIXED);
+          // P0: the model must be one of the agent's own provider's (a test provider without a built-in list keeps Claude's).
+          const bodyModel = typeof body.value === "object" && body.value !== null ? (body.value as Record<string, unknown>)["model"] : undefined;
+          if (typeof bodyModel === "string") { const wrong = checkModelFor(a.providerId, bodyModel); if (wrong) return send(res, 400, wrong); }
+          const checked = checkResourceChange(body.value, await engineSize(), PROVIDERS[a.providerId]?.models ?? AGENT_MODELS);
           if (!checked.ok) return send(res, 400, { error: checked.error, code: "bad_resources" });
           const next = { cpus: checked.value.cpus ?? a.cpus, memoryMb: checked.value.memoryMb ?? a.memoryMb, model: checked.value.model ?? a.model };
           const limitsChanged = next.cpus !== a.cpus || next.memoryMb !== a.memoryMb;
@@ -1264,11 +1275,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const parsed = parseCreateAgent(body.value, providers.ids(), hostSize);
           if (!parsed.ok) return send(res, 400, refusal(parsed));
           if (parsed.value.browser === true && !browserAvailable) return send(res, 409, BROWSER_HELD);
+          // P0: a model of the chosen provider's, and a provider the owner has signed in to.
+          const hireModel = parsed.value.model ?? defaultModel(parsed.value.providerId) ?? parsed.value.providerId;
+          const wrongModel = checkModelFor(parsed.value.providerId, hireModel);
+          if (wrongModel) return send(res, 400, wrongModel);
+          if (!(await providerSignedIn(parsed.value.providerId))) return send(res, 400, providerNotSignedIn(parsed.value.providerId));
           if (store.agents().some((a) => agentNameKey(a.name) === agentNameKey(parsed.value.name))) return send(res, 409, { error: "an agent with that name exists", code: "name_taken" });
           // Its own status per cap, so a client can tell "limit reached" from a bad body: 409 full, 429 too many this hour.
           const capped = hireCapHit(store, clock.now(), opts.hireCaps);
           if (capped) { audit.record({ kind: "hire.refused", detail: capped.reason }, clock.now()); return send(res, capped.cap === "total" ? 409 : 429, { error: capped.reason, code: capped.cap === "total" ? "agent_limit" : "hire_rate" }); }
-          const created = store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: parsed.value.model ?? parsed.value.providerId, ...(parsed.value.resources ? parsed.value.resources : {}), ...(parsed.value.profile ? { profile: parsed.value.profile } : {}), ...(parsed.value.web !== undefined ? { web: parsed.value.web } : {}), ...(parsed.value.browser !== undefined && parsed.value.providerId !== EXTERNAL_PROVIDER ? { browser: parsed.value.browser } : {}) });
+          const created = store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: hireModel, ...(parsed.value.resources ? parsed.value.resources : {}), ...(parsed.value.profile ? { profile: parsed.value.profile } : {}), ...(parsed.value.web !== undefined ? { web: parsed.value.web } : {}), ...(parsed.value.browser !== undefined && parsed.value.providerId !== EXTERNAL_PROVIDER ? { browser: parsed.value.browser } : {}) });
           // Start the container now so the first turn is quick; a failure is retried by the first turn.
           if (opts.containers) {
             const p = opts.containers.ensure(created.id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
@@ -1279,6 +1295,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case "PATCH /api/agents/:id": {
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          if (touchesProvider(body.value)) return send(res, 400, PROVIDER_FIXED); // P0: fixed at the hire, never ignored
           const parsed = parseUpdateAgent(body.value);
           if (!parsed.ok) return send(res, 400, refusal(parsed));
           const org = parsed.value.org;
@@ -1501,6 +1518,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (!res.headersSent) send(res, 500, { error: "internal" });
     }
   });
+
+  // P0 start-up reset (a): an agent whose stored model is another provider's built-in model moves to its own provider's default,
+  // with one audit row and one note in its direct message. A model in no built-in list stays: the owner chose it.
+  for (const r of crossProviderModels(store.agents())) {
+    const a = store.agent(r.agentId);
+    if (!a) continue;
+    store.setResources(a.id, { cpus: a.cpus, memoryMb: a.memoryMb, model: r.to });
+    audit.record({ kind: "agent.model_reset", agentId: a.id, detail: `${r.from} -> ${r.to}: not a ${PROVIDERS[a.providerId]?.name ?? a.providerId} model` }, clock.now());
+    store.append({ conversationId: a.dmId, senderId: "system", senderName: "System", senderRole: "system", text: `${a.name}'s model "${r.from}" belongs to another provider, so it now uses ${PROVIDERS[a.providerId]?.name ?? a.providerId}'s default model, ${r.to}. You can pick another of its models in Resources.` });
+  }
 
   // The owner's live view of an agent's browser (B3): a WebSocket relaying raw RFB to the sidecar's VNC socket over
   // `docker exec`. The server is the only access control (VNC has no password): same host and exact Origin, the owner's

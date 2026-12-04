@@ -4,6 +4,8 @@ import type { AuditLog, Clock, Store, ToolContext } from "../ports.js";
 import type { HiringTools } from "./agent-tools.js";
 import { agentNameKey, parseCreateAgent, parseCreateRoom } from "./agents.js";
 import type { HostResources } from "./resources.js";
+import { defaultModel } from "@orcie/contract";
+import { checkModelFor, providerNotSignedIn } from "./provider-models.js";
 
 /** Spec 02.3: a cap on total agents and on hires per hour. Both are configurable defaults (00.4.9). */
 export const HIRE_CAPS = { maxAgents: 40, perHour: 10, perTurn: 3 } as const;
@@ -24,6 +26,8 @@ export function hireCapHit(store: Pick<Store, "agents" | "agentsCreatedBetween">
 export function createHiring(d: {
   store: Store;
   providerIds: () => readonly string[];
+  /** P0: only a signed-in provider can be hired for. */
+  signedIn: (providerId: string) => Promise<boolean>;
   host: HostResources;
   audit: AuditLog;
   clock: Clock;
@@ -49,16 +53,24 @@ export function createHiring(d: {
         const raw = typeof args === "object" && args !== null && !Array.isArray(args) ? { providerId: caller.providerId, ...(args as Record<string, unknown>) } : args;
         const parsed = parseCreateAgent(raw, d.providerIds(), d.host);
         if (!parsed.ok) return refuse(ctx, name, parsed.error);
+        // P0: the same refusals as the web route, as tool errors with the code first.
+        const pid = parsed.value.providerId;
+        const model = parsed.value.model ?? (pid === caller.providerId ? caller.model : defaultModel(pid) ?? caller.model);
+        const wrong = checkModelFor(pid, model);
+        if (wrong) return refuse(ctx, name, `${wrong.code}: ${wrong.error}`);
+        return d.signedIn(pid).then((ok) => {
+        if (!ok) { const r = providerNotSignedIn(pid); return refuse(ctx, name, `${r.code}: ${r.error}`); }
         if (d.store.agents().some((a) => agentNameKey(a.name) === agentNameKey(parsed.value.name))) return refuse(ctx, name, "an agent with that name exists");
         const capped = checkHireCaps(d.store, d.clock.now(), d.caps);
         if (capped) return refuse(ctx, name, capped);
         const maxPerTurn = d.caps?.perTurn ?? HIRE_CAPS.perTurn;
         if ((perTurn.get(ctx) ?? 0) >= maxPerTurn) return refuse(ctx, name, `at most ${maxPerTurn} hires in one turn`);
         perTurn.set(ctx, (perTurn.get(ctx) ?? 0) + 1);
-        const a = d.store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: parsed.value.model ?? caller.model, ...(parsed.value.resources ?? {}), ...(parsed.value.profile ? { profile: parsed.value.profile } : {}) });
+        const a = d.store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model, ...(parsed.value.resources ?? {}), ...(parsed.value.profile ? { profile: parsed.value.profile } : {}) });
         d.audit.record({ kind: "hr.hired", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `hired ${a.id}` }, d.clock.now());
         d.started?.(a.id);
         return `hired ${a.name} (id ${a.id}, ${a.cpus} CPU, ${a.memoryMb} MB); the owner can talk to it in its direct message ${a.dmId}`;
+        });
       }
       const parsed = parseCreateRoom(args);
       if (!parsed.ok) return refuse(ctx, name, parsed.error);

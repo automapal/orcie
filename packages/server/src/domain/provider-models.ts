@@ -1,0 +1,35 @@
+// P0 (plan row P, owner's rule): the provider is chosen at the hire and fixed after it; the model is one of that provider's.
+import { PROVIDERS, type ProviderInfo, type ProviderRefusal } from "@orcie/contract";
+
+export type ModelRefusal = { error: string; code: ProviderRefusal };
+
+/**
+ * Whether `model` is one of the provider's built-in models. A provider this release doesn't ship (the test provider) has no
+ * list and is not checked here; an external agent has no model of its own.
+ */
+export function checkModelFor(providerId: string, model: string, lists: Readonly<Record<string, ProviderInfo>> = PROVIDERS): ModelRefusal | undefined {
+  const p = lists[providerId];
+  if (!p || p.models.includes(model)) return undefined;
+  return { error: `model must be one of ${p.name}'s: ${p.models.join(", ")}`, code: "model_not_for_provider" };
+}
+
+export const PROVIDER_FIXED: ModelRefusal = { error: "an agent's provider is fixed at the hire; hire a new agent to use another provider", code: "provider_fixed" };
+export const providerNotSignedIn = (providerId: string): ModelRefusal => ({ error: `sign in to ${PROVIDERS[providerId]?.name ?? providerId} first (orcie setup or Settings)`, code: "provider_not_signed_in" });
+
+/** A body that names `providerId` at all, after the hire: refused, never ignored. */
+export const touchesProvider = (raw: unknown) => typeof raw === "object" && raw !== null && !Array.isArray(raw) && "providerId" in raw;
+
+/**
+ * Start-up reset (a): agents whose stored model is in another provider's built-in list (clearly the wrong provider) move to
+ * their own provider's default. A model in no built-in list is left alone: the owner chose it and the provider accepted it.
+ */
+export function crossProviderModels(agents: ReadonlyArray<{ id: string; providerId: string; model: string }>, lists: Readonly<Record<string, ProviderInfo>> = PROVIDERS): Array<{ agentId: string; from: string; to: string }> {
+  const out: Array<{ agentId: string; from: string; to: string }> = [];
+  for (const a of agents) {
+    const own = lists[a.providerId];
+    if (!own || own.models.includes(a.model)) continue;
+    const elsewhere = Object.entries(lists).some(([id, p]) => id !== a.providerId && p.models.includes(a.model));
+    if (elsewhere && own.models[0]) out.push({ agentId: a.id, from: a.model, to: own.models[0] });
+  }
+  return out;
+}

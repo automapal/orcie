@@ -193,7 +193,7 @@ describe("agents in containers", () => {
   });
   it("puts the memory block in front of a new session's first turn, notes only once", async () => {
     const s = await login();
-    const a = await j(await post("/api/agents", { name: "Dee", providerId: "claude", model: "m" }, s));
+    const a = await j(await post("/api/agents", { name: "Dee", providerId: "claude", model: "sonnet" }, s));
     await srv.idle();
     const mem = openSqliteMemory(dir, "default"); mem.remember("dee", "Owner prefers short answers", new Date()); mem.close();
     await post(`/api/conversations/${a.dmId}/messages`, { text: "hello", clientMessageId: "m1" }, s);
@@ -206,8 +206,8 @@ describe("agents in containers", () => {
   });
   it("gives two agents different tokens and separate storage", async () => {
     const s = await login();
-    await post("/api/agents", { name: "One", providerId: "claude", model: "m" }, s);
-    await post("/api/agents", { name: "Two", providerId: "claude", model: "m" }, s);
+    await post("/api/agents", { name: "One", providerId: "claude", model: "sonnet" }, s);
+    await post("/api/agents", { name: "Two", providerId: "claude", model: "sonnet" }, s);
     await srv.idle();
     const [a, b] = [runtime.specs.get("one")!, runtime.specs.get("two")!];
     expect(a.env["AGENT_TOKEN"]).not.toBe(b.env["AGENT_TOKEN"]);
@@ -216,7 +216,7 @@ describe("agents in containers", () => {
   it("takes no turn and starts no turn container when claude is signed out", async () => {
     const s = await login();
     openFileCredentials(dir, "default").remove("provider", "claude");
-    const a = await j(await post("/api/agents", { name: "Cy", providerId: "claude", model: "m" }, s));
+    const a = await j(await post("/api/agents", { name: "Cy", providerId: "claude", model: "sonnet" }, s));
     await srv.idle();
     await post(`/api/conversations/${a.dmId}/messages`, { text: "hi", clientMessageId: "m1" }, s);
     await srv.idle();

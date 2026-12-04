@@ -14,13 +14,13 @@ export interface AgentResources {
   readonly memoryMb: number;
 }
 
-/** Models an agent may be switched to after hire (GET /api/models). Aliases the Claude CLI resolves to the current release. */
+/** Claude's models (aliases the Claude CLI resolves to the current release). Per provider: PROVIDERS in providers.ts. */
 export const AGENT_MODELS = ["sonnet", "opus", "haiku"] as const;
 
 /**
  * PUT /api/agents/:id/resources, owner only, CSRF, 2FA-passed session (R; D33, D36 rule 4). Closed body with at least one of:
  * `cpus` a whole number from 1 to the engine's CPUs; `memoryMb` a whole number of GB in MB (a multiple of 1024) from 1024 to
- * three quarters of the engine's memory; `model` one of GET /api/models exactly. CPU and memory apply to the running container
+ * three quarters of the engine's memory; `model` one of the agent's own provider's models exactly (P0: 400 model_not_for_provider; `providerId` gets 400 provider_fixed). CPU and memory apply to the running container
  * at once (docker update) and are kept for every later start; if docker update refuses (for example memory below what the
  * agent is using), 503 limits_failed and nothing is stored or audited. A container not yet made gets them at its start. A model change applies from the agent's next turn. A real change is audited once (agent.resources,
  * from -> to); a repeat is not. 400 bad_resources with the reason, 404 for an unknown or laid-off agent.
@@ -42,8 +42,11 @@ export interface ResourceHostView {
   /** Only presets that fit. */
   readonly presets: readonly ResourcePreset[];
 }
-/** GET /api/models, owner only. */
-export interface ModelsView { readonly models: readonly string[] }
+/**
+ * GET /api/models, owner only (P0): `providers` grouped by provider, see providers.ts. `models` is Claude's list, kept for one
+ * release while the web moves to `providers`.
+ */
+export interface ModelsView { readonly providers: readonly import("./providers.js").ProviderModelsView[]; readonly models: readonly string[] }
 /** Web access wants this much memory; below it a change gets a warning. */
 export const WEB_MEMORY_MB = 4096;
 
