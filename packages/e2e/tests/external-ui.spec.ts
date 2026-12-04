@@ -34,6 +34,15 @@ test("add an external agent: token shown once, works as a Bearer header on the l
   await expect(page.getByTestId("menu-restart")).toHaveCount(0);
   await expect(page.getByTestId("menu-resources")).toHaveCount(0);
   await expect(page.getByTestId("external-token-rotate")).toBeVisible();
+  // The deny list: start from what's stored, tick one agent, save, and the server has it.
+  await page.getByTestId("external-deny-edit").click();
+  const first = page.getByTestId("deny-dialog").getByTestId("external-deny-option").first();
+  await expect(first).not.toBeChecked();
+  const deniedId = (await first.getAttribute("data-id"))!;
+  await first.click();
+  await page.getByTestId("deny-save").click();
+  await expect(page.getByTestId("deny-saved")).toBeVisible();
+  await page.getByTestId("deny-close").click();
   // The token works on the listener as a header.
   const listener = (await (await page.request.get("/api/external")).json()).listener as { host: string; port: number } | null;
   expect(listener).not.toBeNull();
@@ -42,6 +51,8 @@ test("add an external agent: token shown once, works as a Bearer header on the l
     expect(me.status()).toBe(200);
     expect((await me.json()).name).toBe(name);
   }
+  const self = ((await (await page.request.get("/api/agents")).json()).agents as Array<{ id: string; name: string }>).find((x) => x.name === name)!;
+  expect((await (await page.request.get(`/api/agents/${self.id}/deny`)).json()).agentIds).toEqual([deniedId]);
   // Lay it off: its token stops at once, and the shared e2e database stays under the 40-agent total.
   const a = ((await (await page.request.get("/api/agents")).json()).agents as Array<{ id: string; name: string }>).find((x) => x.name === name)!;
   expect((await page.request.post(`/api/agents/${a.id}/layoff`, { data: { confirm: name }, headers: { [CSRF]: csrf } })).status()).toBe(200);

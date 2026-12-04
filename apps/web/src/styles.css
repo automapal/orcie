@@ -699,6 +699,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .ext-token-row { display: flex; gap: 8px; align-items: stretch; }
 .ext-token { flex: 1; min-width: 0; padding: 8px; border: 1px solid var(--line); border-radius: 6px; font-family: ui-monospace, Menlo, monospace; font-size: 13px; word-break: break-all; user-select: all; }
 .ext-hint { margin: 0; padding: 8px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 6%, transparent); font-size: 12px; white-space: pre-wrap; word-break: break-all; }
-.ext-deny ul { list-style: none; margin: 4px 0 0; padding: 0; max-height: 180px; overflow: auto; }
+.ext-deny ul, .ext-deny-list { list-style: none; margin: 4px 0 0; padding: 0; max-height: 180px; overflow: auto; }
 .ext-deny li .check { display: flex; align-items: center; gap: 6px; }
 .ext-deny { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+.ext-deny-list li .check { display: flex; align-items: center; gap: 6px; }

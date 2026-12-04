@@ -1,13 +1,13 @@
 // The agent menu (web-ui-parity U4): Restart and Lay off, owner only, from the agent's DM header and the org chart.
 // Lay off needs the agent's exact name typed (the server checks it again) and can pack the agent's files first.
 // Adapted under D38 from the earlier Orcie Manage menu and its lay-off dialog: plain JSX and CSS classes only.
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError } from "./api";
 import type { ResourceHostView } from "./contract";
 import { ResourcesDialog, type AgentSize, type SizeChange } from "./ResourcesDialog";
 import { LimitsDialog } from "./LimitsDialog";
 import type { AgentLimitsView } from "./contract";
-import { TokenPanel, externalErrorText } from "./ExternalAgent";
+import { DenyDialog, TokenPanel, externalErrorText, type DenyChoice } from "./ExternalAgent";
 
 export interface MenuAgent { readonly id: string; readonly name: string; readonly role?: string; readonly autonomy?: "off" | "supervised" | "autonomous" | undefined; readonly size?: AgentSize | undefined; readonly kind?: "container" | "external" | undefined }
 
@@ -31,6 +31,10 @@ export interface AgentMenuActions {
     rotate: (agentId: string) => Promise<string>;
     revoke: (agentId: string) => Promise<void>;
     endpoint: () => Promise<string | null>;
+    loadDeny: (agentId: string) => Promise<readonly string[]>;
+    saveDeny: (agentId: string, ids: readonly string[]) => Promise<readonly string[]>;
+    /** Agents it could be kept from: every other agent but HR. */
+    others: (agentId: string) => readonly DenyChoice[];
   } | undefined;
   readonly onRestart: (agentId: string) => Promise<void>;
   readonly onLayoff: (agentId: string, confirm: string, archive: boolean) => Promise<{ archive?: string }>;
@@ -111,7 +115,9 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
   const [restarting, setRestarting] = useState(false);
   const [shownToken, setShownToken] = useState<{ token: string; endpoint: string | null } | undefined>(undefined);
   const [revoking, setRevoking] = useState(false);
+  const [denyOpen, setDenyOpen] = useState(false);
   const external = agent.kind === "external";
+  const denyLoad = useCallback(() => actions.external!.loadDeny(agent.id), [actions.external, agent.id]);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -180,6 +186,7 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
           ) : null}
           {external && actions.external ? (
             <>
+              <button type="button" role="menuitem" data-testid="external-deny-edit" onClick={() => { setOpen(false); setNote(undefined); setDenyOpen(true); }}>Agents it can't see…</button>
               <button type="button" role="menuitem" data-testid="external-token-rotate" onClick={() => void rotate()}>New token…</button>
               {revoking
                 ? <button type="button" role="menuitem" className="danger-text" data-testid="external-token-revoke-confirm" onClick={() => void revoke()}>Click again to revoke the token</button>
@@ -201,6 +208,9 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
       ) : null}
       {limits && actions.limits ? (
         <LimitsDialog name={agent.name} load={() => actions.limits!.load(agent.id)} onSave={(l) => actions.limits!.save(agent.id, l)} onPause={(on) => actions.limits!.pause(agent.id, on)} onClose={() => setLimits(false)} />
+      ) : null}
+      {denyOpen && external && actions.external ? (
+        <DenyDialog name={agent.name} agents={actions.external.others(agent.id)} load={denyLoad} save={(ids) => actions.external!.saveDeny(agent.id, ids)} onClose={() => setDenyOpen(false)} />
       ) : null}
       {shownToken ? <TokenPanel name={agent.name} token={shownToken.token} endpoint={shownToken.endpoint} onClose={() => setShownToken(undefined)} /> : null}
       {layoff ? <LayoffDialog agent={agent} onLayoff={actions.onLayoff} onClose={() => setLayoff(false)} onDone={(a) => { setLayoff(false); onLaidOff(a); }} /> : null}

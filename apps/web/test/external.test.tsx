@@ -69,7 +69,7 @@ describe("manage an external agent (X)", () => {
   it("has New token and Revoke, and no Restart or Resources", async () => {
     const rotate = vi.fn(async () => TOKEN);
     const revoke = vi.fn(async () => undefined);
-    const actions: AgentMenuActions = { ...base, onResources: vi.fn(), loadResources: vi.fn(), external: { rotate, revoke, endpoint: async () => null } };
+    const actions: AgentMenuActions = { ...base, onResources: vi.fn(), loadResources: vi.fn(), external: { rotate, revoke, endpoint: async () => null, loadDeny: vi.fn(), saveDeny: vi.fn(), others: () => [] } };
     render(<AgentMenu agent={{ id: "a_ext1", name: "laptop", kind: "external", size: { cpus: 1, memoryMb: 1024, model: "external" } }} actions={actions} onLaidOff={() => undefined} showRestart />);
     expect(screen.queryByTestId("header-restart")).toBeNull();
     fireEvent.click(screen.getByTestId("agent-menu"));
@@ -89,7 +89,7 @@ describe("manage an external agent (X)", () => {
     await waitFor(() => expect(screen.getByTestId("agent-menu-note")).toHaveTextContent("revoked"));
   });
   it("a container agent keeps Restart and has no token items", () => {
-    render(<AgentMenu agent={{ id: "a_1", name: "ada", kind: "container" }} actions={{ ...base, external: { rotate: vi.fn(), revoke: vi.fn(), endpoint: vi.fn() } }} onLaidOff={() => undefined} showRestart />);
+    render(<AgentMenu agent={{ id: "a_1", name: "ada", kind: "container" }} actions={{ ...base, external: { rotate: vi.fn(), revoke: vi.fn(), endpoint: vi.fn(), loadDeny: vi.fn(), saveDeny: vi.fn(), others: () => [] } }} onLaidOff={() => undefined} showRestart />);
     expect(screen.getByTestId("header-restart")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("agent-menu"));
     expect(screen.queryByTestId("external-token-rotate")).toBeNull();
@@ -98,5 +98,30 @@ describe("manage an external agent (X)", () => {
     render(<LayoffDialog agent={{ id: "a_ext1", name: "laptop", kind: "external" }} onLayoff={vi.fn()} onClose={() => undefined} onDone={() => undefined} />);
     expect(screen.getByTestId("layoff-dialog")).toHaveTextContent("revokes laptop's token");
     expect(screen.queryByTestId("layoff-archive")).toBeNull();
+  });
+});
+
+describe("deny list editor (X, fe47439)", () => {
+  it("starts from the stored list and saves the whole list", async () => {
+    const loadDeny = vi.fn(async () => ["a_2"]);
+    const saveDeny = vi.fn(async (_id: string, ids: readonly string[]) => ids);
+    const actions: AgentMenuActions = { onRestart: vi.fn(), onLayoff: vi.fn(), external: { rotate: vi.fn(), revoke: vi.fn(), endpoint: vi.fn(), loadDeny, saveDeny, others: () => [{ id: "a_1", name: "ada" }, { id: "a_2", name: "bob" }] } };
+    render(<AgentMenu agent={{ id: "a_ext1", name: "laptop", kind: "external" }} actions={actions} onLaidOff={() => undefined} />);
+    fireEvent.click(screen.getByTestId("agent-menu"));
+    fireEvent.click(screen.getByTestId("external-deny-edit"));
+    const boxes = await screen.findAllByTestId("external-deny-option") as HTMLInputElement[];
+    expect(boxes.map((b) => b.checked)).toEqual([false, true]);
+    fireEvent.click(boxes[0]!);
+    await act(async () => { fireEvent.click(screen.getByTestId("deny-save")); });
+    expect(saveDeny).toHaveBeenCalledWith("a_ext1", ["a_2", "a_1"]);
+    expect(screen.getByTestId("deny-saved")).toBeInTheDocument();
+  });
+  it("can't save before the stored list has loaded", async () => {
+    const actions: AgentMenuActions = { onRestart: vi.fn(), onLayoff: vi.fn(), external: { rotate: vi.fn(), revoke: vi.fn(), endpoint: vi.fn(), loadDeny: async () => { throw new ApiError(409, "not_external"); }, saveDeny: vi.fn(), others: () => [{ id: "a_1", name: "ada" }] } };
+    render(<AgentMenu agent={{ id: "a_ext1", name: "laptop", kind: "external" }} actions={actions} onLaidOff={() => undefined} />);
+    fireEvent.click(screen.getByTestId("agent-menu"));
+    fireEvent.click(screen.getByTestId("external-deny-edit"));
+    expect(await screen.findByTestId("deny-error")).toBeInTheDocument();
+    expect(screen.getByTestId("deny-save")).toBeDisabled();
   });
 });

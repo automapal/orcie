@@ -630,6 +630,12 @@ export class Api {
   async revokeExternalToken(agentId: string): Promise<void> {
     await this.call("DELETE", `/api/agents/${Api.id(agentId)}/token`);
   }
+  /** Owner only: the agents this external agent can never see, as stored. */
+  async externalDeny(agentId: string): Promise<readonly string[]> {
+    const r = await this.call<{ agentIds?: unknown }>("GET", `/api/agents/${Api.id(agentId)}/deny`);
+    if (!Array.isArray(r?.agentIds)) throw new Error("bad response");
+    return r.agentIds.filter((x): x is string => typeof x === "string" && isValidId(x));
+  }
   /** Owner only: the agents whose conversations this external agent can never see. Returns the stored list. */
   async setExternalDeny(agentId: string, agentIds: readonly string[]): Promise<readonly string[]> {
     const r = await this.call<{ agentIds?: unknown }>("PUT", `/api/agents/${Api.id(agentId)}/deny`, { agentIds: agentIds.filter((d) => isValidId(d)) });

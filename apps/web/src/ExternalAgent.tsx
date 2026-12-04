@@ -122,3 +122,62 @@ export function AddExternalDialog({ agents, onCreate, onClose, onCreated }: {
     </div>
   );
 }
+
+/** Manage: edit the agents an external agent can never see. Starts from the stored list; Save sends the whole list. */
+export function DenyDialog({ name, agents, load, save, onClose }: {
+  name: string; agents: readonly DenyChoice[];
+  load: () => Promise<readonly string[]>; save: (ids: readonly string[]) => Promise<readonly string[]>; onClose: () => void;
+}) {
+  const [deny, setDeny] = useState<ReadonlySet<string> | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const [saved, setSaved] = useState(false);
+  useEffect(() => {
+    let live = true;
+    load().then((ids) => { if (live) setDeny(new Set(ids)); }, (e) => { if (live) setError(externalErrorText(e)); });
+    return () => { live = false; };
+  }, [load]);
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onClose(); };
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, [busy, onClose]);
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!deny || busy) return;
+    setBusy(true); setError(undefined); setSaved(false);
+    try { setDeny(new Set(await save([...deny]))); setSaved(true); }
+    catch (err) { setError(externalErrorText(err)); }
+    finally { setBusy(false); }
+  }
+  const toggle = (id: string) => { setSaved(false); setDeny((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; }); };
+  return (
+    <div className="modal-backdrop" data-testid="deny-dialog">
+      <form className="modal" role="dialog" aria-modal="true" aria-labelledby="deny-title" onSubmit={(e) => void submit(e)}>
+        <h2 id="deny-title">Agents {name} can't see</h2>
+        <p className="muted">Conversations that include these agents are invisible to {name}.</p>
+        {deny === undefined && !error ? <p className="muted">Loading…</p> : null}
+        {deny !== undefined ? (
+          agents.length === 0 ? <p className="muted">There are no other agents yet.</p> : (
+            <ul className="ext-deny-list">
+              {agents.map((a) => (
+                <li key={a.id}>
+                  <label className="check">
+                    <input type="checkbox" data-testid="external-deny-option" data-id={a.id} checked={deny.has(a.id)} onChange={() => toggle(a.id)} />
+                    <Avatar name={a.name} size="sm" /> {a.name}
+                  </label>
+                </li>
+              ))}
+            </ul>
+          )
+        ) : null}
+        {error ? <p className="error" role="alert" data-testid="deny-error">{error}</p> : null}
+        {saved ? <p role="status" data-testid="deny-saved">Saved.</p> : null}
+        <div className="modal-actions">
+          <button type="button" data-testid="deny-close" onClick={onClose} disabled={busy}>Close</button>
+          <button type="submit" className="primary" data-testid="deny-save" disabled={deny === undefined || busy}>{busy ? "Saving…" : "Save"}</button>
+        </div>
+      </form>
+    </div>
+  );
+}

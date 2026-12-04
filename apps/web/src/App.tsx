@@ -531,6 +531,9 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
       rotate: (id: string) => api.rotateExternalToken(id),
       revoke: (id: string) => api.revokeExternalToken(id),
       endpoint: () => api.externalEndpoint(),
+      loadDeny: (id: string) => api.externalDeny(id),
+      saveDeny: (id: string, ids: readonly string[]) => api.setExternalDeny(id, ids),
+      others: (id: string) => allAgents.filter((a) => a.id !== id && agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name })),
     },
     limits: {
       load: (id: string) => api.agentLimits(id),
