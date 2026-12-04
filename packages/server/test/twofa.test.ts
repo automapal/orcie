@@ -113,6 +113,17 @@ describe("owner 2FA over HTTP (spec 04 section 2, scenarios 16 and 17)", () => {
     expect((await c.req("POST", "/api/session/logout", {})).status).toBe(204);
   });
 
+  it("resume (U8, spec 06.2) needs a session that passed 2FA; once passed, pause and resume are one call each with no code", async () => {
+    const { secret } = await enroll();
+    const c = await login();
+    expect((await c.req("POST", "/api/resume", {})).json).toEqual({ error: "2fa_required" });
+    expect((await c.req("POST", "/api/resume", {})).status).toBe(403);
+    expect((await c.req("POST", "/api/2fa/verify", { code: code(secret) })).status).toBe(204);
+    await c.session(); // the cookie rotated
+    expect((await c.req("POST", "/api/pause", {})).json).toMatchObject({ paused: true });
+    expect((await c.req("POST", "/api/resume", {})).json).toEqual({ paused: false });
+  });
+
   it("verify passes and rotates; a used step is refused, also after a restart", async () => {
     const { secret } = await enroll();
     const c = await login();
