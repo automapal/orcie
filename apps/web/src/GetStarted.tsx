@@ -1,0 +1,73 @@
+// First-run path on the home screen (web-ui-parity U12), after `orcie setup`. Each step is checked off from live
+// state (agents, rooms, two-factor), never from browser storage, so it is right on any device and after a reload.
+// Wording adapted from the earlier Orcie onboarding (D38); plain JSX and CSS classes only.
+
+export interface GetStartedState {
+  /** Undefined when the server did not say (two-factor not offered on this setup). */
+  readonly twoFactorEnrolled: boolean | undefined;
+  /** Agents other than HR. */
+  readonly workers: number;
+  readonly hasHr: boolean;
+  /** Rooms with at least one agent in them. */
+  readonly roomsWithAgents: number;
+  /** Rooms with at least one message. */
+  readonly roomsWithMessages: number;
+}
+
+export interface GetStartedActions {
+  readonly onSetUpTwoFactor?: (() => void) | undefined;
+  readonly onHire?: (() => void) | undefined;
+  readonly onNewRoom?: (() => void) | undefined;
+  readonly onOpenRoom?: (() => void) | undefined;
+  readonly onOpenOrg?: (() => void) | undefined;
+}
+
+interface Step { id: string; title: string; detail: string; done: boolean; action?: { label: string; run: () => void } | undefined }
+
+export function stepsFor(s: GetStartedState, a: GetStartedActions): Step[] {
+  const steps: Step[] = [];
+  if (s.twoFactorEnrolled !== undefined) {
+    steps.push({ id: "twofa", title: "Protect your account with two-factor", detail: "An authenticator app code on top of your sign-in link.",
+      done: s.twoFactorEnrolled, action: a.onSetUpTwoFactor ? { label: "Set up two-factor", run: a.onSetUpTwoFactor } : undefined });
+  }
+  steps.push({ id: "hire", title: "Hire your first agent", detail: s.hasHr ? "Tell HR what you need, for example \"a writer who drafts our blog posts\". HR picks a name and sets it up." : "Add an agent from the sidebar.",
+    done: s.workers > 0, action: a.onHire ? { label: "Ask HR to hire", run: a.onHire } : undefined });
+  steps.push({ id: "room", title: "Create a room and add agents", detail: "A room is a shared channel. Agents answer when you @-mention them.",
+    done: s.roomsWithAgents > 0, action: a.onNewRoom ? { label: "Create a room", run: a.onNewRoom } : undefined });
+  steps.push({ id: "message", title: "Send your first message in a room", detail: "Try \"@name, what can you do?\"",
+    done: s.roomsWithMessages > 0, action: s.roomsWithAgents > 0 && a.onOpenRoom ? { label: "Open the room", run: a.onOpenRoom } : undefined });
+  return steps;
+}
+
+export function GetStarted({ state, actions }: { state: GetStartedState; actions: GetStartedActions }) {
+  const steps = stepsFor(state, actions);
+  const done = steps.filter((s) => s.done).length;
+  const next = steps.find((s) => !s.done);
+  return (
+    <section className="get-started" data-testid="get-started" aria-label="Get started">
+      <h1>{next ? "Welcome to Orcie" : "You're all set"}</h1>
+      <p className="gs-lead" data-testid="gs-progress">
+        {next ? `${done} of ${steps.length} steps done. Your agents run on this computer and keep their own memory.` : "Everything's in place. Here are a few more things to try."}
+      </p>
+      <ol className="gs-steps">
+        {steps.map((s) => (
+          <li key={s.id} className={`gs-step${s.done ? " done" : ""}${s === next ? " next" : ""}`} data-testid="gs-step" data-step={s.id} data-done={s.done ? "true" : "false"}>
+            <span className="gs-check" aria-hidden="true">{s.done ? "✓" : ""}</span>
+            <span className="gs-body">
+              <b>{s.title}</b>
+              <small>{s.detail}</small>
+            </span>
+            {!s.done && s.action ? (
+              <button type="button" className={s === next ? "gs-action primary" : "gs-action"} data-testid={`gs-${s.id}`} onClick={s.action.run}>{s.action.label}</button>
+            ) : <span className="gs-state">{s.done ? "Done" : ""}</span>}
+          </li>
+        ))}
+      </ol>
+      <ul className="gs-tips" aria-label="Tips">
+        <li>Press <kbd>Ctrl</kbd> + <kbd>K</kbd> to search conversations.</li>
+        {actions.onOpenOrg ? <li>See who reports to whom in the <button type="button" className="gs-link" data-testid="gs-org" onClick={actions.onOpenOrg}>org chart</button>.</li> : null}
+        <li>Change the sidebar colours with Theme at the bottom of the sidebar.</li>
+      </ul>
+    </section>
+  );
+}

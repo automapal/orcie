@@ -369,3 +369,23 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; fon
 .pick-agents { display: flex; flex-direction: column; gap: 2px; max-height: 40vh; overflow: auto; }
 .create-form .pick-agent { flex-direction: row; align-items: center; gap: 8px; padding: 4px 2px; }
 @media (max-width: 640px) { .hdr-btn { padding: 0 8px; } .room-controls .pop { position: fixed; left: 8px; right: 8px; top: 64px; max-width: none; } }
+
+/* Get started (U12) */
+.get-started { max-width: 720px; padding: 32px 28px; overflow-y: auto; }
+.get-started h1 { font-size: 22px; margin: 0 0 6px; }
+.gs-lead { color: var(--muted); margin: 0 0 20px; }
+.gs-steps { list-style: none; margin: 0 0 24px; padding: 0; border: 1px solid var(--line); border-radius: 10px; }
+.gs-step { display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
+.gs-step + .gs-step { border-top: 1px solid var(--line); }
+.gs-check { flex: none; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line); display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; color: var(--bg); }
+.gs-step.done .gs-check { background: var(--ok); border-color: var(--ok); }
+.gs-step.next .gs-check { border-color: var(--accent); }
+.gs-body { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.gs-body small { color: var(--muted); font-size: 13px; }
+.gs-step.done .gs-body b { color: var(--muted); text-decoration: line-through; }
+.gs-action { flex: none; font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+.gs-action.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.gs-state { flex: none; color: var(--muted); font-size: 13px; }
+.gs-tips { color: var(--muted); font-size: 13px; padding-left: 18px; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.gs-link { border: 0; background: none; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; }
+kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; }

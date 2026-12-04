@@ -7,6 +7,7 @@ import { pageTitle, workingByStatus, workingPlaces, type StatusAgent } from "./s
 import { MessageBox } from "./MessageBox";
 import { PeoplePage } from "./PeoplePage";
 import { OrgChart } from "./OrgChart";
+import { GetStarted } from "./GetStarted";
 import { SettingsPage } from "./SettingsPage";
 import { SignedOut } from "./SignedOut";
 import { RoomControls } from "./RoomControls";
@@ -372,6 +373,19 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
       setAllAgents((list) => list.map((a) => (a.id === updated.id ? updated : a)));
     } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
+  // U12: the first-run checklist on the home screen, from live state only.
+  const roomsWithAgents = conversations.filter((c) => c.kind === "room" && (c.memberIds ?? []).length > 0);
+  const getStarted = {
+    twoFactorEnrolled: twoFactor ? twoFactor.enrolled : undefined,
+    workers: allAgents.filter((a) => agentRole(a) !== "hr").length,
+    hasHr: allAgents.some((a) => agentRole(a) === "hr"),
+    roomsWithAgents: roomsWithAgents.length,
+    roomsWithMessages: roomsWithAgents.filter((c) => c.lastSeq > 0).length,
+  };
+  function openFirstRoom() {
+    const r = roomsWithAgents.find((c) => c.lastSeq === 0) ?? roomsWithAgents[0];
+    if (r) open(r);
+  }
   function openDm(dmId: string) {
     const c = conversations.find((x) => x.id === dmId);
     if (c) open(c);
@@ -392,6 +406,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
         ) : null}
         {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} web={profileAgent.web} onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
+        {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} actions={{ onSetUpTwoFactor, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
         {panel === "none" && orgOpen ? <OrgChart agents={agentsLive} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined} /> : null}
         {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} /> : null}
         {panel === "none" && page === "settings" && isOwner ? <SettingsPage api={api} onSignedOut={goSignedOut} linkPending={linkPending} linkFailed={linkFailed} /> : null}
