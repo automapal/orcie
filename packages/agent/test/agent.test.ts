@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { ALLOWED_TOOLS, claudeArgs, claudeEnv, parseClaudeLine, validModel, validSession, type Runner, type TurnLine } from "../src/claude.js";
+import { ALLOWED_TOOLS, claudeArgs, toolAllowed, claudeEnv, parseClaudeLine, validModel, validSession, type Runner, type TurnLine } from "../src/claude.js";
 import { createAgentService, tokenMatches } from "../src/service.js";
 
 const TOKEN = "t".repeat(32);
@@ -43,7 +43,23 @@ describe("claude invocation", () => {
     expect(allowed(claudeArgs({ prompt: "p", model: "sonnet", web: true }))).toEqual(expect.arrayContaining(["WebSearch", "WebFetch"]));
     const off = claudeArgs({ prompt: "p", model: "sonnet" });
     expect(allowed(off)).not.toContain("WebFetch");
-    expect(off[off.indexOf("--disallowedTools") + 1]).toBe("WebSearch,WebFetch");
+    expect(off[off.indexOf("--disallowedTools") + 1]).toBe("WebSearch,WebFetch,mcp__browser");
+    // The browser (B2): allowed and wired to the sidecar's socket only with web and browser both on; denied otherwise.
+    const br = claudeArgs({ prompt: "p", model: "sonnet", web: true, browser: true });
+    expect(allowed(br)).toContain("mcp__browser");
+    expect(br).not.toContain("--disallowedTools");
+    expect(JSON.parse(br[br.indexOf("--mcp-config") + 1]!).mcpServers.browser).toEqual({ command: "node", args: ["/app/dist/browser-pipe.js"] });
+    for (const a of [claudeArgs({ prompt: "p", model: "sonnet", browser: true }), claudeArgs({ prompt: "p", model: "sonnet", web: true })]) {
+      expect(allowed(a)).not.toContain("mcp__browser");
+      expect(a[a.indexOf("--disallowedTools") + 1]!.split(",")).toContain("mcp__browser");
+      expect(a).not.toContain("--mcp-config");
+    }
+    expect(toolAllowed("mcp__browser__browser_navigate", true, true)).toBe(true);
+    expect(toolAllowed("mcp__browser__browser_navigate", true, false)).toBe(false);
+    expect(toolAllowed("mcp__browser__browser_navigate", false, true)).toBe(false);
+    expect(toolAllowed("mcp__browser__../x", true, true)).toBe(false);
+    expect(parseClaudeLine(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "mcp__browser__browser_navigate", input: { url: "https://mail.example.com/x?token=1" } }] } })))
+      .toEqual([{ type: "tool", name: "mcp__browser__browser_navigate", summary: "", host: "mail.example.com" }]);
     expect(validModel("--dangerously-skip-permissions")).toBe(false);
     expect(validModel("claude-sonnet-5-5")).toBe(true);
     expect(validSession("-x")).toBe(false);

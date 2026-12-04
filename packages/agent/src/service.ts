@@ -43,7 +43,7 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
   const pending = new Map<string, { resolve: (r: { ok: boolean; result?: unknown; error?: string }) => void }>();
   // Hook calls (D39): per-turn hook token -> the turn's web switch and the tool calls the hook allowed that have not finished.
   // A call finishes at the first of its PostToolUse, its tool_result in the stream, or the end of the turn's CLI.
-  const hookTurns = new Map<string, { web: boolean; inFlight: Set<string> }>();
+  const hookTurns = new Map<string, { web: boolean; browser: boolean; inFlight: Set<string> }>();
   const cliPids = new Map<string, number>(); // hook token -> the turn's CLI pid, spared by the sweep while the turn runs
   return createServer(async (req, res) => {
     const json = (code: number, body: object) => { res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }); res.end(JSON.stringify(body)); };
@@ -78,7 +78,7 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
       const id = typeof b["id"] === "string" && b["id"].length <= 200 ? b["id"] : undefined;
       if (path === "/posttool") { if (id) ht.inFlight.delete(id); return json(200, { ok: true }); }
       if (typeof b["tool"] !== "string") return json(400, { error: "bad request" });
-      if (!toolAllowed(b["tool"], ht.web)) return json(200, { allow: false, reason: `${b["tool"].slice(0, 80)} is not allowed for this agent` });
+      if (!toolAllowed(b["tool"], ht.web, ht.browser)) return json(200, { allow: false, reason: `${b["tool"].slice(0, 80)} is not allowed for this agent` });
       if (id) ht.inFlight.add(id);
       return json(200, { allow: true });
     }
@@ -100,7 +100,7 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
     let body: unknown;
     try { body = JSON.parse(raw); } catch { return json(400, { error: "bad json" }); }
     const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
-    if (typeof b["prompt"] !== "string" || b["prompt"] === "" || !validModel(b["model"]) || (b["sessionId"] !== undefined && !validSession(b["sessionId"])) || (b["system"] !== undefined && !validSystem(b["system"])) || (b["web"] !== undefined && typeof b["web"] !== "boolean")) return json(400, { error: "bad request" });
+    if (typeof b["prompt"] !== "string" || b["prompt"] === "" || !validModel(b["model"]) || (b["sessionId"] !== undefined && !validSession(b["sessionId"])) || (b["system"] !== undefined && !validSystem(b["system"])) || (b["web"] !== undefined && typeof b["web"] !== "boolean") || (b["browser"] !== undefined && typeof b["browser"] !== "boolean")) return json(400, { error: "bad request" });
     const ac = new AbortController();
     let gone = false;
     res.on("close", () => { gone = true; if (!res.writableEnded) ac.abort(); }); // the caller went away or pressed stop
@@ -119,12 +119,12 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
     const mine = { emit: (line: object) => { if (!res.writableEnded) res.write(`${JSON.stringify(line)}\n`); }, pending: new Set<string>() };
     turns.set(turnToken, mine);
     const hookToken = randomBytes(24).toString("hex"); // separate from the tool token: the hook can ask for decisions, not run tools
-    const ht = { web: b["web"] === true, inFlight: new Set<string>() };
+    const ht = { web: b["web"] === true, browser: b["web"] === true && b["browser"] === true, inFlight: new Set<string>() };
     hookTurns.set(hookToken, ht);
     const hook = opts.port !== undefined ? { port: opts.port, token: hookToken, onPid: (pid: number) => { cliPids.set(hookToken, pid); }, onToolResult: (id: string) => { ht.inFlight.delete(id); } } : undefined;
     try {
       const tools = opts.toolUrl ? { url: opts.toolUrl, token: turnToken } : undefined;
-      for await (const line of opts.runner({ prompt: b["prompt"], model: b["model"], sessionId: b["sessionId"] as string | undefined, tools, ...(b["system"] !== undefined ? { system: b["system"] as string } : {}), web: b["web"] === true, ...(hook ? { hook } : {}) }, ac.signal)) res.write(`${JSON.stringify(line)}\n`);
+      for await (const line of opts.runner({ prompt: b["prompt"], model: b["model"], sessionId: b["sessionId"] as string | undefined, tools, ...(b["system"] !== undefined ? { system: b["system"] as string } : {}), web: b["web"] === true, browser: ht.browser, ...(hook ? { hook } : {}) }, ac.signal)) res.write(`${JSON.stringify(line)}\n`);
     } catch (e) {
       res.write(`${JSON.stringify({ type: "error", message: e instanceof Error ? e.message.slice(0, 300) : "turn failed" })}\n`);
     } finally {

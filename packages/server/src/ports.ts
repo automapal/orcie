@@ -37,6 +37,8 @@ export interface AgentRow {
   readonly profile: AgentProfile;
   /** Web search and page reading allowed (agent-browser B1). */
   readonly web: boolean;
+  /** Its own browser in a sidecar (agent-browser B2); only with `web`. */
+  readonly browser: boolean;
   /** Team, manager (agent id or "" for the owner) and responsibilities, for the org chart (U3). */
   readonly org: AgentOrg;
 }
@@ -48,9 +50,9 @@ export interface Store {
   agent(id: string): AgentRow | undefined;
   agentForDm(conversationId: string): AgentRow | undefined;
   /** Derives a unique id from the name and creates the owner DM. */
-  createAgent(input: { name: string; providerId: string; model: string; role?: "hr" | "worker"; cpus?: number; memoryMb?: number; profile?: Partial<AgentProfile>; web?: boolean }): AgentRow;
-  /** Sets the given profile fields and web; the others stay. Undefined for an unknown or retired agent. */
-  updateProfile(agentId: string, profile: Partial<AgentProfile>, web?: boolean, org?: Partial<AgentOrg>): AgentRow | undefined;
+  createAgent(input: { name: string; providerId: string; model: string; role?: "hr" | "worker"; cpus?: number; memoryMb?: number; profile?: Partial<AgentProfile>; web?: boolean; browser?: boolean }): AgentRow;
+  /** Sets the given profile fields, web and browser; the others stay. Undefined for an unknown or retired agent. */
+  updateProfile(agentId: string, profile: Partial<AgentProfile>, web?: boolean, org?: Partial<AgentOrg>, browser?: boolean): AgentRow | undefined;
   /** Sets CPU and memory (checked by the caller). Undefined for an unknown or retired agent. */
   setResources(agentId: string, r: { cpus: number; memoryMb: number; model: string }): AgentRow | undefined;
   /** Lay-off (spec 02.4): the agent is a member of nothing and is woken nowhere; its rows and history stay. False if unknown or already retired. */
@@ -166,7 +168,7 @@ export interface AiProvider {
   signIn(): Promise<void>;
   checkLogin(): Promise<LoginState>;
   /** `system` is the framed profile, appended to the agent's system instructions on every call, resumed ones included. `signal` is Stop: when it fires, the provider ends the turn at once (closes its request, so the CLI is killed). */
-  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string; web?: boolean }): AsyncIterable<TurnEvent> & {
+  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string; web?: boolean; browser?: boolean }): AsyncIterable<TurnEvent> & {
     /** Resolves after the stream ends with the session to resume next time. */
     readonly session: Promise<SessionRef>;
   };
@@ -221,6 +223,11 @@ export interface ContainerSpec {
   readonly user?: string;
   /** Port the agent service listens on inside the container; published on loopback only, random host port. */
   readonly servicePort: number;
+  /**
+   * The agent's browser sidecar (agent-browser B2), when `browser` is on: its image and its own storage folder (never inside
+   * storageDir, never mounted into the agent). Absent: no sidecar, and one left from before is removed.
+   */
+  readonly browser?: { readonly image: string; readonly storageDir: string; readonly seccompProfile: string };
 }
 
 export type ContainerState = "running" | "stopped" | "missing";
@@ -249,6 +256,8 @@ export interface ContainerRuntime {
   engine?(): Promise<{ cpus: number; memoryMb: number } | undefined>;
   logs(agentId: string, tail: number): Promise<string>;
   exec(agentId: string, argv: readonly string[]): Promise<{ code: number; stdout: string; stderr: string }>;
+  /** One control command to the agent's browser sidecar (B3, B4); undefined when it has none. */
+  browserControl?(agentId: string, command: Record<string, unknown>, timeoutMs?: number): Promise<Record<string, unknown> | undefined>;
 }
 
 export interface JournalMessage {

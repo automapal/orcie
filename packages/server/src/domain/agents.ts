@@ -27,10 +27,12 @@ export const isReservedAgentName = (name: string): boolean => {
 };
 
 export function parseCreateAgent(raw: unknown, providerIds: readonly string[], host: HostResources): Parsed<CreateAgentBody> {
-  const o = closedObject(raw, ["name", "providerId", "model", "resources", "profile", "web"]);
+  const o = closedObject(raw, ["name", "providerId", "model", "resources", "profile", "web", "browser"]);
   if (typeof o === "string") return { ok: false, error: o };
-  const { name, providerId, model, resources, web } = o;
+  const { name, providerId, model, resources, web, browser } = o;
   if (web !== undefined && typeof web !== "boolean") return { ok: false, error: "web must be true or false" };
+  if (browser !== undefined && typeof browser !== "boolean") return { ok: false, error: "browser must be true or false" };
+  if (browser === true && web !== true) return { ok: false, error: "the browser needs web access on", code: "needs_web" };
   const profile = o["profile"] === undefined ? undefined : parseProfile(o["profile"]);
   if (profile && !profile.ok) return profile;
   if (typeof name !== "string" || !AGENT_NAME_PATTERN.test(name) || name.trim() === "") return { ok: false, error: "name must be 1 to 40 letters, digits, spaces, _ or -" };
@@ -43,14 +45,16 @@ export function parseCreateAgent(raw: unknown, providerIds: readonly string[], h
     if (!r.ok) return { ok: false, error: r.error };
     checked = r.value;
   }
-  return { ok: true, value: { name, providerId, ...(model !== undefined ? { model } : {}), ...(checked ? { resources: checked } : {}), ...(profile ? { profile: profile.value } : {}), ...(web !== undefined ? { web } : {}) } };
+  return { ok: true, value: { name, providerId, ...(model !== undefined ? { model } : {}), ...(checked ? { resources: checked } : {}), ...(profile ? { profile: profile.value } : {}), ...(web !== undefined ? { web } : {}), ...(browser !== undefined ? { browser } : {}) } };
 }
 
 /** PATCH /api/agents/:id: closed body, `profile` and/or `web`. */
 export function parseUpdateAgent(raw: unknown): Parsed<UpdateAgentBody> {
-  const o = closedObject(raw, ["profile", "web", "org"]);
+  const o = closedObject(raw, ["profile", "web", "org", "browser"]);
   if (typeof o === "string") return { ok: false, error: o };
-  if (o["profile"] === undefined && o["web"] === undefined && o["org"] === undefined) return { ok: false, error: "nothing to change: send profile, org or web" };
+  if (o["profile"] === undefined && o["web"] === undefined && o["org"] === undefined && o["browser"] === undefined) return { ok: false, error: "nothing to change: send profile, org, web or browser" };
+  if (o["browser"] !== undefined && typeof o["browser"] !== "boolean") return { ok: false, error: "browser must be true or false" };
+  if (o["browser"] === true && o["web"] === false) return { ok: false, error: "the browser needs web access on", code: "needs_web" };
   let org: Partial<AgentOrg> | undefined;
   if (o["org"] !== undefined) {
     const g = closedObject(o["org"], ["team", "manager", "responsibilities"]);
@@ -69,7 +73,7 @@ export function parseUpdateAgent(raw: unknown): Parsed<UpdateAgentBody> {
   if (o["web"] !== undefined && typeof o["web"] !== "boolean") return { ok: false, error: "web must be true or false" };
   const p = o["profile"] === undefined ? undefined : parseProfile(o["profile"]);
   if (p && !p.ok) return p;
-  return { ok: true, value: { ...(p ? { profile: p.value } : {}), ...(org ? { org } : {}), ...(o["web"] !== undefined ? { web: o["web"] as boolean } : {}) } };
+  return { ok: true, value: { ...(p ? { profile: p.value } : {}), ...(org ? { org } : {}), ...(o["web"] !== undefined ? { web: o["web"] as boolean } : {}), ...(o["browser"] !== undefined ? { browser: o["browser"] as boolean } : {}) } };
 }
 
 const badTitle = (title: unknown) => typeof title !== "string" || title.trim().length < 1 || title.length > ROOM_TITLE_MAX || CONTROL_CHARS.test(title);

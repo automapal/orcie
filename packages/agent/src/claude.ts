@@ -40,7 +40,7 @@ export function parseClaudeLine(line: string): TurnLine[] {
       if (!isObj(b)) continue;
       if (b["type"] === "text" && typeof b["text"] === "string" && b["text"] !== "") out.push({ type: "text", text: b["text"] });
       else if (b["type"] === "tool_use" && typeof b["name"] === "string") {
-        const host = b["name"] === "WebFetch" && isObj(b["input"]) ? hostOf(b["input"]["url"]) : undefined;
+        const host = (b["name"] === "WebFetch" || b["name"] === `${BROWSER_SERVER}__browser_navigate`) && isObj(b["input"]) ? hostOf(b["input"]["url"]) : undefined;
         out.push({ type: "tool", name: b["name"], summary: "", ...(host ? { host } : {}) });
       }
     }
@@ -68,6 +68,10 @@ export const ALLOWED_TOOLS: readonly string[] = [
 
 /** The CLI's web tools, added to the allowlist only for an agent whose profile has web on (agent-browser B1). */
 export const WEB_TOOLS: readonly string[] = ["WebSearch", "WebFetch"];
+/** The browser MCP server's tools (agent-browser B2): allowed only for an agent with its browser on, denied otherwise. */
+export const BROWSER_SERVER = "mcp__browser";
+export const isBrowserTool = (tool: string) => tool.startsWith(`${BROWSER_SERVER}__`) && /^[a-z0-9_]{1,80}$/.test(tool.slice(BROWSER_SERVER.length + 2));
+export const BROWSER_PIPE_PATH = "/app/dist/browser-pipe.js";
 
 /** How the MCP tool process reaches this service during one turn (loopback inside the container, a per-turn token). */
 export interface ToolAccess { url: string; token: string }
@@ -77,10 +81,10 @@ export interface ToolAccess { url: string; token: string }
  * and when an allowed call's tool_result appeared in the stream (it counts as finished).
  */
 export interface HookAccess { port: number; token: string; onPid?: (pid: number) => void; onToolResult?: (id: string) => void }
-export interface RunInput { prompt: string; model: string; sessionId?: string | undefined; tools?: ToolAccess | undefined; system?: string | undefined; web?: boolean | undefined; hook?: HookAccess | undefined }
+export interface RunInput { prompt: string; model: string; sessionId?: string | undefined; tools?: ToolAccess | undefined; system?: string | undefined; web?: boolean | undefined; browser?: boolean | undefined; hook?: HookAccess | undefined }
 
 /** Whether the hook may allow this tool in a turn (the same list the CLI gets; D39 adds the holds-a-secret rules with V). */
-export const toolAllowed = (tool: string, web: boolean) => ALLOWED_TOOLS.includes(tool) || (web && WEB_TOOLS.includes(tool));
+export const toolAllowed = (tool: string, web: boolean, browser = false) => ALLOWED_TOOLS.includes(tool) || (web && WEB_TOOLS.includes(tool)) || (web && browser && isBrowserTool(tool));
 
 /** The ids of tool_result blocks in one stream-json line (a "user" message), for in-flight tracking. */
 export function toolResultIds(line: string): string[] {
@@ -113,12 +117,18 @@ export function claudeArgs(input: RunInput): string[] {
   if (input.sessionId !== undefined && !validSession(input.sessionId)) throw new Error("invalid session");
   // The prompt goes through stdin, never argv. Headless runs cannot ask for permission, so the tools are an explicit allowlist (D29).
   // No user, project or local settings: the agent can write those files, so only managed settings (the hooks, D39) apply.
-  return ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--allowedTools", [...ALLOWED_TOOLS, ...(input.web === true ? WEB_TOOLS : [])].join(","),
-    ...(input.web === true ? [] : ["--disallowedTools", WEB_TOOLS.join(",")]), "--model", input.model,
+  const browser = input.web === true && input.browser === true;
+  const denied = [...(input.web === true ? [] : WEB_TOOLS), ...(browser ? [] : [BROWSER_SERVER])];
+  const servers: Record<string, unknown> = {
+    ...(input.tools ? { orcie: { command: "node", args: [MCP_SERVER_PATH], env: { ORCIE_TOOL_URL: input.tools.url, ORCIE_TURN_TOKEN: input.tools.token } } } : {}),
+    ...(browser ? { browser: { command: "node", args: [BROWSER_PIPE_PATH] } } : {}),
+  };
+  return ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--allowedTools", [...ALLOWED_TOOLS, ...(input.web === true ? WEB_TOOLS : []), ...(browser ? [BROWSER_SERVER] : [])].join(","),
+    ...(denied.length ? ["--disallowedTools", denied.join(",")] : []), "--model", input.model,
     ...(input.sessionId ? ["--resume", input.sessionId] : []),
     // Appended on every call, resumed ones too, so the current profile always applies. argv without a shell: no quoting issues.
     ...(input.system !== undefined ? (validSystem(input.system) ? ["--append-system-prompt", input.system] : (() => { throw new Error("invalid system text"); })()) : []),
-    ...(input.tools ? ["--mcp-config", JSON.stringify({ mcpServers: { orcie: { command: "node", args: [MCP_SERVER_PATH], env: { ORCIE_TOOL_URL: input.tools.url, ORCIE_TURN_TOKEN: input.tools.token } } } })] : [])];
+    ...(Object.keys(servers).length ? ["--mcp-config", JSON.stringify({ mcpServers: servers })] : [])];
 }
 
 /** `extraArgs` is for the local hook test only (it passes `--settings`, as it cannot write managed settings); main.ts never sets it. */

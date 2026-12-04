@@ -37,6 +37,8 @@ if (image) {
   const runtime = createDockerRuntime({ workspaceId });
   const containers = createAgentContainers({
     runtime, credentials, image, dataDir,
+    // The browser sidecar (agent-browser B2): its image is built by setup next to the agent's; the seccomp profile ships here.
+    browser: { image: env["ORCIE_BROWSER_IMAGE"] ?? "orcie-browser:1", seccompProfile: fileURLToPath(new URL("../../browser/seccomp/chromium.json", import.meta.url)) },
     ...(uid !== undefined && gid !== undefined ? { user: `${uid}:${gid}` } : {}),
   });
   const providers = createProviderRegistry();

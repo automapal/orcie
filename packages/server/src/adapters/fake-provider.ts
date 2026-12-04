@@ -35,7 +35,7 @@ export class FakeProvider implements AiProvider {
   constructor(readonly id = "fake") {}
   async signIn() { this.login = "ok"; }
   async checkLogin() { return this.login; }
-  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string; web?: boolean }) {
+  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string; web?: boolean; browser?: boolean }) {
     const session: SessionRef = input.sessionRef ?? { providerId: this.id, value: `fake-session-${++this.n}` };
     const toolResults: Array<{ name: string; ok: boolean; out: string }> = [];
     this.turns.push({ ...input, sessionOut: session.value, toolResults });
@@ -57,8 +57,10 @@ export class FakeProvider implements AiProvider {
         // Scripted tool calls go through the same handler a real provider would use, so the platform's checks apply.
         for (const c of calls) {
           // A scripted web read (agent-browser B1): reported like the CLI's own WebSearch or WebFetch, with the host only.
-          if (c.name === "WebSearch" || c.name === "WebFetch") {
+          if (c.name === "WebSearch" || c.name === "WebFetch" || c.name.startsWith("mcp__browser__")) {
             if (input.web !== true) { toolResults.push({ name: c.name, ok: false, out: "web is off for this agent" }); continue; }
+            // A scripted browser call (agent-browser B2): refused like the agent service refuses it without the browser on.
+            if (c.name.startsWith("mcp__browser__") && input.browser !== true) { toolResults.push({ name: c.name, ok: false, out: "the browser is off for this agent" }); continue; }
             let host: string | undefined;
             try { const u = new URL(String(c.args["url"] ?? "")); if (u.protocol === "https:" || u.protocol === "http:") host = u.hostname; } catch { /* no host */ }
             yield { type: "tool" as const, name: c.name, summary: "", ...(host ? { host } : {}) };

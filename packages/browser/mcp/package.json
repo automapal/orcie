@@ -1,0 +1,7 @@
+{
+  "name": "orcie-browser-mcp",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "The browser-automation MCP server the sidecar runs, pinned with its lockfile (exact versions and integrity hashes).",
+  "dependencies": { "@playwright/mcp": "0.0.86" }
+}

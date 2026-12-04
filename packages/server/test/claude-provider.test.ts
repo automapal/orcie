@@ -117,7 +117,7 @@ describe("claude provider", () => {
     const port = (await runtime.inspect("alice")).hostPort;
     expect(calls[0]!.url).toBe(`http://127.0.0.1:${port}/turn`);
     expect((calls[0]!.init.headers as Record<string, string>)["Authorization"]).toBe("Bearer agent-token-1234567890");
-    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ prompt: "hi", model: "sonnet", sessionId: "s-0", web: false });
+    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ prompt: "hi", model: "sonnet", sessionId: "s-0", web: false, browser: false });
   });
   it("handles lines split across chunks", async () => {
     const enc = new TextEncoder(); const line = JSON.stringify({ type: "text", text: "split" }) + "\n" + JSON.stringify({ type: "session", id: "s-2" }) + "\n";

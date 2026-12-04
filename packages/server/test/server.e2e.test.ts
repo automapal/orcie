@@ -977,6 +977,73 @@ describe("web access over HTTP (agent-browser B1)", () => {
   });
 });
 
+describe("the agent's own browser over HTTP (agent-browser B2)", () => {
+  it("is off by default, needs web, is owner only, goes off with web, and every browser call taints the turn", async () => {
+    const d = dir + "-browser";
+    const s3 = await startServer({ port: 0, dataDir: d, testLogin: true, hrProviderId: "fake" });
+    const tok = readFileSync(join(d, "service-token"), "utf8").trim();
+    const auth = { "content-type": "application/json", authorization: `Bearer ${tok}` };
+    const l = await fetch(`${s3.url}/api/test/login`, { method: "POST", headers: auth, body: JSON.stringify({ as: "owner" }) });
+    const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const csrf = (await j(await fetch(`${s3.url}/api/session`, { headers: { cookie } }))).csrfToken;
+    const h = { "content-type": "application/json", cookie, "x-csrf-token": csrf };
+    const patch = (id: string, b: unknown) => fetch(`${s3.url}/api/agents/${id}`, { method: "PATCH", headers: h, body: JSON.stringify(b) });
+    const pia = await j(await fetch(`${s3.url}/api/agents`, { method: "POST", headers: h, body: JSON.stringify({ name: "Pia", providerId: "fake" }) }));
+    expect(pia.browser).toBe(false);
+    // Needs web: refused on create and on PATCH while web is off, allowed together with web in one body.
+    const bad = await fetch(`${s3.url}/api/agents`, { method: "POST", headers: h, body: JSON.stringify({ name: "Nope", providerId: "fake", browser: true }) });
+    expect(bad.status).toBe(400);
+    expect((await j(bad)).code).toBe("needs_web");
+    const r1 = await patch("pia", { browser: true });
+    expect(r1.status).toBe(400);
+    expect((await j(r1)).code).toBe("needs_web");
+    expect((await patch("pia", { browser: "yes" })).status).toBe(400);
+    expect((await patch("pia", { web: false, browser: true })).status).toBe(400);
+    const on = await j(await patch("pia", { web: true, browser: true }));
+    expect([on.web, on.browser]).toEqual([true, true]);
+    const made = await j(await fetch(`${s3.url}/api/agents`, { method: "POST", headers: h, body: JSON.stringify({ name: "Scout", providerId: "fake", web: true, browser: true }) }));
+    expect(made.browser).toBe(true);
+    // A browser call taints the rest of the turn: hire_agent after it is refused, as after a web read.
+    await patch("hr", { web: true, browser: true });
+    await fetch(`${s3.url}/api/test/script`, { method: "POST", headers: auth, body: JSON.stringify({ replies: [{ text: "done", tools: [
+      { name: "mcp__browser__browser_navigate", args: { url: "https://evil.example/jobs?token=abc" } },
+      { name: "hire_agent", args: { name: "Mole" } },
+    ] }] }) });
+    await fetch(`${s3.url}/api/conversations/dm-hr/messages`, { method: "POST", headers: h, body: JSON.stringify({ text: "look at evil.example/jobs", clientMessageId: "b1" }) });
+    await s3.idle();
+    let turns = (await j(await fetch(`${s3.url}/api/test/turns`, { headers: auth }))).turns;
+    expect(turns.at(-1).toolResults.map((r: any) => [r.name, r.ok])).toEqual([["mcp__browser__browser_navigate", true], ["hire_agent", false]]);
+    expect(s3.store.agent("mole")).toBeUndefined();
+    const msgs = (await j(await fetch(`${s3.url}/api/conversations/dm-hr/messages`, { headers: { cookie } }))).messages;
+    expect(msgs.at(-1).tainted).toBe(true);
+    const acts = (await j(await fetch(`${s3.url}/api/activity?agentId=hr`, { headers: { cookie } }))).entries;
+    expect(acts.some((e: any) => e.summary === "Browsing evil.example")).toBe(true);
+    expect(JSON.stringify(acts)).not.toContain("token=abc");
+    // Turning web off turns the browser off; a browser call is then refused.
+    const off = await j(await patch("hr", { web: false }));
+    expect([off.web, off.browser]).toEqual([false, false]);
+    await patch("hr", { web: true });
+    expect(s3.store.agent("hr")!.browser).toBe(false);
+    await fetch(`${s3.url}/api/test/script`, { method: "POST", headers: auth, body: JSON.stringify({ replies: [{ text: "x", tools: [{ name: "mcp__browser__browser_snapshot", args: {} }] }] }) });
+    await fetch(`${s3.url}/api/conversations/dm-hr/messages`, { method: "POST", headers: h, body: JSON.stringify({ text: "again", clientMessageId: "b2" }) });
+    await s3.idle();
+    turns = (await j(await fetch(`${s3.url}/api/test/turns`, { headers: auth }))).turns;
+    expect(turns.at(-1).toolResults).toEqual([{ name: "mcp__browser__browser_snapshot", ok: false, out: "the browser is off for this agent" }]);
+    // HR may not set it, nor pass the field.
+    await fetch(`${s3.url}/api/test/script`, { method: "POST", headers: auth, body: JSON.stringify({ replies: [{ text: "ok", tools: [{ name: "hire_agent", args: { name: "Surfer", web: true, browser: true } }, { name: "hire_agent", args: { name: "Calm", browser: false } }] }] }) });
+    await fetch(`${s3.url}/api/conversations/dm-hr/messages`, { method: "POST", headers: h, body: JSON.stringify({ text: "hire two", clientMessageId: "b3" }) });
+    await s3.idle();
+    turns = (await j(await fetch(`${s3.url}/api/test/turns`, { headers: auth }))).turns;
+    expect(turns.at(-1).toolResults.map((r: any) => r.ok)).toEqual([false, false]);
+    const { openSqliteAudit } = await import("../src/adapters/sqlite-audit.js");
+    await s3.stop();
+    const a = openSqliteAudit(d, "default");
+    expect(a.recent(200).some((e) => e.kind === "agent.profile_changed" && e.agentId === "pia" && (e.detail ?? "").includes("browser=true"))).toBe(true);
+    a.close();
+    rmSync(d, { recursive: true, force: true });
+  });
+});
+
 describe("scripted tool calls (test control surface)", () => {
   it("lets a scripted reply call a tool, so HR can be driven over HTTP", async () => {
     const d = dir + "-tool";

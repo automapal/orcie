@@ -72,6 +72,13 @@ export interface AgentView {
    * call in a turn, the rest of that turn is handled as untrusted input.
    */
   readonly web: boolean;
+  /**
+   * Its own browser (agent-browser B2): a real Chromium with a persistent profile, in a sidecar container of its own. Off by
+   * default; owner only (POST or PATCH), never HR. Needs `web` (both mean the open internet): turning it on while `web` is off
+   * is refused with 400 `needs_web`, and turning `web` off turns it off. Every browser call taints the rest of the turn, like a
+   * web call. Turning it on or off restarts the agent's container (its storage stays).
+   */
+  readonly browser: boolean;
   /** Present only on laid-off agents, which GET /api/agents lists only with ?include=retired (spec 02.4). */
   readonly retired?: true;
   /** Spec 06.1 (U8). Absent means "off". */
@@ -114,10 +121,12 @@ export const PROFILE_LIMITS = { role: 60, description: 200, instructions: 4000 }
 
 /** PATCH /api/agents/:id, owner only, CSRF. Closed body: only `profile`, with any of its three fields; a field left out is unchanged. */
 export interface UpdateAgentBody {
-  /** At least one of `profile`, `org` and `web`. */
+  /** At least one of `profile`, `org`, `web` and `browser`. */
   readonly profile?: Partial<AgentProfile>;
   readonly org?: Partial<AgentOrg>;
   readonly web?: boolean;
+  /** See AgentView.browser. `{browser: true}` needs `web` on (or `web: true` in the same body). */
+  readonly browser?: boolean;
 }
 
 /** POST /api/agents. Closed body. The server derives the id and creates the owner DM. */
@@ -132,6 +141,8 @@ export interface CreateAgentBody {
   readonly profile?: Partial<AgentProfile>;
   /** Defaults to false. */
   readonly web?: boolean;
+  /** Defaults to false; true needs `web: true`. */
+  readonly browser?: boolean;
 }
 
 /** POST /api/rooms. Closed body. */

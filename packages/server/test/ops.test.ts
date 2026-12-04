@@ -69,6 +69,7 @@ describe("setup", () => {
     expect(await setup(w.deps)).toBe(0);
     expect(w.ran.some((c) => c.startsWith("npm"))).toBe(false);
     expect(w.ran).toContain("docker build -f packages/agent/Dockerfile -t orcie-agent:1 .");
+    expect(w.ran).toContain("docker build -f packages/browser/Dockerfile -t orcie-browser:1 .");
   });
   it("docker mode: signs in, builds the agent image, starts with the image set; no provider signed in means no finish", async () => {
     const w = world();

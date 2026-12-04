@@ -84,7 +84,7 @@ export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
             method: "POST",
             headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
             signal: abort.signal,
-            body: JSON.stringify({ prompt: input.prompt, model: input.model, ...(input.sessionRef ? { sessionId: input.sessionRef.value } : {}), ...(input.system ? { system: input.system } : {}), web: input.web === true }),
+            body: JSON.stringify({ prompt: input.prompt, model: input.model, ...(input.sessionRef ? { sessionId: input.sessionRef.value } : {}), ...(input.system ? { system: input.system } : {}), web: input.web === true, browser: input.browser === true }),
           });
           if (!r.ok || !r.body) throw new Error(`agent service answered ${r.status}`);
           let sessionValue = input.sessionRef?.value;

@@ -561,7 +561,7 @@ describe("App: Hire goes through HR", () => {
 describe("App: web tag", () => {
   it("shows Web in the DM header only when web access is on", async () => {
     window.history.pushState({}, "", "/c/dm-echo");
-    const a = { id: "ada", name: "ada", kind: "container", role: "worker", providerId: "fake", model: "m", status: "idle", dmId: "dm-echo", resources: { cpus: 1, memoryMb: 2048 }, workingIn: [], web: true, profile: { role: "", description: "", instructions: "" } };
+    const a = { id: "ada", name: "ada", kind: "container", role: "worker", providerId: "fake", model: "m", status: "idle", dmId: "dm-echo", resources: { cpus: 1, memoryMb: 2048 }, workingIn: [], web: true, browser: false, profile: { role: "", description: "", instructions: "" } };
     render(<App api={fakeApi({ agents: vi.fn(async () => [a]) })} EventSourceImpl={FakeES as never} pollMs={0} />);
     expect(await screen.findByTestId("web-tag")).toHaveTextContent("Web");
   });

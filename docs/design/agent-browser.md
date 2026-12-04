@@ -55,6 +55,18 @@ Status: requested by the owner ("I need that capability"); priority before L2. S
 
 **Tests before shipping.** A container check like `containers.spec.ts` for the sidecar: non-root, read-only root, no capabilities, `no-new-privileges`, the seccomp file applied, memory equal to swap, no published port, nothing listening on TCP inside, and no Claude or agent token in its environment. It also checks that the sidecar mounts only `/browser`, that the agent container has no browser mount at all, that a Read of a file planted in the browser folder is refused for the agent, and that `chrome://sandbox` reports the sandbox on, on Linux and on a Mac.
 
+### B2 as built (commander, on the owner's word "legacy already has the browser; add it")
+
+Ported from the legacy harness (`harness/src/browser.ts`, `ws-lite.ts`, `orcie-vncpipe`, its Dockerfile and its browser note) under D38, into the sidecar split above. What differs from the plan, for QA's review:
+
+- **Sandbox:** option 1, as recommended. `packages/browser/seccomp/chromium.json` is Docker's default profile plus one rule allowing `clone`, `unshare`, `setns` and `chroot`. With `--cap-drop ALL` and `no-new-privileges`, Chromium's renderers run in their own user and PID namespaces. This was checked under Docker on the Mac. Never `--no-sandbox`. The Linux CI proof and the AppArmor profile are still to do.
+- **User:** the sidecar runs as the server's own uid:gid, like the agent's container, not as 1001. The reason: the browser storage is a bind mount the server creates, and on Linux a different uid could not write it. The separation the plan wanted comes from the second container (no shared processes, env or `/data`), not from the uid. The socket volume's folder is mode 1777 and the socket 0600.
+- **Debug port:** Chromium's CDP port (9222), the CDP proxy (9223) and VNC (5900) listen on the sidecar's own loopback only. Nothing is published, and no other container shares that network namespace. A pipe was not used because the MCP server and the take-control proxy (B3) both need to attach. VNC is there for B3's live view, reached with `docker exec` and never published.
+- **Limits:** the sidecar gets the agent's CPUs and a fixed 2 GB (swap equal), `--shm-size 1g`, `/tmp` at 512 MB and `--pids-limit 512`. With Chromium out of the agent's container, there is no 2 CPU / 4 GB floor on the agent.
+- **Network:** its own bridge network with inter-container traffic off. Measured: the sidecar cannot reach the agent's container. **Finding:** on this Mac's Docker VM, any container (agent containers included, not only the sidecar) can reach the Mac's own loopback through the VM's host address (192.168.5.2, `host.docker.internal`). From there the agent's published service port answers 401 without its token, and the owner's server answers 421 (host check). Container flags cannot close this. On Linux the bridge gateway does not reach loopback-bound ports (refused). QA to rule.
+- **The agent:** `mcp__browser` is on the CLI's allowlist and wired to `/app/dist/browser-pipe.js` only when `web` and `browser` are both on, and denied otherwise. The PreToolUse hook allows `mcp__browser__*` on the same rule. Every browser call taints the rest of the turn. The activity row says "Browsing <host>" (host only), or "Using the browser".
+- **Disk quota:** the browser storage is `<data>/browser/<agent>/` and does not yet count toward a quota (R has none for agent storage either). Same gap as before.
+
 ## B3. Live view and take control (owner only)
 
 - The display is streamed to the server over the agent service's existing connection. **No extra published ports.** The server relays it to the owner's browser over a WebSocket on the same origin; members never get it.

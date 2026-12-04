@@ -40,6 +40,8 @@ export interface Deps {
 
 export const DEFAULT_PORT = 8088;
 export const DEFAULT_IMAGE = "orcie-agent:1";
+/** The browser sidecar's image (agent-browser B2), built next to the agent's; used only for agents with their browser on. */
+export const BROWSER_IMAGE = "orcie-browser:1";
 const settingsFile = (d: Deps) => join(d.dataDir, "settings.json");
 const pidFile = (d: Deps) => join(d.dataDir, "server.pid");
 export const logFile = (d: Deps) => join(d.dataDir, "server.log");
@@ -217,6 +219,9 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   if (mode === "docker") {
     const r = await d.run("docker", ["build", "-f", "packages/agent/Dockerfile", "-t", DEFAULT_IMAGE, "."], { cwd: d.root, inherit: true });
     if (r.code !== 0) { d.log("Building the agent image failed (see above)."); return 1; }
+    // A failed browser image does not stop setup: agents work without it, and only turning a browser on needs it.
+    const b = await d.run("docker", ["build", "-f", "packages/browser/Dockerfile", "-t", BROWSER_IMAGE, "."], { cwd: d.root, inherit: true });
+    if (b.code !== 0) d.log("Building the browser image failed (see above). Agents work; an agent's browser will not start until setup builds it.");
   }
 
   writeSettings(d, { version: 1, port, mode, image: prior?.image ?? DEFAULT_IMAGE, model: prior?.model ?? "sonnet" });

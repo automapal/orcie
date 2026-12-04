@@ -5,7 +5,7 @@ import type { AgentContainers } from "./agent-containers.js";
 import { wakeTargets } from "./addressing.js";
 import { buildMemoryBlock } from "./memory-block.js";
 import { createToolGate, type ToolLimits } from "./tool-gate.js";
-import { frameHash, profileFrame } from "./profile.js";
+import { BROWSER_NOTE, frameHash, profileFrame } from "./profile.js";
 import { activitySummary, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
 import { buildTurnPrompt, replyToPost, wakeNote } from "./turns.js";
@@ -162,7 +162,7 @@ export function createRouter(d: RouterDeps): Router {
       await d.containers?.ensure(agentId); // recreates a missing or outdated container before the turn (02.4)
       // The profile goes into the system instructions (spec 02.3). A session made under another profile is not resumed, so an
       // edited or removed instruction can never linger in an old conversation; the memory block carries continuity instead.
-      const system = profileFrame(agent.name, agent.profile, agent.org);
+      const system = [profileFrame(agent.name, agent.profile, agent.org), agent.browser ? BROWSER_NOTE : ""].filter(Boolean).join("\n\n");
       const hash = system ? frameHash(system) : "";
       const saved = d.sessions.get(agentId, conversationId);
       const prior = saved && saved.profileHash === hash ? saved : undefined;
@@ -219,7 +219,7 @@ export function createRouter(d: RouterDeps): Router {
       };
       try {
         const turn = found.provider.runTurn({
-          agentId, sessionRef: prior?.ref, prompt, model: agent.model, signal: abort.signal, ...(system ? { system } : {}), web: agent.web,
+          agentId, sessionRef: prior?.ref, prompt, model: agent.model, signal: abort.signal, ...(system ? { system } : {}), web: agent.web, browser: agent.browser,
           ...(handler ? {
             onToolCall: async (n: string, a: unknown) => {
               usedTools = true;

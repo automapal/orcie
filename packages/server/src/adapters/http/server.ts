@@ -122,7 +122,7 @@ const MIME: Record<string, string> = {
 };
 const BODY_LIMIT = 64 * 1024;
 const REPLAY_WINDOW = 1000;
-const agentViewOf = (a: AgentRow, status: AgentView["status"], lastReplyAt: string | undefined, workingIn: readonly string[] = []): AgentView => ({ id: a.id, name: a.name, kind: a.providerId === EXTERNAL_PROVIDER ? "external" : "container", providerId: a.providerId, model: a.model, status, workingIn, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile, web: a.web, org: a.org });
+const agentViewOf = (a: AgentRow, status: AgentView["status"], lastReplyAt: string | undefined, workingIn: readonly string[] = []): AgentView => ({ id: a.id, name: a.name, kind: a.providerId === EXTERNAL_PROVIDER ? "external" : "container", providerId: a.providerId, model: a.model, status, workingIn, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile, web: a.web, browser: a.browser, org: a.org });
 /** Packs a folder into a .tar.gz with tar (argument list, no shell) and checks it lists back. */
 function packArchive(dir: string, out: string): Promise<boolean> {
   return new Promise((resolve) => {
@@ -186,6 +186,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   };
   const hostSize = opts.hostResources ?? { cpus: cpus().length, memoryMb: Math.floor(totalmem() / (1024 * 1024)) };
   opts.containers?.useLimits((id) => { const a = store.agent(id); return a ? { cpus: a.cpus, memoryMb: a.memoryMb } : undefined; });
+  opts.containers?.useBrowser((id) => store.agent(id)?.browser === true);
   if (opts.hrProviderId !== undefined) {
     if (!providers.ids().includes(opts.hrProviderId)) { store.close(); throw new Error(`refusing to start: the HR agent's provider "${opts.hrProviderId}" is not registered`); }
     const hr = store.ensureHr(opts.hrProviderId, opts.hrModel);
@@ -1194,7 +1195,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           // Its own status per cap, so a client can tell "limit reached" from a bad body: 409 full, 429 too many this hour.
           const capped = hireCapHit(store, clock.now(), opts.hireCaps);
           if (capped) { audit.record({ kind: "hire.refused", detail: capped.reason }, clock.now()); return send(res, capped.cap === "total" ? 409 : 429, { error: capped.reason, code: capped.cap === "total" ? "agent_limit" : "hire_rate" }); }
-          const created = store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: parsed.value.model ?? parsed.value.providerId, ...(parsed.value.resources ? parsed.value.resources : {}), ...(parsed.value.profile ? { profile: parsed.value.profile } : {}), ...(parsed.value.web !== undefined ? { web: parsed.value.web } : {}) });
+          const created = store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: parsed.value.model ?? parsed.value.providerId, ...(parsed.value.resources ? parsed.value.resources : {}), ...(parsed.value.profile ? { profile: parsed.value.profile } : {}), ...(parsed.value.web !== undefined ? { web: parsed.value.web } : {}), ...(parsed.value.browser !== undefined && parsed.value.providerId !== EXTERNAL_PROVIDER ? { browser: parsed.value.browser } : {}) });
           // Start the container now so the first turn is quick; a failure is retried by the first turn.
           if (opts.containers) {
             const p = opts.containers.ensure(created.id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
@@ -1218,10 +1219,22 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
               at = known.get(at)!.org.manager || undefined;
             }
           }
-          const updated = store.updateProfile(id!, parsed.value.profile ?? {}, parsed.value.web, org);
+          const before = store.agent(id!);
+          if (!before) return notFound(res);
+          if (parsed.value.browser === true) {
+            if (before.providerId === EXTERNAL_PROVIDER) return send(res, 409, { error: "an external agent has no container for a browser", code: "no_container" });
+            if (!(parsed.value.web ?? before.web)) return send(res, 400, { error: "the browser needs web access on", code: "needs_web" });
+          }
+          const updated = store.updateProfile(id!, parsed.value.profile ?? {}, parsed.value.web, org, parsed.value.browser);
           if (!updated) return notFound(res);
-          const changed = [...Object.keys(parsed.value.profile ?? {}), ...Object.keys(org ?? {}).map((k) => `org.${k}`), ...(parsed.value.web !== undefined ? [`web=${parsed.value.web}`] : [])];
+          const changed = [...Object.keys(parsed.value.profile ?? {}), ...Object.keys(org ?? {}).map((k) => `org.${k}`), ...(parsed.value.web !== undefined ? [`web=${parsed.value.web}`] : []), ...(updated.browser !== before.browser ? [`browser=${updated.browser}`] : [])];
           audit.record({ kind: "agent.profile_changed", agentId: id!, detail: `fields: ${changed.join(", ") || "none"}` }, clock.now());
+          // The browser sidecar starts or goes with the switch; the agent's container is recreated with or without its socket.
+          if (updated.browser !== before.browser && opts.containers) {
+            router.stop(updated.id);
+            const p = opts.containers.ensure(updated.id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
+            pending.add(p);
+          }
           return send(res, 200, agentView(updated));
         }
         case "POST /api/agents/:id/restart": {

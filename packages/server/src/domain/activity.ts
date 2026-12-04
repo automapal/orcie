@@ -35,7 +35,10 @@ function cut(s: string, max: number): string {
 
 /** The CLI's own web tools (agent-browser B1). Any call to one taints the rest of the turn. */
 export const WEB_TOOLS: ReadonlySet<string> = new Set(["WebSearch", "WebFetch"]);
-export const isWebTool = (name: string) => WEB_TOOLS.has(name);
+/** The agent's browser tools (agent-browser B2): the browser MCP server's, all tainting like a web call. */
+export const BROWSER_TOOL_PREFIX = "mcp__browser__";
+export const isBrowserTool = (name: string) => name.startsWith(BROWSER_TOOL_PREFIX);
+export const isWebTool = (name: string) => WEB_TOOLS.has(name) || isBrowserTool(name);
 /** A bare host name (letters, digits, dots, hyphens), at most 253 characters; anything else is not shown. */
 const HOST = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
 export const safeHost = (h: unknown): string | undefined => (typeof h === "string" && HOST.test(h) ? h.toLowerCase() : undefined);
@@ -43,6 +46,7 @@ export const safeHost = (h: unknown): string | undefined => (typeof h === "strin
 /** "Searching the web", or "Reading <host>" (host only: a URL's path and query can hold tokens). */
 export function webSummary(name: string, host?: string): string {
   if (name === "WebSearch") return "Searching the web";
+  if (isBrowserTool(name)) { const h = safeHost(host); return h ? cut(`Browsing ${h}`, ACTIVITY_SUMMARY_MAX) : "Using the browser"; }
   const h = safeHost(host);
   return h ? cut(`Reading ${h}`, ACTIVITY_SUMMARY_MAX) : "Reading a web page";
 }

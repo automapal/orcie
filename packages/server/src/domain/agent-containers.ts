@@ -11,6 +11,10 @@ export interface AgentContainers {
   token(agentId: string): string | undefined;
   /** Where an agent's CPU and memory come from, asked at every start so a recreated container keeps its limits (D33). */
   useLimits(limitsFor: (agentId: string) => { cpus: number; memoryMb: number } | undefined): void;
+  /** Whether the agent has its browser on (agent-browser B2), asked at every start. */
+  useBrowser(browserFor: (agentId: string) => boolean): void;
+  /** One control command to the agent's browser sidecar; undefined when it has none. */
+  browserControl(agentId: string, command: Record<string, unknown>, timeoutMs?: number): Promise<Record<string, unknown> | undefined>;
   /** Applies new limits to the agent's container now if it exists; a container not yet made gets them at its start (useLimits). */
   setLimits(agentId: string, limits: { cpus: number; memoryMb: number }): Promise<void>;
   /** The engine's CPUs and memory, if the runtime can tell. */
@@ -32,12 +36,17 @@ export interface AgentContainers {
 export function createAgentContainers(opts: {
   runtime: ContainerRuntime; credentials: CredentialStore; image: string; dataDir: string;
   cpus?: number; memoryMb?: number; user?: string;
+  /** The browser sidecar's image and seccomp profile; without them no agent gets a browser. */
+  browser?: { image: string; seccompProfile: string };
 }): AgentContainers {
   const token = (agentId: string) => opts.credentials.get("agent", agentId);
   let limitsFor: (agentId: string) => { cpus: number; memoryMb: number } | undefined = () => undefined;
+  let browserFor: (agentId: string) => boolean = () => false;
   const api: AgentContainers = {
     token,
     useLimits(fn) { limitsFor = fn; },
+    useBrowser(fn) { browserFor = fn; },
+    async browserControl(agentId, command, timeoutMs) { return opts.runtime.browserControl?.(agentId, command, timeoutMs); },
     storageDir: (agentId) => join(opts.dataDir, "agents", agentId),
     async recreate(agentId) {
       await opts.runtime.remove(agentId);
@@ -64,7 +73,11 @@ export function createAgentContainers(opts: {
       if (!t) { t = randomBytes(32).toString("hex"); opts.credentials.put("agent", agentId, t); }
       const storageDir = join(opts.dataDir, "agents", agentId);
       mkdirSync(storageDir, { recursive: true, mode: 0o700 });
+      // The browser's storage is its own folder, outside the agent's: the agent's container never has the path (B2).
+      const browserDir = join(opts.dataDir, "browser", agentId);
+      const browser = opts.browser && browserFor(agentId) ? (mkdirSync(browserDir, { recursive: true, mode: 0o700 }), { ...opts.browser, storageDir: browserDir }) : undefined;
       return opts.runtime.ensure({
+        ...(browser ? { browser } : {}),
         agentId, image: opts.image, storageDir, env: claudeContainerEnv(opts.credentials, t),
         ...(limitsFor(agentId) ?? { cpus: opts.cpus ?? 1, memoryMb: opts.memoryMb ?? 2048 }), servicePort: 7000,
         ...(opts.user ? { user: opts.user } : {}),

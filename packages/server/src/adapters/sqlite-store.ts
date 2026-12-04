@@ -55,6 +55,8 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   // Web access (agent-browser B1): off for every agent until the owner turns it on (fail closed, spec 00.4.3). A new column, so a
   // data folder that ran the short-lived on-by-default build (its profile_web column) starts with web off for everyone too.
   if (!agentCols.includes("web_on")) db.exec("ALTER TABLE agents ADD COLUMN web_on INTEGER NOT NULL DEFAULT 0");
+  // The agent's own browser (agent-browser B2): off until the owner turns it on.
+  if (!agentCols.includes("browser_on")) db.exec("ALTER TABLE agents ADD COLUMN browser_on INTEGER NOT NULL DEFAULT 0");
   // Rooms made before U2 answer in parallel and are not archived.
   const convCols = (db.prepare("PRAGMA table_info(conversations)").all() as Array<{ name: string }>).map((c) => c.name);
   if (!convCols.includes("reply_mode")) db.exec("ALTER TABLE conversations ADD COLUMN reply_mode TEXT NOT NULL DEFAULT 'parallel'");
@@ -113,6 +115,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
 
   const agentRow = (r: any): AgentRow => ({ id: r.id, name: r.name, providerId: r.provider_id, model: r.model, dmId: r.dm_id, role: r.role === "hr" ? "hr" : "worker", cpus: Number(r.cpus), memoryMb: Number(r.memory_mb),
     profile: { role: String(r.profile_role ?? ""), description: String(r.profile_description ?? ""), instructions: String(r.profile_instructions ?? "") }, web: Number(r.web_on ?? 0) === 1,
+    browser: Number(r.web_on ?? 0) === 1 && Number(r.browser_on ?? 0) === 1,
     org: { team: String(r.org_team ?? ""), manager: String(r.org_manager ?? ""), responsibilities: String(r.org_responsibilities ?? "") } });
   const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "agent";
   const uniqueId = (table: "agents" | "conversations", base: string, prefix = "") => {
@@ -138,7 +141,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       const r = q("SELECT * FROM agents WHERE workspace_id=? AND dm_id=?").get(workspaceId, cid);
       return r ? agentRow(r) : undefined;
     },
-    createAgent({ name, providerId, model, role = "worker", cpus = 1, memoryMb = 2048, profile = {}, web = false }) {
+    createAgent({ name, providerId, model, role = "worker", cpus = 1, memoryMb = 2048, profile = {}, web = false, browser = false }) {
       const prof = { role: profile.role ?? "", description: profile.description ?? "", instructions: profile.instructions ?? "" };
       const id = role === "hr" ? "hr" : uniqueId("agents", slug(name));
       const dmId = `dm-${id}`;
@@ -152,7 +155,8 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
         try { db.exec("ROLLBACK"); } catch { /* already rolled back */ }
         throw e;
       }
-      return { id, name, providerId, model, dmId, role, cpus, memoryMb, profile: prof, web, org: { team: "", manager: "", responsibilities: "" } };
+      if (browser && web) q("UPDATE agents SET browser_on=1 WHERE workspace_id=? AND id=?").run(workspaceId, id);
+      return { id, name, providerId, model, dmId, role, cpus, memoryMb, profile: prof, web, browser: browser && web, org: { team: "", manager: "", responsibilities: "" } };
     },
     retire(agentId) {
       const r = q("UPDATE agents SET retired=1 WHERE workspace_id=? AND id=? AND retired=0").run(workspaceId, agentId);
@@ -161,12 +165,14 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       q("UPDATE agents SET org_manager='' WHERE workspace_id=? AND org_manager=?").run(workspaceId, agentId);
       return true;
     },
-    updateProfile(agentId, p, web, org) {
+    updateProfile(agentId, p, web, org, browser) {
       const cols: Array<[string, string | number]> = [];
       if (p.role !== undefined) cols.push(["profile_role", p.role]);
       if (p.description !== undefined) cols.push(["profile_description", p.description]);
       if (p.instructions !== undefined) cols.push(["profile_instructions", p.instructions]);
       if (web !== undefined) cols.push(["web_on", web ? 1 : 0]);
+      // The browser needs web: turning web off turns it off too (the caller refuses browser on without web).
+      if (browser !== undefined || web === false) cols.push(["browser_on", browser === true && web !== false ? 1 : 0]);
       if (org?.team !== undefined) cols.push(["org_team", org.team]);
       if (org?.manager !== undefined) cols.push(["org_manager", org.manager]);
       if (org?.responsibilities !== undefined) cols.push(["org_responsibilities", org.responsibilities]);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { containerName, createDockerRuntime, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
+import { BROWSER_LABEL, containerName, createDockerRuntime, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import type { ContainerSpec } from "../src/ports.js";
 
@@ -48,6 +48,58 @@ describe("docker runtime", () => {
     expect(s.envFiles[0]!.mode).toBe(0o600);
     expect(s.envFiles[0]!.body).toContain("AGENT_TOKEN=tok-secret");
     expect(existsSync(run[run.indexOf("--env-file") + 1]!)).toBe(false);
+  });
+  it("browser on (B2): a hardened sidecar on its own network, with no env and only /sock and /browser; the agent gets the socket only", async () => {
+    const calls: string[][] = [];
+    const sidecar = { running: false };
+    const exec: Exec = async (a) => {
+      calls.push([...a]);
+      if (a[0] === "container" && a[1] === "inspect") {
+        if (String(a.at(-1)).endsWith("-browser")) return sidecar.running ? { code: 0, stdout: inspectJson(true, "sha256:bbb"), stderr: "" } : { code: 1, stdout: "", stderr: "" };
+        return { code: 0, stdout: inspectJson(true, "sha256:aaa"), stderr: "" }; // agent running, no browser label yet
+      }
+      if (a[0] === "image") return { code: 0, stdout: a.at(-1) === "orcie-browser:1" ? "sha256:bbb\n" : "sha256:aaa\n", stderr: "" };
+      if (a[0] === "network" || a[0] === "volume") return { code: a[1] === "inspect" ? 1 : 0, stdout: "", stderr: "" };
+      if (a[0] === "run" && a.includes("orcie-browser:1")) sidecar.running = true;
+      return { code: 0, stdout: "", stderr: "" };
+    };
+    const rt = createDockerRuntime({ workspaceId: "default", exec });
+    await rt.ensure({ ...spec, browser: { image: "orcie-browser:1", storageDir: "/srv/browser/alice", seccompProfile: "/opt/orcie/packages/browser/seccomp/chromium.json" } });
+    const base = containerName("default", "alice");
+    expect(calls).toContainEqual(["network", "create", "--label", `${WORKSPACE_LABEL}=default`, "--opt", "com.docker.network.bridge.enable_icc=false", `${base}-browser-net`]);
+    const runs = calls.filter((c) => c[0] === "run");
+    const sc = runs.find((c) => c.includes("orcie-browser:1"))!, agent = runs.find((c) => c.includes("orcie-agent:1"))!;
+    expect(sc).toEqual(expect.arrayContaining(["--cap-drop", "ALL", "no-new-privileges", "seccomp=/opt/orcie/packages/browser/seccomp/chromium.json", "--read-only", "--network", `${base}-browser-net`, "--memory-swap", "2048m"]));
+    expect(sc).not.toContain("--env-file");
+    expect(sc).not.toContain("--publish");
+    expect(sc).not.toContain("--privileged");
+    expect(sc.join(" ")).not.toMatch(/unconfined|tok-secret|oauth-secret|--no-sandbox/);
+    expect(sc.filter((x, i) => sc[i - 1] === "--mount")).toEqual([`type=volume,src=${base}-browser-sock,dst=/sock`, "type=bind,src=/srv/browser/alice,dst=/browser"]);
+    // The agent's container is recreated with the socket volume and the label, and never with the browser storage.
+    expect(agent.filter((x, i) => agent[i - 1] === "--mount")).toEqual(["type=bind,src=/srv/a,dst=/data", `type=volume,src=${base}-browser-sock,dst=/browser-sock`]);
+    expect(agent).toContain(`${BROWSER_LABEL}=1`);
+    expect(agent.join(" ")).not.toContain("/srv/browser");
+    // Bad paths are refused before Docker is asked.
+    await expect(rt.ensure({ ...spec, browser: { image: "orcie-browser:1", storageDir: "/srv/../etc", seccompProfile: "/x.json" } })).rejects.toThrow(/browser storage/);
+    await expect(rt.ensure({ ...spec, browser: { image: "-x", storageDir: "/srv/b", seccompProfile: "/x.json" } })).rejects.toThrow(/browser image/);
+  });
+  it("browser off again: the agent is recreated without the socket, then the sidecar, its network and volume go", async () => {
+    const calls: string[][] = [];
+    const exec: Exec = async (a) => {
+      calls.push([...a]);
+      if (a[0] === "container" && a[1] === "inspect") return { code: 0, stdout: inspectJson(true, "sha256:aaa", { [WORKSPACE_LABEL]: "default", [BROWSER_LABEL]: "1" }), stderr: "" };
+      if (a[0] === "network" || a[0] === "volume") return { code: 0, stdout: a[1] === "inspect" ? "default\n" : "", stderr: "" };
+      if (a[0] === "image") return { code: 0, stdout: "sha256:aaa\n", stderr: "" };
+      return { code: 0, stdout: "", stderr: "" };
+    };
+    await createDockerRuntime({ workspaceId: "default", exec }).ensure(spec);
+    const base = containerName("default", "alice");
+    const i = (pred: (c: string[]) => boolean) => calls.findIndex(pred);
+    const run = i((c) => c[0] === "run");
+    expect(calls[run]).not.toContain(`${BROWSER_LABEL}=1`);
+    expect(i((c) => c[0] === "rm" && c.at(-1) === `${base}-browser`)).toBeGreaterThan(run);
+    expect(calls).toContainEqual(["network", "rm", `${base}-browser-net`]);
+    expect(calls).toContainEqual(["volume", "rm", `${base}-browser-sock`]);
   });
   it("keeps a running container with the current image id", async () => {
     const s = docker({ container: { running: true, id: "sha256:aaa" } });
