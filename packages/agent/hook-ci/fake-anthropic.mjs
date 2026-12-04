@@ -68,4 +68,6 @@ createServer((req, res) => {
     res.writeHead(404, { "content-type": "application/json" });
     res.end(JSON.stringify({ type: "error", error: { type: "not_found_error", message: "not here" } }));
   });
-}).listen(port, "127.0.0.1", () => process.stdout.write(`fake anthropic on ${port}\n`));
+// Listens on all interfaces of its own container: the agent container reaches it by its alias on the private test
+// network. Bound to 127.0.0.1 it was unreachable from there, so every CLI turn timed out (first CI run, 13a0b34).
+}).listen(port, "0.0.0.0", () => process.stdout.write(`fake anthropic on ${port}\n`));
