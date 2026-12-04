@@ -5,7 +5,7 @@ import { ChatHeader } from "./ChatHeader";
 import { ActivityRow } from "./ActivityRow";
 import { pageTitle, workingByStatus, workingPlaces, type StatusAgent } from "./status";
 import { Composer } from "./Composer";
-import { EditProfileForm } from "./EditProfileForm";
+import { EditProfileForm, type AgentChange } from "./EditProfileForm";
 import { CreateRoomForm } from "./CreateRoomForm";
 import { MessageList } from "./MessageList";
 import { Outbox } from "./outbox";
@@ -16,7 +16,7 @@ import { ThreadPanel } from "./ThreadPanel";
 import { TypingIndicator, liveTyping } from "./TypingIndicator";
 import { applyEvent, clearLive, initialState, resyncDone, type StreamState } from "./stream-state";
 import { openStream } from "./stream-client";
-import type { AgentProfile, AgentView, ConversationView, CreateRoomBody, MessageView, StreamEvent } from "./contract";
+import type { AgentView, ConversationView, CreateRoomBody, MessageView, StreamEvent } from "./contract";
 
 export interface AppProps {
   api: Api;
@@ -288,9 +288,9 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
     try { setAgents(await api.agents()); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); }
   }
   function editProfile(agentId: string) { setProfileAgentId(agentId); setPanel("profile"); }
-  async function saveProfile(agentId: string, changes: Partial<AgentProfile>) {
+  async function saveProfile(agentId: string, change: AgentChange) {
     try {
-      const updated = await api.updateAgentProfile(agentId, changes);
+      const updated = await api.updateAgent(agentId, change);
       setAllAgents((list) => list.map((a) => (a.id === updated.id ? updated : a)));
       setPanel("none");
     } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
@@ -332,7 +332,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
     <div className={`app${selected || panel !== "none" ? " has-selection" : ""}`}>
       <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} />
       <main className="chat">
-        {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
+        {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} web={profileAgent.web} onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {panel === "none" && unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}
         {panel === "none" && selected ? (

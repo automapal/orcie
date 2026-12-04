@@ -2,7 +2,7 @@ import { Avatar, StatusDot } from "./Avatar";
 import { uiStatus } from "./status";
 import type { AgentStatus, ConversationView } from "./contract";
 
-export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string; readonly profile?: { readonly role: string } }
+export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string; readonly profile?: { readonly role: string }; readonly web?: boolean }
 
 // Conversation header (design §3): title, then a status line that says what the agents are doing.
 export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onEditMemberProfile }: {
@@ -34,7 +34,8 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
       {isRoom ? null : <Avatar name={agent?.name ?? conversation.title} />}
       <div className="chat-heading">
         <h1 className="chat-title" data-testid="chat-title">{isRoom ? `#${conversation.title}` : conversation.title}
-          {role ? <span className="agent-role" data-testid="agent-role">{role}</span> : null}</h1>
+          {role ? <span className="agent-role" data-testid="agent-role">{role}</span> : null}
+          {!isRoom && agent?.web ? <span className="tag web-tag" data-testid="web-tag" title="Web access is on">Web</span> : null}</h1>
         <p className="chat-status" data-testid="conversation-status">
           {line ? <><StatusDot status={dot} /> {line}</> : null}
           {resources ? <span className="agent-resources" data-testid="agent-resources">{resources}</span> : null}

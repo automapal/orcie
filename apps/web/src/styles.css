@@ -247,3 +247,7 @@ button.replies .last { color: var(--faint); font-weight: 400; }
 .member-list .member-role { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .member-list button { margin-left: auto; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
 .chat-header details.members + .stop { margin-left: 8px; }
+/* Web access toggle and its warning in the Profile view; the "Web" tag in the DM header. */
+.web-warning { border: 1px solid #e0a800; background: rgba(224,168,0,.08); border-radius: 6px; padding: 8px 10px; font-size: 13px; }
+.web-warning p { margin: 0 0 6px; }
+.chat-title .web-tag { margin-left: 8px; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; border: 1px solid #e0a800; color: #a77d00; vertical-align: middle; }

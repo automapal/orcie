@@ -84,7 +84,7 @@ describe("profile editor", () => {
     fireEvent.change(screen.getByTestId("profile-role"), { target: { value: "Editor" } });
     fireEvent.change(screen.getByTestId("profile-instructions"), { target: { value: "" } });
     fireEvent.click(screen.getByTestId("profile-save"));
-    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ role: "Editor", instructions: "" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ profile: { role: "Editor", instructions: "" } }));
   });
   it("shows profile text as text, never as markup", () => {
     render(<EditProfileForm name="ada" profile={{ role: "<img src=x onerror=alert(1)>", description: "", instructions: "" }} onSave={vi.fn()} onCancel={() => undefined} />);
@@ -105,5 +105,40 @@ describe("workingIn from agent events", () => {
     expect(s.agentWorkingIn["ada"]).toEqual(["room1"]);
     expect(clearLive(s).agentWorkingIn).toEqual({});
     expect(clearLive(s).agents).toEqual({});
+  });
+});
+
+describe("web access toggle", () => {
+  const profile = { role: "", description: "", instructions: "" };
+  it("turning web on needs the acknowledgement, then sends only web", async () => {
+    const onSave = vi.fn(async () => undefined);
+    render(<EditProfileForm name="ada" profile={profile} web={false} onSave={onSave} onCancel={() => undefined} />);
+    expect(screen.getByTestId("profile-web")).not.toBeChecked();
+    fireEvent.click(screen.getByTestId("profile-web"));
+    expect(screen.getByTestId("web-warning")).toHaveTextContent("open internet");
+    expect(screen.getByTestId("profile-save")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("web-confirm"));
+    fireEvent.click(screen.getByTestId("profile-save"));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ web: true }));
+  });
+  it("turning web off needs no acknowledgement", async () => {
+    const onSave = vi.fn(async () => undefined);
+    render(<EditProfileForm name="ada" profile={profile} web onSave={onSave} onCancel={() => undefined} />);
+    fireEvent.click(screen.getByTestId("profile-web"));
+    expect(screen.queryByTestId("web-warning")).toBeNull();
+    fireEvent.click(screen.getByTestId("profile-save"));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ web: false }));
+  });
+  it("the api sends web at the top level, with or without profile, and reads web strictly", async () => {
+    const f = okFetch(agent);
+    const api = await signedIn(f);
+    f.mockResolvedValueOnce(new Response(JSON.stringify(agent), { status: 200 }));
+    await api.updateAgent("ada", { web: true });
+    expect(JSON.parse(f.mock.calls.at(-1)![1]!.body as string)).toEqual({ web: true });
+    f.mockResolvedValueOnce(new Response(JSON.stringify(agent), { status: 200 }));
+    await api.updateAgent("ada", { profile: { role: "R" }, web: false });
+    expect(JSON.parse(f.mock.calls.at(-1)![1]!.body as string)).toEqual({ profile: { role: "R" }, web: false });
+    await expect(api.updateAgent("ada", {})).rejects.toThrow();
+    expect(normalizeAgent({ ...agent, web: "yes" } as unknown as AgentView).web).toBe(false);
   });
 });

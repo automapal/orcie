@@ -42,6 +42,7 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 - 2026-12-04, `automapal-frontend-dev`: room member list in the header (`member-menu`, each member's role and a Profile button opening the same editor) in `ChatHeader.tsx` and `App.tsx`, from spec 02.3 and `docs/design/web-ui.md` section 3. Written from the spec and the design doc only.
 - 2026-12-04, `automapal-frontend-dev`: Hire goes through HR (`hire()` in `App.tsx`, `prefill` in `Composer.tsx`; the form stays only for a setup with no HR agent), and `profile-ui.spec.ts` moved from the hire form to the Profile editor plus a Hire-through-HR check, from the owner's decision relayed in #automapal and spec 02.3. Written from the spec and that decision only.
 - 2026-12-04, `automapal-frontend-dev`: hire form removed from the web UI (`CreateAgentForm.tsx` deleted; Hire shown only when an HR agent exists), per the lead's decision in #automapal. Written from that decision only.
+- 2026-12-04, `automapal-frontend-dev`: web access toggle in the Profile view with an explicit acknowledgement before turning it on, `updateAgent` (top-level `web`) in `api.ts`, and the "Web" tag in the DM header, from `docs/design/agent-browser.md` B1 and the contract's `AgentView.web` / `UpdateAgentBody.web`. Written from the design doc and the contract only.
 - 2026-12-03, `automapal-lead`: D29 (agent tool allowlist) from spec 00 (default deny) and the review of the agent service, only.
 
 ## docs/ARCHITECTURE.md

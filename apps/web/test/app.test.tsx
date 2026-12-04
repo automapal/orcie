@@ -28,7 +28,7 @@ function fakeApi(over: Partial<Record<keyof Api, unknown>> = {}) {
     providers: vi.fn(async () => [{ id: "fake", label: "Echo", ready: true }]),
     agents: vi.fn(async () => []),
     stopAgent: vi.fn(async () => undefined),
-    updateAgentProfile: vi.fn(async () => { throw new Error("not stubbed"); }),
+    updateAgent: vi.fn(async () => { throw new Error("not stubbed"); }),
     csrfToken: () => "t",
     ...over,
   } as unknown as Api;
@@ -492,13 +492,13 @@ describe("App: agent profiles and live workingIn", () => {
   const ada = { id: "ada", name: "ada", kind: "container", role: "worker", providerId: "fake", model: "m", status: "idle", dmId: "dm-echo", resources: { cpus: 1, memoryMb: 2048 }, workingIn: [], profile: { role: "Writer", description: "", instructions: "" } };
   it("shows the role in the DM header, edits the profile with PATCH and shows the new role", async () => {
     window.history.pushState({}, "", "/c/dm-echo");
-    const updateAgentProfile = vi.fn(async () => ({ ...ada, profile: { ...ada.profile, role: "Editor" } }));
-    render(<App api={fakeApi({ agents: vi.fn(async () => [ada]), updateAgentProfile })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    const updateAgent = vi.fn(async () => ({ ...ada, profile: { ...ada.profile, role: "Editor" } }));
+    render(<App api={fakeApi({ agents: vi.fn(async () => [ada]), updateAgent })} EventSourceImpl={FakeES as never} pollMs={0} />);
     expect(await screen.findByTestId("agent-role")).toHaveTextContent("Writer");
     fireEvent.click(screen.getByTestId("edit-profile"));
     fireEvent.change(await screen.findByTestId("profile-role"), { target: { value: "Editor" } });
     fireEvent.click(screen.getByTestId("profile-save"));
-    await waitFor(() => expect(updateAgentProfile).toHaveBeenCalledWith("ada", { role: "Editor" }));
+    await waitFor(() => expect(updateAgent).toHaveBeenCalledWith("ada", { profile: { role: "Editor" } }));
     expect(await screen.findByTestId("agent-role")).toHaveTextContent("Editor");
   });
   it("follows workingIn on agent events in a room: working, then moved elsewhere", async () => {
@@ -519,8 +519,8 @@ describe("App: room member list", () => {
     window.history.pushState({}, "", "/c/room1");
     const list = [{ id: "room1", kind: "room", title: "Team", unread: 0, lastSeq: 0, lastMessageAt: null, memberIds: ["ada"] }];
     const ada = { id: "ada", name: "ada", kind: "container", role: "worker", providerId: "fake", model: "m", status: "idle", dmId: "dm-ada", resources: { cpus: 1, memoryMb: 2048 }, workingIn: [], profile: { role: "Writer", description: "", instructions: "" } };
-    const updateAgentProfile = vi.fn(async () => ({ ...ada, profile: { ...ada.profile, role: "Editor" } }));
-    render(<App api={fakeApi({ conversations: vi.fn(async () => list), agents: vi.fn(async () => [ada]), messages: vi.fn(async () => []), updateAgentProfile })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    const updateAgent = vi.fn(async () => ({ ...ada, profile: { ...ada.profile, role: "Editor" } }));
+    render(<App api={fakeApi({ conversations: vi.fn(async () => list), agents: vi.fn(async () => [ada]), messages: vi.fn(async () => []), updateAgent })} EventSourceImpl={FakeES as never} pollMs={0} />);
     fireEvent.click(await screen.findByTestId("member-stack"));
     const row = await screen.findByTestId("member-row");
     expect(row).toHaveTextContent("ada");
@@ -528,7 +528,7 @@ describe("App: room member list", () => {
     fireEvent.click(screen.getByTestId("member-profile"));
     fireEvent.change(await screen.findByTestId("profile-role"), { target: { value: "Editor" } });
     fireEvent.click(screen.getByTestId("profile-save"));
-    await waitFor(() => expect(updateAgentProfile).toHaveBeenCalledWith("ada", { role: "Editor" }));
+    await waitFor(() => expect(updateAgent).toHaveBeenCalledWith("ada", { profile: { role: "Editor" } }));
     expect(await screen.findByTestId("member-stack")).toBeInTheDocument();
   });
 });
@@ -553,5 +553,14 @@ describe("App: Hire goes through HR", () => {
     expect(document.activeElement).toBe(box);
     expect(window.location.pathname).toBe("/c/dm-echo");
     expect(screen.queryByTestId("agent-name")).toBeNull();
+  });
+});
+
+describe("App: web tag", () => {
+  it("shows Web in the DM header only when web access is on", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    const a = { id: "ada", name: "ada", kind: "container", role: "worker", providerId: "fake", model: "m", status: "idle", dmId: "dm-echo", resources: { cpus: 1, memoryMb: 2048 }, workingIn: [], web: true, profile: { role: "", description: "", instructions: "" } };
+    render(<App api={fakeApi({ agents: vi.fn(async () => [a]) })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    expect(await screen.findByTestId("web-tag")).toHaveTextContent("Web");
   });
 });

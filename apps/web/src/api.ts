@@ -38,6 +38,7 @@ export function normalizeAgent(a: AgentView): AgentView {
   return {
     ...a,
     profile: { role: str(p.role), description: str(p.description), instructions: str(p.instructions) },
+    web: (a as { web?: unknown }).web === true,
     workingIn: Array.isArray(w) ? w.filter((x): x is string => typeof x === "string" && isValidId(x)) : [],
   };
 }
@@ -162,7 +163,15 @@ export class Api {
   }
   /** Owner only: change an agent's profile. A field left out stays; "" clears it. Answers the updated agent. */
   async updateAgentProfile(agentId: string, profile: Partial<AgentProfile>): Promise<AgentView> {
-    return normalizeAgent(await this.call<AgentView>("PATCH", `/api/agents/${Api.id(agentId)}`, { profile: closedProfile(profile) }));
+    return this.updateAgent(agentId, { profile });
+  }
+  /** Owner only: change the profile and/or web access. At least one must be given. */
+  async updateAgent(agentId: string, change: { profile?: Partial<AgentProfile>; web?: boolean }): Promise<AgentView> {
+    const body: Record<string, unknown> = {};
+    if (change.profile !== undefined) { const p = closedProfile(change.profile); if (Object.keys(p).length > 0) body["profile"] = p; }
+    if (change.web !== undefined) { if (typeof change.web !== "boolean") throw new Error("invalid web"); body["web"] = change.web; }
+    if (Object.keys(body).length === 0) throw new Error("nothing to change");
+    return normalizeAgent(await this.call<AgentView>("PATCH", `/api/agents/${Api.id(agentId)}`, body));
   }
   async createRoom(body: CreateRoomBody): Promise<ConversationView> {
     if (body.title.length < 1 || body.title.length > ROOM_TITLE_MAX) throw new Error("invalid room title");
