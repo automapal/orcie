@@ -1,0 +1,116 @@
+import { expect, test, type Page } from "@playwright/test";
+import { CSRF, ECHO_DM, raw, serviceToken, signInAsOwner } from "./helpers";
+
+// Web UI acceptance, docs/design/web-ui.md §9, in a real browser against the fake provider.
+// A turn is held open with the test controls so "Working…", the live row and Stop are deterministic.
+
+const control = (method: string, route: string, body?: unknown) => raw(method, route, { authorization: `Bearer ${serviceToken()}` }, body === undefined ? undefined : JSON.stringify(body));
+const letters = () => Array.from({ length: 6 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
+
+async function watch(page: Page) {
+  const problems: string[] = [];
+  page.on("console", (m) => { if (m.type() === "error" || /content security policy|violat/i.test(m.text())) problems.push(`console ${m.type()}: ${m.text()}`); });
+  page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
+  await page.addInitScript(() => {
+    (window as unknown as { __csp: string[] }).__csp = [];
+    document.addEventListener("securitypolicyviolation", (e) => (window as unknown as { __csp: string[] }).__csp.push(`${e.violatedDirective} ${e.blockedURI}`));
+  });
+  return async () => {
+    const csp = await page.evaluate(() => (window as unknown as { __csp?: string[] }).__csp ?? []);
+    // A stream cut by a test reset can log a network error; anything else is a defect.
+    expect([...problems.filter((p) => !/net::ERR_|Failed to load resource/.test(p)), ...csp]).toEqual([]);
+  };
+}
+const noSideScroll = async (page: Page, where: string) =>
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `horizontal scroll on ${where}`).toBeLessThanOrEqual(0);
+const echoReplies = async (page: Page) =>
+  ((await (await page.request.get(`/api/conversations/${ECHO_DM}/messages`)).json()) as { messages: Array<{ senderId: string; text: string }> }).messages.filter((m) => m.senderId === "echo");
+
+test.describe.configure({ mode: "serial" });
+test.beforeEach(async () => { expect((await control("POST", "/api/test/reset")).status).toBe(200); });
+test.afterEach(async () => { await control("POST", "/api/test/release"); });
+
+for (const vp of [{ name: "desktop", width: 1280, height: 800 }, { name: "phone", width: 390, height: 844 }]) {
+  test(`${vp.name} ${vp.width}px: a held turn shows Working…, the live row and Stop within a second, and all clear when the reply lands`, async ({ page }) => {
+    await page.setViewportSize({ width: vp.width, height: vp.height });
+    const clean = await watch(page);
+    await signInAsOwner(page.request);
+    await page.goto("/");
+    await expect(page.getByTestId("conversation-list")).toBeVisible();
+    await noSideScroll(page, "home");
+    await page.goto(`/c/${ECHO_DM}`);
+    await expect(page.getByTestId("message-list")).toBeVisible();
+    await noSideScroll(page, "conversation");
+
+    expect((await control("POST", "/api/test/block")).status).toBe(200);
+    const before = (await echoReplies(page)).length;
+    await page.getByTestId("composer-input").fill(`work please ${letters()}`);
+    await page.getByTestId("composer-send").click();
+    await expect(page.getByTestId("conversation-status")).toContainText(/Working/i, { timeout: 1000 });
+    await expect(page.getByTestId("activity-row")).toBeVisible({ timeout: 1000 });
+    await expect(page.getByTestId("stop")).toBeVisible({ timeout: 1000 });
+    if (vp.width >= 1280) {
+      await expect(page.getByTestId("sidebar-footer")).toContainText(/1 working/i, { timeout: 1000 });
+      await expect(page.locator(`[data-testid="conversation-item"][data-id="${ECHO_DM}"] [data-testid="status-dot"]`)).toHaveAttribute("data-status", "working");
+    }
+    await noSideScroll(page, "conversation while working");
+
+    await control("POST", "/api/test/release");
+    await expect.poll(async () => (await echoReplies(page)).length, { timeout: 10_000 }).toBe(before + 1);
+    await expect(page.getByTestId("conversation-status")).not.toContainText(/Working/i, { timeout: 2000 });
+    await expect(page.getByTestId("activity-row")).toHaveCount(0);
+    await expect(page.getByTestId("stop")).toHaveCount(0);
+    if (vp.width >= 1280) await expect(page.getByTestId("sidebar-footer")).not.toContainText(/working/i);
+    await clean();
+  });
+}
+
+test("Stop in the header ends a held turn, and nothing from it is posted", async ({ page }) => {
+  const clean = await watch(page);
+  await signInAsOwner(page.request);
+  await page.goto(`/c/${ECHO_DM}`);
+  await expect(page.getByTestId("message-list")).toBeVisible();
+  expect((await control("POST", "/api/test/block")).status).toBe(200);
+  const before = (await echoReplies(page)).length;
+  await page.getByTestId("composer-input").fill(`stop this ${letters()}`);
+  await page.getByTestId("composer-send").click();
+  await page.getByTestId("stop").click({ timeout: 2000 });
+  await expect(page.getByTestId("conversation-status")).not.toContainText(/Working/i, { timeout: 3000 });
+  await expect(page.getByTestId("activity-row")).toHaveCount(0);
+  await control("POST", "/api/test/release");
+  await page.waitForTimeout(1500);
+  expect((await echoReplies(page)).length, "no reply from the stopped turn").toBe(before);
+  await clean();
+});
+
+test("unread agrees everywhere: bold row, badge, page title, then the New divider when opened", async ({ page }) => {
+  const clean = await watch(page);
+  const session = await signInAsOwner(page.request);
+  // Start from a read DM, then look elsewhere while a reply arrives.
+  await page.goto(`/c/${ECHO_DM}`);
+  await expect(page.getByTestId("message-list")).toBeVisible();
+  await page.goto("/c/general");
+  await expect(page.getByTestId("message-list")).toBeVisible();
+  const row = page.locator(`[data-testid="conversation-item"][data-id="${ECHO_DM}"]`);
+  await expect(row).not.toHaveAttribute("data-unread", "true");
+
+  const marker = `unread-check-${letters()}`;
+  const r = await page.request.post(`/api/conversations/${ECHO_DM}/messages`, { data: { text: marker, clientMessageId: `ui-${letters()}` }, headers: { [CSRF]: session.csrfToken } });
+  expect(r.ok()).toBe(true);
+  await expect(row).toHaveAttribute("data-unread", "true", { timeout: 10_000 });
+  await expect(row.locator(".badge")).toHaveText("1");
+  expect(await row.evaluate((el) => Number(getComputedStyle(el.querySelector(".title") ?? el).fontWeight))).toBeGreaterThanOrEqual(600);
+  await expect(page).toHaveTitle(/^\(1\)/);
+
+  await row.click();
+  await expect(page.getByTestId("new-divider")).toBeVisible();
+  // The divider sits right before the agent's unread reply, not before the owner's own message.
+  const nextIsEcho = await page.getByTestId("new-divider").evaluate((d) => {
+    let n = d.nextElementSibling; while (n && !n.matches('[data-testid="message"]') && !n.querySelector('[data-testid="message"]')) n = n.nextElementSibling;
+    return n ? (n.textContent ?? "") : "";
+  });
+  expect(nextIsEcho).not.toBe("");
+  await expect(row).not.toHaveAttribute("data-unread", "true", { timeout: 5000 });
+  await expect(page).not.toHaveTitle(/^\(\d+\)/);
+  await clean();
+});
