@@ -1,6 +1,6 @@
 // `./orcie setup | up | down | status | signin | provider`: the operator entry point. Thin wiring over ops.ts.
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -38,7 +38,7 @@ async function askHidden(): Promise<string | undefined> {
 }
 
 const deps: Deps = {
-  root, dataDir, workspaceId, credentials, runtime,
+  root, prebuilt: existsSync(join(root, "RELEASE")), dataDir, workspaceId, credentials, runtime,
   log: (l) => console.log(l),
   ask: async (q, fallback) => { const rl = createInterface({ input: process.stdin, output: process.stdout }); try { return (await rl.question(`${q} [${fallback}]: `)).trim() || fallback; } finally { rl.close(); } },
   confirm: async (q, fallback) => { const rl = createInterface({ input: process.stdin, output: process.stdout }); try { const a = (await rl.question(`${q} [${fallback ? "Y/n" : "y/N"}]: `)).trim().toLowerCase(); return a === "" ? fallback : a.startsWith("y"); } finally { rl.close(); } },

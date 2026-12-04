@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Build a release package: everything `orcie` needs at run time, already built, nothing for development.
+#   scripts/package-release.sh <version> <out-dir>
+# The package keeps the repo's layout (the server finds the web app and the agent's Dockerfile by path).
+set -euo pipefail
+version="${1:?version}"; out="${2:?out dir}"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+npm ci --no-audit --no-fund --loglevel=error
+npm run --silent build -w @orcie/contract
+npm run --silent build -w @orcie/server
+npm run --silent build -w @orcie/web
+
+rm -rf "$out"; mkdir -p "$out"
+cp orcie LICENSE tsconfig.base.json "$out/"
+cp .dockerignore "$out/" 2>/dev/null || true
+printf '%s\n' "$version" > "$out/RELEASE"
+
+# Server and contract: package.json and built output only.
+for w in packages/contract packages/server; do
+  mkdir -p "$out/$w"; cp "$w/package.json" "$out/$w/"; cp -R "$w/dist" "$out/$w/dist"
+done
+# Web app: the static build only.
+mkdir -p "$out/apps/web"; cp -R apps/web/dist "$out/apps/web/dist"
+# Agent image source: built into a container image on first setup.
+mkdir -p "$out/packages/agent"
+( cd packages/agent && tar --exclude node_modules --exclude dist --exclude test -cf - . ) | ( cd "$out/packages/agent" && tar -xf - )
+
+# Run-time dependencies: the contract (as a real folder, not a workspace link) and its one dependency.
+mkdir -p "$out/node_modules/@orcie/contract" "$out/node_modules/@bufbuild"
+cp packages/contract/package.json "$out/node_modules/@orcie/contract/"; cp -R packages/contract/dist "$out/node_modules/@orcie/contract/dist"
+cp -R node_modules/@bufbuild/protobuf "$out/node_modules/@bufbuild/protobuf"
+
+# No source maps: they carry build paths.
+find "$out" -name '*.map' -delete
+echo "orcie $version packaged in $out ($(du -sh "$out" | cut -f1))"
