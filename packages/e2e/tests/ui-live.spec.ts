@@ -134,4 +134,9 @@ test("a reload during a running turn still shows Working… and Stop", async ({ 
   await expect(page.getByTestId("message-list")).toBeVisible();
   await expect(page.getByTestId("conversation-status")).toContainText(/Working/i, { timeout: 3000 });
   await expect(page.getByTestId("stop")).toBeVisible();
+  await expect(page.getByTestId("activity-row")).toBeVisible();
+  await control("POST", "/api/test/release");
+  await expect(page.getByTestId("conversation-status")).not.toContainText(/Working/i, { timeout: 5000 });
+  await expect(page.getByTestId("stop")).toHaveCount(0);
+  await expect(page.getByTestId("activity-row")).toHaveCount(0);
 });
