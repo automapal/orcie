@@ -104,8 +104,15 @@ test.describe("restart with the operator commands (fake mode)", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  test("agents, rooms, history and the event log survive down and up; and a new service token is written", async () => {
+  test("agents, rooms, history, the event log and sign-ins survive down and up; a new service token is written", async ({ browser }) => {
     const c = await signIn();
+    // A browser signed in through its own one-time link, with an open page, kept across the restart.
+    const link = orcie("signin");
+    expect(link.code, link.out).toBe(0);
+    const ctx = await browser.newContext({ baseURL: `http://127.0.0.1:${port}` });
+    const page = await ctx.newPage();
+    await page.goto(link.out.trim().split("\n").pop()!);
+    await expect(page.getByTestId("conversation-list")).toBeVisible();
     const name = `Keeper${letters()}`;
     const made = await c.req("POST", "/api/agents", { name, providerId: "fake", resources: { cpus: 2, memoryMb: 3072 } });
     expect(made.status).toBe(201);
@@ -155,6 +162,19 @@ test.describe("restart with the operator commands (fake mode)", () => {
     expect(replay.some((e) => e.type === "resync"), "no resync needed for an id from before the restart").toBe(false);
     expect(replay.every((e) => e.id > lastEvent)).toBe(true);
     expect(replay.map((e) => e.id)).toEqual([...replay.map((e) => e.id)].sort((a, b) => a - b));
+
+    // Sign-ins survive (lead's decision, 87de9aa): the old cookie and its anti-forgery token still work.
+    expect((await c.req("GET", "/api/session")).status, "the old sign-in after a restart").toBe(200);
+    const kept = `kept-session-${letters()}`;
+    expect((await c.post("dm-echo", kept)).status, "a write with the old cookie and CSRF token").toBe(201);
+    await page.goto("/c/dm-echo");
+    await expect(page.getByTestId("message-list")).toBeVisible();
+    await expect(page.getByTestId("signed-out")).toHaveCount(0);
+    const typed = `typed-after-restart-${letters()}`;
+    await page.getByTestId("composer-input").fill(typed);
+    await page.getByTestId("composer-send").click();
+    await expect(page.getByTestId("message-list")).toContainText(typed);
+    await ctx.close();
   });
 });
 
