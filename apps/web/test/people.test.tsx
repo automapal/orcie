@@ -41,6 +41,8 @@ describe("signed out", () => {
     expect(takeSigninOutcome(), "an unknown code is shown as a plain failure").toBe("failed");
     render(<SignedOut api={{ authMethods: async () => ({ google: false }) } as unknown as Api} outcome="disabled" />);
     expect(screen.getByTestId("signin-outcome")).toHaveTextContent("turned off");
+    window.history.replaceState({}, "", "/?signin=cloud_unreachable");
+    expect(takeSigninOutcome()).toBe("cloud_unreachable");
   });
   it("a pending person sees only the waiting screen with Sign out", () => {
     const onSignOut = vi.fn();
@@ -100,28 +102,22 @@ describe("PeoplePage", () => {
 });
 
 describe("SettingsPage", () => {
-  it("saves the client with a write-only secret and offers linking once set up", async () => {
-    let configured = false;
-    const api = {
-      googleSettings: vi.fn(async () => ({ configured, redirectUri: "http://127.0.0.1:8088/api/auth/google/callback", ...(configured ? { clientId: "abc.apps.example" } : {}) })),
-      people: vi.fn(async () => [person("owner", { role: "owner", googleLinked: false })]),
-      saveGoogleSettings: vi.fn(async () => { configured = true; }),
-    } as unknown as Api;
-    render(<SettingsPage api={api} onSignedOut={() => undefined} linkPending={false} />);
-    expect(await screen.findByTestId("google-status")).toHaveTextContent("Not set up");
+  it("has no Google client form (D40) and offers linking only when this instance has Google sign-in", async () => {
+    let google = false;
+    const api = { authMethods: vi.fn(async () => ({ google })), people: vi.fn(async () => [person("owner", { role: "owner", googleLinked: false })]) } as unknown as Api;
+    const { unmount } = render(<SettingsPage api={api} onSignedOut={() => undefined} linkPending={false} />);
+    expect(await screen.findByTestId("google-status")).toHaveTextContent("Automapal cloud");
+    expect(screen.queryByTestId("google-client-id")).toBeNull();
     expect(screen.queryByTestId("google-link")).toBeNull();
-    fireEvent.change(screen.getByTestId("google-client-id"), { target: { value: "abc.apps.example" } });
-    fireEvent.change(screen.getByTestId("google-client-secret"), { target: { value: "s3cret-value" } });
-    expect(screen.getByTestId("google-client-secret")).toHaveAttribute("type", "password");
-    fireEvent.click(screen.getByTestId("google-save"));
-    await waitFor(() => expect(api.saveGoogleSettings).toHaveBeenCalledWith("abc.apps.example", "s3cret-value"));
-    expect((await screen.findByTestId("google-link"))).toHaveAttribute("href", "/api/auth/google/link");
-    expect((screen.getByTestId("google-client-secret") as HTMLInputElement).value, "the secret is cleared after saving").toBe("");
+    unmount();
+    google = true;
+    render(<SettingsPage api={api} onSignedOut={() => undefined} linkPending={false} />);
+    expect(await screen.findByTestId("google-link")).toHaveAttribute("href", "/api/auth/google/link");
   });
   it("finishes a pending link in this tab with a same-site POST, once", async () => {
     window.history.replaceState({}, "", "/settings?link=pending");
     const api = {
-      googleSettings: vi.fn(async () => ({ configured: true, redirectUri: "x", clientId: "abc.apps.example" })),
+      authMethods: vi.fn(async () => ({ google: true })),
       people: vi.fn(async () => [person("owner", { role: "owner", googleLinked: true })]),
       completeGoogleLink: vi.fn(async () => undefined),
     } as unknown as Api;
@@ -145,7 +141,6 @@ describe("people api", () => {
     expect(JSON.parse(String(calls.at(-1)![1]!.body))).toEqual({ state: "disabled" });
     await expect(api.setPersonState("../x", "approved")).rejects.toThrow();
     await expect(api.revokeSession("short")).rejects.toThrow();
-    await expect(api.saveGoogleSettings("abc.apps.example", "bad secret!")).rejects.toThrow();
   });
 });
 
@@ -160,7 +155,7 @@ describe("small L2.2 follow-ups", () => {
   });
   it("a failed link says so and cleans the address", async () => {
     window.history.replaceState({}, "", "/settings?link=failed");
-    const api = { googleSettings: vi.fn(async () => ({ configured: true, redirectUri: "x" })), people: vi.fn(async () => []) } as unknown as Api;
+    const api = { authMethods: vi.fn(async () => ({ google: true })), people: vi.fn(async () => []) } as unknown as Api;
     render(<SettingsPage api={api} onSignedOut={() => undefined} linkPending={false} linkFailed />);
     expect(await screen.findByTestId("settings-note")).toHaveTextContent("didn't work");
     expect(window.location.search).toBe("");

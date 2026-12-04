@@ -12,7 +12,7 @@ import { AgentMenu } from "./AgentMenu";
 import { AuditPage } from "./AuditPage";
 import { RemindersPage } from "./RemindersPage";
 import { SettingsPage } from "./SettingsPage";
-import { SignedOut } from "./SignedOut";
+import { SignedOut, type SigninOutcomeCode } from "./SignedOut";
 import { RoomControls } from "./RoomControls";
 import { EditProfileForm, type AgentChange } from "./EditProfileForm";
 import { CreateRoomForm } from "./CreateRoomForm";
@@ -43,7 +43,7 @@ export interface AppProps {
   /** The signed-in person is the owner: shows People and Settings. */
   isOwner?: boolean;
   /** A fixed `?signin=` outcome from a failed Google callback, shown on the signed-out screen. */
-  signinOutcome?: SigninOutcome | undefined;
+  signinOutcome?: SigninOutcomeCode | undefined;
 }
 
 type Action = { type: "clear-live" } | { type: "read"; id: string } | { type: "event"; ev: StreamEvent } | { type: "load"; id: string; messages: readonly MessageView[] } | { type: "resync-done" } | { type: "reset" };

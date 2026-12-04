@@ -4,7 +4,7 @@
 import {
   AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type PromiseView, type ReminderView,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
-  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AuthMethods, type GoogleSettings, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
+  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
 import { normalizeConversation, normalizeMessage, normalizeThread } from "./normalize";
 
@@ -233,15 +233,6 @@ export class Api {
   async revokeSession(sessionId: string): Promise<void> {
     if (!/^[A-Za-z0-9_-]{16,64}$/.test(sessionId)) throw new Error("invalid session id");
     await this.call("POST", `/api/sessions/${sessionId}/revoke`, {});
-  }
-  async googleSettings(): Promise<GoogleSettings> {
-    return this.call<GoogleSettings>("GET", "/api/settings/google");
-  }
-  /** Both fields every time; the secret is write-only and never read back. */
-  async saveGoogleSettings(clientId: string, clientSecret: string): Promise<void> {
-    if (!/^[A-Za-z0-9._-]{8,200}$/.test(clientId)) throw new Error("invalid client id");
-    if (!/^[A-Za-z0-9._~-]{8,200}$/.test(clientSecret)) throw new Error("invalid client secret");
-    await this.call("PUT", "/api/settings/google", { clientId, clientSecret });
   }
   async unlinkGoogle(): Promise<void> { await this.call("POST", "/api/auth/google/unlink", {}); }
   /** Finishes linking in the tab that started it (same-site, with the CSRF token). */
