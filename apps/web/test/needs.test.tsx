@@ -36,6 +36,27 @@ describe("Needs you (U6)", () => {
     expect(document.querySelector(".req-card img")).toBeNull();
     expect(screen.queryByTestId("request-text")).toBeNull();
   });
+  it("a tainted approval takes two clicks, and Approve is not styled as the default", async () => {
+    const answerRequest = vi.fn(async () => undefined);
+    const requests = vi.fn(async () => ({ requests: normalizeRequests([req({ kind: "approval", action: "deploy", tainted: true, options: undefined })]), openCount: 1 }));
+    page({ requests, answerRequest } as never);
+    const approve = (await screen.findAllByTestId("request-option"))[0]!;
+    expect(approve).not.toHaveClass("primary");
+    fireEvent.click(approve);
+    expect(answerRequest).not.toHaveBeenCalled();
+    expect(approve).toHaveTextContent("Approve anyway");
+    fireEvent.click(approve);
+    await waitFor(() => expect(answerRequest).toHaveBeenCalledWith(7, { option: 0 }));
+  });
+  it("a clean approval is one click with Approve as the default", async () => {
+    const answerRequest = vi.fn(async () => undefined);
+    const requests = vi.fn(async () => ({ requests: normalizeRequests([req({ kind: "approval", action: "deploy", options: undefined })]), openCount: 1 }));
+    page({ requests, answerRequest } as never);
+    const approve = (await screen.findAllByTestId("request-option"))[0]!;
+    expect(approve).toHaveClass("primary");
+    fireEvent.click(approve);
+    await waitFor(() => expect(answerRequest).toHaveBeenCalledWith(7, { option: 0 }));
+  });
   it("words refusals and a server that can't yet", async () => {
     page({ requests: vi.fn(async () => { throw new ApiError(501); }) } as never);
     expect(await screen.findByTestId("needs-error")).toHaveTextContent("This server can't show requests yet.");

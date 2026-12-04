@@ -112,6 +112,10 @@ function RequestCard({ r, agentName, onOpenConversation, act, api }: {
   const [error, setError] = useState<string | undefined>(undefined);
   const [text, setText] = useState("");
   const [snooze, setSnooze] = useState(false);
+  /** A tainted approval needs a second click: the first turns Approve into "Approve anyway" (QA on c764030). */
+  const [confirmApprove, setConfirmApprove] = useState(false);
+  // If the card is reloaded with anything different, the first click is needed again.
+  useEffect(() => { setConfirmApprove(false); }, [r.action, r.title, r.body, r.state]);
   const open = r.state === "open" || r.state === "snoozed";
   async function run(f: () => Promise<RequestView | undefined>) {
     setBusy(true); setError(undefined);
@@ -147,8 +151,11 @@ function RequestCard({ r, agentName, onOpenConversation, act, api }: {
       {open && r.kind !== "fyi" ? (
         <div className="req-options">
           {(r.options ?? []).map((o, i) => (
-            <button key={i} type="button" className={r.kind === "approval" ? (i === 0 ? "primary" : "danger") : ""} data-testid="request-option" data-option={i} disabled={busy}
-              onClick={() => void run(() => api.answerRequest(r.id, { option: i }))}>{r.kind === "approval" ? (i === 0 ? "Approve" : "Deny") : o}</button>
+            <button key={i} type="button" className={r.kind === "approval" ? (i === 0 ? (r.tainted ? "" : "primary") : "danger") : ""} data-testid="request-option" data-option={i} disabled={busy}
+              onClick={() => {
+                if (r.kind === "approval" && i === 0 && r.tainted && !confirmApprove) { setConfirmApprove(true); return; }
+                void run(() => api.answerRequest(r.id, { option: i }));
+              }}>{r.kind === "approval" ? (i === 0 ? (r.tainted && confirmApprove ? "Approve anyway" : "Approve") : "Deny") : o}</button>
           ))}
           {r.kind === "approval" && r.tainted ? <span className="req-warn" data-testid="request-approve-warning">Asked after reading untrusted text: approve only if you asked for this yourself.</span> : null}
         </div>
