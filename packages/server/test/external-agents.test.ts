@@ -124,6 +124,8 @@ describe("external agents (07.5)", () => {
     expect(read.messages.map((m: any) => m.text)).toContain("room note");
     const sent = await j(await x(c.token, "POST", `/conversations/${alone.id}/messages`, { text: "posted from afar" }));
     expect(sent.posted.text).toBe("posted from afar");
+    expect(await get(s, `/api/agents/${c.agent.id}/deny`)).toEqual({ agentIds: ["echo"] });
+    expect((await fetch(`${srv.url}/api/agents/echo/deny`, { headers: { cookie: s.cookie } })).status).toBe(409);
     const d = await j(await send(s, "PUT", `/api/agents/${c.agent.id}/deny`, { agentIds: [] }));
     expect(d.agentIds).toEqual([]);
     expect((await x(c.token, "GET", `/conversations/${withEcho.id}/messages`)).status).toBe(200);

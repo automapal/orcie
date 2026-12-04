@@ -1037,6 +1037,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (external.revoke(a.id)) audit.record({ kind: "external.token_revoked", agentId: a.id, detail: "token revoked" }, clock.now());
           return send(res, 204);
         }
+        case "GET /api/agents/:id/deny": {
+          const a = store.agents().find((x) => x.id === id);
+          if (!a) return notFound(res);
+          if (a.providerId !== EXTERNAL_PROVIDER) return send(res, 409, { error: "only external agents have a deny list", code: "not_external" });
+          return send(res, 200, { agentIds: external.deny(a.id) });
+        }
         case "PUT /api/agents/:id/deny": {
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });

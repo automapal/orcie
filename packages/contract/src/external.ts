@@ -14,7 +14,7 @@ export interface CreateExternalAgentBody {
 export interface CreatedExternalAgent { readonly agent: AgentView; readonly token: string; readonly endpoint: string | null }
 /** POST /api/agents/:id/token (new token; the old one stops at once) -> {token}. DELETE /api/agents/:id/token -> 204. */
 export interface ExternalTokenBody { readonly token: string }
-/** PUT /api/agents/:id/deny, owner only, CSRF. At most 100 agent ids. */
+/** GET /api/agents/:id/deny -> {agentIds} (owner only). PUT /api/agents/:id/deny, owner only, CSRF. At most 100 agent ids. */
 export interface SetDenyBody { readonly agentIds: readonly string[] }
 /** GET /api/external, owner only. */
 export interface ExternalListenerView { readonly listener: { readonly host: string; readonly port: number } | null }
