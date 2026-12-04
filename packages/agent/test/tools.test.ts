@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, afterAll, describe, expect, it } from "vitest";
-import { ALLOWED_TOOLS, claudeArgs, type Runner } from "../src/claude.js";
+import { ALLOWED_TOOLS, BROWSER_HELP_TOOL, claudeArgs, type Runner } from "../src/claude.js";
 import { createAgentService } from "../src/service.js";
 import { TOOLS } from "../src/tools.js";
 
@@ -14,11 +14,13 @@ const auth = { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/js
 
 describe("tool catalogue", () => {
   it("every tool is on the allowlist under the orcie server name", () => {
-    for (const t of TOOLS) expect(ALLOWED_TOOLS).toContain(`mcp__orcie__${t.name}`);
+    // request_browser_help is the one exception: allowed only with the browser on (BROWSER_HELP_TOOL, B4).
+    for (const t of TOOLS) expect([...ALLOWED_TOOLS, BROWSER_HELP_TOOL]).toContain(`mcp__orcie__${t.name}`);
+    expect(ALLOWED_TOOLS).not.toContain(BROWSER_HELP_TOOL);
   });
   it("allowlists no tool that does not exist yet: every mcp__orcie__ entry is in the catalogue (default deny)", () => {
     const entries = ALLOWED_TOOLS.filter((t) => t.startsWith("mcp__orcie__")).map((t) => t.slice("mcp__orcie__".length));
-    expect(entries.sort()).toEqual(TOOLS.map((t) => t.name).sort());
+    expect(entries.sort()).toEqual(TOOLS.map((t) => t.name).filter((n) => n !== "request_browser_help").sort());
     expect(ALLOWED_TOOLS).not.toContain("mcp__orcie__dm_agent");
   });
   it("is passed to the CLI as an mcp config with the per-turn token", () => {

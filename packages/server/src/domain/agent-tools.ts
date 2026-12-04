@@ -1,12 +1,17 @@
 import type { Clock, MemoryStore, ReminderStore, ToolContext, ToolHandler } from "../ports.js";
-import { isValidId, PROMISE_LIMITS, REMINDER_LIMITS } from "@orcie/contract";
+import { BROWSER_LIMITS, isValidId, PROMISE_LIMITS, REMINDER_LIMITS } from "@orcie/contract";
 import { flatten, line, neutralize, QUOTED_DATA_HEADER } from "./memory-block.js";
 
 
 /** Tools refused during a tainted turn (spec 04.5): they read or write the owner's private memory and conversations. */
 export const GATED: ReadonlySet<string> = new Set(["remember", "recall", "read_room", "hire_agent", "create_room",
   // Reminders and promises (spec 03.3-03.4): refused while handling untrusted input.
-  "remind_me", "list_reminders", "cancel_reminder", "promise_add", "promise_list", "promise_done", "promise_cancel"]);
+  "remind_me", "list_reminders", "cancel_reminder", "promise_add", "promise_list", "promise_done", "promise_cancel",
+  // Asking the owner for help in the browser (B4, spec 07.1, 07.8): a page could otherwise make the agent page the owner.
+  "request_browser_help"]);
+
+/** B4: asks the owner to take over the agent's browser and waits for the hand-back; see server.ts. */
+export type BrowserHelp = (ctx: ToolContext, reason: string) => Promise<string>;
 
 const UNIT_MS = { m: 60_000, h: 3600_000, d: 24 * 3600_000 } as const;
 const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z$/;
@@ -53,11 +58,16 @@ const count = (v: unknown, def: number, max: number): number => {
  * Executes the agent's tool calls (D29 allowlist, default deny). The caller is fixed by the running turn, never by an argument,
  * so an agent can only reach its own notes and its own conversations. Unknown tools and extra arguments are refused.
  */
-export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean, hiring?: HiringTools, reminders?: ReminderStore): (ctx: ToolContext) => ToolHandler {
+export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean, hiring?: HiringTools, reminders?: ReminderStore, browserHelp?: BrowserHelp): (ctx: ToolContext) => ToolHandler {
   return (ctx) => async (name, args) => {
     // Defence in depth (D30): the gate already refuses these while any turn of the agent is tainted; refuse here too.
     if (ctx.tainted && GATED.has(name)) throw new Error("not available while handling untrusted input");
     switch (name) {
+      case "request_browser_help": {
+        const a = obj(args, ["reason"]);
+        if (!browserHelp) throw new Error("you have no browser");
+        return browserHelp(ctx, text(a["reason"], "reason", BROWSER_LIMITS.helpReasonMax));
+      }
       case "remember": {
         const a = obj(args, ["text"]);
         return memory.remember(ctx.agentId, text(a["text"], "text", 2000), clock.now()) ? "saved" : (() => { throw new Error("could not save"); })();

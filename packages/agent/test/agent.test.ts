@@ -52,7 +52,13 @@ describe("claude invocation", () => {
     expect(allowed(br)).not.toContain("mcp__browser__browser_run_code_unsafe");
     expect(br[br.indexOf("--disallowedTools") + 1]!.split(",")).toEqual(["mcp__browser__browser_run_code_unsafe", "mcp__browser__browser_file_upload", "mcp__browser__browser_drop"]);
     expect(JSON.parse(br[br.indexOf("--mcp-config") + 1]!).mcpServers.browser).toEqual({ command: "node", args: ["/app/dist/browser-pipe.js"] });
+    // B4: asking the owner for help comes with the browser, and only with it.
+    expect(allowed(br)).toContain("mcp__orcie__request_browser_help");
+    expect(toolAllowed("mcp__orcie__request_browser_help", true, true)).toBe(true);
+    expect(toolAllowed("mcp__orcie__request_browser_help", true, false)).toBe(false);
+    expect(toolAllowed("mcp__orcie__request_browser_help", false, true)).toBe(false);
     for (const a of [claudeArgs({ prompt: "p", model: "sonnet", browser: true }), claudeArgs({ prompt: "p", model: "sonnet", web: true })]) {
+      expect(allowed(a)).not.toContain("mcp__orcie__request_browser_help");
       expect(allowed(a).some((t) => t.startsWith("mcp__browser"))).toBe(false);
       expect(a[a.indexOf("--disallowedTools") + 1]!.split(",")).toContain("mcp__browser");
       expect(a).not.toContain("--mcp-config");

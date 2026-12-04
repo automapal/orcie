@@ -1,6 +1,6 @@
 import { BROWSER_AVAILABLE } from "../../browser-flag.js";
 import type { Duplex } from "node:stream";
-import { browserStateOf, screenshotOf } from "../../domain/browser-state.js";
+import { browserStateOf, createBrowserHelp, screenshotOf } from "../../domain/browser-state.js";
 import { execFile } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -36,7 +36,7 @@ import { acceptUpgrade, refuseUpgrade, type WsConn } from "./ws.js";
 import { RfbClientFilter } from "../../domain/rfb-filter.js";
 import { AGENT_MODELS, WEB_MEMORY_MB, AGENT_NAME_PATTERN, PROFILE_LIMITS, EXTERNAL_BASE, EXTERNAL_LIMITS, PEER_LIMITS } from "@orcie/contract";
 import { agentNameKey, isReservedAgentName, parseAddMember, parseCreateAgent, parseCreateRoom, parseUpdateAgent, parseUpdateRoom } from "../../domain/agents.js";
-import { createToolHandlers } from "../../domain/agent-tools.js";
+import { createToolHandlers, type BrowserHelp } from "../../domain/agent-tools.js";
 import { createHiring, hireCapHit, type HireCaps } from "../../domain/hiring.js";
 import { createRouter, EXTERNAL_PROVIDER } from "../../domain/conversation-router.js";
 import { openSqliteAudit } from "../sqlite-audit.js";
@@ -297,7 +297,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       pending.add(p);
     },
   });
-  const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring, reminders);
+  // B4: request_browser_help. Refused in a tainted turn (GATED) and for an agent without its browser. The first call marks help
+  // pending in the sidecar and tells the owner in the turn's conversation; every call then waits up to BROWSER_HELP_WAIT_S for
+  // the owner to hand back. If the owner has not, the agent is told to call again (the owner is not told twice).
+  const browserHelp: BrowserHelp = createBrowserHelp({
+    hasBrowser: (agentId) => browserAvailable && !!opts.containers && store.agent(agentId)?.browser === true,
+    control: (agentId, cmd, ms) => opts.containers!.browserControl(agentId, cmd, ms).catch(() => undefined),
+    tellOwner: (agentId, conversationId, text) => { router.post(agentId, conversationId, text, false); },
+    audit: (agentId) => audit.record({ kind: "browser.help", agentId, detail: "" }, clock.now()),
+    noteState: (agentId, st) => noteBrowserState(agentId, st),
+  });
+  const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring, reminders, browserHelp);
   // An agent as the API shows it: its live status from the router and the time of its last reply.
   const agentView = (a: AgentRow): AgentView => {
     const level = control.autonomy(a.id);

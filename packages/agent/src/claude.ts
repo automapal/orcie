@@ -95,7 +95,9 @@ export interface HookAccess { port: number; token: string; onPid?: (pid: number)
 export interface RunInput { prompt: string; model: string; sessionId?: string | undefined; tools?: ToolAccess | undefined; system?: string | undefined; web?: boolean | undefined; browser?: boolean | undefined; hook?: HookAccess | undefined }
 
 /** Whether the hook may allow this tool in a turn (the same list the CLI gets; D39 adds the holds-a-secret rules with V). */
-export const toolAllowed = (tool: string, web: boolean, browser = false) => ALLOWED_TOOLS.includes(tool) || (web && WEB_TOOLS.includes(tool)) || (web && browser && isBrowserTool(tool));
+/** B4: asking the owner for help in the browser; a platform tool, only for an agent with its browser on (it does not taint). */
+export const BROWSER_HELP_TOOL = "mcp__orcie__request_browser_help";
+export const toolAllowed = (tool: string, web: boolean, browser = false) => ALLOWED_TOOLS.includes(tool) || (web && WEB_TOOLS.includes(tool)) || (web && browser && (isBrowserTool(tool) || tool === BROWSER_HELP_TOOL));
 
 /** The ids of tool_result blocks in one stream-json line (a "user" message), for in-flight tracking. */
 export function toolResultIds(line: string): string[] {
@@ -134,7 +136,7 @@ export function claudeArgs(input: RunInput): string[] {
     ...(input.tools ? { orcie: { command: "node", args: [MCP_SERVER_PATH], env: { ORCIE_TOOL_URL: input.tools.url, ORCIE_TURN_TOKEN: input.tools.token } } } : {}),
     ...(browser ? { browser: { command: "node", args: [BROWSER_PIPE_PATH] } } : {}),
   };
-  return ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--allowedTools", [...ALLOWED_TOOLS, ...(input.web === true ? WEB_TOOLS : []), ...(browser ? BROWSER_TOOLS : [])].join(","),
+  return ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--allowedTools", [...ALLOWED_TOOLS, ...(input.web === true ? WEB_TOOLS : []), ...(browser ? [...BROWSER_TOOLS, BROWSER_HELP_TOOL] : [])].join(","),
     ...(denied.length ? ["--disallowedTools", denied.join(",")] : []), "--model", input.model,
     ...(input.sessionId ? ["--resume", input.sessionId] : []),
     // Appended on every call, resumed ones too, so the current profile always applies. argv without a shell: no quoting issues.

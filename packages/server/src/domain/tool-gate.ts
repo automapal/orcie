@@ -3,6 +3,12 @@ import { GATED } from "./agent-tools.js";
 
 /** Defaults for the tool-call budget (D32; spec 00 rule 9: every number is a default, not a constant of the design). */
 export const TOOL_LIMITS = { perTurn: 30, inFlight: 4, rememberPerTurn: 10, perAgentPerMinute: 60, timeoutMs: 10_000, maxArgBytes: 64 * 1024 } as const;
+/**
+ * Tools that wait for the owner (agent-browser B4): request_browser_help waits up to BROWSER_HELP_WAIT_S for the hand-back, under
+ * the agent service's own 120 s limit for a tool call. Every other tool keeps TOOL_LIMITS.timeoutMs.
+ */
+export const BROWSER_HELP_WAIT_S = 100;
+const TOOL_TIMEOUTS: Readonly<Record<string, number>> = { request_browser_help: (BROWSER_HELP_WAIT_S + 10) * 1000 };
 export type ToolLimits = { -readonly [K in keyof typeof TOOL_LIMITS]: number };
 
 export interface TurnGate {
@@ -49,7 +55,7 @@ export function createToolGate(deps: { clock: Clock; audit: AuditLog; limits?: P
           try {
             return await Promise.race([
               inner(name, args),
-              new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("tool timed out")), L.timeoutMs); }),
+              new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("tool timed out")), TOOL_TIMEOUTS[name] ?? L.timeoutMs); }),
             ]);
           } finally { clearTimeout(timer); inFlight--; }
         },

@@ -1,4 +1,6 @@
 import { BROWSER_LIMITS, type BrowserState } from "@orcie/contract";
+import type { ToolContext } from "../ports.js";
+import { BROWSER_HELP_WAIT_S } from "./tool-gate.js";
 
 // The owner's view of an agent's browser (agent-browser B3): built from the sidecar's `state` answer, which comes from a
 // container that renders untrusted pages. Every field is checked and bounded here; nothing else of the answer passes.
@@ -42,4 +44,42 @@ export function screenshotOf(raw: unknown): Buffer | undefined {
   if (typeof b64 !== "string" || b64.length > 28_000_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) return undefined;
   const buf = Buffer.from(b64, "base64");
   return buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? buf : undefined;
+}
+
+/**
+ * B4: request_browser_help. Refused in a tainted turn (GATED, before this runs) and for an agent without its browser. The first
+ * call marks help pending in the sidecar and tells the owner in the turn's conversation; every call then waits up to
+ * BROWSER_HELP_WAIT_S for the owner to hand back. If the owner has not, the agent is told to call again; the owner is not told
+ * twice. The result is the owner's note, the owner's own words.
+ */
+export function createBrowserHelp(d: {
+  hasBrowser(agentId: string): boolean;
+  control(agentId: string, cmd: Record<string, unknown>, timeoutMs?: number): Promise<Record<string, unknown> | undefined>;
+  tellOwner(agentId: string, conversationId: string, text: string): void;
+  audit(agentId: string): void;
+  noteState(agentId: string, st: BrowserState & { running: boolean }): void;
+}) {
+  return async (ctx: ToolContext, reason: string): Promise<string> => {
+    if (!d.hasBrowser(ctx.agentId)) throw new Error("you have no browser");
+    const down = () => new Error("your browser isn't answering; try again later");
+    const st = browserStateOf(await d.control(ctx.agentId, { cmd: "state" }, 10_000));
+    if (!st) throw down();
+    if (!st.helpPending && st.holder === "agent") {
+      if (!(await d.control(ctx.agentId, { cmd: "request", reason }, 10_000))) throw down();
+      const why = cleanText(reason, BROWSER_LIMITS.helpReasonMax) ?? "help needed";
+      d.tellOwner(ctx.agentId, ctx.conversationId, `I need your help in my browser: ${why}\nOpen my browser and take control, then hand it back when you're done.`);
+      d.audit(ctx.agentId);
+      const after = browserStateOf(await d.control(ctx.agentId, { cmd: "state" }, 10_000));
+      if (after) d.noteState(ctx.agentId, after);
+    }
+    const w = await d.control(ctx.agentId, { cmd: "wait", timeout: BROWSER_HELP_WAIT_S }, (BROWSER_HELP_WAIT_S + 5) * 1000);
+    const holder = w?.["holder"], pending = w?.["pending"];
+    if (!w || holder !== "agent" || pending === true) {
+      return holder === "human"
+        ? "The owner has taken control of your browser and isn't done yet. Call request_browser_help again to keep waiting, and don't use the browser until then."
+        : "The owner hasn't answered yet. Call request_browser_help again (same reason) to keep waiting; they are not told twice.";
+    }
+    const note = typeof w["note"] === "string" ? [...w["note"]].slice(0, BROWSER_LIMITS.noteMax).join("") : "";
+    return note ? `The owner handed your browser back. Their note:\n${note}` : "The owner handed your browser back. Carry on.";
+  };
 }
