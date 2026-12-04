@@ -858,6 +858,10 @@ describe("restart and lay off (U4, spec 02.4)", () => {
     await s3.idle();
     mkdirSync(join(d, "agents", "ann"), { recursive: true });
     writeFileSync(join(d, "agents", "ann", "notes.txt"), "kept");
+    mkdirSync(join(d, "agents", "ann", ".cache", "npm"), { recursive: true });
+    writeFileSync(join(d, "agents", "ann", ".cache", "npm", "big.bin"), "x");
+    mkdirSync(join(d, "agents", "ann", "proj", ".cache"), { recursive: true });
+    writeFileSync(join(d, "agents", "ann", "proj", ".cache", "c.bin"), "x");
     const wrong = await call("POST", "/api/agents/ann/layoff", { confirm: "ann" });
     expect([wrong.status, (await j(wrong)).code]).toEqual([400, "confirm_mismatch"]);
     const hr = await call("POST", "/api/agents/hr/layoff", { confirm: "HR" });
@@ -870,6 +874,7 @@ describe("restart and lay off (U4, spec 02.4)", () => {
     expect(body.archive).toMatch(/^ann-.*\.tar\.gz$/);
     const listed = execFileSync("tar", ["-tzf", join(d, "archives", body.archive)]).toString();
     expect(listed).toContain("notes.txt");
+    expect(listed).not.toContain(".cache"); // caches are left out (QA, as the old lay-off did)
     const agents = (await j(await fetch(`${s3.url}/api/agents`, { headers: { cookie } }))).agents;
     expect(agents.map((a: any) => a.id)).not.toContain("ann");
     expect(agents.find((a: any) => a.id === "bob").org.manager).toBe(""); // reports move to the owner

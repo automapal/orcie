@@ -105,7 +105,7 @@ const agentViewOf = (a: AgentRow, status: AgentView["status"], lastReplyAt: stri
 /** Packs a folder into a .tar.gz with tar (argument list, no shell) and checks it lists back. */
 function packArchive(dir: string, out: string): Promise<boolean> {
   return new Promise((resolve) => {
-    execFile("tar", ["-czf", out, "-C", dir, "."], { timeout: 120_000 }, (err) => {
+    execFile("tar", ["-czf", out, "--exclude=.cache", "--exclude=*/.cache", "-C", dir, "."], { timeout: 120_000 }, (err) => {
       if (err) { resolve(false); return; }
       execFile("tar", ["-tzf", out], { timeout: 60_000, maxBuffer: 64 * 1024 * 1024 }, (e2) => resolve(!e2));
     });
