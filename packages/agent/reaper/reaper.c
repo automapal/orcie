@@ -5,6 +5,12 @@
 // exits, at the timeout, on SIGTERM/SIGINT/SIGHUP, or when its own parent (the MCP server) dies (PR_SET_PDEATHSIG), it
 // sweeps: every descendant found through /proc is stopped, then killed, and reaped, repeated until none is left, so a fork
 // loop can't outrun it. Exit status: sh's, or 124 on timeout, 125 if it could not start. No privileges needed.
+//
+//   exec-reaper --wrap <program> [args...]
+// The second layer (QA on fc9dd16): the MCP server runs under this, so if a per-call reaper is itself SIGKILLed mid-call
+// (OOM, a hard kill), its orphans come here instead of to init. Every 100 ms, any direct child other than <program> is an
+// orphan: it and its descendants are stopped and killed. When <program> exits, or this gets SIGTERM/SIGINT/SIGHUP or loses
+// its parent, everything below it is swept and it exits with <program>'s status. stdio is inherited.
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
@@ -78,7 +84,74 @@ static void sweep(int self) {
   }
 }
 
+// Kill `root` and everything below it, repeating until none is left.
+static void sweep_subtree(int root) {
+  static int ds[MAXP];
+  for (int round = 0; round < 1000; round++) {
+    int k = descendants(root, ds);
+    if (kill(root, 0) != 0 && k <= 0) return;
+    kill(root, SIGSTOP);
+    for (int i = 0; i < k; i++) kill(ds[i], SIGSTOP);
+    for (int i = 0; i < k; i++) kill(ds[i], SIGKILL);
+    kill(root, SIGKILL);
+    struct timespec ts = {0, 2000000};
+    nanosleep(&ts, NULL);
+    while (waitpid(-1, NULL, WNOHANG) > 0) {}
+    if (k <= 0) return;
+  }
+}
+
+// Direct children of `self`.
+static int children(int self, int *out) {
+  int k = 0;
+  DIR *d = opendir("/proc");
+  if (!d) return -1;
+  struct dirent *e;
+  while ((e = readdir(d)) && k < MAXP) {
+    char *end; long p = strtol(e->d_name, &end, 10);
+    if (*end || p <= 0) continue;
+    if (ppid_of((int)p) == self) out[k++] = (int)p;
+  }
+  closedir(d);
+  return k;
+}
+
+static int wrap(char **prog) {
+  int self = getpid();
+  pid_t main_pid = fork();
+  if (main_pid < 0) { perror("fork"); return 125; }
+  if (main_pid == 0) {
+    signal(SIGTERM, SIG_DFL); signal(SIGINT, SIG_DFL); signal(SIGHUP, SIG_DFL);
+    execvp(prog[0], prog);
+    _exit(127);
+  }
+  static int kids[MAXP];
+  int code = -1;
+  while (!stop_req) {
+    int status;
+    pid_t w;
+    while ((w = waitpid(-1, &status, WNOHANG)) > 0)
+      if (w == main_pid) code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+    if (code >= 0) break;
+    int k = children(self, kids);
+    for (int i = 0; i < k; i++) if (kids[i] != main_pid) sweep_subtree(kids[i]);
+    struct timespec ts = {0, 100000000};
+    nanosleep(&ts, NULL);
+  }
+  if (code < 0) kill(main_pid, SIGTERM);
+  sweep(self);
+  return code < 0 ? 143 : code;
+}
+
 int main(int argc, char **argv) {
+  if (argc >= 3 && strcmp(argv[1], "--wrap") == 0) {
+    if (prctl(PR_SET_CHILD_SUBREAPER, 1) != 0) { perror("PR_SET_CHILD_SUBREAPER"); return 125; }
+    struct sigaction wa; memset(&wa, 0, sizeof wa); wa.sa_handler = on_sig;
+    sigaction(SIGTERM, &wa, NULL); sigaction(SIGINT, &wa, NULL); sigaction(SIGHUP, &wa, NULL);
+    prctl(PR_SET_PDEATHSIG, SIGTERM);
+    if (getppid() == 1) return 125;
+    return wrap(argv + 2);
+  }
   if (argc != 3) { fprintf(stderr, "usage: exec-reaper <timeout-seconds> <command>\n"); return 125; }
   int timeout = atoi(argv[1]);
   if (timeout < 1 || timeout > 3600) { fprintf(stderr, "bad timeout\n"); return 125; }

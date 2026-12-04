@@ -73,4 +73,25 @@ describe.skipIf(!REAPER)("exec under exec-reaper", () => {
     await new Promise((res) => setTimeout(res, 500));
     expect(execSync("pgrep -f 'sleep 777[7]' || true").toString().trim()).toBe("");
   });
+  it("--wrap: if a per-call reaper is SIGKILLed mid-call, the wrapper around the MCP server still kills its setsid child", async () => {
+    const { spawn } = await import("node:child_process");
+    const { readFileSync, writeFileSync } = await import("node:fs");
+    const esc = join(ws, "wrap-esc"), pidf = join(ws, "helper.pid"), mcp = join(ws, "mcp.sh");
+    writeFileSync(mcp, `${REAPER} 30 'setsid sh -c "sleep 2; touch ${esc}"; sleep 30' &\necho $! > ${pidf}\nsleep 30\n`);
+    const w = spawn(REAPER!, ["--wrap", "sh", mcp], { stdio: "ignore" });
+    await new Promise((res) => setTimeout(res, 700));
+    process.kill(Number(readFileSync(pidf, "utf8").trim()), "SIGKILL");
+    await new Promise((res) => setTimeout(res, 3000));
+    expect(existsSync(esc)).toBe(false);
+    const code = await new Promise((res) => { w.on("exit", (c) => res(c)); w.kill("SIGTERM"); });
+    expect(code).toBe(143);
+  });
+  it("--wrap: when the wrapped program exits, what it left behind is swept and its status kept", async () => {
+    const { spawnSync } = await import("node:child_process");
+    const esc = join(ws, "wrap-esc2");
+    const r = spawnSync(REAPER!, ["--wrap", "sh", "-c", `setsid sh -c "sleep 1; touch ${esc}" & exit 7`]);
+    expect(r.status).toBe(7);
+    await new Promise((res) => setTimeout(res, 1500));
+    expect(existsSync(esc)).toBe(false);
+  });
 });
