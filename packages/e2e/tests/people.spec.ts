@@ -12,21 +12,24 @@ async function signInAsPerson(ctx: APIRequestContext, email: string) {
   const r = await ctx.post("/api/test/login", { data: { as: "person", email }, headers: { authorization: `Bearer ${serviceToken()}` } });
   expect(r.status(), await r.text()).toBe(200);
   const s = await (await ctx.get("/api/session")).json();
-  return s as { personId: string; personState: string; csrfToken: string; role: string };
+  return { ...(s as { personId: string; personState: string; csrfToken: string; role: string }), email };
 }
 
-/** Opens the event stream with this cookie and resolves with the time it ends (or "open" after `ms`). */
-function streamEnd(cookie: string, ms: number): Promise<number | "open"> {
-  return new Promise((resolve) => {
+/** Opens the event stream with this cookie. `opened` says whether the server accepted it (200); `ended` resolves with the
+ *  time it ends, or "open" after `ms`. A refused stream never counts as "cut": tests must check `opened` first. */
+function stream(cookie: string, ms: number): { opened: Promise<boolean>; ended: Promise<number | "open"> } {
+  let open!: (v: boolean) => void; const opened = new Promise<boolean>((r) => (open = r));
+  const ended = new Promise<number | "open">((resolve) => {
     const req = http.get({ host: "127.0.0.1", port: Number(PORT), path: "/api/events", headers: { cookie } }, (res) => {
-      if (res.statusCode !== 200) { resolve(Date.now()); return; }
+      open(res.statusCode === 200);
       res.on("data", () => {});
       res.on("end", () => resolve(Date.now()));
       res.on("close", () => resolve(Date.now()));
     });
-    req.on("error", () => resolve(Date.now()));
+    req.on("error", () => { open(false); resolve(Date.now()); });
     setTimeout(() => { req.destroy(); resolve("open"); }, ms);
   });
+  return { opened, ended };
 }
 
 const cookieOf = async (ctx: APIRequestContext) => (await ctx.storageState()).cookies.filter((c) => c.name === "sid").map((c) => `sid=${c.value}`).join("; ");
@@ -82,7 +85,8 @@ test.describe("L2.2 people and sessions, scenario 12", () => {
     const me = await signInAsPerson(ctx, `disable-${Date.now()}@example.com`);
     await request.patch(`/api/people/${me.personId}`, { data: { state: "approved" }, headers: { [CSRF]: owner.csrfToken } });
     const cookie = await cookieOf(ctx);
-    const ended = streamEnd(cookie, 8000);
+    const { opened, ended } = stream(cookie, 8000);
+    expect(await opened, "the approved member's stream opened before the disable").toBe(true);
     await new Promise((r) => setTimeout(r, 500));
     const at = Date.now();
     expect((await request.patch(`/api/people/${me.personId}`, { data: { state: "disabled" }, headers: { [CSRF]: owner.csrfToken } })).status()).toBe(200);
@@ -90,8 +94,12 @@ test.describe("L2.2 people and sessions, scenario 12", () => {
     expect(end, "the stream was cut").not.toBe("open");
     expect((end as number) - at).toBeLessThan(5000);
     expect((await ctx.get("/api/session")).status()).toBe(401);
-    const again = await ctx.post("/api/test/login", { data: { as: "person", email: "x" }, headers: { authorization: `Bearer ${serviceToken()}` } });
-    expect(again.status()).toBeLessThan(500);
+    // Signing in again as the same person gets no usable session while they stay disabled.
+    const again = await playwright.request.newContext({ baseURL: `http://127.0.0.1:${PORT}` });
+    const relog = await again.post("/api/test/login", { data: { as: "person", email: me.email }, headers: { authorization: `Bearer ${serviceToken()}` } });
+    if (relog.ok()) expect((await (await again.get("/api/session")).json()).personState).toBe("disabled");
+    for (const route of ["/api/agents", "/api/events"]) expect((await again.get(route)).status(), route).toBeGreaterThanOrEqual(400);
+    await again.dispose();
     await ctx.dispose();
   });
 
@@ -106,7 +114,8 @@ test.describe("L2.2 people and sessions, scenario 12", () => {
     const theirs = list.find((s) => s.personId === me.personId)!;
     expect(theirs.id).toMatch(/^[A-Za-z0-9_-]{16,64}$/);
     expect(JSON.stringify(list)).not.toContain((await cookieOf(ctx)).slice(4));
-    const ended = streamEnd(await cookieOf(ctx), 8000);
+    const { opened, ended } = stream(await cookieOf(ctx), 8000);
+    expect(await opened, "the member's stream opened before the revoke").toBe(true);
     await new Promise((r) => setTimeout(r, 500));
     const at = Date.now();
     expect((await request.post(`/api/sessions/${theirs.id}/revoke`, { headers: { [CSRF]: owner.csrfToken } })).status()).toBe(204);
@@ -114,6 +123,28 @@ test.describe("L2.2 people and sessions, scenario 12", () => {
     expect(end).not.toBe("open");
     expect((end as number) - at).toBeLessThan(5000);
     expect((await ctx.get("/api/session")).status()).toBe(401);
+    await ctx.dispose();
+  });
+
+  test("an approved member still gets no owner route: people, sessions, settings, approving or revoking", async ({ request, playwright }) => {
+    test.fail(true, PENDING);
+    const owner = await signInAsOwner(request);
+    const ctx = await playwright.request.newContext({ baseURL: `http://127.0.0.1:${PORT}` });
+    const me = await signInAsPerson(ctx, `member-${Date.now()}@example.com`);
+    await request.patch(`/api/people/${me.personId}`, { data: { state: "approved" }, headers: { [CSRF]: owner.csrfToken } });
+    const s = (await (await ctx.get("/api/session")).json()) as { csrfToken: string };
+    const ownerSession = ((await (await request.get("/api/sessions")).json()).sessions as Array<{ id: string; current: boolean }>).find((x) => x.current)!;
+    const tries: Array<[string, string, unknown?]> = [
+      ["GET", "/api/people"], ["GET", "/api/sessions"], ["GET", "/api/settings/google"],
+      ["PATCH", `/api/people/${me.personId}`, { state: "approved" }],
+      ["POST", `/api/sessions/${ownerSession.id}/revoke`, {}],
+      ["PUT", "/api/settings/google", { clientId: "x", clientSecret: "y" }],
+    ];
+    for (const [method, route, body] of tries) {
+      const r = await ctx.fetch(route, { method, headers: { [CSRF]: s.csrfToken }, ...(body !== undefined ? { data: body } : {}) });
+      expect([403, 404], `${method} ${route}`).toContain(r.status());
+    }
+    expect((await request.get("/api/session")).status(), "the owner is still signed in").toBe(200);
     await ctx.dispose();
   });
 });
