@@ -57,6 +57,7 @@ fi
 # A push that must not ship yet has a line in its message that starts with "do not release"; a later push with a line
 # starting "release ok" lifts it. The newest such line in the range decides. Only a line's start counts, so a message
 # that merely mentions the phrase mid-sentence does not hold anything.
+range="${last_src:+$last_src..}$sha"
 marker="$(git log --format='%B' "$range" 2>/dev/null | grep -i -m1 -E '^[[:space:]]*(do not release|release ok)' || true)"
 if grep -qi 'do not release' <<<"$marker" && [ "${1:-}" != "--force" ]; then echo "Held: a push since the last release says 'do not release'."; exit 0; fi
 
