@@ -51,6 +51,7 @@ describe("stream events", () => {
         case "conversation": return `c${ev.unread}`;
         case "agent": return ev.status;
         case "typing": return ev.on ? "typing" : "idle";
+        case "activity": return "item" in ev ? ev.item.summary : String(ev.update.ok);
         case "session-revoked": return "revoked";
         case "resync": return "resync";
         default: return assertNever(ev);

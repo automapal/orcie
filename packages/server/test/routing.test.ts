@@ -123,7 +123,8 @@ describe("turn text", () => {
 
 // ---------- router over real storage with a scripted provider ----------
 type Ctx = { agentId: string; prompt: string; session: SessionRef | undefined };
-type Script = (c: Ctx) => string | { text: string; tools: Array<[string, unknown]> } | Error | Promise<string | { text: string; tools: Array<[string, unknown]> } | Error>;
+type Scripted = { text: string; tools: Array<[string, unknown]>; stream?: string[]; failAfter?: boolean };
+type Script = (c: Ctx) => string | Scripted | Error | Promise<string | Scripted | Error>;
 
 let dir: string; let store: Store; let router: Router; let script: Script; let calls: Ctx[]; let tools: ReturnType<typeof createToolHandlers>;
 let audit: ReturnType<typeof openSqliteAudit>; let handles: { close(): void }[]; let providerLogin: "ok" | "missing"; let n: number;
@@ -148,6 +149,8 @@ beforeEach(() => {
           const r = await script(ctx);
           if (r instanceof Error) throw r;
           if (typeof r !== "string") for (const [name, args] of r.tools) await input.onToolCall!(name, args).catch(() => {});
+          if (typeof r !== "string") for (const name of r.stream ?? []) yield { type: "tool", name, summary: "secret tool output" };
+          if (typeof r !== "string" && r.failAfter) throw new Error("provider broke mid-turn");
           yield { type: "text", text: typeof r === "string" ? r : r.text };
         },
       };
@@ -432,6 +435,54 @@ describe("typing events (web-ui design §8.1)", () => {
     providerLogin = "missing"; // fail closed before any turn
     owner(ada.dmId, "hi"); await router.idle();
     expect(seen.filter((e) => e.type === "typing")).toEqual([]);
+  });
+});
+
+describe("activity events (web-ui design §8.3)", () => {
+  const events = () => {
+    const seen: any[] = [];
+    store.onEvent((_id, json) => { const e = JSON.parse(json); if (e.type === "activity") seen.push(e); });
+    return seen;
+  };
+  it("starts and ends one item per platform tool call, with a safe summary and no output", async () => {
+    const { ada } = world();
+    const seen = events();
+    script = () => ({ text: "done", tools: [["remember", { text: "the vault password is hunter2" }], ["recall", { query: "espresso\ngrinder" }], ["send_message", { conversationId: "nope", text: "private words" }]] });
+    owner(ada.dmId, "hi"); await router.idle();
+    const items = seen.filter((e) => e.item), ups = seen.filter((e) => e.update);
+    expect(items.map((e) => e.item.summary)).toEqual(["remember", 'recall "espresso grinder"', 'send_message "nope"']);
+    expect(items.every((e) => e.conversationId === ada.dmId && e.agentId === "ada")).toBe(true);
+    expect(ups.map((e) => e.update.id)).toEqual(items.map((e) => e.item.id));
+    expect(ups.map((e) => e.update.ok)).toEqual([true, true, false]); // send_message to a room it is not in fails
+    const all = JSON.stringify(seen);
+    for (const bad of ["hunter2", "private words", "saved", "not a conversation"]) expect(all).not.toContain(bad);
+  });
+  it("shows provider tools from the stream by name only, ended by the next event, and skips platform tool echoes", async () => {
+    const { ada } = world();
+    const seen = events();
+    script = () => ({ text: "done", tools: [], stream: ["Bash", "mcp__orcie__remember", "Read"] });
+    owner(ada.dmId, "hi"); await router.idle();
+    expect(seen.filter((e) => e.item).map((e) => e.item.summary)).toEqual(["Bash", "Read"]);
+    expect(seen.filter((e) => e.update).map((e) => e.update.ok)).toEqual([true, true]);
+    expect(JSON.stringify(seen)).not.toContain("secret tool output");
+  });
+  it("ends open items as not ok when the turn fails", async () => {
+    const { ada } = world();
+    const seen = events();
+    script = () => ({ text: "x", tools: [], stream: ["Bash"], failAfter: true });
+    owner(ada.dmId, "hi"); await router.idle();
+    expect(seen.filter((e) => e.item).length).toBe(1);
+    expect(seen.filter((e) => e.update).map((e) => e.update.ok)).toEqual([false]);
+  });
+  it("keeps summaries to 120 characters and plain text", async () => {
+    const { activitySummary } = await import("../src/domain/activity.js");
+    const s = activitySummary("mcp__orcie__recall", { query: "a\u0000b\u2028c " + "y".repeat(500) });
+    expect([...s].length).toBeLessThanOrEqual(120);
+    expect(s.startsWith('recall "a b c y')).toBe(true);
+    expect(activitySummary("weird name!", { query: "x" })).toBe("tool");
+    expect(activitySummary("hire_agent", { name: "Pia", providerId: "x", model: "token-123" })).toBe('hire_agent "Pia"');
+    expect(activitySummary("remember", { text: "never shown" })).toBe("remember");
+    expect(activitySummary("toString", { query: "x" })).toBe("toString");
   });
 });
 

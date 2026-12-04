@@ -3,6 +3,7 @@ import type { AgentContainers } from "./agent-containers.js";
 import { wakeTargets } from "./addressing.js";
 import { buildMemoryBlock } from "./memory-block.js";
 import { createToolGate, type ToolLimits } from "./tool-gate.js";
+import { activitySummary, isPlatformToolEvent, toolLabel } from "./activity.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
 import { buildTurnPrompt, replyToPost, wakeNote } from "./turns.js";
 
@@ -90,10 +91,30 @@ export function createRouter(d: RouterDeps): Router {
       const inner = d.toolsFor?.(ctx);
       const handler = inner ? turnGate.wrap(inner) : undefined;
       let text = "";
+      // Live activity for the owner (web-ui design §8.3): one item per tool call, started and ended; the summary never holds output.
+      const turnKey = globalThis.crypto.randomUUID().slice(0, 8);
+      let itemN = 0; let completed = false; let streamItem: string | undefined;
+      const openItems = new Set<string>();
+      const startItem = (name: string, args?: unknown) => {
+        const id = `${turnKey}-${++itemN}`;
+        openItems.add(id);
+        d.store.publishEvent({ type: "activity", conversationId, agentId, item: { id, tool: toolLabel(name), summary: activitySummary(name, args), startedAt: d.clock.now().toISOString() } });
+        return id;
+      };
+      const endItem = (id: string | undefined, ok: boolean) => {
+        if (id === undefined || !openItems.delete(id)) return;
+        d.store.publishEvent({ type: "activity", conversationId, agentId, update: { id, ok, endedAt: d.clock.now().toISOString() } });
+      };
       try {
         const turn = found.provider.runTurn({
           agentId, sessionRef: prior?.ref, prompt, model: agent.model,
-          ...(handler ? { onToolCall: async (n: string, a: unknown) => { usedTools = true; return handler(n, a); } } : {}),
+          ...(handler ? {
+            onToolCall: async (n: string, a: unknown) => {
+              usedTools = true;
+              const id = startItem(n, a);
+              try { const r = await handler(n, a); endItem(id, true); return r; } catch (e) { endItem(id, false); throw e; }
+            },
+          } : {}),
         });
         // Read the stream until it ends or the owner presses Stop; on Stop the provider's stream is closed, which ends its request.
         const it = turn[Symbol.asyncIterator]();
@@ -103,10 +124,16 @@ export function createRouter(d: RouterDeps): Router {
           if (next === "stopped") { void it.return?.(); break; }
           if (next.done) break;
           const ev = next.value;
-          if (ev.type === "text") text += ev.text; else if (ev.type === "tool") usedTools = true;
+          // The provider's own tools (files, shell) are reported in the stream with no end: each one ends when the next event comes.
+          if (ev.type !== "usage") { endItem(streamItem, true); streamItem = undefined; }
+          if (ev.type === "text") text += ev.text;
+          else if (ev.type === "tool") { usedTools = true; if (!isPlatformToolEvent(ev.name)) streamItem = startItem(ev.name); }
         }
-        if (!abort.signal.aborted) d.sessions.put(agentId, conversationId, await turn.session, false);
-      } finally { turnGate.end(); }
+        if (!abort.signal.aborted) { d.sessions.put(agentId, conversationId, await turn.session, false); completed = true; }
+      } finally {
+        turnGate.end();
+        for (const id of [...openItems]) endItem(id, completed); // stopped or failed: whatever is still open ends, not ok
+      }
       if (abort.signal.aborted) return; // cancelled: post nothing, keep the messages unseen
       d.delivery.advance(agentId, conversationId, unseen[unseen.length - 1]!.seq); // only after a successful turn: nothing is lost
       d.memory.touch(agentId, conversationId, d.clock.now()); // "last looked at" moves only with the position, so a failed turn loses no 'meanwhile' lines

@@ -59,6 +59,8 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
       const now = (state.typing[ev.conversationId] ?? []).filter((a) => a !== ev.agentId);
       return { ...base, typing: { ...state.typing, [ev.conversationId]: ev.on ? [...now, ev.agentId] : now } };
     }
+    case "activity":
+      return base; // shown by the live activity row (web-ui design §6), not kept in this state yet
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.
       return assertNever(ev);

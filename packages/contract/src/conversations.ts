@@ -14,12 +14,12 @@ export interface ConversationView {
   readonly lastMessageAt: string | null;
   /** Ids of the agents in the conversation: the one agent of a DM, the members of a room (web-ui design §8.5). */
   readonly memberIds: readonly string[];
-  /** Plain text of the last top-level message, whitespace collapsed, at most 120 characters; "" when empty. */
+  /** Plain text of the last top-level message, whitespace collapsed, at most 80 characters; "" when empty. */
   readonly lastPreview: string;
 }
 
 /** Longest lastPreview, in characters. */
-export const PREVIEW_MAX = 120;
+export const PREVIEW_MAX = 80;
 
 /** Collapses whitespace and cuts to PREVIEW_MAX characters, ending with an ellipsis when cut. */
 export function previewOf(text: string): string {

@@ -119,10 +119,35 @@ export type StreamEvent =
    * ungranted conversation.
    */
   | (Base & { readonly type: "typing"; readonly conversationId: string; readonly agentId: string; readonly on: boolean })
+  /**
+   * Live activity, owner stream only (web-ui design §8.3): `item` when a tool call starts, `update` with the same id when it ends.
+   * The summary is built by the server from the tool name and an allowed argument, at most 120 characters, and never holds tool
+   * output, message text or vault values.
+   */
+  | (Base & { readonly type: "activity"; readonly conversationId: string; readonly agentId: string; readonly item: ActivityItem })
+  | (Base & { readonly type: "activity"; readonly conversationId: string; readonly agentId: string; readonly update: ActivityUpdate })
   /** The session was revoked or the person disabled; the server closes the stream next. */
   | (Base & { readonly type: "session-revoked" })
   /** Last-Event-ID is older than the replay window: refetch lists and message tails. */
   | (Base & { readonly type: "resync" });
+
+export interface ActivityItem {
+  readonly id: string;
+  /** Tool name, platform tools without their MCP prefix. */
+  readonly tool: string;
+  /** At most 120 characters. */
+  readonly summary: string;
+  readonly startedAt: string;
+}
+export interface ActivityUpdate {
+  readonly id: string;
+  /** False when the call failed, or the turn was stopped or failed before it ended. */
+  readonly ok: boolean;
+  readonly endedAt: string;
+}
+
+/** Events only the owner's stream carries; a member's stream must drop them. */
+export const OWNER_ONLY_EVENT_TYPES: readonly StreamEventType[] = ["activity"];
 
 export type AgentStatus = "idle" | "working" | "queued" | "browsing" | "stopped" | "unhealthy";
 

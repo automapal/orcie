@@ -657,10 +657,10 @@ describe("conversation members and preview (web-ui design §8.5)", () => {
     expect((await convOf(s, room.id)).lastPreview).toBe(before.lastPreview); // a reply never becomes the preview
     expect((await convOf(s, "dm-echo")).memberIds).toEqual(["echo"]);
   });
-  it("collapses whitespace and cuts long text to 120 characters", () => {
+  it("collapses whitespace and cuts long text to 80 characters", () => {
     const long = "line one\n\n  line two " + "x".repeat(300);
     const out = previewOf(long);
-    expect([...out].length).toBeLessThanOrEqual(120);
+    expect([...out].length).toBeLessThanOrEqual(80);
     expect(out.startsWith("line one line two x")).toBe(true);
     expect(out.endsWith("\u2026")).toBe(true);
     expect(previewOf("  hi\tthere ")).toBe("hi there");
