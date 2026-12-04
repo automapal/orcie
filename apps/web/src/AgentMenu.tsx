@@ -8,6 +8,8 @@ export interface MenuAgent { readonly id: string; readonly name: string; readonl
 
 export interface AgentMenuActions {
   readonly onProfile?: (() => void) | undefined;
+  /** Opens this agent's reminders and promises (U7). */
+  readonly onReminders?: ((agentId: string) => void) | undefined;
   readonly onRestart: (agentId: string) => Promise<void>;
   readonly onLayoff: (agentId: string, confirm: string, archive: boolean) => Promise<{ archive?: string }>;
 }
@@ -98,6 +100,7 @@ export function AgentMenu({ agent, actions, onLaidOff }: { agent: MenuAgent; act
       {open ? (
         <div className="agent-menu-list" role="menu" aria-label={`Manage ${agent.name}`}>
           {actions.onProfile ? <button type="button" role="menuitem" data-testid="menu-profile" onClick={() => { setOpen(false); actions.onProfile!(); }}>Profile</button> : null}
+          {actions.onReminders ? <button type="button" role="menuitem" data-testid="menu-reminders" onClick={() => { setOpen(false); actions.onReminders!(agent.id); }}>Reminders and promises</button> : null}
           <button type="button" role="menuitem" data-testid="menu-restart" onClick={() => void restart()}>Restart</button>
           {agent.role !== "hr" ? <button type="button" role="menuitem" className="danger-text" data-testid="menu-layoff" onClick={() => { setOpen(false); setLayoff(true); }}>Lay off…</button> : null}
         </div>

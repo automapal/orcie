@@ -10,6 +10,7 @@ import { OrgChart } from "./OrgChart";
 import { GetStarted } from "./GetStarted";
 import { AgentMenu } from "./AgentMenu";
 import { AuditPage } from "./AuditPage";
+import { RemindersPage } from "./RemindersPage";
 import { SettingsPage } from "./SettingsPage";
 import { SignedOut } from "./SignedOut";
 import { RoomControls } from "./RoomControls";
@@ -367,6 +368,13 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const linkFailed = linkParam === "failed";
   const orgOpen = location.kind === "org";
   const auditOpen = location.kind === "audit";
+  const remindersOpen = location.kind === "reminders";
+  function openReminders(agentId?: string) {
+    setPanel("none");
+    const loc = { kind: "reminders" as const, agentId };
+    window.history.pushState({}, "", formatLocation(loc));
+    setLocation(loc);
+  }
   function openAudit() {
     setPanel("none");
     window.history.pushState({}, "", formatLocation({ kind: "audit" }));
@@ -405,7 +413,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
     void loadAgents();
     void refreshConversations().catch(() => undefined);
   }
-  const menuActions = { onRestart: restartAgent, onLayoff: layoffAgent };
+  const menuActions = { onRestart: restartAgent, onLayoff: layoffAgent, onReminders: (id: string) => openReminders(id) };
   function openFirstRoom() {
     const r = roomsWithAgents.find((c) => c.lastSeq === 0) ?? roomsWithAgents[0];
     if (r) open(r);
@@ -420,8 +428,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
     setLocation({ kind: p });
   }
   return (
-    <div className={`app${selected || panel !== "none" || orgOpen || auditOpen ? " has-selection" : ""}`}>
-      <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} />
+    <div className={`app${selected || panel !== "none" || orgOpen || auditOpen || remindersOpen ? " has-selection" : ""}`}>
+      <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} />
       <main className="chat">
         {twoFactor?.enrolled && twoFactor.recoveryCodesLeft !== undefined && twoFactor.recoveryCodesLeft <= 2 ? (
           <p className="notice warn" role="status" data-testid="recovery-low">
@@ -432,6 +440,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {flash ? <p className="notice" role="status" data-testid="flash">{flash} <button type="button" className="gs-link" onClick={() => setFlash(undefined)}>Dismiss</button></p> : null}
         {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} actions={{ onSetUpTwoFactor, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
+        {panel === "none" && location.kind === "reminders" && isOwner ? <RemindersPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} agentId={location.agentId}
+          onPickAgent={(id) => { const loc = { kind: "reminders" as const, agentId: id }; window.history.replaceState({}, "", formatLocation(loc)); setLocation(loc); }} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {panel === "none" && auditOpen && isOwner ? <AuditPage api={api} onSignedOut={goSignedOut} onOpenConversation={openById} onBack={goHome}
           agentName={(id) => allAgents.find((a) => a.id === id)?.name} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title} /> : null}
         {panel === "none" && orgOpen ? <OrgChart agents={agentsLive} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined}

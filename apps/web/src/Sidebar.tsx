@@ -66,7 +66,7 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
   return hit ? [hit, ...items.filter((c) => c.id !== id)] : items;
 }
 
-export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen }: {
+export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen }: {
   conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void;
   onNewAgent?: () => void; onNewRoom?: () => void; hrDmId?: string | undefined; onSetUpTwoFactor?: (() => void) | undefined;
   /** Owner only: the People and Settings pages. */
@@ -76,6 +76,8 @@ export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNew
   onOpenOrg?: (() => void) | undefined; orgOpen?: boolean;
   /** Owner only: the audit log page (U11). */
   onOpenAudit?: (() => void) | undefined; auditOpen?: boolean;
+  /** Owner only: reminders and promises (U7). */
+  onOpenReminders?: (() => void) | undefined; remindersOpen?: boolean;
   agents?: readonly SidebarAgent[]; workingIn?: ReadonlySet<string>; live?: boolean;
 }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(readCollapsed);
@@ -126,6 +128,7 @@ export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNew
           {onSignOut ? <button type="button" className="sidebar-tool" data-testid="sign-out" onClick={onSignOut}>Sign out</button> : null}
           {onOpenPage ? <button type="button" className="sidebar-tool" data-testid="open-people" aria-current={page === "people" ? "page" : undefined} onClick={() => onOpenPage("people")}>People</button> : null}
           {onOpenPage ? <button type="button" className="sidebar-tool" data-testid="open-settings" aria-current={page === "settings" ? "page" : undefined} onClick={() => onOpenPage("settings")}>Settings</button> : null}
+          {onOpenReminders ? <button type="button" className="sidebar-tool" data-testid="open-reminders" aria-current={remindersOpen ? "page" : undefined} onClick={onOpenReminders}>Reminders</button> : null}
           {onOpenAudit ? <button type="button" className="sidebar-tool" data-testid="open-audit" aria-current={auditOpen ? "page" : undefined} onClick={onOpenAudit}>Audit log</button> : null}
           {onSetUpTwoFactor ? <button type="button" className="sidebar-tool twofa-setup" data-testid="twofa-setup" onClick={onSetUpTwoFactor}>Set up two-factor</button> : null}
       </div>

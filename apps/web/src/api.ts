@@ -2,7 +2,7 @@
 // everywhere: ids are validated before they reach a path, writes carry the anti-forgery token
 // (from the session body, never a URL), and a 401 anywhere means signed out.
 import {
-  AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry,
+  AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type PromiseView, type ReminderView,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
   type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AuthMethods, type GoogleSettings, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
@@ -73,6 +73,41 @@ export function normalizeAudit(v: unknown): AuditEntry[] {
     const conversationId = typeof r["conversationId"] === "string" && isValidId(r["conversationId"]) ? r["conversationId"] : undefined;
     out.push({ id: r["id"], at: r["at"], kind: r["kind"], detail: typeof r["detail"] === "string" ? r["detail"].slice(0, 500) : "",
       ...(agentId ? { agentId } : {}), ...(conversationId ? { conversationId } : {}) });
+  }
+  return out;
+}
+
+const ISO = (v: unknown): v is string => typeof v === "string" && !Number.isNaN(Date.parse(v));
+
+/** Reminders as the page may trust them (U7): valid ids, a known state, real times, the note as text. */
+export function normalizeReminders(v: unknown): ReminderView[] {
+  if (!Array.isArray(v)) return [];
+  const out: ReminderView[] = [];
+  for (const e of v) {
+    const r = (e && typeof e === "object" ? e : {}) as Record<string, unknown>;
+    const state = r["state"];
+    if (typeof r["id"] !== "string" || !isValidId(r["id"]) || typeof r["agentId"] !== "string" || !isValidId(r["agentId"])) continue;
+    if (state !== "pending" && state !== "fired" && state !== "cancelled") continue;
+    if (!ISO(r["dueAt"]) || !ISO(r["createdAt"])) continue;
+    out.push({ id: r["id"], agentId: r["agentId"], note: typeof r["note"] === "string" ? r["note"] : "", dueAt: r["dueAt"], createdAt: r["createdAt"], state,
+      ...(ISO(r["endedAt"]) ? { endedAt: r["endedAt"] } : {}) });
+  }
+  return out;
+}
+
+/** Promises as the page may trust them (U7). */
+export function normalizePromises(v: unknown): PromiseView[] {
+  if (!Array.isArray(v)) return [];
+  const out: PromiseView[] = [];
+  for (const e of v) {
+    const r = (e && typeof e === "object" ? e : {}) as Record<string, unknown>;
+    const state = r["state"];
+    if (typeof r["id"] !== "string" || !isValidId(r["id"]) || typeof r["agentId"] !== "string" || !isValidId(r["agentId"])) continue;
+    if (state !== "open" && state !== "done" && state !== "cancelled") continue;
+    if (!ISO(r["createdAt"])) continue;
+    out.push({ id: r["id"], agentId: r["agentId"], text: typeof r["text"] === "string" ? r["text"] : "", createdAt: r["createdAt"], state,
+      overdue: state === "open" && r["overdue"] === true,
+      ...(ISO(r["dueAt"]) ? { dueAt: r["dueAt"] } : {}), ...(ISO(r["endedAt"]) ? { endedAt: r["endedAt"] } : {}) });
   }
   return out;
 }
@@ -315,6 +350,26 @@ export class Api {
     const qs = p.toString();
     const r = await this.call<{ entries?: unknown }>("GET", `/api/audit${qs ? `?${qs}` : ""}`);
     return normalizeAudit(r?.entries);
+  }
+  /** Owner only (U7): reminders, pending (soonest first) or all (newest first), for one agent or everyone. */
+  async reminders(q: { agentId?: string; all?: boolean } = {}): Promise<ReminderView[]> {
+    const p = new URLSearchParams();
+    if (q.agentId !== undefined) p.set("agentId", Api.id(q.agentId));
+    if (q.all) p.set("state", "all");
+    const qs = p.toString();
+    return normalizeReminders((await this.call<{ reminders?: unknown }>("GET", `/api/reminders${qs ? `?${qs}` : ""}`))?.reminders);
+  }
+  /** Owner only (U7): cancel a pending reminder. */
+  async cancelReminder(id: string): Promise<void> {
+    await this.call("DELETE", `/api/reminders/${Api.id(id)}`);
+  }
+  /** Owner only (U7): promises, open (overdue and soonest first) or all (newest first). */
+  async promises(q: { agentId?: string; all?: boolean } = {}): Promise<PromiseView[]> {
+    const p = new URLSearchParams();
+    if (q.agentId !== undefined) p.set("agentId", Api.id(q.agentId));
+    if (q.all) p.set("state", "all");
+    const qs = p.toString();
+    return normalizePromises((await this.call<{ promises?: unknown }>("GET", `/api/promises${qs ? `?${qs}` : ""}`))?.promises);
   }
   /** Owner only (U4): stop the agent's turns and recreate its container. */
   async restartAgent(agentId: string): Promise<void> {

@@ -50,6 +50,7 @@ The web app keeps these `data-testid` values stable; acceptance and browser test
 - Get started (U12): `get-started`, `gs-step`, `gs-progress`, `gs-twofa`, `gs-hire`, `gs-room`, `gs-message`, `gs-org`.
 - Agent menu (U4): `agent-menu`, `menu-profile`, `menu-restart`, `menu-layoff`, `agent-menu-note`, `layoff-dialog`, `layoff-confirm`, `layoff-archive`, `layoff-submit`, `layoff-cancel`, `layoff-error`, `flash`.
 - Audit log (U11): `open-audit`, `audit-page`, `audit-filter`, `audit-row`, `audit-more`, `audit-error`, `audit-empty`, `audit-conversation`.
+- Reminders and promises (U7): `open-reminders`, `menu-reminders`, `reminders-page`, `plans-agent`, `plans-all`, `plans-error`, `promise-row`, `reminder-row`, `reminder-cancel`, `reminder-cancel-confirm`, `reminder-cancel-keep`, `promises-empty`, `reminders-empty`, `overdue-count`.
 - Two-factor and web access: the ids listed in `packages/e2e/tests/twofa-ui.spec.ts` and `profile-web`, `web-warning`, `web-confirm`, `web-tag`.
 
 ## 2. Mobile app (iOS, native): later phase, not v1
