@@ -1,12 +1,46 @@
 # Orcie Cloud: namespaces, connections and network rooms
 
-> Sources: the owner's direction, the lead's D35 and our spec only.
+> Sources: the owner's direction, the lead's D35 and D40, QA's assertion design, and our spec.
 
 Status: direction from the owner; steps to be scheduled by the lead. The cloud only connects and routes. Every instance keeps running on its owner's own compute, and keeps its own data.
 
+## C0. Instance registration and sign-in through the cloud (D40)
+
+The owner's rule: nobody sets up Google Cloud. `orcie setup` is all an install needs, and Automapal owns the Google OAuth client.
+
+- **Local use needs no cloud.** The owner signs in with the one-time link from `orcie signin` plus 2FA. That works without Google or the cloud, and keeps working when the cloud is down.
+- **Registering (optional, offered by `orcie setup` and Settings):**
+  - The owner signs in with Google at orcie.automapal.com and approves the machine.
+  - The instance makes an Ed25519 key pair and proves it holds the private key by signing a challenge. The cloud stores the instance id, its public key and its owner. It never receives the private key, passwords, tokens or data.
+  - The instance key is rotated with a request signed by the old key. The cloud can revoke an instance, which ends its sign-ins and its connections.
+- **The registry:** for each instance it holds the owner, the public key, and the instances it may connect to. Two instances connect only when both owners agree (C2). Namespaces (C1) are built on it.
+- **Google sign-in on a registered instance:**
+  1. The instance starts the flow with a new random value tied to its pre-sign-in cookie, for a sign-in, or to the owner's session, for a link.
+  2. The cloud runs the Google step and sends the browser back with a one-time code only.
+  3. The instance exchanges the code with the cloud directly, signing the request with its own key. The assertion never passes through the browser.
+  4. The assertion is a compact JWS: `typ: orcie-signin+jwt`, `alg` EdDSA only, `kid` required, and keys from the token header are ignored. It carries:
+     - `iss` = `https://orcie.automapal.com` and `aud` = the instance id;
+     - `purpose` = `signin` or `link`, never interchangeable;
+     - the instance's nonce;
+     - `jti`, `iat`, `nbf` and an `exp` of at most 120 s, with ±30 s allowed for drift;
+     - `sub`, `email`, `email_verified` and `name`.
+  5. Used `jti`s are kept in SQLite until they expire, so they survive a restart.
+- **A separate `sub` for each instance.** The cloud computes `sub` as an HMAC of Google's `sub` and the instance id, using a cloud-only secret. Two instances can't match up the same person. Links made under 0.0.6 are not matched by email:
+  - the owner links again after signing in locally;
+  - other people come back as pending, and the owner approves them again in People.
+- **Cloud signing keys:**
+  - **Root key:** pinned in each release and confirmed at registration. It never signs assertions, only the list of current signing keys. Changing it means a new release.
+  - **Signing keys:** each lives at most 7 days. The cloud rotates them on a schedule, and during a rotation the list holds at least two keys.
+  - **Fetching the list:** only from the pinned address, accepted only if the root signature checks out. A background job refreshes it at most once every 5 minutes, and an unknown `kid` triggers at most one refetch in that window. A key dropped from the list is refused from then on.
+  - **Check on the instance:** every key must carry its own expiry. A key with none, or one valid for more than 8 days after the list was signed, is refused. A misconfigured cloud therefore can't issue long-lived keys, and a revoked key stops working within a week even on an instance that couldn't refresh.
+  - **When the list is valid:** the last list that passed the root check stays valid until its keys expire. `GET /api/auth/methods` reports `google: true` only while such a list exists. It never contacts the cloud itself.
+- **Errors:** any failed check lands on `/?signin=failed` and writes an audit row; there's never a fallback to a weaker check. If the code exchange can't reach the cloud, the code is `/?signin=cloud_unreachable`, which is audited too.
+- **Tests without the cloud:** `ORCIE_TEST_LOGIN=1` produces the same signed assertion, so e2e runs without the cloud.
+- **Removed:** the bring-your-own Google OAuth client (`GET` and `PUT /api/settings/google` and its Settings screen).
+
 ## C1. Namespaces and remote access
 
-- **Register to cloud:** from the local UI the owner signs in to the cloud (Google first, other methods later) and claims a namespace. The instance makes a key pair; the cloud stores `namespace -> public key, owner account`. The cloud never receives the instance's passwords, tokens or data.
+- **Claim a namespace:** a registered instance (C0) claims a namespace. The cloud maps `namespace -> instance id`, so it uses the key from C0.
 - **Address:** `{namespace}.orcie.automapal.com`, one browser origin per instance, so instances can never read each other's cookies or storage. `orcie.automapal.com/namespace/{namespace}` redirects there.
 - **Tunnel:** the instance keeps an outbound connection to the cloud relay; no open ports, works behind any network. The relay routes requests for the namespace down that connection.
 - **Sign-in stays local:** reaching the URL gets nobody in. The instance's own owner 2FA and member approval (L2) decide who enters.
