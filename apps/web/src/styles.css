@@ -253,6 +253,7 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .twofa-card .error { color: #c0392b; }
 .sidebar .twofa-setup { margin: 0 12px 10px; padding: 4px 8px; font-size: 12px; background: none; border: 1px solid var(--side-soft); color: inherit; border-radius: 6px; cursor: pointer; }
 .notice.warn { margin: 8px 16px; padding: 8px 10px; border: 1px solid #e0a800; background: rgba(224,168,0,.08); border-radius: 6px; font-size: 13px; }
+.notice.flash { margin: 8px 16px; padding: 8px 10px; border: 1px solid var(--border, #d0d7de); background: rgba(9,105,218,.06); border-radius: 6px; font-size: 13px; font-style: normal; color: inherit; }
 .mbox-input:focus-visible { outline: none; }
 .sidebar .twofa-setup { width: auto; align-self: flex-start; }
 
