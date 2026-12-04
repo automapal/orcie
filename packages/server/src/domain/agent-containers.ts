@@ -11,6 +11,12 @@ export interface AgentContainers {
   token(agentId: string): string | undefined;
   /** Where an agent's CPU and memory come from, asked at every start so a recreated container keeps its limits (D33). */
   useLimits(limitsFor: (agentId: string) => { cpus: number; memoryMb: number } | undefined): void;
+  /** Restart: removes the container and starts a new one on the current image. Storage is kept. */
+  recreate(agentId: string): Promise<ContainerInfo>;
+  /** Lay-off: removes the container for good and drops the agent's platform token. Storage stays on disk. */
+  retire(agentId: string): Promise<void>;
+  /** The agent's storage folder on the host. */
+  storageDir(agentId: string): string;
 }
 
 /**
@@ -23,9 +29,18 @@ export function createAgentContainers(opts: {
 }): AgentContainers {
   const token = (agentId: string) => opts.credentials.get("agent", agentId);
   let limitsFor: (agentId: string) => { cpus: number; memoryMb: number } | undefined = () => undefined;
-  return {
+  const api: AgentContainers = {
     token,
     useLimits(fn) { limitsFor = fn; },
+    storageDir: (agentId) => join(opts.dataDir, "agents", agentId),
+    async recreate(agentId) {
+      await opts.runtime.remove(agentId);
+      return api.ensure(agentId);
+    },
+    async retire(agentId) {
+      await opts.runtime.remove(agentId);
+      opts.credentials.remove("agent", agentId);
+    },
     async ensure(agentId) {
       let t = token(agentId);
       if (!t) { t = randomBytes(32).toString("hex"); opts.credentials.put("agent", agentId, t); }
@@ -38,4 +53,5 @@ export function createAgentContainers(opts: {
       });
     },
   };
+  return api;
 }

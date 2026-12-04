@@ -1,7 +1,8 @@
+import { execFileSync } from "node:child_process";
 import { previewOf } from "@orcie/contract";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { request as httpRequest } from "node:http";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FakeProvider } from "../src/adapters/fake-provider.js";
@@ -724,6 +725,59 @@ describe("agent org: team, manager, responsibilities (U3)", () => {
     const list = (await j(await fetch(`${srv.url}/api/agents`, { headers: { cookie: s.cookie } }))).agents;
     expect(list.find((a: any) => a.id === "cy").org.manager).toBe("bob");
     expect(list.find((a: any) => a.id === "echo").org).toEqual({ team: "", manager: "", responsibilities: "" });
+  });
+});
+
+describe("restart and lay off (U4, spec 02.4)", () => {
+  it("restarts an agent with {} only, and 404 for an unknown one", async () => {
+    const s = await login();
+    await post("/api/agents", { name: "Ann", providerId: "fake" }, s);
+    const r = await post("/api/agents/ann/restart", {}, s);
+    expect([r.status, await j(r)]).toEqual([200, { restarted: true }]);
+    expect((await post("/api/agents/ann/restart", { now: true }, s)).status).toBe(400);
+    expect((await post("/api/agents/nobody/restart", {}, s)).status).toBe(404);
+  });
+
+  it("lays off only with the exact name, never HR, keeps history, reassigns reports and archives on request", async () => {
+    const d = dir + "-lay";
+    const s3 = await startServer({ port: 0, dataDir: d, testLogin: true, hrProviderId: "fake" });
+    const tok = readFileSync(join(d, "service-token"), "utf8").trim();
+    const l = await fetch(`${s3.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tok}` }, body: JSON.stringify({ as: "owner" }) });
+    const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const csrf = (await j(await fetch(`${s3.url}/api/session`, { headers: { cookie } }))).csrfToken;
+    const h = { "content-type": "application/json", cookie, "x-csrf-token": csrf };
+    const call = (method: string, path: string, body: unknown) => fetch(s3.url + path, { method, headers: h, body: JSON.stringify(body) });
+    for (const name of ["Ann", "Bob"]) await call("POST", "/api/agents", { name, providerId: "fake" });
+    await call("PATCH", "/api/agents/bob", { org: { manager: "ann" } });
+    await call("POST", "/api/conversations/dm-ann/messages", { text: "hello Ann", clientMessageId: "l1" });
+    await s3.idle();
+    mkdirSync(join(d, "agents", "ann"), { recursive: true });
+    writeFileSync(join(d, "agents", "ann", "notes.txt"), "kept");
+    const wrong = await call("POST", "/api/agents/ann/layoff", { confirm: "ann" });
+    expect([wrong.status, (await j(wrong)).code]).toEqual([400, "confirm_mismatch"]);
+    const hr = await call("POST", "/api/agents/hr/layoff", { confirm: "HR" });
+    expect([hr.status, (await j(hr)).code]).toEqual([409, "hr"]);
+    expect((await call("POST", "/api/agents/ann/layoff", { confirm: "Ann", extra: 1 })).status).toBe(400);
+    const ok = await call("POST", "/api/agents/ann/layoff", { confirm: "Ann", archive: true });
+    const body = await j(ok);
+    expect(ok.status).toBe(200);
+    expect(body.retired).toBe(true);
+    expect(body.archive).toMatch(/^ann-.*\.tar\.gz$/);
+    const listed = execFileSync("tar", ["-tzf", join(d, "archives", body.archive)]).toString();
+    expect(listed).toContain("notes.txt");
+    const agents = (await j(await fetch(`${s3.url}/api/agents`, { headers: { cookie } }))).agents;
+    expect(agents.map((a: any) => a.id)).not.toContain("ann");
+    expect(agents.find((a: any) => a.id === "bob").org.manager).toBe(""); // reports move to the owner
+    const msgs = (await j(await fetch(`${s3.url}/api/conversations/dm-ann/messages`, { headers: { cookie } }))).messages;
+    expect(msgs.some((m: any) => m.text === "hello Ann")).toBe(true); // history stays
+    const before = msgs.length;
+    await call("POST", "/api/conversations/dm-ann/messages", { text: "still there?", clientMessageId: "l2" });
+    await s3.idle();
+    const after = (await j(await fetch(`${s3.url}/api/conversations/dm-ann/messages`, { headers: { cookie } }))).messages;
+    expect(after.length).toBe(before + 1); // nobody answers
+    expect((await call("POST", "/api/agents/ann/layoff", { confirm: "Ann" })).status).toBe(404);
+    await s3.stop();
+    rmSync(d, { recursive: true, force: true });
   });
 });
 
