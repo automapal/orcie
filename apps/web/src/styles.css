@@ -649,3 +649,17 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .req-snooze { display: inline-flex; gap: 10px; flex-wrap: wrap; }
 .req-answer { margin: 0; font-size: 13px; color: var(--muted); }
 @media (pointer: coarse) { .req-options button { min-height: 44px; flex: 1 1 140px; } }
+/* U10 files: chips in the message box, attachments in messages. U9: highlighted search snippets. */
+.mbox-files { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0 12px 4px; list-style: none; }
+.mbox-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 260px; padding: 3px 4px 3px 8px; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; background: color-mix(in srgb, var(--fg) 4%, transparent); }
+.mbox-chip.failed { border-color: #c0392b; }
+.mbox-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.mbox-chip-meta { color: var(--muted); white-space: nowrap; }
+.mbox-chip.failed .mbox-chip-meta { color: #c0392b; }
+.mbox-chip button { border: 0; background: none; color: var(--muted); font-size: 14px; line-height: 1; padding: 0 4px; cursor: pointer; }
+.post-files li.post-file-image { flex-direction: column; align-items: flex-start; padding: 4px; }
+.post-files li { display: flex; gap: 6px; align-items: center; }
+.post-files img { display: block; max-width: min(320px, 100%); max-height: 200px; border-radius: 6px; }
+.post-file-size { color: var(--muted); font-size: 12px; }
+.qs-snippet mark { background: #ecb22e; color: #1d1c1d; border-radius: 2px; padding: 0 1px; }
+.qs-item.on .qs-snippet { color: rgba(255,255,255,.85); }

@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Avatar } from "./Avatar";
+import { ApiError } from "./api";
+import { FILE_LIMITS, type UploadedFile } from "./contract";
 import { insertMention, matchMentionables, mentionQuery, type Mentionable, type MentionQuery } from "./mentions";
 
 /** The server's longest message, in characters (spec 01). */
@@ -19,14 +21,18 @@ function touchFirst(): boolean {
  * Where a message is written (spec 08 section 1.1). Desktop: Enter sends, Shift+Enter is a new line. Phone: Enter is a
  * new line and the button sends. Typing @ offers the conversation's members.
  */
-export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer", placeholder = "Message", mentionables = [], prefill, draftKey }: {
-  onSend: (text: string) => void; disabled?: boolean; testIdPrefix?: string; placeholder?: string;
+export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer", placeholder = "Message", mentionables = [], prefill, draftKey, onUpload }: {
+  onSend: (text: string, attachmentIds?: readonly string[]) => void; disabled?: boolean; testIdPrefix?: string; placeholder?: string;
   mentionables?: readonly Mentionable[];
   /** Put this text in the box, focused, caret at the end. A new `nonce` applies it again. */
   prefill?: { readonly text: string; readonly nonce: number } | undefined;
   /** Keeps a separate draft per key (a conversation, or a thread). */
   draftKey?: string | undefined;
+  /** U10: uploads one file and answers what the server stored. Absent: no Attach button. */
+  onUpload?: ((file: File) => Promise<UploadedFile>) | undefined;
 }) {
+  const [files, setFiles] = useState<readonly Chip[]>([]);
+  const picker = useRef<HTMLInputElement>(null);
   const [text, setText] = useState(() => (draftKey ? drafts.get(draftKey) ?? "" : ""));
   const [mention, setMention] = useState<MentionQuery | undefined>(undefined);
   const [pick, setPick] = useState(0);
@@ -64,7 +70,30 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
   const options = mention && mentionables.length > 0 ? matchMentionables(mentionables, mention.query) : [];
   const listOpen = options.length > 0;
   const left = MESSAGE_LIMIT - text.length;
-  const canSend = !disabled && text.trim().length > 0 && left >= 0;
+  const uploading = files.some((f) => f.state === "uploading");
+  const ready = files.filter((f) => f.state === "done" && f.stored).map((f) => f.stored!);
+  const canSend = !disabled && !uploading && (text.trim().length > 0 || ready.length > 0) && left >= 0;
+
+  // A different conversation starts with no files on the way.
+  useEffect(() => { setFiles([]); }, [draftKey]);
+
+  async function addFiles(list: FileList | null) {
+    if (!list || !onUpload) return;
+    const room = FILE_LIMITS.attachmentsPerMessage - files.length;
+    const picked = Array.from(list).slice(0, Math.max(0, room));
+    for (const file of picked) {
+      const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      if (file.size > FILE_LIMITS.maxBytes) { setFiles((f) => [...f, { key, name: file.name, size: file.size, state: "failed", error: "Too large (25 MB at most)" }]); continue; }
+      setFiles((f) => [...f, { key, name: file.name, size: file.size, state: "uploading" }]);
+      try {
+        const stored = await onUpload(file);
+        setFiles((f) => f.map((c) => (c.key === key ? { ...c, state: "done", stored } : c)));
+      } catch (e) {
+        setFiles((f) => f.map((c) => (c.key === key ? { ...c, state: "failed", error: uploadErrorText(e) } : c)));
+      }
+    }
+    if (picker.current) picker.current.value = "";
+  }
 
   function track(value: string, caret: number) { setMention(mentionQuery(value, caret)); setPick(0); }
   function choose(o: Mentionable) {
@@ -99,7 +128,9 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
   }
   function submit() {
     if (!canSend) return;
-    onSend(text.trim());
+    const body = text.trim() || ready.map((f) => f.name).join(", ");
+    if (ready.length > 0) onSend(body, ready.map((f) => f.id)); else onSend(body);
+    setFiles([]);
     setText("");
     setMention(undefined);
   }
@@ -132,6 +163,17 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
         onChange={(e) => { setText(e.target.value); track(e.target.value, e.target.selectionStart ?? e.target.value.length); }}
         onSelect={(e) => { const t = e.currentTarget; track(t.value, t.selectionStart ?? t.value.length); }}
         onKeyDown={onKey} />
+      {files.length > 0 ? (
+        <ul className="mbox-files" data-testid={`${testIdPrefix}-files`}>
+          {files.map((f) => (
+            <li key={f.key} className={`mbox-chip ${f.state}`} data-testid="file-chip" data-state={f.state}>
+              <span className="mbox-chip-name">{f.name}</span>
+              <span className="mbox-chip-meta">{f.state === "uploading" ? "Uploading…" : f.state === "failed" ? f.error : sizeText(f.size)}</span>
+              <button type="button" aria-label={`Remove ${f.name}`} data-testid="file-chip-remove" onClick={() => setFiles((all) => all.filter((x) => x.key !== f.key))}>×</button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <div className="mbox-bar">
         <button type="button" className="mbox-tool" data-testid={`${testIdPrefix}-bold`} title="Bold" aria-label="Bold" disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={() => wrap("**")}>
           <svg className="mbox-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h6a3.5 3.5 0 010 7H7zM7 12h7a3.5 3.5 0 010 7H7z" /></svg>
@@ -139,6 +181,14 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
         <button type="button" className="mbox-tool" data-testid={`${testIdPrefix}-code`} title="Code" aria-label="Code" disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={() => wrap("`")}>
           <svg className="mbox-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5" /></svg>
         </button>
+        {onUpload ? (
+          <>
+            <button type="button" className="mbox-tool" data-testid={`${testIdPrefix}-attach`} title="Attach a file" aria-label="Attach a file" disabled={disabled || files.length >= FILE_LIMITS.attachmentsPerMessage} onClick={() => picker.current?.click()}>
+              <svg className="mbox-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+            </button>
+            <input ref={picker} type="file" multiple hidden data-testid={`${testIdPrefix}-file`} onChange={(e) => void addFiles(e.target.files)} />
+          </>
+        ) : null}
         {mentionables.length > 0 ? (
           <button type="button" className="mbox-tool" data-testid={`${testIdPrefix}-at`} title="Mention an agent" aria-label="Mention an agent" disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={startMention}>
             <svg className="mbox-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.5" /><path d="M15.5 12v1.5a2.5 2.5 0 005 0V12a8.5 8.5 0 10-3.4 6.8" /></svg>
@@ -153,4 +203,22 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
       </div>
     </form>
   );
+}
+
+interface Chip { readonly key: string; readonly name: string; readonly size: number; readonly state: "uploading" | "done" | "failed"; readonly stored?: UploadedFile; readonly error?: string }
+
+export function sizeText(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function uploadErrorText(e: unknown): string {
+  if (e instanceof ApiError) {
+    if (e.status === 413) return "Too large (25 MB at most)";
+    if (e.status === 409) return "This room is archived";
+    if (e.status === 429 || e.status === 507) return "No room for more files right now";
+    if (e.status === 501) return "This server can't take files yet";
+  }
+  return "Couldn't upload";
 }

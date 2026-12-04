@@ -4,7 +4,7 @@
 import {
   AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, REQUEST_LIMITS, type PromiseView, type ReminderView,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
-  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
+  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
 import { normalizePauseEvent } from "./pause-state";
 import { normalizeConversation, normalizeMessage, normalizeThread } from "./normalize";
@@ -307,6 +307,40 @@ export class Api {
   async unlinkGoogle(): Promise<void> { await this.call("POST", "/api/auth/google/unlink", {}); }
   /** Finishes linking in the tab that started it (same-site, with the CSRF token). */
   async completeGoogleLink(): Promise<void> { await this.call("POST", "/api/auth/google/link/complete", {}); }
+  /**
+   * U10: upload one file into a conversation, owner only. The body is the raw bytes; the name goes percent-encoded in a header
+   * and is only ever shown. The server checks size and type itself; the client refuses anything over the limit first.
+   */
+  async uploadFile(conversationId: string, file: Blob, name: string): Promise<UploadedFile> {
+    Api.id(conversationId);
+    if (file.size > FILE_LIMITS.maxBytes) throw new ApiError(413, "too_large");
+    if (this.csrf === undefined) throw new Error("session not loaded");
+    const res = await this.doFetch(`/api/files?conversationId=${encodeURIComponent(conversationId)}`, {
+      method: "POST", credentials: "same-origin", body: file,
+      headers: { Accept: "application/json", "X-CSRF-Token": this.csrf, "Content-Type": "application/octet-stream", [FILE_NAME_HEADER]: encodeURIComponent(name.slice(0, 500)) },
+    });
+    if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
+    if (!res.ok) { const r = await refusal(res); throw new ApiError(res.status, r.code); }
+    const f = (await res.json()) as UploadedFile;
+    if (!isValidId(f.id) || typeof f.url !== "string" || !f.url.startsWith("/api/files/")) throw new Error("bad upload answer");
+    return f;
+  }
+  /** Whether this server stores files yet (the route answers 501 until it does). Any other answer counts as yes. */
+  async filesAvailable(): Promise<boolean> {
+    const res = await this.doFetch("/api/files/f_0000000000000000000000", { method: "GET", credentials: "same-origin" });
+    return res.status !== 501;
+  }
+  /** U9: message search. Plain words; results only from conversations this person can read. */
+  async searchMessages(q: string, conversationId?: string): Promise<readonly SearchHit[]> {
+    const t = q.trim();
+    if (t.length < SEARCH_LIMITS.queryMin || t.length > SEARCH_LIMITS.queryMax) return [];
+    const params = new URLSearchParams({ q: t });
+    if (conversationId) params.set("conversationId", Api.id(conversationId));
+    const body = await this.call<{ results?: unknown }>("GET", `/api/search?${params.toString()}`);
+    const raw = Array.isArray(body.results) ? (body.results as SearchHit[]) : [];
+    return raw.filter((h) => isValidId(h.conversationId) && isValidSeq(h.seq) && typeof h.snippet === "string" && typeof h.senderName === "string")
+      .map((h) => ({ ...h, snippet: h.snippet.slice(0, SEARCH_LIMITS.snippetMax), marks: Array.isArray(h.marks) ? h.marks.filter((m) => Array.isArray(m) && m.length === 2 && Number.isInteger(m[0]) && Number.isInteger(m[1]) && m[0] >= 0 && m[0] < m[1] && m[1] <= h.snippet.length) : [] }));
+  }
   async logout(): Promise<void> { await this.call("POST", "/api/session/logout", {}); this.csrf = undefined; }
 
   async conversations(): Promise<readonly ConversationView[]> {
@@ -323,6 +357,10 @@ export class Api {
   async postMessage(conversationId: string, body: PostMessageBody): Promise<PostResult> {
     const closed: Record<string, unknown> = { text: body.text, clientMessageId: body.clientMessageId };
     if (body.parentSeq !== undefined) closed["parentSeq"] = body.parentSeq;
+    if (body.attachmentIds && body.attachmentIds.length > 0) {
+      if (body.attachmentIds.length > FILE_LIMITS.attachmentsPerMessage || !body.attachmentIds.every(isValidId)) throw new Error("invalid attachments");
+      closed["attachmentIds"] = [...body.attachmentIds];
+    }
     const r = await this.call<PostResult>("POST", `/api/conversations/${Api.id(conversationId)}/messages`, closed);
     return { message: normalizeMessage(r.message), ...(r.thread ? { thread: normalizeThread(r.thread) } : {}) };
   }

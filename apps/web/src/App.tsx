@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { SignedOutError, type Api } from "./api";
+import { ApiError, SignedOutError, type Api } from "./api";
 import { agentRole, formatResources, resourcesOf } from "./agentInfo";
 import { ChatHeader } from "./ChatHeader";
 import { ActivityRow } from "./ActivityRow";
@@ -95,6 +95,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const [allAgents, setAllAgents] = useState<readonly AgentView[]>([]);
   // The People and Settings pages are offered once this server has them (GET /api/people answers).
   const [ownerPages, setOwnerPages] = useState(false);
+  // U10: Attach shows once this server stores files (the route answers 501 until then).
+  const [filesOk, setFilesOk] = useState(false);
   // U9: the Ctrl+K quick switcher. People are read when it opens (owner pages only).
   const [switchOpen, setSwitchOpen] = useState(false);
   const [switchPeople, setSwitchPeople] = useState<readonly PersonView[]>([]);
@@ -149,6 +151,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
         setConversations(list);
         // Agent details (HR pin, resources) are nice to have; the app works without them.
         void loadAgents();
+        if (isOwner) { Promise.resolve().then(() => api.filesAvailable()).then((ok) => { if (live) setFilesOk(ok); }).catch(() => undefined); }
         if (isOwner) { Promise.resolve().then(() => api.people()).then(() => { if (live) setOwnerPages(true); }).catch(() => undefined); }
         if (isOwner) { Promise.resolve().then(() => api.pauseState()).then((p) => { if (live && !pauseEventSeen.current) setPause(p); }).catch(() => undefined); }
         setSignedOut(false);
@@ -232,6 +235,39 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
     }
   }, [api, selectedId, goSignedOut]);
   useEffect(() => { setThread(undefined); }, [selectedId]);
+  // A search hit inside a thread opens that thread once its conversation is open (U9).
+  const [threadAfterOpen, setThreadAfterOpen] = useState<{ id: string; seq: number } | undefined>(undefined);
+  useEffect(() => {
+    if (!threadAfterOpen || threadAfterOpen.id !== selectedId) return;
+    setThreadAfterOpen(undefined);
+    void openThread(threadAfterOpen.seq);
+  }, [threadAfterOpen, selectedId, openThread]);
+  // U9: message search through the quick switcher; a hit opens at its message (and its thread for a reply).
+  const [searchOk, setSearchOk] = useState(true);
+  const searchMessages = useCallback(async (q: string): Promise<readonly SwitchItem[]> => {
+    if (!searchOk) return [];
+    try {
+      const hits = await api.searchMessages(q);
+      return hits.map((h) => {
+        const conv = conversations.find((c) => c.id === h.conversationId);
+        const where = conv ? (conv.kind === "room" ? `#${conv.title}` : conv.title) : "";
+        return {
+          key: `m-${h.conversationId}-${h.seq}`, kind: "message" as const, label: h.senderName, sub: where, snippet: h.snippet, marks: h.marks,
+          run: () => {
+            const at = h.parentSeq ?? h.seq;
+            window.history.pushState({}, "", formatLocation({ kind: "conversation", id: h.conversationId, seq: at }));
+            setPanel("none");
+            setLocation({ kind: "conversation", id: h.conversationId, seq: at });
+            if (h.parentSeq !== undefined) setThreadAfterOpen({ id: h.conversationId, seq: h.parentSeq });
+          },
+        };
+      });
+    } catch (e) {
+      if (e instanceof SignedOutError) goSignedOut();
+      else if (e instanceof ApiError && e.status === 501) setSearchOk(false);
+      return [];
+    }
+  }, [api, conversations, searchOk, goSignedOut]);
   // Remember how many were unread when the conversation opened, for the "New" divider.
   useEffect(() => {
     if (!selectedId) { setNewMarker(undefined); return; }
@@ -398,10 +434,10 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   }
   function retryPending(clientId: string) { void resend(api, outbox.current, clientId).then(() => bump((n) => n + 1)); }
   function discardPending(clientId: string) { outbox.current.discard(clientId); bump((n) => n + 1); }
-  async function send(text: string, parentSeq?: number) {
+  async function send(text: string, parentSeq?: number, attachmentIds?: readonly string[]) {
     if (!selectedId) return;
     if (parentSeq === undefined) setPrefill(undefined);
-    await sendMessage(api, outbox.current, selectedId, text, parentSeq);
+    await sendMessage(api, outbox.current, selectedId, text, parentSeq, attachmentIds);
     bump((n) => n + 1);
     if (outbox.current.isFrozen()) goSignedOut();
   }
@@ -567,7 +603,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
               callsByReply={calls?.id === selected.id ? calls.byReply : undefined}
               emptyText={selected.kind === "room" ? `This is the start of #${selected.title}. No messages yet.` : `This is the start of your direct message with ${openAgent?.name ?? selected.title}. Say hello to get started.`} />
             {workingAgents.length > 0 ? <ActivityRow working={workingAgents} /> : <TypingIndicator agentIds={typingNow} names={agentNames} />}
-            <MessageBox onSend={(t) => void send(t)} mentionables={mentionables} draftKey={selected.id} disabled={(selected as { archived?: boolean }).archived === true} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={(selected as { archived?: boolean }).archived ? "This room is archived" : `Message ${selected.kind === "room" ? "#" : ""}${selected.title}`} />
+            <MessageBox onSend={(t, ids) => void send(t, undefined, ids)}
+              onUpload={filesOk && isOwner ? (f) => api.uploadFile(selected.id, f, f.name) : undefined} mentionables={mentionables} draftKey={selected.id} disabled={(selected as { archived?: boolean }).archived === true} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={(selected as { archived?: boolean }).archived ? "This room is archived" : `Message ${selected.kind === "room" ? "#" : ""}${selected.title}`} />
           </>
         ) : null}
       </main>
@@ -584,7 +621,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
           onRetry={retryPending} onDiscard={discardPending}
         />
       ) : null}
-      {switchOpen ? <QuickSwitcher items={switchItems} onClose={() => setSwitchOpen(false)} /> : null}
+      {switchOpen ? <QuickSwitcher items={switchItems} onClose={() => setSwitchOpen(false)} searchMessages={searchOk ? searchMessages : undefined} /> : null}
     </div>
   );
 }

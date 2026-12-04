@@ -4,6 +4,8 @@ import { MessageText } from "./MessageText";
 import { noticeText } from "./notices";
 import { formatLocation } from "./routes";
 import { shortTime } from "./timeline";
+import { INLINE_IMAGE_TYPES } from "./contract";
+import { sizeText } from "./MessageBox";
 import type { MessageView } from "./contract";
 import { ToolCalls } from "./ToolCalls";
 import type { ActivityEntry } from "./contract";
@@ -67,7 +69,15 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
           <ul className="post-files">
             {m.attachments.map((a, i) => {
               const href = attachmentHref(a.url);
-              return <li key={i}>{href ? <a href={href} rel="noopener">{a.name}</a> : <span>{a.name}</span>}</li>;
+              // U10: an image is shown inline only when the server says its bytes are one of the inline types.
+              const inline = href !== undefined && (INLINE_IMAGE_TYPES as readonly string[]).includes(a.contentType);
+              return (
+                <li key={i} className={inline ? "post-file-image" : "post-file"} data-testid="attachment">
+                  {inline ? <a href={href} target="_blank" rel="noopener noreferrer"><img src={href} alt={a.name} loading="lazy" /></a> : null}
+                  {href ? <a href={href} rel="noopener" download={inline ? undefined : ""}>{a.name}</a> : <span>{a.name}</span>}
+                  {typeof a.size === "number" ? <span className="post-file-size">{sizeText(a.size)}</span> : null}
+                </li>
+              );
             })}
           </ul>
         ) : null}

@@ -1,16 +1,34 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type JSX } from "react";
 import { Avatar } from "./Avatar";
 
 /** One thing the switcher can jump to. `run` does the jump; the switcher closes afterwards. */
 export interface SwitchItem {
   readonly key: string;
-  readonly kind: "room" | "agent" | "chat" | "person" | "page";
+  readonly kind: "room" | "agent" | "chat" | "person" | "page" | "message";
   readonly label: string;
   readonly sub?: string | undefined;
   readonly run: () => void;
+  /** Message hits (U9): plain-text snippet and [start, end) offsets to highlight. */
+  readonly snippet?: string;
+  readonly marks?: ReadonlyArray<readonly [number, number]>;
 }
 
-const KIND_WORD: Readonly<Record<SwitchItem["kind"], string>> = { room: "Room", agent: "Agent", chat: "Agent chat", person: "Person", page: "Page" };
+const KIND_WORD: Readonly<Record<SwitchItem["kind"], string>> = { room: "Room", agent: "Agent", chat: "Agent chat", person: "Person", page: "Page", message: "Message" };
+const SEARCH_DELAY_MS = 250;
+
+/** The snippet as text, with the marked ranges wrapped in <mark>. Never markup from the server. */
+function Highlighted({ text, marks }: { text: string; marks: ReadonlyArray<readonly [number, number]> }) {
+  const parts: JSX.Element[] = [];
+  let at = 0;
+  [...marks].sort((a, b) => a[0] - b[0]).forEach(([s, e], i) => {
+    if (s < at || e > text.length) return;
+    if (s > at) parts.push(<span key={`t${i}`}>{text.slice(at, s)}</span>);
+    parts.push(<mark key={`m${i}`}>{text.slice(s, e)}</mark>);
+    at = e;
+  });
+  if (at < text.length) parts.push(<span key="rest">{text.slice(at)}</span>);
+  return <>{parts}</>;
+}
 const MAX_SHOWN = 30;
 
 /** Name match first, then a match anywhere in the label or the line under it. Plain text, no patterns. */
@@ -28,12 +46,29 @@ export function rankItems(items: readonly SwitchItem[], query: string): SwitchIt
  * Ctrl+K quick switcher (U9), keyboard first: type to narrow, Up and Down to move, Enter to open, Escape to close.
  * Rooms, agents, agent chats, people and the owner pages; message search joins once its route exists.
  */
-export function QuickSwitcher({ items, onClose }: { items: readonly SwitchItem[]; onClose: () => void }) {
+export function QuickSwitcher({ items, onClose, searchMessages }: {
+  items: readonly SwitchItem[]; onClose: () => void;
+  /** U9: message search; answers items of kind "message". Absent: no message results. */
+  searchMessages?: ((q: string) => Promise<readonly SwitchItem[]>) | undefined;
+}) {
   const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<readonly SwitchItem[]>([]);
+  const [searching, setSearching] = useState(false);
+  useEffect(() => {
+    const q = query.trim();
+    if (!searchMessages || q.length < 2) { setHits([]); setSearching(false); return; }
+    let live = true;
+    setSearching(true);
+    const t = setTimeout(() => {
+      searchMessages(q).then((h) => { if (live) setHits(h); }).catch(() => { if (live) setHits([]); }).finally(() => { if (live) setSearching(false); });
+    }, SEARCH_DELAY_MS);
+    return () => { live = false; clearTimeout(t); };
+  }, [query, searchMessages]);
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
-  const shown = useMemo(() => rankItems(items, query), [items, query]);
+  const named = useMemo(() => rankItems(items, query), [items, query]);
+  const shown = useMemo(() => [...named, ...hits], [named, hits]);
   useEffect(() => { input.current?.focus(); }, []);
   useEffect(() => { setActive(0); }, [query]);
   useEffect(() => { list.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView?.({ block: "nearest" }); }, [active]);
@@ -58,11 +93,14 @@ export function QuickSwitcher({ items, onClose }: { items: readonly SwitchItem[]
               className={n === active ? "qs-item on" : "qs-item"} onMouseEnter={() => setActive(n)} onMouseDown={(e) => { e.preventDefault(); choose(i); }}>
               {i.kind === "room" ? <span className="qs-ico" aria-hidden="true">#</span> : i.kind === "page" ? <span className="qs-ico" aria-hidden="true">›</span> : <Avatar name={i.label} size="sm" />}
               <span className="qs-label">{i.label}</span>
-              {i.sub ? <span className="qs-sub">{i.sub}</span> : null}
+              {i.kind === "message" && i.snippet !== undefined
+                ? <span className="qs-sub qs-snippet"><Highlighted text={i.snippet} marks={i.marks ?? []} /></span>
+                : i.sub ? <span className="qs-sub">{i.sub}</span> : null}
               <span className="qs-kind">{KIND_WORD[i.kind]}</span>
             </li>
           ))}
-          {shown.length === 0 ? <li className="qs-empty">Nothing matches “{query.trim()}”.</li> : null}
+          {searching ? <li className="qs-empty" data-testid="quick-switch-searching">Searching messages…</li> : null}
+          {shown.length === 0 && !searching ? <li className="qs-empty">Nothing matches “{query.trim()}”.</li> : null}
         </ul>
         <p className="qs-help"><kbd>↑</kbd><kbd>↓</kbd> to move · <kbd>Enter</kbd> to open · <kbd>Esc</kbd> to close</p>
       </div>

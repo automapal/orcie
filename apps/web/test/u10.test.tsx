@@ -1,0 +1,99 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { Api, ApiError } from "../src/api";
+import { MessageBox, clearDrafts } from "../src/MessageBox";
+import { MessagePane } from "../src/MessagePane";
+import { QuickSwitcher, type SwitchItem } from "../src/QuickSwitcher";
+import type { MessageView, UploadedFile } from "../src/contract";
+
+const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
+const stored = (name: string): UploadedFile => ({ id: `f_${name.replace(/\W/g, "")}0000000000000000`.slice(0, 24), conversationId: "c1", url: "/api/files/f_x", contentType: "text/plain", name, size: 3 } as UploadedFile);
+
+describe("files api (U10)", () => {
+  it("uploads raw bytes with the name percent-encoded in the header and the CSRF token, and refuses an oversized file first", async () => {
+    const calls: [string, RequestInit | undefined][] = [];
+    const f = vi.fn(async (u: RequestInfo | URL, i?: RequestInit) => { calls.push([String(u), i]); return String(u) === "/api/session" ? json({ csrfToken: "t" }) : json({ id: "f_abcdefghijklmnopqrstuv", conversationId: "c1", url: "/api/files/f_abcdefghijklmnopqrstuv", contentType: "text/plain", name: "a b.txt", size: 3 }, 201); });
+    const api = new Api({ fetch: f as unknown as typeof fetch });
+    await api.session();
+    await api.uploadFile("c1", new Blob(["abc"]), "a b\".txt");
+    const [url, init] = calls.at(-1)!;
+    expect(url).toBe("/api/files?conversationId=c1");
+    const h = init!.headers as Record<string, string>;
+    expect(h["X-Orcie-File-Name"]).toBe(encodeURIComponent("a b\".txt"));
+    expect(h["X-CSRF-Token"]).toBe("t");
+    const big = { size: 26 * 1024 * 1024 } as Blob;
+    await expect(api.uploadFile("c1", big, "x")).rejects.toMatchObject({ status: 413 });
+    await expect(api.uploadFile("../x", new Blob(["a"]), "x")).rejects.toThrow();
+  });
+  it("sends attachment ids with the message only when there are some", async () => {
+    const calls: [string, RequestInit | undefined][] = [];
+    const msg = { conversationId: "c1", seq: 1, senderId: "o", senderName: "O", senderRole: "owner", text: "x", createdAt: "2026-12-04T10:00:00Z", attachments: [] };
+    const f = vi.fn(async (u: RequestInfo | URL, i?: RequestInit) => { calls.push([String(u), i]); return String(u) === "/api/session" ? json({ csrfToken: "t" }) : json({ message: msg }); });
+    const api = new Api({ fetch: f as unknown as typeof fetch });
+    await api.session();
+    await api.postMessage("c1", { text: "hi", clientMessageId: "11111111-1111-1111-1111-111111111111", attachmentIds: ["f_abcdefghijklmnopqrstuv"] });
+    expect(JSON.parse(String(calls.at(-1)![1]!.body)).attachmentIds).toEqual(["f_abcdefghijklmnopqrstuv"]);
+    await api.postMessage("c1", { text: "hi", clientMessageId: "11111111-1111-1111-1111-111111111111" });
+    expect(JSON.parse(String(calls.at(-1)![1]!.body)).attachmentIds).toBeUndefined();
+  });
+});
+
+describe("attach in the message box (U10)", () => {
+  it("has no Attach without an uploader, uploads picked files as chips, and sends their ids", async () => {
+    clearDrafts();
+    const { rerender } = render(<MessageBox onSend={() => undefined} />);
+    expect(screen.queryByTestId("composer-attach")).toBeNull();
+    const onSend = vi.fn();
+    const onUpload = vi.fn(async (file: File) => stored(file.name));
+    rerender(<MessageBox onSend={onSend} onUpload={onUpload} />);
+    const input = screen.getByTestId("composer-file") as HTMLInputElement;
+    await act(async () => { fireEvent.change(input, { target: { files: [new File(["abc"], "notes.txt")] } }); });
+    await waitFor(() => expect(screen.getByTestId("file-chip")).toHaveAttribute("data-state", "done"));
+    fireEvent.click(screen.getByTestId("composer-send"));
+    expect(onSend).toHaveBeenCalledWith("notes.txt", [stored("notes.txt").id]);
+    expect(screen.queryByTestId("file-chip")).toBeNull();
+  });
+  it("shows a failed upload in its own words and lets it be removed", async () => {
+    clearDrafts();
+    render(<MessageBox onSend={() => undefined} onUpload={async () => { throw new ApiError(413, "too_large"); }} />);
+    await act(async () => { fireEvent.change(screen.getByTestId("composer-file"), { target: { files: [new File(["x"], "<b>big</b>.zip")] } }); });
+    const chip = await screen.findByTestId("file-chip");
+    expect(chip).toHaveAttribute("data-state", "failed");
+    expect(chip).toHaveTextContent("Too large");
+    expect(chip.querySelector("b")).toBeNull();
+    fireEvent.click(screen.getByTestId("file-chip-remove"));
+    expect(screen.queryByTestId("file-chip")).toBeNull();
+  });
+});
+
+describe("attachments in messages (U10)", () => {
+  const m = (attachments: MessageView["attachments"]): MessageView => ({ conversationId: "c1", seq: 1, senderId: "a", senderName: "a", senderRole: "agent", text: "here", createdAt: "2026-12-04T10:00:00Z", attachments } as MessageView);
+  it("shows an image inline only when the server's type is an inline image type, and links only the server's url", () => {
+    render(<MessagePane conversationId="c1" isOwner messages={[m([
+      { url: "/api/files/f_1", contentType: "image/png", name: "shot.png", size: 10 },
+      { url: "/api/files/f_2", contentType: "image/svg+xml", name: "logo.svg", size: 10 },
+      { url: "/api/files/f_3", contentType: "application/pdf", name: "photo.png", size: 2048 },
+    ] as MessageView["attachments"])]} />);
+    const imgs = Array.from(document.querySelectorAll(".post-files img"));
+    expect(imgs.map((i) => i.getAttribute("src"))).toEqual(["/api/files/f_1"]);
+    expect(screen.getAllByTestId("attachment")[2]).toHaveTextContent("2 KB");
+  });
+});
+
+describe("message search in the switcher (U9)", () => {
+  it("adds message hits after a short pause, with the marked words highlighted as text", async () => {
+    vi.useFakeTimers();
+    const run = vi.fn();
+    const search = vi.fn(async (): Promise<readonly SwitchItem[]> => [{ key: "m1", kind: "message", label: "ada", sub: "#design", snippet: "the <b>launch</b> plan", marks: [[4, 17]], run }]);
+    render(<QuickSwitcher items={[]} onClose={() => undefined} searchMessages={search} />);
+    fireEvent.change(screen.getByTestId("quick-switch-input"), { target: { value: "launch" } });
+    expect(search).not.toHaveBeenCalled();
+    await act(async () => { vi.advanceTimersByTime(300); });
+    vi.useRealTimers();
+    const opt = await screen.findByTestId("quick-switch-option");
+    expect(opt.querySelector("mark")!.textContent).toBe("<b>launch</b>");
+    expect(opt.querySelector("b")).toBeNull();
+    fireEvent.keyDown(screen.getByTestId("quick-switch-input"), { key: "Enter" });
+    expect(run).toHaveBeenCalled();
+  });
+});
