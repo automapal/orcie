@@ -86,8 +86,14 @@ jobs:
         with: { node-version: "22", cache: npm }
       - run: npm ci --ignore-scripts
       - run: npm run build
-      - run: npx playwright install --with-deps chromium
+      - name: Install Chromium and its system packages (retried; a stalled apt mirror once used up the whole job)
         working-directory: packages/e2e
+        run: |
+          for i in 1 2 3; do
+            timeout 180 npx playwright install --with-deps chromium && exit 0
+            echo "install attempt $i failed or stalled; retrying" >&2
+          done
+          exit 1
       - name: Playwright (desktop and phone)
         working-directory: packages/e2e
         run: npx playwright test
