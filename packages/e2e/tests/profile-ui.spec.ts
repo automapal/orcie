@@ -101,3 +101,23 @@ test("at 390 px the editor fits with no sideways scroll", async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   await expect(page.getByTestId("profile-save")).toBeEnabled();
 });
+
+test("from a room's member list: each member shows its role, and Profile edits that agent only", async ({ page }) => {
+  const session = await signInAsOwner(page.request);
+  const a = (await agents(page)).find((x) => x.name.startsWith("Form"))!;
+  const room = (await (await page.request.post("/api/rooms", { data: { title: `profile room ${letters()}`, agentIds: [a.id, "echo"] }, headers: { "x-csrf-token": session.csrfToken } })).json()) as { id: string };
+  const echoBefore = (await agents(page)).find((x) => x.id === "echo")!.profile;
+  await page.goto(`/c/${room.id}`);
+  await page.getByTestId("member-stack").click();
+  await expect(page.getByTestId("member-row")).toHaveCount(2);
+  const row = page.getByTestId("member-row").filter({ hasText: a.name });
+  const role = `Room editor ${letters()}`;
+  await row.getByTestId("member-profile").click();
+  await expect(page.getByTestId("profile-form")).toBeVisible();
+  await page.getByTestId("profile-role").fill(role);
+  await page.getByTestId("profile-save").click();
+  await expect.poll(async () => (await agents(page)).find((x) => x.id === a.id)!.profile.role).toBe(role);
+  expect((await agents(page)).find((x) => x.id === "echo")!.profile, "the other member is untouched").toEqual(echoBefore);
+  await page.getByTestId("member-stack").click();
+  await expect(page.getByTestId("member-row").filter({ hasText: a.name })).toContainText(role);
+});
