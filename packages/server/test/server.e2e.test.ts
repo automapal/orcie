@@ -1360,11 +1360,18 @@ describe("stream", () => {
     const s = await login();
     await post("/api/conversations/dm-echo/messages", { text: "hi", clientMessageId: "mr1" }, s);
     await srv.idle();
-    const before = await readEvents({ cookie: s.cookie, "last-event-id": "0" }, (e) => e.some((x) => x.type === "message" && x.message.senderId === "echo"));
+    // The store publishes the reply's message and then its conversation event (unread 1) as two writes; wait for both, or the
+    // unread-1 event can land in `after` when the stream splits them across reads (seen on macOS).
+    const echoed = (e: any[]) => {
+      const m = e.find((x) => x.type === "message" && x.message.senderId === "echo");
+      return m !== undefined && e.some((x) => x.type === "conversation" && x.conversationId === "dm-echo" && x.id > m.id);
+    };
+    const before = await readEvents({ cookie: s.cookie, "last-event-id": "0" }, echoed);
+    expect(echoed(before)).toBe(true);
     const maxBefore = Math.max(...before.map((e) => e.id));
     await fetch(`${srv.url}/api/conversations/dm-echo/messages`, { headers: { cookie: s.cookie } });
     await fetch(`${srv.url}/api/conversations/dm-echo/messages`, { headers: { cookie: s.cookie } });
-    const after = await readEvents({ cookie: s.cookie, "last-event-id": String(maxBefore) }, (e) => e.length >= 2);
+    const after = await readEvents({ cookie: s.cookie, "last-event-id": String(maxBefore) }, () => false); // everything, until the stream is quiet
     expect(after.filter((x) => x.type === "conversation")).toEqual([expect.objectContaining({ conversationId: "dm-echo", unread: 0 })]);
   });
 
