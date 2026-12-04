@@ -102,6 +102,36 @@ describe("agents in containers", () => {
     expect(turns.at(-1)!.body.prompt).toContain("are you there");
     chmodSync(locked, 0o600);
   });
+  it("a failed or rolled-back lay-off leaves a paused agent paused and never wakes it; resume then answers once", async () => {
+    const s = await login();
+    const a = await j(await post("/api/agents", { name: "Cy", providerId: "claude", model: "sonnet" }, s));
+    await srv.idle();
+    const before = turns.length;
+    expect((await post("/api/agents/cy/pause", {}, s)).status).toBe(200);
+    await post(`/api/conversations/${a.dmId}/messages`, { text: "while paused", clientMessageId: "p1" }, s);
+    const paused = async () => (await j(await fetch(`${srv.url}/api/agents/cy/limits`, { headers: { cookie: s.cookie } }))).paused;
+    // 1. The container cannot be stopped: 503 before anything is packed; release() runs in the route's finally.
+    const realStop = runtime.stop.bind(runtime);
+    runtime.stop = async () => { throw new Error("docker stop timed out"); };
+    expect((await post("/api/agents/cy/layoff", { confirm: "Cy", archive: true }, s)).status).toBe(503);
+    await srv.idle();
+    expect(turns.length).toBe(before);
+    expect(await paused()).toBe(true);
+    // 2. The pack fails after the stop: the lay-off rolls back, starts the container again, and releases the hold.
+    runtime.stop = realStop;
+    const locked = join(runtime.specs.get("cy")!.storageDir, "locked.txt");
+    writeFileSync(locked, "x"); chmodSync(locked, 0o000);
+    expect((await post("/api/agents/cy/layoff", { confirm: "Cy", archive: true }, s)).status).toBe(500);
+    chmodSync(locked, 0o600);
+    await srv.idle();
+    expect(turns.length).toBe(before);
+    expect(await paused()).toBe(true);
+    // Resume is what delivers the message, once.
+    expect((await post("/api/agents/cy/resume", {}, s)).status).toBe(200);
+    await srv.idle();
+    expect(turns.length).toBe(before + 1);
+    expect(turns.at(-1)!.body.prompt).toContain("while paused");
+  });
   it("a completed lay-off never wakes the agent for messages that arrived during it", async () => {
     const s = await login();
     const a = await j(await post("/api/agents", { name: "Cy", providerId: "claude", model: "sonnet" }, s));
