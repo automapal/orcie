@@ -35,6 +35,8 @@ export const containerName = (workspaceId: string, agentId: string) => `automapa
 /** Set on an agent container that has its browser socket mounted, so turning the browser on or off recreates it. */
 export const BROWSER_LABEL = "com.automapal.orcie.browser";
 const BROWSER_PIDS_LIMIT = 512; // Chromium runs a process per tab and per helper
+/** The egress proxy's name on each sidecar's network. */
+const EGRESS_ALIAS = "orcie-egress";
 
 export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec }): ContainerRuntime {
   if (!isValidId(opts.workspaceId)) throw new Error("invalid workspace id");
@@ -44,6 +46,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec }):
     return containerName(opts.workspaceId, agentId);
   };
   const label = `${WORKSPACE_LABEL}=${opts.workspaceId}`;
+  const egressName = `automapal-orcie-${opts.workspaceId}-browser-egress`.toLowerCase();
   const must = async (argv: string[]) => {
     const r = await exec(argv);
     if (r.code !== 0) throw new Error(`container runtime failed: ${argv[0]} (${r.stderr.trim().split("\n")[0] ?? ""})`);
@@ -108,13 +111,20 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec }):
     if (want.code !== 0) throw new Error("browser image not found; run setup again to build it");
     if (l.kind === "ours" && l.j.State?.Running === true && l.j.Image === want.stdout.trim()) return;
     if (l.kind === "ours") await must(["rm", "--force", sc]);
-    if ((await exec(["network", "inspect", "--format", `{{index .Labels "${WORKSPACE_LABEL}"}}`, net])).code !== 0) {
-      // Inter-container traffic off: the sidecar is alone on this network and reaches no agent's service port.
-      await must(["network", "create", "--label", label, "--opt", "com.docker.network.bridge.enable_icc=false", net]);
+    // The sidecar's network is --internal: no route out at all. Only the egress proxy container joins it, so the sidecar
+    // reaches nothing but that proxy, and no other container (QA on 6709669). A network from before (not internal) is replaced.
+    const ni = await exec(["network", "inspect", "--format", `{{.Internal}} {{index .Labels "${WORKSPACE_LABEL}"}}`, net]);
+    if (ni.code === 0 && ni.stdout.trim() !== `true ${opts.workspaceId}`) {
+      if (!ni.stdout.trim().endsWith(` ${opts.workspaceId}`)) throw new Error("container runtime refused: a network with this name is not ours (D34)");
+      await exec(["network", "disconnect", "--force", net, egressName]);
+      await must(["network", "rm", net]);
     }
+    if (ni.code !== 0 || ni.stdout.trim() !== `true ${opts.workspaceId}`) await must(["network", "create", "--internal", "--label", label, net]);
+    await ensureEgress(b.image, user, net);
     if ((await exec(["volume", "inspect", vol])).code !== 0) await must(["volume", "create", "--label", label, vol]);
     await must([
       "run", "--detach", "--init", "--name", sc, "--label", label, "--label", `${BROWSER_LABEL}=sidecar`, "--network", net,
+      "--env", `ORCIE_EGRESS=${EGRESS_ALIAS}:3128`,
       "--user", user, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--security-opt", `seccomp=${b.seccompProfile}`,
       "--cpus", cpus, "--memory", "2048m", "--memory-swap", "2048m", "--pids-limit", String(BROWSER_PIDS_LIMIT),
       "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=512m", "--shm-size", "1g",
@@ -123,11 +133,43 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec }):
       "--", b.image,
     ]);
   }
+  /**
+   * The browsers' egress proxy: one hardened container per workspace on the default bridge, joined to every sidecar's internal
+   * network under the alias EGRESS_ALIAS. It runs the same image with `node /app/src/egress.mjs` and lets through only the
+   * public internet. It holds nothing: no mount, no env, no storage.
+   */
+  async function ensureEgress(image: string, user: string, net: string) {
+    const l = await lookupName(egressName);
+    if (l.kind === "foreign") throw new Error("container runtime refused: a container with this name is not ours (D34)");
+    const want = (await exec(["image", "inspect", "--format", "{{.Id}}", image])).stdout.trim();
+    if (!(l.kind === "ours" && l.j.State?.Running === true && l.j.Image === want)) {
+      if (l.kind === "ours") await must(["rm", "--force", egressName]);
+      await must([
+        "run", "--detach", "--init", "--name", egressName, "--label", label, "--label", `${BROWSER_LABEL}=egress`,
+        "--user", user, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=16m",
+        "--cpus", "1", "--memory", "256m", "--memory-swap", "256m", "--pids-limit", "64",
+        "--restart", "unless-stopped",
+        "--", image, "node", "/app/src/egress.mjs",
+      ]);
+    }
+    const nets = await exec(["container", "inspect", "--format", "{{json .NetworkSettings.Networks}}", egressName]);
+    let joined: Record<string, unknown> = {};
+    try { joined = JSON.parse(nets.stdout) as Record<string, unknown>; } catch { /* none */ }
+    if (!(net in joined)) await must(["network", "connect", "--alias", EGRESS_ALIAS, net, egressName]);
+  }
+  async function lookupName(name: string): Promise<{ kind: "ours"; j: Inspected } | { kind: "foreign" } | { kind: "absent" }> {
+    const r = await exec(["container", "inspect", "--format", "{{json .}}", name]);
+    if (r.code !== 0) return { kind: "absent" };
+    let j: Inspected;
+    try { j = JSON.parse(r.stdout) as Inspected; } catch { return { kind: "foreign" }; }
+    return j.Config?.Labels?.[WORKSPACE_LABEL] === opts.workspaceId ? { kind: "ours", j } : { kind: "foreign" };
+  }
   /** Removes the sidecar, its network and its socket volume; the browser storage stays on disk. */
   async function removeBrowser(agentId: string) {
     const base = nameOf(agentId);
     const l = await lookup(agentId, "-browser");
     if (l.kind === "ours") await exec(["rm", "--force", `${base}-browser`]);
+    if ((await lookupName(egressName)).kind === "ours") await exec(["network", "disconnect", "--force", `${base}-browser-net`, egressName]);
     for (const [kind, n] of [["network", `${base}-browser-net`], ["volume", `${base}-browser-sock`]] as const) {
       const r = await exec([kind, "inspect", "--format", `{{index .Labels "${WORKSPACE_LABEL}"}}`, n]);
       if (r.code === 0 && r.stdout.trim() === opts.workspaceId) await exec([kind, "rm", n]);

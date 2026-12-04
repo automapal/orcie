@@ -75,7 +75,8 @@ Ported from the legacy harness (`harness/src/browser.ts`, `ws-lite.ts`, `orcie-v
   5. **Never root:** a uid or gid of 0 is refused before anything runs (test).
   6. **VNC is a Unix socket** (`-rfbport 0 -rfbportv6 -1`). The live view reads it with `docker exec`.
   7. **`xdotool` is gone.** The owner's typing goes over this process's own CDP session.
-- **Loopback listeners in the sidecar now:** only the egress proxy (3128) and the single CDP client endpoint (9223), both on the sidecar's 127.0.0.1. Pages cannot reach them, because loopback goes through the egress proxy, which refuses it.
+- **Egress at the network level** (QA on 6709669): each sidecar's network is `--internal`, with no route out. The only other member is the workspace's egress proxy container (`<ws>-browser-egress`, alias `orcie-egress`). It is the same image running `node /app/src/egress.mjs`, with all capabilities dropped, a read-only root, no mounts and no env, 256 MB of memory and 64 pids. It sits on the default bridge and lets through only public addresses (resolved, then checked, then connected by IP). Measured: plain Node inside the sidecar gets EAI_AGAIN or ENETUNREACH for example.com, 192.168.5.2, `host.docker.internal`, 169.254.169.254 and 1.1.1.1. The browser through the proxy loads example.com and gets 403 for 192.168.5.2 and 169.254.169.254.
+- **Loopback listeners in the sidecar now:** only the single CDP client endpoint (9223) on the sidecar's 127.0.0.1. Pages cannot reach it, because all traffic, loopback included, goes to the egress proxy container, which refuses it.
 - **Disk quota:** the browser storage is `<data>/browser/<agent>/` and does not yet count toward a quota (R has none for agent storage either). Same gap as before.
 
 ## B3. Live view and take control (owner only)

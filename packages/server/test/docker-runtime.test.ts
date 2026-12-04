@@ -67,9 +67,17 @@ describe("docker runtime", () => {
     const rt = createDockerRuntime({ workspaceId: "default", exec });
     await rt.ensure({ ...spec, browser: { image: "orcie-browser:1", storageDir: "/srv/browser/alice", seccompProfile: "/opt/orcie/packages/browser/seccomp/chromium.json" } });
     const base = containerName("default", "alice");
-    expect(calls).toContainEqual(["network", "create", "--label", `${WORKSPACE_LABEL}=default`, "--opt", "com.docker.network.bridge.enable_icc=false", `${base}-browser-net`]);
+    // An internal network (no route out); the workspace's egress proxy joins it and is the only way out (QA on 6709669).
+    expect(calls).toContainEqual(["network", "create", "--internal", "--label", `${WORKSPACE_LABEL}=default`, `${base}-browser-net`]);
     const runs = calls.filter((c) => c[0] === "run");
-    const sc = runs.find((c) => c.includes("orcie-browser:1"))!, agent = runs.find((c) => c.includes("orcie-agent:1"))!;
+    const eg = runs.find((c) => c.includes("/app/src/egress.mjs"))!;
+    expect(eg).toEqual(expect.arrayContaining(["--cap-drop", "ALL", "no-new-privileges", "--read-only", "--memory-swap", "256m"]));
+    expect(eg).not.toContain("--mount");
+    expect(eg).not.toContain("--env-file");
+    expect(eg).not.toContain("--publish");
+    expect(calls).toContainEqual(["network", "connect", "--alias", "orcie-egress", `${base}-browser-net`, "automapal-orcie-default-browser-egress"]);
+    const sc = runs.find((c) => c.includes("orcie-browser:1") && !c.includes("/app/src/egress.mjs"))!, agent = runs.find((c) => c.includes("orcie-agent:1"))!;
+    expect(sc.filter((x, i) => sc[i - 1] === "--env")).toEqual(["ORCIE_EGRESS=orcie-egress:3128"]); // and nothing of the agent's
     expect(sc).toEqual(expect.arrayContaining(["--cap-drop", "ALL", "no-new-privileges", "seccomp=/opt/orcie/packages/browser/seccomp/chromium.json", "--read-only", "--network", `${base}-browser-net`, "--memory-swap", "2048m"]));
     expect(sc).not.toContain("--env-file");
     expect(sc).not.toContain("--publish");
