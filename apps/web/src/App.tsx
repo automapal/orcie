@@ -3,7 +3,7 @@ import { SignedOutError, type Api, type ProviderInfo } from "./api";
 import { agentRole, formatResources, resourcesOf } from "./agentInfo";
 import { ChatHeader } from "./ChatHeader";
 import { ActivityRow } from "./ActivityRow";
-import { pageTitle } from "./status";
+import { pageTitle, workingByStatus, workingPlace, type StatusAgent } from "./status";
 import { Composer } from "./Composer";
 import { CreateAgentForm } from "./CreateAgentForm";
 import { CreateRoomForm } from "./CreateRoomForm";
@@ -184,7 +184,11 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const agentNames = useMemo(() => Object.fromEntries(allAgents.map((a) => [a.id, a.name])), [allAgents]);
   // Agents with their live status from the stream, and the conversations where an agent is working.
   const agentsLive = useMemo(() => allAgents.map((a) => ({ ...a, status: state.agents[a.id] ?? a.status })), [allAgents, state.agents]);
-  const workingIn = useMemo(() => new Set(Object.entries(state.typing).filter(([, ids]) => ids.length > 0).map(([cid]) => cid)), [state.typing]);
+  const workingIn = useMemo(() => {
+    const set = new Set(Object.entries(state.typing).filter(([, ids]) => ids.length > 0).map(([cid]) => cid));
+    for (const a of agentsLive) { const at = workingPlace(a as StatusAgent); if (at) set.add(at); }
+    return set;
+  }, [state.typing, agentsLive]);
   // The server marks a conversation read when its messages are fetched. A message that lands while
   // the conversation is open has been seen, so fetch the newest one (debounced) to keep the
   // server's unread count, and so the sidebar badge after leaving, true.
@@ -211,8 +215,11 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
     const ids = new Set((selected as { memberIds?: readonly string[] }).memberIds ?? []);
     return allAgents.filter((a) => ids.has(a.id)).map((a) => ({ id: a.id, name: a.name }));
   }, [selected, allAgents]);
-  const workingHere = selectedId ? state.typing[selectedId] ?? [] : [];
-  const workingAgents = typingNow.map((id) => ({
+  // Working here: typing (live) plus agents whose status says they are working here (survives a reload).
+  const statusHere = workingByStatus(agentsLive as readonly StatusAgent[], selectedId);
+  const workingNow = [...typingNow, ...statusHere.filter((id) => !typingNow.includes(id))];
+  const workingHere = [...new Set([...(selectedId ? state.typing[selectedId] ?? [] : []), ...statusHere])];
+  const workingAgents = workingNow.map((id) => ({
     agentId: id, name: agentsLive.find((a) => a.id === id)?.name ?? id, calls: (selectedId ? state.activity[selectedId]?.[id] : undefined) ?? [],
   }));
   async function stopWorking() {
@@ -225,7 +232,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   }
   const roomMembers = selected?.kind === "room"
     ? ((selected as { memberIds?: readonly string[] }).memberIds ?? []).map((id) => agentsLive.find((a) => a.id === id)).filter((a): a is NonNullable<typeof a> => !!a)
-        .map((a) => ({ name: a.name, status: workingIn.has(selected.id) && workingHere.includes(a.id) ? "working" : a.status }))
+        .map((a) => ({ name: a.name, status: workingHere.includes(a.id) ? "working" : a.status }))
     : undefined;
   const hrDmId = allAgents.find((a) => agentRole(a) === "hr")?.dmId;
   const openAgent = selected?.kind === "owner-dm" ? agentsLive.find((a) => a.dmId === selected.id) : undefined;
@@ -322,8 +329,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
         {panel === "none" && unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}
         {panel === "none" && selected ? (
           <>
-            <ChatHeader conversation={selected} agent={openAgent} working={typingNow.length > 0}
-              workingNames={typingNow.map((id) => agentsLive.find((a) => a.id === id)?.name ?? id)}
+            <ChatHeader conversation={selected} agent={openAgent} working={workingNow.length > 0}
+              workingNames={workingNow.map((id) => agentsLive.find((a) => a.id === id)?.name ?? id)}
               resources={openResources ? formatResources(openResources) : undefined} onBack={goHome}
               onStop={() => void stopWorking()} stopping={stopping} members={roomMembers} />
             <MessageList messages={messages} isOwner pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)} highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}

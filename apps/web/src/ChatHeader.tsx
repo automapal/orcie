@@ -14,7 +14,9 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   let line: string;
   let dot = uiStatus(agent?.status);
   if (isRoom || !agent) {
-    line = working && workingNames.length > 0 ? `${workingNames.join(", ")} working` : working ? "Working…" : "";
+    const n = members?.length ?? 0;
+    line = working && workingNames.length > 0 ? `${workingNames.join(", ")} working` : working ? "Working…"
+      : isRoom ? `${n} ${n === 1 ? "member" : "members"}` : "";
     dot = working ? "working" : "idle";
   } else if (working) {
     line = "Working…"; dot = "working";

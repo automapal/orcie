@@ -481,3 +481,36 @@ describe("App F4: live activity, Stop, reconnect", () => {
     await waitFor(() => expect(screen.queryByTestId("stop")).toBeNull());
   });
 });
+
+describe("App: working state from status after a reload (no typing replayed)", () => {
+  const bo = { id: "bo", name: "bo", kind: "container", role: "worker", providerId: "fake", model: "m", status: "working", dmId: "dm-echo", resources: { cpus: 1, memoryMb: 2048 } };
+  it("a DM whose agent is working shows Working…, Stop and the live row without any typing event", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    const stopAgent = vi.fn(async () => undefined);
+    render(<App api={fakeApi({ agents: vi.fn(async () => [bo]), stopAgent })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await screen.findByText("hello there");
+    await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("Working…"));
+    expect(screen.getByTestId("activity-row")).toHaveTextContent("Thinking");
+    const row = screen.getAllByTestId("conversation-item").find((i) => i.getAttribute("data-id") === "dm-echo")!;
+    expect(row).toHaveAttribute("data-working", "true");
+    fireEvent.click(screen.getByTestId("stop"));
+    await waitFor(() => expect(stopAgent).toHaveBeenCalledWith("bo"));
+    FakeES.last.emit({ id: 1, type: "agent", agentId: "bo", status: "idle" });
+    await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("Idle"));
+    expect(screen.queryByTestId("stop")).toBeNull();
+  });
+  it("a room uses workingIn to show who is working, and says how many members otherwise", async () => {
+    window.history.pushState({}, "", "/c/room1");
+    const list = [{ id: "room1", kind: "room", title: "Team", unread: 0, lastSeq: 0, lastMessageAt: null, memberIds: ["ada", "bo"] }];
+    const ada = { ...bo, id: "ada", name: "ada", dmId: "dm-ada", workingIn: "room1" };
+    const idleBo = { ...bo, status: "idle", dmId: "dm-bo" };
+    const stopAgent = vi.fn(async () => undefined);
+    render(<App api={fakeApi({ conversations: vi.fn(async () => list), agents: vi.fn(async () => [ada, idleBo]), messages: vi.fn(async () => []), stopAgent })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("ada working"));
+    fireEvent.click(screen.getByTestId("stop"));
+    await waitFor(() => expect(stopAgent).toHaveBeenCalledWith("ada"));
+    expect(stopAgent).not.toHaveBeenCalledWith("bo");
+    FakeES.last.emit({ id: 1, type: "agent", agentId: "ada", status: "idle" });
+    await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("2 members"));
+  });
+});
