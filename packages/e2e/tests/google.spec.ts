@@ -171,4 +171,23 @@ test.describe("Google sign-in and linking across browsers", () => {
     // The same state cannot be replayed through the callback.
     expect((await new Browser(h.port).req("GET", cb)).location).toMatch(/signin=failed|link=failed/);
   });
+
+  // Lead's decision on QA's finding: a callback without this browser's own valid state and pre-sign-in cookie is refused
+  // and audited but never counts toward the per-client limit, so strangers cannot lock everyone out.
+  test("five junk callbacks from anyone do not lock out a real sign-in", async () => {
+    test.fail(true, "L2.2 lockout fix not on main yet (junk callbacks still count toward the per-client limit)");
+    const stranger = new Browser(h.port);
+    for (let i = 0; i < 6; i++) {
+      const r = await stranger.req("GET", `/api/auth/google/callback?state=junk-${uniq()}&code=junk-${uniq()}`);
+      expect(r.location).toMatch(/^\/\?signin=(failed|rate_limited)$/);
+    }
+    // An attacker's real flow whose callback is replayed in a browser that did not start it is junk too.
+    const attacker = new Browser(h.port);
+    const cb = await authorize(await start(attacker), `junk-sub-${uniq()}`, `junk-${uniq()}@example.com`);
+    for (let i = 0; i < 3; i++) await new Browser(h.port).req("GET", cb);
+    const owner = new Browser(h.port);
+    const r = await owner.req("GET", await authorize(await start(owner), `owner-lock-${uniq()}`, `member-${uniq()}@example.com`));
+    expect(r.location, "a real sign-in still works").toBe("/");
+    expect((await owner.req("GET", "/api/session")).status).toBe(200);
+  });
 });
