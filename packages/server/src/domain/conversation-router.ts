@@ -31,6 +31,8 @@ export interface RouterDeps {
   activity?: ActivityLog | undefined;
   toolLimits?: Partial<ToolLimits>;
   onError?: (e: unknown) => void;
+  /** True when the text holds a live external-agent token (QA on 13edcd8): such a post is refused, whoever the agent is. */
+  containsLiveToken?: ((text: string) => boolean) | undefined;
 }
 
 export interface Router {
@@ -282,6 +284,10 @@ export function createRouter(d: RouterDeps): Router {
   function post(agentId: string, conversationId: string, text: string, tainted: boolean, agent = d.store.agent(agentId), onSeq?: (seq: number) => void): boolean {
     if (!agent || d.control?.paused() || held.has(agentId) || blocked(agentId) === "paused") return false;
     if (!d.delivery.members(conversationId).some((a) => a.id === agentId)) return false; // laid off, removed, or the room was archived mid-turn
+    if (d.containsLiveToken?.(text)) {
+      d.audit.record({ kind: "agent.contains_token", agentId, conversationId, detail: "a post holding a live agent token was refused; nothing was stored" }, d.clock.now());
+      return false;
+    }
     // A message written while handling tainted input is itself tainted, in this turn or any other turn of the agent (spec 04.5).
     const r = d.store.append({ conversationId, senderId: agent.id, senderName: agent.name, senderRole: "agent", text, tainted: tainted || agentTainted(agentId) });
     if (r.status !== "created") return false;

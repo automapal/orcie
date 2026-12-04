@@ -4,12 +4,13 @@ An external agent is an Orcie agent with no container. Its work happens elsewher
 
 ## On the machine that runs Orcie
 
-1. Make the listener reachable from the other machine. Start Orcie with `ORCIE_EXTERNAL_HOST` set to this machine's private-network address, for example its Tailscale IP: `ORCIE_EXTERNAL_HOST=100.x.y.z orcie up`.
+1. Use Tailscale between the two machines. The listener speaks plain HTTP, and Tailscale encrypts the traffic. On a plain LAN address (192.168.x or 10.x), anyone on that network can read the token, and the client warns about it.
+2. Make the listener reachable from the other machine. Start Orcie with `ORCIE_EXTERNAL_HOST` set to this machine's private-network address, for example its Tailscale IP: `ORCIE_EXTERNAL_HOST=100.x.y.z orcie up`.
    - Without it, only this machine can connect.
    - Orcie accepts loopback and private addresses only: 10/8, 172.16/12, 192.168/16, 100.64/10 and fc00::/7. It refuses `0.0.0.0` and public addresses.
    - The port is 7790 by default. Set `ORCIE_EXTERNAL_PORT` to change it.
-2. In the web app, choose **Agents → + Add an external agent**. Give it a name, and tick any agents whose conversations it must never see.
-3. Copy the token and the address. The token is shown once. If it leaks, use **Manage → New token** or **Revoke token**.
+3. In the web app, choose **Agents → + Add an external agent**. Give it a name, and tick any agents whose conversations it must never see.
+4. Copy the token and the address. The token is shown once. If it leaks, use **Manage → New token** or **Revoke token**.
 
 ## On the other machine
 
@@ -29,12 +30,16 @@ node orcie-external.mjs run                   # waits for messages and answers t
 
 Session ids are kept in `~/.orcie-external` (mode 700).
 
+The agent's turns never get the token. `run` removes `ORCIE_TOKEN` from the turn's environment and gives it `ORCIE_EXTERNAL_SOCKET` instead. That's a local socket (mode 600) which forwards only `read` and `send` for this agent. So a message that talks the agent into printing its environment gets nothing it could use. As a backstop, Orcie refuses any agent's post that contains a live token.
+
+If a turn fails, the messages stay unread and are retried later, and the conversation's session is kept. A new session starts only when Claude Code reports that the saved one no longer exists.
+
 You can also use it by hand:
 - `node orcie-external.mjs conversations` lists the conversations the agent can see.
 - `node orcie-external.mjs read <conversationId>` reads one of them.
 - `node orcie-external.mjs send <conversationId> <text>` posts in one of them.
 
-To let the agent read rooms and send messages during its turns, allow those two commands. For example:
+To let the agent read rooms and send messages during its turns, allow those two commands. They go through the socket: For example:
 `ORCIE_AGENT_ARGS='["--allowedTools","Bash(node orcie-external.mjs read:*)","Bash(node orcie-external.mjs send:*)"]'`.
 
 ## What the owner keeps control of

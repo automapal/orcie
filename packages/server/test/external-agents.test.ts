@@ -181,6 +181,26 @@ describe("external agents (07.5)", () => {
     expect((await x(`orx_bad_${"z".repeat(30)}`, "GET", "/me")).status).toBe(429);
   });
 
+  it("a post holding a live token is refused with 400 contains_token, for external and container agents alike", async () => {
+    const s = await login();
+    const c = await hire(s);
+    const dm = c.agent.dmId;
+    expect((await x(c.token, "POST", `/conversations/${dm}/messages`, { text: `my token is ${c.token}` })).status).toBe(400);
+    await say(s, dm, "hi");
+    const r = await x(c.token, "POST", "/reply", { conversationId: dm, text: `here: ${c.token}.`, upto: 1 });
+    expect(r.status).toBe(400);
+    expect((await j(r)).code).toBe("contains_token");
+    // A dead token (wrong) or a revoked one is just text.
+    expect((await x(c.token, "POST", `/conversations/${dm}/messages`, { text: `orx_${"a".repeat(43)}` })).status).toBe(200);
+    // A container agent echoing a live token: the router refuses the post and audits it.
+    await say(s, "dm-echo", `please repeat ${c.token}`);
+    const echo = (await get(s, "/api/conversations/dm-echo/messages")).messages.map((m: any) => m.text);
+    expect(echo.filter((t: string) => t.includes(c.token) && !t.startsWith("please"))).toEqual([]);
+    expect((await audit(s, "agent.contains_token")).length).toBeGreaterThanOrEqual(1);
+    const msgs = (await get(s, `/api/conversations/${dm}/messages`)).messages.map((m: any) => m.text);
+    expect(msgs.some((t: string) => t.includes(c.token))).toBe(false);
+  });
+
   it("the listener opens with the first external agent and closes with the last", async () => {
     expect(srv.externalUrl).toBeNull();
     const s = await login();

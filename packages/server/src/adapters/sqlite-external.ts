@@ -13,6 +13,8 @@ export interface ExternalStore {
   hasToken(agentId: string): boolean;
   /** The agent a token belongs to, or undefined. */
   agentFor(token: string): string | undefined;
+  /** The text holds a token that is live now (any agent's). Tokens have a fixed shape, so only candidates are hashed. */
+  containsLiveToken(text: string): boolean;
   deny(agentId: string): string[];
   setDeny(agentId: string, ids: readonly string[]): void;
   touch(agentId: string, now: Date): void;
@@ -44,6 +46,10 @@ export function openSqliteExternal(dataDir: string, workspaceId: string): Extern
     agentFor(t) {
       if (typeof t !== "string" || t.length < 20 || t.length > 200) return undefined;
       return (q("SELECT agent_id FROM external_agents WHERE workspace_id=? AND token_hash=?").get(workspaceId, hash(t)) as { agent_id: string } | undefined)?.agent_id;
+    },
+    containsLiveToken(text) {
+      for (const m of text.matchAll(/orx_[A-Za-z0-9_-]{43}/g)) if (this.agentFor(m[0])) return true;
+      return false;
     },
     deny(a) {
       const r = q("SELECT deny FROM external_agents WHERE workspace_id=? AND agent_id=?").get(workspaceId, a) as { deny: string } | undefined;

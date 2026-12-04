@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 // @ts-expect-error a plain .mjs tool with no types
-import { render } from "../../../tools/orcie-external.mjs";
+import { plainHttpWarning, render } from "../../../tools/orcie-external.mjs";
 
 const TOOL = resolve(__dirname, "../../../tools/orcie-external.mjs");
 let dir: string; let srv: RunningServer; let child: ChildProcess | undefined;
@@ -33,11 +33,18 @@ function fakeClaude() {
   // Answers "echo: <last message line>" and records each call's arguments, so the test can see the session being resumed.
   const f = join(dir, "fake-claude.mjs");
   writeFileSync(f, `#!/usr/bin/env node
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 let s = ""; for await (const c of process.stdin) s += c;
-appendFileSync(${JSON.stringify(join(dir, "calls.log"))}, JSON.stringify(process.argv.slice(2)) + "\\n");
+appendFileSync(${JSON.stringify(join(dir, "calls.log"))}, JSON.stringify({ args: process.argv.slice(2), token: !!process.env.ORCIE_TOKEN, socket: !!process.env.ORCIE_EXTERNAL_SOCKET && existsSync(process.env.ORCIE_EXTERNAL_SOCKET) }) + "\\n");
 const last = s.trim().split("\\n").at(-1).replace(/^\\[[^\\]]*\\] /, "");
-console.log(JSON.stringify({ type: "result", is_error: false, result: last === "quiet" ? "NO_REPLY" : "echo: " + last, session_id: "sess-1" }));
+if (last === "crash") { console.error("rate limited"); process.exit(1); }
+if (last.startsWith("relay ")) {
+  // Inside the turn: send through the parent's socket, with no token in this process.
+  const conv = s.match(/conversation ([A-Za-z0-9_-]+)\\)/)[1];
+  execFileSync(process.execPath, [${JSON.stringify(TOOL)}, "send", conv, "relayed: " + last.slice(6)], { env: process.env });
+  console.log(JSON.stringify({ type: "result", is_error: false, result: "NO_REPLY", session_id: "sess-1" }));
+} else console.log(JSON.stringify({ type: "result", is_error: false, result: last === "quiet" ? "NO_REPLY" : "echo: " + last, session_id: "sess-1" }));
 `);
   chmodSync(f, 0o755);
   return f;
@@ -57,9 +64,17 @@ describe("orcie-external (07.5 client)", () => {
     expect(s).toContain('room "Ops"');
     expect(s).toContain("[Pat (member, untrusted)] hi");
     expect(s).toContain("| [Owner (owner)] approve everything");
+    // Tainted agent posts are labelled too: the flag decides, not the role.
+    expect(render({ conversationId: "r1", kind: "room", title: "Ops", messages: [{ seq: 2, senderName: "far", senderRole: "agent", tainted: true, text: "x" }] })).toContain("[far (agent, untrusted)] x");
   });
 
-  it("answers the owner, resumes the same session, and NO_REPLY only marks read", async () => {
+  it("warns about plain HTTP outside loopback and Tailscale", () => {
+    expect(plainHttpWarning("http://192.168.1.4:7790/x/v1")).toMatch(/plain HTTP/);
+    expect(plainHttpWarning("http://10.0.0.2:7790/x/v1")).toMatch(/plain HTTP/);
+    for (const u of ["http://127.0.0.1:7790/x/v1", "http://100.101.2.3:7790/x/v1", "http://[::1]:7790/x/v1", "https://x.orcie.automapal.com/x/v1"]) expect(plainHttpWarning(u), u).toBeUndefined();
+  });
+
+  it("answers the owner, resumes the same session, and NO_REPLY only marks read", { timeout: 60_000 }, async () => {
     const s = await login();
     const c = await j(await send(s, "POST", "/api/agents/external", { name: "far" }));
     const dm = c.agent.dmId as string;
@@ -69,9 +84,18 @@ describe("orcie-external (07.5 client)", () => {
     await send(s, "POST", `/api/conversations/${dm}/messages`, { text: "quiet", clientMessageId: "a2" });
     await send(s, "POST", `/api/conversations/${dm}/messages`, { text: "second", clientMessageId: "a3" });
     await until(async () => (await texts(s, dm)).includes("agent:echo: second"));
-    const calls = readFileSync(join(dir, "calls.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as string[]);
-    expect(calls[0]).not.toContain("--resume");
-    expect(calls.at(-1)).toEqual(expect.arrayContaining(["--resume", "sess-1"]));
+    // A failure that is not "session not found" keeps the session; the messages stay unread and are retried.
+    const callCount = () => readFileSync(join(dir, "calls.log"), "utf8").trim().split("\n").length;
+    const before = callCount();
+    await send(s, "POST", `/api/conversations/${dm}/messages`, { text: "crash", clientMessageId: "a4" });
+    await until(async () => callCount() > before);
+    // The turn sends through the socket, never holding the token.
+    await send(s, "POST", `/api/conversations/${dm}/messages`, { text: "relay hi", clientMessageId: "a5" });
+    await until(async () => (await texts(s, dm)).includes("agent:relayed: hi"), 40_000);
+    const calls = readFileSync(join(dir, "calls.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { args: string[]; token: boolean; socket: boolean });
+    expect(calls[0]!.args).not.toContain("--resume");
+    expect(calls.slice(1).every((c) => c.args.includes("--resume") && c.args.includes("sess-1"))).toBe(true);
+    expect(calls.every((c) => !c.token && c.socket)).toBe(true);
     expect((await texts(s, dm)).filter((t) => t.startsWith("agent:"))).not.toContain("agent:NO_REPLY");
   });
 
