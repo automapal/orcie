@@ -103,6 +103,14 @@ describe("daily limits (spec 06.2)", () => {
     await say(s, "and again");
     const t = await texts(s);
     expect(t.slice(before)).toEqual(["owner:over the limit", "system:echo reached its daily token limit (1,000) for 2026-12-04 and stopped. It continues at 00:00 UTC, or when you raise the limit.", "owner:and again"]);
+    // A raise that stays below today's usage wakes nothing and posts no second notice.
+    const used = (await get(s, "/api/agents/echo/limits")).usedTokens as number;
+    if (used > 1001) {
+      await send(s, "PUT", "/api/agents/echo/limits", { dailyTokens: used - 1 });
+      await srv.idle();
+      expect((await texts(s)).filter((x) => x.startsWith("system:")).length).toBe(1);
+      expect((await texts(s)).at(-1)).toBe("owner:and again");
+    }
     // A raised limit wakes it once, where it has unread messages.
     await send(s, "PUT", "/api/agents/echo/limits", { dailyTokens: 100_000_000 });
     await srv.idle();

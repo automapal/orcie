@@ -344,6 +344,9 @@ export function createRouter(d: RouterDeps): Router {
     },
     wakeAgent(agentId) {
       if (d.control?.paused() || held.has(agentId)) return;
+      // Still over a limit (a raise that stays below today's usage): keep watching it for the new day, wake nothing now (QA).
+      const b = blocked(agentId);
+      if (b === "tokens" || b === "actions") { overBudget.add(agentId); return; }
       overBudget.delete(agentId);
       for (const c of d.store.conversations()) {
         if (d.delivery.members(c.id).some((m) => m.id === agentId) && d.delivery.unseen(agentId, c.id, 1).length > 0) scheduler.wake(agentId, c.id, c.kind === "owner-dm");
