@@ -6,7 +6,7 @@ import { Sidebar, type SidebarAgent } from "../src/Sidebar";
 import { footerStatus, pageTitle, uiStatus } from "../src/status";
 import type { ConversationView } from "../src/contract";
 
-const conv = (id: string, kind: ConversationView["kind"], unread: number, title = id): ConversationView => ({ id, kind, title, unread, lastSeq: 0, lastMessageAt: null });
+const conv = (id: string, kind: ConversationView["kind"], unread: number, title = id): ConversationView => ({ id, kind, title, unread, lastSeq: 0, lastMessageAt: null, memberIds: [], lastPreview: "" });
 const agent = (id: string, name: string, status: SidebarAgent["status"], dmId = `dm-${id}`): SidebarAgent => ({ id, name, status, dmId, model: "sonnet", role: "worker" });
 
 beforeEach(() => { try { window.localStorage.clear(); } catch { /* */ } });

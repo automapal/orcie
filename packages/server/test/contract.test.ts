@@ -87,7 +87,7 @@ describe("conversations and threads", () => {
       },
     };
     expect(ev.type === "message" && ev.thread?.replyCount).toBe(2);
-    const view: ConversationView = { id: "c1", kind: "room", title: "t", unread: 0, lastSeq: 7, lastMessageAt: null };
+    const view: ConversationView = { id: "c1", kind: "room", title: "t", unread: 0, lastSeq: 7, lastMessageAt: null, memberIds: [], lastPreview: "" };
     expect(view.lastSeq).toBe(7);
   });
 });

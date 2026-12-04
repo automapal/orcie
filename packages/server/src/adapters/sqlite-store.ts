@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import type { DatabaseSync as Db } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { ConversationView, MessageView, ThreadSummary } from "@orcie/contract";
+import { previewOf, type ConversationView, type MessageView, type ThreadSummary } from "@orcie/contract";
 import type { AgentRow, AppendResult, Clock, NewMessage, Store } from "../ports.js";
 
 // Loaded through require so test runners that do not know the node:sqlite builtin still work.
@@ -69,12 +69,14 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     return { replyCount: r.n, lastReplyAt: r.last };
   };
   const convView = (c: { id: string; kind: string; title: string; read_seq: number }): ConversationView => {
-    const last = q("SELECT seq, created_at FROM messages WHERE workspace_id=? AND conversation_id=? AND parent_seq IS NULL ORDER BY seq DESC LIMIT 1")
-      .get(workspaceId, c.id) as { seq: number; created_at: string } | undefined;
+    const last = q("SELECT seq, created_at, text FROM messages WHERE workspace_id=? AND conversation_id=? AND parent_seq IS NULL ORDER BY seq DESC LIMIT 1")
+      .get(workspaceId, c.id) as { seq: number; created_at: string; text: string } | undefined;
+    const dm = q("SELECT id FROM agents WHERE workspace_id=? AND dm_id=? ORDER BY id").all(workspaceId, c.id) as Array<{ id: string }>;
+    const memberIds = (dm.length ? dm : q("SELECT agent_id AS id FROM room_members WHERE workspace_id=? AND room_id=? ORDER BY agent_id").all(workspaceId, c.id) as Array<{ id: string }>).map((r) => r.id);
     const unread = q(
       "SELECT COUNT(*) AS n FROM messages WHERE workspace_id=? AND conversation_id=? AND parent_seq IS NULL AND seq>? AND sender_role NOT IN ('owner','system')",
     ).get(workspaceId, c.id, c.read_seq) as { n: number };
-    return { id: c.id, kind: c.kind as ConversationView["kind"], title: c.title, unread: unread.n, lastSeq: last?.seq ?? 0, lastMessageAt: last?.created_at ?? null };
+    return { id: c.id, kind: c.kind as ConversationView["kind"], title: c.title, unread: unread.n, lastSeq: last?.seq ?? 0, lastMessageAt: last?.created_at ?? null, memberIds, lastPreview: last ? previewOf(last.text) : "" };
   };
   const emit = (event: object) => {
     const json = JSON.stringify(event);

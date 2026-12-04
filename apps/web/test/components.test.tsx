@@ -10,7 +10,7 @@ const msg = (seq: number, extra: Partial<MessageView> = {}): MessageView => ({
   text: `text ${seq}`, createdAt: "2026-12-03T10:00:00Z", attachments: [], ...extra,
 });
 const conv = (id: string, kind: ConversationView["kind"], unread: number, title = id): ConversationView => ({
-  id, kind, title, unread, lastSeq: 0, lastMessageAt: null,
+  id, kind, title, unread, lastSeq: 0, lastMessageAt: null, memberIds: [], lastPreview: "",
 });
 
 describe("MessageList", () => {

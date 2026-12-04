@@ -12,6 +12,20 @@ export interface ConversationView {
   readonly lastSeq: number;
   /** Time of the last top-level message. Replies do not change it. */
   readonly lastMessageAt: string | null;
+  /** Ids of the agents in the conversation: the one agent of a DM, the members of a room (web-ui design §8.5). */
+  readonly memberIds: readonly string[];
+  /** Plain text of the last top-level message, whitespace collapsed, at most 120 characters; "" when empty. */
+  readonly lastPreview: string;
+}
+
+/** Longest lastPreview, in characters. */
+export const PREVIEW_MAX = 120;
+
+/** Collapses whitespace and cuts to PREVIEW_MAX characters, ending with an ellipsis when cut. */
+export function previewOf(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  const chars = [...flat];
+  return chars.length <= PREVIEW_MAX ? flat : chars.slice(0, PREVIEW_MAX - 1).join("").trimEnd() + "\u2026";
 }
 
 /**

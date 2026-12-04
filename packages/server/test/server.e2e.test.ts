@@ -1,3 +1,4 @@
+import { previewOf } from "@orcie/contract";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { request as httpRequest } from "node:http";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -631,6 +632,38 @@ describe("POST /api/agents/:id/stop", () => {
     expect((await post("/api/agents/echo/stop", { x: 1 }, s)).status).toBe(400);
     expect((await post("/api/agents/nobody/stop", {}, s)).status).toBe(404);
     expect(await j(await post("/api/agents/echo/stop", {}, s))).toEqual({ stopped: false });
+  });
+});
+
+describe("conversation members and preview (web-ui design §8.5)", () => {
+  const convOf = async (s: { cookie: string }, id: string) =>
+    (await j(await fetch(`${srv.url}/api/conversations`, { headers: { cookie: s.cookie } }))).conversations.find((x: any) => x.id === id);
+  const lastTop = async (s: { cookie: string }, id: string) => {
+    const ms = (await j(await fetch(`${srv.url}/api/conversations/${id}/messages?topOnly=1`, { headers: { cookie: s.cookie } }))).messages;
+    return ms[ms.length - 1];
+  };
+  it("lists the agent members and a short plain preview of the last top-level message", async () => {
+    const s = await login();
+    await post("/api/agents", { name: "Pia", providerId: "fake" }, s);
+    const room = await j(await post("/api/rooms", { title: "Crew", agentIds: ["echo", "pia"] }, s));
+    expect((await convOf(s, room.id)).lastPreview).toBe("");
+    const p = await j(await post(`/api/conversations/${room.id}/messages`, { text: "short top", clientMessageId: "pv2" }, s));
+    await srv.idle();
+    const before = await convOf(s, room.id);
+    expect([...before.memberIds].sort()).toEqual(["echo", "pia"]);
+    expect(before.lastPreview).toBe((await lastTop(s, room.id)).text);
+    await post(`/api/conversations/${room.id}/messages`, { text: "a reply only", clientMessageId: "pv3", parentSeq: p.message.seq }, s);
+    await srv.idle();
+    expect((await convOf(s, room.id)).lastPreview).toBe(before.lastPreview); // a reply never becomes the preview
+    expect((await convOf(s, "dm-echo")).memberIds).toEqual(["echo"]);
+  });
+  it("collapses whitespace and cuts long text to 120 characters", () => {
+    const long = "line one\n\n  line two " + "x".repeat(300);
+    const out = previewOf(long);
+    expect([...out].length).toBeLessThanOrEqual(120);
+    expect(out.startsWith("line one line two x")).toBe(true);
+    expect(out.endsWith("\u2026")).toBe(true);
+    expect(previewOf("  hi\tthere ")).toBe("hi there");
   });
 });
 
