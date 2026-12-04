@@ -145,11 +145,9 @@ jobs:
       - name: Install the pinned Codex CLI (SHA-256 checked against tools/versions.env)
         run: |
           . tools/versions.env
-          mkdir -p "$RUNNER_TEMP/codex" && cd "$RUNNER_TEMP/codex"
-          npm pack "@openai/codex@${CODEX_VERSION}-linux-x64" --silent
-          echo "${CODEX_LINUX_X64_SHA256}  openai-codex-${CODEX_VERSION}-linux-x64.tgz" | sha256sum -c -
-          tar xzf "openai-codex-${CODEX_VERSION}-linux-x64.tgz"
-          bin="$RUNNER_TEMP/codex/package/vendor/x86_64-unknown-linux-musl/bin/codex"
+          bin=$(tools/fetch-codex.sh x64 "$RUNNER_TEMP/codex")
+          # arm64 is pinned too (the image the owner runs on a Mac): its tarball must match its pin, though CI runs x64.
+          tools/fetch-codex.sh arm64 "$RUNNER_TEMP/codex-arm64" >/dev/null
           "$bin" --version | grep -qx "codex-cli ${CODEX_VERSION}" || { echo "unexpected Codex version" >&2; exit 1; }
           echo "CODEX_BIN=$bin" >> "$GITHUB_ENV"
       - name: Entry cases must run and pass for every approved model, never skip
