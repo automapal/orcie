@@ -216,8 +216,11 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       }
     },
     markRead(cid) {
-      q("UPDATE conversations SET read_seq=(SELECT COALESCE(MAX(seq),0) FROM messages WHERE workspace_id=? AND conversation_id=?) WHERE workspace_id=? AND id=?")
-        .run(workspaceId, cid, workspaceId, cid);
+      const r = q(`UPDATE conversations SET read_seq=(SELECT COALESCE(MAX(seq),0) FROM messages WHERE workspace_id=? AND conversation_id=?)
+                   WHERE workspace_id=? AND id=? AND read_seq < (SELECT COALESCE(MAX(seq),0) FROM messages WHERE workspace_id=? AND conversation_id=?)`)
+        .run(workspaceId, cid, workspaceId, cid, workspaceId, cid);
+      // Other open tabs learn the new count (web-ui F2); nothing is sent when nothing changed.
+      if (Number(r.changes) > 0) publish({ type: "conversation", conversationId: cid, unread: 0 });
     },
     eventsAfter(after, limit) {
       return q("SELECT id, json FROM events WHERE workspace_id=? AND id>? ORDER BY id LIMIT ?").all(workspaceId, after, limit) as any;

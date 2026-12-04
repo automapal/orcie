@@ -905,6 +905,18 @@ describe("stream", () => {
     expect(agents.every((a: any) => a.status === "idle")).toBe(true);
   });
 
+  it("sends a conversation event with unread 0 when a conversation is read, and none when nothing changed", async () => {
+    const s = await login();
+    await post("/api/conversations/dm-echo/messages", { text: "hi", clientMessageId: "mr1" }, s);
+    await srv.idle();
+    const before = await readEvents({ cookie: s.cookie, "last-event-id": "0" }, (e) => e.some((x) => x.type === "message" && x.message.senderId === "echo"));
+    const maxBefore = Math.max(...before.map((e) => e.id));
+    await fetch(`${srv.url}/api/conversations/dm-echo/messages`, { headers: { cookie: s.cookie } });
+    await fetch(`${srv.url}/api/conversations/dm-echo/messages`, { headers: { cookie: s.cookie } });
+    const after = await readEvents({ cookie: s.cookie, "last-event-id": String(maxBefore) }, (e) => e.length >= 2);
+    expect(after.filter((x) => x.type === "conversation")).toEqual([expect.objectContaining({ conversationId: "dm-echo", unread: 0 })]);
+  });
+
   it("keeps ids growing across a restart on the same data folder", async () => {
     const s = await login();
     const first = await j(await post("/api/conversations/general/messages", { text: "a", clientMessageId: "x1" }, s));
