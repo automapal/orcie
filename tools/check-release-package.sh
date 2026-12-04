@@ -55,7 +55,7 @@ if [ -f "$main" ] && command -v node >/dev/null; then
   if ! curl -fs "http://127.0.0.1:$port/api/health" >/dev/null 2>&1; then bad "the packaged server did not start: $(grep -m1 -E 'Error|refus' "$data/log" || tail -3 "$data/log")"
   else
     tok=$(cat "$data/data/service-token" 2>/dev/null)
-    for route in "POST /api/test/login" "GET /api/test/turns" "POST /api/test/script" "POST /api/test/clock" "GET /api/test/google/authorize?state=x&sub=x&email=x@example.com&verified=true"; do
+    for route in "POST /api/test/login" "GET /api/test/turns" "POST /api/test/script" "POST /api/test/clock" "POST /api/test/block" "POST /api/test/release" "POST /api/test/reset" "POST /api/test/peers/reconnect" "GET /api/test/google/authorize?state=x&sub=x&email=x@example.com&verified=true"; do
       code=$(curl -s -o /dev/null -w '%{http_code}' -X "${route%% *}" -H "authorization: Bearer $tok" -H 'content-type: application/json' --data-raw '{"as":"owner"}' "http://127.0.0.1:$port${route#* }")
       case "$code" in 2*) bad "$route answers $code with the service token: test controls are on by default";; esac
     done
