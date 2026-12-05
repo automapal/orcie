@@ -83,5 +83,3 @@ export type ProviderRefusal = "model_not_for_provider" | "provider_fixed" | "pro
 export interface DeviceSignInStart { readonly id: string; readonly verificationUrl: string; readonly userCode: string; readonly expiresAt: string }
 export type DeviceSignInStatus = "waiting" | "done" | "expired" | "denied";
 export type ProviderCredentialRefusal = "provider_unknown" | "sign_in_not_here" | "sign_in_with_chatgpt" | "2fa_required" | "signin_in_progress" | "device_code_unavailable" | "provider_unreachable";
-/** @deprecated No API keys (request #7). Kept only until the web's Settings drops its key field (frontend, P1); then removed. */
-export const OPENAI_API_KEY_PATTERN = /^sk-[A-Za-z0-9_-]{20,400}$/;

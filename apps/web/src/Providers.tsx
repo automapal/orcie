@@ -1,57 +1,130 @@
-// Settings → AI providers (plan row P, P1): sign in to a provider with an API key, or sign out.
-// The key is typed into a password field, sent once in the PUT body, and the field is cleared whatever the answer.
-// It is never kept in state after the send, never in browser storage, and no answer carries it back.
-// ChatGPT sign-in stays hidden until the owner answers request #7; Claude signs in with `orcie setup`.
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { ApiError, SignedOutError, type Api, type ProviderInfo } from "./api";
-import { OPENAI_API_KEY_PATTERN } from "./contract";
+// Settings → AI providers (plan row P, P1, D49): OpenAI signs in only with the owner's ChatGPT account, by device code.
+// The server starts the sign-in; the page shows the code (masked until the owner reveals it) and a link to OpenAI's own sign-in
+// page, then polls until the sign-in finishes. The code lives in this component's memory only: never in browser storage, and
+// dropped as soon as the flow ends, is cancelled, or the owner leaves the page. Tokens never reach the page.
+// Claude signs in with `orcie setup` on the computer running Orcie.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiError, SignedOutError, isOpenAISignInUrl, type Api, type DeviceSignIn, type ProviderInfo } from "./api";
 
 const NAMES: Record<string, string> = { claude: "Claude", openai: "OpenAI" };
-/** Providers signed in with a pasted API key. ChatGPT sign-in stays off until request #7. */
-const KEY_PROVIDERS = new Set(["openai"]);
+/** Providers that sign in with a ChatGPT account from this page (D49). */
+const CHATGPT_PROVIDERS = new Set(["openai"]);
+const POLL_MS = 3000;
 const nameOf = (p: ProviderInfo) => NAMES[p.id] ?? p.label;
 
-export function providerKeyErrorText(e: unknown, name: string): string {
+export function providerSignInErrorText(e: unknown, name: string): string {
   if (e instanceof ApiError) {
-    if (e.code === "bad_key") return `${name} didn't accept this key. Check it and try again.`;
-    if (e.code === "provider_unreachable") return `Couldn't reach ${name}. Nothing was saved. Try again.`;
+    if (e.code === "2fa_required") return `Signing in to ${name} needs two-step sign-in. Turn it on in Settings, then try again.`;
+    if (e.code === "device_code_unavailable") return "OpenAI has switched off sign-in by code. On the computer running Orcie, run orcie provider signin openai --browser.";
+    if (e.code === "provider_unreachable") return `Couldn't reach ${name}. Try again.`;
     if (e.code === "sign_in_not_here") return `${name} signs in on the computer running Orcie, with orcie setup.`;
     if (e.code === "provider_unknown" || e.status === 404) return `This Orcie doesn't offer ${name} yet.`;
-    if (e.code === "2fa_required") return `Saving or removing the ${name} key needs two-step sign-in. Turn it on in Settings, then try again.`;
     if (e.status === 403) return "You are not allowed to do that.";
   }
   return "That didn't work. Try again.";
 }
 
-function KeyForm({ api, provider, onSaved, onError }: { api: Api; provider: ProviderInfo; onSaved: () => void; onError: (e: unknown) => void }) {
-  const [key, setKey] = useState("");
+const timeOf = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut }: { api: Api; provider: ProviderInfo; onSignedIn: () => void; onSignedOut: () => void }) {
+  const [flow, setFlow] = useState<DeviceSignIn | undefined>(undefined);
+  const [shown, setShown] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
+  const [waitingElsewhere, setWaitingElsewhere] = useState(false);
+  const live = useRef<string | undefined>(undefined); // the running flow's id, for the cancel on leaving
   const name = nameOf(provider);
-  const trimmed = key.trim();
-  const malformed = provider.id === "openai" && trimmed !== "" && !OPENAI_API_KEY_PATTERN.test(trimmed);
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    if (busy || trimmed === "") return;
-    if (malformed) { setError(`That doesn't look like an ${name} API key. It starts with sk-.`); return; }
-    setBusy(true); setError(undefined);
-    const sent = trimmed;
-    setKey(""); // cleared at once, whatever the answer
-    try { await api.saveProviderKey(provider.id, sent); onSaved(); }
-    catch (err) { if (err instanceof SignedOutError) onError(err); else setError(providerKeyErrorText(err, name)); }
+  const end = useCallback((text?: string) => { live.current = undefined; setFlow(undefined); setShown(false); setError(text); }, []);
+  const fail = useCallback((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setError(providerSignInErrorText(e, name)); }, [onSignedOut, name]);
+
+  // Leaving the page cancels a sign-in that is still waiting, so a stale code can't be finished later.
+  useEffect(() => () => { const id = live.current; live.current = undefined; if (id) void api.cancelProviderSignIn(provider.id, id).catch(() => undefined); }, [api, provider.id]);
+
+  useEffect(() => {
+    if (!flow) return;
+    let stop = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      if (stop) return;
+      if (Date.now() > flow.expiresAt + POLL_MS) { end("The code ran out. Start again to get a new one."); return; }
+      try {
+        const status = await api.providerSignInStatus(provider.id, flow.id);
+        if (stop) return;
+        if (status === "done") { end(); onSignedIn(); return; }
+        if (status === "expired") { end("The code ran out. Start again to get a new one."); return; }
+        if (status === "denied") { end(`${name} didn't allow the sign-in. Start again if you want to retry.`); return; }
+      } catch (e) {
+        if (stop) return;
+        if (e instanceof SignedOutError) { onSignedOut(); return; }
+        if (e instanceof ApiError && e.status === 404) { end("This sign-in ended. Start again to get a new code."); return; }
+        if (e instanceof ApiError && e.status >= 400 && e.status < 500) { end(providerSignInErrorText(e, name)); return; }
+        // A network blip or a 5xx: keep the code on screen and try again.
+      }
+      timer = setTimeout(() => void tick(), POLL_MS);
+    };
+    timer = setTimeout(() => void tick(), POLL_MS);
+    return () => { stop = true; if (timer) clearTimeout(timer); };
+  }, [api, provider.id, flow, name, end, onSignedIn, onSignedOut]);
+
+  async function start() {
+    setBusy(true); setError(undefined); setWaitingElsewhere(false);
+    try { const f = await api.startProviderSignIn(provider.id); live.current = f.id; setShown(false); setFlow(f); }
+    catch (e) {
+      if (e instanceof ApiError && e.code === "signin_in_progress") setWaitingElsewhere(true);
+      else fail(e);
+    }
     finally { setBusy(false); }
   }
+  async function cancel() {
+    const id = flow?.id;
+    end();
+    if (id) { try { await api.cancelProviderSignIn(provider.id, id); } catch (e) { if (e instanceof SignedOutError) onSignedOut(); } }
+  }
+  // After a reload the page no longer has the flow id: cancel this session's own waiting sign-in, then start a new one.
+  async function startOver() {
+    setBusy(true); setError(undefined);
+    try { await api.cancelProviderSignIn(provider.id); }
+    catch (e) {
+      setBusy(false);
+      if (e instanceof ApiError && e.status === 404) { setError("A sign-in started on another device is still waiting. Finish it there, or try again after its code runs out (up to 15 minutes)."); setWaitingElsewhere(false); return; }
+      fail(e); return;
+    }
+    setBusy(false);
+    await start();
+  }
+  async function copy() {
+    if (!flow) return;
+    try { await navigator.clipboard.writeText(flow.userCode); setShown(true); } catch { setShown(true); }
+  }
+
+  if (flow && isOpenAISignInUrl(flow.verificationUrl)) {
+    return (
+      <div className="provider-signin" data-testid={`provider-signin-flow-${provider.id}`}>
+        <ol>
+          <li>Open <a href={flow.verificationUrl} target="_blank" rel="noopener noreferrer" data-testid={`provider-signin-link-${provider.id}`}>OpenAI's sign-in page</a> on any device and sign in with your ChatGPT account.</li>
+          <li>Enter this code there:{" "}
+            <code className="provider-code" data-testid={`provider-signin-code-${provider.id}`} aria-label={shown ? undefined : "Code hidden"}>{shown ? flow.userCode : "••••-•••••"}</code>{" "}
+            <button type="button" className="link" data-testid={`provider-signin-show-${provider.id}`} onClick={() => setShown((s) => !s)}>{shown ? "Hide" : "Show"}</button>{" "}
+            <button type="button" className="link" data-testid={`provider-signin-copy-${provider.id}`} onClick={() => void copy()}>Copy</button>
+          </li>
+        </ol>
+        <p className="admin-sub" role="status" data-testid={`provider-signin-waiting-${provider.id}`}>Waiting for you to finish on OpenAI's page. The code works until {timeOf(flow.expiresAt)}. Keep this page open.</p>
+        <button type="button" data-testid={`provider-signin-cancel-${provider.id}`} onClick={() => void cancel()}>Cancel</button>
+      </div>
+    );
+  }
   return (
-    <form className="provider-key" data-testid={`provider-key-form-${provider.id}`} onSubmit={(e) => void submit(e)} autoComplete="off">
-      <label>{name} API key
-        <input type="password" data-testid={`provider-key-${provider.id}`} value={key} autoComplete="off" spellCheck={false} placeholder="sk-…"
-          aria-invalid={malformed} disabled={busy} onChange={(e) => { setKey(e.target.value); setError(undefined); }} />
-      </label>
-      <button type="submit" className="primary" data-testid={`provider-key-save-${provider.id}`} disabled={busy || trimmed === ""}>{busy ? "Checking…" : provider.signedIn ? "Replace key" : "Save key"}</button>
-      {error ? <p className="error" role="alert" data-testid={`provider-key-error-${provider.id}`}>{error}</p> : null}
-      <p className="admin-sub">Orcie checks the key with {name} once, then keeps it on the computer running Orcie. Agents never see it, and this page can't show it again.</p>
-    </form>
+    <div className="provider-signin">
+      {waitingElsewhere ? (
+        <p className="admin-sub" data-testid={`provider-signin-pending-${provider.id}`}>A sign-in is already waiting.{" "}
+          <button type="button" className="link" data-testid={`provider-signin-restart-${provider.id}`} disabled={busy} onClick={() => void startOver()}>Start over</button></p>
+      ) : (
+        <button type="button" className="primary" data-testid={`provider-signin-${provider.id}`} disabled={busy} onClick={() => void start()}>{busy ? "Starting…" : "Sign in with ChatGPT"}</button>
+      )}
+      {error ? <p className="error" role="alert" data-testid={`provider-signin-error-${provider.id}`}>{error}</p> : null}
+      <p className="admin-sub">Uses your ChatGPT plan. Orcie keeps the sign-in on the computer running Orcie; agents and this page never see it.</p>
+    </div>
   );
 }
 
@@ -66,9 +139,10 @@ export function ProvidersSection({ api, onSignedOut }: { api: Api; onSignedOut: 
   async function signOut(p: ProviderInfo) {
     setBusy(true); setNote(undefined);
     try { await api.signOutProvider(p.id); setNote({ ok: true, text: `Signed out of ${nameOf(p)}. Its agents can't answer until you sign in again.` }); await load(); }
-    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: providerKeyErrorText(e, nameOf(p)) }); }
+    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: providerSignInErrorText(e, nameOf(p)) }); }
     finally { setBusy(false); }
   }
+  const signedIn = useCallback((p: ProviderInfo) => { setNote({ ok: true, text: `Signed in to ${nameOf(p)}.` }); void load(); }, [load]);
 
   return (
     <div className="providers-section" data-testid="providers-section">
@@ -81,12 +155,12 @@ export function ProvidersSection({ api, onSignedOut }: { api: Api; onSignedOut: 
               <p className="provider-head">
                 <strong>{nameOf(p)}</strong>{" "}
                 <span className={p.signedIn ? "provider-state on" : "provider-state todo"} data-testid={`provider-state-${p.id}`}>
-                  {p.signedIn ? (p.kind === "api_key" ? "Signed in with an API key" : "Signed in") : "Signed out"}
+                  {p.signedIn ? (p.kind === "chatgpt" ? "Signed in with ChatGPT" : "Signed in") : "Not signed in"}
                 </span>
-                {p.signedIn && KEY_PROVIDERS.has(p.id) ? <> <button type="button" className="link" data-testid={`provider-signout-${p.id}`} disabled={busy} onClick={() => void signOut(p)}>Sign out</button></> : null}
+                {p.signedIn && CHATGPT_PROVIDERS.has(p.id) ? <> <button type="button" className="link" data-testid={`provider-signout-${p.id}`} disabled={busy} onClick={() => void signOut(p)}>Sign out</button></> : null}
               </p>
-              {p.id === "claude" && !p.signedIn ? <p className="admin-sub">Sign in to Claude on the computer running Orcie with <code>orcie setup</code>.</p> : null}
-              {KEY_PROVIDERS.has(p.id) ? <KeyForm api={api} provider={p} onSaved={() => { setNote({ ok: true, text: `Signed in to ${nameOf(p)}.` }); void load(); }} onError={fail} /> : null}
+              {p.id === "claude" ? <p className="admin-sub" data-testid="provider-hint-claude">{p.signedIn ? <>To change or remove Claude's sign-in, run <code>orcie provider signin claude</code> or <code>orcie provider remove claude</code> on the computer running Orcie.</> : <>Sign in to Claude on the computer running Orcie with <code>orcie setup</code>.</>}</p> : null}
+              {CHATGPT_PROVIDERS.has(p.id) && !p.signedIn ? <ChatGPTSignIn api={api} provider={p} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} /> : null}
             </li>
           ))}
         </ul>

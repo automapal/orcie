@@ -10,7 +10,8 @@ import { Writable } from "node:stream";
 import { createClaudeProvider } from "../adapters/claude-provider.js";
 import { createDockerRuntime } from "../adapters/docker-runtime.js";
 import { openFileCredentials } from "../adapters/file-credentials.js";
-import { down, imagesCommand, logFile, namespaceFor, printStatus, providerCommand, setup, up, validPort, type Deps } from "./ops.js";
+import { down, imagesCommand, logFile, namespaceFor, printStatus, providerCommand, setup, uninstall, up, validPort, type Deps } from "./ops.js";
+import { defaultKeyPath } from "../adapters/server-key.js";
 
 // The server always starts from this checkout, whatever folder the shell is in (spec 09.1).
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
@@ -63,6 +64,7 @@ const deps: Deps = {
   buildId: buildIdOf(root),
   root, prebuilt: existsSync(join(root, "RELEASE")), dataDir, workspaceId, credentials, runtime,
   log: (l) => console.log(l),
+  interactive: process.stdin.isTTY === true && process.stdout.isTTY === true,
   ask: async (q, fallback) => { const rl = createInterface({ input: process.stdin, output: process.stdout }); try { return (await rl.question(`${q} [${fallback}]: `)).trim() || fallback; } finally { rl.close(); } },
   confirm: async (q, fallback) => { const rl = createInterface({ input: process.stdin, output: process.stdout }); try { const a = (await rl.question(`${q} [${fallback ? "Y/n" : "y/N"}]: `)).trim().toLowerCase(); return a === "" ? fallback : a.startsWith("y"); } finally { rl.close(); } },
   run: (cmd, args, opts = {}) => new Promise((res) => {
@@ -142,8 +144,10 @@ const run = async (): Promise<number> => {
     case "status": return printStatus(deps);
     case "provider": return providerCommand(deps, rest);
     case "images": return imagesCommand(deps, rest);
+    // ORCIE_SERVER_KEY given: there is no key file of ours to offer.
+    case "uninstall": return uninstall(deps, process.env["ORCIE_SERVER_KEY"] ? {} : { keyPath: defaultKeyPath() });
     default:
-      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | down | status | provider list|signin claude [--paste]|signin openai [--browser]|remove claude|openai | images [list|prune]");
+      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | down | status | provider list|signin claude [--paste]|signin openai [--browser]|remove claude|openai | images [list|prune] | uninstall");
       return cmd === undefined || cmd === "help" ? 0 : 1;
   }
 };

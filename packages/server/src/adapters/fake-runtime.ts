@@ -19,6 +19,7 @@ export class FakeRuntime implements ContainerRuntime {
   }
   async stop(agentId: string) { this.running.delete(agentId); }
   async stopAll() { const n = this.running.size; this.running.clear(); return n; }
+  async removeWorkspace() { const n = this.specs.size; this.running.clear(); this.specs.clear(); this.ports.clear(); return { containers: n, networks: 0, volumes: 0 }; }
   async remove(agentId: string) { this.running.delete(agentId); this.specs.delete(agentId); this.ports.delete(agentId); }
   async setLimits(agentId: string, l: { cpus: number; memoryMb: number }) {
     const s = this.specs.get(agentId); if (s) this.specs.set(agentId, { ...s, ...l });
