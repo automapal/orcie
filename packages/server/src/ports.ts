@@ -300,7 +300,12 @@ export interface ContainerInfo {
   readonly imageId?: string;
   /** Loopback host port of the agent service, when running. */
   readonly hostPort?: number;
+  /** Set when the agent was started with its browser off because the sidecar could not start safely (D58(d)). */
+  readonly browserOff?: BrowserOff;
 }
+
+/** Why an agent's browser stayed off at its start, and what happened to the sidecar (fixed words; D58(d)). */
+export interface BrowserOff { readonly code: "wrong_profile" | "browser_start_failed"; readonly removal: "removed" | "killed" | "kill_failed" }
 
 /** Container runtime behind a swappable port (ARCHITECTURE section 3, item 11). */
 /** Raw RFB both ways: write the page's (filtered) bytes, read the sidecar's. `close` ends the exec. */
