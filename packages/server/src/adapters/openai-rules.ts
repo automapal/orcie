@@ -94,10 +94,12 @@ export function openaiBodyRefusal(hired: string, raw: ArrayBuffer): string | und
 // ---- Where a Codex agent's calls go, and with which credential (lead on 2e3829d) ----
 
 
-export const OPENAI_API = "https://api.openai.com";
 export const CHATGPT_CODEX = "https://chatgpt.com/backend-api/codex";
-/** The owner's OpenAI sign-in, as stored in the CredentialStore: an API key, or a ChatGPT login (OAuth). */
-export type OpenAICredential = { kind: "api_key"; key: string } | { kind: "chatgpt"; accessToken: string; accountId: string; refreshToken?: string; expiresAt?: number };
+/**
+ * The owner's OpenAI sign-in, as stored in the CredentialStore: a ChatGPT login (OAuth) only. No API key (owner, request #7,
+ * 2026-12-05: too expensive); one stored before then reads as not signed in.
+ */
+export type OpenAICredential = { kind: "chatgpt"; accessToken: string; accountId: string; refreshToken?: string; expiresAt?: number };
 const VISIBLE = /^[\x21-\x7e]{20,8000}$/;
 const ACCOUNT = /^[A-Za-z0-9_-]{1,100}$/;
 
@@ -105,7 +107,6 @@ export function parseOpenAICredential(stored: string): OpenAICredential | undefi
   let j: unknown;
   try { j = JSON.parse(stored); } catch { return undefined; }
   if (!isObj(j)) return undefined;
-  if (j["kind"] === "api_key" && typeof j["key"] === "string" && VISIBLE.test(j["key"])) return { kind: "api_key", key: j["key"] };
   if (j["kind"] === "chatgpt" && typeof j["accessToken"] === "string" && VISIBLE.test(j["accessToken"]) && typeof j["accountId"] === "string" && ACCOUNT.test(j["accountId"]))
     return { kind: "chatgpt", accessToken: j["accessToken"], accountId: j["accountId"], ...(typeof j["refreshToken"] === "string" ? { refreshToken: j["refreshToken"] } : {}), ...(typeof j["expiresAt"] === "number" ? { expiresAt: j["expiresAt"] } : {}) };
   return undefined;
@@ -128,13 +129,10 @@ export function stripClientMetadata(raw: ArrayBuffer): ArrayBuffer {
 const OPENAI_FORWARD = ["content-type", "accept"] as const;
 
 /**
- * Each credential goes only to its own host, with no fallback: an API key to api.openai.com/v1/responses, a ChatGPT login to
- * chatgpt.com/backend-api/codex/responses. The account header is set here from the stored credential, never from the client.
- * `bases` is only for tests (fakes).
- * `allowChatGPT`: the ChatGPT-login route is off unless this is set (lead, 2026-12-05): it calls a non-public endpoint as the
- * Codex app on the owner's account, which waits on the owner's terms decision (request #7). API keys need no such switch.
+ * The ChatGPT login goes only to chatgpt.com/backend-api/codex/responses, with no fallback. The account header is set here
+ * from the stored credential, never from the client. `bases` is only for tests (a fake).
  */
-export function openaiRules(bases: { api?: string; chatgpt?: string; allowChatGPT?: boolean } = {}): ModelRules {
+export function openaiRules(bases: { chatgpt?: string } = {}): ModelRules {
   return {
     provider: "openai",
     allowed: allowedOpenAI,
@@ -147,8 +145,6 @@ export function openaiRules(bases: { api?: string; chatgpt?: string; allowChatGP
       const c = isObj(client) ? client : {};
       const headers: Record<string, string> = {};
       for (const h of OPENAI_FORWARD) { const v = c[h]; if (typeof v === "string" && v.length <= 200 && !/[\r\n\0]/.test(v)) headers[h] = v; }
-      if (cred.kind === "api_key") return { url: `${bases.api ?? OPENAI_API}${path}`, headers: { ...headers, authorization: `Bearer ${cred.key}` } };
-      if (bases.allowChatGPT !== true) return { refused: "signing in with a ChatGPT login is turned off; use an OpenAI API key" };
       if (path !== "/v1/responses") return { refused: "not allowed through the platform" };
       return { url: `${bases.chatgpt ?? CHATGPT_CODEX}/responses`, headers: { ...headers, authorization: `Bearer ${cred.accessToken}`, "chatgpt-account-id": cred.accountId } };
     },

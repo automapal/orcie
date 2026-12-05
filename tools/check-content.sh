@@ -4,11 +4,13 @@
 # check outside tests, and a third-party license file or a non-Apache SPDX header fails unless its folder is listed in
 # docs/THIRD_PARTY.md, so outside code always keeps its license and gets credited.
 # Scans every file added, modified, renamed or copied in the range. The deny patterns from
-# ORCIE_DENY_PATTERNS (a CI secret, one extended regex per line) apply to every file. The built-in
+# ORCIE_DENY_PATTERNS (optional, skipped until the owner's pre-launch scan, D50; one extended regex per line) apply to every file. The built-in
 # patterns (personal paths, @orcie.local) skip the check scripts and test folders, which build such
 # strings on purpose.
 set -eu
 base=$1; head=$2
+# base "root" means the whole history: the empty tree for diffs, every commit reachable from head for the log.
+if [ "$base" = root ]; then range=$head; base=4b825dc642cb6eb9a060e54bf8d69288fbee4904; else range="$base..$head"; fi
 builtin='/Users/[A-Za-z0-9._-]+
 /home/[A-Za-z0-9._-]+
 @orcie\.local'
@@ -49,4 +51,18 @@ while IFS= read -r -d '' f; do
     printf '%s: contains a secret-shaped string (token or private key)\n' "$f" >&2; fail=1
   fi
 done < "$list"
+# The deny list also applies to history (QA): every line added by any commit in the range, and every commit message,
+# so a name added in one commit and removed in a later one is still caught. Only the commit id is printed, never the
+# pattern or the line.
+if [ -n "${ORCIE_DENY_PATTERNS:-}" ]; then
+  for c in $(git rev-list $range); do
+    added=$( { git log -1 --format=%B "$c"; git show --format= --unified=0 --no-color --no-ext-diff "$c" | grep '^+' | grep -v '^+++' || true; } )
+    if ! (printf '%s\n' "$ORCIE_DENY_PATTERNS" | while IFS= read -r p; do
+      [ -z "$p" ] && continue
+      if printf '%s\n' "$added" | grep -Eqi -- "$p"; then exit 1; fi
+    done); then
+      printf 'commit %s: an added line or the message matches a denied pattern\n' "$(git rev-parse --short "$c")" >&2; fail=1
+    fi
+  done
+fi
 exit $fail

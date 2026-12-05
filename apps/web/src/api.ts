@@ -6,7 +6,7 @@ import {
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
   type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
-import { OPENAI_API_KEY_PATTERN, PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
+import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
 import { normalizePauseEvent } from "./pause-state";
 import { normalizeConversation, normalizeMessage, normalizeThread } from "./normalize";
 
@@ -270,7 +270,16 @@ const TOTP_CODE = /^[0-9]{6}$/;
 /** Recovery codes as the owner may type them: letters, digits and dashes, spaces dropped. */
 export function cleanRecoveryCode(s: string): string { return s.replace(/\s+/g, ""); }
 
-export interface ProviderInfo { readonly id: string; readonly label: string; readonly signedIn: boolean; readonly kind?: "api_key" | "chatgpt" }
+/** A ChatGPT sign-in waiting for the owner (D49). Lives in page memory only. */
+export interface DeviceSignIn { readonly id: string; readonly verificationUrl: string; readonly userCode: string; readonly expiresAt: number }
+export type DeviceSignInStatus = "waiting" | "done" | "expired" | "denied";
+/** D49: the sign-in link is shown only if it is https on OpenAI's own sign-in host, whatever the server says. */
+export function isOpenAISignInUrl(u: unknown): u is string {
+  if (typeof u !== "string") return false;
+  try { const url = new URL(u); return url.protocol === "https:" && url.hostname === "auth.openai.com" && url.username === "" && url.password === "" && url.port === ""; }
+  catch { return false; }
+}
+export interface ProviderInfo { readonly id: string; readonly label: string; readonly signedIn: boolean; readonly kind?: "chatgpt" }
 /** One provider from GET /api/models (P0): its own models, and whether the owner has signed in to it. */
 export interface ProviderModels { readonly id: string; readonly name: string; readonly signedIn: boolean; readonly models: readonly string[]; readonly defaultModel: string }
 const MODEL_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
@@ -435,18 +444,35 @@ export class Api {
     const out: ProviderInfo[] = [];
     for (const p of raw as Array<{ id?: unknown; label?: unknown; signedIn?: unknown; kind?: unknown }>) {
       if (typeof p?.id !== "string" || !isValidId(p.id)) continue;
-      const kind = p.kind === "api_key" || p.kind === "chatgpt" ? p.kind : undefined;
+      const kind = p.kind === "chatgpt" ? p.kind : undefined;
       out.push({ id: p.id, label: typeof p.label === "string" && p.label.length > 0 ? p.label : p.id, signedIn: p.signedIn === true, ...(kind ? { kind } : {}) });
     }
     return out;
   }
   /**
-   * Owner only (plan row P): sign in to a provider with an API key. The key is sent once, in this body only, and no answer
-   * ever carries it back. Checked against the provider's pattern first, so a malformed key never leaves the page.
+   * Owner only, D49: start a ChatGPT sign-in by device code. The page shows `userCode` and links to `verificationUrl`.
+   * Fails closed: a link that isn't https on auth.openai.com, or a malformed answer, is refused as provider_unreachable and
+   * never shown. `userCode` is in this answer only; the caller keeps it in memory and drops it when the flow ends.
    */
-  async saveProviderKey(providerId: string, apiKey: string): Promise<void> {
-    if (providerId === "openai" && !OPENAI_API_KEY_PATTERN.test(apiKey)) throw new ApiError(400, "bad_key");
-    await this.call("PUT", `/api/providers/${Api.id(providerId)}`, { apiKey });
+  async startProviderSignIn(providerId: string): Promise<DeviceSignIn> {
+    const b = await this.call<{ id?: unknown; verificationUrl?: unknown; userCode?: unknown; expiresAt?: unknown }>("POST", `/api/providers/${Api.id(providerId)}/signin`, {});
+    const expires = typeof b.expiresAt === "string" ? Date.parse(b.expiresAt) : NaN;
+    if (typeof b.id !== "string" || !isValidId(b.id) || !isOpenAISignInUrl(b.verificationUrl) || typeof b.userCode !== "string"
+      || !/^[A-Za-z0-9-]{4,32}$/.test(b.userCode) || !Number.isFinite(expires)) {
+      // The server's flow is already waiting: cancel it, so the next start doesn't get 409.
+      if (typeof b.id === "string" && isValidId(b.id)) await this.cancelProviderSignIn(providerId, b.id).catch(() => undefined);
+      throw new ApiError(502, "provider_unreachable");
+    }
+    return { id: b.id, verificationUrl: b.verificationUrl, userCode: b.userCode, expiresAt: expires };
+  }
+  /** Owner only, D49: where this session's sign-in stands. An unknown answer reads as still waiting. */
+  async providerSignInStatus(providerId: string, flow: string): Promise<DeviceSignInStatus> {
+    const b = await this.call<{ status?: unknown }>("GET", `/api/providers/${Api.id(providerId)}/signin/${Api.id(flow)}`);
+    return b.status === "done" || b.status === "expired" || b.status === "denied" ? b.status : "waiting";
+  }
+  /** Owner only, D49: cancel this session's sign-in; without a flow id, whichever one this session has waiting (after a reload). */
+  async cancelProviderSignIn(providerId: string, flow?: string): Promise<void> {
+    await this.call("DELETE", `/api/providers/${Api.id(providerId)}/signin${flow === undefined ? "" : `/${Api.id(flow)}`}`);
   }
   /** Owner only: sign out of a provider. Its agents then show provider_signed_out. */
   async signOutProvider(providerId: string): Promise<void> {

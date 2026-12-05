@@ -216,7 +216,7 @@ describe("provider command", () => {
 });
 
 describe("setup and OpenAI (P1)", () => {
-  const KEY = JSON.stringify({ kind: "api_key", key: "sk-proj-0123456789abcdefghijklmn" });
+  const KEY = JSON.stringify({ kind: "chatgpt", accessToken: "eyJchatgpt-access-0123456789", accountId: "acct_1" });
   it("builds the Codex image; asks for an OpenAI key only when wanted; starts with ORCIE_CODEX_IMAGE", async () => {
     let asked = 0;
     const w = world({ confirm: async (q, f) => (q.startsWith("Also use OpenAI") ? true : f), signInOpenAI: async () => { asked++; w.deps.credentials.put("provider", "openai", KEY); } });

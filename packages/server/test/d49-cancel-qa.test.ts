@@ -1,6 +1,6 @@
 // QA, D49 as amended by PR #22: a reloaded page cancels its own waiting sign-in with DELETE /api/providers/openai/signin
 // (no flow id), never another session's. Same setup as d49-signin-qa.test.ts (production issuer, only fetch faked).
-// it.fails until PR #21 lands; flip to it() then.
+// Went in as it.fails before PR #21; flipped to it() when it landed.
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -85,7 +85,7 @@ async function until(id: string, want: string) {
 interface Start { id: string; verificationUrl: string; userCode: string; expiresAt: string }
 
 describe("QA D49: a reloaded page can cancel its own sign-in without the flow id, never another session's", () => {
-  it.fails("cancel without an id: 2FA, own session only (204), 404 for anyone else, no lockout after it", async () => {
+  it("cancel without an id: 2FA, own session only (204), 404 for anyone else, no lockout after it", async () => {
     poll = 403;
     const r = await call(owner, "POST", SIGNIN);
     expect(r.status).toBe(200);

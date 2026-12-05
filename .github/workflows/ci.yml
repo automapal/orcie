@@ -1,9 +1,8 @@
-# CI on every push to main and every pull request (D17, D26): the enforcing control.
+# NOT USED (owner, request #23, D54): no GitHub CI. Nobody starts this workflow. It is deleted once PR #28
+# has moved its Docker and Codex jobs into local commands; `npm run ci` is the only CI.
 name: ci
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
   actions: read
@@ -17,7 +16,7 @@ concurrency:
 jobs:
   identity:
     name: D16 identity
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, orcie-ci]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -52,7 +51,7 @@ jobs:
 
   build-test:
     name: Build, typecheck, tests, codegen
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, orcie-ci]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -82,7 +81,7 @@ jobs:
 
   e2e:
     name: E2E (Playwright, fake provider)
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, orcie-ci]
     timeout-minutes: 15
     needs: build-test
     steps:
@@ -108,7 +107,7 @@ jobs:
 
   docker-decoy:
     name: D34 decoy on real Docker
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, orcie-ci]
     timeout-minutes: 15
     needs: build-test
     steps:
@@ -128,7 +127,7 @@ jobs:
 
   hook-test:
     name: D39 hook test (pinned CLI, fake API)
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, orcie-ci]
     timeout-minutes: 20
     needs: build-test
     steps:
@@ -145,7 +144,7 @@ jobs:
 
   codex-gate:
     name: P1 Codex gate (checksum-pinned Codex CLI, offline Responses mock)
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, orcie-ci]
     timeout-minutes: 20
     needs: build-test
     steps:
@@ -206,7 +205,7 @@ jobs:
           if grep -qiE "skipped" /tmp/codex-syshook.log; then echo "a system-hook case was skipped" >&2; exit 1; fi
   codex-image:
     name: P1 Codex agent image (builds; uid 1000 can't change the hook, its script, Codex or PATH)
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, orcie-ci]
     timeout-minutes: 20
     needs: build-test
     steps:
@@ -217,7 +216,7 @@ jobs:
         run: packages/agent/test/codex-image-check.sh orcie-agent-codex:ci
   release-package:
     name: Release package check
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, orcie-ci]
     timeout-minutes: 15
     needs: [build-test, codex-gate, codex-image]
     steps:
