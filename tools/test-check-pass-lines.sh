@@ -33,5 +33,16 @@ expect 1 "short commit id" "${A:0:7}" "$t/flagged" "$t/dockerA"
 expect 3 "flagged local line, no docker log given: not accepted alone" "$A" "$t/flagged"
 expect 0 "full e2e line, no docker log given" "$A" "$t/full"
 expect 1 "line without e2e, no docker log given" "$A" "$t/noe2e"
-[ "$fails" = 0 ] && echo "check-pass-lines: 13 cases passed"
+# A real commit that has the live-view spec (this one, once committed) needs browser-live in its docker line.
+n=13
+H=$(git rev-parse HEAD 2>/dev/null || true)
+if [ -n "$H" ] && git cat-file -e "$H:packages/e2e/live/photo.spec.ts" 2>/dev/null; then
+  put liveflag "local CI passed $H (no deny list) (with e2e, decoy in docker)"
+  put livewith "docker CI passed $H (no deny list) (aarch64: decoy, browser-live, hook-test, codex-gate, codex-image, release-package)"
+  put livewithout "docker CI passed $H (no deny list) $D"
+  expect 0 "commit with the live-view spec + docker line with browser-live" "$H" "$t/liveflag" "$t/livewith"
+  expect 1 "commit with the live-view spec + docker line without browser-live" "$H" "$t/liveflag" "$t/livewithout"
+  n=15
+fi
+[ "$fails" = 0 ] && echo "check-pass-lines: $n cases passed"
 exit "$fails"

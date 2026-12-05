@@ -19,6 +19,32 @@ docker pull -q alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be
 (cd packages/e2e && ORCIE_E2E_REUSE=1 ORCIE_E2E_STRICT=1 npx playwright test decoy.spec.ts --project=desktop --reporter=list 2>&1 | tee /tmp/decoy.log; test "${PIPESTATUS[0]}" -eq 0) || fail "decoy run failed"
 grep -q "2 passed" /tmp/decoy.log && ! grep -qE "skipped|failed" /tmp/decoy.log || fail "decoy test did not run and pass"
 
+# B3b (lead's ruling on #64): the real browser sidecar shows a photo-like page and the owner's live view, through the shipped
+# page, CSP, WebSocket and RfbClientFilter, raises no CSP violation. Commits from before the check have no spec, and say so.
+if [ -f packages/e2e/live/photo.spec.ts ]; then
+  step "browser-live (B3b: live view of a photo-like page, no CSP violation)"
+  docker build -q -f packages/browser/Dockerfile -t orcie-browser:ci . >/dev/null || fail "the browser image did not build"
+  docker volume create orcie-live-sock >/dev/null
+  # The server's own hardening flags (docker-runtime.ts), with no network at all: the page draws its own picture.
+  docker run -d --name orcie-live-browser --network none --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges \
+    --security-opt "seccomp=$PWD/packages/browser/seccomp/chromium.json" --read-only --tmpfs /tmp:rw,nosuid,nodev,size=512m --shm-size 1g \
+    --mount type=volume,src=orcie-live-sock,dst=/sock --mount type=tmpfs,dst=/browser,tmpfs-mode=1777 orcie-browser:ci >/dev/null \
+    || fail "the browser sidecar did not start"
+  painted=""
+  for i in $(seq 30); do
+    painted=$(docker exec -i orcie-live-browser node --input-type=module - < packages/browser/test/paint-photo.mjs 2>/tmp/paint.err) && break
+    painted=""; sleep 2
+  done
+  [ -n "$painted" ] || { cat /tmp/paint.err >&2; docker logs orcie-live-browser 2>&1 | tail -20 >&2; fail "could not draw the photo page in the sidecar"; }
+  echo "$painted"
+  (cd packages/e2e && npx playwright install --with-deps chromium >/dev/null 2>&1) || fail "Playwright's Chromium did not install"
+  (cd packages/e2e && ORCIE_LIVE_SIDECAR=orcie-live-browser npx playwright test -c live/playwright.config.ts --reporter=list 2>&1 | tee /tmp/live.log; test "${PIPESTATUS[0]}" -eq 0) || fail "the live-view photo check failed"
+  grep -q "1 passed" /tmp/live.log && ! grep -qE "skipped|failed" /tmp/live.log || fail "the live-view photo check did not run and pass"
+  docker rm -f orcie-live-browser >/dev/null; docker volume rm orcie-live-sock >/dev/null
+else
+  step "browser-live: not in this commit (packages/e2e/live/photo.spec.ts is missing)"
+fi
+
 step "hook-test (D39, pinned CLI, fake API)"
 node --test --test-reporter=tap packages/agent/hook-ci/run.mjs 2>&1 | tee /tmp/hook.log || true
 grep -q "^# pass 7$" /tmp/hook.log || fail "expected exactly 7 passing hook cases"

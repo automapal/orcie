@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local CI, Docker and Codex jobs (D50): docker-decoy, hook-test, codex-gate, codex-image and release-package, as ci.yml ran
+# Local CI, Docker and Codex jobs (D50): docker-decoy, browser-live (B3b), hook-test, codex-gate, codex-image and release-package, as ci.yml ran
 # them, never skipped. Needs Docker; nothing else on this machine is used or changed.
 # Usage: npm run ci:docker [-- <commit>]   or   tools/local-ci-docker.sh [<commit>]     (default HEAD)
 # ORCIE_DENY_PATTERNS is used when set (release-package content scan) and skipped otherwise (D50); the pass line says which.
@@ -83,4 +83,5 @@ if ! rx runner orcie-ci-jobs 2>&1 | tee "${TMPDIR:-/tmp}/orcie-local-ci-docker.l
   fail "a job failed (log: ${TMPDIR:-/tmp}/orcie-local-ci-docker.log)"
 fi
 arch=$(rx runner uname -m)
-echo "docker CI passed ${sha}$([ -z "${ORCIE_DENY_PATTERNS:-}" ] && echo " (no deny list)") (${arch}: decoy, hook-test, codex-gate, codex-image, release-package)"
+live=""; grep -q "^==== browser-live (B3b" "${TMPDIR:-/tmp}/orcie-local-ci-docker.log" && live=", browser-live"
+echo "docker CI passed ${sha}$([ -z "${ORCIE_DENY_PATTERNS:-}" ] && echo " (no deny list)") (${arch}: decoy${live}, hook-test, codex-gate, codex-image, release-package)"

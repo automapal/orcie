@@ -20,4 +20,8 @@ if [ $# -lt 3 ]; then
 fi
 d=$(tail -1 "$docker_log" 2>/dev/null || true)
 printf '%s\n' "$d" | grep -qE "^docker CI passed $sha( \(no deny list\))? \([a-z0-9_]+: .*decoy.*\)$" || { echo "no docker CI pass for $sha beside the local line"; exit 1; }
+# A commit that has the B3b live-view check must have run it (tools/ci-docker/jobs.sh runs it whenever the spec is there).
+if git cat-file -e "$sha:packages/e2e/live/photo.spec.ts" 2>/dev/null; then
+  case "$d" in *", browser-live,"*) ;; *) echo "the docker line for $sha does not include browser-live"; exit 1 ;; esac
+fi
 exit 0
