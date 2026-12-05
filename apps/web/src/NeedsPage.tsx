@@ -113,9 +113,13 @@ function RequestCard({ r, agentName, onOpenConversation, act, api }: {
   const [text, setText] = useState("");
   const [snooze, setSnooze] = useState(false);
   /** A tainted approval needs a second click: the first turns Approve into "Approve anyway" (QA on c764030). */
-  const [confirmApprove, setConfirmApprove] = useState(false);
-  // If the card is reloaded with anything different, the first click is needed again.
-  useEffect(() => { setConfirmApprove(false); }, [r.action, r.title, r.body, r.state]);
+  // The first click arms the card as it reads now; if it is reloaded with anything different, the first click is needed
+  // again. Derived, not reset by an effect: a mount effect that hadn't run yet could clear the armed state after the first
+  // click (CI run 47476261080, needs.test.tsx).
+  const cardKey = JSON.stringify([r.action, r.title, r.body, r.state]);
+  const [armedFor, setArmedFor] = useState<string | undefined>(undefined);
+  const confirmApprove = armedFor === cardKey;
+  const setConfirmApprove = (on: boolean) => setArmedFor(on ? cardKey : undefined);
   const open = r.state === "open" || r.state === "snoozed";
   async function run(f: () => Promise<RequestView | undefined>) {
     setBusy(true); setError(undefined);
