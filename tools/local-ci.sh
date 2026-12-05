@@ -11,12 +11,14 @@ fail() { echo "local CI FAILED: $*" >&2; exit 1; }
 
 [ -z "$(git status --porcelain)" ] || fail "uncommitted or untracked changes; commit or stash them first"
 # Private deny list skipped for now (owner, request #15): generic checks always run; ORCIE_DENY_PATTERNS is used
-# only if set. Before going public the owner runs one full scan with it (ORCIE_CI_BASE=<first commit>).
+# only if set. Before going public the owner runs one full scan with it (ORCIE_CI_BASE=root, which includes the first commit).
 sha=$(git rev-parse HEAD)
 git fetch -q origin main
 base=$(git merge-base origin/main HEAD)
 # ORCIE_CI_BASE=<sha> checks identity and content from an older commit (catch-up after a run without the deny list).
-if [ -n "${ORCIE_CI_BASE:-}" ]; then
+if [ "${ORCIE_CI_BASE:-}" = root ]; then
+  base=root   # the whole history, first commit included (the owner's pre-launch scan)
+elif [ -n "${ORCIE_CI_BASE:-}" ]; then
   git merge-base --is-ancestor "$ORCIE_CI_BASE" HEAD 2>/dev/null || fail "ORCIE_CI_BASE is not an ancestor of HEAD"
   base=$(git rev-parse "$ORCIE_CI_BASE")
 fi
@@ -49,4 +51,4 @@ if [ "${ORCIE_CI_E2E:-0}" = "1" ]; then
 fi
 
 [ -z "$(git status --porcelain)" ] || fail "the run changed tracked files"
-echo "local CI passed ${sha}$([ -n "${ORCIE_CI_BASE:-}" ] && echo " (from ${base})")$([ "${ORCIE_CI_E2E:-0}" = "1" ] && echo " (with e2e)")"
+echo "local CI passed ${sha}$([ -z "${ORCIE_DENY_PATTERNS:-}" ] && echo " (no deny list)")$([ -n "${ORCIE_CI_BASE:-}" ] && echo " (from ${base})")$([ "${ORCIE_CI_E2E:-0}" = "1" ] && echo " (with e2e)")"
