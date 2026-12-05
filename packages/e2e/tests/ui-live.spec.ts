@@ -64,6 +64,12 @@ for (const vp of [{ name: "desktop", width: 1280, height: 800 }, { name: "phone"
       expect(look.contrast, `working bar text contrast in ${scheme} mode`).toBeGreaterThanOrEqual(7);
     }
     await page.emulateMedia({ colorScheme: null });
+    // Owner: space between the working bar and the message box below it (it sat flush, which looked cramped).
+    const gap = await page.getByTestId("activity-row").evaluate((el) => {
+      const next = el.nextElementSibling ?? el.parentElement!.nextElementSibling!;
+      return next.getBoundingClientRect().top - el.getBoundingClientRect().bottom;
+    });
+    expect(gap, "gap below the working bar").toBeGreaterThanOrEqual(8);
     if (vp.width >= 1280) {
       await expect(page.getByTestId("sidebar-footer")).toContainText(/1 working/i, { timeout: 1000 });
       await expect(page.locator(`[data-testid="conversation-item"][data-id="${ECHO_DM}"] [data-testid="status-dot"]`)).toHaveAttribute("data-status", "working");

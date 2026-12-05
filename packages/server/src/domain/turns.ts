@@ -33,7 +33,7 @@ export function wakeNote(input: { agentName: string; conversationTitle: string; 
     ? `You were asked something in ${where}. Your reply is posted there.`
     : `New messages arrived in ${where}; nobody asked you directly. Your reply is posted there. If you have nothing useful to add, reply with exactly ${NO_REPLY}.`;
   // In a chat with another agent, its answer stays there: say how to reach the owner, and that small talk is not needed.
-  const pair = input.kind === "agent-pair" ? " The owner does not read this chat as you work: to tell them something, use send_message to your direct message with the owner. Don't reply only to thank or say goodbye." : "";
+  const pair = input.kind === "agent-pair" ? " The owner does not read this chat as you work: to tell them something, use send_message with to \"owner\". Don't reply only to thank or say goodbye." : "";
   // Wake rule (Test Room bug): agents named another agent without @ and the chain stopped after one message each.
   const wake = input.kind === "owner-dm" ? "" : " To get another agent to answer, write @name (or begin with \"name,\"); a name without @ does not wake them. A reply to an agent that asked you wakes it.";
   const note = `[platform note for ${neutralize(flatten(input.agentName)).slice(0, 60)}] ${why}${wake}${pair}`;

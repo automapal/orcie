@@ -1,0 +1,255 @@
+// D57: the Passwords page (the owner's vault). The secret only ever lives in the masked field, is cleared on save, Cancel and
+// leaving, and never reaches the page's text or HTML; refusals from the vault contract get plain words.
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Api, ApiError, isVaultUrl, normalizeVaultEntry } from "../src/api";
+import { PasswordsPage, vaultErrorText, type VaultAgent } from "../src/PasswordsPage";
+import { afterTwoFactor, formatLocation, parseLocation } from "../src/routes";
+import type { VaultEntryView } from "../src/contract";
+
+const CANARY = "unitVaultCanary9";
+const AT = "2026-12-05T10:00:00.000Z";
+const entry = (service: string, over: Partial<VaultEntryView> = {}): VaultEntryView =>
+  ({ id: `v_${service.replace(/[^A-Za-z0-9]/g, "")}00000000`, service, account: `${service}@example.com`, grantedTo: [], short: false, createdAt: AT, updatedAt: AT, ...over }) as VaultEntryView;
+const AGENTS: VaultAgent[] = [{ id: "a_ada", name: "Ada", external: false }, { id: "a_bob", name: "Bob", external: false }, { id: "a_ext", name: "Remote", external: true }];
+
+type Fake = Api & { [K in "vaultList" | "vaultCreate" | "vaultUpdate" | "vaultRemove" | "vaultSetGrants"]: ReturnType<typeof vi.fn> };
+function fakeApi(list: VaultEntryView[] = [], over: Partial<Record<keyof Fake, unknown>> = {}): Fake {
+  return {
+    vaultList: vi.fn(async () => list),
+    vaultCreate: vi.fn(async (v: { service: string; account: string; url?: string; secret: string }) => entry(v.service, { account: v.account, ...(v.url ? { url: v.url } : {}), short: v.secret.length < 8 })),
+    vaultUpdate: vi.fn(async (id: string, c: { account?: string; url?: string }) => ({ ...list.find((e) => e.id === id)!, ...(c.account ? { account: c.account } : {}) })),
+    vaultRemove: vi.fn(async () => undefined),
+    vaultSetGrants: vi.fn(async (id: string, ids: string[]) => ({ ...list.find((e) => e.id === id)!, grantedTo: ids })),
+    ...over,
+  } as unknown as Fake;
+}
+function page(api: Api, props: Partial<Parameters<typeof PasswordsPage>[0]> = {}) {
+  return render(<PasswordsPage api={api} agents={AGENTS} agentsUse onSignedOut={() => undefined} {...props} />);
+}
+const noLeak = () => {
+  expect(document.body.textContent).not.toContain(CANARY);
+  expect(document.body.innerHTML).not.toContain(CANARY);
+};
+
+afterEach(() => { vi.unstubAllGlobals(); });
+
+describe("Passwords page", () => {
+  it("lists entries by name, account and site, never a secret, and says who may use each", async () => {
+    const api = fakeApi([entry("github", { url: "https://github.com/login", grantedTo: ["a_ada", "a_gone0000"] }), entry("pin", { short: true })]);
+    page(api);
+    await screen.findByTestId("vault-entry-github");
+    expect(screen.getByTestId("vault-entry-github")).toHaveTextContent("github@example.com");
+    expect(screen.getByTestId("vault-entry-github")).toHaveTextContent("github.com");
+    expect(screen.getByTestId("vault-who-github")).toHaveTextContent("Used by Ada, a former agent.");
+    expect(screen.getByTestId("vault-who-pin")).toHaveTextContent("Shorter than 8 characters, so no agent can be given it.");
+    expect(screen.queryByTestId("vault-off")).toBeNull();
+  });
+  it("says agents can't use passwords yet when the vault is off, and still lets the owner add one", async () => {
+    page(fakeApi(), { agentsUse: false });
+    expect(await screen.findByTestId("vault-off")).toHaveTextContent("Agents can't use passwords yet. They will once the vault is switched on.");
+    expect(screen.getByTestId("vault-empty")).toBeInTheDocument();
+    expect(screen.getByTestId("vault-add")).toBeEnabled();
+  });
+  it("adds an entry: the secret is read from the field, sent once, cleared, and never shown", async () => {
+    const api = fakeApi();
+    page(api);
+    fireEvent.click(await screen.findByTestId("vault-add"));
+    expect(screen.getByTestId("vault-new-save")).toBeDisabled();
+    fireEvent.change(screen.getByTestId("vault-service"), { target: { value: "github" } });
+    fireEvent.change(screen.getByTestId("vault-new-account"), { target: { value: "me@example.com" } });
+    fireEvent.change(screen.getByTestId("vault-new-url"), { target: { value: "https://github.com/login" } });
+    const secret = screen.getByTestId("vault-new-secret") as HTMLInputElement;
+    fireEvent.change(secret, { target: { value: CANARY } });
+    noLeak();
+    fireEvent.click(screen.getByTestId("vault-new-save"));
+    expect(secret.value).toBe("");
+    await screen.findByTestId("vault-entry-github");
+    expect(api.vaultCreate).toHaveBeenCalledWith({ service: "github", account: "me@example.com", secret: CANARY, url: "https://github.com/login" });
+    expect(screen.getByTestId("vault-note")).toHaveTextContent("Saved the password for github.");
+    noLeak();
+  });
+  it("checks the name, the site and the account here, without sending", async () => {
+    const api = fakeApi();
+    page(api);
+    fireEvent.click(await screen.findByTestId("vault-add"));
+    fireEvent.change(screen.getByTestId("vault-service"), { target: { value: "-bad" } });
+    fireEvent.change(screen.getByTestId("vault-new-account"), { target: { value: "me" } });
+    fireEvent.change(screen.getByTestId("vault-new-secret"), { target: { value: CANARY } });
+    fireEvent.click(screen.getByTestId("vault-new-save"));
+    expect(screen.getByTestId("vault-new-problem")).toHaveTextContent("Give it a name");
+    fireEvent.change(screen.getByTestId("vault-service"), { target: { value: "github" } });
+    fireEvent.change(screen.getByTestId("vault-new-url"), { target: { value: "http://github.com" } });
+    fireEvent.change(screen.getByTestId("vault-new-secret"), { target: { value: CANARY } });
+    fireEvent.click(screen.getByTestId("vault-new-save"));
+    expect(screen.getByTestId("vault-new-problem")).toHaveTextContent("must start with https://");
+    expect((screen.getByTestId("vault-new-secret") as HTMLInputElement).value).toBe("");
+    expect(api.vaultCreate).not.toHaveBeenCalled();
+  });
+  it("Cancel and Escape clear the secret and close the form", async () => {
+    page(fakeApi());
+    for (const how of ["cancel", "escape"]) {
+      fireEvent.click(await screen.findByTestId("vault-add"));
+      const secret = screen.getByTestId("vault-new-secret") as HTMLInputElement;
+      fireEvent.change(secret, { target: { value: CANARY } });
+      if (how === "cancel") fireEvent.click(screen.getByTestId("vault-new-cancel"));
+      else fireEvent.keyDown(secret, { key: "Escape" });
+      expect(secret.value).toBe("");
+      expect(screen.queryByTestId("vault-form-new")).toBeNull();
+    }
+  });
+  it("leaving the page clears the secret", async () => {
+    const { unmount } = page(fakeApi());
+    fireEvent.click(await screen.findByTestId("vault-add"));
+    const secret = screen.getByTestId("vault-new-secret") as HTMLInputElement;
+    fireEvent.change(secret, { target: { value: CANARY } });
+    unmount();
+    expect(secret.value).toBe("");
+  });
+  it("names a duplicate service", async () => {
+    const api = fakeApi([], { vaultCreate: vi.fn(async () => { throw new ApiError(409, "duplicate_service"); }) });
+    page(api);
+    fireEvent.click(await screen.findByTestId("vault-add"));
+    fireEvent.change(screen.getByTestId("vault-service"), { target: { value: "GitHub" } });
+    fireEvent.change(screen.getByTestId("vault-new-account"), { target: { value: "me" } });
+    fireEvent.change(screen.getByTestId("vault-new-secret"), { target: { value: CANARY } });
+    fireEvent.click(screen.getByTestId("vault-new-save"));
+    expect(await screen.findByTestId("vault-note")).toHaveTextContent("You already keep a password called “GitHub”.");
+    expect(screen.getByTestId("vault-form-new")).toBeInTheDocument();
+  });
+  it("changes only what changed; an empty password keeps the saved one", async () => {
+    const e = entry("github", { url: "https://github.com/login" });
+    const api = fakeApi([e]);
+    page(api);
+    fireEvent.click(await screen.findByTestId("vault-edit-github"));
+    fireEvent.change(screen.getByTestId("vault-github-account"), { target: { value: "new@example.com" } });
+    fireEvent.change(screen.getByTestId("vault-github-url"), { target: { value: "" } });
+    fireEvent.click(screen.getByTestId("vault-github-save"));
+    await waitFor(() => expect(api.vaultUpdate).toHaveBeenCalledWith(e.id, { account: "new@example.com", url: "" }));
+    fireEvent.click(await screen.findByTestId("vault-edit-github"));
+    fireEvent.change(screen.getByTestId("vault-github-secret"), { target: { value: CANARY } });
+    fireEvent.click(screen.getByTestId("vault-github-save"));
+    await waitFor(() => expect(api.vaultUpdate).toHaveBeenLastCalledWith(e.id, { secret: CANARY }));
+    noLeak();
+  });
+  it("won't shorten a shared password below 8 characters", async () => {
+    const api = fakeApi([entry("github", { grantedTo: ["a_ada"] })]);
+    page(api);
+    fireEvent.click(await screen.findByTestId("vault-edit-github"));
+    fireEvent.change(screen.getByTestId("vault-github-secret"), { target: { value: "short" } });
+    fireEvent.click(screen.getByTestId("vault-github-save"));
+    expect(screen.getByTestId("vault-github-problem")).toHaveTextContent("8 characters or more");
+    expect(api.vaultUpdate).not.toHaveBeenCalled();
+  });
+  it("shares with chosen agents, never offers external ones, and drops former agents on save", async () => {
+    const e = entry("github", { grantedTo: ["a_ada", "a_gone0000"] });
+    const api = fakeApi([e]);
+    page(api);
+    fireEvent.click(await screen.findByTestId("vault-share-github"));
+    expect(screen.getByTestId("vault-grant-github-Ada")).toBeChecked();
+    expect(screen.queryByTestId("vault-grant-github-Remote")).toBeNull();
+    expect(screen.getByTestId("vault-share-form-github")).toHaveTextContent("Agents that run on other computers can't be given passwords.");
+    fireEvent.click(screen.getByTestId("vault-grant-github-Bob"));
+    fireEvent.click(screen.getByTestId("vault-share-save-github"));
+    await waitFor(() => expect(api.vaultSetGrants).toHaveBeenCalledWith(e.id, ["a_ada", "a_bob"]));
+    expect(await screen.findByTestId("vault-who-github")).toHaveTextContent("Used by Ada, Bob.");
+  });
+  it("can't share a short password", async () => {
+    page(fakeApi([entry("pin", { short: true })]));
+    fireEvent.click(await screen.findByTestId("vault-share-pin"));
+    expect(screen.getByTestId("vault-share-short-pin")).toBeInTheDocument();
+    expect(screen.getByTestId("vault-grant-pin-Ada")).toBeDisabled();
+    expect(screen.getByTestId("vault-share-save-pin")).toBeDisabled();
+  });
+  it("asks before removing; Cancel keeps it", async () => {
+    const e = entry("github", { grantedTo: ["a_ada"] });
+    const api = fakeApi([e]);
+    page(api);
+    fireEvent.click(await screen.findByTestId("vault-remove-github"));
+    expect(screen.getByTestId("vault-remove-ask-github")).toHaveTextContent("The agents using it lose it too.");
+    fireEvent.click(screen.getByTestId("vault-remove-cancel-github"));
+    expect(api.vaultRemove).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("vault-remove-github"));
+    fireEvent.click(screen.getByTestId("vault-remove-confirm-github"));
+    await waitFor(() => expect(screen.queryByTestId("vault-entry-github")).toBeNull());
+    expect(api.vaultRemove).toHaveBeenCalledWith(e.id);
+  });
+  it("a write without two-step sign-in offers to turn it on", async () => {
+    const onNeedTwoFactor = vi.fn();
+    const api = fakeApi([entry("github")], { vaultRemove: vi.fn(async () => { throw new ApiError(403, "2fa_required"); }) });
+    page(api, { onNeedTwoFactor });
+    fireEvent.click(await screen.findByTestId("vault-remove-github"));
+    fireEvent.click(screen.getByTestId("vault-remove-confirm-github"));
+    fireEvent.click(await screen.findByTestId("vault-2fa-setup"));
+    expect(onNeedTwoFactor).toHaveBeenCalled();
+  });
+  it("shows a vault that can't open as such, without the server's words", async () => {
+    page(fakeApi([], { vaultList: vi.fn(async () => { throw new ApiError(503, "vault_unavailable"); }) }));
+    expect(await screen.findByTestId("vault-load-error")).toHaveTextContent("The password vault can't be opened right now.");
+  });
+  it.each([["secret_too_short", "8 characters or more"], ["not_found", "isn't there any more"], ["grant_not_container", "other computers"], ["bad_request", "https://"]])(
+    "%s has its own words", (code, words) => { expect(vaultErrorText(new ApiError(400, code))).toContain(words); });
+});
+
+describe("vault api client", () => {
+  type Call = { url: string; init: RequestInit };
+  function fake(responses: Array<{ status?: number; body?: unknown }>) {
+    const calls: Call[] = [];
+    const f = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init: init ?? {} });
+      const r = responses.shift()!;
+      return new Response(r.body === undefined ? null : JSON.stringify(r.body), { status: r.status ?? 200, headers: { "Content-Type": "application/json" } });
+    });
+    return { f: f as unknown as typeof fetch, calls };
+  }
+  const session = { personId: "owner", displayName: "Owner", role: "owner", secondFactorPassed: true, csrfToken: "tok_1", features: { vault: true } };
+  it("reads features.vault, and only a true one", () => {
+    expect(Api.features(session as never).vault).toBe(true);
+    expect(Api.features({ ...session, features: { vault: "yes" } } as never).vault).toBe(false);
+    expect(Api.features({ ...session, features: undefined } as never).vault).toBe(false);
+  });
+  it("sends the secret only in the body of a create, and reads the refusals from `error`", async () => {
+    const created = entry("github");
+    const { f, calls } = fake([{ body: session }, { status: 201, body: created }, { status: 409, body: { error: "duplicate_service" } }, { status: 503, body: { error: "vault_unavailable", message: "key gone" } }]);
+    const api = new Api({ fetch: f });
+    await api.session();
+    expect(await api.vaultCreate({ service: "github", account: "me", secret: CANARY })).toEqual(created);
+    expect(calls[1]!.url).toBe("/api/vault");
+    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ service: "github", account: "me", secret: CANARY });
+    await expect(api.vaultCreate({ service: "github", account: "me", secret: CANARY })).rejects.toMatchObject({ code: "duplicate_service" });
+    await expect(api.vaultList()).rejects.toMatchObject({ status: 503, code: "vault_unavailable" });
+    for (const c of calls) expect(c.url).not.toContain(CANARY);
+  });
+  it("tells a route's 2fa_required from the session gate", async () => {
+    const { f } = fake([{ body: session }, { status: 403, body: { error: "Changing the vault needs two-step sign-in", code: "2fa_required" } }]);
+    const api = new Api({ fetch: f });
+    await api.session();
+    await expect(api.vaultRemove(entry("github").id)).rejects.toMatchObject({ status: 403, code: "2fa_required" });
+  });
+  it("refuses bad ids and sites before any request", async () => {
+    const { f, calls } = fake([{ body: session }]);
+    const api = new Api({ fetch: f });
+    await api.session();
+    await expect(api.vaultRemove("../x")).rejects.toThrow();
+    await expect(api.vaultUpdate(entry("github").id, { url: "http://x" })).rejects.toBeInstanceOf(ApiError);
+    await expect(api.vaultSetGrants(entry("github").id, ["../x"])).rejects.toThrow();
+    expect(calls).toHaveLength(1);
+  });
+  it("drops what isn't an entry and anything extra in one", () => {
+    expect(normalizeVaultEntry({ ...entry("github"), secret: CANARY })).not.toHaveProperty("secret");
+    expect(normalizeVaultEntry({ ...entry("github"), id: "x" })).toBeUndefined();
+    expect(normalizeVaultEntry({ ...entry("github"), url: "javascript:alert(1)" })).not.toHaveProperty("url");
+    expect(isVaultUrl("https://user:pass@evil.example/"), "user-info hides the real host").toBe(false);
+    expect(isVaultUrl("https://github.com/login?next=a@b")).toBe(true);
+  });
+});
+
+describe("Passwords route", () => {
+  it("lives at /settings/passwords, and two-step set-up comes back to it", () => {
+    expect(parseLocation("/settings/passwords")).toEqual({ kind: "passwords" });
+    expect(formatLocation({ kind: "passwords" })).toBe("/settings/passwords");
+    expect(afterTwoFactor("passwords")).toBe("/settings/passwords");
+    expect(afterTwoFactor("claude")).toBe("/settings?open=claude");
+    expect(afterTwoFactor("https://evil.example")).toBe("/");
+  });
+});
