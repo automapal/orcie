@@ -216,7 +216,10 @@ export function ProvidersSection({ api, onSignedOut, onNeedTwoFactor, onChanged,
   const load = useCallback(async () => { try { setProviders(await api.providers()); } catch (e) { fail(e); } }, [api, fail]);
   useEffect(() => { void load(); }, [load]);
 
+  // Signing out stops every agent on that provider until the owner signs in again, so it asks first (commander, QA on #115).
+  const [confirming, setConfirming] = useState<string | undefined>(undefined);
   async function signOut(p: ProviderInfo) {
+    setConfirming(undefined);
     setBusy(true); setNote(undefined);
     try { await api.signOutProvider(p.id); setNote({ ok: true, text: `Signed out of ${nameOf(p)}. Its agents can't answer until you sign in again.` }); await load(); onChanged?.(); }
     catch (e) { if (e instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: providerSignInErrorText(e, nameOf(p)) }); }
@@ -237,8 +240,17 @@ export function ProvidersSection({ api, onSignedOut, onNeedTwoFactor, onChanged,
                 <span className={p.signedIn ? "provider-state on" : "provider-state todo"} data-testid={`provider-state-${p.id}`}>
                   {p.signedIn ? (p.kind === "chatgpt" ? "Signed in with ChatGPT" : "Signed in") : "Not signed in"}
                 </span>
-                {p.signedIn && (CHATGPT_PROVIDERS.has(p.id) || p.id === "claude") ? <> <button type="button" className="link" data-testid={`provider-signout-${p.id}`} disabled={busy} onClick={() => void signOut(p)}>Sign out</button></> : null}
+                {p.signedIn && (CHATGPT_PROVIDERS.has(p.id) || p.id === "claude") && confirming !== p.id ? <> <button type="button" className="provider-signout" data-testid={`provider-signout-${p.id}`} disabled={busy} onClick={() => { setNote(undefined); setConfirming(p.id); }}>Sign out</button></> : null}
               </p>
+              {p.signedIn && confirming === p.id ? (
+                <div className="provider-confirm" role="alertdialog" aria-label={`Sign out of ${nameOf(p)}?`} data-testid={`provider-signout-ask-${p.id}`}>
+                  <p><strong>Sign out of {nameOf(p)}?</strong> Your agents on {nameOf(p)} stop answering until you sign in again.</p>
+                  <div className="row">
+                    <button type="button" className="danger" data-testid={`provider-signout-confirm-${p.id}`} disabled={busy} autoFocus onClick={() => void signOut(p)}>Sign out</button>
+                    <button type="button" data-testid={`provider-signout-cancel-${p.id}`} disabled={busy} onClick={() => setConfirming(undefined)}>Cancel</button>
+                  </div>
+                </div>
+              ) : null}
               {p.id === "claude" && !p.signedIn ? <ClaudeTokenSignIn api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} onNeedTwoFactor={onNeedTwoFactor} startOpen={claudeOpen} onOpened={onClaudeOpened} /> : null}
               {CHATGPT_PROVIDERS.has(p.id) && !p.signedIn ? <ChatGPTSignIn api={api} provider={p} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} /> : null}
             </li>

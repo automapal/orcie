@@ -136,8 +136,9 @@ test("sign in with ChatGPT from Settings: masked code, OpenAI's link, signed in 
   expect(new Set(fake.calls)).toEqual(new Set(["/api/accounts/deviceauth/usercode", "/api/accounts/deviceauth/token", "/oauth/token"]));
 
   // Sign out again, so the next case starts from "Not signed in".
-  page.once("dialog", (d) => void d.accept());
   await page.getByTestId("provider-signout-openai").click();
+  await expect(page.getByTestId("provider-signout-ask-openai")).toContainText("Sign out of OpenAI?");
+  await page.getByTestId("provider-signout-confirm-openai").click();
   await expect(page.getByTestId("provider-state-openai")).toContainText("Not signed in");
   await page.context().close();
 });

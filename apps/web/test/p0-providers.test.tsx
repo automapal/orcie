@@ -215,6 +215,9 @@ describe("Settings → AI providers (P1, D49: ChatGPT by device code)", () => {
     expect(await screen.findByTestId("provider-state-openai")).toHaveTextContent("Signed in with ChatGPT");
     expect(screen.queryByTestId("provider-signin-openai")).toBeNull();
     fireEvent.click(screen.getByTestId("provider-signout-openai"));
+    expect(screen.getByTestId("provider-signout-ask-openai")).toHaveTextContent("stop answering until you sign in again");
+    expect(api.signOutProvider).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("provider-signout-confirm-openai"));
     await waitFor(() => expect(api.signOutProvider).toHaveBeenCalledWith("openai"));
     expect(await screen.findByTestId("providers-note")).toHaveTextContent("Signed out of OpenAI");
   });
