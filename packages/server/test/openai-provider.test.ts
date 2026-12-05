@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
-import { CODEX_CLIENT_ID, createDeviceSignIns, credentialFrom, freshChatGPTCredential, startChatGPTLogin } from "../src/adapters/chatgpt-login.js";
+import { CODEX_CLIENT_ID, createDeviceSignIns, credentialFrom, freshChatGPTCredential, startChatGPTLogin, testOpenAIIssuer } from "../src/adapters/chatgpt-login.js";
 import { createOpenAIProvider, openaiKind } from "../src/adapters/openai-provider.js";
 
 const dirs: string[] = [];
@@ -127,14 +127,41 @@ describe("ChatGPT tokens stay fresh, on the server only", () => {
 
 describe("device code (D49)", () => {
   const usercode = () => ok({ device_auth_id: "dev_abc", user_code: "ABCD-1234", interval: "0" });
-  it("only an https link on auth.openai.com is ever shown: another issuer's link is refused and nothing starts", async () => {
+  it("only an https link on auth.openai.com is ever shown: another link is refused and nothing starts", async () => {
     const c = creds();
     const iss = fakeIssuer(usercode);
-    // No test override of the host: the production rule. The fake issuer's link (http, issuer.fake) must be refused.
-    const d = createDeviceSignIns({ credentials: c, fetch: iss.f, issuer: "http://issuer.fake" });
+    // No test override of the host: the production rule. A link on another base (http, issuer.fake) must be refused.
+    const d = createDeviceSignIns({ credentials: c, fetch: iss.f, issuer: "http://issuer.fake", linkIssuer: "http://issuer.fake" });
     expect(await d.start("s1")).toEqual({ ok: false, code: "provider_unreachable" });
     // ...and the start was refused before any flow existed, so a new one isn't blocked.
     expect(await d.start("s1")).toEqual({ ok: false, code: "provider_unreachable" });
+  });
+  it("a test issuer moves the calls, never the link: it stays https://auth.openai.com/codex/device and passes both checks", async () => {
+    const c = creds();
+    const iss = fakeIssuer(usercode);
+    const d = createDeviceSignIns({ credentials: c, fetch: iss.f, issuer: "http://issuer.fake" });
+    const r = await d.start("s1");
+    expect(r.ok && r.value.verificationUrl).toBe("https://auth.openai.com/codex/device");
+    expect(iss.calls.map((x) => x.url)).toEqual(["http://issuer.fake/api/accounts/deviceauth/usercode"]);
+    d.close();
+  });
+  it("ORCIE_TEST_OPENAI_ISSUER is ignored unless test login is on, and only a loopback address is taken", () => {
+    const fake = "http://127.0.0.1:4555";
+    expect(testOpenAIIssuer({ ORCIE_TEST_OPENAI_ISSUER: fake })).toBeUndefined();
+    expect(testOpenAIIssuer({ ORCIE_TEST_OPENAI_ISSUER: fake, ORCIE_TEST_LOGIN: "0" })).toBeUndefined();
+    expect(testOpenAIIssuer({ ORCIE_TEST_OPENAI_ISSUER: fake, ORCIE_TEST_LOGIN: "1" })).toBe(fake);
+    for (const bad of ["https://evil.example", "http://user:pw@127.0.0.1:1", "file:///etc/passwd", "not a url", "http://127.0.0.1.evil.example"]) {
+      expect(testOpenAIIssuer({ ORCIE_TEST_OPENAI_ISSUER: bad, ORCIE_TEST_LOGIN: "1" })).toBeUndefined();
+    }
+  });
+  it("without test login the refresh still goes only to auth.openai.com, even with the variable set", async () => {
+    const c = creds();
+    c.put("provider", "openai", JSON.stringify({ kind: "chatgpt", accessToken: ACCESS, accountId: "acct_123", refreshToken: "rt_old_0123456789", expiresAt: NOW + 60_000 }));
+    const urls: string[] = [];
+    const f = (async (url: string | URL | Request) => { urls.push(String(url)); return new Response("{}", { status: 500 }); }) as typeof fetch;
+    const issuer = testOpenAIIssuer({ ORCIE_TEST_OPENAI_ISSUER: "http://127.0.0.1:4555" });
+    await freshChatGPTCredential(c, { fetch: f, ...(issuer ? { issuer } : {}), now: () => NOW });
+    expect(urls).toEqual(["https://auth.openai.com/oauth/token"]);
   });
   it("the code the CLI sends: client id to usercode; device id and user code to the poll; the exchange with OpenAI's verifier", async () => {
     const c = creds(); let polls = 0;
@@ -144,7 +171,7 @@ describe("device code (D49)", () => {
       return ok({ access_token: ACCESS, refresh_token: "rt_first_0123456789", id_token: ID });
     });
     const events: string[] = [];
-    const d = createDeviceSignIns({ credentials: c, fetch: iss.f, issuer: "http://issuer.fake", signinHost: "issuer.fake", minIntervalMs: 5, onEvent: (k) => events.push(k) });
+    const d = createDeviceSignIns({ credentials: c, fetch: iss.f, issuer: "http://issuer.fake", linkIssuer: "http://issuer.fake", signinHost: "issuer.fake", minIntervalMs: 5, onEvent: (k) => events.push(k) });
     const r = await d.start("s1");
     expect(r.ok && r.value.verificationUrl).toBe("http://issuer.fake/codex/device");
     const id = r.ok ? r.value.id : "";
@@ -166,7 +193,7 @@ describe("device code (D49)", () => {
     const c = creds(); let t = NOW; let down = true;
     const iss = fakeIssuer((b) => (b["device_auth_id"] ? (down ? Promise.reject(new TypeError("fetch failed")) : new Response("{}", { status: 403 })) : usercode()));
     const events: string[] = [];
-    const d = createDeviceSignIns({ credentials: c, fetch: iss.f, issuer: "http://issuer.fake", signinHost: "issuer.fake", minIntervalMs: 5, now: () => t, onEvent: (k) => events.push(k) });
+    const d = createDeviceSignIns({ credentials: c, fetch: iss.f, issuer: "http://issuer.fake", linkIssuer: "http://issuer.fake", signinHost: "issuer.fake", minIntervalMs: 5, now: () => t, onEvent: (k) => events.push(k) });
     const r = await d.start("s1"); const id = r.ok ? r.value.id : "";
     await new Promise((x) => setTimeout(x, 40));
     expect(d.status(id, "s1")).toBe("waiting"); down = false;
