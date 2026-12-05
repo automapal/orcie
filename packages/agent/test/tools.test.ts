@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -103,7 +104,7 @@ describe("mcp server process", () => {
   // Lead's ruling on 9f58cc3 (qa-security case): mcp.ts asks /decide itself before it runs exec, and refuses on any error
   // or missing answer, so exec fails closed even with Codex's hook config gone. Here nothing answers /decide (no hook, no
   // reachable service): exec must be refused and its command must never run. it.fails until mcp.ts makes that check.
-  it.fails("exec fails closed: with no /decide answer it is refused and the command never runs", async () => {
+  it("exec fails closed: with no /decide answer it is refused and the command never runs", async () => {
     const dir = mkdtempSync(join(tmpdir(), "orcie-exec-closed-"));
     const marker = join(dir, "ran");
     // A stand-in for exec-reaper (`<timeout> <command>`), so the case doesn't depend on the compiled helper.
@@ -122,6 +123,51 @@ describe("mcp server process", () => {
       expect(r.result?.isError ?? true).toBe(true);
     } finally { child.kill(); rmSync(dir, { recursive: true, force: true }); }
   }, 30_000);
+  // The lead's ruling: mcp.ts asks /decide itself before exec runs. A stand-in /decide records what it gets.
+  async function execVia(answer: (body: any) => { status: number; body: string }, hookToken = "hook-1") {
+    const dir = mkdtempSync(join(tmpdir(), "orcie-exec-decide-"));
+    const marker = join(dir, "ran");
+    const reaper = join(dir, "reaper"); writeFileSync(reaper, '#!/bin/sh\nexec /bin/sh -c "$2"\n'); chmodSync(reaper, 0o755);
+    const seen: Array<{ path: string; auth: string | undefined; body: any }> = [];
+    const svc = createServer((req, res) => { let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => {
+      const body = b ? JSON.parse(b) : undefined; seen.push({ path: req.url ?? "", auth: req.headers.authorization, body });
+      const a = req.url === "/decide" ? answer(body) : { status: 200, body: "{\"ok\":true}" };
+      res.writeHead(a.status, { "Content-Type": "application/json" }); res.end(a.body); }); });
+    svc.listen(0, "127.0.0.1"); await once(svc, "listening");
+    const env: Record<string, string> = { PATH: process.env["PATH"]!, ORCIE_LOCAL_EXEC: "1", ORCIE_EXEC_REAPER: reaper, ORCIE_EXEC_CWD: dir,
+      ORCIE_TOOL_URL: "http://127.0.0.1:9/tool", ORCIE_TURN_TOKEN: "turn-1", AGENT_PORT: String((svc.address() as AddressInfo).port), ORCIE_HOOK_TOKEN: hookToken };
+    if (hookToken === "") delete env["ORCIE_HOOK_TOKEN"];
+    const child = spawn("node", [join(out, "mcp.js")], { env });
+    const lines: any[] = []; let buf = "";
+    child.stdout.on("data", (d) => { buf += d; let i; while ((i = buf.indexOf("\n")) >= 0) { lines.push(JSON.parse(buf.slice(0, i))); buf = buf.slice(i + 1); } });
+    const ask = async (m: object, n: number) => { child.stdin.write(JSON.stringify(m) + "\n"); while (lines.length < n) await new Promise((r) => setTimeout(r, 10)); return lines[n - 1]; };
+    try {
+      await ask({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } }, 1);
+      const r = await ask({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "exec", arguments: { command: `touch ${marker}` } } }, 2);
+      await new Promise((res) => setTimeout(res, 300));
+      return { r, ran: existsSync(marker), seen, text: r.result?.content?.[0]?.text as string };
+    } finally { child.kill(); svc.close(); rmSync(dir, { recursive: true, force: true }); }
+  }
+  it("exec asks /decide (hook token, its own call id, the tool's full name) and runs only on allow: true; then marks it finished", async () => {
+    const x = await execVia(() => ({ status: 200, body: JSON.stringify({ allow: true }) }));
+    expect(x.ran).toBe(true);
+    expect(x.r.result.isError).toBe(false);
+    const d = x.seen.find((s) => s.path === "/decide")!;
+    expect(d.auth).toBe("Bearer hook-1");
+    expect(d.body).toMatchObject({ tool: "mcp__orcie__exec", input: { command: expect.stringContaining("touch ") } });
+    expect(d.body.id).toMatch(/^exec-[0-9a-f]{24}$/);
+    expect(x.seen.find((s) => s.path === "/posttool")?.body).toEqual({ id: d.body.id });
+  }, 30_000);
+  it("exec is refused, and never runs, on a deny (with its reason), an error status, a malformed answer, or no hook token", async () => {
+    const deny = await execVia(() => ({ status: 200, body: JSON.stringify({ allow: false, reason: "mcp__orcie__exec is not allowed for this agent" }) }));
+    expect(deny.ran).toBe(false); expect(deny.r.result.isError).toBe(true); expect(deny.text).toMatch(/not allowed for this agent/);
+    for (const bad of [{ status: 401, body: "{\"error\":\"unauthorized\"}" }, { status: 500, body: "{\"allow\":true}" }, { status: 200, body: "not json" }, { status: 200, body: "{\"allow\":\"true\"}" }, { status: 200, body: "{}" }]) {
+      const x = await execVia(() => bad);
+      expect(x.ran, JSON.stringify(bad)).toBe(false); expect(x.r.result.isError).toBe(true);
+    }
+    const none = await execVia(() => ({ status: 200, body: JSON.stringify({ allow: true }) }), "");
+    expect(none.ran).toBe(false); expect(none.seen).toHaveLength(0); expect(none.text).toMatch(/no decision service/);
+  }, 60_000);
 });
 
 describe("queued turns (F6)", () => {

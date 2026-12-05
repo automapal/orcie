@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
 import { EXEC_TOOL, killAll, runExec } from "./exec.js";
 import { TOOLS } from "./tools.js";
@@ -14,6 +15,34 @@ const execCwd = process.env["ORCIE_EXEC_CWD"] || process.cwd();
 // back to the group kill that a setsid child escapes.
 const reaper = process.env["ORCIE_EXEC_REAPER"] || undefined;
 const offered = localExec ? [...TOOLS, EXEC_TOOL] : TOOLS;
+// The agent service's hook endpoint for this turn (port and per-turn hook token, passed by the Codex runner).
+const hookPort = process.env["AGENT_PORT"] ?? "";
+const hookToken = process.env["ORCIE_HOOK_TOKEN"] ?? "";
+const EXEC_DECIDE_TIMEOUT_MS = 10_000;
+
+/**
+ * Exec asks /decide itself before it runs (lead's ruling, 2026-12-05), so it fails closed even if Codex's hook config is
+ * lost or a Codex update stops hooking MCP calls. Anything but a 200 with `allow: true` refuses: no port or token, an error,
+ * a timeout, a malformed answer. Returns why not, or undefined when allowed. The hook (when it fires) sends the same call to
+ * /decide under Codex's own call id; /decide only records the call as in flight, so the second ask counts nothing twice.
+ */
+async function execRefusal(args: unknown, id: string): Promise<string | undefined> {
+  if (!/^\d{1,5}$/.test(hookPort) || hookToken === "") return "exec is not available: no decision service in this turn";
+  try {
+    const r = await fetch(`http://127.0.0.1:${hookPort}/decide`, { method: "POST", headers: { Authorization: `Bearer ${hookToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ tool: `mcp__orcie__${EXEC_TOOL.name}`, input: args, id }), signal: AbortSignal.timeout(EXEC_DECIDE_TIMEOUT_MS) });
+    if (r.status !== 200) return "exec refused: the decision service did not answer";
+    const j = (await r.json()) as { allow?: unknown; reason?: unknown };
+    if (j.allow === true) return undefined;
+    return typeof j.reason === "string" && j.reason !== "" ? `exec refused: ${j.reason.slice(0, 200)}` : "exec refused";
+  } catch {
+    return "exec refused: the decision service did not answer";
+  }
+}
+/** Marks the call finished at the service (best effort; the turn's end clears it anyway). */
+function execDone(id: string) {
+  void fetch(`http://127.0.0.1:${hookPort}/posttool`, { method: "POST", headers: { Authorization: `Bearer ${hookToken}`, "Content-Type": "application/json" }, body: JSON.stringify({ id }), signal: AbortSignal.timeout(EXEC_DECIDE_TIMEOUT_MS) }).catch(() => undefined);
+}
 for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => { killAll(); process.exit(0); });
 process.on("exit", killAll);
 
@@ -43,7 +72,11 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     case "tools/call": {
       const name = String(m.params?.["name"] ?? "");
       if (localExec && name === EXEC_TOOL.name) {
+        const id = `exec-${randomBytes(12).toString("hex")}`;
+        const why = await execRefusal(m.params?.["arguments"], id);
+        if (why) return send({ id: m.id, result: { content: [{ type: "text", text: why }], isError: true } });
         const r = process.platform === "linux" && !reaper ? { text: "exec is not available: its process reaper is missing", isError: true } : await runExec(m.params?.["arguments"], { cwd: execCwd, ...(reaper ? { reaper } : {}) });
+        execDone(id);
         return send({ id: m.id, result: { content: [{ type: "text", text: r.text }], isError: r.isError } });
       }
       if (!TOOLS.some((t) => t.name === name)) return send({ id: m.id, error: { code: -32602, message: "unknown tool" } });

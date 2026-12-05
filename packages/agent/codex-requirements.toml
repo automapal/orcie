@@ -1,0 +1,12 @@
+# Codex's enforced system layer for the Codex agent image (row P): installed root-owned at /etc/codex/requirements.toml,
+# so the agent (another uid) can't change it. The runner's --ignore-user-config skips $CODEX_HOME/config.toml, but not this;
+# system-layer hooks need no trust entry, and a hooks.json planted in $CODEX_HOME doesn't run (measured, Codex 0.174).
+# The hook is the same as Claude's (managed-settings.json): any non-zero exit becomes 2, because Codex, like Claude Code,
+# treats exit 1 as "don't block". Its timeout is well above the hook's own 10 s limit: Codex fails open on a hook timeout.
+# The exec tool asks /decide itself as well (mcp.ts), so exec stays closed even if this file is ever lost.
+[[hooks.PreToolUse]]
+matcher = ".*"
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "node /app/dist/pretool-hook.js || exit 2"
+timeout = 30

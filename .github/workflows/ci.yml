@@ -182,6 +182,17 @@ jobs:
             && { echo "user namespaces are now allowed in the hardened container: re-check Codex's sandbox (row P)" >&2; exit 1; }
           echo "$out" | grep -q "Operation not permitted" || { echo "unshare failed for another reason: $out" >&2; exit 1; }
 
+      # Last, because it installs a system-wide hook that would change the cases above.
+      - name: Build the hook and MCP server the system-hook cases run
+        run: npm run -s build
+      - name: The image's hook layout (root-owned /etc/codex/requirements.toml); every call reaches /decide, never skip
+        run: |
+          sudo tools/install-codex-requirements.sh "$PWD/packages/agent/dist"
+          cd packages/agent
+          CODEX_SYSTEM_HOOK=1 npx vitest run test/codex-system-hook.test.ts --reporter=verbose 2>&1 | tee /tmp/codex-syshook.log
+          test "${PIPESTATUS[0]}" -eq 0 || exit 1
+          grep -qE "Tests +3 passed" /tmp/codex-syshook.log || { echo "expected exactly 3 passing system-hook cases" >&2; exit 1; }
+          if grep -qiE "skipped" /tmp/codex-syshook.log; then echo "a system-hook case was skipped" >&2; exit 1; fi
   release-package:
     name: Release package check
     runs-on: ubuntu-24.04
