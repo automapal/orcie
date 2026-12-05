@@ -32,7 +32,7 @@ export function parseCreateAgent(raw: unknown, providerIds: readonly string[], h
   const { name, providerId, model, resources, web, browser } = o;
   if (web !== undefined && typeof web !== "boolean") return { ok: false, error: "web must be true or false" };
   if (browser !== undefined && typeof browser !== "boolean") return { ok: false, error: "browser must be true or false" };
-  if (browser === true && web !== true) return { ok: false, error: "the browser needs web access on", code: "needs_web" };
+  if (browser === true && web === false) return { ok: false, error: "the browser needs web access on", code: "needs_web" };
   const profile = o["profile"] === undefined ? undefined : parseProfile(o["profile"]);
   if (profile && !profile.ok) return profile;
   if (typeof name !== "string" || !AGENT_NAME_PATTERN.test(name) || name.trim() === "") return { ok: false, error: "name must be 1 to 40 letters, digits, spaces, _ or -" };

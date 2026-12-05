@@ -1,5 +1,6 @@
 import type { DeviceSignIns } from "../chatgpt-login.js";
 import { createBrowserOffNotice } from "../../domain/browser-off.js";
+import { createBrowserSidecars } from "../../domain/browser-sidecars.js";
 import { BROWSER_AVAILABLE } from "../../browser-flag.js";
 import type { Duplex } from "node:stream";
 import { browserStateOf, createBrowserHelp, screenshotOf } from "../../domain/browser-state.js";
@@ -44,7 +45,7 @@ import { acceptUpgrade, refuseUpgrade, type WsConn } from "./ws.js";
 import { RfbClientFilter, RfbRefused } from "../../domain/rfb-filter.js";
 import { AGENT_MODELS, WEB_MEMORY_MB, AGENT_NAME_PATTERN, PROFILE_LIMITS, EXTERNAL_BASE, EXTERNAL_LIMITS, PEER_LIMITS } from "@orcie/contract";
 import { agentNameKey, isReservedAgentName, parseAddMember, parseCreateAgent, parseCreateRoom, parseUpdateAgent, parseUpdateRoom } from "../../domain/agents.js";
-import { createToolHandlers, type BrowserHelp } from "../../domain/agent-tools.js";
+import { agentPairResolver, createToolHandlers, type BrowserHelp } from "../../domain/agent-tools.js";
 import { createHiring, hireCapHit, type HireCaps } from "../../domain/hiring.js";
 import { createRouter, EXTERNAL_PROVIDER } from "../../domain/conversation-router.js";
 import { openSqliteAudit } from "../sqlite-audit.js";
@@ -140,6 +141,12 @@ export interface ServerOptions {
   readonly external?: { readonly host: string; readonly port: number };
   /** Whether agents may have a browser (B2). Defaults to BROWSER_AVAILABLE in browser-flag.ts; only tests pass true. */
   readonly browserAvailable?: boolean;
+  /** D62: at most this many browser sidecars at once (default 10; free memory may allow fewer). */
+  readonly browserMax?: number;
+  /** D62: a sidecar idle this long is removed (default 10 minutes; `ORCIE_BROWSER_IDLE_MIN`). */
+  readonly browserIdleMs?: number;
+  /** D62: how long a turn waits for a starting sidecar's `state` answer before going on without it (default 20 s). */
+  readonly browserReadyMs?: number;
 }
 
 const BROWSER_HELD = { error: "the browser isn't available in this version yet", code: "browser_unavailable" } as const;
@@ -154,6 +161,8 @@ export interface RunningServer {
   stop(): Promise<void>;
   /** Waits for background work (the fake agent's replies). */
   idle(): Promise<void>;
+  /** Test seam (D62): one idle-stop pass over the browser sidecars at the clock's current time. */
+  browserSweep(): Promise<void>;
   /** The external agents' listener's base URL, when it runs. */
   readonly externalUrl: string | null;
   /** Test seam: the peer link (C2). */
@@ -298,6 +307,38 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   /** Whether the sidecar last reported itself running (from its `state` answer). */
   const browserRunning = new Map<string, boolean>();
   const browserOffNotice = createBrowserOffNotice({ store, audit, clock });
+  // D62 (QA on #113): the one-time migration switched web and the browser on for agents the owner never set. Each gets an audit
+  // row, and the owner one notice naming them, in HR's DM (else the first one's); marked told in the same start, so never again.
+  const d62 = store.d62Switched();
+  if (d62.length > 0) {
+    for (const a of d62) audit.record({ kind: "agent.profile_changed", agentId: a.id, detail: "web=true, browser=true (D62 default)" }, clock.now());
+    const names = d62.slice(0, 20).map((a) => a.name).join(", ") + (d62.length > 20 ? ` and ${d62.length - 20} more` : "");
+    const where = store.agents().find((a) => a.role === "hr")?.dmId ?? d62[0]!.dmId;
+    store.append({ conversationId: where, senderId: "system", senderName: "System", senderRole: "system",
+      text: `Web access and the browser are now on by default for every agent, so they were switched on for: ${names}. To switch either off for an agent, open its Profile.` });
+    store.d62Told(d62.map((a) => a.id));
+  }
+  // D62 part 2: the sidecar starts per turn and is removed after browserIdleMs idle; capacity by count and free memory.
+  /** Help requests the sidecar reports open (from its `state` answer): the sidecar is in use. */
+  const browserHelpOpen = new Map<string, boolean>();
+  const noSidecars = { startBrowser: async () => { throw new Error("no containers"); }, removeBrowser: async () => undefined, browserControl: async () => undefined, freeMemoryMb: async () => undefined };
+  const sidecars = createBrowserSidecars({
+    port: opts.containers ?? noSidecars, clock,
+    ...(opts.browserMax !== undefined ? { max: opts.browserMax } : {}),
+    ...(opts.browserIdleMs !== undefined ? { idleMs: opts.browserIdleMs } : {}),
+    ...(opts.browserReadyMs !== undefined ? { readyMs: opts.browserReadyMs } : {}),
+    busy: (agentId) => [...liveViews.values()].some((v) => v.agentId === agentId) || browserHolder.get(agentId) === "owner" || browserHelpOpen.get(agentId) === true,
+    onOff: (agentId, off) => { browserOffNotice(agentId, off); },
+    onNoCapacity: (agentId) => {
+      const a = store.agent(agentId);
+      audit.record({ kind: "browser.no_capacity", agentId, detail: "no room for another browser; the turn went on without it" }, clock.now());
+      if (a) store.append({ conversationId: a.dmId, senderId: "system", senderName: "System", senderRole: "system",
+        text: `${a.name} is working without its browser for now: there's no room for another browser on this computer while the others are in use (no_capacity). It gets its browser again as soon as one is free.` });
+    },
+    onStatus: (agentId) => publishBrowserStatus(agentId),
+  });
+  const sidecarSweep = setInterval(() => { void sidecars.sweep().catch(() => undefined); }, 30_000);
+  sidecarSweep.unref();
   opts.containers?.useBrowserOff?.((agentId, off) => {
     browserOffNotice(agentId, off);
     const before = browserKeptOff.get(agentId);
@@ -501,13 +542,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       return JSON.stringify({ used: true });
     },
   };
-  const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring, reminders, browserHelp, requestTools, vaultTools);
+  const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring, reminders, browserHelp, requestTools, vaultTools,
+    agentPairResolver(store, EXTERNAL_PROVIDER));
   // An agent as the API shows it: its live status from the router and the time of its last reply.
   /** D58(d), D62: the agent's browser as the page shows it (contract AgentBrowserStatus). */
   const browserStatusOf = (a: AgentRow): AgentBrowserStatus | undefined => {
     if (a.providerId === EXTERNAL_PROVIDER) return undefined;
-    if (!browserAvailable || !a.browser) return "off";
-    return browserKeptOff.get(a.id) ?? (browserRunning.get(a.id) ? "running" : "stopped");
+    if (!browserAvailable || !a.browser || opts.containers?.hasBrowser?.(a.id) === false) return "off";
+    return sidecars.status(a.id);
   };
   const publishBrowserStatus = (agentId: string) => {
     const a = store.agent(agentId);
@@ -550,7 +592,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   })().catch((e: unknown) => { console.error("provider sign-in check failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => { checking = undefined; }));
   const providerPoll = setInterval(() => { void checkProviders(); }, 3000);
   providerPoll.unref();
-  const router = createRouter({ store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, reminders, control, activity, turns, providerSignedOut,
+  const router = createRouter({ store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? (agentId) => (opts.containers!.hasBrowser?.(agentId) === false ? Promise.resolve({ ok: false, release: () => undefined }) : sidecars.lease(agentId)) : undefined, reminders, control, activity, turns, providerSignedOut,
     // V 1b (07.3): every grantable secret, opened as each turn starts; a vault error fails the turn rather than skip redaction.
     redactionFor: (id) => vault?.redactionSecrets(id) ?? [],
     containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
@@ -610,6 +652,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const { running, ...state } = st;
     if ((browserRunning.get(agentId) ?? false) !== running) { browserRunning.set(agentId, running); publishBrowserStatus(agentId); }
     setHolder(agentId, state.holder);
+    browserHelpOpen.set(agentId, state.helpPending === true);
     const j = JSON.stringify(state);
     if (lastBrowser.get(agentId) === j) return;
     lastBrowser.set(agentId, j);
@@ -1436,7 +1479,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
               const n = router.pauseAll(); // flag first, so nothing new starts while the running turns are cancelled
               audit.record({ kind: "pause.on", detail: `cancelled ${n} running turn(s)` }, clock.now());
               // Browsers stop while paused (backend on 6709669); the next turn after resuming starts them again.
-              for (const x of store.agents()) if (x.browser && opts.containers) void opts.containers.stopBrowser(x.id);
+              for (const x of store.agents()) if (x.browser && opts.containers) void sidecars.remove(x.id);
             } else {
               audit.record({ kind: "pause.off", detail: "resumed" }, clock.now());
               router.resumeAll();
@@ -1495,7 +1538,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             if (on) {
               const n = router.pauseAgent(a.id);
               audit.record({ kind: "agent.pause", agentId: a.id, detail: `cancelled ${n} running turn(s)` }, clock.now());
-              if (a.browser && opts.containers) void opts.containers.stopBrowser(a.id);
+              if (a.browser && opts.containers) void sidecars.remove(a.id);
             } else {
               audit.record({ kind: "agent.resume", agentId: a.id, detail: "resumed" }, clock.now());
               router.wakeAgent(a.id);
@@ -1721,7 +1764,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           // The browser sidecar starts or goes with the switch; the agent's container is recreated with or without its socket.
           if (updated.browser !== before.browser && opts.containers) {
             router.stop(updated.id);
-            const p = opts.containers.ensure(updated.id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
+            const p = sidecars.reset(updated.id).then(() => opts.containers!.ensure(updated.id)).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
             pending.add(p);
           }
           return send(res, 200, agentView(updated));
@@ -2119,9 +2162,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     newSignInLink: () => mintSignInLink(),
     pendingSignInLinks: () => signInTokens.size,
     async idle() { do { while (pending.size > 0) await Promise.allSettled([...pending]); await router.idle(); } while (pending.size > 0); },
+    browserSweep: () => sidecars.sweep(),
     async stop() {
       for (const d of deviceSignIns.values()) d.close();
-      clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(providerPoll); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
+      clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(providerPoll); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
       clearInterval(reminderTimer); clearInterval(fileSweep);
       await peers?.stop();
       peerStore.close();

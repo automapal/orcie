@@ -49,8 +49,8 @@ describe("browser routes (B3)", () => {
     const { sc, call } = await boot();
     // features.browser follows browserAvailable (BROWSER_AVAILABLE), never an agent's own browser switch.
     expect(((await (await call("GET", "/api/session")).json()) as { features: { browser: boolean } }).features.browser).toBe(true);
-    await call("POST", "/api/agents", { name: "Cy", providerId: "fake" });
-    expect((await call("GET", "/api/agents/cy/browser")).status).toBe(409); // browser_off: not on
+    await call("POST", "/api/agents", { name: "Cy", providerId: "fake", browser: false });
+    expect((await call("GET", "/api/agents/cy/browser")).status).toBe(409); // browser_off: the owner hired it with the browser off
     expect((await call("PATCH", "/api/agents/cy", { web: true, browser: true })).status).toBe(200);
     const v = await (await call("GET", "/api/agents/cy/browser")).json() as Record<string, unknown>;
     expect(v).toEqual({ agentId: "cy", running: true, active: false, holder: "agent", since: new Date(1_700_000_000_000).toISOString(), helpPending: false, host: "example.com", title: "Bank evil login", session: 3 });

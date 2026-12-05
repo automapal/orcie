@@ -14,12 +14,12 @@ let dir = ""; let srv: RunningServer | undefined;
 afterEach(async () => { await srv?.stop(); srv = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); });
 
 describe("browser sidecar lifecycle", () => {
-  it("is passed to the runtime only with the switch on, with its own storage outside the agent's; pause stops it", async () => {
+  it("is passed to the runtime only with the switch on, with its own storage outside the agent's; pause removes it", async () => {
     dir = mkdtempSync(join(tmpdir(), "orcie-br-"));
     const credentials = openFileCredentials(dir, "default"); credentials.put("provider", "claude", "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz");
     const runtime = new FakeRuntime();
     const stopped: string[] = [];
-    (runtime as any).stopBrowser = async (id: string) => { stopped.push(id); };
+    (runtime as any).removeBrowser = async (id: string) => { stopped.push(id); }; // D62: removed, never paused
     const containers = createAgentContainers({ runtime, credentials, image: "orcie-agent:1", dataDir: dir, browser: { image: "orcie-browser:1", seccompProfile: "/opt/x/chromium.json" } });
     const providers = createProviderRegistry();
     providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token, fetch: (async () => new Response("")) as unknown as typeof fetch }));
@@ -28,7 +28,8 @@ describe("browser sidecar lifecycle", () => {
     const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
     const csrf = (await (await fetch(`${srv.url}/api/session`, { headers: { cookie } })).json() as any).csrfToken;
     const call = (method: string, path: string, body: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, body: JSON.stringify(body) });
-    await call("POST", "/api/agents", { name: "Cy", providerId: "claude", model: "sonnet" });
+    // D62: on by default; the owner's hire with the browser off gives no sidecar.
+    await call("POST", "/api/agents", { name: "Cy", providerId: "claude", model: "sonnet", browser: false });
     await srv.idle();
     expect(runtime.specs.get("cy")!.browser).toBeUndefined();
     await call("PATCH", "/api/agents/cy", { web: true, browser: true });

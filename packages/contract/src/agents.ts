@@ -70,14 +70,15 @@ export interface AgentView {
   /** Always present; "" fields when unset (manager "" = reports to the owner). */
   readonly org: AgentOrg;
   /**
-   * Web search and page reading (agent-browser design B1). Off by default for every agent; only the owner turns it on
-   * (POST or PATCH /api/agents), never HR. It gives the agent the open internet (no egress filtering in v1); from the first web
+   * Web search and page reading (agent-browser design B1). D62: on by default for every container agent, HR included (an
+   * external agent has none); only the owner switches it (POST or PATCH /api/agents), never HR, and the owner's off is kept
+   * across upgrades. It gives the agent the open internet (no egress filtering in v1); from the first web
    * call in a turn, the rest of that turn is handled as untrusted input.
    */
   readonly web: boolean;
   /**
-   * Its own browser (agent-browser B2): a real Chromium with a persistent profile, in a sidecar container of its own. Off by
-   * default; owner only (POST or PATCH), never HR. Needs `web` (both mean the open internet): turning it on while `web` is off
+   * Its own browser (agent-browser B2): a real Chromium with a persistent profile, in a sidecar container of its own. D62: on
+   * by default like `web`; owner only (POST or PATCH), never HR. Needs `web` (both mean the open internet): turning it on while `web` is off
    * is refused with 400 `needs_web`, and turning `web` off turns it off. Every browser call taints the rest of the turn, like a
    * web call. Turning it on or off restarts the agent's container (its storage stays).
    * While a build holds the browser back (server `browser-flag.ts`), turning it on is refused with 409 `browser_unavailable`.

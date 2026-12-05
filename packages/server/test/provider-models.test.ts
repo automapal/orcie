@@ -72,7 +72,7 @@ describe("P0 over HTTP", () => {
     expect(await code(await call("PATCH", `/api/agents/${ada.id}`, { providerId: "claude", web: true }))).toEqual([400, "provider_fixed"]);
     expect(await code(await call("PUT", `/api/agents/${ada.id}/resources`, { providerId: "openai", model: "opus" }))).toEqual([400, "provider_fixed"]);
     const after = ((await (await call("GET", "/api/agents")).json()) as { agents: Array<{ id: string; providerId: string; model: string; web: boolean }> }).agents.find((a) => a.id === ada.id)!;
-    expect([after.providerId, after.model, after.web]).toEqual(["claude", "opus", false]);
+    expect([after.providerId, after.model, after.web]).toEqual(["claude", "opus", true]); // D62: web on by default, and the refused PATCH changed nothing
   });
 
   it("a shipped provider that isn't set up on this server gets provider_not_signed_in, not unknown providerId (QA on ebc7600)", async () => {

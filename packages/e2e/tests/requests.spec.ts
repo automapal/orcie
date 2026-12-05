@@ -40,7 +40,7 @@ async function signIn(r: APIRequestContext) {
 const made: Agent[] = [];
 async function hire(r: APIRequestContext, web = false): Promise<Agent> {
   const name = `Req${uniq()}`;
-  const res = await r.post("/api/agents", { data: { name, providerId: "fake", ...(web ? { web: true } : {}) }, headers: { [CSRF]: csrf } });
+  const res = await r.post("/api/agents", { data: { name, providerId: "fake", web }, headers: { [CSRF]: csrf } });
   expect(res.status(), await res.text()).toBe(201);
   const a = (await res.json()) as Agent;
   made.push(a);

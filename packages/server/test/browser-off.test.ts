@@ -47,7 +47,9 @@ describe("browser off at start (D58(d))", () => {
     await c.ensure("ada");
     browserOn = false;
     await c.ensure("ada");
-    expect(seen).toEqual([["ada", { code: "wrong_profile", removal: "removed" }], ["ada", undefined]]);
+    // D62: a clean ensure says nothing any more (the sidecar starts per turn and clears its own mark), so a start_failed
+    // notice isn't reset by every turn's ensure.
+    expect(seen).toEqual([["ada", { code: "wrong_profile", removal: "removed" }]]);
     expect(specs.map((s) => s.browser !== undefined)).toEqual([true, true, false]);
   });
 });

@@ -49,7 +49,8 @@ test.describe("B2 on: the owner can switch an agent's browser on and off", () =>
 
   test("a member, even approved, can't switch an agent's browser on, and the agent stays off", async ({ request, playwright }) => {
     const name = `Brw${letters()}`;
-    const r = await request.post("/api/agents", { data: { name, providerId: "fake", web: true }, headers: { [CSRF]: csrf } });
+    // D62: on by default, so the owner hires this one with it off.
+    const r = await request.post("/api/agents", { data: { name, providerId: "fake", web: true, browser: false }, headers: { [CSRF]: csrf } });
     expect(r.status(), await r.text()).toBe(201);
     const a = (await r.json()) as { id: string; name: string };
     made.push(a);

@@ -3,6 +3,9 @@ import { timingSafeEqual, createHash, randomBytes } from "node:crypto";
 import { validModel, validSession, validSystem, type Runner } from "./claude.js";
 import { createModelTunnel } from "./model-tunnel.js";
 
+/** The server's id for this container's start (docker-runtime's readiness wait); only shapes like a hex id are echoed. */
+const RUN_ID = /^[a-f0-9]{16,64}$/.test(process.env["ORCIE_RUN_ID"] ?? "") ? process.env["ORCIE_RUN_ID"] : undefined;
+
 const MAX_BODY = 1024 * 1024;
 const MAX_TURNS = 4;
 const MAX_QUEUED = 64; // turns waiting for a free slot; beyond this the service says busy
@@ -55,7 +58,9 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
   return createServer(async (req, res) => {
     const json = (code: number, body: object) => { res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }); res.end(JSON.stringify(body)); };
     const path = (req.url ?? "").split("?")[0];
-    if (req.method === "GET" && path === "/health") return json(200, { ok: true });
+    // `run`: the id the server gave this container's start (ORCIE_RUN_ID), so its readiness wait knows the answer is from the
+    // container it just started and not a leftover on the same port (QA on B). Not a secret.
+    if (req.method === "GET" && path === "/health") return json(200, { ok: true, ...(RUN_ID ? { run: RUN_ID } : {}) });
     // D46: the CLI's model calls, with the turn's model key (checked inside); /modelbody and /modelresponse need the agent token.
     const mm = /^\/model\/([a-z]+)(\/.*)$/.exec(path ?? "");
     if (mm && opts.port !== undefined) return tunnel.request(req, res, mm[1]!, (req.url ?? "").slice(`/model/${mm[1]}`.length));
