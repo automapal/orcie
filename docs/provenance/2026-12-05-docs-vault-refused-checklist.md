@@ -1,0 +1,1 @@
+- 2026-12-05, `automapal-lead`: `vault.refused` audit item on the vault switch-on checklist in ARCHITECTURE §6, from QA's review of #68 in #automapal. Own work, no outside source.
