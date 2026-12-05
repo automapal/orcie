@@ -1,6 +1,6 @@
 // QA, D49 (request #7): the four P1 checks for "OpenAI agents sign in only with a ChatGPT account, by device code".
 // Black-box over HTTP where possible, against the production issuer (https://auth.openai.com, no test host override); only
-// fetch is faked. They go in as it.fails before the adapter (PR #21) lands; whoever merges it flips each one that passes.
+// fetch is faked. They went in as it.fails before the adapter (PR #21); flipped to it when it landed.
 //   1. The tokens stay on the server: never in a response, the audit or the data folder outside the CredentialStore.
 //   2. Where the tokens go: sign-in talks only to auth.openai.com; a refresh goes only to its token endpoint.
 //   3. The device-code flow: 2FA on each step, session-bound (404 elsewhere), 409 signin_in_progress, https link on
@@ -90,7 +90,7 @@ async function until(id: string, want: string) {
 interface Start { id: string; verificationUrl: string; userCode: string; expiresAt: string }
 
 describe("QA D49: OpenAI signs in with a ChatGPT account by device code only", () => {
-  it.fails("check 3: 2FA on every step, https link on auth.openai.com, one flow at a time, bound to its session, userCode once", async () => {
+  it("check 3: 2FA on every step, https link on auth.openai.com, one flow at a time, bound to its session, userCode once", async () => {
     // 2FA set up but not passed: refused on start, nothing sent to OpenAI.
     const n = outbound.length;
     expect((await call(unpassed, "POST", SIGNIN)).status).toBe(403);
@@ -137,7 +137,7 @@ describe("QA D49: OpenAI signs in with a ChatGPT account by device code only", (
     expect(disk).not.toContain(USER_CODE); expect(disk).not.toContain(DEVICE_ID);
   });
 
-  it.fails("check 1 and 2: a finished sign-in keeps the tokens on the server and talked only to auth.openai.com", async () => {
+  it("check 1 and 2: a finished sign-in keeps the tokens on the server and talked only to auth.openai.com", async () => {
     poll = 403; outbound.length = 0;
     const r = await call(owner, "POST", SIGNIN);
     expect(r.status).toBe(200);
@@ -162,7 +162,7 @@ describe("QA D49: OpenAI signs in with a ChatGPT account by device code only", (
     expect(outside()).toContain("provider.signed_in");
   });
 
-  it.fails("check 2: a refresh sends the refresh token to auth.openai.com/oauth/token and nowhere else", async () => {
+  it("check 2: a refresh sends the refresh token to auth.openai.com/oauth/token and nowhere else", async () => {
     const mod = (await import("../src/adapters/chatgpt-login.js" as string)) as {
       freshChatGPTCredential(c: unknown, o: { fetch: typeof fetch; now(): number }): Promise<string | undefined>;
     };
@@ -178,7 +178,7 @@ describe("QA D49: OpenAI signs in with a ChatGPT account by device code only", (
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
 
-  it.fails("check 4: no API-key path; PUT {apiKey} is 400 sign_in_with_chatgpt and stores nothing", async () => {
+  it("check 4: no API-key path; PUT {apiKey} is 400 sign_in_with_chatgpt and stores nothing", async () => {
     outbound.length = 0;
     const key = "sk-proj-qa0123456789abcdefghijklmn";
     const r = await call(owner, "PUT", "/api/providers/openai", { apiKey: key });
@@ -189,7 +189,7 @@ describe("QA D49: OpenAI signs in with a ChatGPT account by device code only", (
     expect(all).not.toContain(key);
   });
 
-  it.fails("a flow id of the right length with non-ASCII characters is 404, not a 500", async () => {
+  it("a flow id of the right length with non-ASCII characters is 404, not a 500", async () => {
     const r = await call(owner, "POST", SIGNIN); // a running flow, so the id comparison is reached
     expect(r.status).toBe(200);
     const st = (await r.json()) as Start;

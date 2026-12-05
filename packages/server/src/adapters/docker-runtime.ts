@@ -7,6 +7,10 @@ import { join } from "node:path";
 import { isValidId } from "@orcie/contract";
 import type { BrowserLiveStream, ContainerInfo, ContainerRuntime, ContainerSpec } from "../ports.js";
 
+// Every container we start gets a capped json-file log (QA, 2026-12-05): Docker keeps all output by default, so
+// an agent stuck in a noisy loop would fill the host disk. 3 files of 10 MB at most per container.
+export const LOG_LIMIT = ["--log-driver", "json-file", "--log-opt", "max-size=10m", "--log-opt", "max-file=3"] as const;
+
 /** Starts a long-running docker command with stdin and stdout as streams (the live view); injectable for tests. */
 export type Spawn = (argv: readonly string[]) => { stdin: NodeJS.WritableStream; stdout: NodeJS.ReadableStream; kill(): void; on(ev: "exit", fn: () => void): void };
 const cliSpawn: Spawn = (argv) => nodeSpawn("docker", [...argv], { stdio: ["pipe", "pipe", "ignore"] }) as unknown as ReturnType<Spawn>;
@@ -156,7 +160,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     await ensureEgress(b.image, user, net);
     if ((await exec(["volume", "inspect", vol])).code !== 0) await must(["volume", "create", "--label", label, vol]);
     await must([
-      "run", "--detach", "--init", "--name", sc, "--label", label, "--label", `${BROWSER_LABEL}=sidecar`, "--network", net,
+      "run", "--detach", "--init", ...LOG_LIMIT, "--name", sc, "--label", label, "--label", `${BROWSER_LABEL}=sidecar`, "--network", net,
       "--env", `ORCIE_EGRESS=${EGRESS_ALIAS}:3128`,
       "--user", user, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--security-opt", `seccomp=${b.seccompProfile}`,
       "--cpus", cpus, "--memory", "2048m", "--memory-swap", "2048m", "--pids-limit", String(BROWSER_PIDS_LIMIT),
@@ -178,7 +182,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     if (!(l.kind === "ours" && l.j.State?.Running === true && l.j.Image === want)) {
       if (l.kind === "ours") await must(["rm", "--force", egressName]);
       await must([
-        "run", "--detach", "--init", "--name", egressName, "--label", label, "--label", `${BROWSER_LABEL}=egress`,
+        "run", "--detach", "--init", ...LOG_LIMIT, "--name", egressName, "--label", label, "--label", `${BROWSER_LABEL}=egress`,
         "--user", user, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=16m",
         "--cpus", "1", "--memory", "256m", "--memory-swap", "256m", "--pids-limit", "64",
         "--restart", "unless-stopped",
@@ -285,7 +289,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
         await must([
           // --init (D39 rule 3): the agent service is the main process under Docker's init; if it dies the container ends, and the
           // service's end-of-turn sweep only runs under that init.
-          "run", "--detach", "--init", "--name", name, "--label", label, "--label", `${ENV_LABEL}=${envHmac}`, "--env-file", envFile,
+          "run", "--detach", "--init", ...LOG_LIMIT, "--name", name, "--label", label, "--label", `${ENV_LABEL}=${envHmac}`, "--env-file", envFile,
           "--user", user, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
           "--cpus", cpus, "--memory", `${mem}m`, "--memory-swap", `${mem}m`, "--pids-limit", String(PIDS_LIMIT),
           // The root filesystem is read-only; scratch space is a size-limited tmpfs, and /data (the agent's storage) is the only other writable place.

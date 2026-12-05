@@ -17,7 +17,7 @@ Usage: ./orcie <command>
   status                                        show what is running
   signin                                        print a fresh one-time sign-in link
   2fa-reset                                     lost phone: remove the owner's 2FA and sign out everywhere
-  provider list | signin claude [--paste] | signin openai | remove claude|openai
+  provider list | signin claude [--paste] | signin openai [--browser] | remove claude|openai
   images [list | prune]                         list Orcie's images; prune removes other builds' (never one in use)
   uninstall                                     remove this install, step by step, asking before each (images, data, key)
   version                                       show which version this is

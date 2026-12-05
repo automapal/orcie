@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+// D49 (request #7): OpenAI signs in only with the owner's ChatGPT account, by device code from any browser. No API-key route.
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -9,125 +10,166 @@ import { FakeProvider } from "../src/adapters/fake-provider.js";
 import { createOpenAIProvider, openaiProviderKeys } from "../src/adapters/openai-provider.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { ownerSession } from "./browser-auth.js";
+import { base32Decode, codeAt } from "../src/domain/totp.js";
 
-const KEY = "sk-proj-0123456789abcdefghijklmn";
-let srv: RunningServer; let dir: string; let s: { cookie: string; csrf: string };
-let openai: number | "down" = 200; const upstream: string[] = [];
-const fakeFetch = (async (url: string | URL | Request, init?: RequestInit) => {
-  upstream.push(`${String(url)} ${new Headers(init?.headers).get("authorization") ?? ""}`);
-  if (openai === "down") throw new TypeError("fetch failed");
-  return new Response("{}", { status: openai });
+/** Signs in as the owner; enrols 2FA (first time) or passes it, so a second session can be the same owner's on another device. */
+let secret: Buffer | undefined; let step = Math.floor(Date.now() / 30_000);
+async function passedSession(url: string, d: string) {
+  const l = await fetch(`${url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(d, "service-token"), "utf8").trim()}` }, body: JSON.stringify({ as: "owner" }) });
+  let cookie = (l.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+  const csrfOf = async () => (await (await fetch(`${url}/api/session`, { headers: { cookie } })).json() as { csrfToken: string }).csrfToken;
+  const h = { "content-type": "application/json", cookie, "x-csrf-token": await csrfOf() };
+  let r: Response;
+  if (!secret) {
+    const e = await (await fetch(`${url}/api/2fa/enroll`, { method: "POST", headers: h, body: "{}" })).json() as { secret: string };
+    secret = base32Decode(e.secret);
+    r = await fetch(`${url}/api/2fa/confirm`, { method: "POST", headers: h, body: JSON.stringify({ code: codeAt(secret, step) }) });
+  } else r = await fetch(`${url}/api/2fa/verify`, { method: "POST", headers: h, body: JSON.stringify({ code: codeAt(secret, ++step) }) }); // a code not used yet
+  if (r.status !== 200 && r.status !== 204) throw new Error(`2fa: ${r.status}`);
+  cookie = (r.headers.get("set-cookie") ?? "").split(";")[0] ?? cookie;
+  return { cookie, csrf: await csrfOf() };
+}
+
+const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
+const ACCESS = `eyJhbGciOiJub25lIn0.${b64({ exp: Math.floor(Date.now() / 1000) + 3600, "https://api.openai.com/auth": { chatgpt_account_id: "acct_123" } })}.sig0123456789`;
+const REFRESH = "rt_secret_0123456789abcdef";
+const USER_CODE = "WXYZ-1234";
+/** The fake OpenAI: usercode, then the token poll answers `poll` (403 = still waiting), then the code exchange. */
+let poll: number = 403; let usercode: number = 200; const calls: string[] = [];
+const issuer = (async (url: string | URL | Request, init?: RequestInit) => {
+  const u = String(url);
+  if (!u.startsWith("http://issuer.fake/")) return fetch(url, init);
+  calls.push(u.replace("http://issuer.fake", ""));
+  const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status });
+  if (u.endsWith("/api/accounts/deviceauth/usercode")) return usercode === 200 ? json({ device_auth_id: "dev_abc", user_code: USER_CODE, interval: "0" }) : json({}, usercode);
+  if (u.endsWith("/api/accounts/deviceauth/token")) return poll === 200 ? json({ authorization_code: "ac_1", code_challenge: "x", code_verifier: "v".repeat(43) }) : json({}, poll);
+  if (u.endsWith("/oauth/token")) return json({ access_token: ACCESS, refresh_token: REFRESH });
+  return json({}, 404);
 }) as typeof fetch;
 
+let srv: RunningServer; let dir: string; let s: { cookie: string; csrf: string }; let other: { cookie: string; csrf: string };
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "pk-"));
   const credentials = openFileCredentials(dir, "default");
   const reg = createProviderRegistry();
   reg.register(new FakeProvider());
   reg.register(createOpenAIProvider({ runtime: new FakeRuntime(), credentials, agentToken: () => undefined }));
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers: reg, credentials, providerKeys: { openai: openaiProviderKeys(credentials, fakeFetch, "http://api.fake") } });
-  s = await ownerSession(srv.url, dir, true); // 2FA set up and passed: the routes need it (a3e33cf)
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers: reg, credentials,
+    providerKeys: { openai: openaiProviderKeys(credentials, { fetch: issuer, issuer: "http://issuer.fake", linkIssuer: "http://issuer.fake", signinHost: "issuer.fake", minIntervalMs: 20 }) } });
+  s = await passedSession(srv.url, dir); // 2FA set up and passed: the routes need it
 });
 afterAll(async () => { await srv.stop(); rmSync(dir, { recursive: true, force: true }); });
 
-const call = (method: string, path: string, body?: unknown, auth = true, csrf = true) => fetch(`${srv.url}${path}`, {
-  method, headers: { "content-type": "application/json", ...(auth ? { cookie: s.cookie } : {}), ...(csrf ? { "x-csrf-token": s.csrf } : {}) },
+type Who = { cookie: string; csrf: string } | null;
+const call = (method: string, path: string, body?: unknown, who: Who = s, csrf = true) => fetch(`${srv.url}${path}`, {
+  method, headers: { "content-type": "application/json", ...(who ? { cookie: who.cookie } : {}), ...(who && csrf ? { "x-csrf-token": who.csrf } : {}) },
   ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
 });
 const list = async () => ((await (await call("GET", "/api/providers")).json()) as { providers: unknown[] }).providers;
-const auditText = () => readdirSync(dir, { recursive: true }).map((f) => { try { return readFileSync(join(dir, String(f))).toString("latin1"); } catch { return ""; } }).join("\n");
+const status = async (id: string, who: Who = s) => { const r = await call("GET", `/api/providers/openai/signin/${id}`, undefined, who); return r.status === 200 ? ((await r.json()) as { status: string }).status : r.status; };
+const until = async (id: string, want: string) => { for (let i = 0; i < 100; i++) { if ((await status(id)) === want) return; await new Promise((r) => setTimeout(r, 20)); } throw new Error(`never ${want}`); };
+/** Everything outside the CredentialStore, where the tokens belong. */
+const outsideCredentials = () => readdirSync(dir, { recursive: true }).map(String).filter((f) => !f.startsWith("credentials")).map((f) => { try { return readFileSync(join(dir, f)).toString("latin1"); } catch { return ""; } }).join("\n");
 
-describe("PUT/DELETE /api/providers/:id (P1, plan row P)", () => {
+describe("OpenAI sign-in from the web: ChatGPT device code only (D49)", () => {
   it("owner only, with the CSRF token", async () => {
-    expect((await call("PUT", "/api/providers/openai", { apiKey: KEY }, false, false)).status).toBe(401);
-    expect((await call("PUT", "/api/providers/openai", { apiKey: KEY }, true, false)).status).toBe(403);
-    expect(upstream).toEqual([]);
+    expect((await call("POST", "/api/providers/openai/signin", undefined, null)).status).toBe(401);
+    expect((await call("POST", "/api/providers/openai/signin", undefined, s, false)).status).toBe(403);
+  });
+  it("no API key: PUT is refused with sign_in_with_chatgpt and stores nothing", async () => {
+    const r = await call("PUT", "/api/providers/openai", { apiKey: "sk-proj-0123456789abcdefghijklmn" });
+    expect(r.status).toBe(400); expect(await r.json()).toMatchObject({ code: "sign_in_with_chatgpt" });
+    expect(await list()).toContainEqual({ id: "openai", signedIn: false });
   });
   it("unknown provider is 404; Claude-like providers sign in elsewhere", async () => {
-    expect(await (await call("PUT", "/api/providers/nope", { apiKey: KEY })).json()).toMatchObject({ code: "provider_unknown" });
-    const r = await call("PUT", "/api/providers/fake", { apiKey: KEY });
+    expect(await (await call("POST", "/api/providers/nope/signin")).json()).toMatchObject({ code: "provider_unknown" });
+    const r = await call("POST", "/api/providers/fake/signin");
     expect(r.status).toBe(400); expect(await r.json()).toMatchObject({ code: "sign_in_not_here" });
-    expect(upstream).toEqual([]);
   });
-  it("a badly formed key or body is bad_key and goes nowhere", async () => {
-    for (const b of [{ apiKey: "short" }, { apiKey: KEY, extra: 1 }, { key: KEY }, [KEY], "x"]) {
-      const r = await call("PUT", "/api/providers/openai", b);
-      expect(r.status, JSON.stringify(b)).toBe(400); expect(await r.json()).toMatchObject({ code: "bad_key" });
-    }
-    expect(upstream).toEqual([]);
-  });
-  it("rejected is 400 bad_key, unreachable is 502; nothing stored either way", async () => {
-    openai = 401; let r = await call("PUT", "/api/providers/openai", { apiKey: KEY });
-    expect(r.status).toBe(400); expect(await r.json()).toMatchObject({ code: "bad_key" });
-    openai = "down"; r = await call("PUT", "/api/providers/openai", { apiKey: KEY });
-    expect(r.status).toBe(502); expect(await r.json()).toMatchObject({ code: "provider_unreachable" });
-    expect(await list()).toContainEqual({ id: "openai", signedIn: false });
-  });
-  it("saves a key OpenAI accepts: one GET /v1/models; the key is in no response and no audit row", async () => {
-    upstream.length = 0; openai = 200;
-    const r = await call("PUT", "/api/providers/openai", { apiKey: KEY });
-    const text = await r.text();
+  it("start: the code and OpenAI's link, once; one flow at a time (409, even for its own session); another session gets 404", async () => {
+    calls.length = 0; poll = 403;
+    const r = await call("POST", "/api/providers/openai/signin");
     expect(r.status).toBe(200);
-    expect(JSON.parse(text)).toEqual({ id: "openai", signedIn: true, kind: "api_key" });
-    expect(text).not.toContain("sk-");
-    expect(upstream).toEqual([`http://api.fake/v1/models Bearer ${KEY}`]);
-    const l = await list();
-    expect(l).toContainEqual({ id: "openai", signedIn: true, kind: "api_key" });
-    expect(JSON.stringify(l)).not.toContain("sk-");
-    const audit = await (await call("GET", "/api/audit")).text();
-    expect(audit).not.toContain(KEY.slice(8));
+    const st = await r.json() as { id: string; verificationUrl: string; userCode: string; expiresAt: string };
+    expect(st).toMatchObject({ verificationUrl: "http://issuer.fake/codex/device", userCode: USER_CODE });
+    expect(st.id).toMatch(/^[A-Za-z0-9_-]{32,}$/); // 192 random bits
+    expect(Date.parse(st.expiresAt) - Date.now()).toBeGreaterThan(14 * 60_000);
+    expect(calls[0]).toBe("/api/accounts/deviceauth/usercode");
+    const again = await call("POST", "/api/providers/openai/signin");
+    expect(again.status).toBe(409); expect(await again.json()).toMatchObject({ code: "signin_in_progress" });
+    other = await passedSession(srv.url, dir); // the same owner, another device
+    expect(await status(st.id, other)).toBe(404);
+    // an id of the right length in characters but not in bytes: 404, not a 500 from the constant-time compare (QA)
+    expect(await status(encodeURIComponent("é".repeat(st.id.length)))).toBe(404);
+    expect((await call("DELETE", `/api/providers/openai/signin/${st.id}`, undefined, other)).status).toBe(404);
+    expect(await status(st.id)).toBe("waiting");
+    const poll1 = await (await call("GET", `/api/providers/openai/signin/${st.id}`)).text();
+    expect(poll1).toBe(JSON.stringify({ status: "waiting" })); // the status only: no code, no token
+    expect((await call("DELETE", `/api/providers/openai/signin/${st.id}`)).status).toBe(204);
+    expect(await status(st.id)).toBe(404);
   });
-  it("DELETE signs out: 204, the key is gone, the provider shows signed out", async () => {
-    const r = await call("DELETE", "/api/providers/openai");
-    expect(r.status).toBe(204);
+  it("after a reload (flow id lost): DELETE …/signin cancels this session's own flow; never another session's", async () => {
+    poll = 403;
+    const st = await (await call("POST", "/api/providers/openai/signin")).json() as { id: string };
+    expect((await call("DELETE", "/api/providers/openai/signin", undefined, other)).status).toBe(404);
+    expect(await status(st.id)).toBe("waiting");
+    expect((await call("DELETE", "/api/providers/openai/signin")).status).toBe(204);
+    expect(await status(st.id)).toBe(404);
+    expect((await call("DELETE", "/api/providers/openai/signin")).status).toBe(404);
+    const next = await call("POST", "/api/providers/openai/signin"); // not locked out
+    expect(next.status).toBe(200);
+    expect((await call("DELETE", `/api/providers/openai/signin/${(await next.json() as { id: string }).id}`)).status).toBe(204);
+  });
+  it("done: stored server-side, the provider shows ChatGPT; no code or token in any response, log, audit row or file outside the store", async () => {
+    poll = 403;
+    const st = await (await call("POST", "/api/providers/openai/signin")).json() as { id: string };
+    await new Promise((r) => setTimeout(r, 60));
+    expect(await status(st.id)).toBe("waiting");
+    poll = 200;
+    await until(st.id, "done");
+    expect(calls).toContain("/oauth/token");
+    const l = await list();
+    expect(l).toContainEqual({ id: "openai", signedIn: true, kind: "chatgpt" });
+    const audit = await (await call("GET", "/api/audit")).text();
+    expect(audit).toContain("provider.signin_started"); expect(audit).toContain("provider.signed_in");
+    const leaks = (t: string) => [REFRESH, ACCESS.split(".")[1]!, USER_CODE].filter((x) => t.includes(x));
+    expect(leaks(JSON.stringify(l))).toEqual([]); expect(leaks(audit)).toEqual([]); expect(leaks(outsideCredentials())).toEqual([]);
+    const store = readdirSync(join(dir, "credentials"), { recursive: true }).map(String).filter((f) => statSync(join(dir, "credentials", f)).isFile());
+    for (const f of store) expect(statSync(join(dir, "credentials", f)).mode & 0o777).toBe(0o600);
+  });
+  it("denied: OpenAI refuses; nothing stored; audited without the code", async () => {
+    expect((await call("DELETE", "/api/providers/openai")).status).toBe(204);
+    poll = 400;
+    const st = await (await call("POST", "/api/providers/openai/signin")).json() as { id: string };
+    await until(st.id, "denied");
     expect(await list()).toContainEqual({ id: "openai", signedIn: false });
-    expect(auditText()).not.toContain(KEY.slice(8));
+    expect(await (await call("GET", "/api/audit")).text()).toContain("provider.signin_denied");
+  });
+  it("OpenAI turned sign-in by code off: 503 device_code_unavailable pointing to the CLI; no other flow starts", async () => {
+    usercode = 404; calls.length = 0;
+    const r = await call("POST", "/api/providers/openai/signin");
+    expect(r.status).toBe(503);
+    const j = await r.json() as { code: string; error: string };
+    expect(j.code).toBe("device_code_unavailable"); expect(j.error).toMatch(/orcie provider signin openai --browser/);
+    expect(calls).toEqual(["/api/accounts/deviceauth/usercode"]);
+    usercode = 200;
+  });
+  it("DELETE /api/providers/openai signs out", async () => {
+    expect((await call("DELETE", "/api/providers/openai")).status).toBe(204);
+    expect(await list()).toContainEqual({ id: "openai", signedIn: false });
   });
 });
 
-// Plan row P (a3e33cf): a provider key decides where every Codex agent's conversation goes, so PUT and DELETE need the same check
-// as pairing: 2FA set up and passed. A server of its own, so the cases above keep their order. QA, it.fails until the routes check it.
-describe("PUT/DELETE /api/providers/:id need 2FA set up and passed (plan row P)", () => {
-  let srv2: RunningServer; let dir2: string; const up2: string[] = [];
-  let keys: ReturnType<typeof openaiProviderKeys>;
-  const ok = (async (url: string | URL | Request) => { up2.push(String(url)); return new Response("{}", { status: 200 }); }) as typeof fetch;
-  beforeAll(async () => {
-    dir2 = mkdtempSync(join(tmpdir(), "pk2fa-"));
-    const credentials = openFileCredentials(dir2, "default");
-    const reg = createProviderRegistry();
-    reg.register(createOpenAIProvider({ runtime: new FakeRuntime(), credentials, agentToken: () => undefined }));
-    keys = openaiProviderKeys(credentials, ok, "http://api.fake");
-    srv2 = await startServer({ port: 0, dataDir: dir2, testLogin: true, providers: reg, credentials, providerKeys: { openai: keys } });
-  });
-  afterAll(async () => { await srv2.stop(); rmSync(dir2, { recursive: true, force: true }); });
-  const call2 = (who: { cookie: string; csrf: string }, method: string, body?: unknown) => fetch(`${srv2.url}/api/providers/openai`, {
-    method, headers: { "content-type": "application/json", cookie: who.cookie, "x-csrf-token": who.csrf }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-  });
-  const state = async (who: { cookie: string; csrf: string }) => ((await (await fetch(`${srv2.url}/api/providers`, { headers: { cookie: who.cookie } })).json()) as { providers: { id: string; signedIn: boolean }[] }).providers.find((p) => p.id === "openai");
-
-  it("an owner without 2FA set up gets 403 2fa_required: nothing stored, nothing removed, no call to OpenAI", async () => {
-    const plain = await ownerSession(srv2.url, dir2, false);
-    const put = await call2(plain, "PUT", { apiKey: KEY });
-    expect(put.status).toBe(403); expect(await put.json()).toMatchObject({ code: "2fa_required" });
-    expect(up2).toEqual([]);
-    expect(await state(plain)).toMatchObject({ signedIn: false });
-    await keys.save(KEY); up2.length = 0; // a key saved by `orcie setup` on the machine
-    const del = await call2(plain, "DELETE");
-    expect(del.status).toBe(403); expect(await del.json()).toMatchObject({ code: "2fa_required" });
-    expect(await state(plain)).toMatchObject({ signedIn: true });
-  });
-  it("with 2FA set up, a session that has not passed it is refused; one that passed may save and remove the key", async () => {
-    await keys.remove(); up2.length = 0;
-    const passed = await ownerSession(srv2.url, dir2, true);
-    const notPassed = await ownerSession(srv2.url, dir2, false);
-    expect((await call2(notPassed, "PUT", { apiKey: KEY })).status).toBe(403);
-    expect(up2).toEqual([]);
-    expect(await state(passed)).toMatchObject({ signedIn: false });
-    const put = await call2(passed, "PUT", { apiKey: KEY });
-    expect(put.status).toBe(200); expect(up2).toEqual(["http://api.fake/v1/models"]);
-    expect((await call2(notPassed, "DELETE")).status).toBe(403);
-    expect(await state(passed)).toMatchObject({ signedIn: true });
-    expect((await call2(passed, "DELETE")).status).toBe(204);
-    expect(await state(passed)).toMatchObject({ signedIn: false });
+describe("the sign-in needs 2FA set up and passed on every step (D49)", () => {
+  it("an owner without 2FA, or a session that hasn't passed it: 403 2fa_required on start, poll, cancel and sign-out", async () => {
+    calls.length = 0;
+    const plain = await ownerSession(srv.url, dir, false);
+    for (const [m, p] of [["POST", "/api/providers/openai/signin"], ["GET", "/api/providers/openai/signin/x"], ["DELETE", "/api/providers/openai/signin/x"], ["DELETE", "/api/providers/openai/signin"], ["DELETE", "/api/providers/openai"]] as const) {
+      const r = await call(m, p, undefined, plain);
+      expect(r.status, `${m} ${p}`).toBe(403);
+      const j = await r.json() as { code?: string; error?: string };
+      expect(j.code ?? j.error).toBe("2fa_required");
+    }
+    expect(calls).toEqual([]);
   });
 });
