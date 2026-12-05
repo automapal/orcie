@@ -106,6 +106,35 @@ function open(url: string, headers: Record<string, string>): Promise<Client> {
 }
 const tick = (ms = 80) => new Promise((r) => setTimeout(r, ms));
 
+describe("RfbClientFilter: no data: URL frames (QA on #64 at 25287b2)", () => {
+  const setEnc = (encs: number[]) => { const m = Buffer.alloc(4 + 4 * encs.length); m[0] = 2; m.writeUInt16BE(encs.length, 2); encs.forEach((e, i) => m.writeInt32BE(e, 4 + 4 * i)); return m; };
+  const readEnc = (m: Buffer) => Array.from({ length: m.readUInt16BE(2) }, (_, i) => m.readInt32BE(4 + 4 * i));
+  const after = (m: Buffer) => { const f = new RfbClientFilter(() => false); f.push(HS); return f.push(m); };
+  it("drops TightPNG and every JPEG quality, fine-quality and subsampling pseudo-encoding; keeps the rest in order", () => {
+    // noVNC 1.7's list: Tight with quality 6 and compression 2, TightPNG, then the usual pseudo-encodings.
+    const asked = [7, -260, 1, 5, 2, 16, 0, -23 - 3, -256 + 2, -312, -307, -309, -224, -223, -239, -258, -261, -313, -314, -308, -512 + 60, -768 + 2];
+    const out = readEnc(after(setEnc(asked)));
+    expect(out).toEqual(asked.filter((e) => !(e === -260 || (e >= -32 && e <= -23) || (e >= -512 && e <= -412) || (e >= -768 && e <= -763))));
+    expect(out).toContain(7); // Tight stays: without a quality level it sends no JPEG
+    expect(out).not.toContain(-260);
+    for (const e of out) expect(e >= -32 && e <= -23).toBe(false);
+  });
+  it("edges of each range, and an unchanged list passes through as is", () => {
+    for (const e of [-32, -23, -512, -412, -768, -763, -260]) expect(readEnc(after(setEnc([0, e])))).toEqual([0]);
+    for (const e of [-33, -22, -513, -411, -769, -762, -259, -261]) expect(readEnc(after(setEnc([0, e])))).toEqual([0, e]);
+    const plain = setEnc([0, 1, 7, -223]);
+    expect(after(plain).equals(plain)).toBe(true);
+  });
+  it("a SetEncodings split across pushes is filtered once it is whole; the next message is untouched", () => {
+    const f = new RfbClientFilter(() => false); f.push(HS);
+    const m = Buffer.concat([setEnc([7, -26, 0]), FUR]);
+    const a = f.push(m.subarray(0, 9)), b = f.push(m.subarray(9));
+    const all = Buffer.concat([a, b]);
+    expect(readEnc(all)).toEqual([7, 0]);
+    expect(all.subarray(4 + 8).equals(FUR)).toBe(true);
+  });
+});
+
 describe("the live view over WebSocket (B3)", () => {
   it("refuses without a session, with a wrong Origin, for an unknown agent or a browser that is off", async () => {
     const { cookie, host, call } = await boot();

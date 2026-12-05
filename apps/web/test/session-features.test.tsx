@@ -5,7 +5,13 @@ import { describe, expect, it, vi } from "vitest";
 import { App } from "../src/App";
 import { Api } from "../src/api";
 
-class FakeES { onmessage = null; onerror = null; onopen = null; constructor(public url: string) {} close() { /* */ } }
+class FakeES {
+  static last: FakeES;
+  onmessage: ((e: { data: string }) => void) | null = null; onerror = null; onopen = null;
+  constructor(public url: string) { FakeES.last = this; }
+  close() { /* */ }
+  emit(o: unknown) { this.onmessage?.({ data: JSON.stringify(o) }); }
+}
 const base = { personId: "owner", displayName: "Owner", role: "owner", secondFactorPassed: true, csrfToken: "t" };
 
 function fakeApi(features: unknown) {
@@ -13,7 +19,8 @@ function fakeApi(features: unknown) {
     session: vi.fn(async () => (features === undefined ? base : { ...base, features })),
     conversations: vi.fn(async () => [{ id: "dm-echo", kind: "owner-dm", title: "echo", unread: 0, lastSeq: 0, lastMessageAt: null }]),
     messages: vi.fn(async () => []),
-    agents: vi.fn(async () => []),
+    agents: vi.fn(async () => [{ id: "a_echo", name: "echo", kind: "container", providerId: "fake", model: "m", status: "idle", dmId: "dm-echo", browser: true }]),
+    browserView: vi.fn(async () => ({ agentId: "a_echo", running: true, active: true, holder: "agent", since: "2026-12-05T10:00:00.000Z", helpPending: false, session: 1 })),
     people: vi.fn(async () => []),
     pauseState: vi.fn(async () => ({ paused: false })),
     requests: vi.fn(async () => ({ requests: [], openCount: 2 })),
@@ -25,9 +32,9 @@ function fakeApi(features: unknown) {
 
 describe("session features", () => {
   it("reads only a literal true as on", () => {
-    expect(Api.features(undefined as never)).toEqual({ requests: false, files: false });
-    expect(Api.features({ ...base, features: { requests: "true", files: 1 } } as never)).toEqual({ requests: false, files: false });
-    expect(Api.features({ ...base, features: { requests: true, files: true } } as never)).toEqual({ requests: true, files: true });
+    expect(Api.features(undefined as never)).toEqual({ requests: false, files: false, browser: false });
+    expect(Api.features({ ...base, features: { requests: "true", files: 1, browser: "yes" } } as never)).toEqual({ requests: false, files: false, browser: false });
+    expect(Api.features({ ...base, features: { requests: true, files: true, browser: true } } as never)).toEqual({ requests: true, files: true, browser: true });
   });
   it.each([["missing", undefined], ["off", { requests: false, files: false }]])("never calls /api/requests when the field is %s, and shows no bell", async (_n, f) => {
     const api = fakeApi(f);
@@ -52,5 +59,36 @@ describe("session features", () => {
     render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
     await waitFor(() => expect(api.requests).toHaveBeenCalledWith({ state: "open" }));
     expect(await screen.findByTestId("open-needs")).toBeTruthy();
+  });
+  it("B3: no browser button, panel or browser call while features.browser is off, even for an agent with browser on", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    const api = fakeApi({ requests: false, files: false, browser: false }) as unknown as Api & { browserView: ReturnType<typeof vi.fn> };
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} twoFactor={{ enrolled: true }} />);
+    await screen.findByTestId("chat-title");
+    await new Promise((r) => setTimeout(r, 20));
+    FakeES.last.emit({ id: 1, type: "browser", agentId: "a_echo", state: { active: true, holder: "agent", since: "2026-12-05T10:00:00.000Z", helpPending: false, session: 1 } });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByTestId("browser-open")).toBeNull();
+    expect(screen.queryByTestId("browser-panel")).toBeNull();
+    expect(api.browserView).not.toHaveBeenCalled();
+  });
+  it("B3: with the browser on, the DM header has the button, and browsing opens the panel by itself once per session", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    const api = fakeApi({ requests: false, files: false, browser: true });
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} twoFactor={{ enrolled: true }} />);
+    const btn = await screen.findByTestId("browser-open");
+    expect(btn).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByTestId("browser-panel")).toBeNull();
+    const ev = (id: number, session: number) => FakeES.last.emit({ id, type: "browser", agentId: "a_echo", state: { active: true, holder: "agent", since: "2026-12-05T10:00:00.000Z", helpPending: false, session } });
+    ev(1, 1);
+    expect(await screen.findByTestId("browser-panel")).toBeTruthy();
+    expect(screen.getByTestId("browser-open")).toHaveAttribute("aria-pressed", "true");
+    screen.getByTestId("browser-close").click();
+    await waitFor(() => expect(screen.queryByTestId("browser-panel")).toBeNull());
+    ev(2, 1); // same session: the owner closed it, so it stays closed
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByTestId("browser-panel")).toBeNull();
+    ev(3, 2); // a new browsing session opens it again
+    expect(await screen.findByTestId("browser-panel")).toBeTruthy();
   });
 });

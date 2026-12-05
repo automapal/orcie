@@ -785,6 +785,68 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 
 /* Phones: every control is at least 44×44 px (QA screen check, rule "tap"). Sizes grow with min-*, so text and icons stay put
    and only the hit area and spacing change. Inline text buttons (.link) keep their line and get a taller hit area instead. */
+/* B3: the owner's live view of an agent's browser. */
+.browser-buttons { display: inline-flex; gap: 6px; }
+.chat-header .browser-open { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.chat-header .browser-open:hover { background: color-mix(in srgb, var(--fg) 6%, var(--bg)); }
+.chat-header .browser-open[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.chat-header .browser-open:focus-visible, .browser-panel button:focus-visible, .browser-panel input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.browser-open .browser-dot { position: absolute; top: -3px; right: -3px; width: 9px; height: 9px; border-radius: 50%; background: var(--ok); border: 2px solid var(--bg); }
+.browser-open.help .browser-dot { background: var(--warn); }
+.browser-panel { margin: 10px 16px 0; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); display: flex; flex-direction: column; overflow: hidden; flex: 0 0 auto; box-shadow: 0 1px 3px color-mix(in srgb, var(--fg) 8%, transparent); }
+.browser-panel.owner { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.browser-panel.max { position: fixed; inset: 12px; margin: 0; z-index: 40; }
+.bp-head { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border-bottom: 1px solid var(--line); min-width: 0; font-size: 13px; }
+.bp-holder { flex: 0 0 auto; padding: 2px 9px; border-radius: 999px; font-weight: 600; font-size: 12px; background: color-mix(in srgb, var(--fg) 8%, var(--bg)); }
+.bp-holder.owner { background: var(--accent); color: #fff; }
+.bp-holder.help { background: color-mix(in srgb, var(--warn) 25%, var(--bg)); }
+.bp-page { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.bp-mode { flex: 0 0 auto; font-size: 12px; color: var(--muted); }
+.bp-mode.live::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: var(--bad); vertical-align: 1px; }
+.bp-icon { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 6px; background: none; color: inherit; cursor: pointer; }
+.bp-icon:hover { background: color-mix(in srgb, var(--fg) 8%, var(--bg)); }
+.bp-screen { position: relative; background: #111; aspect-ratio: 16 / 10; width: min(100%, calc(42vh * 1.6)); margin: 0 auto; display: flex; align-items: center; justify-content: center; }
+.browser-panel.max .bp-screen { flex: 1 1 auto; width: 100%; aspect-ratio: auto; }
+.bp-live, .bp-shot { width: 100%; height: 100%; }
+.bp-live[hidden] { display: none; }
+.bp-shot { object-fit: contain; display: block; }
+.bp-overlay { position: absolute; inset: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center; color: #ddd; font-size: 14px; text-align: center; padding: 16px; }
+.bp-overlay p { margin: 0; }
+.bp-overlay button { padding: 6px 14px; border: 1px solid #555; border-radius: 8px; background: #222; color: #eee; font: inherit; cursor: pointer; }
+.bp-help { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; background: color-mix(in srgb, var(--warn) 14%, var(--bg)); border-bottom: 1px solid var(--line); font-size: 13px; }
+.bp-reason { color: var(--fg); overflow-wrap: anywhere; white-space: pre-wrap; }
+.bp-note, .bp-msg { margin: 0; padding: 6px 12px; font-size: 12px; color: var(--muted); }
+.bp-note { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.bp-note .link { flex: 0 0 auto; border: 0; background: none; padding: 0 4px; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; }
+.bp-msg.error { color: var(--bad); }
+.bp-msg, .bp-note { border-top: 1px solid var(--line); }
+.bp-controls { padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); }
+.bp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; }
+.bp-row input[type=text] { flex: 1 1 200px; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; font: inherit; font-size: 14px; }
+.bp-row button, .bp-confirm button { height: 32px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.bp-row button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.bp-row button:disabled { opacity: .55; cursor: default; }
+.bp-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.bp-confirm { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+.bp-ended { display: flex; align-items: center; gap: 8px; margin: 0; padding: 4px 6px 4px 12px; font-size: 13px; color: var(--muted); }
+.bp-ended > span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 640px) {
+  .browser-panel { margin: 8px 8px 0; }
+  .browser-panel.max { inset: 0; border-radius: 0; }
+  .bp-screen { width: min(100%, calc(34vh * 1.6)); }
+  .bp-head { flex-wrap: wrap; row-gap: 0; }
+  .bp-page { order: 9; flex-basis: 100%; padding-bottom: 4px; }
+  .bp-holder { margin-right: auto; }
+  .bp-row input[type=text] { flex-basis: 100%; height: 44px; font-size: 16px; }
+  .bp-row button { flex: 1 1 auto; }
+  .bp-check { min-height: 44px; }
+  .bp-check input { width: 20px; height: 20px; }
+  .chat-header:has(.browser-buttons) .web-tag { display: none; } /* the browser needs web access: the button says it */
+  .bp-icon { width: 44px; height: 44px; }
+  .chat-header .browser-open { height: 44px; min-width: 44px; justify-content: center; }
+  .chat-header .browser-open .browser-open-name { display: none; }
+}
+
 @media (max-width: 640px) {
   button, select, input:not([type=checkbox]):not([type=radio]) { min-height: 44px; }
   button { min-width: 44px; }

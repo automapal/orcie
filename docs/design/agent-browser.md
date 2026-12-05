@@ -115,3 +115,17 @@ Egress filtering of browser traffic, members watching the browser, recording ses
   - **The view ends** on sign-out (at once), when the session is disabled or expires, when the browser goes off, or when the sidecar's stream ends.
 - **x11vnc** runs without `-localhost`: with it, x11vnc drops every Unix-socket client, which has no IP address. With `-rfbport 0` it has no TCP port anyway. The socket is kept at mode 0600.
 
+
+### B3 as built (page half)
+
+- **Shown only when** `GET /api/session` has `features.browser: true` (the server's `BROWSER_AVAILABLE`), to the owner, for an agent whose browser is on. Off, the page never calls a browser route.
+- **Where:** a header button (`browser-open`) in the agent's DM, and in a room for each member browsing now. The panel sits above the messages and opens by itself when an agent here starts browsing or asks for help. Once the owner closes it, it stays closed until that agent's next browsing session (`session` in the state).
+- **State** comes from the owner stream's `browser` event and `GET /api/agents/:id/browser`. The newer `since` wins. Page title, host and help reason are untrusted text, cleaned and shown as plain text.
+- **Live view:** noVNC 1.7.0 (pinned exactly, MPL-2.0, notice in `apps/web/public/third-party/novnc/`), loaded only when a panel opens. It gets a channel object instead of a URL, so the page's own input gate (`browser/rfb-gate.ts`, adapted from the server's `RfbClientFilter`) sits between noVNC and the WebSocket:
+  - key, pointer and clipboard messages (types 4, 5, 6) go out only while the owner holds control;
+  - before a hand-back, the page sends key-ups for held keys and a button-up, then drops all further input. The server does the same on its side.
+  - The build draws noVNC's cursor on a canvas, not as a `data:` URL (`vite.config.ts`), so the CSP stays `img-src 'self'`.
+- **Fallback** (behaviour from `legacy/import @ 6e5c523` `web/app.js`, `vVnc`): no connection in 10 s, no picture 8 s after connecting, or a dropped stream switches to a same-origin screenshot `<img>` refreshed every `BROWSER_LIMITS.screenshotEveryMs`. There are no blob or data URLs. Reconnect tries the live view again. Close code 4001 shows "opened in another window" with Watch here.
+- **Controls:** Take control; while holding, Type into the focused field (with an optional Enter) and Hand back with a note; Restart browser with a confirm step. Without two-step sign-in the panel says so and calls nothing (the server refuses those routes).
+- **Ended:** with no activity, no help request and the agent holding control, the panel collapses after two quiet checks (4 s) to "Browser session ended, <host>", with Show again.
+- **Not yet:** pop-out to a floating window, attaching the view to the agent's current turn in the message list, and the sidebar browsing dot. Expand fills the window instead of popping out.

@@ -15,6 +15,8 @@ import { PauseBanner, PauseButton } from "./PauseControls";
 import { HireForm } from "./HireForm";
 import { AddExternalDialog } from "./ExternalAgent";
 import { NeedsPage } from "./NeedsPage";
+import { BrowserPanel } from "./browser/BrowserPanel";
+import { Icon } from "./Icons";
 import { ActivityFeed } from "./ActivityFeed";
 import { groupByReply } from "./ToolCalls";
 import type { ActivityEntry } from "./contract";
@@ -99,6 +101,10 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   // U10: Attach shows once this server stores files (the route answers 501 until then).
   const [filesOk, setFilesOk] = useState(false);
   const [requestsOk, setRequestsOk] = useState(false); // GET /api/session features.requests
+  const [browserOk, setBrowserOk] = useState(false); // GET /api/session features.browser (B3)
+  // B3: the agent whose browser panel is open, and the sessions the owner closed (they don't open again by themselves).
+  const [browserFor, setBrowserFor] = useState<string | undefined>();
+  const browserClosed = useRef<Record<string, number>>({});
   // U9: the Ctrl+K quick switcher. People are read when it opens (owner pages only).
   const [switchOpen, setSwitchOpen] = useState(false);
   const [externalOpen, setExternalOpen] = useState(false);
@@ -162,7 +168,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
         // Agent details (HR pin, resources) are nice to have; the app works without them.
         void loadAgents();
         // Optional route groups: called only when the server says it serves them (no 501s, so no console errors).
-        setFilesOk(features.files); setRequestsOk(features.requests);
+        setFilesOk(features.files); setRequestsOk(features.requests); setBrowserOk(features.browser);
         if (isOwner) { Promise.resolve().then(() => api.people()).then(() => { if (live) setOwnerPages(true); }).catch(() => undefined); }
         if (isOwner) { Promise.resolve().then(() => api.pauseState()).then((p) => { if (live && !pauseEventSeen.current) setPause(p); }).catch(() => undefined); }
         setSignedOut(false);
@@ -354,6 +360,37 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
     : undefined;
   const hrDmId = allAgents.find((a) => agentRole(a) === "hr")?.dmId;
   const openAgent = selected?.kind === "owner-dm" ? agentsLive.find((a) => a.dmId === selected.id) : undefined;
+  // B3: agents here whose browser is on (the DM's agent, or a room's members), and the panel that opens by itself when one of
+  // them starts browsing (spec 07.1 inline view). Owner only, and only when the server says the browser exists.
+  const browserAgents = useMemo(() => {
+    if (!isOwner || !browserOk || !selected) return [];
+    const ids = selected.kind === "owner-dm" ? (openAgent ? [openAgent.id] : []) : selected.kind === "room" ? ((selected as { memberIds?: readonly string[] }).memberIds ?? []) : [];
+    return ids.map((id) => allAgents.find((a) => a.id === id)).filter((a): a is AgentView => !!a && (a as { browser?: boolean }).browser === true);
+  }, [isOwner, browserOk, selected, openAgent, allAgents]);
+  const browsers = state.browsers;
+  useEffect(() => { setBrowserFor(undefined); }, [selectedId]);
+  useEffect(() => {
+    if (browserFor || !browsers) return;
+    const a = browserAgents.find((x) => { const b = browsers[x.id]; return b && (b.active || b.helpPending) && browserClosed.current[x.id] !== b.session; });
+    if (a) setBrowserFor(a.id);
+  }, [browserAgents, browsers, browserFor]);
+  const closeBrowser = () => { if (browserFor) browserClosed.current[browserFor] = browsers?.[browserFor]?.session ?? 0; setBrowserFor(undefined); };
+  const browserAgent = browserFor ? browserAgents.find((a) => a.id === browserFor) : undefined;
+  const browserButton = browserAgents.length > 0 ? (
+    <span className="browser-buttons">
+      {browserAgents.filter((a) => selected?.kind === "owner-dm" || browsers?.[a.id]?.active || browsers?.[a.id]?.helpPending).map((a) => {
+        const b = browsers?.[a.id];
+        const label = b?.helpPending ? `${a.name} needs help in its browser` : `${a.name}'s browser${b?.active ? " (browsing now)" : ""}`;
+        return (
+          <button key={a.id} type="button" className={`browser-open${b?.active ? " active" : ""}${b?.helpPending ? " help" : ""}`} data-testid="browser-open"
+            aria-pressed={browserFor === a.id} aria-label={label} title={label}
+            onClick={() => (browserFor === a.id ? closeBrowser() : setBrowserFor(a.id))}>
+            <Icon name="browser" />{selected?.kind === "room" ? <span className="browser-open-name">{a.name}</span> : null}{b?.active || b?.helpPending ? <span className="browser-dot" aria-hidden="true" /> : null}
+          </button>
+        );
+      })}
+    </span>
+  ) : undefined;
   const profileAgent = profileAgentId ? agentsLive.find((a) => a.id === profileAgentId) : undefined;
   const openResources = openAgent && openAgent.kind !== "external" ? resourcesOf(openAgent) : undefined;
   const messages = useMemo(() => (selectedId ? state.messages[selectedId] ?? [] : []), [state.messages, selectedId]);
@@ -639,6 +676,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
               onStop={() => void stopWorking()} stopping={stopping} members={roomMembers}
               onEditProfile={openAgent ? () => editProfile(openAgent.id) : undefined}
               onEditMemberProfile={editProfile}
+              browserButton={browserButton}
               roomControls={selected.kind === "room" && isOwner ? (
                 <RoomControls title={selected.title} memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []}
                   agents={agentsLive.map((a) => ({ id: a.id, name: a.name, status: a.status, role: a.profile?.role }))}
@@ -649,6 +687,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
               ) : undefined}
               onOpenSettings={isOwner && ownerPages ? () => openPage("settings") : undefined}
               agentMenu={openAgent && isOwner ? <AgentMenu key={openAgent.id} agent={{ id: openAgent.id, name: openAgent.name, role: agentRole(openAgent), autonomy: openAgent.autonomy, size: sizeOf(openAgent), kind: openAgent.kind, providerId: openAgent.providerId }} actions={menuActions} onLaidOff={(a) => laidOff(openAgent.name, a, openAgent.kind)} showRestart /> : undefined} />
+            {browserAgent ? <BrowserPanel key={browserAgent.id} api={api} agentId={browserAgent.id} agentName={browserAgent.name} streamState={browsers?.[browserAgent.id]}
+              twoFactorOk={twoFactor?.enrolled === true} onSetUpTwoFactor={onSetUpTwoFactor} onClose={closeBrowser} onSignedOut={goSignedOut} /> : null}
             <MessagePane key={selected.id} conversationId={selected.id} messages={messages} isOwner
               pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)}
               highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}
