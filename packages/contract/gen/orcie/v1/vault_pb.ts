@@ -11,7 +11,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file orcie/v1/vault.proto.
  */
 export const file_orcie_v1_vault: GenFile = /*@__PURE__*/
-  fileDesc("ChRvcmNpZS92MS92YXVsdC5wcm90bxIIb3JjaWUudjEikgIKDlZhdWx0RW50cnlWaWV3EisKAmlkGAEgASgJQh+KtRgbEhdedl9bQS1aYS16MC05Xy1dezgsMzJ9JCABEj0KB3NlcnZpY2UYAiABKAlCLIq1GCgSJF5bQS1aYS16MC05XVtBLVphLXowLTkgLl9AKy1dezAsNjN9JCABEhcKB2FjY291bnQYAyABKAlCBoq1GAIgARIQCgN1cmwYBCABKAlIAIgBARISCgpncmFudGVkX3RvGAUgAygJEhUKBXNob3J0GAYgASgIQgaKtRgCIAESGgoKY3JlYXRlZF9hdBgHIAEoCUIGirUYAiABEhoKCnVwZGF0ZWRfYXQYCCABKAlCBoq1GAIgAUIGCgRfdXJsIjYKCVZhdWx0TGlzdBIpCgdlbnRyaWVzGAEgAygLMhgub3JjaWUudjEuVmF1bHRFbnRyeVZpZXciwQEKEFZhdWx0RW50cnlDcmVhdGUSPQoHc2VydmljZRgBIAEoCUIsirUYKBIkXltBLVphLXowLTldW0EtWmEtejAtOSAuX0ArLV17MCw2M30kIAESFwoHYWNjb3VudBgCIAEoCUIGirUYAiABEhYKBnNlY3JldBgDIAEoCUIGirUYAiABEjUKA3VybBgEIAEoCUIjirUYHxIdXmh0dHBzOi8vW15ccy9dezEsMjUzfSgvLiopPyRIAIgBAUIGCgRfdXJsIpYBChBWYXVsdEVudHJ5VXBkYXRlEhQKB2FjY291bnQYASABKAlIAIgBARITCgZzZWNyZXQYAiABKAlIAYgBARI4CgN1cmwYAyABKAlCJoq1GCISIF4oaHR0cHM6Ly9bXlxzL117MSwyNTN9KC8uKik/KT8kSAKIAQFCCgoIX2FjY291bnRCCQoHX3NlY3JldEIGCgRfdXJsIiAKC1ZhdWx0R3JhbnRzEhEKCWFnZW50X2lkcxgBIAMoCSJiCgxWYXVsdFJlZnVzYWwSUgoFZXJyb3IYASABKAlCQ4q1GD8KEHNlY3JldF90b29fc2hvcnQKEWR1cGxpY2F0ZV9zZXJ2aWNlCglub3RfZm91bmQKC2JhZF9yZXF1ZXN0IAEiRQoMVG9vbERlY2lzaW9uEhUKBWFsbG93GAEgASgIQgaKtRgCIAESEwoGcmVhc29uGAIgASgJSACIAQFCCQoHX3JlYXNvbiJcCg5WYXVsdFRvb2xFbnRyeRIXCgdzZXJ2aWNlGAEgASgJQgaKtRgCIAESFwoHYWNjb3VudBgCIAEoCUIGirUYAiABEhAKA3VybBgDIAEoCUgAiAEBQgYKBF91cmwiOgoNVmF1bHRUb29sTGlzdBIpCgdlbnRyaWVzGAEgAygLMhgub3JjaWUudjEuVmF1bHRUb29sRW50cnkicgoMVmF1bHRUb29sR2V0EhcKB3NlcnZpY2UYASABKAlCBoq1GAIgARIXCgdhY2NvdW50GAIgASgJQgaKtRgCIAESFgoGc2VjcmV0GAMgASgJQgaKtRgCIAESEAoDdXJsGAQgASgJSACIAQFCBgoEX3VybGIGcHJvdG8z", [file_orcie_v1_options]);
+  fileDesc("ChRvcmNpZS92MS92YXVsdC5wcm90bxIIb3JjaWUudjEikgIKDlZhdWx0RW50cnlWaWV3EisKAmlkGAEgASgJQh+KtRgbEhdedl9bQS1aYS16MC05Xy1dezgsMzJ9JCABEj0KB3NlcnZpY2UYAiABKAlCLIq1GCgSJF5bQS1aYS16MC05XVtBLVphLXowLTkgLl9AKy1dezAsNjN9JCABEhcKB2FjY291bnQYAyABKAlCBoq1GAIgARIQCgN1cmwYBCABKAlIAIgBARISCgpncmFudGVkX3RvGAUgAygJEhUKBXNob3J0GAYgASgIQgaKtRgCIAESGgoKY3JlYXRlZF9hdBgHIAEoCUIGirUYAiABEhoKCnVwZGF0ZWRfYXQYCCABKAlCBoq1GAIgAUIGCgRfdXJsIjYKCVZhdWx0TGlzdBIpCgdlbnRyaWVzGAEgAygLMhgub3JjaWUudjEuVmF1bHRFbnRyeVZpZXciwQEKEFZhdWx0RW50cnlDcmVhdGUSPQoHc2VydmljZRgBIAEoCUIsirUYKBIkXltBLVphLXowLTldW0EtWmEtejAtOSAuX0ArLV17MCw2M30kIAESFwoHYWNjb3VudBgCIAEoCUIGirUYAiABEhYKBnNlY3JldBgDIAEoCUIGirUYAiABEjUKA3VybBgEIAEoCUIjirUYHxIdXmh0dHBzOi8vW15ccy9dezEsMjUzfSgvLiopPyRIAIgBAUIGCgRfdXJsIpYBChBWYXVsdEVudHJ5VXBkYXRlEhQKB2FjY291bnQYASABKAlIAIgBARITCgZzZWNyZXQYAiABKAlIAYgBARI4CgN1cmwYAyABKAlCJoq1GCISIF4oaHR0cHM6Ly9bXlxzL117MSwyNTN9KC8uKik/KT8kSAKIAQFCCgoIX2FjY291bnRCCQoHX3NlY3JldEIGCgRfdXJsIiAKC1ZhdWx0R3JhbnRzEhEKCWFnZW50X2lkcxgBIAMoCSKXAQoMVmF1bHRSZWZ1c2FsEmUKBWVycm9yGAEgASgJQlaKtRhSChBzZWNyZXRfdG9vX3Nob3J0ChFkdXBsaWNhdGVfc2VydmljZQoJbm90X2ZvdW5kCgtiYWRfcmVxdWVzdAoRdmF1bHRfdW5hdmFpbGFibGUgARIUCgdtZXNzYWdlGAIgASgJSACIAQFCCgoIX21lc3NhZ2UiRQoMVG9vbERlY2lzaW9uEhUKBWFsbG93GAEgASgIQgaKtRgCIAESEwoGcmVhc29uGAIgASgJSACIAQFCCQoHX3JlYXNvbiJcCg5WYXVsdFRvb2xFbnRyeRIXCgdzZXJ2aWNlGAEgASgJQgaKtRgCIAESFwoHYWNjb3VudBgCIAEoCUIGirUYAiABEhAKA3VybBgDIAEoCUgAiAEBQgYKBF91cmwiOgoNVmF1bHRUb29sTGlzdBIpCgdlbnRyaWVzGAEgAygLMhgub3JjaWUudjEuVmF1bHRUb29sRW50cnkicgoMVmF1bHRUb29sR2V0EhcKB3NlcnZpY2UYASABKAlCBoq1GAIgARIXCgdhY2NvdW50GAIgASgJQgaKtRgCIAESFgoGc2VjcmV0GAMgASgJQgaKtRgCIAESEAoDdXJsGAQgASgJSACIAQFCBgoEX3VybGIGcHJvdG8z", [file_orcie_v1_options]);
 
 /**
  * One entry as the owner sees it. No secret, no secret length.
@@ -311,6 +311,9 @@ export const VaultGrantsSchema: GenMessage<VaultGrants, {jsonType: VaultGrantsJs
  * - secret_too_short (400): granting a secret under 8 characters, or shortening a granted one.
  * - duplicate_service (409): another entry has this service name.
  * - not_found (404), bad_request (400).
+ * - vault_unavailable (503): the vault cannot be opened (the server key was replaced, or the vault id or key
+ *   fingerprint is missing under existing entries). Every vault route answers this, never an empty list; the
+ *   rest of the server keeps running.
  *
  * @generated from message orcie.v1.VaultRefusal
  */
@@ -319,6 +322,14 @@ export type VaultRefusal = Message<"orcie.v1.VaultRefusal"> & {
    * @generated from field: string error = 1;
    */
   error: string;
+
+  /**
+   * Only with vault_unavailable: why, in words the owner can act on ("restore the server key"). Never a key,
+   * a secret or a path.
+   *
+   * @generated from field: optional string message = 2;
+   */
+  message?: string | undefined;
 };
 
 /**
@@ -326,6 +337,9 @@ export type VaultRefusal = Message<"orcie.v1.VaultRefusal"> & {
  * - secret_too_short (400): granting a secret under 8 characters, or shortening a granted one.
  * - duplicate_service (409): another entry has this service name.
  * - not_found (404), bad_request (400).
+ * - vault_unavailable (503): the vault cannot be opened (the server key was replaced, or the vault id or key
+ *   fingerprint is missing under existing entries). Every vault route answers this, never an empty list; the
+ *   rest of the server keeps running.
  *
  * @generated from message orcie.v1.VaultRefusal
  */
@@ -334,6 +348,14 @@ export type VaultRefusalJson = {
    * @generated from field: string error = 1;
    */
   error?: string;
+
+  /**
+   * Only with vault_unavailable: why, in words the owner can act on ("restore the server key"). Never a key,
+   * a secret or a path.
+   *
+   * @generated from field: optional string message = 2;
+   */
+  message?: string;
 };
 
 /**

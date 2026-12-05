@@ -19,7 +19,7 @@ export type SessionBodyRole = "owner" | "member" | "viewer";
 export type SessionBodyPersonState = "pending" | "approved" | "disabled";
 export type TooManyAttemptsError = "too_many_attempts";
 export type TwoFactorRefusalError = "bad_code" | "not_enrolled" | "already_enrolled" | "2fa_key_unavailable" | "2fa_required";
-export type VaultRefusalError = "secret_too_short" | "duplicate_service" | "not_found" | "bad_request";
+export type VaultRefusalError = "secret_too_short" | "duplicate_service" | "not_found" | "bad_request" | "vault_unavailable";
 
 export const RULES = {
   "orcie.v1.ConversationView": {
@@ -718,9 +718,13 @@ export const RULES = {
         "secret_too_short",
         "duplicate_service",
         "not_found",
-        "bad_request"
+        "bad_request",
+        "vault_unavailable"
       ],
       "required": true
+    },
+    "message": {
+      "kind": "string"
     }
   },
   "orcie.v1.ToolDecision": {
