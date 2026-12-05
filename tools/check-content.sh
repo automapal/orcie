@@ -4,7 +4,7 @@
 # check outside tests, and a third-party license file or a non-Apache SPDX header fails unless its folder is listed in
 # docs/THIRD_PARTY.md, so outside code always keeps its license and gets credited.
 # Scans every file added, modified, renamed or copied in the range. The deny patterns from
-# ORCIE_DENY_PATTERNS (a CI secret, one extended regex per line) apply to every file. The built-in
+# ORCIE_DENY_PATTERNS (from the vault entry orcie-deny-patterns, D50; one extended regex per line) apply to every file. The built-in
 # patterns (personal paths, @orcie.local) skip the check scripts and test folders, which build such
 # strings on purpose.
 set -eu
