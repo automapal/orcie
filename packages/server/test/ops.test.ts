@@ -538,7 +538,8 @@ describe("uninstall (owner's request)", () => {
   it("the data-folder guard: never /, the home folder or above it, the install or above it, or a folder without Orcie's files", () => {
     const home = join(root, "home", "me"); mkdirSync(home, { recursive: true });
     const inst = join(root, "inst"); mkdirSync(inst);
-    const ok = join(root, "data-ok"); mkdirSync(ok); writeFileSync(join(ok, "settings.json"), "{}");
+    const ok = join(root, "data-ok"); mkdirSync(ok); writeFileSync(join(ok, "orcie.db"), "");
+    const settingsOnly = join(root, "settings-only"); mkdirSync(settingsOnly); writeFileSync(join(settingsOnly, "settings.json"), "{}");
     const g = (p: string) => dataFolderRefusal(p, { home, root: inst });
     expect(g("/")).toMatch(/root of the disk/);
     expect(g(home)).toMatch(/your home folder/);
@@ -548,6 +549,7 @@ describe("uninstall (owner's request)", () => {
     expect(dataFolderRefusal(parentOfInstall, { home, root: join(parentOfInstall, "inst2") })).toMatch(/holds this Orcie install/);
     const empty = join(root, "empty"); mkdirSync(empty);
     expect(g(empty)).toMatch(/none of Orcie's files/);
+    expect(g(settingsOnly)).toMatch(/none of Orcie's files/); // settings.json alone isn't enough (backend)
     expect(g(ok)).toBeUndefined();
   });
   it("ORCIE_DATA_DIR pointing at the home folder: not offered, kept even when its name is typed", async () => {

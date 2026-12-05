@@ -426,7 +426,8 @@ export async function imagesCommand(d: Deps, args: readonly string[]): Promise<n
  * running, and Homebrew may remove other formulae with it.
  */
 /** Files only an Orcie data folder has; uninstall deletes a folder only when it holds one of them (QA, backend). */
-const DATA_MARKERS = ["settings.json", "orcie.db", "service-token"];
+// Not settings.json alone: many apps keep one (backend). A folder Orcie never started in has neither, and is left to the owner.
+const DATA_MARKERS = ["orcie.db", "service-token"];
 const within = (child: string, parent: string) => { const r = relative(parent, child); return r === "" || (!r.startsWith("..") && !isAbsolute(r)); };
 const real = (p: string) => { try { return realpathSync(p); } catch { return resolve(p); } };
 
