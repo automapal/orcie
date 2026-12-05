@@ -10,6 +10,7 @@ import { openFileCredentials } from "./adapters/file-credentials.js";
 import { createDockerRuntime, loadEnvLabelKey } from "./adapters/docker-runtime.js";
 import { createAgentContainers } from "./domain/agent-containers.js";
 import { createProviderRegistry } from "./domain/provider-registry.js";
+import { createBetaDrops, type BetaDrops } from "./domain/beta-drops.js";
 import { startServer, type ProviderKeys } from "./adapters/http/server.js";
 import { HIRE_CAPS } from "./domain/hiring.js";
 
@@ -33,7 +34,7 @@ const image = env["ORCIE_AGENT_IMAGE"];
 // without test login. The link the owner is shown stays OpenAI's own.
 const openaiIssuer = testOpenAIIssuer(env);
 const issuerOpt = openaiIssuer ? { issuer: openaiIssuer } : {};
-let real: { providers: ReturnType<typeof createProviderRegistry>; containers: ReturnType<typeof createAgentContainers>; providerKeys: Record<string, ProviderKeys> } | undefined;
+let real: { providers: ReturnType<typeof createProviderRegistry>; containers: ReturnType<typeof createAgentContainers>; providerKeys: Record<string, ProviderKeys>; betaDrops: BetaDrops } | undefined;
 if (image) {
   const credentials = openFileCredentials(dataDir, workspaceId);
   const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
@@ -67,7 +68,9 @@ if (image) {
   // D46: model calls go through the server, which audits each one (its own handle on the audit log; WAL, so it can share).
   const modelAudit = openSqliteAudit(dataDir, workspaceId);
   const audited = (agentId: string, detail: string) => modelAudit.record({ kind: "model.call", agentId, detail }, new Date());
-  providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited }));
+  // D46 betas amendment: an unknown beta is dropped, audited and told to the owner once per name per run (shown in `orcie status`).
+  const betaDrops = createBetaDrops((agentId, detail) => modelAudit.record({ kind: "model.beta_dropped", agentId, detail }, new Date()));
+  providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited, betaDropped: betaDrops.dropped }));
   // D59: the page's pasted-token sign-in for Claude (owner, CSRF and two-step gated in the server).
   const providerKeys: Record<string, ProviderKeys> = { claude: claudeProviderKeys(credentials) };
   if (codexImage) {
@@ -75,7 +78,7 @@ if (image) {
     providers.register(createOpenAIProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited, ...(openaiIssuer ? { modelUpstream: issuerOpt } : {}) }));
     providerKeys["openai"] = openaiProviderKeys(credentials, issuerOpt);
   }
-  real = { providers, containers, providerKeys };
+  real = { providers, containers, providerKeys, betaDrops };
 }
 // Without Docker (the e2e server), the test issuer adds OpenAI next to the fake provider so the Settings sign-in can be run
 // end to end. Its turns never run there (no containers); only sign-in, refresh and sign-out are exercised.

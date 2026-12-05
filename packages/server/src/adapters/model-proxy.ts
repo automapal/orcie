@@ -93,12 +93,31 @@ export function contentRefusal(v: unknown, depth = 0, toolNames: ReadonlySet<str
 /** A tool is a plain client tool (no type, or custom), or Anthropic's web search, which Claude Code's WebSearch uses. */
 const WEB_SEARCH_TOOL = /^web_search_\d{8}$/;
 
-/** Every beta must be on CLIENT_BETAS. Returns why not, or undefined. */
+/**
+ * The header must be text. Betas that aren't on CLIENT_BETAS are no longer refused here: they are dropped (splitBetas) and
+ * the call goes on (D46 betas amendment, lead 2026-12-05). A beta unlocks nothing the body checks don't allow.
+ */
 export function betaRefusal(header: unknown): string | undefined {
   if (header === undefined) return undefined;
   if (typeof header !== "string") return "bad anthropic-beta";
-  for (const b of header.split(",").map((x) => x.trim()).filter(Boolean)) if (!CLIENT_BETAS.includes(b)) return `beta ${b.slice(0, 60)} is not allowed through the platform`;
   return undefined;
+}
+
+/** The betas on CLIENT_BETAS, in order, and the others (never sent upstream). */
+export function splitBetas(header: string): { kept: string[]; dropped: string[] } {
+  const kept: string[] = [], dropped: string[] = [];
+  for (const b of header.split(",").map((x) => x.trim()).filter(Boolean)) (CLIENT_BETAS.includes(b) ? kept : dropped).push(b);
+  return { kept, dropped };
+}
+
+/** How a beta looks: lowercase words and a date (`per-turn-control-2026-07-01`). */
+const BETA_SHAPE = /^[a-z][a-z0-9-]{0,48}-\d{4}-\d{2}-\d{2}$/;
+/**
+ * A dropped beta's name as it may be audited and shown to the owner: the name when it looks like a beta (at most 60
+ * characters), otherwise a fixed word. Whatever runs in the container can send any header, so no other text passes.
+ */
+export function betaName(b: string): string {
+  return BETA_SHAPE.test(b) ? b : "(a malformed name)";
 }
 
 /**
@@ -174,6 +193,8 @@ export interface ModelRules {
   provider: "anthropic" | "openai";
   allowed(method: string, path: string): boolean;
   headerRefusal(clientHeaders: Record<string, unknown> | undefined): string | undefined;
+  /** After headerRefusal: the headers with what isn't allowed taken out, and the names taken out (Anthropic: unknown betas). */
+  dropHeaders?(clientHeaders: Record<string, unknown> | undefined): { headers: Record<string, unknown> | undefined; dropped: string[] };
   bodyRefusal(hired: string, raw: ArrayBuffer, webAllowed: boolean): string | undefined;
   /** After the checks pass: the body as sent upstream, if the provider's rules change it (none for Anthropic). */
   rewrite?(raw: ArrayBuffer): ArrayBuffer;
@@ -187,6 +208,15 @@ export function anthropicRules(base = ANTHROPIC_API): ModelRules {
     provider: "anthropic",
     allowed: allowedAnthropic,
     headerRefusal: (h) => betaRefusal(h?.["anthropic-beta"]),
+    dropHeaders: (h) => {
+      const v = h?.["anthropic-beta"];
+      if (typeof v !== "string") return { headers: h, dropped: [] };
+      const { kept, dropped } = splitBetas(v);
+      if (!dropped.length) return { headers: h, dropped };
+      const out: Record<string, unknown> = { ...h };
+      if (kept.length) out["anthropic-beta"] = kept.join(","); else delete out["anthropic-beta"];
+      return { headers: out, dropped };
+    },
     bodyRefusal: (hired, raw, web) => bodyRefusal(hired, raw, web),
     upstream: (path, client, credential) => ({ url: `${base}${path}`, headers: upstreamHeaders(client, credential) }),
   };
@@ -208,6 +238,8 @@ export interface ModelProxyDeps {
   /** Per-agent limits, shared across turns (see createModelLimiter). */
   limiter: ModelLimiter;
   audit?: (agentId: string, detail: string) => void;
+  /** D46 betas amendment: a beta dropped from this call, by betaName; the receiver audits and tells the owner once per name. */
+  betaDropped?: (agentId: string, name: string) => void;
 }
 
 export interface ModelLimiter { take(agentId: string): boolean; done(agentId: string): void }
@@ -241,11 +273,15 @@ export async function proxyModelCall(d: ModelProxyDeps, l: ModelCallLine, signal
   if (l.provider !== d.rules.provider) return refuse(403, `this agent's provider is ${d.rules.provider === "anthropic" ? "Anthropic" : "OpenAI"}`);
   if (!d.rules.allowed(l.method, l.path)) return refuse(403, `${l.method} ${l.path.split("?")[0]?.slice(0, 80)} is not allowed through the platform`);
   if (typeof l.length === "number" && l.length > MODEL_BODY_MAX) return refuse(413, "request too large");
-  const hdr = d.rules.headerRefusal(typeof l.headers === "object" && l.headers !== null ? l.headers as Record<string, unknown> : undefined);
+  const given = typeof l.headers === "object" && l.headers !== null ? l.headers as Record<string, unknown> : undefined;
+  const hdr = d.rules.headerRefusal(given);
   if (hdr) return refuse(403, hdr);
+  // An unknown beta is taken out of the header and the call goes on, instead of a 403 for the whole turn (lead, 2026-12-05).
+  const kept = d.rules.dropHeaders ? d.rules.dropHeaders(given) : { headers: given, dropped: [] };
+  for (const b of kept.dropped) d.betaDropped?.(d.agentId, betaName(b));
   const credential = await d.credential();
   if (!credential) return refuse(503, "the provider is not signed in");
-  const target = d.rules.upstream(l.path, l.headers, credential);
+  const target = d.rules.upstream(l.path, kept.headers, credential);
   if ("refused" in target) return refuse(503, target.refused);
   if (!d.limiter.take(d.agentId)) return refuse(429, "too many model calls from this agent; slow down");
   try {
