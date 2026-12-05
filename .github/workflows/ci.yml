@@ -189,8 +189,9 @@ jobs:
         run: |
           sudo tools/install-codex-requirements.sh "$PWD/packages/agent/dist"
           cd packages/agent
-          CODEX_SYSTEM_HOOK=1 npx vitest run test/codex-system-hook.test.ts --reporter=verbose 2>&1 | tee /tmp/codex-syshook.log
+          CODEX_SYSTEM_HOOK=1 npx vitest run test/codex-system-hook.test.ts --reporter=verbose 2>&1 | tee /tmp/codex-syshook.raw
           test "${PIPESTATUS[0]}" -eq 0 || exit 1
+          sed 's/\x1b\[[0-9;]*m//g' /tmp/codex-syshook.raw > /tmp/codex-syshook.log # vitest colours its summary
           grep -qE "Tests +3 passed" /tmp/codex-syshook.log || { echo "expected exactly 3 passing system-hook cases" >&2; exit 1; }
           if grep -qiE "skipped" /tmp/codex-syshook.log; then echo "a system-hook case was skipped" >&2; exit 1; fi
   release-package:
