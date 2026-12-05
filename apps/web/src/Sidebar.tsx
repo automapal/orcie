@@ -119,13 +119,15 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onQuickSwitch]);
-  // "Former agents" starts collapsed; every other section starts open.
-  const isCollapsed = (c: Record<string, boolean>, id: string) => (id === "section-former" ? c[id] !== false : !!c[id]);
-  const toggle = (id: string) => setCollapsed((c) => { const next = { ...c, [id]: !isCollapsed(c, id) }; writeCollapsed(next); return next; });
 
   const q = query.trim().toLowerCase();
   const shown = q ? conversations.filter((c) => c.title.toLowerCase().includes(q)) : conversations;
   const byDm = new Map(agents.map((a) => [a.dmId, a]));
+  // "Former agents" starts collapsed, unless one of them has unread messages (so the badges still add up to the title's count);
+  // every other section starts open.
+  const formerUnread = conversations.some((c) => c.unread > 0 && agentsLoaded && agents.length > 0 && c.kind === "owner-dm" && !byDm.has(c.id));
+  const isCollapsed = (c: Record<string, boolean>, id: string) => (id === "section-former" ? (c[id] ?? !formerUnread) : !!c[id]);
+  const toggle = (id: string) => setCollapsed((c) => { const next = { ...c, [id]: !isCollapsed(c, id) }; writeCollapsed(next); return next; });
   const total = conversations.filter((c) => countsTowardOwnerUnread(c.kind)).reduce((n, c) => n + c.unread, 0);
   const row = (c: ConversationView) => (
     <Row key={c.id} c={c} selected={c.id === selectedId} pinned={c.kind === "owner-dm" && c.id === hrDmId} working={workingIn.has(c.id)}

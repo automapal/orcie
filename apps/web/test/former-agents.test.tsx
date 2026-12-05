@@ -29,3 +29,11 @@ describe("former agents", () => {
     expect(screen.queryByTestId("section-former")).toBeNull();
   });
 });
+
+describe("former agents with unread messages", () => {
+  it("start open, so every unread badge is on screen", () => {
+    const withUnread = [dm("dm-ada", "Ada"), { ...(dm("dm-old", "Oldie") as object), unread: 2 } as never];
+    render(<Sidebar conversations={withUnread} selectedId={undefined} onSelect={() => undefined} agents={agents} agentsLoaded />);
+    expect(within(screen.getByTestId("section-former")).getAllByTestId("conversation-item")).toHaveLength(1);
+  });
+});
