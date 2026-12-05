@@ -153,7 +153,8 @@ export async function checkPrerequisites(d: Deps, mode: "docker" | "fake"): Prom
   await probe("git", "git", ["--version"], "Install git (macOS: `xcode-select --install`; Linux: your package manager).", false);
   if (mode === "docker") {
     await probe("container runtime (Docker, running)", "docker", ["version", "--format", "{{.Server.Version}}"], "Install Docker (Docker Desktop, or Docker Engine on Linux) and start it, then run setup again. Setup does not install it for you.", true);
-    await probe("Claude command-line tool", "claude", ["--version"], "Install it with `npm install -g @anthropic-ai/claude-code`, then run setup again.", true);
+    // D59: only the terminal sign-in uses it; the page takes a pasted token instead, so its absence never stops setup.
+    await probe("Claude command-line tool", "claude", ["--version"], "Optional: install it with `npm install -g @anthropic-ai/claude-code` to sign in to Claude from this terminal, or sign in later on the page.", false);
   }
   return out;
 }
@@ -222,7 +223,8 @@ export async function up(d: Deps): Promise<number> {
     const stopped = await down(d);
     if (stopped !== 0) return stopped;
   }
-  if (s0.mode === "docker" && (await d.credentials.get("provider", "claude")) === undefined) { d.log("Claude is not signed in. Run `./orcie setup` (or `./orcie provider signin claude`)."); return 1; }
+  // D59: Orcie starts without Claude; agents on it show "not signed in" and the owner's page asks for the sign-in.
+  if (s0.mode === "docker" && (await d.credentials.get("provider", "claude")) === undefined) d.log("Claude is not signed in: agents on Claude wait until you sign in (on the page under Settings → AI providers, or `./orcie provider signin claude`).");
   if (!(await d.portFree(s0.port))) { d.log(`Port ${s0.port} is in use by something else. Run \`./orcie setup\` to choose another port.`); return 1; }
   if (!existsSync(join(d.root, "packages/server/dist/main.js"))) { d.log("The server is not built. Run `./orcie setup`."); return 1; }
   let s = s0;
@@ -318,13 +320,16 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
 
   if (mode === "docker" && d.prebuilt && !d.buildId) { d.log("This Orcie install is damaged: its RELEASE file doesn't name a valid version and commit. Reinstall Orcie (brew reinstall --cask automapal/tap/orcie)."); return 1; }
   if (mode === "docker") {
+    // D59 (owner, 2026-12-05): setup offers the Claude sign-in but never needs it. Without it Orcie still starts; HR and the
+    // other Claude agents show "not signed in" and the page asks for the sign-in. `--yes` skips the offer when not signed in.
     const have = d.credentials.get("provider", "claude") !== undefined;
-    if (!have || (!flags.yes && await d.confirm("Claude is already signed in. Sign in again?", false))) {
+    const offer = have ? !flags.yes && await d.confirm("Claude is already signed in. Sign in again?", false)
+      : !flags.yes && await d.confirm("Sign in to Claude now? (You can also do it later on the page.)", true);
+    if (offer) {
       d.log("\nSigning in to Claude. Follow the instructions of the Claude tool below (it uses your own subscription).");
       try { await d.signInClaude(); } catch (e) { d.log(`Sign-in failed: ${e instanceof Error ? e.message : "unknown error"}`); }
     }
-    // Claude stays required: HR runs on it. OpenAI is optional, for Codex agents (P1).
-    if (d.credentials.get("provider", "claude") === undefined) { d.log("Setup needs Claude signed in (HR runs on it). Run setup again when you are ready."); return 1; }
+    if (d.credentials.get("provider", "claude") === undefined) d.log("Claude is not signed in yet. Setup carries on: HR waits until you sign in on the page (Settings → AI providers) or with `./orcie provider signin claude`.");
   }
 
   d.log("\nBuilding (this can take a few minutes the first time)...");

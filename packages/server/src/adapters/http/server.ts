@@ -36,7 +36,7 @@ import { loadPeerIdentity } from "../peer-identity.js";
 import { createPeerLink, type PeerLink } from "../peer-link.js";
 import { allowedExternalHost, startExternalApi, type ExternalApi } from "./external-api.js";
 import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
-import { PROVIDERS, defaultModel } from "@orcie/contract";
+import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, defaultModel } from "@orcie/contract";
 import { PROVIDER_FIXED, checkModelFor, crossProviderModels, providerNotSignedIn, touchesProvider } from "../../domain/provider-models.js";
 import { BROWSER_LIMITS, BROWSER_LIVE_REPLACED, type BrowserHolder, type BrowserState } from "@orcie/contract";
 import { acceptUpgrade, refuseUpgrade, type WsConn } from "./ws.js";
@@ -69,6 +69,10 @@ export interface ProviderKeys {
   /** Deletes the stored credential; whether there was one. */
   remove(): boolean;
   kind(): "chatgpt" | undefined;
+  /** D59: stores a pasted token that already passed the provider's check (Claude). Absent: PUT is refused. */
+  paste?(token: string): void;
+  /** D59: the provider's own check of a pasted token; the cleaned token, or undefined. Required with `paste`. */
+  check?(raw: string): string | undefined;
 }
 
 export interface ServerOptions {
@@ -635,6 +639,21 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     for (const f of flows.values()) if (f.sessionKey === oldKey) f.sessionKey = newKey; // an open Google link goes with the browser
     return newKey;
   };
+  /** A small body read whole, refused past `max` bytes without reading the rest (D59: a pasted token). */
+  const readCapped = (req: IncomingMessage, max: number): Promise<{ ok: true; text: string } | { ok: false; tooLarge: boolean }> =>
+    new Promise((done) => {
+      if (!/^application\/json(\s*;|$)/i.test(req.headers["content-type"] ?? "")) { req.resume(); return done({ ok: false, tooLarge: false }); }
+      const declared = Number(req.headers["content-length"] ?? "0");
+      if (declared > max) { req.pause(); return done({ ok: false, tooLarge: true }); }
+      const chunks: Buffer[] = []; let size = 0; let settled = false;
+      req.on("data", (c: Buffer) => {
+        if (settled) return;
+        size += c.length;
+        if (size > max) { settled = true; req.pause(); done({ ok: false, tooLarge: true }); } else chunks.push(c);
+      });
+      req.on("end", () => { if (!settled) { settled = true; done({ ok: true, text: Buffer.concat(chunks).toString("utf8") }); } });
+      req.on("error", () => { if (!settled) { settled = true; done({ ok: false, tooLarge: false }); } });
+    });
   const sameToken = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
   const readJson = (req: IncomingMessage): Promise<{ ok: true; value: unknown } | { ok: false; status: number }> =>
     new Promise((done) => {
@@ -1242,13 +1261,34 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!providers.ids().includes(pid)) return send(res, 404, { error: "provider_unknown", code: "provider_unknown" });
           const keys = opts.providerKeys?.[pid];
           if (!keys) return send(res, 400, { error: "this provider signs in with orcie setup on the server's machine", code: "sign_in_not_here" });
-          if (req.method === "PUT") return send(res, 400, { error: "OpenAI signs in with a ChatGPT account, not an API key", code: "sign_in_with_chatgpt" });
+          if (req.method === "PUT" && !keys.paste) return send(res, 400, { error: "OpenAI signs in with a ChatGPT account, not an API key", code: "sign_in_with_chatgpt" });
           // The key decides whose account receives every agent's conversation: the same check as pairing and browser control,
           // 2FA set up and passed (QA, lead a3e33cf). Nothing is stored or removed without it; `orcie setup` on the machine stays open.
-          if (!browserTwoFactorOk(session)) return send(res, 403, { error: "turn on two-step sign-in in Settings before changing a provider's key", code: "2fa_required" });
+          if (!browserTwoFactorOk(session)) { if (req.method === "PUT") req.resume(); return send(res, 403, { error: "turn on two-step sign-in in Settings before changing a provider's key", code: "2fa_required" }); }
+          if (req.method === "PUT") {
+            // D59 step 1: a token the owner pasted (Claude, from `claude setup-token`). Exactly {token}; the raw body is capped
+            // before anything is parsed or cleaned; the token is never returned, logged or audited, and is used on the next turn.
+            const body = await readCapped(req, CLAUDE_TOKEN_BODY_MAX);
+            const bad = () => send(res, 400, { error: "send exactly {\"token\": \"...\"}", code: "bad_request" });
+            if (!body.ok) { if (body.tooLarge) res.setHeader("Connection", "close"); return bad(); }
+            let v: unknown; try { v = JSON.parse(body.text); } catch { return bad(); }
+            if (!v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).join() !== "token" || typeof (v as { token: unknown }).token !== "string") return bad();
+            const token = keys.check?.((v as { token: string }).token);
+            if (!token) {
+              audit.record({ kind: "provider.signin_failed", detail: pid }, clock.now());
+              return send(res, 400, { error: CLAUDE_TOKEN_HINT, code: "token_invalid" });
+            }
+            keys.paste!(token);
+            audit.record({ kind: "provider.signed_in", detail: pid }, clock.now());
+            // Agents waiting as provider_signed_out clear now, with their status event; a failed check never fails a sign-in
+            // that worked (the 3-second check catches up).
+            try { await checkProviders(); } catch { console.error(`provider check after sign-in failed: ${pid}`); }
+            res.writeHead(204).end(); return;
+          }
           if (req.method === "DELETE") {
             const had = keys.remove();
             if (had) audit.record({ kind: "provider.signed_out", detail: pid }, clock.now());
+            try { await checkProviders(); } catch { console.error(`provider check after sign-out failed: ${pid}`); } // agents show signed out now
             res.writeHead(204).end(); return;
           }
           return send(res, 405, { error: "method_not_allowed" });
