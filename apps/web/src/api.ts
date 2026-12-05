@@ -458,7 +458,11 @@ export class Api {
     const b = await this.call<{ id?: unknown; verificationUrl?: unknown; userCode?: unknown; expiresAt?: unknown }>("POST", `/api/providers/${Api.id(providerId)}/signin`, {});
     const expires = typeof b.expiresAt === "string" ? Date.parse(b.expiresAt) : NaN;
     if (typeof b.id !== "string" || !isValidId(b.id) || !isOpenAISignInUrl(b.verificationUrl) || typeof b.userCode !== "string"
-      || !/^[A-Za-z0-9-]{4,32}$/.test(b.userCode) || !Number.isFinite(expires)) throw new ApiError(502, "provider_unreachable");
+      || !/^[A-Za-z0-9-]{4,32}$/.test(b.userCode) || !Number.isFinite(expires)) {
+      // The server's flow is already waiting: cancel it, so the next start doesn't get 409.
+      if (typeof b.id === "string" && isValidId(b.id)) await this.cancelProviderSignIn(providerId, b.id).catch(() => undefined);
+      throw new ApiError(502, "provider_unreachable");
+    }
     return { id: b.id, verificationUrl: b.verificationUrl, userCode: b.userCode, expiresAt: expires };
   }
   /** Owner only, D49: where this session's sign-in stands. An unknown answer reads as still waiting. */

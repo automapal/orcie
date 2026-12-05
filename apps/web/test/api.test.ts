@@ -206,6 +206,13 @@ describe("provider sign-in (P1)", () => {
     await api.session();
     await expect(api.startProviderSignIn("openai")).rejects.toMatchObject({ code: "provider_unreachable" });
   });
+  it("cancels the server's waiting flow when it refuses a start answer that has a valid id", async () => {
+    const { f, calls } = fake([{ body: session }, { body: { ...START, verificationUrl: "https://evil.example/" } }, { status: 204 }]);
+    const api = new Api({ fetch: f });
+    await api.session();
+    await expect(api.startProviderSignIn("openai")).rejects.toMatchObject({ code: "provider_unreachable" });
+    expect([calls[2]!.init.method, calls[2]!.url]).toEqual(["DELETE", `/api/providers/openai/signin/${START.id}`]);
+  });
   it("polls GET …/signin/:flow and reads an unknown status as waiting", async () => {
     const { f, calls } = fake([{ body: { status: "done" } }, { body: { status: "weird" } }]);
     const api = new Api({ fetch: f });

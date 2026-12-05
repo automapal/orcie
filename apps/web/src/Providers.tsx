@@ -16,7 +16,7 @@ export function providerSignInErrorText(e: unknown, name: string): string {
   if (e instanceof ApiError) {
     if (e.code === "2fa_required") return `Signing in to ${name} needs two-step sign-in. Turn it on in Settings, then try again.`;
     if (e.code === "device_code_unavailable") return "OpenAI has switched off sign-in by code. On the computer running Orcie, run orcie provider signin openai --browser.";
-    if (e.code === "provider_unreachable") return `Couldn't reach ${name}. Nothing was changed. Try again.`;
+    if (e.code === "provider_unreachable") return `Couldn't reach ${name}. Try again.`;
     if (e.code === "sign_in_not_here") return `${name} signs in on the computer running Orcie, with orcie setup.`;
     if (e.code === "provider_unknown" || e.status === 404) return `This Orcie doesn't offer ${name} yet.`;
     if (e.status === 403) return "You are not allowed to do that.";
@@ -58,6 +58,7 @@ function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut }: { api: Api; p
         if (stop) return;
         if (e instanceof SignedOutError) { onSignedOut(); return; }
         if (e instanceof ApiError && e.status === 404) { end("This sign-in ended. Start again to get a new code."); return; }
+        if (e instanceof ApiError && e.status >= 400 && e.status < 500) { end(providerSignInErrorText(e, name)); return; }
         // A network blip or a 5xx: keep the code on screen and try again.
       }
       timer = setTimeout(() => void tick(), POLL_MS);

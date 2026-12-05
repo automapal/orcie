@@ -150,6 +150,15 @@ describe("Settings → AI providers (P1, D49: ChatGPT by device code)", () => {
     expect(await screen.findByTestId("provider-signin-error-openai")).toHaveTextContent(text);
     expect(screen.queryByTestId("provider-signin-code-openai")).toBeNull();
   });
+  it("ends the flow on a 4xx while polling, such as 2fa_required after a reset", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<ProvidersSection api={mk({ providerSignInStatus: vi.fn(async () => { throw new ApiError(403, "2fa_required"); }) })} onSignedOut={() => undefined} />);
+    fireEvent.click(await screen.findByTestId("provider-signin-openai"));
+    await screen.findByTestId("provider-signin-code-openai");
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(await screen.findByTestId("provider-signin-error-openai")).toHaveTextContent("needs two-step sign-in");
+    expect(screen.queryByTestId("provider-signin-code-openai")).toBeNull();
+  });
   it("cancels with the flow id, and cancels a waiting flow when the page is left", async () => {
     const api = mk();
     const { unmount } = render(<ProvidersSection api={api} onSignedOut={() => undefined} />);
