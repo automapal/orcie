@@ -98,7 +98,17 @@ export interface ContainerTurnDeps {
   credential(): string | undefined | Promise<string | undefined>;
   rules: ModelRules;
   modelAudit?(agentId: string, detail: string): void;
+  /** D61: how long the /turn stream may go without a byte (tests shorten it). */
+  idleMs?: number;
 }
+
+/**
+ * D61: the agent service sends a ping line every 30 s, so a live turn is never quiet for long; a stream with nothing for this
+ * long (a hung or dead container) ends the turn with TURN_QUIET_ERROR. Node's fetch has its own 5-minute body timeout, which
+ * cut long quiet turns ("terminated") before the ping existed; this shorter limit always fires first.
+ */
+export const TURN_IDLE_MS = 120_000;
+export const TURN_QUIET_ERROR = "the agent stopped responding (nothing for 2 minutes)";
 
 /** One turn: POST /turn to the agent's service, then its NDJSON lines (text, tools, usage, tool calls, D46 model calls). */
 export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): ReturnType<AiProvider["runTurn"]> {
@@ -152,6 +162,7 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
       const handle = function* (raw: string): Generator<TurnEvent> {
         let l: Line;
         try { l = JSON.parse(raw) as Line; } catch { return; }
+        if (l.type === "ping") return; // D61: keeps the stream alive; never an event, never in the activity log
         if (l.type === "session") {
           if (typeof l["id"] !== "string" || !SESSION_ID.test(l["id"])) throw new Error("agent service sent an invalid session id");
           sessionValue = l["id"];
@@ -175,15 +186,33 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
           throw l["code"] === "model_not_found" ? new ProviderTurnError(msg, "model_not_found") : new Error(msg);
         }
       };
-      for await (const chunk of r.body as unknown as AsyncIterable<Uint8Array>) {
-        buf += decoder.decode(chunk, { stream: true });
-        let nl: number;
-        while ((nl = buf.indexOf("\n")) >= 0) {
-          const raw = buf.slice(0, nl); buf = buf.slice(nl + 1);
-          if (Buffer.byteLength(raw) > MAX_LINE_BYTES) throw new Error("agent stream line too large");
-          if (raw) yield* handle(raw);
+      // D61: each read races the idle limit; a stream with nothing for idleMs is cancelled here (not left to the fetch's abort).
+      const idleMs = t.idleMs ?? TURN_IDLE_MS;
+      const reader = (r.body as ReadableStream<Uint8Array>).getReader();
+      let idle: ReturnType<typeof setTimeout> | undefined;
+      const QUIET = Symbol("quiet");
+      let ended = false; // the last read came back done: the body is finished, nothing to cancel
+      try {
+        for (;;) {
+          const next = await Promise.race([reader.read(), new Promise<typeof QUIET>((ok) => { idle = setTimeout(() => ok(QUIET), idleMs); })]);
+          clearTimeout(idle);
+          if (next === QUIET) throw new Error(TURN_QUIET_ERROR);
+          if (next.done) { ended = true; break; }
+          buf += decoder.decode(next.value, { stream: true });
+          let nl: number;
+          while ((nl = buf.indexOf("\n")) >= 0) {
+            const raw = buf.slice(0, nl); buf = buf.slice(nl + 1);
+            if (Buffer.byteLength(raw) > MAX_LINE_BYTES) throw new Error("agent stream line too large");
+            if (raw) yield* handle(raw);
+          }
+          if (Buffer.byteLength(buf) > MAX_LINE_BYTES) throw new Error("agent stream line too large"); // no newline in sight: stop buffering
         }
-        if (Buffer.byteLength(buf) > MAX_LINE_BYTES) throw new Error("agent stream line too large"); // no newline in sight: stop buffering
+      } finally {
+        clearTimeout(idle);
+        // QA on #98: a turn that stops before the stream ends (quiet, an invalid line, an error line, the consumer stopping)
+        // cancels the body, so the socket closes now rather than when the fetch is aborted.
+        if (!ended) void reader.cancel().catch(() => undefined);
+        reader.releaseLock();
       }
       if (buf.trim()) yield* handle(buf);
       if (!sessionValue) throw new Error("turn ended without a session");

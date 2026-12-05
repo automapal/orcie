@@ -194,3 +194,42 @@ describe("ToolSearch and how stream calls end (owner's HR report, 0.0.52)", () =
       .toEqual([{ type: "tool", name: "Read", summary: "" }]);
   });
 });
+
+// D61: the turn stream is never silent for long: a ping line every pingMs, from the moment the turn is accepted (also while it
+// waits for a slot) until it ends.
+describe("agent service: turn pings (D61)", () => {
+  let server: ReturnType<typeof createAgentService> | undefined;
+  afterEach(() => { server?.close(); server = undefined; });
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  async function start(runner: TurnFn, more: { maxTurns?: number } = {}) {
+    server = createAgentService({ token: TOKEN, runner: withDecide(runner, toolAllowed), pingMs: 40, ...more }); server.listen(0, "127.0.0.1"); await once(server, "listening");
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  }
+  const post = (url: string, signal?: AbortSignal) => fetch(`${url}/turn`, { method: "POST", ...(signal ? { signal } : {}), headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ prompt: "x", model: "m" }) });
+
+  it("sends pings through a quiet stretch, between the turn's own lines, and stops when the turn ends", async () => {
+    const url = await start(async function* () { yield { type: "session", id: "s-1" }; await sleep(220); yield { type: "text", text: "done" }; });
+    const lines = (await (await post(url)).text()).trim().split("\n").map((l) => JSON.parse(l) as { type: string });
+    const real = lines.filter((l) => l.type !== "ping");
+    expect(real).toEqual([{ type: "session", id: "s-1" }, { type: "text", text: "done" }]);
+    expect(lines.filter((l) => l.type === "ping").length).toBeGreaterThanOrEqual(3);
+    expect(lines.every((l) => l.type !== "ping" || Object.keys(l).length === 1)).toBe(true); // exactly {"type":"ping"}
+    expect(lines.at(-1)).toEqual({ type: "text", text: "done" }); // nothing after the end
+  });
+
+  it("a turn waiting for a slot gets its answer started at once, and pings while it waits", async () => {
+    let free!: () => void; const gate = new Promise<void>((r) => (free = r));
+    const url = await start(async function* (i) { yield { type: "session", id: "s" }; if (i.prompt === "x") await gate; yield { type: "text", text: "ok" }; }, { maxTurns: 1 });
+    const first = post(url);
+    await sleep(30);
+    const second = await post(url); // the slot is taken: before D61 its headers waited for the slot
+    expect(second.status).toBe(200);
+    const reader = second.body!.getReader();
+    const { value } = await reader.read();
+    expect(new TextDecoder().decode(value)).toContain('{"type":"ping"}');
+    free();
+    await (await first).text();
+    let rest = ""; for (;;) { const r = await reader.read(); if (r.done) break; rest += new TextDecoder().decode(r.value); }
+    expect(rest).toContain('"text":"ok"');
+  });
+});
