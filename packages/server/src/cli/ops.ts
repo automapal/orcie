@@ -121,6 +121,8 @@ async function buildImages(d: Deps, hadCodex: boolean): Promise<{ agent: boolean
 const settingsFile = (d: Deps) => join(d.dataDir, "settings.json");
 const pidFile = (d: Deps) => join(d.dataDir, "server.pid");
 export const logFile = (d: Deps) => join(d.dataDir, "server.log");
+/** Written by `down`, removed by `up`: the watchdog (`orcie watch`) does not start a server the owner stopped. */
+export const stoppedMark = (d: Deps) => join(d.dataDir, "stopped");
 const url = (port: number) => `http://127.0.0.1:${port}`;
 
 export function readSettings(d: Deps): Settings | undefined {
@@ -246,6 +248,7 @@ export async function up(d: Deps): Promise<number> {
     }
   }
   mkdirSync(d.dataDir, { recursive: true, mode: 0o700 });
+  rmSync(stoppedMark(d), { force: true });
   // Only these settings reach the server (an allow-list, spec 09.1).
   const env: Record<string, string> = {
     ORCIE_PORT: String(s.port), ORCIE_HOST: "127.0.0.1", ORCIE_DATA_DIR: d.dataDir, ORCIE_WORKSPACE: d.workspaceId,
@@ -284,6 +287,7 @@ export async function down(d: Deps, graceMs = 15_000): Promise<number> {
     if (d.alive(pid)) { d.signal(pid, "SIGKILL"); d.log("The server did not stop in time and was killed."); }
   }
   rmSync(pidFile(d), { force: true });
+  if (s) { try { writeFileSync(stoppedMark(d), `${new Date().toISOString()}\n`, { mode: 0o600 }); } catch { /* no data folder: nothing to keep down */ } }
   let stopped = 0;
   if (s?.mode === "docker") stopped = await d.runtime.stopAll().catch(() => 0);
   if (!serverRan && stopped === 0) { d.log(`Nothing was running for ${where}.`); return 1; }

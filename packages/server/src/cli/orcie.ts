@@ -13,6 +13,8 @@ import { openFileCredentials } from "../adapters/file-credentials.js";
 import { down, imagesCommand, logFile, namespaceFor, printStatus, providerCommand, setup, uninstall, up, validPort, type Deps } from "./ops.js";
 import { defaultKeyPath } from "../adapters/server-key.js";
 import { doctor, logs, recreate, restart } from "./fleet.js";
+import { autostart, launcherFrom, watch } from "./autostart.js";
+import { homedir, userInfo } from "node:os";
 
 // The server always starts from this checkout, whatever folder the shell is in (spec 09.1).
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
@@ -157,6 +159,18 @@ const run = async (): Promise<number> => {
       return logs(deps, { ...(n !== undefined ? { lines: n } : {}), follow: flag("-f") || flag("--follow") });
     }
     case "doctor": return doctor(deps);
+    case "watch": {
+      let stop = false;
+      for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => { stop = true; });
+      return watch(deps, { stopped: () => stop, ownFile: join(root, "packages/server/dist/cli/orcie.js") });
+    }
+    case "autostart": {
+      const binDirs = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin", dirname(process.execPath)];
+      return autostart(deps, {
+        platform: process.platform, home: homedir(), uid: userInfo().uid, launcher: launcherFrom(process.env, root),
+        path: [...new Set(binDirs)].join(":"),
+      }, rest);
+    }
     case "recreate": {
       const name = rest.find((a) => !a.startsWith("-"));
       return recreate(deps, { ...(name !== undefined ? { agent: name } : {}), all: flag("--all"), now: flag("--now") });
@@ -166,7 +180,7 @@ const run = async (): Promise<number> => {
     // ORCIE_SERVER_KEY given: there is no key file of ours to offer.
     case "uninstall": return uninstall(deps, process.env["ORCIE_SERVER_KEY"] ? {} : { keyPath: defaultKeyPath() });
     default:
-      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | down | restart [--now] [--wait=SECONDS] | status | logs [-n N] [-f] | doctor | recreate <agent>|--all [--now] | provider list|signin claude [--paste]|signin openai [--browser]|remove claude|openai | images [list|prune] | uninstall");
+      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | down | restart [--now] [--wait=SECONDS] | status | logs [-n N] [-f] | doctor | recreate <agent>|--all [--now] | autostart on|off|status | watch | provider list|signin claude [--paste]|signin openai [--browser]|remove claude|openai | images [list|prune] | uninstall");
       return cmd === undefined || cmd === "help" ? 0 : 1;
   }
 };
