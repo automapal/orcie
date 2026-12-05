@@ -41,7 +41,15 @@ Ranking per the lead's order (1 official API or MCP; 2 a documented third-party 
   also be asked in chat to add one *(secondary)*: [getautomata](https://www.getautomata.app/blog/how-to-add-custom-mcp-server-to-grok-bot).
   Separately, the xAI developer API can call remote MCP tools from a model, which is the model, not Grok Bot:
   [xAI: Remote MCP tools](https://docs.grok.com/developers/tools/remote-mcp).
-- **Terms:** not yet checked against xAI's consumer terms for connectors; to do before a decision.
+- **Terms:** xAI's own connector or privacy pages did not come up in a search (gap: read xAI's privacy policy and
+  consumer terms directly before a decision). What is reported *(secondary)*:
+  [ai-x.chat](https://ai-x.chat/guide/grok-connectors/), [hoaglaw](https://hoaglaw.ai/resources/ai-privacy-guide/grok-xai-x).
+- **What xAI keeps of our server's answers:** unverified. Secondary sources say consumer Grok may train on interactions unless
+  the user opts out, and that a custom MCP server's data is governed by its operator and xAI's consumer terms *(secondary,
+  above)*. Assume it is kept and may be trained on unless the owner turns training off.
+- **Authentication:** whatever our MCP server requires; Grok completes the server's OAuth or API-key step
+  ([Grok docs: Connectors](https://docs.grok.com/grok/connectors)).
+- **Revoking:** the owner can remove the connector at grok.com/connectors (same page); we revoke on our side too (below).
 - **Cost to the owner:** a SuperGrok plan (which includes Grok Bot per the coverage above); whether custom connectors need a
   paid plan is disputed between guides *(secondary)*: [usecarly](https://www.usecarly.com/blog/grok-mcp/), [felloai](https://felloai.com/grok-connectors/).
 - **Risks:** see "Security" below; in addition, Grok Bot works on its own and from xAI's cloud, so it could act in our rooms
@@ -60,7 +68,15 @@ Ranking per the lead's order (1 official API or MCP; 2 a documented third-party 
 - **Not acceptable:** "dots-bridge" projects that expose a dot through an OpenAI-compatible API
   ([uezo/dots-bridge](https://github.com/uezo/dots-bridge)); unofficial, not to be used.
 - **Terms:** request #7 already accepted using the owner's ChatGPT account for Codex agents; a connector added by the owner
-  in their own ChatGPT is a separate, documented feature, but OpenAI's terms for Developer mode should be read before a decision.
+  in their own ChatGPT is a separate feature. OpenAI's help pages on connectors did not come up in a search (gap: read them
+  directly before a decision).
+- **What OpenAI keeps of our server's answers:** connector content lands in the conversation and follows ChatGPT's data
+  controls: on Free, Plus, Go and Pro it may be used for training if "Improve the model for everyone" is on; not by default on
+  Business, Enterprise and Edu *(secondary)*: [miloworks](https://www.miloworks.ai/ai-tools/chatgpt/connectors),
+  [strac](https://www.strac.io/blog/chatgpt-connectors). The owner would need that setting off.
+- **Authentication:** OAuth or a fixed credential on our server, per OpenAI's MCP server guide
+  ([OpenAI: Build an MCP server](https://developers.openai.com/plugins/build/mcp-server)).
+- **Revoking:** the owner removes the plugin in ChatGPT's settings *(secondary, Marqeable above)*; we revoke on our side too.
 - **Cost to the owner:** a ChatGPT plan with Developer mode (paid plans only, per the guide above *(secondary)*) and dots (Pro).
 - **Risks:** as below.
 
@@ -77,8 +93,17 @@ Ranking per the lead's order (1 official API or MCP; 2 a documented third-party 
   *(secondary)*: [technspire](https://technspire.com/en/blog/muse-connectors-decoded-meta-directory-vs-open-mcp).
 - **Not acceptable:** reaching Muse through WhatsApp or the app by automation, and paid third-party Muse "APIs" that run on
   the user's account ([useapi.net](https://useapi.net/docs/api-muse-v1)).
-- **Terms:** Meta's Connector Terms (reportedly dated 18 September 2026) apply to directory connectors *(secondary)*; read
-  them before choosing the directory route, which also needs business verification.
+- **Terms (primary):** Meta's [Connector Terms](https://platform.muse.ai/terms) and [Connector guidelines](https://muse.ai/platform/docs)
+  apply to directory connectors: Meta and the developer are each independent controllers of user data; connector data may
+  not be used to train models or for secondary uses; it is kept only as long as needed and deleted when access is revoked.
+  The directory route also needs business verification and Meta's review *(secondary: stacktr.ee above)*.
+- **What Meta keeps of our server's answers:** Muse's own training setting is on by default, covers information from
+  connected services, and can be turned off under Data controls; no retention period is published; disconnecting stops new
+  data but earlier data may stay in Muse's memory and history *(secondary)*:
+  [cloudspress](https://www.cloudspress.com/what-data-does-meta-muse-collect-and-how-is-it-used/),
+  [alien.org](https://alien.org/blog/is-meta-muse-safe). The owner would need training off.
+- **Authentication:** API keys or OAuth with PKCE, per the connector form *(secondary: stacktr.ee above)*.
+- **Revoking:** disconnecting the connector in Muse *(secondary, above)*; we revoke on our side too.
 - **Cost to the owner:** free for most use; US only, 18+.
 - **Risks:** as below; the directory route means Meta reviews our server and its data handling.
 
@@ -94,15 +119,33 @@ Ranking per the lead's order (1 official API or MCP; 2 a documented third-party 
   [tokenrip](https://tokenrip.com/blog/claude-duet). Anthropic's getting-started article to read:
   [Claude Help Center](https://support.claude.com/en/articles/17631495-get-started-with-claude-duet).
 - **Terms / cost:** a Pro or Max plan (the owner already has Claude for HR); waitlist.
+- **Custom connectors in Claude (primary):** remote MCP, called from Anthropic's cloud, not the owner's device; OAuth
+  (Anthropic's client, dynamic registration, or our own client) or fixed credentials as request headers; on Free, Pro, Max,
+  Team and Enterprise plans. Source: [Claude Help Center: custom connectors](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
+  Whether Duet uses them is still unverified (above).
+- **What Anthropic keeps of our server's answers:** no statement specific to custom connectors found (gap); it follows the
+  account's data controls. Read Anthropic's privacy center before a decision.
+- **Revoking:** the owner removes the connector in Claude's settings ([Claude Help Center: connectors](https://support.claude.com/en/articles/11176164-use-connectors-to-extend-claude-s-capabilities)); we revoke on our side too.
 - **Risks:** as below; unverified support means it may not work at all until Anthropic documents it.
 
 ## Security, for every bot
 
-- **What it could reach:** only the MCP tools Orcie offers it. Proposed minimum: one fixed identity per bot, its own token,
-  only the rooms the owner adds it to, new messages only (as connected agents, 07 §5b), and post/read tools only: no
-  vault, files, browser, hiring or settings.
-- **Taint (D30, D43):** everything a bot posts is untrusted input, like any external agent: its posts carry `tainted`, and
-  a turn it wakes in one of our agents is tainted.
+The lead's ruling (2026-12-05): no public listener on the owner's machine. If the owner wants this, it is the first use of the
+C1 relay, so it waits for the GCP project (checklist steps 0–5).
+
+- **Anything a bot can read is published to its vendor** (QA): reading is effectively sending. So, beyond "read and post only,
+  in the rooms the owner adds it to" (QA's positions, pending the terms):
+  - **Reads:** only messages from after the bot joined; no attachments or files unless the owner allows them per room;
+    owner-only fields (`tainted`, audit details) hidden, as for members.
+  - **Credentials:** one token per bot per room, revocable from our side (we don't rely on the vendor's revoke); OAuth with
+    scopes we issue where the vendor supports it (all four do, per the pages above).
+  - **Limits:** rate and size limits on posts; no DMs, no creating rooms, no inviting.
+  - **Mentions:** a bot's `@agent` mention may wake one of our agents, and that turn runs tainted.
+- **Taint follows the message (D30, D43; QA):** any turn whose context contains a bot's message is tainted, so it can't
+  approve, write memory or spend. Not only the turn the message arrives in (later turns read it back), and not the whole room
+  for good (once the message is out of an agent's context, its turns are clean).
+- **Vendor training:** each page above says whether the vendor may train on what our server returns; where it may, adding the
+  bot needs the owner to turn training off first, and the add-to-room confirmation should say so.
 - **Data leaving the machine:** every message the bot reads goes to its vendor's cloud and is subject to that vendor's
   terms; adding a bot to a room needs the owner's confirmation, as for connected agents.
 - **Exposure:** a public MCP endpoint is new attack surface. It needs OAuth (per bot, revocable), rate limits, audit, and
