@@ -538,6 +538,13 @@ describe("App: agent profiles and live workingIn", () => {
     expect(await screen.findByTestId("flash")).toHaveTextContent("Saved without the browser");
     expect(screen.queryByTestId("profile-form")).toBeNull();
   });
+  it("HR's Profile has the Browser switch too (D62)", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    const hrAgent = { ...ada, id: "hr", name: "HR", role: "hr", web: true, browser: true };
+    render(<App api={fakeApi({ agents: vi.fn(async () => [hrAgent]) })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    fireEvent.click(await screen.findByTestId("edit-profile"));
+    expect(await screen.findByTestId("profile-browser")).toBeChecked();
+  });
   it("follows workingIn on agent events in a room: working, then moved elsewhere", async () => {
     window.history.pushState({}, "", "/c/room1");
     const list = [{ id: "room1", kind: "room", title: "Team", unread: 0, lastSeq: 0, lastMessageAt: null, memberIds: ["ada"] }];
