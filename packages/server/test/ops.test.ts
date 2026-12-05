@@ -360,14 +360,33 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     expect(await up(clone2.deps)).toBe(0);
     expect(clone2.logs.join("\n")).toMatch(/Warning: can't tell which build/);
   });
-  it("a server still running another build (QA on 6c26b10): up says to down and up; setup restarts it and says why", async () => {
+  it("a server still running another build: up restarts it, says why, and checks the images first (lead on f40d6cb)", async () => {
     const { w } = labelled({});
     expect(await setup(w.deps)).toBe(0); // the fake server reports build "abc"
-    const again = labelled({ "orcie-agent:1": BUILD, "orcie-browser:1": BUILD, "orcie-agent-codex:1": BUILD });
+    const old = { "orcie-agent:1": "0.0.37+55f1450", "orcie-browser:1": "0.0.37+55f1450", "orcie-agent-codex:1": "0.0.37+55f1450" };
+    const again = labelled(old);
     for (const p of w.alive) again.w.alive.add(p); again.w.healthy.value = true;
     expect(await up(again.w.deps)).toBe(0);
-    expect(again.w.logs.join("\n")).toMatch(/running build abc, not the installed 0\.0\.38\+abc1234\. Run `orcie down`, then `orcie up`/);
-    expect(again.w.spawned).toHaveLength(0);
+    const log = again.w.logs.join("\n");
+    expect(log).toMatch(/Restarting Orcie because this is a new build \(0\.0\.38\+abc1234; running abc\)/);
+    expect(again.w.signals.some((x) => x.startsWith("SIGTERM"))).toBe(true);
+    expect(log.indexOf("Restarting")).toBeLessThan(log.indexOf("not from this Orcie"));
+    expect(again.builds).toContain("packages/agent/Dockerfile");
+    expect(again.w.spawned).toHaveLength(1);
+    expect(again.w.spawned[0]).toMatchObject({ ORCIE_BUILD: BUILD });
+    // Same build running: nothing restarts.
+    const same = labelled({ "orcie-agent:1": BUILD });
+    for (const p of again.w.alive) same.w.alive.add(p); same.w.healthy.value = true;
+    same.w.deps = { ...same.w.deps, get: async (u) => (u.endsWith("/api/health") ? { status: 200, body: {} } : { status: 200, body: { version: "0.0.38", build: BUILD } }) };
+    expect(await up(same.w.deps)).toBe(0);
+    expect(same.w.logs.join("\n")).toMatch(/Already running/);
+    expect(same.w.signals).toEqual([]);
+  });
+  it("setup also restarts a server running another build, and says why", async () => {
+    const { w } = labelled({});
+    expect(await setup(w.deps)).toBe(0);
+    const again = labelled({});
+    for (const p of w.alive) again.w.alive.add(p); again.w.healthy.value = true;
     expect(await setup(again.w.deps)).toBe(0);
     expect(again.w.logs.join("\n")).toMatch(/Restarting Orcie because this is a new build \(0\.0\.38\+abc1234; running abc\)/);
     expect(again.w.spawned).toHaveLength(1);

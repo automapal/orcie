@@ -175,10 +175,12 @@ export async function up(d: Deps): Promise<number> {
   }
   const st = await status(d);
   if (st.running) {
-    d.log(`Already running at ${url(s0.port)}`);
-    // After an upgrade the old server keeps running on its own build (QA on 6c26b10): say so, rather than look up to date.
-    if (d.buildId && st.build && st.build !== d.buildId) d.log(`It is running build ${st.build}, not the installed ${d.buildId}. Run \`orcie down\`, then \`orcie up\`, to switch.`);
-    return 0;
+    // After an upgrade the old server keeps running on its own build. `brew upgrade` then `orcie up` must be enough (lead on
+    // f40d6cb): restart it, saying why, and go on to the image check and start below.
+    if (!(d.buildId && st.build && st.build !== d.buildId)) { d.log(`Already running at ${url(s0.port)}`); return 0; }
+    d.log(`Restarting Orcie because this is a new build (${d.buildId}; running ${st.build}). Any agent turn running now is stopped; the agents and their storage are kept.`);
+    const stopped = await down(d);
+    if (stopped !== 0) return stopped;
   }
   if (s0.mode === "docker" && (await d.credentials.get("provider", "claude")) === undefined) { d.log("Claude is not signed in. Run `./orcie setup` (or `./orcie provider signin claude`)."); return 1; }
   if (!(await d.portFree(s0.port))) { d.log(`Port ${s0.port} is in use by something else. Run \`./orcie setup\` to choose another port.`); return 1; }

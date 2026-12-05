@@ -35,7 +35,7 @@ No clone, no `npm install`, no build on the user's machine. Docker Desktop (or a
    - CI in the main repo opens a pull request on the tap with the new URL and SHA-256 for each release.
 5. **Upgrades:** `brew upgrade orcie`, then `orcie up` restarts the server on the new version. The database migrates on start, as it does now. `down` before upgrading is recommended, but not required.
    - **Agent images follow the build (D47).** Setup labels the agent, browser and Codex images with the build (`<version>+<commit>`). The first `orcie up` after an upgrade sees older labels and rebuilds the images, which takes a few minutes. If the agent image won't rebuild, nothing starts; if the Codex image won't, OpenAI is dropped until it does. The server also refuses an image from another build.
-   - **A server still running from before the upgrade** keeps its own build: `orcie up` says so and asks for `orcie down`, then `orcie up`. `orcie setup` restarts it by itself.
+   - **A server still running from before the upgrade** is restarted by `orcie up` (and `orcie setup`), which says why ("this is a new build …") and checks the images before starting. Any agent turn running then is stopped; agents and storage are kept. So `brew upgrade`, then `orcie up`, is enough.
    - **A release whose `RELEASE` file is damaged** (no valid version and commit) won't start or set up, because its images can't be checked. Reinstall it.
    - **A custom agent image** (`image` in `settings.json` other than `orcie-agent:1`) is never rebuilt by `up`, and the server refuses it unless it carries this build's label: add `--label com.automapal.orcie.version=<build>` when building it. `orcie status` shows the build.
 
