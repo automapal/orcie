@@ -93,11 +93,11 @@ test("live view of a photo-like page: frames arrive, the picture changes, no CSP
   } finally { await live.stop(); }
 });
 
-// The negative probe (lead's ruling on #70): x11vnc without -nojpeg (a copy of main.mjs mounted over the image's) and JPEG
-// encodings put back after the filter by this harness's adapter. The page must see the violations the real path prevents, or
-// the test above could pass without testing anything.
+// The negative probe (lead's ruling on #70): the same sidecar, with this harness's adapter putting the JPEG encodings back after
+// the server's filter (x11vnc has no switch of its own against JPEG, #71). The page must see the violations the filter prevents,
+// or the test above could pass without testing anything.
 test("negative probe: with JPEG let through, the same view raises CSP violations", async ({ page }) => {
-  const live = await startLive(process.env.ORCIE_LIVE_SIDECAR_RAW ?? "", true);
+  const live = await startLive(process.env.ORCIE_LIVE_SIDECAR ?? "", true);
   try {
     const v = await openLiveView(page, live.base, live.dataDir);
     await expect.poll(async () => (await v.violations()).filter((x) => x.includes("img-src") && x.includes("data")).length, { timeout: 30_000 }).toBeGreaterThan(0);

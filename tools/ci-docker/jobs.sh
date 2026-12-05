@@ -24,13 +24,7 @@ grep -q "2 passed" /tmp/decoy.log && ! grep -qE "skipped|failed" /tmp/decoy.log 
 if [ -f packages/e2e/live/photo.spec.ts ]; then
   step "browser-live (B3b: live view of a photo-like page, no CSP violation)"
   docker build -q -f packages/browser/Dockerfile -t orcie-browser:ci . >/dev/null || fail "the browser image did not build"
-  # Two sidecars with the server's own hardening flags (docker-runtime.ts) and no network at all: the page draws its own picture.
-  # The second is the negative probe's (lead's ruling on #70): the same image with a copy of main.mjs, minus -nojpeg, mounted
-  # over its own. The image itself is never changed.
-  raw_main="$TMPDIR/main-with-jpeg.mjs"
-  sed 's/"-nojpeg", //' packages/browser/src/main.mjs > "$raw_main"
-  grep -q -- '-nojpeg' packages/browser/src/main.mjs && ! grep -q '"-nojpeg"' "$raw_main" || fail "could not make the probe's main.mjs without -nojpeg"
-  chmod 0644 "$raw_main"
+  # One sidecar with the server's own hardening flags (docker-runtime.ts) and no network at all: the page draws its own picture.
   sidecar() { # sidecar <name> [extra docker run args...]
     local name="$1"; shift
     docker volume create "$name-sock" >/dev/null
@@ -38,6 +32,17 @@ if [ -f packages/e2e/live/photo.spec.ts ]; then
       --security-opt "seccomp=$PWD/packages/browser/seccomp/chromium.json" --read-only --tmpfs /tmp:rw,nosuid,nodev,size=512m --shm-size 1g \
       --mount "type=volume,src=$name-sock,dst=/sock" --mount type=tmpfs,dst=/browser,tmpfs-mode=1777 "$@" orcie-browser:ci >/dev/null \
       || fail "the browser sidecar $name did not start"
+    # x11vnc on its own, before anything needs Chromium: running and listening on the sidecar's Unix socket (#71: a flag it
+    # didn't know made it exit, and nothing noticed).
+    local up=""
+    for i in $(seq 20); do
+      up=$(docker exec "$name" node -e 'const fs=require("fs");const x=fs.readdirSync("/proc").filter(p=>/^\d+$/.test(p)).some(p=>{try{return fs.readFileSync("/proc/"+p+"/cmdline","utf8").startsWith("x11vnc\0")}catch{return false}});process.stdout.write(x&&fs.statSync("/tmp/orcie-vnc.sock").isSocket()?"up":"")' 2>/dev/null) && [ "$up" = up ] && break
+      up=""; sleep 1
+    done
+    [ "$up" = up ] || fail "x11vnc is not running and listening in $name"
+    sleep 3
+    up=$(docker exec "$name" node -e 'const fs=require("fs");process.stdout.write(fs.statSync("/tmp/orcie-vnc.sock").isSocket()?"up":"")' 2>/dev/null) || true
+    [ "$up" = up ] || fail "x11vnc in $name exited after starting"
     local painted=""
     for i in $(seq 30); do
       painted=$(docker exec -i "$name" node --input-type=module - < packages/browser/test/paint-photo.mjs 2>/tmp/paint.err) && break
@@ -60,11 +65,10 @@ if [ -f packages/e2e/live/photo.spec.ts ]; then
     echo "$name: $painted"
   }
   sidecar orcie-live-browser
-  sidecar orcie-live-browser-raw --mount "type=bind,src=$raw_main,dst=/app/src/main.mjs,readonly"
   (cd packages/e2e && npx playwright install --with-deps chromium >/dev/null 2>&1) || fail "Playwright's Chromium did not install"
-  (cd packages/e2e && ORCIE_LIVE_SIDECAR=orcie-live-browser ORCIE_LIVE_SIDECAR_RAW=orcie-live-browser-raw npx playwright test -c live/playwright.config.ts --reporter=list 2>&1 | tee /tmp/live.log; test "${PIPESTATUS[0]}" -eq 0) || fail "the live-view photo check failed"
+  (cd packages/e2e && ORCIE_LIVE_SIDECAR=orcie-live-browser npx playwright test -c live/playwright.config.ts --reporter=list 2>&1 | tee /tmp/live.log; test "${PIPESTATUS[0]}" -eq 0) || fail "the live-view photo check failed"
   grep -q "2 passed" /tmp/live.log && ! grep -qE "skipped|failed" /tmp/live.log || fail "the live-view photo check and its probe did not both run and pass"
-  for n in orcie-live-browser orcie-live-browser-raw; do docker rm -f "$n" >/dev/null; docker volume rm "$n-sock" >/dev/null; done
+  docker rm -f orcie-live-browser >/dev/null; docker volume rm orcie-live-browser-sock >/dev/null
 else
   step "browser-live: not in this commit (packages/e2e/live/photo.spec.ts is missing)"
 fi
