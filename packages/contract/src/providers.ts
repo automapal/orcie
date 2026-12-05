@@ -50,28 +50,36 @@ export interface ProviderModelsView {
 export type ProviderRefusal = "model_not_for_provider" | "provider_fixed" | "provider_not_signed_in";
 
 /**
- * Signing in to a provider from the web (P1, Settings → AI providers). OpenAI signs in only with the owner's ChatGPT account,
- * never an API key (owner, request #7, 2026-12-05).
+ * Signing in to a provider from the web (P1, Settings → AI providers), D49. OpenAI signs in only with the owner's ChatGPT
+ * account, by device code, never an API key (owner, request #7, 2026-12-05). Works from any browser, a phone included.
  *
- * POST /api/providers/:id/chatgpt, owner only (session, CSRF, two-step sign-in set up and passed) -> 200 ChatGPTSignInStart.
- *   Starts the ChatGPT browser sign-in on the server's machine and returns the link to open. OpenAI sends the browser back to
- *   http://127.0.0.1:1455 on that machine, where the server finishes it, so the link works only in a browser on the server's
- *   machine. It waits up to 10 minutes; starting again cancels the last one. The web then polls GET /api/providers until the
- *   provider shows `signedIn` with kind "chatgpt". The tokens are stored in the server's CredentialStore and never returned,
- *   logged, audited or sent to a container (D46): agents' model calls go through the server, which adds them and refreshes
- *   them. Audited as provider.signed_in ("openai chatgpt") / provider.signed_out, without any token.
+ * All owner only (session, CSRF), and two-step sign-in set up and passed (403 `2fa_required`).
+ * POST /api/providers/:id/signin -> 200 DeviceSignInStart. The page shows `userCode` and a link to `verificationUrl` (always
+ *   https on auth.openai.com; the server refuses any other). `userCode` is in this response only: never in a poll, log or
+ *   audit row. Keep it out of browser storage and clear it when the flow ends. One flow at a time: a second POST while one is
+ *   waiting gets 409 `signin_in_progress` and starts nothing, even from the session that started it (cancel it first).
+ * GET /api/providers/:id/signin/:flow -> 200 { status: DeviceSignInStatus }. Poll every few seconds until it isn't "waiting".
+ *   "done": signed in; GET /api/providers then shows the provider with kind "chatgpt". "expired": the code ran out (after
+ *   `expiresAt`). "denied": OpenAI refused it. 404 for a flow id that isn't this session's (another device's included).
+ * DELETE /api/providers/:id/signin/:flow -> 204 cancels this session's flow; 404 otherwise.
+ * DELETE /api/providers/:id -> 204 signs out: the sign-in is deleted; agents keep their records, and their turns are refused
+ *   until the owner signs in again.
  * PUT /api/providers/:id: no provider takes an API key; refused with `sign_in_with_chatgpt`.
- * DELETE /api/providers/:id, owner only -> 204. Signs out: the sign-in is deleted; the provider's agents keep their records
- *   and their turns are refused until the owner signs in again.
+ * The tokens stay on the server (CredentialStore, mode 0600) and are never returned, logged, audited or sent to a container.
+ * Audited: provider.signin_started, then provider.signed_in, provider.signin_expired or provider.signin_denied; provider.signed_out.
  *
  * Refusals (`code`; status 400 unless noted):
- *   provider_unknown       404  no such provider on this server.
- *   sign_in_not_here            this provider signs in another way (Claude: `orcie setup` on the server's machine).
- *   sign_in_with_chatgpt        PUT with an API key: OpenAI signs in with ChatGPT (POST …/chatgpt).
- *   2fa_required           403  two-step sign-in not set up and passed in this session.
- *   sign_in_busy           409  the sign-in listener could not start (another ChatGPT or Codex sign-in on this machine).
+ *   provider_unknown         404  no such provider on this server.
+ *   sign_in_not_here              this provider signs in another way (Claude: `orcie setup` on the server's machine).
+ *   sign_in_with_chatgpt          PUT with an API key.
+ *   2fa_required             403  two-step sign-in not set up and passed in this session.
+ *   signin_in_progress       409  a flow is already waiting.
+ *   device_code_unavailable  503  OpenAI has turned sign-in by code off: run `orcie provider signin openai --browser` on the
+ *                                 computer running Orcie. The server never falls back to another flow by itself.
+ *   provider_unreachable     502  OpenAI could not be reached, or answered with something unusable (a link off its host included).
  */
-export interface ChatGPTSignInStart { readonly url: string }
-export type ProviderCredentialRefusal = "provider_unknown" | "sign_in_not_here" | "sign_in_with_chatgpt" | "2fa_required" | "sign_in_busy";
+export interface DeviceSignInStart { readonly id: string; readonly verificationUrl: string; readonly userCode: string; readonly expiresAt: string }
+export type DeviceSignInStatus = "waiting" | "done" | "expired" | "denied";
+export type ProviderCredentialRefusal = "provider_unknown" | "sign_in_not_here" | "sign_in_with_chatgpt" | "2fa_required" | "signin_in_progress" | "device_code_unavailable" | "provider_unreachable";
 /** @deprecated No API keys (request #7). Kept only until the web's Settings drops its key field (frontend, P1); then removed. */
 export const OPENAI_API_KEY_PATTERN = /^sk-[A-Za-z0-9_-]{20,400}$/;
