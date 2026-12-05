@@ -3,4 +3,3 @@
 # exact commit (see check-identity.sh). Adding any line needs a PR approved by both the lead and QA (lead, 2026-12-05).
 3474eca8a56c4ecc86036ca3bb8e4d2a0b5cefe3 lead doc commit, wrong local identity, 2026-12-05
 6bb30595fb86bbf4c08f9469b39b5032859b5ba3 merge of PR #17 through GitHub's merge button, which writes the account name as author (commander's mistake), 2026-12-05
-d03c0f3cf2f4bb2d9abba829e360b784dca7e9af merge of #96 committed under the wrong identity, 2026-12-05

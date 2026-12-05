@@ -125,7 +125,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
   };
 
   type Inspected = {
-    Id?: string; State?: { Running?: boolean; StartedAt?: string; ExitCode?: number }; Config?: { Image?: string; Labels?: Record<string, string> | null }; Image?: string;
+    Id?: string; State?: { Running?: boolean; Restarting?: boolean; StartedAt?: string; ExitCode?: number }; Config?: { Image?: string; Labels?: Record<string, string> | null }; Image?: string;
     NetworkSettings?: { Ports?: Record<string, Array<{ HostIp?: string; HostPort?: string }> | null> };
   };
   /** The container with this agent's name: ours (labelled for this workspace), foreign (same name, not ours) or absent. */
@@ -251,11 +251,13 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       const removal = j ? await removeSidecar(j.Id ?? sc, j.Id) : "removed";
       throw j?.State?.ExitCode === WRONG_PROFILE_EXIT ? new WrongProfileError(removal) : new BrowserStartFailedError(removal);
     };
+    // Restarting counts as not running (QA): it exited and Docker is starting it again.
+    const up = (j: Inspected) => j.State?.Running === true && j.State?.Restarting !== true;
     const started = await lookup(spec.agentId, "-browser");
-    if (started.kind !== "ours" || started.j.State?.Running !== true) return gone(started.kind === "ours" ? started.j : undefined);
+    if (started.kind !== "ours" || !up(started.j)) return gone(started.kind === "ours" ? started.j : undefined);
     if (!await sidecarConfined(started.j)) {
       const again = await lookup(spec.agentId, "-browser");
-      if (again.kind !== "ours" || again.j.State?.Running !== true || again.j.Id !== started.j.Id) return gone(again.kind === "ours" ? again.j : undefined);
+      if (again.kind !== "ours" || !up(again.j) || again.j.Id !== started.j.Id) return gone(again.kind === "ours" ? again.j : undefined);
       throw new WrongProfileError(await removeSidecar(started.j.Id ?? sc, started.j.Id));
     }
   }

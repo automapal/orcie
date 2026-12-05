@@ -480,6 +480,9 @@ describe("browser sidecar AppArmor check (D58(d))", () => {
     const info = await createDockerRuntime({ workspaceId: "default", exec: e.exec }).ensure({ ...spec, browser });
     expect(info.browserOff).toEqual({ code: "browser_start_failed", removal: "removed" });
     expect(runs(e.calls).map((c) => c.at(-1))).toEqual(["orcie-browser:1", "orcie-agent:1"]); // the agent still starts
+    // A failed read, then exit 78 on the re-inspect: the entrypoint refused, so wrong_profile (QA).
+    const g = engine(() => undefined, undefined, { crashOnRead: 78 });
+    expect((await createDockerRuntime({ workspaceId: "default", exec: g.exec }).ensure({ ...spec, browser })).browserOff?.code).toBe("wrong_profile");
     // A failed read while the sidecar is still running stays wrong_profile.
     const f = engine(() => undefined);
     expect((await createDockerRuntime({ workspaceId: "default", exec: f.exec }).ensure({ ...spec, browser })).browserOff?.code).toBe("wrong_profile");
