@@ -59,6 +59,19 @@ Status: requested by the owner ("I need that capability"); priority before L2. S
 
 **Browser hold (`BROWSER_AVAILABLE = false`) lifts only when all three are done:** the Linux CI proof that Chromium's sandbox is on, the AppArmor decision, and the disk quota (L1.9 gap above).
 
+### AppArmor profile `orcie-browser` (D58)
+
+The profile is `packages/browser/apparmor/orcie-browser`: moby's docker-default (pinned template `moby-template-v0.2.1.go.txt`) with `abi <abi/4.0>`, `userns,` and `unix,` (D58 has the why; `packages/server/test/apparmor-profile.test.ts` allows no other rule change). `tools/apparmor/check-userns-abi.sh` shows, read-only with the host's parser, that `userns,` needs ABI 4.0.
+
+**The one-time load (one new owner approval that names the profile's sha256 and these commands; it replaces #28 and #29).**
+1. **Seccomp first (QA):** the sidecar runs with `--security-opt seccomp=packages/browser/seccomp/chromium.json` (`docker-runtime.ts`), whose last rule allows `clone`, `unshare`, `setns` and `chroot` with no argument filter or capability; `clone3` answers an error as in Docker's default, so glibc falls back to `clone`. `apparmor-profile.test.ts` checks this. Before loading, post that rule from the file being shipped.
+2. **Load, inside Colima's VM, as root:** `colima ssh -- sudo sh -c 'cat > /etc/apparmor.d/orcie-browser && apparmor_parser -r /etc/apparmor.d/orcie-browser' < packages/browser/apparmor/orcie-browser`, then `colima ssh -- sudo sha256sum /etc/apparmor.d/orcie-browser` must print the approved sha256, and `aa-status` must list `orcie-browser` in enforce mode.
+3. **Probe, then Chromium (QA):** start one sidecar by hand with the server's flags plus `--security-opt apparmor=orcie-browser`, run `unshare -Ur true` inside it (user namespaces through both AppArmor and seccomp), then start Chromium and wait for its first page.
+4. **Capture denials (QA):** during steps 3, collect `colima ssh -- sudo journalctl -k --since <start> | grep 'apparmor="DENIED"' | grep 'profile="orcie-browser"'` and post every line. The pass is: the probe succeeds, Chromium's sandbox is on (no "No usable sandbox"), and zero denials or only ones explained. ABI 4.0 mediates more than unix sockets and user namespaces, and docker-default has no rules for those, so a denial there is a real finding.
+5. **Fail closed when the profile is missing (QA, for the later wiring PR):** once the sidecar starts with `--security-opt apparmor=orcie-browser`, a VM restarted without the profile must not run the sidecar with no profile or a different one. Docker refuses to start a container whose named profile isn't loaded; the start-up check (d) must also verify `/proc/self/attr/current` in the sidecar reads `orcie-browser (enforce)` and otherwise keep the browser off with the `wrong_profile` reason. That later PR tests both.
+
+**Loading it on Colima at every VM start (same approval).** Print the block with `node tools/apparmor/colima-provision.mjs`, add it to `~/.colima/default/colima.yaml`, and restart Colima once (`colima restart`). The block runs as root inside the VM at every start, installs `/etc/apparmor.d/orcie-browser` and runs `apparmor_parser -r` only when the file is missing or changed. It touches no other profile and no sysctl. Until the sidecar is started with `--security-opt apparmor=orcie-browser` (a later step, with QA's start-up check (d)), loading it changes nothing for any container.
+
 ### B2 as built (commander, on the owner's word "legacy already has the browser; add it")
 
 Ported from the legacy harness (`harness/src/browser.ts`, `ws-lite.ts`, `orcie-vncpipe`, its Dockerfile and its browser note) under D38, into the sidecar split above. What differs from the plan, for QA's review:
