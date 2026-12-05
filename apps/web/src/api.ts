@@ -1,6 +1,8 @@
 // HTTP client for the platform API. Everything goes through one place so that the rules hold
 // everywhere: ids are validated before they reach a path, writes carry the anti-forgery token
 // (from the session body, never a URL), and a 401 anywhere means signed out.
+import { isAgentBrowserStatus } from "./browser-status";
+import type { AgentBrowserStatus } from "./contract";
 import { endReason } from "./activity-reason";
 import {
   AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView,
@@ -104,6 +106,7 @@ export function normalizeAgent(a: AgentView): AgentView {
     kind: (a as { kind?: unknown }).kind === "external" ? "external" : "container",
     lastSeenAt: typeof (a as { lastSeenAt?: unknown }).lastSeenAt === "string" && !Number.isNaN(Date.parse((a as { lastSeenAt: string }).lastSeenAt)) ? (a as { lastSeenAt: string }).lastSeenAt : undefined,
     paused: (a as { paused?: unknown }).paused === true ? true : undefined,
+    browserStatus: isAgentBrowserStatus((a as { browserStatus?: unknown }).browserStatus) ? (a as { browserStatus: AgentBrowserStatus }).browserStatus : undefined,
     overLimit: ["tokens", "actions"].includes((a as { overLimit?: unknown }).overLimit as string) ? (a as { overLimit: "tokens" | "actions" }).overLimit : undefined,
   } as AgentView;
 }

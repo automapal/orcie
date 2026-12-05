@@ -962,3 +962,6 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 /* Profile form: two short sections; instructions folded away. */
 .profile-form .form-section { margin: 14px 0 2px; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .profile-form details.instructions summary { cursor: pointer; padding: 6px 0; font-weight: 600; }
+
+/* D58(d)/D62: why an agent's browser can't be used right now, under the header's status line. */
+.chat-status.browser-note { color: var(--warn-fg, #8a5a00); font-size: 12px; margin-top: 2px; }

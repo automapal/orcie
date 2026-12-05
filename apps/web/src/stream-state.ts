@@ -1,3 +1,5 @@
+import { isAgentBrowserStatus } from "./browser-status";
+import type { AgentBrowserStatus } from "./contract";
 import { endReason } from "./activity-reason";
 import { normalizePauseEvent } from "./pause-state";
 import { normalizeBrowserState } from "./browser/state";
@@ -9,6 +11,8 @@ export interface StreamState {
   readonly messages: Readonly<Record<string, readonly MessageView[]>>;
   readonly unread: Readonly<Record<string, number>>;
   readonly agents: Readonly<Record<string, AgentStatus>>;
+  /** D58(d)/D62: the latest browser status an agent event carried, by agent id. */
+  readonly agentBrowser?: Readonly<Record<string, AgentBrowserStatus>>;
   /** Where each agent is working, from `agent` events (live only; the list replaces the old one). */
   readonly agentWorkingIn: Readonly<Record<string, readonly string[]>>;
   /** Agent ids currently typing, per conversation. */
@@ -47,7 +51,7 @@ function setCalls(state: StreamState, cid: string, agentId: string, calls: reado
 export function clearLive(state: StreamState): StreamState {
   // Agent statuses go too: the app refetches GET /api/agents on reconnect, and a stale status from
   // before the gap must not override the fresh list.
-  return { ...state, typing: {}, activity: {}, agents: {}, agentWorkingIn: {} };
+  return { ...state, typing: {}, activity: {}, agents: {}, agentWorkingIn: {}, agentBrowser: {} };
 }
 
 export function initialState(): StreamState {
@@ -92,7 +96,9 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
     {
       const workingIn = ev.workingIn !== undefined ? ev.workingIn.filter(isValidId) : ev.status === "idle" || ev.status === "stopped" ? [] : undefined;
       const agentWorkingIn = workingIn !== undefined ? { ...state.agentWorkingIn, [ev.agentId]: workingIn } : state.agentWorkingIn;
-      return { ...base, agents: { ...state.agents, [ev.agentId]: ev.status }, agentWorkingIn };
+      const b = (ev as { browserStatus?: unknown }).browserStatus;
+      const agentBrowser = isAgentBrowserStatus(b) ? { ...state.agentBrowser, [ev.agentId]: b } : state.agentBrowser;
+      return { ...base, agents: { ...state.agents, [ev.agentId]: ev.status }, agentWorkingIn, agentBrowser };
     }
     case "typing": {
       const now = (state.typing[ev.conversationId] ?? []).filter((a) => a !== ev.agentId);

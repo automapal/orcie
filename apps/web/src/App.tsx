@@ -340,7 +340,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   const typingNow = liveTyping(typingHere, typingSeen, now, typingTimeoutMs);
   const agentNames = useMemo(() => Object.fromEntries(allAgents.map((a) => [a.id, a.name])), [allAgents]);
   // Agents with their live status from the stream, and the conversations where an agent is working.
-  const agentsLive = useMemo(() => allAgents.map((a) => ({ ...a, status: state.agents[a.id] ?? a.status, workingIn: state.agentWorkingIn[a.id] ?? a.workingIn })), [allAgents, state.agents, state.agentWorkingIn]);
+  const agentsLive = useMemo(() => allAgents.map((a) => ({ ...a, status: state.agents[a.id] ?? a.status, workingIn: state.agentWorkingIn[a.id] ?? a.workingIn, browserStatus: state.agentBrowser?.[a.id] ?? a.browserStatus })), [allAgents, state.agents, state.agentWorkingIn, state.agentBrowser]);
   const workingIn = useMemo(() => {
     const set = new Set(Object.entries(state.typing).filter(([, ids]) => ids.length > 0).map(([cid]) => cid));
     for (const a of agentsLive) for (const at of workingPlaces(a as StatusAgent)) set.add(at);
