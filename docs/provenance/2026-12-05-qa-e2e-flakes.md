@@ -1,0 +1,1 @@
+- 2026-12-05, `automapal-qa-security`: `packages/e2e/tests/peers.spec.ts`, the expiry test accepts 410 or 502 for the first accept (B may close its listener on its 30 s check once no code is live), checks B audited the expired code when it answered 410 and that its listener is closed when 502. Written from the spec and this repo's C2 code only.
