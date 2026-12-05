@@ -512,8 +512,11 @@ export function createRouter(d: RouterDeps): Router {
         const kind = d.delivery.kind(r.conversationId);
         if (!agent || !kind) { d.turns.end(r.turnKey); continue; } // the agent or the conversation is gone
         if (r.attempt >= MAX_ATTEMPTS) {
-          // Given up (02.7: retried at most twice). Past its batch only, so later messages still wake the agent; the row goes
-          // after the position moved, so a kill in between finds the row again and moves the position to the same place.
+          // Given up (02.7: retried at most twice). A tainted attempt may have left untrusted text in the stored session it
+          // resumed, so that session is marked first (backend on #63), as a stopped tainted turn's is: the next owner turn starts
+          // fresh instead of resuming it with memory and the gated tools. Past its batch only, so later messages still wake the
+          // agent; the row goes after the position moved, so a kill in between finds the row again and moves the position to the same place.
+          if (r.tainted) { const saved = d.sessions.get(r.agentId, r.conversationId); if (saved?.ref && !saved.taintFresh) d.sessions.put(r.agentId, r.conversationId, saved.ref, true, saved.profileHash); }
           d.delivery.advance(r.agentId, r.conversationId, r.upto);
           d.turns.end(r.turnKey);
           d.audit.record({ kind: "turn.abandoned", agentId: r.agentId, conversationId: r.conversationId, detail: `turn ${r.turnKey}: ${r.attempt} attempts` }, d.clock.now());

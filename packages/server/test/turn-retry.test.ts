@@ -98,6 +98,32 @@ describe("G4: retrying a turn after a restart", () => {
     expect(held.length).toBe(3);
   });
 
+  it("a turn tainted during its third attempt and then given up marks the session it resumed: the next owner turn starts fresh (backend on #63)", async () => {
+    const a = await boot();
+    expect((await a.call("PATCH", "/api/agents/echo", { web: true })).status).toBe(200); // first, so the session's profile stays the same
+    expect((await a.call("POST", "/api/conversations/dm-echo/messages", { text: "hello", clientMessageId: "h1" })).status).toBeLessThan(300);
+    await a.srv.idle();
+    const sessionRow = () => { const db = new DatabaseSync(join(dir, "orcie.db")); try { return db.prepare("SELECT session_ref, taint_fresh FROM sessions WHERE agent_id='echo' AND conversation_id='dm-echo'").get() as any; } finally { db.close(); } };
+    const ref = sessionRow().session_ref;
+    expect(sessionRow().taint_fresh).toBe(0);
+    // Attempts 1 and 2 are cut clean; attempt 3 reads the web (tainted mid-turn) and is cut too, so no retry ever marks the session.
+    await a.ctl("POST", "/api/test/script", { replies: [{ text: "cut", tools: [HOLD] }] });
+    expect((await a.call("POST", "/api/conversations/dm-echo/messages", { text: "read the page", clientMessageId: "r1" })).status).toBeLessThan(300);
+    await a.until(async () => (await a.turns()).length === 2 && rows()[0]?.attempt === 1);
+    expect((await a.turns())[1].sessionIn).toBe(ref); // the cut attempt resumed the stored session
+    const b = await boot([{ text: "x", tools: [HOLD] }]);
+    await b.until(async () => (await b.turns()).length === 1 && rows()[0]?.attempt === 2);
+    const c = await boot([{ text: "x", tools: [{ name: "WebFetch", args: { url: "https://example.com/" } }, HOLD] }]);
+    await c.until(async () => (await c.turns()).length === 1 && (await c.turns())[0].toolResults.length === 1 && rows()[0]?.attempt === 3 && rows()[0]?.tainted === true);
+    expect(sessionRow().taint_fresh).toBe(0); // nothing has marked it yet
+    const d = await boot();
+    await d.until(async () => rows().length === 0);
+    expect(sessionRow()).toMatchObject({ session_ref: ref, taint_fresh: 1 });
+    expect((await d.call("POST", "/api/conversations/dm-echo/messages", { text: "owner again", clientMessageId: "o2" })).status).toBeLessThan(300);
+    await d.srv.idle();
+    expect((await d.turns()).at(-1).sessionIn).toBeNull(); // not resumed
+  });
+
   it("a turn tainted mid-turn (a web read) is still tainted on retry: the session is marked and gated tools are refused", async () => {
     const a = await boot();
     expect((await a.call("PATCH", "/api/agents/echo", { web: true })).status).toBe(200);
