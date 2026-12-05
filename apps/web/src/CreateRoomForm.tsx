@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { AgentPicker } from "./AgentPicker";
+import { SEQUENTIAL_ROOMS } from "./RoomControls";
 import { ROOM_TITLE_MAX, type AgentView, type CreateRoomBody } from "./contract";
 import { createErrorText } from "./formError";
 
@@ -36,12 +37,12 @@ export function CreateRoomForm({ agents, onCreate, onCancel }: { agents: readonl
         <AgentPicker agents={agents.map((a) => ({ id: a.id, name: a.name, status: a.status, role: (a as { profile?: { role?: string } }).profile?.role }))}
           checked={(id) => chosen.includes(id)} onToggle={toggle} testId="room-pick-agent" idPrefix="room-create" />
       </fieldset>
-      <label>Replies
+      {SEQUENTIAL_ROOMS ? <label>Replies
         <select data-testid="room-reply-mode" value={mode} onChange={(e) => setMode(e.target.value === "sequential" ? "sequential" : "parallel")}>
           <option value="parallel">All agents reply at once (faster)</option>
           <option value="sequential">One at a time, each sees the earlier replies</option>
         </select>
-      </label>
+      </label> : null}
       {error ? <p data-testid="form-error" role="alert" className="error">{error}</p> : null}
       <div className="actions">
         <button type="button" data-testid="room-create" disabled={!valid || busy} onClick={() => void submit()}>Create room</button>
