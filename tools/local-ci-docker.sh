@@ -71,9 +71,10 @@ for i in $(seq 60); do docker exec "$dind" docker version >/dev/null 2>&1 && bre
 free_kb=$(docker exec "$dind" df -Pk /var/lib/docker | awk 'NR==2 {print $4}')
 [ "${free_kb:-0}" -ge $((NEED_GB * 1024 * 1024)) ] || fail "only $((free_kb / 1024 / 1024)) GB free on the Docker disk; the run needs ${NEED_GB} GB. Nothing was cleaned: freeing space is the owner's call"
 tar -C tools/ci-docker -c . | docker exec -i "$dind" docker build -q -t orcie-localci-runner - >/dev/null || fail "the runner image did not build"
-envs=(-e DOCKER_HOST=tcp://127.0.0.1:2375); [ -n "${ORCIE_DENY_PATTERNS:-}" ] && envs+=(-e "ORCIE_DENY_PATTERNS=$ORCIE_DENY_PATTERNS")
-docker exec "$dind" docker run -d --name runner --network host --cap-add SYS_PTRACE --security-opt seccomp=unconfined \
-  -v /work:/work "${envs[@]}" orcie-localci-runner sleep infinity >/dev/null
+# The deny list goes by name only at both steps, never as a value on a command line, where `ps` would show it (QA on b3b3a6d).
+# Unset here, it's unset in the runner too.
+docker exec -e ORCIE_DENY_PATTERNS "$dind" docker run -d --name runner --network host --cap-add SYS_PTRACE --security-opt seccomp=unconfined \
+  -v /work:/work -e DOCKER_HOST=tcp://127.0.0.1:2375 -e ORCIE_DENY_PATTERNS orcie-localci-runner sleep infinity >/dev/null
 rx() { docker exec -i "$dind" docker exec "$@"; }   # a command in the runner, through the engine
 rx -u 0 runner sh -c 'mkdir -p /work/src /work/tmp && chown runner:runner /work /work/src /work/tmp'
 git archive "$sha" | rx -i runner tar -x -C /work/src
