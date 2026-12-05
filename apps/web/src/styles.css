@@ -972,6 +972,12 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 /* After an update: a notice above the page, and a line in the sidebar footer (seen on a phone too). */
 .notice.update-notice { font-style: normal; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 8px 16px; padding: 8px 12px; border: 1px solid var(--accent); border-radius: 8px; background: color-mix(in srgb, var(--accent) 8%, transparent); font-size: 13px; }
 .notice.update-notice span { flex: 1 1 240px; }
+/* B4: an agent asks for help in its browser, shown in every conversation until the owner opens it. */
+.help-asks { display: flex; flex-direction: column; gap: 6px; margin: 8px 16px; }
+.notice.help-ask { font-style: normal; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0; padding: 8px 12px; border: 1px solid var(--warn); border-left-width: 4px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 14%, var(--bg)); font-size: 13px; }
+.help-ask-text { color: var(--fg); flex: 1 1 220px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.help-ask-reason { overflow-wrap: anywhere; white-space: pre-wrap; }
+.sidebar .row .tag.help-tag { background: #8a5a00; color: #fff; }
 .sidebar .update-line { display: block; margin: 4px 0 0; padding: 0; border: 0; background: none; color: var(--side-title); font: inherit; font-size: 12px; font-weight: 700; text-align: left; cursor: pointer; }
 .sidebar .update-line:hover { text-decoration: underline; }
 
