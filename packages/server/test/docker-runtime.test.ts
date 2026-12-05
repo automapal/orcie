@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -304,5 +304,70 @@ describe("fake runtime", () => {
     expect((await r.ensure(spec)).state).toBe("running");
     await r.stop("alice"); expect((await r.inspect("alice")).state).toBe("stopped");
     await r.remove("alice"); expect((await r.inspect("alice")).state).toBe("missing");
+  });
+});
+
+describe("D48: moving this install's containers out of the old shared namespace", () => {
+  // Containers as `docker ps --all --filter label=…` and `container inspect` would show them, by id.
+  const containers: Record<string, { label: string; name: string; mounts: string[] }> = {
+    aaaaaaaaaaaa: { label: "default", name: "/automapal-orcie-default-hr", mounts: ["bind=/data/mine/agents/hr"] },
+    bbbbbbbbbbbb: { label: "default", name: "/automapal-orcie-default-tester", mounts: ["bind=/data/theirs/agents/tester"] },
+    cccccccccccc: { label: "default", name: "/automapal-orcie-default-ada-browser", mounts: ["bind=/data/mine/browser/ada", "volume=automapal-orcie-default-ada-browser-sock"] },
+    dddddddddddd: { label: "default", name: "/automapal-orcie-default-mixed", mounts: ["bind=/data/mine/agents/mixed", "bind=/etc"] },
+    eeeeeeeeeeee: { label: "default", name: "/someone-elses-thing", mounts: ["bind=/data/mine/x"] },
+    ffffffffffff: { label: "default", name: "/automapal-orcie-default-vol", mounts: ["volume=other-volume", "bind=/data/mine/agents/vol"] },
+  };
+  function fake() {
+    const removed: string[] = []; const calls: string[][] = [];
+    const exec: Exec = async (a) => {
+      calls.push([...a]);
+      if (a[0] === "ps") return { code: 0, stdout: a.includes(`label=${WORKSPACE_LABEL}=default`) ? Object.keys(containers).join("\n") + "\n" : "", stderr: "" };
+      if (a[0] === "container" && a[1] === "inspect") { const c = containers[String(a.at(-1))]; return c ? { code: 0, stdout: `${c.label}|${c.name}|${c.mounts.map((m) => `${m}\t`).join("")}\n`, stderr: "" } : { code: 1, stdout: "", stderr: "" }; }
+      if (a[0] === "rm") { removed.push(String(a.at(-1))); return { code: 0, stdout: "", stderr: "" }; }
+      return { code: 0, stdout: "", stderr: "" };
+    };
+    return { rt: createDockerRuntime({ workspaceId: "i0123456789", exec }), removed, calls };
+  }
+  it("removes only old-namespace containers whose bind mounts are all in this data folder (and volumes all the old namespace's)", async () => {
+    const { rt, removed, calls } = fake();
+    const { removed: names, left } = await rt.removeLegacy!("default", "/data/mine");
+    expect(names.sort()).toEqual(["automapal-orcie-default-ada-browser", "automapal-orcie-default-hr"]);
+    // the ones that touch this folder but stay are said, with why; another install's (tester) is not reported at all
+    expect(left.sort((x, y) => x.name.localeCompare(y.name))).toEqual([
+      { name: "automapal-orcie-default-mixed", reason: "mounts this data folder and something outside it" },
+      { name: "automapal-orcie-default-vol", reason: "mounts this data folder and something outside it" },
+      { name: "someone-elses-thing", reason: "not named as an Orcie container" },
+    ]);
+    expect(removed.sort()).toEqual(["aaaaaaaaaaaa", "cccccccccccc"]);
+    // another install's (mounts elsewhere), a mount outside the folder, another product's name, a foreign volume: untouched
+    for (const id of ["bbbbbbbbbbbb", "dddddddddddd", "eeeeeeeeeeee", "ffffffffffff"]) expect(removed).not.toContain(id);
+    expect(calls.filter((c) => c[0] === "rm").every((c) => c.includes("--force"))).toBe(true);
+  });
+  it("a folder that is only a prefix of another's doesn't count (/data/mine vs /data/mine2), and the same namespace is a no-op", async () => {
+    const { rt, removed } = fake();
+    containers["111111111111"] = { label: "default", name: "/automapal-orcie-default-x", mounts: ["bind=/data/mine2/agents/x"] };
+    await rt.removeLegacy!("default", "/data/mine");
+    expect(removed).not.toContain("111111111111");
+    delete containers["111111111111"];
+    const same = createDockerRuntime({ workspaceId: "default", exec: async () => { throw new Error("must not run"); } });
+    expect(await same.removeLegacy!("default", "/data/mine")).toEqual({ removed: [], left: [] });
+  });
+  it("a data folder reached through a symlink: Docker's form of the path (real or as given) both count", async () => {
+    const base = mkdtempSync(join(tmpdir(), "d48-"));
+    const real = join(base, "real"); const link = join(base, "link");
+    mkdirSync(real); symlinkSync(real, link);
+    const realPath = realpathSync(real);
+    const saved = { ...containers };
+    for (const k of Object.keys(containers)) delete containers[k];
+    containers["aaaaaaaaaaab"] = { label: "default", name: "/automapal-orcie-default-viareal", mounts: [`bind=${realPath}/agents/a`] };
+    containers["aaaaaaaaaaac"] = { label: "default", name: "/automapal-orcie-default-vialink", mounts: [`bind=${link}/agents/b`] };
+    try {
+      const { rt, removed } = fake();
+      expect((await rt.removeLegacy!("default", link)).left).toEqual([]);
+      expect(removed.sort()).toEqual(["aaaaaaaaaaab", "aaaaaaaaaaac"]);
+    } finally {
+      for (const k of Object.keys(containers)) delete containers[k];
+      Object.assign(containers, saved); rmSync(base, { recursive: true, force: true });
+    }
   });
 });

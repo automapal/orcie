@@ -37,7 +37,15 @@ if (image) {
     process.exit(1);
   }
   // The env label key stays in the data folder, never in a container: a restart reuses containers whose env is unchanged.
-  const runtime = createDockerRuntime({ workspaceId, envKey: loadEnvLabelKey(dataDir) });
+  // D48: Docker objects are named and labelled by this install's namespace (set by `orcie up`), not by the shared workspace
+  // id, so two installs on one machine never touch each other's containers. Data stays keyed by the workspace id.
+  const dockerNamespace = env["ORCIE_DOCKER_NAMESPACE"] ?? workspaceId;
+  const runtime = createDockerRuntime({ workspaceId: dockerNamespace, envKey: loadEnvLabelKey(dataDir) });
+  if (dockerNamespace !== workspaceId && runtime.removeLegacy) {
+    const { removed, left } = await runtime.removeLegacy(workspaceId, dataDir);
+    if (removed.length) console.log(`orcie: moved to this install's own container names (D48); removed old containers ${removed.join(", ")} (storage kept)`);
+    for (const l of left) console.log(`orcie: left old container ${l.name} in place (D48): ${l.reason}. Check it, and remove it yourself if it is this install's.`);
+  }
   // P1: OpenAI agents run the Codex image. Without ORCIE_CODEX_IMAGE (set by setup once it has built that image) the OpenAI
   // provider is not registered at all, so it is never offered.
   const codexImage = env["ORCIE_CODEX_IMAGE"];
