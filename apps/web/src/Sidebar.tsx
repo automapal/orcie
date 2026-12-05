@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
+import { versionText, type AppVersion } from "./api";
 import { Avatar } from "./Avatar";
 import { countsTowardOwnerUnread, type AgentStatus, type ConversationView } from "./contract";
 import { externalPresence, footerStatus, uiStatus } from "./status";
@@ -76,7 +77,7 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
   return hit ? [hit, ...items.filter((c) => c.id !== id)] : items;
 }
 
-export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, pauseControl, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen }: {
+export function Sidebar({ version, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, pauseControl, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen }: {
   conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void;
   onNewAgent?: () => void; onNewRoom?: () => void; hrDmId?: string | undefined; onSetUpTwoFactor?: (() => void) | undefined;
   /** Owner only: the People and Settings pages. */
@@ -98,6 +99,8 @@ export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNew
   onAddExternal?: (() => void) | undefined;
   /** The Home page (Get started and tips): the first row of the page list. */
   onOpenHome?: (() => void) | undefined; homeOpen?: boolean;
+  /** Owner only: which Orcie is running, shown at the bottom of the Account menu. */
+  version?: AppVersion | undefined;
   agents?: readonly SidebarAgent[]; workingIn?: ReadonlySet<string>; live?: boolean;
 }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(readCollapsed);
@@ -163,7 +166,7 @@ export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNew
       </p>
       <div className="sidebar-tools" role="toolbar" aria-label="Workspace tools">
         {pauseControl ?? <span />}
-        <AccountMenu onSignOut={onSignOut} />
+        <AccountMenu onSignOut={onSignOut} version={version} />
       </div>
     </nav>
   );
@@ -185,7 +188,7 @@ function NavRow({ icon, label, testId, current, onClick, hint, ariaLabel, badge,
 }
 
 /** The account button at the bottom of the sidebar: the sidebar theme and Sign out, as named rows in a menu. */
-function AccountMenu({ onSignOut }: { onSignOut?: (() => void) | undefined }) {
+function AccountMenu({ onSignOut, version }: { onSignOut?: (() => void) | undefined; version?: AppVersion | undefined }) {
   const [open, setOpen] = useState(false);
   const [current, setCurrent] = useState<ThemeId>(savedTheme);
   const box = useRef<HTMLDivElement>(null);
@@ -213,6 +216,7 @@ function AccountMenu({ onSignOut }: { onSignOut?: (() => void) | undefined }) {
           </div>
           <div className="themes-name">{THEMES.find((t) => t.id === current)?.name}</div>
           {onSignOut ? <button type="button" data-testid="more-sign-out" onClick={() => { setOpen(false); onSignOut(); }}><Icon name="signout" />Sign out</button> : null}
+          {version ? <div className="more-version" data-testid="app-version">{versionText(version)}</div> : null}
         </div>
       ) : null}
     </div>
