@@ -65,11 +65,11 @@ describe("setup", () => {
     expect(w.logs.join("\n")).toContain("one-time link");
   });
   it("an installed release package is already built: setup runs no npm, and still builds the agent image", async () => {
-    const w = world({ prebuilt: true });
+    const w = world({ prebuilt: true, buildId: "0.0.38+abc1234" });
     expect(await setup(w.deps)).toBe(0);
     expect(w.ran.some((c) => c.startsWith("npm"))).toBe(false);
-    expect(w.ran).toContain("docker build -f packages/agent/Dockerfile -t orcie-agent:1 .");
-    expect(w.ran).toContain("docker build -f packages/browser/Dockerfile -t orcie-browser:1 .");
+    expect(w.ran).toContain("docker build -f packages/agent/Dockerfile -t orcie-agent:1 --label com.automapal.orcie.version=0.0.38+abc1234 .");
+    expect(w.ran).toContain("docker build -f packages/browser/Dockerfile -t orcie-browser:1 --label com.automapal.orcie.version=0.0.38+abc1234 .");
   });
   it("docker mode: signs in, builds the agent image, starts with the image set; no provider signed in means no finish", async () => {
     const w = world();
@@ -344,5 +344,32 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     expect(await up(codex.w.deps)).toBe(0);
     expect(codex.w.spawned.at(-1)!["ORCIE_CODEX_IMAGE"]).toBeUndefined();
     expect(readSettings(codex.w.deps)?.codexImage).toBeUndefined();
+  });
+  it("no build id (QA on 6c26b10): a release refuses to start or set up; a clone warns and goes on", async () => {
+    const rel = world({ prebuilt: true });
+    expect(await setup(rel.deps)).toBe(1);
+    expect(rel.logs.join("\n")).toMatch(/install is damaged.*Reinstall Orcie/);
+    const clone = world({ confirm: async () => false });
+    expect(await setup(clone.deps)).toBe(0);
+    await down(clone.deps);
+    const rel2 = world({ prebuilt: true });
+    expect(await up(rel2.deps)).toBe(1);
+    expect(rel2.logs.join("\n")).toMatch(/install is damaged/);
+    expect(rel2.spawned).toHaveLength(0);
+    const clone2 = world();
+    expect(await up(clone2.deps)).toBe(0);
+    expect(clone2.logs.join("\n")).toMatch(/Warning: can't tell which build/);
+  });
+  it("a server still running another build (QA on 6c26b10): up says to down and up; setup restarts it and says why", async () => {
+    const { w } = labelled({});
+    expect(await setup(w.deps)).toBe(0); // the fake server reports build "abc"
+    const again = labelled({ "orcie-agent:1": BUILD, "orcie-browser:1": BUILD, "orcie-agent-codex:1": BUILD });
+    for (const p of w.alive) again.w.alive.add(p); again.w.healthy.value = true;
+    expect(await up(again.w.deps)).toBe(0);
+    expect(again.w.logs.join("\n")).toMatch(/running build abc, not the installed 0\.0\.38\+abc1234\. Run `orcie down`, then `orcie up`/);
+    expect(again.w.spawned).toHaveLength(0);
+    expect(await setup(again.w.deps)).toBe(0);
+    expect(again.w.logs.join("\n")).toMatch(/Restarting Orcie because this is a new build \(0\.0\.38\+abc1234; running abc\)/);
+    expect(again.w.spawned).toHaveLength(1);
   });
 });

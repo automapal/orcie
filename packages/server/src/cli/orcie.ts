@@ -43,7 +43,9 @@ function buildIdOf(dir: string): string | undefined {
   const rel = join(dir, "RELEASE");
   if (existsSync(rel)) {
     const [v, c] = readFileSync(rel, "utf8").split("\n").map((x) => x.trim());
-    return /^[0-9A-Za-z.-]{1,40}$/.test(v ?? "") ? `${v}+${/^[0-9a-f]{7,40}$/.test(c ?? "") ? c : "unknown"}` : undefined;
+    // Both lines must be valid: a missing or bad commit would let two releases share one id (QA on 6c26b10), so none is given
+    // and `up` refuses to start a release without one.
+    return /^[0-9A-Za-z.-]{1,40}$/.test(v ?? "") && /^[0-9a-f]{7,40}$/.test(c ?? "") ? `${v}+${c}` : undefined;
   }
   try {
     const c = execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
