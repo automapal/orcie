@@ -8,7 +8,7 @@ import { AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS } from "./contract";
 
 export interface HireDraft {
   name: string; role: string; purpose: string; team: string; managerName: string;
-  size: "small" | "standard" | "large"; web: boolean; notes: string;
+  size: "small" | "standard" | "large"; notes: string;
   /** P0: the AI provider and one of its models. Left out when the providers couldn't be read; HR then uses its defaults. */
   provider?: { id: string; name: string } | undefined; model?: string | undefined;
 }
@@ -29,7 +29,6 @@ export function hirePrompt(d: HireDraft): string {
     d.provider ? `AI provider: ${d.provider.name} (${d.provider.id})` : "",
     d.provider && d.model ? `Model: ${d.model}` : "",
     `Size: ${SIZES[d.size]}`,
-    `Web access: ${d.web ? "yes" : "no"}`,
     line("Anything else", d.notes),
   ].filter(Boolean).join("\n");
 }
@@ -48,7 +47,7 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
   onSkip: () => void;
   onCancel: () => void;
 }) {
-  const [d, setD] = useState<HireDraft>({ name: "", role: "", purpose: "", team: "", managerName: "", size: "standard", web: false, notes: "" });
+  const [d, setD] = useState<HireDraft>({ name: "", role: "", purpose: "", team: "", managerName: "", size: "standard", notes: "" });
   const set = <K extends keyof HireDraft>(k: K, v: HireDraft[K]) => setD((o) => ({ ...o, [k]: v }));
   // undefined while loading or when the list couldn't be read (the request then names no provider, as before P0).
   const [providers, setProviders] = useState<ProviderModels[] | undefined>(undefined);
@@ -134,7 +133,8 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
             {(Object.keys(SIZES) as (keyof typeof SIZES)[]).map((k) => <option key={k} value={k}>{SIZES[k]}</option>)}
           </select>
         </label>
-        <label className="check-row"><input type="checkbox" data-testid="hire-web" checked={d.web} onChange={(e) => set("web", e.target.checked)} /> Web access (browse websites)</label>
+        {/* HR can't set web access or the browser (B1/B2, D62), so the form doesn't ask: the owner switches them in Profile. */}
+        <p className="hint" data-testid="hire-web-note">Web access and its own browser are yours to switch, in its Profile after the hire.</p>
       </div>
       <label>Anything else
         <textarea data-testid="hire-notes" rows={2} value={d.notes} maxLength={LIMITS.notes} placeholder="optional: tools, skills, people it works with" onChange={(e) => set("notes", e.target.value)} />

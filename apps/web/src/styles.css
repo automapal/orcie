@@ -986,3 +986,9 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .phone-notice .notice.claude-banner span { flex: 1 1 auto; line-height: 1.35; }
 .phone-notice .notice.claude-banner .gs-action { flex: none; width: auto; min-height: 44px; padding: 6px 14px; display: inline-flex; align-items: center; justify-content: center; }
 @media (max-width: 640px) { .phone-notice { display: block; } }
+/* The Browser tag (#109) is a pill like Web, with the same gap; on a phone it gives way so the agent's name keeps room
+   (commander on #116: the header read "PBrowser" at 390). The name never shrinks below a few letters. */
+.chat-title .browser-tag { margin-left: 6px; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--accent, #1164a3); color: var(--accent, #1164a3); vertical-align: middle; line-height: 1.4; }
+.chat-title .web-tag { line-height: 1.4; }
+.chat-title-name { min-width: 5ch; }
+@media (max-width: 640px) { .chat-title .browser-tag { display: none; } }
