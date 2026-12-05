@@ -29,7 +29,7 @@ export interface ProviderInfo {
 
 /**
  * The providers this release ships, by id. P2 adds grok. OpenAI (P1) runs the Codex CLI and lists only models that passed the
- * entry tests (gpt-5.5); a server offers it only once setup has built the Codex image and the owner has saved an API key.
+ * entry tests (gpt-5.5); a server offers it only once setup has built the Codex image and the owner has signed in with ChatGPT (D49).
  */
 export const PROVIDERS: Readonly<Record<string, ProviderInfo>> = {
   claude: { name: "Claude", models: ["sonnet", "opus", "haiku"] },
@@ -50,27 +50,38 @@ export interface ProviderModelsView {
 export type ProviderRefusal = "model_not_for_provider" | "provider_fixed" | "provider_not_signed_in";
 
 /**
- * Signing in to a provider from the web (P1, Settings → Providers).
+ * Signing in to a provider from the web (P1, Settings → AI providers), D49. OpenAI signs in only with the owner's ChatGPT
+ * account, by device code, never an API key (owner, request #7, 2026-12-05). Works from any browser, a phone included.
  *
- * Per plan row P (2026-12-05).
- * PUT /api/providers/:id, owner only (session and CSRF as other owner routes), body ProviderCredentialBody -> 200 ProviderView.
- *   The key is stored in the server's CredentialStore and is never returned, logged, audited or sent to a container (D46): agents'
- *   model calls go through the server, which adds it. GET /api/providers then shows the provider `ready`. Saving again replaces it.
- *   Before storing, the server checks the key with one free call to the provider (OpenAI: GET /v1/models).
- *   Audited as provider.signed_in / provider.signed_out, without the value. No response ever contains the key, even masked.
- * DELETE /api/providers/:id, owner only -> 204. Signs out: the key is deleted; the provider's agents keep their records
- *   and their turns are refused with `provider_signed_out` until a key is saved again.
+ * All owner only (session, CSRF), and two-step sign-in set up and passed (403 `2fa_required`).
+ * POST /api/providers/:id/signin -> 200 DeviceSignInStart. The page shows `userCode` and a link to `verificationUrl` (always
+ *   https on auth.openai.com; the server refuses any other). `userCode` is in this response only: never in a poll, log or
+ *   audit row. Keep it out of browser storage and clear it when the flow ends. One flow at a time: a second POST while one is
+ *   waiting gets 409 `signin_in_progress` and starts nothing, even from the session that started it (cancel it first).
+ * GET /api/providers/:id/signin/:flow -> 200 { status: DeviceSignInStatus }. Poll every few seconds until it isn't "waiting".
+ *   "done": signed in; GET /api/providers then shows the provider with kind "chatgpt". "expired": the code ran out (after
+ *   `expiresAt`). "denied": OpenAI refused it. 404 for a flow id that isn't this session's (another device's included).
+ * DELETE /api/providers/:id/signin/:flow -> 204 cancels this session's flow; 404 otherwise.
+ * DELETE /api/providers/:id/signin -> 204 cancels this session's own waiting flow without its id (after a reload or a closed
+ *   tab, so the owner isn't locked out by 409 until the code expires); 404 if this session has none. Never another session's.
+ * DELETE /api/providers/:id -> 204 signs out: the sign-in is deleted; agents keep their records, and their turns are refused
+ *   until the owner signs in again.
+ * PUT /api/providers/:id: no provider takes an API key; refused with `sign_in_with_chatgpt`.
+ * The tokens stay on the server (CredentialStore, mode 0600) and are never returned, logged, audited or sent to a container.
+ * Audited: provider.signin_started, then provider.signed_in, provider.signin_expired or provider.signin_denied; provider.signed_out.
  *
  * Refusals (`code`; status 400 unless noted):
- *   provider_unknown       404  no such provider on this server.
- *   sign_in_not_here            this provider signs in another way (Claude: `orcie setup` on the server's machine).
- *   bad_key                     not a key of the expected form (OpenAI: OPENAI_API_KEY_PATTERN; nothing is sent anywhere), or
- *                               the provider refused it on the check call. Nothing is stored.
- *   provider_unreachable   502  the check call failed; nothing was stored.
- * Only API keys: signing in with a ChatGPT login is not offered until the owner's terms decision (request #7).
- * The web sends the key once and keeps it nowhere (no storage, no state after the request), and never shows it again.
+ *   provider_unknown         404  no such provider on this server.
+ *   sign_in_not_here              this provider signs in another way (Claude: `orcie setup` on the server's machine).
+ *   sign_in_with_chatgpt          PUT with an API key.
+ *   2fa_required             403  two-step sign-in not set up and passed in this session.
+ *   signin_in_progress       409  a flow is already waiting.
+ *   device_code_unavailable  503  OpenAI has turned sign-in by code off: run `orcie provider signin openai --browser` on the
+ *                                 computer running Orcie. The server never falls back to another flow by itself.
+ *   provider_unreachable     502  OpenAI could not be reached, or answered with something unusable (a link off its host included).
  */
-export interface ProviderCredentialBody { readonly apiKey: string }
-export type ProviderCredentialRefusal = "provider_unknown" | "sign_in_not_here" | "bad_key" | "provider_unreachable";
-/** An OpenAI API key as the owner pastes it: sk-, then key characters (sk-proj-…, sk-svcacct-… included). */
+export interface DeviceSignInStart { readonly id: string; readonly verificationUrl: string; readonly userCode: string; readonly expiresAt: string }
+export type DeviceSignInStatus = "waiting" | "done" | "expired" | "denied";
+export type ProviderCredentialRefusal = "provider_unknown" | "sign_in_not_here" | "sign_in_with_chatgpt" | "2fa_required" | "signin_in_progress" | "device_code_unavailable" | "provider_unreachable";
+/** @deprecated No API keys (request #7). Kept only until the web's Settings drops its key field (frontend, P1); then removed. */
 export const OPENAI_API_KEY_PATTERN = /^sk-[A-Za-z0-9_-]{20,400}$/;

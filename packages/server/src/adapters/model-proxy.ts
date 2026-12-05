@@ -184,7 +184,7 @@ export interface ModelProxyDeps {
   hiredModel: string;
   /** Whether web search may run: the agent's web setting, read as each call arrives (lead and QA, 5165349). */
   webAllowed(): boolean;
-  credential(): string | undefined;
+  credential(): string | undefined | Promise<string | undefined>;
   /** The hired provider's rules (anthropicRules, openaiRules). Required: there is no default. */
   rules: ModelRules;
   /** Per-agent limits, shared across turns (see createModelLimiter). */
@@ -225,7 +225,7 @@ export async function proxyModelCall(d: ModelProxyDeps, l: ModelCallLine, signal
   if (typeof l.length === "number" && l.length > MODEL_BODY_MAX) return refuse(413, "request too large");
   const hdr = d.rules.headerRefusal(typeof l.headers === "object" && l.headers !== null ? l.headers as Record<string, unknown> : undefined);
   if (hdr) return refuse(403, hdr);
-  const credential = d.credential();
+  const credential = await d.credential();
   if (!credential) return refuse(503, "the provider is not signed in");
   const target = d.rules.upstream(l.path, l.headers, credential);
   if ("refused" in target) return refuse(503, target.refused);
