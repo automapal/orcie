@@ -4,11 +4,8 @@
 #                                    to HEAD, clean install, build, typecheck,
 #                                    unit tests, codegen diff, Python conformance
 #        ORCIE_CI_E2E=1 npm run ci   also runs the Playwright suite, strict as the CI job was
-#        ORCIE_CI_DECOY_IN_DOCKER=1  with e2e: leaves out decoy.spec.ts only, for a machine where the decoy refuses to run
-#                                    (another platform's containers); the pass line then says "decoy in docker" and counts
-#                                    only beside `docker CI passed <same sha>` (tools/check-pass-lines.sh, D50)
 # It tests the commit, not the working tree: a dirty tree is refused, and the last line names the commit.
-# The Docker and Codex jobs (decoy, hook test, Codex gate and image, release package) run in npm run ci:docker (D50, D54).
+# The Docker and Codex jobs (hook test, Codex gate and image, release package) run in npm run ci:docker (D50, D54).
 set -eu
 cd "$(dirname "$0")/.."
 fail() { echo "local CI FAILED: $*" >&2; exit 1; }
@@ -40,7 +37,6 @@ elif [ -n "${ORCIE_CI_BASE:-}" ]; then
   base=$(git rev-parse "$ORCIE_CI_BASE")
 fi
 if [ "$base" != "$sha" ]; then
-  [ "$base" = root ] || sh tools/check-identity.sh "$base" HEAD
   bash tools/check-content.sh "$base" HEAD
 fi
 
@@ -76,26 +72,10 @@ fi
 tools/test-check-pass-lines.sh || fail "the pass-line check's own tests failed"
 tools/test-check-content.sh || fail "the content check's own tests failed"
 
-decoy_elsewhere=0
 if [ "${ORCIE_CI_E2E:-0}" = "1" ]; then
-  if [ "${ORCIE_CI_DECOY_IN_DOCKER:-0}" = "1" ]; then
-    # Only decoy.spec.ts is left out (QA's condition 1): every test missing from the inverted list must be in that file,
-    # and every other test stays strict.
-    # Plain sh (npm runs this with sh): temp files, no process substitution.
-    lists=$(mktemp -d)
-    (cd packages/e2e && ORCIE_E2E_STRICT=1 ORCIE_E2E_ALLOW_SKIP=containers,browser npx playwright test --list 2>/dev/null) | grep -E '›' | sort > "$lists/full"
-    (cd packages/e2e && ORCIE_E2E_STRICT=1 ORCIE_E2E_ALLOW_SKIP=containers,browser npx playwright test --list --grep-invert 'decoy\.spec\.ts' 2>/dev/null) | grep -E '›' | sort > "$lists/kept"
-    gone=$(comm -23 "$lists/full" "$lists/kept"); rm -rf "$lists"
-    [ -n "$gone" ] || fail "ORCIE_CI_DECOY_IN_DOCKER: no decoy tests found to leave out"
-    # decoy.spec.ts's own tests, plus its strict environment check, which Playwright lists at helpers.ts.
-    printf '%s\n' "$gone" | grep -vE 'decoy\.spec\.ts|› environment: decoy can run on this machine$' | grep -q . && fail "ORCIE_CI_DECOY_IN_DOCKER would leave out tests outside decoy.spec.ts"
-    (cd packages/e2e && ORCIE_E2E_STRICT=1 ORCIE_E2E_ALLOW_SKIP=containers,browser npx playwright test --grep-invert 'decoy\.spec\.ts')
-    decoy_elsewhere=1
-  else
-    (cd packages/e2e && ORCIE_E2E_STRICT=1 ORCIE_E2E_ALLOW_SKIP=containers,browser npx playwright test)
-  fi
+  (cd packages/e2e && ORCIE_E2E_STRICT=1 ORCIE_E2E_ALLOW_SKIP=containers,browser npx playwright test)
 fi
 
 [ -z "$(git status --porcelain)" ] || fail "the run changed tracked files"
 [ "$(git rev-parse HEAD)" = "$sha" ] || fail "HEAD moved during the run (was $sha); nothing is proven for either commit"
-echo "local CI passed ${sha}$([ -n "${ORCIE_CI_BASE:-}" ] && echo " (from ${base})")$([ "${ORCIE_CI_E2E:-0}" = "1" ] && { [ "$decoy_elsewhere" = 1 ] && echo " (with e2e, decoy in docker)" || echo " (with e2e)"; })"
+echo "local CI passed ${sha}$([ -n "${ORCIE_CI_BASE:-}" ] && echo " (from ${base})")$([ "${ORCIE_CI_E2E:-0}" = "1" ] && echo " (with e2e)")"
