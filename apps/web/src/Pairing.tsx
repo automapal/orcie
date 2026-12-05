@@ -19,6 +19,7 @@ export function pairingErrorText(e: unknown): string {
       case "code_spoiled": return "That code was used up by a failed pairing attempt. Ask for a new one, and check who can reach the other machine.";
       case "already_paired": return "You're already paired with that Orcie.";
       case "peer_refused": return "The other Orcie refused. The code may already have been used or cancelled.";
+      case "peer_closed": return "The other Orcie stopped answering. Check that both computers' clocks are right, within 5 minutes of each other.";
       case "peer_unreachable": return "Couldn't reach the other Orcie. Check that both machines are on the same private network or Tailscale, and that it's running.";
       case "too_many": return "Too many attempts. Wait a minute and try again.";
       case "fingerprint_mismatch": return "The fingerprint no longer matches. Cut this pairing and start again.";

@@ -64,7 +64,8 @@ export function openSqliteRequests(dataDir: string, workspaceId: string): Reques
             // Same title must be the same question: kind and exact action too, else the agent would be handed a request
             // (and a grant) for something other than what it just asked (QA on #49).
             const hash = a.action !== undefined ? actionHash(a.action) : null;
-            if (same.kind !== a.kind || (same.action_hash ?? null) !== hash) return { refused: "conflict", error: `an open request with that title (#${same.id}) asks something different; wait for its answer or use another title` };
+            const opts = a.options ? JSON.stringify(a.options) : null;
+            if (same.kind !== a.kind || (same.action_hash ?? null) !== hash || (same.options ?? null) !== opts) return { refused: "conflict", error: `an open request with that title (#${same.id}) asks something different; wait for its answer or use another title` };
             // Tainted is sticky: a tainted repeat marks the open request, so the owner sees the warning (clean never clears it).
             if (tainted && !same.tainted) {
               q("UPDATE requests SET tainted=1 WHERE workspace_id=? AND id=?").run(workspaceId, same.id);
