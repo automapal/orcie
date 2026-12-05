@@ -274,6 +274,11 @@ export interface ContainerRuntime {
   remove(agentId: string): Promise<void>;
   /** Stops every container of this workspace (for `down`); returns how many were stopped. Storage stays. */
   stopAll(): Promise<number>;
+  /**
+   * `orcie uninstall`: removes every container, network and volume carrying this install's workspace label, by label only and
+   * checked again per object (D34). Files in the data folder are not touched here.
+   */
+  removeWorkspace?(): Promise<{ containers: number; networks: number; volumes: number }>;
   setLimits(agentId: string, limits: { cpus: number; memoryMb: number }): Promise<void>;
   /**
    * D48 migration: removes containers of an older namespace (`oldNamespace`, by its label) whose every mount is inside
