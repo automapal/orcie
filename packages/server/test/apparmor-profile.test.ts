@@ -78,4 +78,33 @@ describe("browser-live: what the sidecar's AppArmor attr means (tools/ci-docker/
   it.each([["unconfined\n", "host"], ["orcie-browser (enforce)\n", "run"], ["docker-default (enforce)\n", "red"], ["\n", "red"]])("read %j -> %s", (raw, want) => {
     expect(cleaned(raw)).toBe(want);
   });
+
+  // D60 as amended after #106 (QA and the lead on #110): the engine's label from a one-shot probe AND what the real sidecar did.
+  const sidecar = (probe: string, state: string) =>
+    execFileSync("bash", ["-c", `. tools/ci-docker/live-attr.sh; live_sidecar_verdict "$1" "$2"`, "x", probe, state], { cwd: ROOT_DIR, encoding: "utf8" }).trim();
+  it.each([
+    // host only: the engine dropped the flag and the image refused by itself
+    ["unconfined", "exited 78", "host"],
+    // unconfined with anything but exit 78 is red: a broken entrypoint check must never give a green line in dind
+    ["unconfined", "exited 0", "red"],
+    ["unconfined", "exited 1", "red"],
+    ["unconfined", "exited 139", "red"],
+    ["unconfined", "running unconfined", "red"],
+    ["unconfined", "", "red"],
+    // run: both read exactly orcie-browser (enforce) and the sidecar is up
+    ["orcie-browser (enforce)", "running orcie-browser (enforce)", "run"],
+    // the image refusing while the engine says the profile is loaded is the failure #106 catches: red
+    ["orcie-browser (enforce)", "exited 78", "red"],
+    ["orcie-browser (enforce)", "exited 1", "red"],
+    ["orcie-browser (enforce)", "running unconfined", "red"],
+    ["orcie-browser (enforce)", "running docker-default (enforce)", "red"],
+    ["orcie-browser (enforce)", "", "red"],
+    // any other engine label is red whatever the sidecar did
+    ["docker-default (enforce)", "exited 78", "red"],
+    ["docker-default (enforce)", "running orcie-browser (enforce)", "red"],
+    ["", "exited 78", "red"],
+    ["", "running orcie-browser (enforce)", "red"],
+    ["unconfined ", "exited 78", "red"],
+    ["unconfined", "exited 78 ", "red"],
+  ])("engine %j, sidecar %j -> %s", (probe, state, want) => { expect(sidecar(probe, state)).toBe(want); });
 });
