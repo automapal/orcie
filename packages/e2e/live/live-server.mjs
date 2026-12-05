@@ -3,11 +3,13 @@
 // exactly as docker-runtime.ts does. So the page, its CSP header, the WebSocket and RfbClientFilter are the shipped ones; only
 // the container start-up is skipped. Prints one JSON line {url, dataDir} when listening. Tests only: testLogin is on.
 // Usage: node live-server.mjs <sidecar> [raw]
-// `raw` is the negative probe (lead's ruling on #70), in this harness only: after the server's RfbClientFilter has dropped the
-// JPEG quality and TightPNG encodings, this adapter puts them back into each SetEncodings on its way to the sidecar. The shipped
-// server has no way to do this; with a sidecar whose x11vnc runs without -nojpeg, the page must then see CSP violations.
+// `raw` is the negative probe (lead's ruling on #70), in this harness only: after the server's RfbClientFilter has kept only the
+// contract's RFB_ALLOWED_ENCODINGS (#71: no Tight, no JPEG), this adapter puts Tight, JPEG, TightPNG and a JPEG quality back into
+// each SetEncodings on its way to the sidecar. The shipped server has no way to do this; the page must then see CSP violations.
+// In both modes every SetEncodings that reaches the sidecar is recorded in <dataDir>/encodings.json: an RFB server may only use
+// encodings the client advertised, so the real path's lists show x11vnc could never send a JPEG-carrying rect.
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,8 +19,15 @@ const { startServer } = await import(join(root, "packages/server/dist/adapters/h
 const [sidecar = "", mode = ""] = process.argv.slice(2);
 if (!/^[a-z0-9][a-z0-9_.-]{0,62}$/.test(sidecar) || !["", "raw"].includes(mode)) { console.error("usage: live-server.mjs <sidecar> [raw]"); process.exit(2); }
 
-/** The probe's re-injection: parses the filtered client stream (the filter's own message lengths) and widens SetEncodings. */
-function jpegBack() {
+/** Tight 7, JPEG 21, TightPNG -260 and JPEG quality 6 (noVNC's default): what the probe puts back, first so x11vnc prefers them. */
+const JPEG_BACK = [7, 21, -260, -26];
+const seen = []; // every SetEncodings list on its way to the sidecar
+let dataDirForLog = "";
+/**
+ * Parses the filtered client stream (message lengths as RfbClientFilter defines them), records each SetEncodings, and in `raw`
+ * mode widens it with JPEG_BACK.
+ */
+function encodingsTap(widen) {
   let buf = Buffer.alloc(0), handshake = 14; // version 12, security type 1, ClientInit 1 (RFB 3.8, as noVNC speaks it)
   const len = (b) => {
     switch (b[0]) {
@@ -37,9 +46,11 @@ function jpegBack() {
       const n = len(buf); if (n === undefined || buf.length < n) break;
       let m = buf.subarray(0, n); buf = buf.subarray(n);
       if (m[0] === 2) {
-        const enc = [-26, -260]; // JPEG quality 6 (noVNC's default) and TightPNG, first so x11vnc honours them
+        const enc = widen ? [...JPEG_BACK] : [];
         for (let i = 0; i < m.readUInt16BE(2); i++) enc.push(m.readInt32BE(4 + 4 * i));
         m = Buffer.alloc(4 + 4 * enc.length); m[0] = 2; m.writeUInt16BE(enc.length, 2); enc.forEach((e, i) => m.writeInt32BE(e, 4 + 4 * i));
+        seen.push(enc);
+        writeFileSync(join(dataDirForLog, "encodings.json"), JSON.stringify(seen));
       }
       out.push(m);
     }
@@ -64,7 +75,7 @@ const containers = {
   async browserLive() {
     const p = spawn("docker", ["exec", "-i", sidecar, "node", "/app/src/vncpipe.mjs"], { stdio: ["pipe", "pipe", "ignore"] });
     let ended = false; const ends = [];
-    const widen = mode === "raw" ? jpegBack() : (d) => d;
+    const widen = encodingsTap(mode === "raw");
     const end = () => { if (ended) return; ended = true; for (const f of ends) f(); };
     p.on("exit", end); p.stdout.on("end", end); p.stdin.on("error", end);
     return {
@@ -83,6 +94,7 @@ const containers = {
 };
 
 const dataDir = mkdtempSync(join(tmpdir(), "orcie-live-"));
+dataDirForLog = dataDir;
 const keyDir = mkdtempSync(join(tmpdir(), "orcie-live-key-")); // the server key must live outside the data folder
 const srv = await startServer({ port: 0, host: "127.0.0.1", dataDir, testLogin: true, containers, browserAvailable: true,
   webDir: join(root, "apps/web/dist"), serverKeyPath: join(keyDir, "server.key") });

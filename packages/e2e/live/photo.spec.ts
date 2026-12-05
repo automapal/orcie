@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { RFB_ALLOWED_ENCODINGS } from "@orcie/contract";
 import fs from "node:fs";
 import path from "node:path";
 import { expect, request as pwRequest, test, type Page } from "@playwright/test";
@@ -11,6 +12,11 @@ import { totp } from "../tests/own-server";
 // listener that stopped working can't pass for a clean run.
 const ROOT = path.resolve(__dirname, "../../..");
 type Csp = { __csp: string[] };
+
+const carriesJpeg = (e: number) => e === 7 || e === 21 || e === -260 || (e >= -32 && e <= -23);
+const encodingsSeen = (dataDir: string): number[][] => {
+  try { return JSON.parse(fs.readFileSync(path.join(dataDir, "encodings.json"), "utf8")) as number[][]; } catch { return []; }
+};
 
 /** One server (live-server.mjs) on `sidecar`; `raw` is the harness-only negative probe. */
 async function startLive(sidecar: string, raw: boolean) {
@@ -87,6 +93,14 @@ test("live view of a photo-like page: frames arrive, the picture changes, no CSP
     expect(await page.getByTestId("browser-mode").textContent()).toBe("Live"); // never fell back to screenshots
     expect(await v.violations(), "securitypolicyviolation events").toEqual([]);
     expect(v.consoleCsp, "CSP errors in the console").toEqual([]);
+    // What x11vnc was allowed to use: every list that reached it is inside the contract's allow-list, with nothing that carries
+    // JPEG (Tight 7, JPEG 21, TightPNG -260, quality levels -32..-23). An RFB server may only use encodings the client advertised.
+    const lists = encodingsSeen(live.dataDir);
+    expect(lists.length, "at least one SetEncodings reached the sidecar").toBeGreaterThan(0);
+    for (const l of lists) {
+      expect(l.filter((e) => !RFB_ALLOWED_ENCODINGS.includes(e)), JSON.stringify(l)).toEqual([]);
+      expect(l.filter(carriesJpeg), JSON.stringify(l)).toEqual([]);
+    }
     // The listener works: a data: image is blocked and reported.
     await page.evaluate(() => { const i = new Image(); i.src = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BAAwAI/AL+XJ/PawAAAABJRU5ErkJggg=="; document.body.appendChild(i); });
     await expect.poll(async () => (await v.violations()).length).toBeGreaterThan(0);
@@ -101,5 +115,7 @@ test("negative probe: with JPEG let through, the same view raises CSP violations
   try {
     const v = await openLiveView(page, live.base, live.dataDir);
     await expect.poll(async () => (await v.violations()).filter((x) => x.includes("img-src") && x.includes("data")).length, { timeout: 30_000 }).toBeGreaterThan(0);
+    // And the probe really advertised them: the violations come from the encodings put back, not from something else.
+    expect(encodingsSeen(live.dataDir).some((l) => [7, 21, -260].every((e) => l.includes(e)) && l.some(carriesJpeg))).toBe(true);
   } finally { await live.stop(); }
 });
