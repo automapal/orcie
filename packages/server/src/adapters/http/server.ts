@@ -307,7 +307,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     key: openServerKey({ dataDir: opts.dataDir, ...(opts.serverKeyPath ? { path: opts.serverKeyPath } : {}), ...(opts.serverKey ? { envKey: opts.serverKey } : {}), ...(opts.repoDir ? { repoDir: opts.repoDir } : {}) }),
   });
   /** P0: a provider the owner has signed in to on this server (fails closed: unknown or not signed in is false). */
-  const providerSignedIn = async (providerId: string) => providerId === EXTERNAL_PROVIDER || (await providers.resolve(providerId).catch(() => ({ ok: false as const }))).ok;
+  // A provider counts as signed in only if its agents can also start here: with containers, it needs its image (P1). Never a
+  // fallback to another provider's image (lead, before OpenAI joined PROVIDERS).
+  const providerSignedIn = async (providerId: string) => providerId === EXTERNAL_PROVIDER
+    || ((opts.containers?.canRun?.(providerId) ?? true) && (await providers.resolve(providerId).catch(() => ({ ok: false as const }))).ok);
   /** Ids a hire may name: every shipped provider (set up or not: the sign-in check refuses it) and every registered one. */
   const hireableProviderIds = () => [...new Set([...Object.keys(PROVIDERS), ...providers.ids()])];
   const hiring = createHiring({

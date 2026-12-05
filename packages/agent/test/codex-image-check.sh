@@ -33,5 +33,20 @@ node dist/main-codex.js >/tmp/svc.log 2>&1 &
 i=0; until node -e "fetch(\"http://127.0.0.1:7000/health\").then(r=>process.exit(r.ok?0:1),()=>process.exit(1))" 2>/dev/null; do i=$((i+1)); [ $i -lt 50 ] || fail "service did not start: $(cat /tmp/svc.log)"; sleep 0.1; done
 grep -q "agent service (codex)" /tmp/svc.log || fail "not the Codex entry point"
 [ "$(stat -c %a /data/.codex)" = 700 ] || fail "/data/.codex is not 0700"
+# D39 sweep (lead, before OpenAI joins PROVIDERS): a process left behind and reparented to init (setsid in a subshell that
+# exits) is killed when a turn ends. The turn here is refused at once (a model Codex agents may not use), which is enough:
+# the sweep runs in the finally of every turn, whatever the outcome.
+[ "$(cat /proc/1/comm)" = docker-init ] || fail "pid 1 is $(cat /proc/1/comm), not docker-init: the sweep would be off"
+(setsid sleep 600 >/dev/null 2>&1 &)
+sleep 0.3
+orphan=$(for d in /proc/[0-9]*; do [ "$(cat $d/comm 2>/dev/null)" = sleep ] && [ "$(awk "{print \$4}" $d/stat)" = 1 ] && basename $d; done | head -1)
+[ -n "$orphan" ] || fail "could not plant an orphan reparented to init"
+node -e "fetch(\"http://127.0.0.1:7000/turn\",{method:\"POST\",headers:{authorization:\"Bearer 0123456789abcdef0123\",\"content-type\":\"application/json\"},body:JSON.stringify({prompt:\"x\",model:\"not-a-codex-model\"})}).then(r=>r.text()).then(t=>process.stdout.write(t))" >/tmp/turn.out 2>&1 &
+# The client is not the service or its ancestor, so the sweep may kill it too (as it would anything else in a real container).
+wait $! || true
+sleep 0.5
+[ -d "/proc/$orphan" ] && fail "the orphan (pid $orphan) survived the end of the turn: no D39 sweep"
+kill -0 $$ 2>/dev/null || fail "the sweep hit this check'"'"'s own shell"
+node -e "fetch(\"http://127.0.0.1:7000/health\").then(r=>process.exit(r.ok?0:1),()=>process.exit(1))" || fail "the service died with the sweep"
 echo "codex image checks passed"
 '

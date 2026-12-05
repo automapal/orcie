@@ -10,6 +10,8 @@ export interface AgentContainers {
   token(agentId: string): string | undefined;
   /** Where an agent's CPU and memory come from, asked at every start so a recreated container keeps its limits (D33). */
   useLimits(limitsFor: (agentId: string) => { cpus: number; memoryMb: number } | undefined): void;
+  /** Whether an agent of this provider can be started here at all: Claude always, any other only with its image (P1). */
+  canRun?(providerId: string): boolean;
   /** The agent's provider (fixed at the hire), asked at every start: it picks the image (P1). */
   useProvider(providerFor: (agentId: string) => string | undefined): void;
   /** Whether the agent has its browser on (agent-browser B2), asked at every start. */
@@ -63,6 +65,7 @@ export function createAgentContainers(opts: {
     useLimits(fn) { limitsFor = fn; },
     useBrowser(fn) { browserFor = fn; },
     useProvider(fn) { providerFor = fn; },
+    canRun: (providerId) => providerId === "claude" || !!opts.images?.[providerId],
     async stopBrowser(agentId) { try { await opts.runtime.stopBrowser?.(agentId); } catch (e) { console.error("browser stop failed:", e instanceof Error ? e.message : "unknown error"); } },
     async browserLive(agentId) { return opts.runtime.browserLive?.(agentId); },
     async browserControl(agentId, command, timeoutMs) { return opts.runtime.browserControl?.(agentId, command, timeoutMs); },
