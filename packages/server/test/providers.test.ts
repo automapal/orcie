@@ -41,11 +41,11 @@ describe("session store", () => {
     const s = openSqliteSessions(tmp(), "w1");
     s.put("ag", "dm", { providerId: "a", value: "s1" }, false);
     s.put("ag", "room", { providerId: "a", value: "s2" }, true);
-    expect(s.get("ag", "dm")?.ref.value).toBe("s1");
+    expect(s.get("ag", "dm")?.ref?.value).toBe("s1");
     expect(s.get("ag", "room")).toEqual({ ref: { providerId: "a", value: "s2" }, taintFresh: true, profileHash: "" });
     expect(s.get("other", "dm")).toBeUndefined();
     s.put("ag", "dm", { providerId: "a", value: "s3" }, false);
-    expect(s.get("ag", "dm")?.ref.value).toBe("s3");
+    expect(s.get("ag", "dm")?.ref?.value).toBe("s3");
     s.close();
   });
   it("survives a restart, ends one session, and ends a removed provider's sessions", () => {
@@ -54,7 +54,7 @@ describe("session store", () => {
     s.put("ag", "dm", { providerId: "a", value: "s1" }, false);
     s.put("ag", "room", { providerId: "b", value: "s2" }, false);
     s.close(); s = openSqliteSessions(d, "w1");
-    expect(s.get("ag", "dm")?.ref.value).toBe("s1");
+    expect(s.get("ag", "dm")?.ref?.value).toBe("s1");
     s.end("ag", "dm");
     expect(s.get("ag", "dm")).toBeUndefined();
     expect(s.endForProvider("b")).toBe(1);

@@ -200,7 +200,11 @@ export interface ProviderRegistry {
 /** Session table keyed by (workspace, agent, conversation); never shared across conversations (D22). */
 export interface SessionStore {
   /** `profileHash` is the hash of the profile frame the session was made under ("" for none). */
-  get(agentId: string, conversationId: string): { ref: SessionRef; taintFresh: boolean; profileHash: string } | undefined;
+  /**
+   * `taintFresh`: the session has held tainted text (04.5); stays set until the owner ends it, across restarts and ended sessions.
+   * `ref` is absent for an ended session kept only for its taint.
+   */
+  get(agentId: string, conversationId: string): { ref?: SessionRef; taintFresh: boolean; profileHash: string } | undefined;
   put(agentId: string, conversationId: string, ref: SessionRef, taintFresh: boolean, profileHash?: string): void;
   /** Ends one conversation's session (for example when an agent leaves a room). */
   end(agentId: string, conversationId: string): void;
