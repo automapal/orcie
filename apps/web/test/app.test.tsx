@@ -504,7 +504,7 @@ describe("App: working state from status after a reload (no typing replayed)", (
     await waitFor(() => expect(stopAgent).toHaveBeenCalledWith("ada"));
     expect(stopAgent).not.toHaveBeenCalledWith("bo");
     FakeES.last.emit({ id: 1, type: "agent", agentId: "ada", status: "idle" });
-    await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("2 members"));
+    await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("2 agents"));
   });
 });
 
@@ -542,12 +542,12 @@ describe("App: agent profiles and live workingIn", () => {
     window.history.pushState({}, "", "/c/room1");
     const list = [{ id: "room1", kind: "room", title: "Team", unread: 0, lastSeq: 0, lastMessageAt: null, memberIds: ["ada"] }];
     render(<App api={fakeApi({ conversations: vi.fn(async () => list), agents: vi.fn(async () => [ada]), messages: vi.fn(async () => []) })} EventSourceImpl={FakeES as never} pollMs={0} />);
-    await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("1 member"));
+    await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("1 agent"));
     FakeES.last.emit({ id: 1, type: "agent", agentId: "ada", status: "working", workingIn: ["room1"] });
     await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("ada working"));
     expect(screen.getByTestId("stop")).toBeInTheDocument();
     FakeES.last.emit({ id: 2, type: "agent", agentId: "ada", status: "working", workingIn: ["dm-echo"] });
-    await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("1 member"));
+    await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("1 agent"));
   });
 });
 

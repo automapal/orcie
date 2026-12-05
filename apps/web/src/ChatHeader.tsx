@@ -30,11 +30,14 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   let line: string;
   let dot = uiStatus(agent?.status);
   let signedOut = false;
+  let noDot = false;
   if (isRoom || !agent) {
     const n = members?.length ?? 0;
     line = working && workingNames.length > 0 ? `${workingNames.join(", ")} working` : working ? "Working…"
-      : isRoom ? `${n} ${n === 1 ? "member" : "members"}` : "";
+      : isRoom ? (n === 0 ? "No agents yet" : `${n} ${n === 1 ? "agent" : "agents"}`) : "";
+    // No dot for an empty room: green would say "all fine" when nobody is there to answer.
     dot = working ? "working" : "idle";
+    if (isRoom && n === 0 && !working) noDot = true;
   } else if (working) {
     line = "Working…"; dot = "working";
   } else if ((agent as { kind?: string }).kind === "external") {
@@ -61,7 +64,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
           {!isRoom && (agent as { paused?: boolean } | undefined)?.paused ? <span className="tag paused-agent-tag" data-testid="agent-paused-tag" title="You paused this agent: nothing wakes it until you resume it">Paused</span> : null}
           {!isRoom && !(agent as { paused?: boolean } | undefined)?.paused && (agent as { overLimit?: string } | undefined)?.overLimit ? <span className="tag paused-agent-tag" data-testid="agent-limit-tag" title="It reached a daily limit: it continues at 00:00 UTC or when you raise the limit">Daily limit reached</span> : null}</h1>
         <p className="chat-status" data-testid="conversation-status">
-          {line ? <><StatusDot status={dot} /> <span data-testid={signedOut ? "provider-signed-out" : undefined}>{line}</span></> : null}
+          {line ? <>{noDot ? null : <StatusDot status={dot} />} <span data-testid={signedOut ? "provider-signed-out" : undefined}>{line}</span></> : null}
           {signedOut && onOpenSettings ? <> <button type="button" className="link" data-testid="provider-signed-out-settings" onClick={onOpenSettings}>Sign in again in Settings</button></> : null}
           {role ? <><span className="sep" aria-hidden="true"> · </span><span className="agent-role" data-testid="agent-role">{role}</span></> : null}
           {model ? <><span className="sep" aria-hidden="true"> · </span><span className="agent-model" data-testid="agent-model">{model}</span></> : null}
@@ -72,7 +75,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
         <details className="members" data-testid="member-menu">
           <summary className="member-stack" data-testid="member-stack" title={members.map((m) => m.name).join(", ")} aria-label={`${members.length} members`}>
             {members.slice(0, 4).map((m, i) => <Avatar key={i} name={m.name} size="sm" status={uiStatus(m.status)} />)}
-            <span className="member-count">{members.length} {members.length === 1 ? "member" : "members"}</span>
+            <span className="member-count">{members.length} {members.length === 1 ? "agent" : "agents"}</span>
           </summary>
           <ul className="member-list">
             {members.map((m, i) => (

@@ -118,6 +118,16 @@ describe("Sidebar (Slack-style)", () => {
 });
 
 describe("ChatHeader", () => {
+  it("room with no agents: says so, with no green dot (nothing there to answer)", () => {
+    render(<ChatHeader conversation={conv("design", "room", 0, "design")} members={[]} working={false} />);
+    expect(screen.getByTestId("conversation-status")).toHaveTextContent("No agents yet");
+    expect(screen.getByTestId("conversation-status").querySelector('[data-testid="status-dot"]')).toBeNull();
+  });
+  it("room with agents: counts them as agents, with the dot", () => {
+    render(<ChatHeader conversation={conv("design", "room", 0, "design")} members={[{ name: "ada", status: "idle" }, { name: "bo", status: "idle" }]} working={false} />);
+    expect(screen.getByTestId("conversation-status")).toHaveTextContent("2 agents");
+    expect(screen.getByTestId("conversation-status").querySelector('[data-testid="status-dot"]')).not.toBeNull();
+  });
   it("DM: shows Working… while the agent works", () => {
     render(<ChatHeader conversation={conv("dm-ada", "owner-dm", 0, "ada")} agent={agent("ada", "ada", "idle")} working />);
     expect(screen.getByTestId("conversation-status")).toHaveTextContent("Working…");
@@ -142,5 +152,15 @@ describe("ChatHeader", () => {
     render(<ChatHeader conversation={conv("design", "room", 0, "design")} working={false} onBack={onBack} />);
     fireEvent.click(screen.getByTestId("back"));
     expect(onBack).toHaveBeenCalled();
+  });
+});
+
+describe("audit detail words", () => {
+  it("says profile fields the way the forms do", async () => {
+    const { detailWords } = await import("../src/AuditPage");
+    expect(detailWords("agent.profile_changed", "fields: role, org.team, org.manager, instructions")).toBe("Changed: role, team, manager, standing instructions");
+    expect(detailWords("agent.profile_changed", "fields: none")).toBe("Nothing changed");
+    expect(detailWords("agent.profile_changed", "fields: web=true, browser=false")).toBe("Changed: web access on, browser off");
+    expect(detailWords("agent.hired", "fields: role")).toBe("fields: role");
   });
 });
