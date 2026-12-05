@@ -75,6 +75,9 @@ describe("GET /api/session features (frontend's start-up calls)", () => {
     const all = (await c.session()).features as { requests: boolean; files: boolean; browser: boolean };
     expect(Object.keys(all).sort()).toEqual(["browser", "files", "requests"]);
     expect(all.browser).toBe(false); // BROWSER_AVAILABLE is off: the browser routes answer 409 browser_off, not 501
+    await c.req("POST", "/api/agents", { name: "Brw", providerId: "fake" });
+    const off = await c.req("GET", "/api/agents/brw/browser");
+    expect([off.status, off.json.code]).toEqual([409, "browser_off"]); // off: browser_off, never 501
     const { browser: _b, ...f } = all;
     const probes = { requests: "/api/requests?state=open", files: "/api/files/f_0000000000000000000000" } as const;
     for (const [k, path] of Object.entries(probes)) {
