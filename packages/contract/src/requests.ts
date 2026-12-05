@@ -68,8 +68,8 @@ export interface RequestListBody { readonly requests: readonly RequestView[]; re
  * POST /api/requests/:id/answer: exactly one of {option} or {text}. Approvals take {option} only (0 approve, 1 deny). Refusals:
  * 400 bad_answer (unknown keys, both or neither, option out of range, text on an approval, text over 2000), 404 not_found,
  * 409 already_answered (also dismissed or expired). Returns the updated RequestView. The answer is posted once into the
- * request's conversation as the owner, tagged by the server with the request id, title and the chosen option; free text goes in
- * as written. If the request was tainted, so is the answer message.
+ * request's conversation as the owner, tagged by the server with the request id and the chosen option only (never the agent's
+ * title or labels: lead's G1 ruling); free text goes in as written. If the request was tainted, so is the answer message.
  */
 export type AnswerRequestBody = RequestAnswer;
 /** POST /api/requests/:id/snooze {minutes}: 5 to 10080. Returns the RequestView. 409 if not open. */
