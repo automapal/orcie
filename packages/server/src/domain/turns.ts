@@ -32,7 +32,9 @@ export function wakeNote(input: { agentName: string; conversationTitle: string; 
   const why = input.asked
     ? `You were asked something in ${where}. Your reply is posted there.`
     : `New messages arrived in ${where}; nobody asked you directly. Your reply is posted there. If you have nothing useful to add, reply with exactly ${NO_REPLY}.`;
-  const note = `[platform note for ${neutralize(flatten(input.agentName)).slice(0, 60)}] ${why}`;
+  // In a chat with another agent, its answer stays there: say how to reach the owner, and that small talk is not needed.
+  const pair = input.kind === "agent-pair" ? " The owner does not read this chat as you work: to tell them something, use send_message to your direct message with the owner. Don't reply only to thank or say goodbye." : "";
+  const note = `[platform note for ${neutralize(flatten(input.agentName)).slice(0, 60)}] ${why}${pair}`;
   return input.retry ? `${input.retry}\n\n${note}` : note;
 }
 

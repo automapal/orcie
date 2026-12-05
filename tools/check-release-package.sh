@@ -74,5 +74,14 @@ if [ -f "$main" ] && command -v node >/dev/null; then
   rm -rf "$data"
 fi
 
+# 4. Every file a packaged Dockerfile COPYs (context: the package root, as setup builds it) is in the package. 0.0.65-0.0.67
+#    shipped without packages/browser/chromium-policy.json, so the browser image could not build on the owner's machine.
+for df in "$pkg"/packages/*/Dockerfile*; do
+  [ -f "$df" ] || continue
+  while IFS= read -r src; do
+    [ -e "$pkg/$src" ] || bad "${df#"$pkg"/} COPYs $src, which is not in the package"
+  done < <(grep -E '^COPY ' "$df" | grep -v -- '--from=' | sed -E 's/^COPY +(--[a-z]+=[^ ]+ +)*//' | awk '{ for (i = 1; i < NF; i++) print $i }')
+done
+
 [ "$fail" = 0 ] && echo "release package check passed: $pkg"
 exit $fail
