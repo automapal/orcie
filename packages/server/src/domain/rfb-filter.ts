@@ -9,14 +9,26 @@ export class RfbRefused extends Error {}
 const CUT_MAX = 256 * 1024;
 
 /**
- * Encodings the page may not ask for, so the sidecar never sends a frame the page would have to draw from a data: URL, which our
- * CSP (img-src 'self') blocks (QA on #64 at 25287b2). noVNC draws Tight JPEG and TightPNG rects through img.src = "data:...".
- * Without a JPEG quality level, Tight sends no JPEG (RFC 6143 7.7.6; libvncserver's tight encoder), so Tight itself stays.
- * - TightPNG (-260);
+ * Encodings the page may not ask for. This is the only guard against JPEG: x11vnc has no switch for it (the `-nojpeg` flag
+ * from #64 is not an x11vnc option and kept it from starting). Checked against noVNC 1.7's own list (`_sendEncodings`).
+ *
+ * Frames the page would have to draw from a data: URL, which our CSP (img-src 'self') blocks (QA on #64 at 25287b2): noVNC
+ * draws these through img.src = "data:..." (display.js imageRect). Without a JPEG quality level, Tight sends no JPEG
+ * (RFC 6143 7.7.6; libvncserver's tight encoder), so Tight itself stays.
+ * - TightPNG (-260) and the JPEG encoding (21);
  * - JPEG quality level 0-9 (-32..-23), fine-grained quality (-512..-412) and chroma subsampling (-768..-763).
+ *
+ * Pseudo-encodings that, once the server acks them, make noVNC send messages this filter does not take (QA on #70):
+ * - QEMU extended key event (-258): type-255 keys, which would also get past the key tracking for releaseAll();
+ * - extended clipboard (0xC0A1E5CE): a negative-length ClientCutText;
+ * - extended mouse buttons (-316): a 7-byte PointerEvent with bit 7 set, which would put the message framing out of step;
+ * - fence (-312): ClientFence replies (type 248).
+ * Without them noVNC keeps to plain keys, pointer events and cut text.
  */
+const EXTENDED_CLIPBOARD = 0xc0a1e5ce | 0;
 export function refusedEncoding(e: number): boolean {
-  return e === -260 || (e >= -32 && e <= -23) || (e >= -512 && e <= -412) || (e >= -768 && e <= -763);
+  return e === -260 || e === 21 || (e >= -32 && e <= -23) || (e >= -512 && e <= -412) || (e >= -768 && e <= -763)
+    || e === -258 || e === EXTENDED_CLIPBOARD || e === -316 || e === -312;
 }
 
 /** SetEncodings without the refused encodings; the same buffer when there is nothing to drop. */
@@ -111,7 +123,11 @@ export class RfbClientFilter {
       }
       case 3: return 10; // FramebufferUpdateRequest
       case 4: return 8; // KeyEvent
-      case 5: return 6; // PointerEvent
+      case 5: { // PointerEvent; bit 7 of the mask marks the extended (7-byte) form, which is never asked for (-316 is refused)
+        if (b.length < 2) return undefined;
+        if (b[1]! & 0x80) throw new RfbRefused("extended pointer event");
+        return 6;
+      }
       case 6: { // ClientCutText
         if (b.length < 8) return undefined;
         const n = b.readInt32BE(4);

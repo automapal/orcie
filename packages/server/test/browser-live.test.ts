@@ -114,7 +114,7 @@ describe("RfbClientFilter: no data: URL frames (QA on #64 at 25287b2)", () => {
     // noVNC 1.7's list: Tight with quality 6 and compression 2, TightPNG, then the usual pseudo-encodings.
     const asked = [7, -260, 1, 5, 2, 16, 0, -23 - 3, -256 + 2, -312, -307, -309, -224, -223, -239, -258, -261, -313, -314, -308, -512 + 60, -768 + 2];
     const out = readEnc(after(setEnc(asked)));
-    expect(out).toEqual(asked.filter((e) => !(e === -260 || (e >= -32 && e <= -23) || (e >= -512 && e <= -412) || (e >= -768 && e <= -763))));
+    expect(out).toEqual([7, 1, 5, 2, 16, 0, -256 + 2, -307, -309, -224, -223, -239, -261, -313, -314, -308]);
     expect(out).toContain(7); // Tight stays: without a quality level it sends no JPEG
     expect(out).not.toContain(-260);
     for (const e of out) expect(e >= -32 && e <= -23).toBe(false);
@@ -124,6 +124,20 @@ describe("RfbClientFilter: no data: URL frames (QA on #64 at 25287b2)", () => {
     for (const e of [-33, -22, -513, -411, -769, -762, -259, -261]) expect(readEnc(after(setEnc([0, e])))).toEqual([0, e]);
     const plain = setEnc([0, 1, 7, -223]);
     expect(after(plain).equals(plain)).toBe(true);
+  });
+  it("noVNC 1.7's exact list (_sendEncodings, 24-bit, no H.264) loses JPEG (21) and the extended key, clipboard, mouse and fence pseudo-encodings (QA on #70)", () => {
+    const novnc17 = [1, 7, -260, 16, 21, 5, 2, 6, 0, -32 + 6, -256 + 2, -223, -224, -258, -261, -308, -309, -312, -313, -307, 0xc0a1e5ce | 0, -316, 0x574d5664, -239];
+    expect(readEnc(after(setEnc(novnc17)))).toEqual([1, 7, 16, 5, 2, 6, 0, -256 + 2, -223, -224, -261, -308, -309, -313, -307, 0x574d5664, -239]);
+    for (const e of [21, -258, 0xc0a1e5ce | 0, -316, -312]) expect(readEnc(after(setEnc([0, e])))).toEqual([0]);
+    for (const e of [20, 22, -257, -259, -315, -317, -311, -313]) expect(readEnc(after(setEnc([0, e])))).toEqual([0, e]);
+  });
+  it("an extended (7-byte) PointerEvent ends the connection, even while input is dropped, so the framing can never slip", () => {
+    for (const allowed of [false, true]) {
+      const f = new RfbClientFilter(() => allowed); f.push(HS);
+      expect(() => f.push(Buffer.from([5, 0x81, 0, 10, 0, 10, 1]))).toThrow(RfbRefused);
+    }
+    const f = new RfbClientFilter(() => true); f.push(HS);
+    expect(f.push(Buffer.from([5, 0x7f, 0, 10, 0, 10])).length).toBe(6); // the plain form, every button bit noVNC sends
   });
   it("a SetEncodings split across pushes is filtered once it is whole; the next message is untouched", () => {
     const f = new RfbClientFilter(() => false); f.push(HS);
