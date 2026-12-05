@@ -139,7 +139,7 @@ test.describe("vault, D37", () => {
   });
 
   test("redaction: the secret never appears in messages, the stream or another agent's prompt", async ({ request }) => {
-    test.fail(true, PENDING);
+    // Live since #54: redaction covers every grantable secret whether or not VAULT_ENABLED is on (vault_get itself is still off).
     const { a, canary, service } = await setup(request);
     const room = await (await request.post("/api/rooms", { data: { title: `redact ${uniq()}`, agentIds: [a.id] }, headers: { [CSRF]: csrf } })).json();
     const seen: string[] = [];
