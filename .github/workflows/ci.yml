@@ -169,6 +169,7 @@ jobs:
           test "${PIPESTATUS[0]}" -eq 0 || exit 1
           grep -q "with the real Codex CLI against the mock" /tmp/codex-runner.log || { echo "the real-CLI case did not run" >&2; exit 1; }
           grep -q "✓.*connects nowhere but loopback" /tmp/codex-runner.log || { echo "the outbound-connection case did not run and pass" >&2; exit 1; }
+          grep -q "✓.*memories are off" /tmp/codex-runner.log || { echo "the memories case did not run and pass" >&2; exit 1; }
           if grep -qiE "skipped" /tmp/codex-runner.log; then echo "a Codex runner case was skipped" >&2; exit 1; fi
       - name: exec-reaper, nothing an exec call starts outlives it (setsid, double fork, fork loop), never skip
         working-directory: packages/agent

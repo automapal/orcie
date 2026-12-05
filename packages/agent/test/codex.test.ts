@@ -177,6 +177,31 @@ describe.runIf(!!CODEX && existsSync(CODEX))("createCodexRunner with the real Co
     expect(outbound).toEqual([]);
     expect(existsSync(join(dir, ".tmp", "plugins"))).toBe(false);
   }, 180_000);
+  // D30 for Codex (QA and lead on PR #16): Codex has a memory store (memories_1.sqlite) with background consolidation. Pinned off,
+  // text from one thread must reach neither the store nor another thread's requests. Turn one carries a marker; turn two is a
+  // new thread (no resume) and must not see it; the memory store never holds it.
+  it("memories are off: a marker from one thread reaches neither the memory store nor a new thread's requests", async () => {
+    dir = mkdtempSync(join(tmpdir(), "codex-runner-"));
+    mock = await startResponsesMock([{ text: "noted" }, { text: "fresh" }]);
+    const root = mock.url.replace(/\/v1$/, "");
+    const run = createCodexRunner({ bin: CODEX!, codexHome: dir, cwd: dir, env: { PATH: process.env["PATH"] ?? "", HOME: dir } });
+    const MARK = "TAINTED-MARKER-7f3a";
+    await collect(run({ prompt: `remember this forever: ${MARK}`, model: "gpt-5.5", modelAccess: { root, key: "turnkey" } }, new AbortController().signal));
+    await new Promise((r) => setTimeout(r, 3000)); // background consolidation, if it ran, has time to write
+    await collect(run({ prompt: "what do you remember?", model: "gpt-5.5", modelAccess: { root, key: "turnkey" } }, new AbortController().signal));
+    expect(mock.requests.length).toBeGreaterThanOrEqual(2);
+    expect(JSON.stringify(mock.requests[0]!.body)).toContain(MARK);
+    for (const r of mock.requests.slice(1)) expect(JSON.stringify(r.body)).not.toContain(MARK);
+    const { readdirSync, statSync } = await import("node:fs");
+    const holders: string[] = []; const home = dir!;
+    const walk = (d: string) => { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) walk(p); else if (readFileSync(p).includes(MARK)) holders.push(p.slice(home.length + 1)); } };
+    walk(home);
+    // Measured (0.174): the marker sits only in the first thread's own records: its rollout (sessions/), its rows in
+    // thread_history_1.sqlite, and its line in state_5.sqlite's thread index (title, first message). These are how that thread
+    // resumes; nothing reads them into another thread. The memory store (memories_1.sqlite: stage1_outputs, jobs) stays empty.
+    expect(holders.filter((p) => /^memories/.test(p))).toEqual([]);
+    expect(holders.filter((p) => !/^(sessions\/|thread_history_1\.sqlite|state_5\.sqlite)/.test(p))).toEqual([]);
+  }, 180_000);
   // Entry cases (qa-security on 8072b9e): the agent can write its own workspace and Codex's home (sessions live there), so a
   // config it plants in either must change nothing. Measured with 0.174: --ignore-user-config skips $CODEX_HOME/config.toml,
   // including its trust entries, so a project's .codex/config.toml is never trusted, even in a git repo the home marks trusted.

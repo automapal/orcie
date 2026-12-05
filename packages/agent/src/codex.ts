@@ -11,8 +11,13 @@ const NAME = /^[A-Za-z0-9_-]{1,64}$/;
 /**
  * Built-in features switched off (the 0.174 spike, docs ARCHITECTURE row P). `shell_tool` takes away `exec_command` and
  * `write_stdin` (the confirmed hook bypass); one-shot commands come from our MCP `exec` tool instead.
+ * `plugins` also stops the curated-plugin sync from github.com/openai/plugins at start-up; `remote_plugin`, `plugin_sharing` and
+ * `skill_mcp_dependency_install` are its network-facing neighbours (measured with strace: with these off, the CLI connects only
+ * to the tunnel). `memories` is off by default in 0.174 and pinned off anyway (D30: nothing from a tainted turn carries into
+ * later threads); codex-gate proves both.
  */
-export const CODEX_DISABLED_FEATURES: readonly string[] = ["shell_tool", "multi_agent", "view_image", "apps", "plugins", "browser_use", "computer_use", "in_app_browser", "image_generation", "goals"];
+export const CODEX_DISABLED_FEATURES: readonly string[] = ["shell_tool", "multi_agent", "view_image", "apps", "plugins", "remote_plugin", "plugin_sharing",
+  "skill_mcp_dependency_install", "memories", "browser_use", "computer_use", "in_app_browser", "image_generation", "goals"];
 /**
  * What the PreToolUse hook may allow for a Codex agent (row P, ruling (c)): the platform's MCP tools, as for Claude, plus our
  * one-shot `exec`, which only the Codex runner's MCP server offers. Not Claude's built-ins: Codex reports its own shell to the
