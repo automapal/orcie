@@ -7,9 +7,12 @@ on:
 permissions:
   contents: read
   actions: read
+# Every push to main gets its own full run, so each commit has its own result (lead). One group per ref would still cancel:
+# GitHub keeps one running and one pending run per group, and a newer run cancels the pending one, whatever
+# cancel-in-progress says. So main groups by commit. A PR's newer push replaces its older run.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: false
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   identity:
