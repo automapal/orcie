@@ -218,6 +218,10 @@ describe("Needs you end to end (spec 05)", () => {
     expect((await turns()).at(-1).prompt).toContain("[Answer to request #1: option 1]");
 
     expect((await post(s, "/api/requests/1/answer", { option: 0 })).status).toBe(409);
+    await srv.idle();
+    const after = (await get(s, "/api/conversations/dm-echo/messages")).messages.filter((m: any) => m.text.startsWith("[Answer to request #1"));
+    expect(after).toHaveLength(1); // a refused second answer posts nothing (QA)
+    expect((await turns()).length).toBe(before + 1); // and wakes nobody
     expect((await get(s, "/api/requests")).openCount).toBe(0);
     expect((await get(s, "/api/requests?state=history")).requests.map((x: any) => x.id)).toEqual([1]);
     const audit = (await get(s, "/api/audit")).entries.filter((e: any) => e.kind.startsWith("request."));
