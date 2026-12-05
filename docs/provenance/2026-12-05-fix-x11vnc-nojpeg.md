@@ -1,0 +1,1 @@
+- 2026-12-05, `automapal-commander`: the browser sidecar's x11vnc no longer gets `-nojpeg` (`packages/browser/src/main.mjs`), an option x11vnc 0.9.16 doesn't have: libvncserver refused it and x11vnc exited, so the live view had no VNC server since #64 (`a55ac74`). Found by the B3b `ci:docker` runs (#70). JPEG stays off through the server's `RfbClientFilter`. No spec change.
