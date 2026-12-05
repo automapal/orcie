@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -330,8 +330,14 @@ describe("D48: moving this install's containers out of the old shared namespace"
   }
   it("removes only old-namespace containers whose bind mounts are all in this data folder (and volumes all the old namespace's)", async () => {
     const { rt, removed, calls } = fake();
-    const names = await rt.removeLegacy!("default", "/data/mine");
+    const { removed: names, left } = await rt.removeLegacy!("default", "/data/mine");
     expect(names.sort()).toEqual(["automapal-orcie-default-ada-browser", "automapal-orcie-default-hr"]);
+    // the ones that touch this folder but stay are said, with why; another install's (tester) is not reported at all
+    expect(left.sort((x, y) => x.name.localeCompare(y.name))).toEqual([
+      { name: "automapal-orcie-default-mixed", reason: "mounts this data folder and something outside it" },
+      { name: "automapal-orcie-default-vol", reason: "mounts this data folder and something outside it" },
+      { name: "someone-elses-thing", reason: "not named as an Orcie container" },
+    ]);
     expect(removed.sort()).toEqual(["aaaaaaaaaaaa", "cccccccccccc"]);
     // another install's (mounts elsewhere), a mount outside the folder, another product's name, a foreign volume: untouched
     for (const id of ["bbbbbbbbbbbb", "dddddddddddd", "eeeeeeeeeeee", "ffffffffffff"]) expect(removed).not.toContain(id);
@@ -344,6 +350,24 @@ describe("D48: moving this install's containers out of the old shared namespace"
     expect(removed).not.toContain("111111111111");
     delete containers["111111111111"];
     const same = createDockerRuntime({ workspaceId: "default", exec: async () => { throw new Error("must not run"); } });
-    expect(await same.removeLegacy!("default", "/data/mine")).toEqual([]);
+    expect(await same.removeLegacy!("default", "/data/mine")).toEqual({ removed: [], left: [] });
+  });
+  it("a data folder reached through a symlink: Docker's form of the path (real or as given) both count", async () => {
+    const base = mkdtempSync(join(tmpdir(), "d48-"));
+    const real = join(base, "real"); const link = join(base, "link");
+    mkdirSync(real); symlinkSync(real, link);
+    const realPath = realpathSync(real);
+    const saved = { ...containers };
+    for (const k of Object.keys(containers)) delete containers[k];
+    containers["aaaaaaaaaaab"] = { label: "default", name: "/automapal-orcie-default-viareal", mounts: [`bind=${realPath}/agents/a`] };
+    containers["aaaaaaaaaaac"] = { label: "default", name: "/automapal-orcie-default-vialink", mounts: [`bind=${link}/agents/b`] };
+    try {
+      const { rt, removed } = fake();
+      expect((await rt.removeLegacy!("default", link)).left).toEqual([]);
+      expect(removed.sort()).toEqual(["aaaaaaaaaaab", "aaaaaaaaaaac"]);
+    } finally {
+      for (const k of Object.keys(containers)) delete containers[k];
+      Object.assign(containers, saved); rmSync(base, { recursive: true, force: true });
+    }
   });
 });

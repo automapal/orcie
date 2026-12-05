@@ -212,28 +212,38 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
   return {
     inspect,
     async removeLegacy(oldNamespace: string, dataDir: string) {
-      if (!isValidId(oldNamespace) || oldNamespace === opts.workspaceId) return [];
-      const root = (() => { try { return realpathSync(dataDir); } catch { return dataDir; } })().replace(/\/+$/, "") + "/";
+      const removed: string[] = []; const left: Array<{ name: string; reason: string }> = [];
+      if (!isValidId(oldNamespace) || oldNamespace === opts.workspaceId) return { removed, left };
+      // Docker may report a mount by another form of the same path (macOS's /var vs /private/var, a symlinked folder): a
+      // source under either the real path or the path as given counts (lead on PR #19).
+      const slash = (p: string) => p.replace(/\/+$/, "") + "/";
+      const roots = [...new Set([slash(dataDir), (() => { try { return slash(realpathSync(dataDir)); } catch { return slash(dataDir); } })()])];
       const r = await exec(["ps", "--all", "--filter", `label=${WORKSPACE_LABEL}=${oldNamespace}`, "--format", "{{.ID}}"]);
-      if (r.code !== 0) return [];
-      const removed: string[] = [];
+      if (r.code !== 0) return { removed, left };
       for (const id of r.stdout.split("\n").map((x) => x.trim()).filter((x) => /^[a-f0-9]{12,64}$/.test(x))) {
         const i = await exec(["container", "inspect", "--format", `{{index .Config.Labels "${WORKSPACE_LABEL}"}}|{{.Name}}|{{range .Mounts}}{{.Type}}={{if eq .Type "volume"}}{{.Name}}{{else}}{{.Source}}{{end}}\t{{end}}`, id]);
-        if (i.code !== 0) continue;
-        const [lab, name = "", mounts = ""] = i.stdout.trim().split("|");
+        if (i.code !== 0) { left.push({ name: id, reason: "could not be inspected" }); continue; }
+        const [lab, rawName = "", mounts = ""] = i.stdout.trim().split("|");
+        const name = rawName.replace(/^\//, "");
         const sources = mounts.split("\t").filter(Boolean);
         // Ours only if labelled with the old namespace, named under it, and every mount is inside this data folder.
-        if (lab !== oldNamespace || !name.replace(/^\//, "").startsWith(`automapal-orcie-${oldNamespace.toLowerCase()}-`)) continue;
+        if (lab !== oldNamespace) continue; // relabelled since the listing: not in scope
         // A bind mount must be inside this data folder; a named volume (the browser socket) must be one of the old namespace's.
         const inside = (m: string) => {
           const [type, ...rest] = m.split("="); const v = rest.join("=");
           if (type === "volume") return v.startsWith(`automapal-orcie-${oldNamespace.toLowerCase()}-`);
-          return type === "bind" && (v.replace(/\/+$/, "") + "/").startsWith(root);
+          return type === "bind" && roots.some((root) => slash(v).startsWith(root));
         };
-        if (!sources.some((m) => m.startsWith("bind=")) || !sources.every(inside)) continue;
-        if ((await exec(["rm", "--force", id])).code === 0) removed.push(name.replace(/^\//, ""));
+        if (!sources.some((m) => m.startsWith("bind="))) continue; // mounts no folder: nothing ties it to this install
+        const outside = sources.filter((m) => !inside(m));
+        // Wholly another install's: not ours to report. Partly ours: left running, and said, so it can't run on quietly.
+        if (outside.length === sources.length) continue;
+        if (!name.startsWith(`automapal-orcie-${oldNamespace.toLowerCase()}-`)) { left.push({ name, reason: "not named as an Orcie container" }); continue; }
+        if (outside.length) { left.push({ name, reason: "mounts this data folder and something outside it" }); continue; }
+        if ((await exec(["rm", "--force", id])).code === 0) removed.push(name);
+        else left.push({ name, reason: "docker rm failed" });
       }
-      return removed;
+      return { removed, left };
     },
     async imageLabel(image: string, key: string) {
       if (!/^[A-Za-z0-9][A-Za-z0-9._\/:@-]{0,254}$/.test(image) || !/^[a-z0-9.-]{1,100}$/.test(key)) throw new Error("invalid image or label");

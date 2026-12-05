@@ -274,9 +274,9 @@ export interface ContainerRuntime {
   /**
    * D48 migration: removes containers of an older namespace (`oldNamespace`, by its label) whose every mount is inside
    * `dataDir`, so this install's containers move to its own namespace. Another install's (mounts elsewhere) are never touched.
-   * Storage stays on disk. Returns the names removed.
+   * Storage stays on disk. Returns the names removed, and those that mount this folder but were left, with why.
    */
-  removeLegacy?(oldNamespace: string, dataDir: string): Promise<string[]>;
+  removeLegacy?(oldNamespace: string, dataDir: string): Promise<{ removed: string[]; left: Array<{ name: string; reason: string }> }>;
   /** One label of a local image; undefined when the image or the label is missing. */
   imageLabel?(image: string, key: string): Promise<string | undefined>;
   /** The engine's CPUs and memory (Docker Desktop's VM on a Mac); undefined if it cannot be read. */
