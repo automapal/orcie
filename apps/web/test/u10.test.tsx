@@ -198,3 +198,21 @@ describe("drag and drop and paste (G5)", () => {
     await waitFor(() => expect(screen.getAllByTestId("file-chip")).toHaveLength(10));
   });
 });
+
+describe("attachment cards", () => {
+  it("a non-image is a download card with its kind, name, size and 'Download'; an image gets a caption", () => {
+    const m = { conversationId: "c1", seq: 1, senderId: "o", senderName: "O", senderRole: "owner", text: "", createdAt: "2026-12-04T10:00:00Z",
+      attachments: [
+        { id: "f_1", url: "/api/files/f_abcdefghijklmnopqrstuv", contentType: "application/pdf", name: "plan.pdf", size: 2048 },
+        { id: "f_2", url: "/api/files/f_bbcdefghijklmnopqrstuv", contentType: "image/png", name: "shot.png", size: 10 },
+        { id: "f_3", url: "/api/files/f_cbcdefghijklmnopqrstuv", contentType: "application/octet-stream", name: "README", size: 5 },
+      ] } as unknown as MessageView;
+    render(<MessagePane conversationId="c1" messages={[m]} isOwner />);
+    const [pdf, img, bare] = screen.getAllByTestId("attachment");
+    expect(pdf).toHaveTextContent("PDF"); expect(pdf).toHaveTextContent("plan.pdf"); expect(pdf).toHaveTextContent("2 KB · Download");
+    expect(pdf!.querySelector("a.file-card")).toHaveAttribute("download", "");
+    expect(img!.querySelector("img")).toHaveAttribute("alt", "shot.png");
+    expect(img).toHaveTextContent("shot.png");
+    expect(bare).toHaveTextContent("FILE");
+  });
+});

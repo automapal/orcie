@@ -16,6 +16,12 @@ const ROLE_WORD: Readonly<Record<MessageView["senderRole"], string>> = { owner: 
 const LONG_PRESS_MS = 450;
 
 
+/** A short badge for a download card: the extension ("PDF", "ZIP"), or "FILE". */
+function fileKind(name: string): string {
+  const m = /\.([A-Za-z0-9]{1,4})$/.exec(name);
+  return m ? m[1]!.toUpperCase() : "FILE";
+}
+
 function replyLabel(n: number): string { return n === 1 ? "1 reply" : `${n} replies`; }
 
 async function toClipboard(text: string): Promise<boolean> {
@@ -68,11 +74,23 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
               const href = attachmentHref(a.url);
               // U10: an image is shown inline only when the server says its bytes are one of the inline types.
               const inline = href !== undefined && (INLINE_IMAGE_TYPES as readonly string[]).includes(a.contentType);
+              const name = displayFileName(a.name);
+              const size = typeof a.size === "number" ? sizeText(a.size) : undefined;
+              if (inline) return (
+                <li key={i} className="post-file-image" data-testid="attachment">
+                  <a href={href} target="_blank" rel="noopener noreferrer" title={`Open ${name} full size`}><img src={href} alt={name} loading="lazy" /></a>
+                  <span className="file-cap"><a href={href} target="_blank" rel="noopener noreferrer" className="file-name">{name}</a>{size ? <span className="post-file-size">{size}</span> : null}</span>
+                </li>
+              );
+              // Anything else is a download card: what kind of file, its name, its size, and that clicking downloads it.
+              const body = <>
+                <span className="file-ic" aria-hidden="true">{fileKind(name)}</span>
+                <span className="file-meta"><span className="file-name">{name}</span>
+                  <span className="post-file-size">{[size, href ? "Download" : "Not available"].filter(Boolean).join(" · ")}</span></span>
+              </>;
               return (
-                <li key={i} className={inline ? "post-file-image" : "post-file"} data-testid="attachment">
-                  {inline ? <a href={href} target="_blank" rel="noopener noreferrer"><img src={href} alt={displayFileName(a.name)} loading="lazy" /></a> : null}
-                  {href ? <a href={href} rel="noopener" download={inline ? undefined : ""}>{displayFileName(a.name)}</a> : <span>{displayFileName(a.name)}</span>}
-                  {typeof a.size === "number" ? <span className="post-file-size">{sizeText(a.size)}</span> : null}
+                <li key={i} className="post-file" data-testid="attachment">
+                  {href ? <a className="file-card" href={href} rel="noopener" download="" title={`Download ${name}`}>{body}</a> : <span className="file-card">{body}</span>}
                 </li>
               );
             })}

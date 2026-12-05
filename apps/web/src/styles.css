@@ -898,3 +898,18 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .so-copy { padding: 2px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
 .admin .page-lead { margin: -4px 0 14px; max-width: 640px; line-height: 1.45; }
 .req { font-weight: 400; font-size: 12px; color: var(--muted); }
+
+/* Attachments in a message: images as a thumbnail with a caption, anything else as a compact download card. */
+.post-files { align-items: flex-start; }
+.post-files li.post-file { padding: 0; border: 0; }
+.post-files .file-card { display: flex; align-items: center; gap: 10px; min-width: 180px; max-width: 280px; padding: 8px 12px 8px 8px; border: 1px solid var(--line); border-radius: 8px; color: inherit; text-decoration: none; background: var(--bg); }
+.post-files a.file-card:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 5%, var(--bg)); }
+.post-files .file-ic { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-size: 10px; font-weight: 700; letter-spacing: .02em; }
+.post-files .file-meta { display: flex; flex-direction: column; min-width: 0; }
+.post-files .file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: inherit; text-decoration: none; }
+.post-files li.post-file-image .file-cap { display: flex; gap: 8px; align-items: baseline; max-width: min(320px, 100%); padding: 4px 2px 0; }
+.post-files li.post-file-image a.file-name:hover { text-decoration: underline; }
+@media (max-width: 640px) {
+  .post-files .file-card { min-height: 44px; }
+  .post-files li.post-file-image .file-cap a { min-height: 0; min-width: 0; }
+}
