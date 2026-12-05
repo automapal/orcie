@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { MessageText, safeUrl } from "../src/MessageText";
 
 describe("message text rendering (spec 08: never raw HTML)", () => {
@@ -102,5 +102,28 @@ describe("control characters browsers strip from URLs", () => {
   it("safeUrl still accepts ordinary targets", () => {
     expect(safeUrl("https://example.org/a?b=c")).toBe("https://example.org/a?b=c");
     expect(safeUrl("/c/room-1/m/3")).toBe("/c/room-1/m/3");
+  });
+});
+
+describe("code blocks", () => {
+  it("each block has a Copy button that copies exactly its code", async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    render(<MessageText text={"```ts\nconst a = 1;\nconst b = <b>;\n```\n\n```\nsecond\n```"} />);
+    const buttons = screen.getAllByTestId("code-copy");
+    expect(buttons).toHaveLength(2);
+    fireEvent.click(buttons[0]!);
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("const a = 1;\nconst b = <b>;"));
+    expect(await screen.findByText("Copied")).toBeInTheDocument();
+  });
+  it("says so when the clipboard refuses", async () => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn(async () => { throw new Error("no"); }) }, configurable: true });
+    render(<MessageText text={"```\nx\n```"} />);
+    fireEvent.click(screen.getByTestId("code-copy"));
+    expect(await screen.findByText("Copy failed")).toBeInTheDocument();
+  });
+  it("inline code gets no button", () => {
+    render(<MessageText text={"use `npm test` here"} />);
+    expect(screen.queryByTestId("code-copy")).toBeNull();
   });
 });
