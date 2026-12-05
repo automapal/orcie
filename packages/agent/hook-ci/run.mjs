@@ -53,10 +53,10 @@ const lastResults = (from) => fakeLines().slice(from).filter((l) => l.path === "
  * from the container, sending it to the fake API with the credential only the server holds, and streaming the answer back.
  */
 const SERVER_KEY = "server-held-test-key";
-async function turn(steps, base = url) {
+async function turn(steps, base = url, extra = {}) {
   const r = await fetch(`${base}/turn`, {
     method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
-    body: JSON.stringify({ prompt: `D39 hook test. SCRIPT: ${JSON.stringify(steps)}`, model: "claude-test" }),
+    body: JSON.stringify({ prompt: `D39 hook test. SCRIPT: ${JSON.stringify(steps)}`, model: "claude-test", ...extra }),
   });
   assert.equal(r.status, 200);
   const lines = []; const work = []; let buf = "";
@@ -117,6 +117,19 @@ describe("D39 hook test (pinned CLI, fake API, managed-settings hooks)", { concu
     const calls = fakeLines().slice(from).filter((l) => l.path === "/v1/messages");
     assert.ok(calls.length >= 2);
     for (const c of calls) assert.deepEqual([c.auth.xApiKey, c.auth.authorization], [SERVER_KEY, null]); // the turn's key never left the container
+  });
+
+  it("D46: the pinned CLI sends only body fields, tool types and betas the server's allow-lists know (a CLI bump that adds one fails here)", async () => {
+    // A web turn, so WebSearch's own call (tool_choice, a web_search tool) is in the log too; the earlier cases add plain turns.
+    await turn([{ tool: "WebSearch", input: { query: "orcie" } }, { text: "ok" }], url, { web: true });
+    const { BODY_KEYS, CLIENT_BETAS } = await import("../../server/dist/adapters/model-proxy.js");
+    const calls = fakeLines().filter((l) => l.shape);
+    assert.ok(calls.some((l) => l.shape.toolTypes.some((t) => /^web_search_\d{8}$/.test(t))), "WebSearch made its call");
+    for (const l of calls) {
+      for (const k of l.shape.keys) assert.ok(BODY_KEYS.includes(k), `body field ${k} is not on BODY_KEYS (packages/server/src/adapters/model-proxy.ts)`);
+      for (const t of l.shape.toolTypes) assert.ok(t === "(none)" || t === "custom" || /^web_search_\d{8}$/.test(t), `tool type ${t} is not allowed`);
+      for (const b of (l.auth?.beta ?? "").split(",").map((x) => x.trim()).filter(Boolean)) assert.ok(CLIENT_BETAS.includes(b), `beta ${b} is not on CLIENT_BETAS`);
+    }
   });
 
   it("settings the agent can write (user settings under /data) are ignored; only managed settings apply", async () => {

@@ -75,10 +75,11 @@ export function createModelTunnel() {
       if (!c || c.bodyTaken) return jsonErr(res, 404, "no such call");
       c.bodyTaken = true;
       res.writeHead(200, { "Content-Type": "application/octet-stream", "Cache-Control": "no-store" });
+      // pipe, so a slow reader holds the CLI back instead of the body piling up here; the cap counts as it flows.
       let n = 0;
-      c.req.on("data", (d: Buffer) => { n += d.length; if (n > MODEL_BODY_MAX) { c.req.destroy(); res.destroy(); return; } res.write(d); });
-      c.req.on("end", () => res.end());
+      c.req.on("data", (d: Buffer) => { n += d.length; if (n > MODEL_BODY_MAX) { c.req.unpipe(res); c.req.destroy(); res.destroy(); } });
       c.req.on("error", () => res.destroy());
+      c.req.pipe(res);
     },
     /** From the server (agent token): the provider's answer, streamed to the CLI. */
     answer(id: string, req: IncomingMessage, res: ServerResponse) {
@@ -88,8 +89,9 @@ export function createModelTunnel() {
       const status = Number(req.headers["x-orcie-status"]);
       const type = String(req.headers["x-orcie-content-type"] ?? "application/json");
       c.res.writeHead(status >= 200 && status <= 599 ? status : 502, { "Content-Type": /^[\w.+-]+\/[\w.+-]+(;[ \w=.-]*)?$/.test(type) ? type : "application/octet-stream", "Cache-Control": "no-store" });
-      req.on("data", (d: Buffer) => c.res.write(d));
-      req.on("end", () => { finish(c); c.res.end(); res.writeHead(200, { "Content-Type": "application/json" }); res.end('{"ok":true}'); });
+      // pipe, with backpressure (QA): if the CLI reads slowly, the server's upload slows down rather than filling memory here.
+      req.pipe(c.res);
+      req.on("end", () => { finish(c); res.writeHead(200, { "Content-Type": "application/json" }); res.end('{"ok":true}'); });
       req.on("error", () => { finish(c); c.res.destroy(); });
       req.on("close", () => { if (calls.has(id)) { finish(c); c.res.destroy(); } });
     },

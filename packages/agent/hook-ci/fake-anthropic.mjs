@@ -54,12 +54,15 @@ createServer((req, res) => {
     const path = (req.url ?? "").split("?")[0];
     let body = {};
     try { body = raw ? JSON.parse(raw) : {}; } catch { /* not json */ }
-    if (req.method === "POST" && path === "/v1/messages/count_tokens") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ input_tokens: 10 })); }
+    if (req.method === "POST" && path === "/v1/messages/count_tokens") {
+      if (log) appendFileSync(log, JSON.stringify({ path, auth: { beta: req.headers["anthropic-beta"] ?? null }, shape: { keys: Object.keys(body).sort(), toolTypes: [...new Set((body.tools ?? []).map((t) => t.type ?? "(none)"))].sort() } }) + "\n"); res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ input_tokens: 10 })); }
     if (req.method === "POST" && path === "/v1/messages") {
       const p = plan(body);
       // Which credential the CLI sent (D46): the scheme only for Authorization, and x-api-key (a test placeholder) as is.
       const auth = { authorization: req.headers.authorization?.split(" ")[0] ?? null, xApiKey: req.headers["x-api-key"] ?? null, beta: req.headers["anthropic-beta"] ?? null };
-      if (log) appendFileSync(log, JSON.stringify({ path, scripted: p.scripted, step: p.step, results: p.results, auth, tools: (body.tools ?? []).map((t) => t.name).slice(0, 80) }) + "\n");
+      // The shape of what the CLI sends (D46 allow-lists): top-level keys, tool types, betas.
+      const shape = { keys: Object.keys(body).sort(), toolTypes: [...new Set((body.tools ?? []).map((t) => t.type ?? "(none)"))].sort() };
+      if (log) appendFileSync(log, JSON.stringify({ path, scripted: p.scripted, step: p.step, results: p.results, auth, shape, tools: (body.tools ?? []).map((t) => t.name).slice(0, 80) }) + "\n");
       const r = reply(body, p);
       const model = typeof body.model === "string" ? body.model : "fake";
       if (body.stream) return sse(res, model, r);

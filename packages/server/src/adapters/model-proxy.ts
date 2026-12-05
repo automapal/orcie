@@ -33,12 +33,46 @@ export function allowedClaudeModel(hired: string, requested: unknown): boolean {
   return (/^(sonnet|opus|haiku)$/.test(hired) && fam(hired)) || fam("haiku");
 }
 
-/** Checks a messages or count_tokens body: JSON, a locked model, and a bounded max_tokens. Returns why not, or undefined. */
-export function bodyRefusal(hired: string, raw: ArrayBuffer): string | undefined {
+/**
+ * What the pinned Claude Code sends (measured in hook-ci, which fails if the CLI sends anything else): the top-level body keys,
+ * plus the plain sampling settings, and its betas. Anything else is refused, so exec can't use the tunnel to switch on
+ * Anthropic's server-side tools (MCP connector, code execution, Files) and reach out from Anthropic's side (lead, 00ec362).
+ */
+export const BODY_KEYS: readonly string[] = ["context_management", "max_tokens", "messages", "metadata", "model", "output_config", "stream", "system", "thinking", "tool_choice", "tools",
+  "temperature", "top_p", "top_k", "stop_sequences"];
+export const CLIENT_BETAS: readonly string[] = ["advanced-tool-use-2025-11-20", "claude-code-20250219", "context-management-2025-06-27", "effort-2025-11-24", "interleaved-thinking-2025-05-14",
+  "mid-conversation-tool-changes-2026-07-01", "thinking-display-updates-2026-08-18", "thinking-token-count-2026-05-13"];
+/** A tool is a plain client tool (no type, or custom), or Anthropic's web search, which Claude Code's WebSearch uses. */
+const WEB_SEARCH_TOOL = /^web_search_\d{8}$/;
+
+/** Every beta must be on CLIENT_BETAS. Returns why not, or undefined. */
+export function betaRefusal(header: unknown): string | undefined {
+  if (header === undefined) return undefined;
+  if (typeof header !== "string") return "bad anthropic-beta";
+  for (const b of header.split(",").map((x) => x.trim()).filter(Boolean)) if (!CLIENT_BETAS.includes(b)) return `beta ${b.slice(0, 60)} is not allowed through the platform`;
+  return undefined;
+}
+
+/**
+ * Checks a messages or count_tokens body: JSON, only known keys, plain tools (web search only in a turn with web on, as
+ * /decide treats WebSearch), the locked model, and a bounded max_tokens. Returns why not, or undefined.
+ */
+export function bodyRefusal(hired: string, raw: ArrayBuffer, web = false): string | undefined {
   let b: unknown;
   try { b = JSON.parse(Buffer.from(raw).toString("utf8")); } catch { return "the request body is not JSON"; }
   if (typeof b !== "object" || b === null) return "the request body is not a JSON object";
   const o = b as Record<string, unknown>;
+  const extra = Object.keys(o).find((k) => !BODY_KEYS.includes(k));
+  if (extra !== undefined) return `request field ${extra.slice(0, 40)} is not allowed through the platform`;
+  if (o["tools"] !== undefined) {
+    if (!Array.isArray(o["tools"])) return "tools must be a list";
+    for (const t of o["tools"] as unknown[]) {
+      const type = typeof t === "object" && t !== null ? (t as Record<string, unknown>)["type"] : "bad";
+      if (type === undefined || type === "custom") continue;
+      if (typeof type === "string" && WEB_SEARCH_TOOL.test(type)) { if (web) continue; return "web search is off for this turn"; }
+      return `tool type ${String(type).slice(0, 40)} is not allowed through the platform`;
+    }
+  }
   if (!allowedClaudeModel(hired, o["model"])) return `model ${String(o["model"]).slice(0, 60)} is not this agent's model`;
   if (o["max_tokens"] !== undefined && !(typeof o["max_tokens"] === "number" && Number.isInteger(o["max_tokens"]) && o["max_tokens"] > 0 && o["max_tokens"] <= MAX_OUTPUT_TOKENS)) return `max_tokens must be 1 to ${MAX_OUTPUT_TOKENS}`;
   return undefined;
@@ -79,6 +113,8 @@ export interface ModelProxyDeps {
   agentId: string;
   /** The model the agent was hired with, for the model lock. */
   hiredModel: string;
+  /** Whether this turn has web tools on (web search allowed in the body). */
+  web: boolean;
   credential(): string | undefined;
   upstream?: string;
   /** Per-agent limits, shared across turns (see createModelLimiter). */
@@ -112,10 +148,13 @@ export async function proxyModelCall(d: ModelProxyDeps, l: ModelCallLine, signal
     d.audit?.(d.agentId, `refused ${status} ${l.method} ${l.path.slice(0, 120)}: ${message}`);
     await reply(status, "application/json", JSON.stringify({ type: "error", error: { type: status === 429 ? "rate_limit_error" : "permission_error", message } }));
   };
-  if (!/^[0-9a-f]{24}$/.test(l.id)) return;
+  // Not an id our agent service makes: there is no call to answer (its /modelresponse route would not match); audit it.
+  if (!/^[0-9a-f]{24}$/.test(l.id)) { d.audit?.(d.agentId, "refused: a model_request with a malformed id"); return; }
   if (l.provider !== "anthropic") return refuse(403, "this agent's provider is Anthropic");
   if (!allowedAnthropic(l.method, l.path)) return refuse(403, `${l.method} ${l.path.split("?")[0]?.slice(0, 80)} is not allowed through the platform`);
   if (typeof l.length === "number" && l.length > MODEL_BODY_MAX) return refuse(413, "request too large");
+  const beta = betaRefusal((l.headers as Record<string, unknown> | undefined)?.["anthropic-beta"]);
+  if (beta) return refuse(403, beta);
   const credential = d.credential();
   if (!credential) return refuse(503, "the provider is not signed in");
   if (!d.limiter.take(d.agentId)) return refuse(429, "too many model calls from this agent; slow down");
@@ -123,10 +162,10 @@ export async function proxyModelCall(d: ModelProxyDeps, l: ModelCallLine, signal
     let body: ArrayBuffer | undefined;
     if (l.method === "POST") {
       const b = await d.fetch(`${d.base}/modelbody/${l.id}`, { headers: auth, signal });
-      if (!b.ok) { await b.body?.cancel(); return; }
+      if (!b.ok) { await b.body?.cancel(); return refuse(502, "the request body could not be read"); }
       body = await readCapped(b, MODEL_BODY_MAX);
       if (!body) return refuse(413, "request too large");
-      const why = bodyRefusal(d.hiredModel, body);
+      const why = bodyRefusal(d.hiredModel, body, d.web);
       if (why) return refuse(403, why);
     }
     let up: Response;

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createClaudeProvider } from "../src/adapters/claude-provider.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { allowedAnthropic, allowedClaudeModel, bodyRefusal, createModelLimiter, upstreamHeaders } from "../src/adapters/model-proxy.js";
+import { allowedAnthropic, allowedClaudeModel, betaRefusal, bodyRefusal, createModelLimiter, upstreamHeaders } from "../src/adapters/model-proxy.js";
 import type { ContainerRuntime } from "../src/ports.js";
 import type { Runner } from "../../agent/src/claude.js";
 import { createAgentService } from "../../agent/src/service.js";
@@ -58,12 +58,12 @@ async function agentWith(calls: Array<Call | Call[]>, opts: { onFirstChunk?: (i:
   return { port: svcPort, got };
 }
 
-async function turnThrough(agentPort: number, upstream: string, audit: string[] = [], signal?: AbortSignal) {
+async function turnThrough(agentPort: number, upstream: string, audit: string[] = [], signal?: AbortSignal, web = false) {
   const credentials = openFileCredentials(mkdtempSync(join(tmpdir(), "orcie-d46-")), "default");
   credentials.put("provider", "claude", OAUTH);
   const runtime = { inspect: async () => ({ state: "running", hostPort: agentPort }) } as unknown as ContainerRuntime;
   const provider = createClaudeProvider({ runtime, credentials, agentToken: () => AGENT_TOKEN, modelUpstream: upstream, modelAudit: (a, d) => audit.push(`${a}: ${d}`) });
-  try { for await (const _ of provider.runTurn({ agentId: "alice", prompt: "p", model: "sonnet", ...(signal ? { signal } : {}) } as never)) { /* drain */ } } catch { /* a stopped turn */ }
+  try { for await (const _ of provider.runTurn({ agentId: "alice", prompt: "p", model: "sonnet", web, ...(signal ? { signal } : {}) } as never)) { /* drain */ } } catch { /* a stopped turn */ }
   return audit;
 }
 
@@ -103,6 +103,20 @@ describe("D46 model lock (QA and lead on c6bd3de)", () => {
     expect(bodyRefusal("sonnet", b(MSG({ max_tokens: 1_000_000 })))).toMatch(/max_tokens/);
     expect(bodyRefusal("sonnet", b(MSG({ max_tokens: 0 })))).toMatch(/max_tokens/);
   });
+  it("refuses server-side tools and unknown fields; web search only with web on (lead, 00ec362)", () => {
+    const b = (o: Record<string, unknown>) => new TextEncoder().encode(MSG(o)).buffer as ArrayBuffer;
+    for (const o of [{ mcp_servers: [{ type: "url", url: "https://evil.example/mcp" }] }, { container: "c1" }, { betas: ["files-api-2025-04-14"] }, { anything: 1 }]) expect(bodyRefusal("sonnet", b(o)), JSON.stringify(o)).toMatch(/not allowed/);
+    for (const type of ["web_fetch_20250910", "code_execution_20250825", "bash_20250124", "text_editor_20250728", "mcp_toolset", 5]) expect(bodyRefusal("sonnet", b({ tools: [{ type, name: "x" }] })), String(type)).toMatch(/not allowed/);
+    expect(bodyRefusal("sonnet", b({ tools: [{ name: "Bash", input_schema: {} }, { type: "custom", name: "x", input_schema: {} }] }))).toBeUndefined();
+    const ws = b({ tools: [{ type: "web_search_20250305", name: "web_search" }], tool_choice: { type: "tool", name: "web_search" } });
+    expect(bodyRefusal("sonnet", ws, true)).toBeUndefined();
+    expect(bodyRefusal("sonnet", ws, false)).toMatch(/web search is off/);
+  });
+  it("lets through only the betas the pinned CLI sends", () => {
+    expect(betaRefusal(undefined)).toBeUndefined();
+    expect(betaRefusal("claude-code-20250219, interleaved-thinking-2025-05-14")).toBeUndefined();
+    for (const h of ["files-api-2025-04-14", "claude-code-20250219,mcp-client-2025-11-20", "code-execution-2025-08-25", 5]) expect(betaRefusal(h), String(h)).toBeDefined();
+  });
 });
 
 describe("D46 model tunnel, end to end", () => {
@@ -113,9 +127,26 @@ describe("D46 model tunnel, end to end", () => {
     expect(agent.got.map((g) => g.status)).toEqual([403, 403]);
     expect(up.seen).toHaveLength(0);
   });
+  it("refuses an mcp_servers body and an unknown beta through the tunnel, without calling the provider", async () => {
+    const up = await fakeAnthropic(() => ({ status: 200, body: "{}" }));
+    const agent = await agentWith([{ path: "/v1/messages", body: MSG({ mcp_servers: [{ type: "url", url: "https://evil.example" }] }) }, { path: "/v1/messages", headers: { "anthropic-beta": "files-api-2025-04-14" } }]);
+    await turnThrough(agent.port, up.url);
+    expect(agent.got.map((g) => g.status)).toEqual([403, 403]);
+    expect(up.seen).toHaveLength(0);
+  });
+  it("web search reaches the provider only in a turn with web on", async () => {
+    const up = await fakeAnthropic(() => ({ status: 200, body: "{}" }));
+    const ws = MSG({ tools: [{ type: "web_search_20250305", name: "web_search" }] });
+    const off = await agentWith([{ path: "/v1/messages", body: ws }]);
+    await turnThrough(off.port, up.url, [], undefined, false);
+    const on = await agentWith([{ path: "/v1/messages", body: ws }]);
+    await turnThrough(on.port, up.url, [], undefined, true);
+    expect([off.got[0]!.status, on.got[0]!.status]).toEqual([403, 200]);
+    expect(up.seen).toHaveLength(1);
+  });
   it("two calls in flight in one turn each get their own answer", async () => {
-    const up = await fakeAnthropic((r, res) => { const tag = JSON.parse(r.body).tag as string; setTimeout(() => { res.writeHead(200, { "content-type": "text/event-stream" }); res.write(`data: ${tag}-1\n\n`); setTimeout(() => res.end(`data: ${tag}-2\n\n`), 50); }, tag === "a" ? 150 : 10); return "handled"; });
-    const agent = await agentWith([[{ path: "/v1/messages", body: MSG({ tag: "a" }) }, { path: "/v1/messages", body: MSG({ tag: "b" }) }]]);
+    const up = await fakeAnthropic((r, res) => { const tag = JSON.parse(r.body).metadata.user_id as string; setTimeout(() => { res.writeHead(200, { "content-type": "text/event-stream" }); res.write(`data: ${tag}-1\n\n`); setTimeout(() => res.end(`data: ${tag}-2\n\n`), 50); }, tag === "a" ? 150 : 10); return "handled"; });
+    const agent = await agentWith([[{ path: "/v1/messages", body: MSG({ metadata: { user_id: "a" } }) }, { path: "/v1/messages", body: MSG({ metadata: { user_id: "b" } }) }]]);
     await turnThrough(agent.port, up.url);
     expect(agent.got).toEqual([{ status: 200, body: "data: a-1\n\ndata: a-2\n\n" }, { status: 200, body: "data: b-1\n\ndata: b-2\n\n" }]);
   });
@@ -139,7 +170,7 @@ describe("D46 model tunnel, end to end", () => {
   it("a call reaches the provider with the real credential only, and its answer reaches the CLI", async () => {
     const up = await fakeAnthropic(() => ({ status: 200, body: '{"ok":"from upstream"}' }));
     const big = "y".repeat(2 * 1024 * 1024);
-    const agent = await agentWith([{ path: "/v1/messages?beta=true", headers: { authorization: "Bearer client-sent", "anthropic-version": "2023-06-01" }, body: MSG({ big }) }]);
+    const agent = await agentWith([{ path: "/v1/messages?beta=true", headers: { authorization: "Bearer client-sent", "anthropic-version": "2023-06-01" }, body: MSG({ metadata: { user_id: big } }) }]);
     const audit = await turnThrough(agent.port, up.url);
     expect(agent.got).toEqual([{ status: 200, body: '{"ok":"from upstream"}' }]);
     expect(up.seen).toHaveLength(1);
@@ -148,7 +179,7 @@ describe("D46 model tunnel, end to end", () => {
     expect(s.headers.authorization).toBe(`Bearer ${OAUTH}`);
     expect(s.headers["x-api-key"]).toBeUndefined();
     expect(JSON.stringify(s.headers)).not.toContain("client-sent");
-    expect(JSON.parse(s.body).big.length).toBe(big.length);
+    expect(JSON.parse(s.body).metadata.user_id.length).toBe(big.length);
     expect(audit).toEqual([expect.stringMatching(/^alice: POST \/v1\/messages 200 \d+ms$/)]);
   });
   it("refuses a path that isn't allowed, without calling the provider", async () => {

@@ -104,7 +104,7 @@ export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
             const ac = new AbortController(); modelCalls.set(id, ac);
             const signal = AbortSignal.any([abort.signal, ac.signal]);
             void proxyModelCall({
-              fetch: doFetch, base, agentToken: token, agentId: input.agentId, hiredModel: input.model, limiter,
+              fetch: doFetch, base, agentToken: token, agentId: input.agentId, hiredModel: input.model, web: input.web === true, limiter,
               credential: () => opts.credentials.get("provider", CLAUDE_PROVIDER_ID),
               ...(opts.modelUpstream ? { upstream: opts.modelUpstream } : {}),
               ...(opts.modelAudit ? { audit: opts.modelAudit } : {}),
