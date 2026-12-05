@@ -53,6 +53,8 @@ const lastResults = (from) => fakeLines().slice(from).filter((l) => l.path === "
  * from the container, sending it to the fake API with the credential only the server holds, and streaming the answer back.
  */
 const SERVER_KEY = "server-held-test-key";
+/** Tool-definition fields the pinned CLI sends (measured in the ToolSearch case's run). */
+const TOOL_FIELDS = ["name", "description", "input_schema", "defer_loading", "cache_control", "type"];
 async function turn(steps, base = url, extra = {}) {
   const r = await fetch(`${base}/turn`, {
     method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
@@ -135,6 +137,50 @@ describe("D39 hook test (pinned CLI, fake API, managed-settings hooks)", { concu
       for (const t of l.shape.sourceTypes ?? []) assert.ok(SOURCE_TYPES.includes(t), `source type ${t} is not on SOURCE_TYPES`);
       for (const b of (l.auth?.beta ?? "").split(",").map((x) => x.trim()).filter(Boolean)) assert.ok(CLIENT_BETAS.includes(b), `beta ${b} is not on CLIENT_BETAS`);
     }
+  });
+
+  it("ToolSearch (the CLI's loader for deferred MCP tools) is offered and allowed, so the platform tools can be loaded (owner's HR report, 0.0.52)", async () => {
+    // On the owner's 0.0.52 install HR's only tool call was ToolSearch, refused by --allowedTools, so HR could never load
+    // hire_agent. Here the pinned CLI, with the platform's MCP server as in production, must list ToolSearch and run it.
+    const from = fakeLines().length;
+    await turn([{ tool: "ToolSearch", input: { query: "select:mcp__orcie__hire_agent", max_results: 1 } }, { text: "ok" }]);
+    const calls = fakeLines().slice(from).filter((l) => l.path === "/v1/messages" && l.scripted);
+    const offered = calls[0]?.tools ?? [];
+    assert.ok(offered.includes("ToolSearch"), `the CLI offers ToolSearch (it defers MCP tools): ${JSON.stringify(offered)}`);
+    // Tripwire, not a requirement: it holds while the CLI defers MCP tools, as on the owner's install. If ENABLE_TOOL_SEARCH (or a
+    // CLI bump) turns deferral off, update this line to match; don't delete the case.
+    assert.ok(!offered.includes("mcp__orcie__hire_agent"), "hire_agent is deferred until ToolSearch loads it, as on the owner's install");
+    const [r] = lastResults(from);
+    assert.equal(r?.error, false, `ToolSearch was refused: ${JSON.stringify(r)}`);
+    const after = calls.at(-1)?.tools ?? [];
+    assert.ok(after.includes("mcp__orcie__hire_agent") || (calls.at(-1)?.shape?.blockTypes ?? []).includes("tool_reference"),
+      `after ToolSearch the CLI has hire_agent loaded: ${JSON.stringify({ after, blocks: calls.at(-1)?.shape?.blockTypes })}`);
+    // What ToolSearch adds to the conversation must get through the server's model proxy too (D46 allow-lists).
+    const { BODY_KEYS, CLIENT_BETAS, BLOCK_TYPES, SOURCE_TYPES } = await import("../../server/dist/adapters/model-proxy.js");
+    for (const l of calls) {
+      for (const t of l.shape?.blockTypes ?? []) assert.ok(BLOCK_TYPES.includes(t), `content block ${t} is not on BLOCK_TYPES, so the proxy would refuse the next call`);
+      for (const t of l.shape?.sourceTypes ?? []) assert.ok(SOURCE_TYPES.includes(t), `source type ${t} is not on SOURCE_TYPES`);
+      for (const k of l.shape?.keys ?? []) assert.ok(BODY_KEYS.includes(k), `body field ${k} is not on BODY_KEYS`);
+      for (const b of (l.auth?.beta ?? "").split(",").map((x) => x.trim()).filter(Boolean)) assert.ok(CLIENT_BETAS.includes(b), `beta ${b} is not on CLIENT_BETAS`);
+      // The fields of each tool definition, deferred ones included (QA): the proxy passes them as they are, so a new one is a
+      // decision to make, not something to find later.
+      for (const f of l.toolFields ?? []) assert.ok(TOOL_FIELDS.includes(f), `tool definition field ${f} is new: check what it does before allowing it`);
+    }
+    console.log(`# ToolSearch turn: blocks ${JSON.stringify([...new Set(calls.flatMap((l) => l.shape?.blockTypes ?? []))])}, betas ${JSON.stringify([...new Set(calls.flatMap((l) => (l.auth?.beta ?? "").split(",").filter(Boolean)))])}, tool fields ${JSON.stringify([...new Set(calls.flatMap((l) => l.toolFields ?? []))])}`);
+  });
+
+  it("a tool loaded with ToolSearch that is not allowed for the turn is still refused (non-web turn, WebFetch)", async () => {
+    // QA's case (from c18bf7c): loading unlocks nothing; --allowedTools and the hook still decide the call.
+    const from = fakeLines().length;
+    const lines = await turn([{ tool: "ToolSearch", input: { query: "select:WebFetch", max_results: 1 } }, { tool: "WebFetch", input: { url: "http://fake:8099/hookci-canary", prompt: "x" } }, { text: "ok" }]);
+    const results = lastResults(from);
+    assert.equal(results[1]?.error, true, JSON.stringify(results));
+    // The agent's refusal match, against the pinned CLI's real wording (QA): the WebFetch call ends refused, ToolSearch ok.
+    const tools = lines.filter((l) => l.type === "tool"); const ends = lines.filter((l) => l.type === "tool_end");
+    const endOf = (name) => ends.find((e) => e.id === tools.find((t) => t.name === name)?.id);
+    assert.deepEqual(endOf("WebFetch"), { type: "tool_end", id: tools.find((t) => t.name === "WebFetch")?.id, ok: false, reason: "refused" }, JSON.stringify({ tools, ends, results }));
+    assert.equal(endOf("ToolSearch")?.ok, true, JSON.stringify({ tools, ends }));
+    assert.ok(!fakeLines().slice(from).some((l) => /hookci-canary/.test(l.path ?? "")), "WebFetch never reached the network");
   });
 
   it("settings the agent can write (user settings under /data) are ignored; only managed settings apply", async () => {

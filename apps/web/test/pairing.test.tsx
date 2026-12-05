@@ -26,7 +26,7 @@ describe("pairing api (C2)", () => {
   it("normalises peers strictly and drops cut, malformed and unknown fields", async () => {
     const { api } = await apiWith(() => json({
       peers: [
-        { ...peer({ state: "active", connected: true }), extra: "x", name: "Ev‮il\u0007 name" },
+        { ...peer({ state: "active", connected: true }), extra: "x", name: "Ev\u202eil\u0007 name" },
         peer({ id: "peer_2", state: "cut" }),
         { ...peer({ id: "peer_3" }), fingerprint: "<b>" },
         { ...peer({ id: "../x" }) },

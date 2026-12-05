@@ -56,13 +56,14 @@ export function SettingsPage({ api, onSignedOut, onBack, linkPending, linkFailed
   return (
     <section className="admin" data-testid="settings-page" aria-label="Settings">
       <h1>{onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}Settings</h1>
+      <p className="admin-sub page-lead">Your account, the AI providers your agents think with, and other Orcies this one works with.</p>
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="settings-note">{note.text}</p> : null}
       <h2>Your Google account</h2>
       {google === undefined ? <p>Loading…</p> : linked
         ? <p>Linked. Signing in with it still asks for your two-factor code. <button type="button" className="link" data-testid="google-unlink" disabled={busy} onClick={() => void unlink()}>Unlink</button></p>
         : google
           ? <p>Link your Google account to sign in as the owner from other devices. <a className="google-signin" data-testid="google-link" href="/api/auth/google/link">Link my Google account</a></p>
-          : <p className="admin-sub" data-testid="google-status">Sign-in with Google comes with connecting this Orcie to the Automapal cloud. Until then, sign in on this computer with <code>orcie signin</code>.</p>}
+          : <p className="admin-sub" data-testid="google-status">Signing in with Google isn't set up on this Orcie yet: it comes with connecting this Orcie to the Automapal cloud. For now, get a sign-in link by running <code>./orcie signin</code> in the Orcie folder on the computer running Orcie.</p>}
       <ProvidersSection api={api} onSignedOut={onSignedOut} />
       <PairingSection api={api} onSignedOut={onSignedOut} />
     </section>
