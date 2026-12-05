@@ -41,7 +41,9 @@ export function allowedClaudeModel(hired: string, requested: unknown): boolean {
 export const BODY_KEYS: readonly string[] = ["context_management", "max_tokens", "messages", "metadata", "model", "output_config", "stream", "system", "thinking", "tool_choice", "tools",
   "temperature", "top_p", "top_k", "stop_sequences"];
 export const CLIENT_BETAS: readonly string[] = ["advanced-tool-use-2025-11-20", "claude-code-20250219", "context-management-2025-06-27", "effort-2025-11-24", "interleaved-thinking-2025-05-14",
-  "mid-conversation-tool-changes-2026-07-01", "thinking-display-updates-2026-08-18", "thinking-token-count-2026-05-13"];
+  "mid-conversation-tool-changes-2026-07-01", "per-turn-control-2026-07-01", "thinking-display-updates-2026-08-18", "thinking-token-count-2026-05-13"];
+// per-turn-control-2026-07-01: the pinned CLI 2.1.335 started sending it on the owner's 0.0.41 install (2026-12-05), with no
+// CLI change, so the CLI turns it on remotely. Every turn was refused (403) until it was on this list.
 /**
  * Content blocks, at any depth of `messages` and `system`. Measured in hook-ci (text, tool_use, tool_result, image with a
  * base64 source), plus what the CLI echoes back from a real model or a file it reads: thinking, redacted_thinking, web

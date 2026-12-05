@@ -128,6 +128,7 @@ describe("D46 model lock (QA and lead on c6bd3de)", () => {
   it("lets through only the betas the pinned CLI sends", () => {
     expect(betaRefusal(undefined)).toBeUndefined();
     expect(betaRefusal("claude-code-20250219, interleaved-thinking-2025-05-14")).toBeUndefined();
+    expect(betaRefusal("claude-code-20250219,per-turn-control-2026-07-01")).toBeUndefined(); // sent by 2.1.335 since 2026-12-05
     for (const h of ["files-api-2025-04-14", "claude-code-20250219,mcp-client-2025-11-20", "code-execution-2025-08-25", 5]) expect(betaRefusal(h), String(h)).toBeDefined();
   });
 });
