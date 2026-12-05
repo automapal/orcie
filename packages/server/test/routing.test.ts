@@ -517,17 +517,20 @@ describe("agent-to-agent DM (send_message {to}, spec 01)", () => {
     await expect(asAda(false)("send_message", { to: "Bo", text: "x" })).rejects.toThrow("no agent with that name");
     expect(pairOf()).toHaveLength(0);
   });
-  it("a send_message asks the other agent; a turn's answer wakes it unasked, so the exchange can end with NO_REPLY", async () => {
+  it("a send_message asks the other agent; its answer asks the sender back once; later answers wake unasked and can end with NO_REPLY", async () => {
     const { ada } = world(); withPairs();
     script = ({ agentId, prompt }) => agentId === "ada" && prompt.includes("start")
       ? { text: "asked Bo", tools: [["send_message", { to: "Bo", text: "colour?" }]] }
-      : agentId === "bo" && prompt.includes("colour?") ? "teal"
-      : prompt.includes("nobody asked you directly") ? "NO_REPLY" : "thanks!";
+      : agentId === "bo" && prompt.includes("colour?") && prompt.includes("You were asked something") ? "teal"
+      : agentId === "ada" && prompt.includes("teal") && prompt.includes("You were asked something")
+        ? { text: "thanks!", tools: [["send_message", { conversationId: ada.dmId, text: "Bo says teal" }]] }
+      : prompt.includes("nobody asked you directly") ? "NO_REPLY" : "chatter";
     owner(ada.dmId, "start"); await router.idle();
     const id = pairOf()[0]!.id;
-    expect(texts(id)).toEqual(["Ada: colour?", "Bo: teal"]); // Ada was woken by "teal" unasked and stayed quiet
+    expect(texts(id)).toEqual(["Ada: colour?", "Bo: teal", "Ada: thanks!"]); // Bo was woken by "thanks!" unasked and stayed quiet
+    expect(texts(ada.dmId)).toContain("Ada: Bo says teal"); // the answer reached the owner
     const pairTurns = calls.filter((c) => c.prompt.includes("your chat with another agent"));
-    expect(pairTurns.map((c) => [c.agentId, c.prompt.includes("You were asked something")])).toEqual([["bo", true], ["ada", false]]);
+    expect(pairTurns.map((c) => [c.agentId, c.prompt.includes("You were asked something")])).toEqual([["bo", true], ["ada", true], ["bo", false]]);
     expect(pairTurns[0]!.prompt).toContain("use send_message to your direct message with the owner");
   });
   it("stops a ping-pong at the agent-pair loop limit", async () => {
