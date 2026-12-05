@@ -7,10 +7,14 @@ import type { ResourceHostView } from "./contract";
 
 export interface AgentSize { readonly cpus: number; readonly memoryMb: number; readonly model: string }
 export type SizeChange = { cpus?: number; memoryMb?: number; model?: string };
+/** What the dialog reads when it opens. `models` are the agent's own provider's only (P0). */
+export interface ResourcesLoad { readonly host: ResourceHostView | undefined; readonly models: string[]; readonly providerName?: string | undefined }
 
 export function resourcesErrorText(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "limits_failed") return "The container refused that size. It may be using more memory than that right now. Nothing was changed.";
+    if (e.code === "model_not_for_provider") return "That model isn't one of this agent's provider's models. Nothing was changed.";
+    if (e.code === "provider_fixed") return "An agent's AI provider can't be changed. To use another provider, hire a new agent.";
     if (e.code === "bad_resources") return "That size or model isn't allowed here. Pick a value inside the range shown.";
     if (e.status === 404) return "That agent was not found. It may have been laid off.";
     if (e.code === "2fa_required") return "Confirm with your two-factor code first.";
@@ -24,12 +28,13 @@ const MODEL_WORDS: Record<string, string> = { sonnet: "Sonnet: balanced", opus: 
 export function ResourcesDialog({ name, current, load, onSave, onClose }: {
   name: string;
   current: AgentSize;
-  load: () => Promise<{ host: ResourceHostView | undefined; models: string[] }>;
+  load: () => Promise<ResourcesLoad>;
   onSave: (change: SizeChange) => Promise<void>;
   onClose: () => void;
 }) {
   const [host, setHost] = useState<ResourceHostView | undefined>(undefined);
   const [models, setModels] = useState<string[]>([]);
+  const [providerName, setProviderName] = useState<string | undefined>(undefined);
   const [loadError, setLoadError] = useState(false);
   const [cpus, setCpus] = useState(Math.max(1, Math.round(current.cpus)));
   const [gb, setGb] = useState(Math.max(1, Math.round(current.memoryMb / 1024)));
@@ -42,7 +47,7 @@ export function ResourcesDialog({ name, current, load, onSave, onClose }: {
     load().then((r) => {
       if (!live) return;
       if (!r.host) { setLoadError(true); return; }
-      setHost(r.host); setModels(r.models);
+      setHost(r.host); setModels(r.models); setProviderName(r.providerName);
       setCpus((c) => Math.min(r.host!.cpusMax, Math.max(r.host!.cpusMin, c)));
       setGb((g) => Math.min(r.host!.memoryMaxMb / 1024, Math.max(r.host!.memoryMinMb / 1024, g)));
     }, () => { if (live) setLoadError(true); });
@@ -80,6 +85,7 @@ export function ResourcesDialog({ name, current, load, onSave, onClose }: {
       <form className="modal res-modal" role="dialog" aria-modal="true" aria-labelledby="res-title" onSubmit={(e) => void submit(e)}>
         <h2 id="res-title">Resources and model: {name}</h2>
         <p>CPU and memory change {name}'s container at once; its files and memory stay. A new model is used from its next reply.</p>
+        {providerName ? <p className="res-note" data-testid="resources-provider">AI provider: {providerName}. The model can change only among {providerName}'s models; another provider means hiring a new agent.</p> : null}
         {loadError ? <p className="error" role="alert" data-testid="resources-load-error">The limits could not be read. Check that Docker is running, then try again.</p> : null}
         {!host && !loadError ? <p className="admin-note">Reading the limits…</p> : null}
         {host ? (

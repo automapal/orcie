@@ -107,15 +107,15 @@ describe("api client", () => {
 });
 
 describe("providers", () => {
-  it("reads the registered providers and whether each is ready", async () => {
-    const { f, calls } = fake([{ body: { providers: [{ id: "fake", signedIn: true }, { id: "claude", signedIn: false }] } }]);
+  it("reads the registered providers, whether each is signed in, and the credential kind", async () => {
+    const { f, calls } = fake([{ body: { providers: [{ id: "openai", signedIn: true, kind: "api_key" }, { id: "claude", signedIn: false, kind: "nonsense" }] } }]);
     const list = await new Api({ fetch: f }).providers();
     expect(calls[0]!.url).toBe("/api/providers");
-    expect(list).toEqual([{ id: "fake", label: "fake", ready: true }, { id: "claude", label: "claude", ready: false }]);
+    expect(list).toEqual([{ id: "openai", label: "openai", signedIn: true, kind: "api_key" }, { id: "claude", label: "claude", signedIn: false }]);
   });
-  it("treats a provider with no ready flag as not ready", async () => {
+  it("treats a provider with no signedIn flag as signed out", async () => {
     const { f } = fake([{ body: { providers: [{ id: "x" }] } }]);
-    expect((await new Api({ fetch: f }).providers())[0]!.ready).toBe(false);
+    expect((await new Api({ fetch: f }).providers())[0]!.signedIn).toBe(false);
   });
   it("does not hide a missing route behind a made-up provider", async () => {
     const { f } = fake([{ status: 404 }]);
@@ -178,5 +178,50 @@ describe("error codes", () => {
   it("copes with an error body that is not JSON", async () => {
     const f = (async () => new Response("oops", { status: 500 })) as unknown as typeof fetch;
     await expect(new Api({ fetch: f }).conversations()).rejects.toMatchObject({ status: 500, code: undefined });
+  });
+});
+
+describe("provider sign-in (P1)", () => {
+  const KEY = "sk-" + "a".repeat(40);
+  it("sends the key once as exactly {apiKey}, with the csrf token, to PUT /api/providers/openai", async () => {
+    const { f, calls } = fake([{ body: session }, { body: { id: "openai", signedIn: true, kind: "api_key" } }]);
+    const api = new Api({ fetch: f });
+    await api.session();
+    await api.saveProviderKey("openai", KEY);
+    expect(calls[1]!.url).toBe("/api/providers/openai");
+    expect(calls[1]!.init.method).toBe("PUT");
+    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ apiKey: KEY });
+    expect((calls[1]!.init.headers as Record<string, string>)["X-CSRF-Token"]).toBe("tok_1");
+  });
+  it("refuses a malformed OpenAI key as bad_key without sending anything", async () => {
+    const { f, calls } = fake([{ body: session }]);
+    const api = new Api({ fetch: f });
+    await api.session();
+    await expect(api.saveProviderKey("openai", "not-a-key")).rejects.toMatchObject({ code: "bad_key" });
+    expect(calls).toHaveLength(1);
+  });
+  it("signs out with DELETE /api/providers/:id", async () => {
+    const { f, calls } = fake([{ body: session }, { status: 204 }]);
+    const api = new Api({ fetch: f });
+    await api.session();
+    await api.signOutProvider("openai");
+    expect(calls[1]!.url).toBe("/api/providers/openai");
+    expect(calls[1]!.init.method).toBe("DELETE");
+  });
+  it("reads models per provider, dropping bad names and fixing a default that isn't in the list", async () => {
+    const { f } = fake([{ body: { models: ["sonnet"], providers: [
+      { id: "claude", name: "Claude", signedIn: true, models: ["sonnet", "opus", "bad name"], defaultModel: "sonnet" },
+      { id: "openai", name: "OpenAI", signedIn: false, models: ["gpt-5.5"], defaultModel: "other" },
+      { id: "../x", name: "X", signedIn: true, models: ["m"] },
+      { id: "empty", name: "E", signedIn: true, models: [] },
+    ] } }]);
+    expect(await new Api({ fetch: f }).modelsByProvider()).toEqual([
+      { id: "claude", name: "Claude", signedIn: true, models: ["sonnet", "opus"], defaultModel: "sonnet" },
+      { id: "openai", name: "OpenAI", signedIn: false, models: ["gpt-5.5"], defaultModel: "gpt-5.5" },
+    ]);
+  });
+  it("treats an older server's flat list as Claude's", async () => {
+    const { f } = fake([{ body: { models: ["sonnet", "opus"] } }]);
+    expect(await new Api({ fetch: f }).modelsByProvider()).toEqual([{ id: "claude", name: "Claude", signedIn: true, models: ["sonnet", "opus"], defaultModel: "sonnet" }]);
   });
 });

@@ -6,7 +6,7 @@ import {
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
   type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
-import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
+import { OPENAI_API_KEY_PATTERN, PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
 import { normalizePauseEvent } from "./pause-state";
 import { normalizeConversation, normalizeMessage, normalizeThread } from "./normalize";
 
@@ -270,7 +270,11 @@ const TOTP_CODE = /^[0-9]{6}$/;
 /** Recovery codes as the owner may type them: letters, digits and dashes, spaces dropped. */
 export function cleanRecoveryCode(s: string): string { return s.replace(/\s+/g, ""); }
 
-export interface ProviderInfo { readonly id: string; readonly label: string; readonly ready: boolean }
+export interface ProviderInfo { readonly id: string; readonly label: string; readonly signedIn: boolean; readonly kind?: "api_key" | "chatgpt" }
+/** One provider from GET /api/models (P0): its own models, and whether the owner has signed in to it. */
+export interface ProviderModels { readonly id: string; readonly name: string; readonly signedIn: boolean; readonly models: readonly string[]; readonly defaultModel: string }
+const MODEL_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+const modelList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((m): m is string => typeof m === "string" && MODEL_NAME.test(m)) : []);
 export interface ThreadView { readonly parent: MessageView; readonly replies: readonly MessageView[] }
 export interface PostResult { readonly message: MessageView; readonly thread?: ThreadSummary }
 
@@ -429,11 +433,24 @@ export class Api {
     const body = await this.call<{ providers?: unknown }>("GET", "/api/providers");
     const raw = Array.isArray(body.providers) ? body.providers : [];
     const out: ProviderInfo[] = [];
-    for (const p of raw as Array<{ id?: unknown; label?: unknown; signedIn?: unknown }>) {
+    for (const p of raw as Array<{ id?: unknown; label?: unknown; signedIn?: unknown; kind?: unknown }>) {
       if (typeof p?.id !== "string" || !isValidId(p.id)) continue;
-      out.push({ id: p.id, label: typeof p.label === "string" && p.label.length > 0 ? p.label : p.id, ready: p.signedIn === true }); // the wire field is signedIn (plan row P); the web's own name is unchanged
+      const kind = p.kind === "api_key" || p.kind === "chatgpt" ? p.kind : undefined;
+      out.push({ id: p.id, label: typeof p.label === "string" && p.label.length > 0 ? p.label : p.id, signedIn: p.signedIn === true, ...(kind ? { kind } : {}) });
     }
     return out;
+  }
+  /**
+   * Owner only (plan row P): sign in to a provider with an API key. The key is sent once, in this body only, and no answer
+   * ever carries it back. Checked against the provider's pattern first, so a malformed key never leaves the page.
+   */
+  async saveProviderKey(providerId: string, apiKey: string): Promise<void> {
+    if (providerId === "openai" && !OPENAI_API_KEY_PATTERN.test(apiKey)) throw new ApiError(400, "bad_key");
+    await this.call("PUT", `/api/providers/${Api.id(providerId)}`, { apiKey });
+  }
+  /** Owner only: sign out of a provider. Its agents then show provider_signed_out. */
+  async signOutProvider(providerId: string): Promise<void> {
+    await this.call("DELETE", `/api/providers/${Api.id(providerId)}`);
   }
   /** A top-level message and its replies. No grant on the conversation means 404, like the conversation. */
   async thread(conversationId: string, seq: number): Promise<ThreadView> {
@@ -597,7 +614,24 @@ export class Api {
   /** Owner only (R): the models an agent may switch to; only names a CLI flag can't be made of. */
   async models(): Promise<string[]> {
     const r = await this.call<{ models?: unknown }>("GET", "/api/models");
-    return Array.isArray(r?.models) ? r.models.filter((m): m is string => typeof m === "string" && /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(m)) : [];
+    return modelList(r?.models);
+  }
+  /** Owner only (P0): every provider with its own models. An older server without `providers` gives Claude's flat list. */
+  async modelsByProvider(): Promise<ProviderModels[]> {
+    const r = await this.call<{ providers?: unknown; models?: unknown }>("GET", "/api/models");
+    if (!Array.isArray(r?.providers)) {
+      const models = modelList(r?.models);
+      return models.length > 0 ? [{ id: "claude", name: "Claude", signedIn: true, models, defaultModel: models[0]! }] : [];
+    }
+    const out: ProviderModels[] = [];
+    for (const p of r.providers as Array<{ id?: unknown; name?: unknown; signedIn?: unknown; models?: unknown; defaultModel?: unknown }>) {
+      if (typeof p?.id !== "string" || !isValidId(p.id)) continue;
+      const models = modelList(p.models);
+      if (models.length === 0) continue;
+      const def = typeof p.defaultModel === "string" && models.includes(p.defaultModel) ? p.defaultModel : models[0]!;
+      out.push({ id: p.id, name: typeof p.name === "string" && p.name.trim() ? p.name.trim().slice(0, 40) : p.id, signedIn: p.signedIn === true, models, defaultModel: def });
+    }
+    return out;
   }
   /** Owner only (R): changes CPU, memory or model; CPU and memory apply to the container at once. */
   async setResources(agentId: string, r: { cpus?: number; memoryMb?: number; model?: string }): Promise<{ agent: AgentView; warning?: string }> {

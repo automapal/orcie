@@ -8,7 +8,7 @@ import type { AgentStatus, ConversationView } from "./contract";
 export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string; readonly profile?: { readonly role: string }; readonly web?: boolean }
 
 // Conversation header (design §3): title, then a status line that says what the agents are doing.
-export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onEditMemberProfile, roomControls, agentMenu }: {
+export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onEditMemberProfile, roomControls, agentMenu, onOpenSettings }: {
   conversation: ConversationView; agent?: HeaderAgent | undefined; working: boolean; workingNames?: readonly string[];
   resources?: string | undefined; onBack?: () => void; onStop?: () => void; stopping?: boolean;
   members?: readonly { id?: string; name: string; status: AgentStatus | string; role?: string }[];
@@ -16,6 +16,8 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   onEditMemberProfile?: ((agentId: string) => void) | undefined;
   /** Owner only: opens the agent's profile editor (DMs). */
   onEditProfile?: (() => void) | undefined;
+  /** Owner only (P0): opens Settings, where a signed-out provider is signed in again. */
+  onOpenSettings?: (() => void) | undefined;
   /** Owner controls for a room (U2): the Agents checklist and the room menu. */
   roomControls?: ReactNode;
   /** Owner only: the agent menu for a DM (U4): Restart and Lay off. */
@@ -25,6 +27,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   const isRoom = conversation.kind === "room";
   let line: string;
   let dot = uiStatus(agent?.status);
+  let signedOut = false;
   if (isRoom || !agent) {
     const n = members?.length ?? 0;
     line = working && workingNames.length > 0 ? `${workingNames.join(", ")} working` : working ? "Working…"
@@ -34,6 +37,11 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
     line = "Working…"; dot = "working";
   } else if ((agent as { kind?: string }).kind === "external") {
     ({ line, dot } = externalPresence((agent as { lastSeenAt?: string }).lastSeenAt, Date.now(), (iso) => ago(iso)));
+  } else if (agent.status === "provider_signed_out") {
+    // P0: the server sends this even while paused; the pause shows first, as it is what the owner did.
+    signedOut = !(agent as { paused?: boolean }).paused;
+    line = signedOut ? "Its AI provider is signed out" : "Paused";
+    dot = signedOut ? "unhealthy" : "stopped";
   } else if (dot === "stopped") line = "Stopped";
   else if (dot === "unhealthy") line = "Unavailable";
   else line = "Idle";
@@ -51,7 +59,8 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
           {!isRoom && (agent as { paused?: boolean } | undefined)?.paused ? <span className="tag paused-agent-tag" data-testid="agent-paused-tag" title="You paused this agent: nothing wakes it until you resume it">Paused</span> : null}
           {!isRoom && !(agent as { paused?: boolean } | undefined)?.paused && (agent as { overLimit?: string } | undefined)?.overLimit ? <span className="tag paused-agent-tag" data-testid="agent-limit-tag" title="It reached a daily limit: it continues at 00:00 UTC or when you raise the limit">Daily limit reached</span> : null}</h1>
         <p className="chat-status" data-testid="conversation-status">
-          {line ? <><StatusDot status={dot} /> {line}</> : null}
+          {line ? <><StatusDot status={dot} /> <span data-testid={signedOut ? "provider-signed-out" : undefined}>{line}</span></> : null}
+          {signedOut && onOpenSettings ? <> <button type="button" className="link" data-testid="provider-signed-out-settings" onClick={onOpenSettings}>Sign in again in Settings</button></> : null}
           {role ? <><span className="sep" aria-hidden="true"> · </span><span className="agent-role" data-testid="agent-role">{role}</span></> : null}
           {model ? <><span className="sep" aria-hidden="true"> · </span><span className="agent-model" data-testid="agent-model">{model}</span></> : null}
           {resources ? <span className="agent-resources" data-testid="agent-resources">{resources}</span> : null}

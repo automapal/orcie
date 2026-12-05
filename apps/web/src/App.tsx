@@ -541,7 +541,12 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
     try { const r = await api.setResources(agentId, change); await loadAgents(); return r.warning ? { warning: r.warning } : {}; }
     catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
-  const loadResources = async () => { const [host, models] = await Promise.all([api.resourceHost(), api.models()]); return { host, models }; };
+  // P0: only the agent's own provider's models; an agent with no provider set is Claude.
+  const loadResources = async (providerId: string | undefined) => {
+    const [host, providers] = await Promise.all([api.resourceHost(), api.modelsByProvider()]);
+    const p = providers.find((x) => x.id === (providerId ?? "claude"));
+    return { host, models: p ? [...p.models] : [], providerName: p?.name };
+  };
   const sizeOf = (a: { resources?: { cpus: number; memoryMb: number }; model?: string }) => (a.resources && a.model ? { cpus: a.resources.cpus, memoryMb: a.resources.memoryMb, model: a.model } : undefined);
   const menuActions = { onRestart: restartAgent, onLayoff: layoffAgent, onReminders: (id: string) => openReminders(id), onAutonomy: setAutonomy, onResources: setResources, loadResources,
     external: {
@@ -601,6 +606,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
         ) : null}
         {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} web={profileAgent.web} browser={profileAgent.browser} browserAllowed={profileAgent.kind !== "external" && agentRole(profileAgent) !== "hr"} onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
         {panel === "hire" ? <HireForm agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name }))} takenNames={allAgents.map((a) => a.name)}
+          loadProviders={() => api.modelsByProvider()} onOpenSettings={() => openPage("settings")}
           onDone={toHr} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {isOwner ? <PauseBanner state={pause} onResume={resumeAll} /> : null}
@@ -616,7 +622,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
             isWorking={(aid, cid) => { const a = agentsLive.find((x) => x.id === aid); return a ? workingPlaces(a as StatusAgent).includes(cid) : false; }}
             onOpenConversation={openById} onSignedOut={goSignedOut} />} /> : null}
         {panel === "none" && orgOpen ? <OrgChart agents={agentsLive} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined}
-          menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }), kind: (a as { kind?: "container" | "external" }).kind }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar, (a as { kind?: string }).kind)} compact /> : undefined} /> : null}
+          menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }), kind: (a as { kind?: "container" | "external" }).kind, providerId: (a as { providerId?: string }).providerId }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar, (a as { kind?: string }).kind)} compact /> : undefined} /> : null}
         {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {panel === "none" && page === "settings" && isOwner ? <SettingsPage api={api} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed} /> : null}
         {panel === "none" && unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}
@@ -636,7 +642,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
                   onRemove={async (id) => { await api.removeRoomMember(selected.id, id); await refreshConversations(); }}
                   onUpdate={async (c) => { await api.updateRoom(selected.id, c); await refreshConversations(); }} />
               ) : undefined}
-              agentMenu={openAgent && isOwner ? <AgentMenu key={openAgent.id} agent={{ id: openAgent.id, name: openAgent.name, role: agentRole(openAgent), autonomy: openAgent.autonomy, size: sizeOf(openAgent), kind: openAgent.kind }} actions={menuActions} onLaidOff={(a) => laidOff(openAgent.name, a, openAgent.kind)} showRestart /> : undefined} />
+              onOpenSettings={isOwner && ownerPages ? () => openPage("settings") : undefined}
+              agentMenu={openAgent && isOwner ? <AgentMenu key={openAgent.id} agent={{ id: openAgent.id, name: openAgent.name, role: agentRole(openAgent), autonomy: openAgent.autonomy, size: sizeOf(openAgent), kind: openAgent.kind, providerId: openAgent.providerId }} actions={menuActions} onLaidOff={(a) => laidOff(openAgent.name, a, openAgent.kind)} showRestart /> : undefined} />
             <MessagePane key={selected.id} conversationId={selected.id} messages={messages} isOwner
               pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)}
               highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}

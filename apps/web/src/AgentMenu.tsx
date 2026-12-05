@@ -4,12 +4,12 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError } from "./api";
 import type { ResourceHostView } from "./contract";
-import { ResourcesDialog, type AgentSize, type SizeChange } from "./ResourcesDialog";
+import { ResourcesDialog, type AgentSize, type ResourcesLoad, type SizeChange } from "./ResourcesDialog";
 import { LimitsDialog } from "./LimitsDialog";
 import type { AgentLimitsView } from "./contract";
 import { DenyDialog, TokenPanel, externalErrorText, type DenyChoice } from "./ExternalAgent";
 
-export interface MenuAgent { readonly id: string; readonly name: string; readonly role?: string; readonly autonomy?: "off" | "supervised" | "autonomous" | undefined; readonly size?: AgentSize | undefined; readonly kind?: "container" | "external" | undefined }
+export interface MenuAgent { readonly id: string; readonly name: string; readonly role?: string; readonly autonomy?: "off" | "supervised" | "autonomous" | undefined; readonly size?: AgentSize | undefined; readonly kind?: "container" | "external" | undefined; readonly providerId?: string | undefined }
 
 export interface AgentMenuActions {
   readonly onProfile?: (() => void) | undefined;
@@ -19,7 +19,8 @@ export interface AgentMenuActions {
   readonly onAutonomy?: ((agentId: string, level: "off" | "supervised") => Promise<void>) | undefined;
   /** Changes the agent's CPU and memory (D33); with the machine's bounds for the dialog. */
   readonly onResources?: ((agentId: string, change: SizeChange) => Promise<{ warning?: string }>) | undefined;
-  readonly loadResources?: (() => Promise<{ host: ResourceHostView | undefined; models: string[] }>) | undefined;
+  /** P0: the bounds, and the models of this agent's own provider only. */
+  readonly loadResources?: ((providerId: string | undefined) => Promise<ResourcesLoad>) | undefined;
   /** Pause and daily limits (spec 06.2). */
   readonly limits?: {
     load: (agentId: string) => Promise<AgentLimitsView>;
@@ -199,7 +200,7 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
       ) : null}
       {note ? <span className={note.error ? "agent-menu-note error" : "agent-menu-note"} role="status" data-testid="agent-menu-note">{note.text}</span> : null}
       {resources && actions.onResources && actions.loadResources && agent.size ? (
-        <ResourcesDialog name={agent.name} current={agent.size} load={actions.loadResources} onClose={() => setResources(false)}
+        <ResourcesDialog name={agent.name} current={agent.size} load={() => actions.loadResources!(agent.providerId)} onClose={() => setResources(false)}
           onSave={async (c) => {
             const r = await actions.onResources!(agent.id, c);
             const s = { ...agent.size!, ...c };

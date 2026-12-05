@@ -1,12 +1,15 @@
 // The hire wizard (lead, 2026-12-04): a guided form that writes the hire request into HR's DM. It hires nothing itself:
 // the owner reads the request in HR's message box and sends it, and HR does the hiring as always (no second way to hire).
 // Adapted under D38 from the earlier Orcie "Hire an agent" dialog (name, role, resources, web tools, notes): plain JSX.
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+import type { ProviderModels } from "./api";
 import { AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS } from "./contract";
 
 export interface HireDraft {
   name: string; role: string; purpose: string; team: string; managerName: string;
   size: "small" | "standard" | "large"; web: boolean; notes: string;
+  /** P0: the AI provider and one of its models. Left out when the providers couldn't be read; HR then uses its defaults. */
+  provider?: { id: string; name: string } | undefined; model?: string | undefined;
 }
 export const SIZES = { small: "Small · 1 CPU, 2 GB", standard: "Standard · 2 CPUs, 4 GB", large: "Large · 4 CPUs, 8 GB" } as const;
 // The contract limits exactly (QA on b10b5cd), so anything HR would refuse is caught here: role as the profile role, team as
@@ -22,15 +25,23 @@ export function hirePrompt(d: HireDraft): string {
     line("What it is for", d.purpose),
     line("Team", d.team),
     line("Reports to", d.managerName),
+    d.provider ? `AI provider: ${d.provider.name} (${d.provider.id})` : "",
+    d.provider && d.model ? `Model: ${d.model}` : "",
     `Size: ${SIZES[d.size]}`,
     `Web access: ${d.web ? "yes" : "no"}`,
     line("Anything else", d.notes),
   ].filter(Boolean).join("\n");
 }
 
-export function HireForm({ agents, takenNames, onDone, onSkip, onCancel }: {
+/** The providers a hire may use: signed in, with at least one model (P0). */
+export const hireProviders = (all: readonly ProviderModels[]): ProviderModels[] => all.filter((p) => p.signedIn && p.models.length > 0);
+
+export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, onDone, onSkip, onCancel }: {
   agents: readonly { id: string; name: string }[];
   takenNames: readonly string[];
+  /** P0: GET /api/models. The provider step shows only when more than one provider is signed in. */
+  loadProviders?: (() => Promise<readonly ProviderModels[]>) | undefined;
+  onOpenSettings?: (() => void) | undefined;
   /** Gets the request text; the app opens HR's DM with it in the message box. */
   onDone: (prompt: string) => void;
   onSkip: () => void;
@@ -38,6 +49,19 @@ export function HireForm({ agents, takenNames, onDone, onSkip, onCancel }: {
 }) {
   const [d, setD] = useState<HireDraft>({ name: "", role: "", purpose: "", team: "", managerName: "", size: "standard", web: false, notes: "" });
   const set = <K extends keyof HireDraft>(k: K, v: HireDraft[K]) => setD((o) => ({ ...o, [k]: v }));
+  // undefined while loading or when the list couldn't be read (the request then names no provider, as before P0).
+  const [providers, setProviders] = useState<ProviderModels[] | undefined>(undefined);
+  const pick = (p: ProviderModels | undefined) => setD((o) => ({ ...o, provider: p ? { id: p.id, name: p.name } : undefined, model: p?.defaultModel }));
+  useEffect(() => {
+    if (!loadProviders) return;
+    let live = true;
+    loadProviders().then((all) => { if (!live) return; const ok = hireProviders(all); setProviders(ok); pick(ok[0]); }, () => undefined);
+    return () => { live = false; };
+    // Read once when the form opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const chosen = providers?.find((p) => p.id === d.provider?.id);
+  const noProvider = providers !== undefined && providers.length === 0;
   const name = d.name.trim();
   const nameBad = name !== "" && !AGENT_NAME_PATTERN.test(name);
   const taken = name !== "" && takenNames.some((n) => n.toLowerCase() === name.toLowerCase());
@@ -73,6 +97,24 @@ export function HireForm({ agents, takenNames, onDone, onSkip, onCancel }: {
           </select>
         </label>
       </div>
+      {noProvider ? <p className="notice warn" role="status" data-testid="hire-no-provider">No AI provider is signed in, so HR will refuse the hire. {onOpenSettings ? <button type="button" className="link" data-testid="hire-settings-link" onClick={onOpenSettings}>Sign in under Settings</button> : "Sign in under Settings"} first.</p> : null}
+      {chosen ? (
+        <div className="hire-row">
+          {providers!.length > 1 ? (
+            <label>AI provider
+              <select data-testid="hire-provider" value={chosen.id} onChange={(e) => pick(providers!.find((p) => p.id === e.target.value))}>
+                {providers!.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </label>
+          ) : null}
+          <label>Model{providers!.length > 1 ? null : <span className="hint" data-testid="hire-provider-name"> ({chosen.name})</span>}
+            <select data-testid="hire-model" value={d.model ?? chosen.defaultModel} onChange={(e) => set("model", chosen.models.includes(e.target.value) ? e.target.value : chosen.defaultModel)}>
+              {chosen.models.map((m) => <option key={m} value={m}>{m}{m === chosen.defaultModel ? " (default)" : ""}</option>)}
+            </select>
+          </label>
+        </div>
+      ) : null}
+      {chosen && providers!.length > 1 ? <p className="hint" data-testid="hire-provider-note">The provider can't be changed after the hire. The model can, within the same provider.</p> : null}
       <div className="hire-row">
         <label>Size
           <select data-testid="hire-size" value={d.size} onChange={(e) => set("size", e.target.value === "small" || e.target.value === "large" ? e.target.value : "standard")}>
