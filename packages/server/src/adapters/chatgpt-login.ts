@@ -156,8 +156,13 @@ export interface DeviceSignInOptions {
   credentials: CredentialStore;
   fetch?: typeof fetch;
   now?(): number;
-  /** Only for tests: a fake issuer, the host its links are on, and fast polling. */
+  /**
+   * Only for tests: a fake issuer for the device-code calls and the exchange (the e2e override, ORCIE_TEST_OPENAI_ISSUER,
+   * changes only this); the base the link is built from (default OpenAI's own, whatever the issuer is) and the host it must
+   * be on; and fast polling.
+   */
   issuer?: string;
+  linkIssuer?: string;
   signinHost?: string;
   minIntervalMs?: number;
   /** Audit: started, signed_in, expired, denied (never the code or a token). */
@@ -193,7 +198,8 @@ export function createDeviceSignIns(o: DeviceSignInOptions) {
     const deviceAuthId = uc.device_auth_id; const userCode = uc.user_code ?? uc.usercode;
     if (typeof deviceAuthId !== "string" || !/^[\x21-\x7e]{1,500}$/.test(deviceAuthId) || typeof userCode !== "string" || !/^[A-Za-z0-9-]{4,32}$/.test(userCode)) return { ok: false, code: "provider_unreachable" };
     // The link the owner is sent to: https on OpenAI's own sign-in host only (QA, D49), as the pinned CLI builds it.
-    const verificationUrl = `${issuer}/codex/device`;
+    // Built from OpenAI's own address, never from the issuer the calls go to: a test issuer can't change the link (D49).
+    const verificationUrl = `${(o.linkIssuer ?? AUTH_ISSUER).replace(/\/+$/, "")}/codex/device`;
     let vu: URL; try { vu = new URL(verificationUrl); } catch { return { ok: false, code: "provider_unreachable" }; }
     const host = o.signinHost ?? SIGNIN_HOST;
     if (vu.hostname !== host || (vu.protocol !== "https:" && o.signinHost === undefined)) return { ok: false, code: "provider_unreachable" };
@@ -306,4 +312,17 @@ export async function freshChatGPTCredential(credentials: CredentialStore, o: { 
   })();
   refreshing.set(credentials, p);
   return p;
+}
+
+/**
+ * ORCIE_TEST_OPENAI_ISSUER (e2e only, D49): where the device-code calls, the exchange and the refresh go instead of
+ * auth.openai.com. Honoured only with ORCIE_TEST_LOGIN=1 and only on a loopback http(s) address; otherwise ignored, so a real
+ * install always talks to OpenAI. A release build refuses to start with any ORCIE_TEST_ setting at all (main.ts).
+ */
+export function testOpenAIIssuer(env: Readonly<Record<string, string | undefined>>): string | undefined {
+  const v = env["ORCIE_TEST_OPENAI_ISSUER"];
+  if (v === undefined || env["ORCIE_TEST_LOGIN"] !== "1") return undefined;
+  let u: URL; try { u = new URL(v); } catch { return undefined; }
+  if ((u.protocol !== "http:" && u.protocol !== "https:") || !["127.0.0.1", "localhost", "[::1]"].includes(u.hostname) || u.username || u.password || u.search || u.hash) return undefined;
+  return u.origin;
 }

@@ -55,7 +55,7 @@ beforeAll(async () => {
   reg.register(new FakeProvider());
   reg.register(createOpenAIProvider({ runtime: new FakeRuntime(), credentials, agentToken: () => undefined }));
   srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers: reg, credentials,
-    providerKeys: { openai: openaiProviderKeys(credentials, { fetch: issuer, issuer: "http://issuer.fake", signinHost: "issuer.fake", minIntervalMs: 20 }) } });
+    providerKeys: { openai: openaiProviderKeys(credentials, { fetch: issuer, issuer: "http://issuer.fake", linkIssuer: "http://issuer.fake", signinHost: "issuer.fake", minIntervalMs: 20 }) } });
   s = await passedSession(srv.url, dir); // 2FA set up and passed: the routes need it
 });
 afterAll(async () => { await srv.stop(); rmSync(dir, { recursive: true, force: true }); });
