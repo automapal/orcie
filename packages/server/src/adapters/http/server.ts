@@ -1089,7 +1089,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             secondFactorPassed: !isOwner || session!.passed || !required, secondFactorRequired: required, secondFactorEnrolled: isOwner && twofa.enrolled(),
             personState: me.state,
             // Route groups served here. The page calls one only when its flag is on (no 501s at start-up).
-            features: { requests: true, files: false },
+            features: { requests: true, files: false, browser: browserAvailable && !!opts.containers }, // the same pair the browser routes check
           };
           return send(res, 200, body);
         }

@@ -1,0 +1,12 @@
+The live browser view in this web app uses noVNC 1.7.0 (npm package @novnc/novnc@1.7.0, https://github.com/novnc/noVNC),
+Copyright (C) 2022 The noVNC authors, licensed under the Mozilla Public License 2.0 (LICENSE.MPL-2.0 here), with parts under
+the licenses listed in LICENSE.txt (core/des.js: BSD-3-Clause; vendor/pako: MIT).
+
+Only the noVNC core library (core/) is bundled, into the lazily loaded assets/rfb-*.js chunk. One line is changed at build time
+(apps/web/vite.config.ts, plugin "novnc-canvas-cursor"): in core/util/cursor.js,
+    const useFallback = !supportsCursorURIs || isTouchDevice;
+becomes
+    const useFallback = true;
+so the remote cursor is drawn on a canvas instead of as a data: URL (the app's Content-Security-Policy allows no data: images).
+The source of that file, before and after the change, is available under the MPL 2.0 from the package above and this
+repository's build configuration.

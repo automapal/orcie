@@ -33,6 +33,9 @@ message SessionFeatures {
   bool requests = 1;
   // /api/files (spec 05).
   bool files = 2;
+  // Agents may have a browser (agent-browser B2, BROWSER_AVAILABLE): the owner's live view and its routes (spec 07.1). Off, every
+  // browser route answers 409 browser_off, so the page shows no browser controls at all.
+  bool browser = 3;
 }
 
 // Same body for every locked attempt, whichever scope tripped (spec 04 section 2).

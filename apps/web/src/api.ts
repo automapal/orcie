@@ -8,6 +8,8 @@ import {
 } from "./contract";
 import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
 import { normalizePauseEvent } from "./pause-state";
+import { BROWSER_LIMITS, type BrowserView } from "./contract";
+import { normalizeBrowserView } from "./browser/state";
 import { normalizeConversation, normalizeMessage, normalizeThread } from "./normalize";
 
 
@@ -333,9 +335,9 @@ export class Api {
 
   /** Which optional route groups this server serves (GET /api/session `features`). Missing or not `true` reads as off,
    * so the page never calls a route that would answer 501 (and log a console error the page can't silence). */
-  static features(s: SessionBody | undefined): { requests: boolean; files: boolean } {
-    const f = (s as { features?: { requests?: unknown; files?: unknown } } | undefined)?.features;
-    return { requests: f?.requests === true, files: f?.files === true };
+  static features(s: SessionBody | undefined): { requests: boolean; files: boolean; browser: boolean } {
+    const f = (s as { features?: { requests?: unknown; files?: unknown; browser?: unknown } } | undefined)?.features;
+    return { requests: f?.requests === true, files: f?.files === true, browser: f?.browser === true };
   }
   async session(): Promise<SessionBody> {
     const s = await this.call<SessionBody>("GET", "/api/session");
@@ -692,6 +694,30 @@ export class Api {
     return normalizePromises((await this.call<{ promises?: unknown }>("GET", `/api/promises${qs ? `?${qs}` : ""}`))?.promises);
   }
   /** Owner only (U4): stop the agent's turns and recreate its container. */
+  // ---- agent-browser B3, owner only: the live view's control routes (contract browser.ts) ----
+  private async browserCall(method: "GET" | "POST", agentId: string, action: string, body?: unknown): Promise<BrowserView> {
+    const v = normalizeBrowserView(await this.call(method, `/api/agents/${Api.id(agentId)}/browser${action}`, body), agentId);
+    if (!v) throw new ApiError(503, "browser_down");
+    return v;
+  }
+  async browserView(agentId: string): Promise<BrowserView> { return this.browserCall("GET", agentId, ""); }
+  async browserTake(agentId: string): Promise<BrowserView> { return this.browserCall("POST", agentId, "/take", {}); }
+  /** Hands control back; a non-empty `note` (plain text, at most BROWSER_LIMITS.noteMax) reaches the agent. */
+  async browserRelease(agentId: string, note?: string): Promise<BrowserView> {
+    const n = note?.trim() ?? "";
+    if ([...n].length > BROWSER_LIMITS.noteMax) throw new Error("note too long");
+    return this.browserCall("POST", agentId, "/release", n ? { note: n } : {});
+  }
+  async browserRestart(agentId: string): Promise<BrowserView> { return this.browserCall("POST", agentId, "/restart", {}); }
+  /** Types into the focused field of the agent's page (only while the owner holds control); `submit` presses Enter after. */
+  async browserType(agentId: string, text: string, submit: boolean): Promise<void> {
+    if (text.length === 0 || [...text].length > BROWSER_LIMITS.typeMax) throw new Error("invalid text");
+    await this.call("POST", `/api/agents/${Api.id(agentId)}/browser/type`, { text, submit });
+  }
+  /** Same-origin paths for the screenshot fallback and the live view's WebSocket; the id is checked like every other path. */
+  static browserScreenshotPath(agentId: string, n: number): string { return `/api/agents/${Api.id(agentId)}/browser/screenshot?n=${Math.max(0, Math.floor(n))}`; }
+  static browserLivePath(agentId: string): string { return `/api/agents/${Api.id(agentId)}/browser/live`; }
+
   async restartAgent(agentId: string): Promise<void> {
     await this.call("POST", `/api/agents/${Api.id(agentId)}/restart`, {});
   }

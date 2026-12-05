@@ -8,7 +8,7 @@ import type { AgentStatus, ConversationView } from "./contract";
 export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string; readonly profile?: { readonly role: string }; readonly web?: boolean }
 
 // Conversation header (design §3): title, then a status line that says what the agents are doing.
-export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onEditMemberProfile, roomControls, agentMenu, onOpenSettings }: {
+export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onEditMemberProfile, roomControls, agentMenu, onOpenSettings, browserButton }: {
   conversation: ConversationView; agent?: HeaderAgent | undefined; working: boolean; workingNames?: readonly string[];
   resources?: string | undefined; onBack?: () => void; onStop?: () => void; stopping?: boolean;
   members?: readonly { id?: string; name: string; status: AgentStatus | string; role?: string }[];
@@ -20,6 +20,8 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   onOpenSettings?: (() => void) | undefined;
   /** Owner controls for a room (U2): the Agents checklist and the room menu. */
   roomControls?: ReactNode;
+  /** Owner only (B3): the button that opens an agent's browser view. */
+  browserButton?: ReactNode;
   /** Owner only: the agent menu for a DM (U4): Restart and Lay off. */
   agentMenu?: ReactNode;
 }) {
@@ -86,6 +88,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
           </ul>
         </details>
       ) : null}
+      {browserButton ?? null}
       {isRoom && roomControls ? roomControls : null}
       {!isRoom && agent && onEditProfile ? (
         <button type="button" className="edit-profile" data-testid="edit-profile" onClick={onEditProfile} aria-label="Profile" title="Profile">

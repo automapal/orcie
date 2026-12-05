@@ -1,0 +1,202 @@
+// The owner's live view of an agent's browser (spec 07.1, agent-browser B3): watch, take control, hand back with a note, type
+// into the focused field (phones have no keyboard on the live view), restart. Live view first; screenshots when it fails.
+// Owner only; the server checks everything again. Page title, host and help reason are untrusted text, shown as plain text.
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Api, ApiError, SignedOutError } from "../api";
+import { BROWSER_LIMITS, type BrowserState, type BrowserView } from "../contract";
+import { Icon } from "../Icons";
+import { startLive, defaultLiveDeps, type LiveDeps, type LiveHandle, type LiveStatus } from "./live";
+
+export interface BrowserPanelProps {
+  api: Pick<Api, "browserView" | "browserTake" | "browserRelease" | "browserRestart" | "browserType">;
+  agentId: string;
+  agentName: string;
+  /** The latest state from the owner stream's `browser` event, if any. */
+  streamState?: BrowserState | undefined;
+  /** Two-step sign-in is on: the server refuses the live view, screenshots and control without it. */
+  twoFactorOk: boolean;
+  onSetUpTwoFactor?: (() => void) | undefined;
+  onClose: () => void;
+  onSignedOut: () => void;
+  liveDeps?: LiveDeps;
+  /** Quiet time before an idle session collapses (two of the server's ~2 s checks). */
+  quietMs?: number;
+}
+
+function errorText(e: unknown, name: string): string {
+  if (e instanceof ApiError) {
+    if (e.code === "browser_off") return `${name}'s browser is off. Turn it on in ${name}'s profile.`;
+    if (e.code === "browser_down") return `${name}'s browser isn't answering. Try again, or restart it.`;
+    if (e.code === "not_holding") return "Take control first.";
+    if (e.code === "2fa_required") return "Turn on two-step sign-in to control the browser.";
+  }
+  return "That didn't work. Try again.";
+}
+
+export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk, onSetUpTwoFactor, onClose, onSignedOut, liveDeps = defaultLiveDeps, quietMs = 4_000 }: BrowserPanelProps) {
+  const [view, setView] = useState<BrowserView | undefined>();
+  const [live, setLive] = useState<LiveStatus>({ kind: "connecting" });
+  const [attempt, setAttempt] = useState(0); // bump to reconnect
+  const [shotN, setShotN] = useState(0);
+  const [error, setError] = useState<string | undefined>();
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const [text, setText] = useState("");
+  const [enter, setEnter] = useState(false);
+  const [confirmRestart, setConfirmRestart] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [ended, setEnded] = useState(false);
+  const target = useRef<HTMLDivElement>(null);
+  const handle = useRef<LiveHandle | undefined>(undefined);
+
+  // The stream's state wins over an older fetched view (it is sent on every change).
+  const state: BrowserState | undefined = streamState && view && streamState.since >= view.since ? streamState : view ?? streamState;
+  const owner = state?.holder === "owner";
+  const running = view ? view.running : true;
+  const fail = useCallback((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setError(errorText(e, agentName)); }, [agentName, onSignedOut]);
+
+  useEffect(() => {
+    if (!twoFactorOk) return;
+    let alive = true;
+    api.browserView(agentId).then((v) => { if (alive) setView(v); }).catch((e) => { if (alive) fail(e); });
+    return () => { alive = false; };
+  }, [api, agentId, twoFactorOk, fail]);
+
+  // The live view: one per open panel; reconnects on `attempt`.
+  useEffect(() => {
+    if (!twoFactorOk || ended || !target.current) return;
+    const h = startLive(target.current, Api.browserLivePath(agentId), false, setLive, liveDeps);
+    handle.current = h;
+    return () => { h.stop(); if (handle.current === h) handle.current = undefined; };
+  }, [agentId, twoFactorOk, ended, attempt, liveDeps]);
+
+  // Input goes out only while the owner holds control (the server enforces it too).
+  useEffect(() => { handle.current?.setHolding(owner); }, [owner, live.kind]);
+
+  // Screenshot fallback: a fresh same-origin image every few seconds (no blob or data URLs).
+  const shots = live.kind === "shots" && !ended && twoFactorOk;
+  useEffect(() => {
+    if (!shots) return;
+    const t = setInterval(() => setShotN((n) => n + 1), BROWSER_LIMITS.screenshotEveryMs);
+    return () => clearInterval(t);
+  }, [shots]);
+
+  // An idle session collapses to "Browser session ended" after two quiet checks, never while the owner holds control.
+  const idle = state !== undefined && !state.active && !owner && !state.helpPending;
+  useEffect(() => {
+    if (!idle) return;
+    const t = setTimeout(() => setEnded(true), quietMs);
+    return () => clearTimeout(t);
+  }, [idle, quietMs]);
+  useEffect(() => { if (state?.active) setEnded(false); }, [state?.active, state?.session]);
+
+  const act = async (fn: () => Promise<BrowserView | void>, after?: () => void) => {
+    setBusy(true); setError(undefined);
+    try { const v = await fn(); if (v) setView(v); after?.(); }
+    catch (e) { fail(e); }
+    finally { setBusy(false); }
+  };
+  const take = () => act(() => api.browserTake(agentId));
+  const release = (e?: FormEvent) => {
+    e?.preventDefault();
+    handle.current?.setHolding(false); // key-ups first, then no more input, before the hand-back reaches the server
+    return act(async () => {
+      try { return await api.browserRelease(agentId, note); }
+      catch (err) { handle.current?.setHolding(owner); throw err; } // still holding: let input through again (QA on #64)
+    }, () => setNote(""));
+  };
+  const restart = () => act(() => api.browserRestart(agentId), () => { setConfirmRestart(false); setTimeout(() => setAttempt((n) => n + 1), 2_500); });
+  const type = (e: FormEvent) => {
+    e.preventDefault();
+    if (!text) return;
+    return act(() => api.browserType(agentId, text, enter), () => setText(""));
+  };
+
+  const page = [state?.title, state?.host].filter(Boolean).join(" · ");
+  const holderText = !state ? "Connecting" : owner ? "You have control" : state.helpPending ? `${agentName} needs your help` : `${agentName} has control`;
+  const mode = live.kind === "live" ? "Live" : live.kind === "shots" ? "Screenshots" : live.kind === "replaced" ? "Paused" : "Connecting";
+
+  if (ended) {
+    return (
+      <section className="browser-panel ended" data-testid="browser-panel" aria-label={`${agentName}'s browser`}>
+        <p className="bp-ended" data-testid="browser-ended">
+          <Icon name="browser" /> <span>Browser session ended{state?.host ? `, ${state.host}` : ""}</span>
+          <button type="button" className="link" onClick={() => setEnded(false)}>Show again</button>
+          <button type="button" className="bp-icon" data-testid="browser-close" onClick={onClose} aria-label="Close the browser view" title="Close"><Icon name="close" /></button>
+        </p>
+      </section>
+    );
+  }
+
+  return (
+    <section className={`browser-panel${expanded ? " max" : ""}${owner ? " owner" : ""}`} data-testid="browser-panel" aria-label={`${agentName}'s browser`}>
+      <header className="bp-head">
+        <span className={`bp-holder${owner ? " owner" : state?.helpPending ? " help" : ""}`} data-testid="browser-holder" role="status">{holderText}</span>
+        <span className="bp-page" data-testid="browser-page" title={page}>{page || (running ? "" : "Starting…")}</span>
+        <span className={`bp-mode ${live.kind}`} data-testid="browser-mode">{mode}</span>
+        <button type="button" className="bp-icon" onClick={() => setExpanded((x) => !x)} aria-pressed={expanded} aria-label={expanded ? "Shrink the browser view" : "Expand the browser view"} title={expanded ? "Shrink" : "Expand"}>
+          <Icon name={expanded ? "shrink" : "expand"} /></button>
+        <button type="button" className="bp-icon" data-testid="browser-close" onClick={onClose} aria-label="Close the browser view" title={`Close (${agentName} keeps its browser)`}><Icon name="close" /></button>
+      </header>
+      {!twoFactorOk ? (
+        <p className="bp-msg" data-testid="browser-error">
+          Turn on two-step sign-in to watch and control {agentName}'s browser.{" "}
+          {onSetUpTwoFactor ? <button type="button" className="link" onClick={onSetUpTwoFactor}>Set up two-step sign-in</button> : null}
+        </p>
+      ) : (
+        <>
+          {state?.helpPending && !owner ? (
+            <div className="bp-help" data-testid="browser-help" role="alert">
+              <strong>{agentName} asks for your help.</strong>
+              {state.helpReason ? <span className="bp-reason" data-testid="browser-help-reason">{state.helpReason}</span> : null}
+            </div>
+          ) : null}
+          <div className="bp-screen">
+            <div className="bp-live" data-testid="browser-live" ref={target} hidden={live.kind === "shots" || live.kind === "replaced"} />
+            {shots ? <img className="bp-shot" data-testid="browser-shot" src={Api.browserScreenshotPath(agentId, shotN)} alt={`Screenshot of ${agentName}'s browser`} /> : null}
+            {live.kind === "connecting" || live.kind === "waiting" ? <p className="bp-overlay">{live.kind === "connecting" ? "Connecting…" : "Waiting for the first picture…"}</p> : null}
+            {live.kind === "replaced" ? (
+              <div className="bp-overlay" data-testid="browser-replaced">
+                <p>This browser view opened in another window or tab.</p>
+                <button type="button" onClick={() => setAttempt((n) => n + 1)}>Watch here</button>
+              </div>
+            ) : null}
+          </div>
+          {live.kind === "shots" && live.why ? (
+            <p className="bp-note" data-testid="browser-live-off"><span>Live view unavailable ({live.why}). Showing a screenshot every {BROWSER_LIMITS.screenshotEveryMs / 1000} seconds.</span>
+              <button type="button" className="link" onClick={() => setAttempt((n) => n + 1)}>Reconnect</button></p>
+          ) : null}
+          {error ? <p className="bp-msg error" data-testid="browser-error" role="alert">{error}</p> : null}
+          <div className="bp-controls">
+            {owner ? (
+              <>
+                <form className="bp-row" data-testid="browser-type" onSubmit={type}>
+                  <input type="text" data-testid="browser-type-text" value={text} onChange={(e) => setText(e.target.value)} maxLength={BROWSER_LIMITS.typeMax}
+                    placeholder="Type into the focused field" aria-label="Text to type into the focused field" autoComplete="off" spellCheck={false} />
+                  <label className="bp-check"><input type="checkbox" data-testid="browser-type-enter" checked={enter} onChange={(e) => setEnter(e.target.checked)} /> Press Enter</label>
+                  <button type="submit" data-testid="browser-type-send" disabled={busy || !text}>Type</button>
+                </form>
+                <form className="bp-row" onSubmit={(e) => void release(e)}>
+                  <input type="text" data-testid="browser-release-note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={BROWSER_LIMITS.noteMax}
+                    placeholder={`Note for ${agentName} (optional)`} aria-label={`Note for ${agentName} when you hand back`} />
+                  <button type="submit" className="primary" data-testid="browser-release" disabled={busy}>Hand back</button>
+                </form>
+              </>
+            ) : (
+              <div className="bp-row">
+                <button type="button" className="primary" data-testid="browser-take" onClick={() => void take()} disabled={busy || !running}>Take control</button>
+                {confirmRestart ? (
+                  <span className="bp-confirm">
+                    <span>Restart? Open pages close; logins stay.</span>
+                    <button type="button" data-testid="browser-restart-now" onClick={() => void restart()} disabled={busy}>Restart</button>
+                    <button type="button" onClick={() => setConfirmRestart(false)}>Cancel</button>
+                  </span>
+                ) : <button type="button" data-testid="browser-restart-ask" onClick={() => setConfirmRestart(true)} disabled={busy}>Restart browser</button>}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
