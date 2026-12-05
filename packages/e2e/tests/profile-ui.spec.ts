@@ -31,11 +31,11 @@ test("Hire: the wizard writes the request into HR's message box; nothing is hire
   await page.getByTestId("hire-name").fill("Wizard Ada");
   await page.getByTestId("hire-role").fill("Backend engineer");
   await page.getByTestId("hire-purpose").fill("Keep the nightly build green.");
-  await page.getByTestId("hire-web").check();
+  await expect(page.getByTestId("hire-web-note")).toContainText("in its Profile after the hire");
   await page.screenshot({ path: test.info().outputPath("hire-1280.png") });
   await page.getByTestId("hire-submit").click();
   await expect(page).toHaveURL(new RegExp(`/c/${hr.dmId}$`));
-  await expect(page.getByTestId("composer-input")).toHaveValue(/^Please hire an agent named Wizard Ada\.\nRole: Backend engineer\nWhat it is for: Keep the nightly build green\.\nSize: Standard · 2 CPUs, 4 GB\nWeb access: yes$/);
+  await expect(page.getByTestId("composer-input")).toHaveValue(/^Please hire an agent named Wizard Ada\.\nRole: Backend engineer\nWhat it is for: Keep the nightly build green\.\nSize: Standard · 2 CPUs, 4 GB$/);
   expect((await agents(page)).length, "the wizard hires nothing itself").toBe(before);
 
   await page.goto("/");

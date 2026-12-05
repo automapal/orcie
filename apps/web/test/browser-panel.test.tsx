@@ -87,6 +87,10 @@ describe("BrowserPanel (B3)", () => {
     expect(screen.getByTestId("browser-error").textContent).toContain("Turn on two-step sign-in");
     expect(api.browserView).not.toHaveBeenCalled();
     expect(screen.queryByTestId("browser-live")).toBeNull();
+    // It says what's wrong, never "Connecting" (commander on #116).
+    expect(screen.getByTestId("browser-holder")).toHaveTextContent("Needs two-step sign-in");
+    expect(screen.getByTestId("browser-mode")).toHaveTextContent("Off");
+    expect(screen.getByTestId("browser-panel").textContent).not.toMatch(/Connecting|Starting/);
   });
 
   it("an error from the server reads as a sentence", async () => {

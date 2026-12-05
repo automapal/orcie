@@ -135,7 +135,7 @@ describe("Claude banner (owner only) and Home step", () => {
     expect(stepsFor(s, {}).map((x) => x.id)).toEqual(["twofa", "hire", "room", "message"]);
   });
   it("two-step set-up started from the card comes back to the card", async () => {
-    window.history.replaceState({}, "", "/settings?signin=claude");
+    window.history.replaceState({}, "", "/settings?open=claude");
     render(<App api={appApi({ v: false })} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} twoFactor={{ enrolled: true }} />);
     expect(await screen.findByTestId("claude-token")).toBeInTheDocument();
     expect(window.location.search).toBe("");

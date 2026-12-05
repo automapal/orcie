@@ -161,3 +161,31 @@ describe("small L2.2 follow-ups", () => {
     expect(window.location.search).toBe("");
   });
 });
+
+describe("a Google sign-in outcome is shown once (commander's find)", () => {
+  class ES { onmessage = null; onerror = null; onopen = null; constructor(public url: string) { /* */ } close() { /* */ } }
+  const run = (signedIn: { v: boolean }) => vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+    const key = `${init?.method ?? "GET"} ${String(url)}`;
+    if (!signedIn.v) return json({ error: "signed_out" }, 401);
+    if (key === "GET /api/session") return json({ personId: "o", displayName: "O", role: "owner", secondFactorPassed: true, secondFactorRequired: false, secondFactorEnrolled: true, csrfToken: "t" });
+    if (key === "GET /api/conversations") return json({ conversations: [] });
+    if (key === "GET /api/agents") return json({ agents: [] });
+    return json({ error: "not_found" }, 404);
+  });
+  it("still shows on the signed-out screen it lands on", async () => {
+    window.history.replaceState({}, "", "/?signin=failed");
+    render(<Root api={new Api({ fetch: run({ v: false }) as unknown as typeof fetch })} EventSourceImpl={ES as never} pollMs={0} />);
+    expect(await screen.findByTestId("signin-outcome")).toHaveTextContent("Signing in with Google didn't work.");
+  });
+  it("is dropped once a session is in, so a later revoke says the sign-in ended, not that Google failed", async () => {
+    window.history.replaceState({}, "", "/?signin=failed");
+    const signedIn = { v: true };
+    const api = new Api({ fetch: run(signedIn) as unknown as typeof fetch });
+    render(<Root api={api} EventSourceImpl={ES as never} pollMs={50} />);
+    await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    signedIn.v = false; // revoked: the app's next session check gets 401
+    expect(await screen.findByTestId("signed-out", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.queryByTestId("signin-outcome")).toBeNull();
+  });
+});
