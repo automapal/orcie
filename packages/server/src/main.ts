@@ -46,6 +46,8 @@ if (image) {
     // The browser sidecar (agent-browser B2): its image is built by setup next to the agent's; the seccomp profile ships here.
     browser: { image: env["ORCIE_BROWSER_IMAGE"] ?? "orcie-browser:1", seccompProfile: fileURLToPath(new URL("../../browser/seccomp/chromium.json", import.meta.url)) },
     ...(uid !== undefined && gid !== undefined ? { user: `${uid}:${gid}` } : {}),
+    // Set by `orcie up`: images labelled with another build are refused (an upgrade without setup).
+    ...(env["ORCIE_BUILD"] ? { build: env["ORCIE_BUILD"] } : {}),
   });
   const providers = createProviderRegistry();
   // D46: model calls go through the server, which audits each one (its own handle on the audit log; WAL, so it can share).

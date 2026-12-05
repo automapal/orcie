@@ -1,6 +1,6 @@
 // `./orcie setup | up | down | status | signin | provider`: the operator entry point. Thin wiring over ops.ts.
 import { saveOpenAIKey } from "../adapters/openai-provider.js";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
@@ -38,7 +38,21 @@ async function askHidden(prompt = "Paste the token printed by the Claude tool, t
   try { return (await rl.question("")).trim() || undefined; } finally { rl.close(); process.stdout.write("\n"); }
 }
 
+/** "<version>+<commit>" from a release's RELEASE file, or "dev+<commit>" in a clone; images are labelled with it. */
+function buildIdOf(dir: string): string | undefined {
+  const rel = join(dir, "RELEASE");
+  if (existsSync(rel)) {
+    const [v, c] = readFileSync(rel, "utf8").split("\n").map((x) => x.trim());
+    return /^[0-9A-Za-z.-]{1,40}$/.test(v ?? "") ? `${v}+${/^[0-9a-f]{7,40}$/.test(c ?? "") ? c : "unknown"}` : undefined;
+  }
+  try {
+    const c = execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return /^[0-9a-f]{40}$/.test(c) ? `dev+${c}` : undefined;
+  } catch { return undefined; }
+}
+
 const deps: Deps = {
+  buildId: buildIdOf(root),
   root, prebuilt: existsSync(join(root, "RELEASE")), dataDir, workspaceId, credentials, runtime,
   log: (l) => console.log(l),
   ask: async (q, fallback) => { const rl = createInterface({ input: process.stdin, output: process.stdout }); try { return (await rl.question(`${q} [${fallback}]: `)).trim() || fallback; } finally { rl.close(); } },

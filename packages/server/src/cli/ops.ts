@@ -38,6 +38,8 @@ export interface Deps {
   readonly runtime: ContainerRuntime;
   /** `paste`: skip the Claude tool and ask for the token directly. */
   readonly signInClaude: (paste?: boolean) => Promise<void>;
+  /** Which Orcie this is: "<version>+<commit>" for a release (RELEASE), "dev+<commit>" for a clone. Images are labelled with it. */
+  readonly buildId?: string;
   /** P1: asks for an OpenAI API key (hidden), checks it with OpenAI and stores it. API keys only (request #7). */
   readonly signInOpenAI?: () => Promise<void>;
 }
@@ -47,6 +49,35 @@ export const DEFAULT_IMAGE = "orcie-agent:1";
 /** The browser sidecar's image (agent-browser B2), built next to the agent's; used only for agents with their browser on. */
 export const BROWSER_IMAGE = "orcie-browser:1";
 export const CODEX_IMAGE = "orcie-agent-codex:1";
+/** The label every image setup builds carries: the build it came from. `up` and the server refuse an image from another build. */
+export { IMAGE_BUILD_LABEL } from "../domain/agent-containers.js";
+import { IMAGE_BUILD_LABEL } from "../domain/agent-containers.js";
+
+/** The build label of a local image, or undefined (no such image, no label, Docker unreachable). */
+export async function imageBuild(d: Deps, image: string): Promise<string | undefined> {
+  const r = await d.run("docker", ["image", "inspect", "--format", `{{ index .Config.Labels "${IMAGE_BUILD_LABEL}" }}`, image]);
+  const v = r.code === 0 ? r.stdout.trim() : "";
+  return v && v !== "<no value>" ? v : undefined;
+}
+
+/**
+ * Builds the agent, browser and Codex images, each labelled with this build. The agent image must build; the browser and
+ * Codex images may fail (agents work without them). Shared by setup and by `up` when the images are from another build.
+ */
+async function buildImages(d: Deps, hadCodex: boolean): Promise<{ agent: boolean; codex: boolean }> {
+  const label = d.buildId ? ["--label", `${IMAGE_BUILD_LABEL}=${d.buildId}`] : [];
+  const r = await d.run("docker", ["build", "-f", "packages/agent/Dockerfile", "-t", DEFAULT_IMAGE, ...label, "."], { cwd: d.root, inherit: true });
+  if (r.code !== 0) { d.log("Building the agent image failed (see above)."); return { agent: false, codex: false }; }
+  // A failed browser image does not stop setup: agents work without it, and only turning a browser on needs it.
+  const b = await d.run("docker", ["build", "-f", "packages/browser/Dockerfile", "-t", BROWSER_IMAGE, ...label, "."], { cwd: d.root, inherit: true });
+  if (b.code !== 0) d.log("Building the browser image failed (see above). Agents work; an agent's browser will not start until setup builds it.");
+  // P1: the Codex image. A failure does not stop setup: Claude agents work, and OpenAI is simply not offered.
+  const c = await d.run("docker", ["build", "-f", "packages/agent/Dockerfile.codex", "-t", CODEX_IMAGE, ...label, "."], { cwd: d.root, inherit: true });
+  // Fails closed (lead on aa2d987): a failed rebuild drops the recorded image, so Codex agents never keep running on an older
+  // image (same tag) without the hardening added since. OpenAI is offered again once a build succeeds.
+  if (c.code !== 0) d.log(`Building the Codex (OpenAI) agent image failed (see above). Claude agents work; OpenAI agents are ${hadCodex ? "no longer" : "not"} offered until setup builds it.`);
+  return { agent: true, codex: c.code === 0 };
+}
 const settingsFile = (d: Deps) => join(d.dataDir, "settings.json");
 const pidFile = (d: Deps) => join(d.dataDir, "server.pid");
 export const logFile = (d: Deps) => join(d.dataDir, "server.log");
@@ -135,17 +166,33 @@ export async function printStatus(d: Deps): Promise<number> {
 
 /** Starts the server in the background from this checkout and waits until it answers. Idempotent. */
 export async function up(d: Deps): Promise<number> {
-  const s = readSettings(d);
-  if (!s) { d.log("Not set up yet. Run `./orcie setup` first."); return 1; }
-  if ((await status(d)).running) { d.log(`Already running at ${url(s.port)}`); return 0; }
-  if (s.mode === "docker" && (await d.credentials.get("provider", "claude")) === undefined) { d.log("Claude is not signed in. Run `./orcie setup` (or `./orcie provider signin claude`)."); return 1; }
-  if (!(await d.portFree(s.port))) { d.log(`Port ${s.port} is in use by something else. Run \`./orcie setup\` to choose another port.`); return 1; }
+  const s0 = readSettings(d);
+  if (!s0) { d.log("Not set up yet. Run `./orcie setup` first."); return 1; }
+  if ((await status(d)).running) { d.log(`Already running at ${url(s0.port)}`); return 0; }
+  if (s0.mode === "docker" && (await d.credentials.get("provider", "claude")) === undefined) { d.log("Claude is not signed in. Run `./orcie setup` (or `./orcie provider signin claude`)."); return 1; }
+  if (!(await d.portFree(s0.port))) { d.log(`Port ${s0.port} is in use by something else. Run \`./orcie setup\` to choose another port.`); return 1; }
   if (!existsSync(join(d.root, "packages/server/dist/main.js"))) { d.log("The server is not built. Run `./orcie setup`."); return 1; }
+  let s = s0;
+  // Images from another build (an upgrade without setup, lead on 0.0.37) lack the fixes since: rebuild them, as setup does.
+  // The agent image must rebuild or nothing starts; a failed Codex rebuild drops OpenAI (fails closed, as in bdbee23).
+  if (s.mode === "docker" && d.buildId) {
+    const stale = [...(s.image === DEFAULT_IMAGE ? [DEFAULT_IMAGE] : []), BROWSER_IMAGE, ...(s.codexImage ? [s.codexImage] : [])];
+    const old: string[] = [];
+    for (const i of stale) if ((await imageBuild(d, i)) !== d.buildId) old.push(i);
+    if (old.length) {
+      d.log(`The agent images are not from this Orcie (${d.buildId}): ${old.join(", ")}. Rebuilding them (this can take a few minutes)...`);
+      const built = await buildImages(d, s.codexImage !== undefined);
+      if (!built.agent) { d.log("Agents can't start on an image from another build. Run `./orcie setup`."); return 1; }
+      if (s.codexImage && !built.codex) { const { codexImage: _dropped, ...rest } = s; s = rest; writeSettings(d, s); }
+    }
+  }
   mkdirSync(d.dataDir, { recursive: true, mode: 0o700 });
   // Only these settings reach the server (an allow-list, spec 09.1).
   const env: Record<string, string> = {
     ORCIE_PORT: String(s.port), ORCIE_HOST: "127.0.0.1", ORCIE_DATA_DIR: d.dataDir, ORCIE_WORKSPACE: d.workspaceId,
     ORCIE_WEB_DIR: join(d.root, "apps/web/dist"), ORCIE_MODEL: s.model, ORCIE_HR: "1", ...(s.mode === "docker" ? { ORCIE_AGENT_IMAGE: s.image, ...(s.codexImage ? { ORCIE_CODEX_IMAGE: s.codexImage } : {}) } : {}),
+    // The server reports these in /api/status and refuses to start an agent from an image labelled with another build.
+    ...(d.buildId ? { ORCIE_BUILD: d.buildId, ORCIE_VERSION: d.buildId.split("+")[0]! } : {}),
   };
   const pid = d.spawnServer(env);
   writeFileSync(pidFile(d), `${pid}\n`, { mode: 0o600 });
@@ -226,17 +273,9 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
     if (r.code !== 0) { d.log(`Build failed for ${w}:\n${r.stderr.trim().split("\n").slice(-8).join("\n")}`); return 1; }
   }
   if (mode === "docker") {
-    const r = await d.run("docker", ["build", "-f", "packages/agent/Dockerfile", "-t", DEFAULT_IMAGE, "."], { cwd: d.root, inherit: true });
-    if (r.code !== 0) { d.log("Building the agent image failed (see above)."); return 1; }
-    // A failed browser image does not stop setup: agents work without it, and only turning a browser on needs it.
-    const b = await d.run("docker", ["build", "-f", "packages/browser/Dockerfile", "-t", BROWSER_IMAGE, "."], { cwd: d.root, inherit: true });
-    if (b.code !== 0) d.log("Building the browser image failed (see above). Agents work; an agent's browser will not start until setup builds it.");
-    // P1: the Codex image. A failure does not stop setup: Claude agents work, and OpenAI is simply not offered.
-    const c = await d.run("docker", ["build", "-f", "packages/agent/Dockerfile.codex", "-t", CODEX_IMAGE, "."], { cwd: d.root, inherit: true });
-    // Fails closed (lead on aa2d987): a failed rebuild drops the recorded image, so Codex agents never keep running on an older
-    // image (same tag) without the hardening added since. OpenAI is offered again once a build succeeds.
-    if (c.code !== 0) d.log(`Building the Codex (OpenAI) agent image failed (see above). Claude agents work; OpenAI agents are ${prior?.codexImage ? "no longer" : "not"} offered until setup builds it.`);
-    codexBuilt = c.code === 0;
+    const built = await buildImages(d, prior?.codexImage !== undefined);
+    if (!built.agent) return 1;
+    codexBuilt = built.codex;
     // The key may also be saved later in Settings → AI providers (needs two-step sign-in there); here, on the machine, it doesn't.
     if (codexBuilt && d.signInOpenAI) {
       const haveKey = d.credentials.get("provider", "openai") !== undefined;

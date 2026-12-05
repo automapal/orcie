@@ -288,3 +288,61 @@ describe("setup and OpenAI (P1)", () => {
     expect(await providerCommand(w.deps, ["signin", "grok"])).toBe(1);
   });
 });
+
+describe("up and images from another build (lead on 0.0.37)", () => {
+  const BUILD = "0.0.38+abc1234";
+  /** A world whose docker keeps image labels: `build --label` sets one, `image inspect` reads it, and builds can be made to fail. */
+  function labelled(labels: Record<string, string>, failing: string[] = []) {
+    const builds: string[] = [];
+    const w = world({
+      buildId: BUILD, confirm: async () => false,
+      run: async (cmd, args) => {
+        w.ran.push([cmd, ...args].join(" "));
+        if (cmd === "docker" && args[0] === "image" && args[1] === "inspect") { const v = labels[args.at(-1)!]; return { code: v ? 0 : 1, stdout: `${v ?? ""}\n`, stderr: "" }; }
+        if (cmd === "docker" && args[0] === "build") {
+          const file = args[args.indexOf("-f") + 1]!, tag = args[args.indexOf("-t") + 1]!;
+          builds.push(file);
+          if (failing.includes(file)) return { code: 1, stdout: "", stderr: "" };
+          const l = args[args.indexOf("--label") + 1]!; labels[tag] = l.split("=")[1]!;
+        }
+        return { code: 0, stdout: "1.0.0\n", stderr: "" };
+      },
+    });
+    return { w, builds };
+  }
+  const prepared = async (labels: Record<string, string>, failing: string[] = []) => {
+    const first = labelled({});
+    expect(await setup(first.w.deps)).toBe(0); // records the Codex image
+    await down(first.w.deps);
+    return labelled(labels, failing);
+  };
+  it("setup labels every image it builds with this build, and up passes ORCIE_BUILD and ORCIE_VERSION", async () => {
+    const { w } = labelled({});
+    expect(await setup(w.deps)).toBe(0);
+    for (const f of ["packages/agent/Dockerfile ", "packages/browser/Dockerfile ", "packages/agent/Dockerfile.codex "])
+      expect(w.ran.find((c) => c.includes(`-f ${f}`))).toContain(`--label com.automapal.orcie.version=${BUILD}`);
+    expect(w.spawned.at(-1)).toMatchObject({ ORCIE_BUILD: BUILD, ORCIE_VERSION: "0.0.38" });
+  });
+  it("images from this build: up builds nothing", async () => {
+    const { w, builds } = await prepared({ "orcie-agent:1": BUILD, "orcie-browser:1": BUILD, "orcie-agent-codex:1": BUILD });
+    expect(await up(w.deps)).toBe(0);
+    expect(builds).toEqual([]);
+  });
+  it("an older image: up rebuilds the images, says why, and starts on them", async () => {
+    const { w, builds } = await prepared({ "orcie-agent:1": "0.0.37+55f1450", "orcie-browser:1": BUILD, "orcie-agent-codex:1": BUILD });
+    expect(await up(w.deps)).toBe(0);
+    expect(w.logs.join("\n")).toMatch(/not from this Orcie \(0\.0\.38\+abc1234\): orcie-agent:1\. Rebuilding/);
+    expect(builds).toContain("packages/agent/Dockerfile");
+    expect(w.spawned.at(-1)!["ORCIE_CODEX_IMAGE"]).toBe("orcie-agent-codex:1");
+  });
+  it("fails closed: a failed agent rebuild starts nothing; a failed Codex rebuild drops OpenAI", async () => {
+    const agent = await prepared({ "orcie-agent:1": "0.0.37+55f1450" }, ["packages/agent/Dockerfile"]);
+    expect(await up(agent.w.deps)).toBe(1);
+    expect(agent.w.logs.join("\n")).toMatch(/Run `\.\/orcie setup`/);
+    expect(agent.w.spawned).toHaveLength(0);
+    const codex = await prepared({ "orcie-agent:1": BUILD, "orcie-browser:1": BUILD, "orcie-agent-codex:1": "0.0.37+55f1450" }, ["packages/agent/Dockerfile.codex"]);
+    expect(await up(codex.w.deps)).toBe(0);
+    expect(codex.w.spawned.at(-1)!["ORCIE_CODEX_IMAGE"]).toBeUndefined();
+    expect(readSettings(codex.w.deps)?.codexImage).toBeUndefined();
+  });
+});

@@ -1,3 +1,5 @@
+/** The image label naming the build an image came from (setup and `up` set it; see cli/ops.ts). */
+export const IMAGE_BUILD_LABEL = "com.automapal.orcie.version";
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -49,7 +51,19 @@ export function createAgentContainers(opts: {
   cpus?: number; memoryMb?: number; user?: string;
   /** The browser sidecar's image and seccomp profile; without them no agent gets a browser. */
   browser?: { image: string; seccompProfile: string };
+  /**
+   * This server's build ("<version>+<commit>", from `orcie up`). When set, an image whose build label differs is refused:
+   * an upgrade without setup must not run agents on images that lack the fixes since (lead on 0.0.37).
+   */
+  build?: string;
 }): AgentContainers {
+  const current = new Set<string>(); // images already found to match this build; a rebuild means a server restart (up)
+  const requireBuild = async (image: string) => {
+    if (!opts.build || current.has(image) || !opts.runtime.imageLabel) return;
+    const got = await opts.runtime.imageLabel(image, IMAGE_BUILD_LABEL);
+    if (got !== opts.build) throw new Error(`the agent image ${image.slice(0, 80)} is not from this Orcie; run \`orcie setup\``);
+    current.add(image);
+  };
   const token = (agentId: string) => opts.credentials.get("agent", agentId);
   let limitsFor: (agentId: string) => { cpus: number; memoryMb: number } | undefined = () => undefined;
   let browserFor: (agentId: string) => boolean = () => false;
@@ -95,6 +109,7 @@ export function createAgentContainers(opts: {
       // Refused before anything is made: the provider must be signed in, and have an image (fails closed, never another one's).
       if (!opts.credentials.get("provider", providerId)) throw new Error(`${providerId.slice(0, 40)} is not signed in`);
       const image = imageFor(providerId);
+      await requireBuild(image);
       let t = token(agentId);
       if (!t) { t = randomBytes(32).toString("hex"); opts.credentials.put("agent", agentId, t); }
       const storageDir = join(opts.dataDir, "agents", agentId);
@@ -103,6 +118,7 @@ export function createAgentContainers(opts: {
       const browserDir = join(opts.dataDir, "browser", agentId);
       // The browser sidecar is a Claude agent's only (a Codex agent has no browser tools in P1).
       const browser = opts.browser && providerId === "claude" && browserFor(agentId) ? (mkdirSync(browserDir, { recursive: true, mode: 0o700 }), { ...opts.browser, storageDir: browserDir }) : undefined;
+      if (browser) await requireBuild(browser.image);
       return opts.runtime.ensure({
         ...(browser ? { browser } : {}),
         agentId, image, storageDir, env: { AGENT_TOKEN: t, AGENT_PORT: "7000" },

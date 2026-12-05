@@ -50,3 +50,38 @@ describe("AgentContainers per provider (P1)", () => {
     expect(runtime.specs.get("cody")!.browser).toBeUndefined();
   });
 });
+
+describe("images from another build are refused (lead on 0.0.37)", () => {
+  function withBuild(labels: Record<string, string>) {
+    const dir = mkdtempSync(join(tmpdir(), "acb-"));
+    const credentials = openFileCredentials(dir, "ws");
+    credentials.put("provider", "claude", OAUTH); credentials.put("provider", "openai", OPENAI);
+    const runtime = new FakeRuntime();
+    let asked = 0;
+    (runtime as unknown as { imageLabel: (i: string, k: string) => Promise<string | undefined> }).imageLabel = async (i, k) => { asked++; expect(k).toBe("com.automapal.orcie.version"); return labels[i]; };
+    const c = createAgentContainers({ runtime, credentials, dataDir: dir, image: "orcie-agent:1", images: { openai: "orcie-agent-codex:1" },
+      browser: { image: "orcie-browser:1", seccompProfile: "/x.json" }, build: "0.0.38+abc1234" });
+    c.useProvider((id) => (id === "cody" ? "openai" : "claude"));
+    return { c, runtime, asked: () => asked, browserOn: (on: boolean) => c.useBrowser(() => on) };
+  }
+  it("an image labelled with this build starts; the check is made once per image", async () => {
+    const { c, runtime, asked } = withBuild({ "orcie-agent:1": "0.0.38+abc1234" });
+    await c.ensure("ada"); await c.ensure("ada");
+    expect(runtime.specs.get("ada")!.image).toBe("orcie-agent:1");
+    expect(asked()).toBe(1);
+  });
+  it("an older or unlabelled image starts nothing and says to run orcie setup; so does an older Codex or browser image", async () => {
+    const old = withBuild({ "orcie-agent:1": "0.0.37+55f1450" });
+    await expect(old.c.ensure("ada")).rejects.toThrow(/not from this Orcie; run `orcie setup`/);
+    expect(old.runtime.specs.has("ada")).toBe(false);
+    const none = withBuild({});
+    await expect(none.c.ensure("ada")).rejects.toThrow(/run `orcie setup`/);
+    const codex = withBuild({ "orcie-agent:1": "0.0.38+abc1234", "orcie-agent-codex:1": "0.0.37+55f1450" });
+    await codex.c.ensure("ada");
+    await expect(codex.c.ensure("cody")).rejects.toThrow(/orcie-agent-codex:1 is not from this Orcie/);
+    const browser = withBuild({ "orcie-agent:1": "0.0.38+abc1234", "orcie-browser:1": "0.0.37+55f1450" });
+    browser.browserOn(true);
+    await expect(browser.c.ensure("ada")).rejects.toThrow(/orcie-browser:1 is not from this Orcie/);
+    expect(browser.runtime.specs.has("ada")).toBe(false);
+  });
+});

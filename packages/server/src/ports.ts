@@ -271,6 +271,8 @@ export interface ContainerRuntime {
   /** Stops every container of this workspace (for `down`); returns how many were stopped. Storage stays. */
   stopAll(): Promise<number>;
   setLimits(agentId: string, limits: { cpus: number; memoryMb: number }): Promise<void>;
+  /** One label of a local image; undefined when the image or the label is missing. */
+  imageLabel?(image: string, key: string): Promise<string | undefined>;
   /** The engine's CPUs and memory (Docker Desktop's VM on a Mac); undefined if it cannot be read. */
   engine?(): Promise<{ cpus: number; memoryMb: number } | undefined>;
   logs(agentId: string, tail: number): Promise<string>;
