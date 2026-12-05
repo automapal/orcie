@@ -22,6 +22,17 @@ message SessionBody {
   // The person's state (spec 04 section 1). A pending person sees only this body and sign-out; every
   // other route answers 403 {error: "pending"}. Clients pick the waiting screen from this field.
   string person_state = 8 [(rules) = {allowed: ["pending", "approved", "disabled"], required: true}];
+  // Which optional route groups this server serves. The page calls a group's routes only when its flag
+  // is true; until then those routes answer 501. Absent means every flag is false (older servers).
+  SessionFeatures features = 9;
+}
+
+// Route groups that land after the first release. Each flag turns true in the change that serves it.
+message SessionFeatures {
+  // GET /api/requests and the needs bell (spec 06).
+  bool requests = 1;
+  // /api/files (spec 05).
+  bool files = 2;
 }
 
 // Same body for every locked attempt, whichever scope tripped (spec 04 section 2).

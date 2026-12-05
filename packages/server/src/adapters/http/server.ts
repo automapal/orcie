@@ -987,6 +987,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             personId: me.id, displayName: me.displayName, role: me.role, csrfToken: session!.csrf,
             secondFactorPassed: !isOwner || session!.passed || !required, secondFactorRequired: required, secondFactorEnrolled: isOwner && twofa.enrolled(),
             personState: me.state,
+            // Route groups served here. The page calls one only when its flag is on (no 501s at start-up).
+            features: { requests: false, files: false },
           };
           return send(res, 200, body);
         }
