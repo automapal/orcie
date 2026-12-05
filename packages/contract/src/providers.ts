@@ -44,3 +44,27 @@ export interface ProviderModelsView {
 }
 
 export type ProviderRefusal = "model_not_for_provider" | "provider_fixed" | "provider_not_signed_in";
+
+/**
+ * Signing in to a provider from the web (P1, Settings → Providers).
+ *
+ * PUT /api/providers/:id/credential, owner only, body ProviderCredentialBody -> 200 ProviderView.
+ *   The key is stored in the server's CredentialStore and is never returned, logged, audited or sent to a container (D46): agents'
+ *   model calls go through the server, which adds it. GET /api/providers then shows the provider `ready`. Saving again replaces it.
+ *   Before storing, the server checks the key with one free call to the provider (OpenAI: GET /v1/models).
+ * DELETE /api/providers/:id/credential, owner only -> 204. Signs out: the key is deleted; the provider's agents keep their records
+ *   and their turns are refused with `provider_signed_out` until a key is saved again.
+ *
+ * Refusals (`code`; status 400 unless noted):
+ *   provider_unknown       404  no such provider on this server.
+ *   sign_in_not_here            this provider signs in another way (Claude: `orcie setup` on the server's machine).
+ *   bad_key                     not a key of the expected form (OpenAI: OPENAI_API_KEY_PATTERN). Nothing is sent anywhere.
+ *   key_rejected                the provider refused the key on the check call.
+ *   provider_unreachable   502  the check call failed; nothing was stored.
+ * Only API keys: signing in with a ChatGPT login is not offered until the owner's terms decision (request #7).
+ * The web sends the key once and keeps it nowhere (no storage, no state after the request), and never shows it again.
+ */
+export interface ProviderCredentialBody { readonly apiKey: string }
+export type ProviderCredentialRefusal = "provider_unknown" | "sign_in_not_here" | "bad_key" | "key_rejected" | "provider_unreachable";
+/** An OpenAI API key as the owner pastes it: sk-, then key characters (sk-proj-…, sk-svcacct-… included). */
+export const OPENAI_API_KEY_PATTERN = /^sk-[A-Za-z0-9_-]{20,400}$/;
