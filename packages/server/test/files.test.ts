@@ -19,7 +19,7 @@ afterEach(async () => { await srv.stop(); rmSync(dir, { recursive: true, force: 
 type S = { cookie: string; csrf: string };
 const login = (): Promise<S> => ownerSession(srv.url, dir, false);
 const upload = (s: S, body: Buffer, name?: string, conversationId = "dm-echo", extra: Record<string, string> = {}) =>
-  fetch(`${srv.url}/api/files?conversationId=${conversationId}`, { method: "POST", body,
+  fetch(`${srv.url}/api/files?conversationId=${conversationId}`, { method: "POST", body: new Uint8Array(body),
     headers: { cookie: s.cookie, "x-csrf-token": s.csrf, "content-type": "application/octet-stream", ...(name !== undefined ? { "x-orcie-file-name": encodeURIComponent(name) } : {}), ...extra } });
 const post = (s: S, text: string, attachmentIds: string[], cid = "dm-echo", clientMessageId = `m${Math.random().toString(36).slice(2, 10)}`) =>
   fetch(`${srv.url}/api/conversations/${cid}/messages`, { method: "POST", headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, body: JSON.stringify({ text, clientMessageId, attachmentIds }) });
