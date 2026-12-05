@@ -394,11 +394,39 @@ export interface AuditEvent {
 /** Append-only record of refusals and other security-relevant events (spec 04). */
 /** The activity feed (U11): one line per tool call, holding only what the live activity event shows. */
 export interface ActivityLog {
-  start(e: { callId: string; turnId: string; agentId: string; conversationId: string; tool: string; summary: string }, at: Date): void;
+  /** `argsHash` (a hash of the redacted arguments) lets a retried turn recognise a platform call an earlier attempt made (G4). */
+  start(e: { callId: string; turnId: string; agentId: string; conversationId: string; tool: string; summary: string; argsHash?: string }, at: Date): void;
+  /** Every call logged under a turn, oldest first: what a retried turn's earlier attempts did (G4). */
+  calls(turnId: string): Array<{ tool: string; summary: string; argsHash: string | null; ok: boolean | null }>;
   end(callId: string, ok: boolean, at: Date): void;
   /** Ties every call of a turn to the reply that turn posted (its seq in the conversation). */
   attachReply(turnId: string, replySeq: number): void;
   page(q: { limit: number; before?: number; agentId?: string; conversationId?: string; replySeq?: number }): ActivityEntry[];
+}
+
+/**
+ * A turn in flight (G4, spec 02.7 and 09.4). Written before the provider is called and deleted on every way the turn ends in
+ * this process, so a row found at start-up is a turn a crash or kill interrupted. Keyed by `turnKey`, which every attempt of
+ * the same turn keeps.
+ */
+export interface TurnRow {
+  turnKey: string; agentId: string; conversationId: string;
+  /** The last seq of the batch the turn was handling. */
+  upto: number;
+  /** 1 for the first attempt; a retry stores its number before it calls the provider, so a second kill counts. */
+  attempt: number;
+  /** Tainted from the start or from a mid-turn web call or tool result: set before the next tool call runs. */
+  tainted: boolean;
+  startedAt: string;
+  /** Tokens and actions this batch has been charged so far, across attempts: a retry charges only beyond them. */
+  chargedTokens: number; chargedActions: number;
+}
+export interface TurnLog {
+  begin(r: TurnRow): void;
+  update(turnKey: string, patch: Partial<Pick<TurnRow, "upto" | "attempt" | "tainted" | "chargedTokens" | "chargedActions">>): void;
+  end(turnKey: string): void;
+  /** Rows left by an earlier process, oldest first. */
+  leftover(): TurnRow[];
 }
 
 export interface AuditLog {

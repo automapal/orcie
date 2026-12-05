@@ -13,6 +13,7 @@ import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
 import { FakeProvider, type ScriptedReply } from "../fake-provider.js";
 import { openSqliteSessions } from "../sqlite-sessions.js";
+import { openSqliteTurns } from "../sqlite-turns.js";
 import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
 import { openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { openServerKey } from "../server-key.js";
@@ -109,6 +110,8 @@ export interface ServerOptions {
   readonly googleIdp?: IdentityProvider;
   /** Providers by id. Defaults to the fake provider only. */
   readonly providers?: ProviderRegistry;
+  /** Tests only (with testLogin): replies the built-in fake provider gives first, set before start-up's retries run (G4). */
+  readonly fakeScript?: readonly ScriptedReply[];
   /** Only with testLogin and the default registry: providers added next to the fake one (e2e of the ChatGPT sign-in, D49). */
   readonly testProviders?: readonly AiProvider[];
   /**
@@ -215,6 +218,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const providers = opts.providers ?? (() => { const r = createProviderRegistry(); r.register(defaultFake!);
     if (opts.testLogin) for (const p of opts.testProviders ?? []) r.register(p);
     return r; })();
+  if (opts.testLogin && opts.fakeScript) defaultFake?.script(opts.fakeScript);
   // The echo test agent exists only where the fake provider does; a real setup starts with HR alone (D33).
   const store = openSqliteStore(opts.dataDir, clock, workspaceId, { seedEcho: providers.ids().includes("fake") });
   const pending = new Set<Promise<void>>();
@@ -289,6 +293,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
   }));
   const activity = openSqliteActivity(opts.dataDir, workspaceId);
+  const turns = openSqliteTurns(opts.dataDir, workspaceId);
   const twofaStore = openSqliteTwoFactor(opts.dataDir, workspaceId);
   // One server key for 2FA and the vault; each derives its own key from it (D36).
   const serverKey = openServerKey({ dataDir: opts.dataDir, ...(opts.serverKeyPath ? { path: opts.serverKeyPath } : {}), ...(opts.serverKey ? { envKey: opts.serverKey } : {}), ...(opts.repoDir ? { repoDir: opts.repoDir } : {}) });
@@ -483,7 +488,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   })().catch((e: unknown) => { console.error("provider sign-in check failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => { checking = undefined; }));
   const providerPoll = setInterval(() => { void checkProviders(); }, 3000);
   providerPoll.unref();
-  const router = createRouter({ store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, reminders, control, activity, providerSignedOut,
+  const router = createRouter({ store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, reminders, control, activity, turns, providerSignedOut,
     // V 1b (07.3): every grantable secret, opened as each turn starts; a vault error fails the turn rather than skip redaction.
     redactionFor: (id) => vault?.redactionSecrets(id) ?? [],
     containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
@@ -492,6 +497,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const reminderTimer = setInterval(() => { fireDue(); try { refreshRequests(); } catch (e) { console.error("requests check failed:", e instanceof Error ? e.message : "unknown error"); } try { router.tick(); } catch (e) { console.error("limits check failed:", e instanceof Error ? e.message : "unknown error"); } }, 5000);
   reminderTimer.unref();
   fireDue(); // reminders that fell due while the server was down
+  router.recover(); // G4: turns a restart interrupted are retried (at most twice) or given up with a notice
   const registry = createRouteRegistry();
   for (const p of M1_ROUTES) registry.register(p);
   registry.register(LOCAL_SIGNIN);
@@ -1977,6 +1983,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       requests.close();
       control.close();
       activity.close();
+      turns.close();
     },
   };
 }

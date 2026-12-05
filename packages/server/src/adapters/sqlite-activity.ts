@@ -21,6 +21,7 @@ export function openSqliteActivity(dataDir: string, workspaceId: string): Activi
   const cols = (db.prepare("PRAGMA table_info(activity_log)").all() as Array<{ name: string }>).map((c) => c.name);
   if (!cols.includes("turn_id")) db.exec("ALTER TABLE activity_log ADD COLUMN turn_id TEXT");
   if (!cols.includes("reply_seq")) db.exec("ALTER TABLE activity_log ADD COLUMN reply_seq INTEGER");
+  if (!cols.includes("args_hash")) db.exec("ALTER TABLE activity_log ADD COLUMN args_hash TEXT");
   let inserts = 0;
   const prune = (now: Date) => {
     const cutoff = new Date(now.getTime() - ACTIVITY_RETENTION_DAYS * 86_400_000).toISOString();
@@ -31,9 +32,13 @@ export function openSqliteActivity(dataDir: string, workspaceId: string): Activi
   type Row = { id: number; agent_id: string; conversation_id: string; tool: string; summary: string; started_at: string; ended_at: string | null; ok: number | null; reply_seq: number | null };
   return {
     start(e, at) {
-      db.prepare("INSERT INTO activity_log (workspace_id, call_id, turn_id, agent_id, conversation_id, tool, summary, started_at) VALUES (?,?,?,?,?,?,?,?)")
-        .run(workspaceId, e.callId, e.turnId, e.agentId, e.conversationId, e.tool.slice(0, 64), e.summary.slice(0, 200), at.toISOString());
+      db.prepare("INSERT INTO activity_log (workspace_id, call_id, turn_id, agent_id, conversation_id, tool, summary, started_at, args_hash) VALUES (?,?,?,?,?,?,?,?,?)")
+        .run(workspaceId, e.callId, e.turnId, e.agentId, e.conversationId, e.tool.slice(0, 64), e.summary.slice(0, 200), at.toISOString(), e.argsHash ?? null);
       if (++inserts % 200 === 1) prune(at);
+    },
+    calls(turnId) {
+      return (db.prepare("SELECT tool, summary, args_hash, ok FROM activity_log WHERE workspace_id=? AND turn_id=? ORDER BY id").all(workspaceId, turnId) as Array<{ tool: string; summary: string; args_hash: string | null; ok: number | null }>)
+        .map((r) => ({ tool: r.tool, summary: r.summary, argsHash: r.args_hash, ok: r.ok === null ? null : r.ok === 1 }));
     },
     end(callId, ok, at) {
       db.prepare("UPDATE activity_log SET ended_at=?, ok=? WHERE workspace_id=? AND call_id=? AND ended_at IS NULL").run(at.toISOString(), ok ? 1 : 0, workspaceId, callId);
