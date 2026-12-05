@@ -1,7 +1,7 @@
 // The owner's live view of an agent's browser (spec 07.1, agent-browser B3): watch, take control, hand back with a note, type
 // into the focused field (phones have no keyboard on the live view), restart. Live view first; screenshots when it fails.
 // Owner only; the server checks everything again. Page title, host and help reason are untrusted text, shown as plain text.
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from "react";
 import { Api, ApiError, SignedOutError } from "../api";
 import { BROWSER_LIMITS, type BrowserState, type BrowserView } from "../contract";
 import { Icon } from "../Icons";
@@ -21,6 +21,29 @@ export interface BrowserPanelProps {
   liveDeps?: LiveDeps;
   /** Quiet time before an idle session collapses (two of the server's ~2 s checks). */
   quietMs?: number;
+}
+
+/** Where the floating view sits: px from the viewport's left and bottom edges. Kept for the page's life, never stored. */
+export interface PipSpot { readonly left: number; readonly bottom: number }
+let lastSpot: PipSpot | undefined;
+export function resetPipSpot(): void { lastSpot = undefined; }
+const EDGE = 8; // never closer than this to a viewport edge
+const STEP = 24; // one arrow-key move
+
+/** Keeps the whole view on screen. */
+export function clampSpot(s: PipSpot, w: number, h: number, vw: number, vh: number): PipSpot {
+  const left = Math.min(Math.max(EDGE, s.left), Math.max(EDGE, vw - w - EDGE));
+  const bottom = Math.min(Math.max(EDGE, s.bottom), Math.max(EDGE, vh - h - EDGE));
+  return { left: Math.round(left), bottom: Math.round(bottom) };
+}
+
+/** First place: the bottom left of the conversation, just above the message box, so typing is never covered. */
+function firstSpot(el: HTMLElement): PipSpot {
+  const main = el.closest("main") ?? document.body;
+  const box = main.querySelector(".mbox");
+  const left = main.getBoundingClientRect().left + 16;
+  const above = box ? box.getBoundingClientRect().top : window.innerHeight;
+  return { left, bottom: window.innerHeight - above + 12 };
 }
 
 function errorText(e: unknown, name: string): string {
@@ -46,6 +69,9 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
   const [confirmRestart, setConfirmRestart] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [ended, setEnded] = useState(false);
+  const [spot, setSpot] = useState<PipSpot | undefined>(lastSpot);
+  const box = useRef<HTMLElement>(null);
+  const drag = useRef<{ id: number; x: number; y: number; from: PipSpot } | undefined>(undefined);
   const target = useRef<HTMLDivElement>(null);
   const handle = useRef<LiveHandle | undefined>(undefined);
 
@@ -112,6 +138,44 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
     return act(() => api.browserType(agentId, text, enter), () => setText(""));
   };
 
+  // Picture in picture (the owner's choice): the view floats over the conversation and can be dragged by its header.
+  const place = useCallback((s: PipSpot) => {
+    const el = box.current;
+    const r = el?.getBoundingClientRect();
+    const next = clampSpot(s, r?.width ?? 0, r?.height ?? 0, window.innerWidth, window.innerHeight);
+    lastSpot = next; setSpot(next);
+  }, []);
+  useLayoutEffect(() => { if (!spot && box.current) place(firstSpot(box.current)); }, [spot, place]);
+  useEffect(() => {
+    const onResize = () => { if (lastSpot) place(lastSpot); };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [place]);
+  const grab = (e: PointerEvent<HTMLElement>) => {
+    if (expanded || !spot || e.button !== 0 || (e.target as HTMLElement).closest("button:not(.bp-grip), a, input")) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, from: spot };
+  };
+  const move = (e: PointerEvent<HTMLElement>) => {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    place({ left: d.from.left + (e.clientX - d.x), bottom: d.from.bottom - (e.clientY - d.y) });
+  };
+  const drop = (e: PointerEvent<HTMLElement>) => { if (drag.current?.id === e.pointerId) drag.current = undefined; };
+  const nudge = (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (!spot) return;
+    const d = { ArrowLeft: [-STEP, 0], ArrowRight: [STEP, 0], ArrowUp: [0, STEP], ArrowDown: [0, -STEP] }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    place({ left: spot.left + d[0]!, bottom: spot.bottom + d[1]! });
+  };
+  const floatStyle = expanded || !spot ? undefined : { left: `${spot.left}px`, bottom: `${spot.bottom}px` };
+  const grip = (
+    <button type="button" className="bp-icon bp-grip" data-testid="browser-move" onKeyDown={nudge} aria-label="Move the browser view: arrow keys, or drag its top bar" title="Drag to move">
+      <span aria-hidden="true">{"\u283F"}</span></button>
+  );
+
   const page = [state?.title, state?.host].filter(Boolean).join(" · ");
   // Without two-step sign-in the view never connects: say what's wrong instead of "Connecting" (commander on #116).
   const holderText = !twoFactorOk ? "Needs two-step sign-in" : !state ? "Connecting" : owner ? "You have control" : state.helpPending ? `${agentName} needs your help` : `${agentName} has control`;
@@ -119,8 +183,9 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
 
   if (ended) {
     return (
-      <section className="browser-panel ended" data-testid="browser-panel" aria-label={`${agentName}'s browser`}>
-        <p className="bp-ended" data-testid="browser-ended">
+      <section ref={box} className="browser-panel pip ended" style={floatStyle} data-testid="browser-panel" aria-label={`${agentName}'s browser`}>
+        <p className="bp-ended" data-testid="browser-ended" onPointerDown={grab} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop}>
+          {grip}
           <Icon name="browser" /> <span>Browser session ended{state?.host ? `, ${state.host}` : ""}</span>
           <button type="button" className="link" onClick={() => setEnded(false)}>Show again</button>
           <button type="button" className="bp-icon" data-testid="browser-close" onClick={onClose} aria-label="Close the browser view" title="Close"><Icon name="close" /></button>
@@ -130,8 +195,9 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
   }
 
   return (
-    <section className={`browser-panel${expanded ? " max" : ""}${owner ? " owner" : ""}`} data-testid="browser-panel" aria-label={`${agentName}'s browser`}>
-      <header className="bp-head">
+    <section ref={box} className={`browser-panel${expanded ? " max" : " pip"}${owner ? " owner" : ""}`} style={floatStyle} data-testid="browser-panel" aria-label={`${agentName}'s browser`}>
+      <header className="bp-head" data-testid="browser-head" onPointerDown={grab} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop}>
+        {expanded ? null : grip}
         <span className={`bp-holder${owner ? " owner" : state?.helpPending ? " help" : ""}`} data-testid="browser-holder" role="status">{holderText}</span>
         <span className="bp-page" data-testid="browser-page" title={page}>{page || (running || !twoFactorOk ? "" : "Starting…")}</span>
         <span className={`bp-mode ${twoFactorOk ? live.kind : "off"}`} data-testid="browser-mode">{mode}</span>
