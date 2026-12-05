@@ -240,7 +240,7 @@ describe("Root", () => {
     fireEvent.click(screen.getByTestId("recovery-saved"));
     fireEvent.click(screen.getByTestId("twofa-done"));
     await waitFor(() => expect(screen.queryByTestId("recovery-codes")).toBeNull());
-    window.history.replaceState({}, "", "/");
+    expect(window.location.pathname).toBe("/"); // Continue goes Home, so a phone shows the sidebar again
   });
   it("a second Start asks the server for a new secret and shows that one", async () => {
     const secrets = ["AAAAAAAAAAAAAAAA", "BBBBBBBBBBBBBBBB"];

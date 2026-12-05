@@ -680,7 +680,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
           twoFactor?.enrolled && !codesUp
             ? <p className="notice">Two-factor is already on for your account.</p>
             : onTwoFactorDone
-              ? <EnrollScreen api={api} required={false} embedded onDone={onTwoFactorDone} onCodes={() => setCodesUp(true)} onCancel={goHome} onSignedOut={goSignedOut} />
+              ? <EnrollScreen api={api} required={false} embedded onDone={() => { window.history.replaceState({}, "", formatLocation({ kind: "home" })); onTwoFactorDone(); }} onCodes={() => setCodesUp(true)} onCancel={goHome} onSignedOut={goSignedOut} />
               : null
         ) : null}
         {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} web={profileAgent.web} browser={profileAgent.browser} browserAllowed={profileAgent.kind !== "external" && agentRole(profileAgent) !== "hr"} onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
