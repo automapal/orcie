@@ -74,3 +74,26 @@ export type BrowserRefusal = "browser_off" | "browser_down" | "not_holding" | "b
 // D45: allowed in a tainted turn, but then the reason is dropped everywhere (message, sidecar, `helpReason`, audit): the owner
 // sees only "<agent> needs help in its browser on <host>". One pending request per agent; at most 6 a day reach the owner, then
 // the tool error `help_limit`. Audited `browser.help`, detail "tainted" for a tainted turn.
+
+/**
+ * The live view's RFB allow-lists (lead's ruling on #71, QA's list): the server's RfbClientFilter and the page's RfbInputGate
+ * both import these, so the two never drift apart.
+ *
+ * Encodings the page may ask for in SetEncodings; every other number is dropped, including ones not seen yet. None of these
+ * decoders draws through a data: URL (CSP img-src 'self'): Tight, TightPNG, JPEG and H.264 are out, and so is every JPEG
+ * quality level. ZRLE stands in for Tight. Pseudo-encodings that would make noVNC send a message type not in RFB_CLIENT_TYPES
+ * (fence, XVP, QEMU keys and LEDs, extended clipboard, extended mouse buttons) are out too.
+ * - Raw 0, CopyRect 1, RRE 2, Hextile 5, Zlib 6, ZRLE 16;
+ * - DesktopSize -223, LastRect -224, Cursor -239, DesktopName -307, ExtendedDesktopSize -308 (its SetDesktopSize, type 251, is
+ *   never sent: the page never asks noVNC to resize the remote screen), ContinuousUpdates -313, compression level 0-9 (-256..-247).
+ */
+export const RFB_ALLOWED_ENCODINGS: readonly number[] = [0, 1, 2, 5, 6, 16, -223, -224, -239, -307, -308, -313,
+  -256, -255, -254, -253, -252, -251, -250, -249, -248, -247];
+/** Kept when a SetEncodings would otherwise be empty, so the view always has one encoding. */
+export const RFB_FALLBACK_ENCODING = 0;
+/**
+ * RFB client message types the page may send: SetPixelFormat 0, SetEncodings 2, FramebufferUpdateRequest 3, KeyEvent 4,
+ * PointerEvent 5 (the plain 6-byte form only), ClientCutText 6 (non-negative length), EnableContinuousUpdates 150. RFB messages
+ * carry no length, so any other type cannot be skipped: the view ends.
+ */
+export const RFB_CLIENT_TYPES: readonly number[] = [0, 2, 3, 4, 5, 6, 150];

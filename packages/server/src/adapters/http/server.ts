@@ -37,7 +37,7 @@ import { PROVIDERS, defaultModel } from "@orcie/contract";
 import { PROVIDER_FIXED, checkModelFor, crossProviderModels, providerNotSignedIn, touchesProvider } from "../../domain/provider-models.js";
 import { BROWSER_LIMITS, BROWSER_LIVE_REPLACED, type BrowserHolder, type BrowserState } from "@orcie/contract";
 import { acceptUpgrade, refuseUpgrade, type WsConn } from "./ws.js";
-import { RfbClientFilter } from "../../domain/rfb-filter.js";
+import { RfbClientFilter, RfbRefused } from "../../domain/rfb-filter.js";
 import { AGENT_MODELS, WEB_MEMORY_MB, AGENT_NAME_PATTERN, PROFILE_LIMITS, EXTERNAL_BASE, EXTERNAL_LIMITS, PEER_LIMITS } from "@orcie/contract";
 import { agentNameKey, isReservedAgentName, parseAddMember, parseCreateAgent, parseCreateRoom, parseUpdateAgent, parseUpdateRoom } from "../../domain/agents.js";
 import { createToolHandlers, type BrowserHelp } from "../../domain/agent-tools.js";
@@ -1943,7 +1943,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       pipe.onEnd(() => ws.close(1011));
       pipe.onData((d) => ws.send(d));
       ws.onMessage = (d) => {
-        try { const out = filter.push(d); if (out.length) pipe.write(out); } catch { ws.close(1008); }
+        try { const out = filter.push(d); if (out.length) pipe.write(out); }
+        catch (e) {
+          // Never resynced (lead on #71): the view ends, held keys are let go (stop), and the reason is audited. RfbRefused texts
+          // are the filter's own fixed strings; nothing from the page's bytes but a message type number.
+          audit.record({ kind: "browser.live_refused", agentId: a.id, detail: e instanceof RfbRefused ? e.message.slice(0, 60) : "error" }, clock.now());
+          ws.close(1008);
+        }
       };
     })().catch(() => refuseUpgrade(sock, 500));
   });

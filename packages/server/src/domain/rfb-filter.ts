@@ -4,32 +4,30 @@
 // holds control; otherwise they are dropped, so the page's own state is never trusted. Any message type not listed here, a
 // malformed handshake or an oversized clipboard ends the connection (RFC 6143 section 7).
 
+import { RFB_ALLOWED_ENCODINGS, RFB_CLIENT_TYPES, RFB_FALLBACK_ENCODING } from "@orcie/contract";
+
 export class RfbRefused extends Error {}
 
 const CUT_MAX = 256 * 1024;
 
 /**
- * Encodings the page may not ask for, so the sidecar never sends a frame the page would have to draw from a data: URL, which our
- * CSP (img-src 'self') blocks (QA on #64 at 25287b2). noVNC draws Tight JPEG and TightPNG rects through img.src = "data:...".
- * Without a JPEG quality level, Tight sends no JPEG (RFC 6143 7.7.6; libvncserver's tight encoder), so Tight itself stays.
- * - TightPNG (-260);
- * - JPEG quality level 0-9 (-32..-23), fine-grained quality (-512..-412) and chroma subsampling (-768..-763).
+ * SetEncodings with only the encodings on RFB_ALLOWED_ENCODINGS (contract browser.ts: the one list the page's gate uses too),
+ * in the page's order; Raw if nothing allowed is left. An allow-list, not a deny-list (lead's ruling on #71): a number noVNC or
+ * libvncserver adds later is dropped until someone checks it. The same buffer when nothing is dropped.
  */
-export function refusedEncoding(e: number): boolean {
-  return e === -260 || (e >= -32 && e <= -23) || (e >= -512 && e <= -412) || (e >= -768 && e <= -763);
-}
-
-/** SetEncodings without the refused encodings; the same buffer when there is nothing to drop. */
 function filterEncodings(msg: Buffer): Buffer {
   const n = msg.readUInt16BE(2);
   const keep: number[] = [];
-  for (let i = 0; i < n; i++) { const e = msg.readInt32BE(4 + 4 * i); if (!refusedEncoding(e)) keep.push(e); }
+  for (let i = 0; i < n; i++) { const e = msg.readInt32BE(4 + 4 * i); if (ALLOWED.has(e)) keep.push(e); }
   if (keep.length === n) return msg;
+  if (keep.length === 0) keep.push(RFB_FALLBACK_ENCODING);
   const out = Buffer.alloc(4 + 4 * keep.length);
   out[0] = 2; out.writeUInt16BE(keep.length, 2);
   keep.forEach((e, i) => out.writeInt32BE(e, 4 + 4 * i));
   return out;
 }
+const ALLOWED = new Set(RFB_ALLOWED_ENCODINGS);
+const CLIENT_TYPES = new Set(RFB_CLIENT_TYPES);
 
 export class RfbClientFilter {
   private buf: Buffer = Buffer.alloc(0);
@@ -101,6 +99,7 @@ export class RfbClientFilter {
 
   /** The whole length of the message at the start of `b`, undefined until enough bytes are there to know it. */
   private messageLength(b: Buffer): number | undefined {
+    if (!CLIENT_TYPES.has(b[0]!)) throw new RfbRefused(`message type ${b[0]}`); // no length to skip it by: end the view
     switch (b[0]) {
       case 0: return 20; // SetPixelFormat
       case 2: { // SetEncodings
@@ -111,7 +110,11 @@ export class RfbClientFilter {
       }
       case 3: return 10; // FramebufferUpdateRequest
       case 4: return 8; // KeyEvent
-      case 5: return 6; // PointerEvent
+      case 5: { // PointerEvent; bit 7 of the mask marks the 7-byte extended form, never asked for (-316 is not allowed)
+        if (b.length < 2) return undefined;
+        if (b[1]! & 0x80) throw new RfbRefused("extended pointer event");
+        return 6;
+      }
       case 6: { // ClientCutText
         if (b.length < 8) return undefined;
         const n = b.readInt32BE(4);
