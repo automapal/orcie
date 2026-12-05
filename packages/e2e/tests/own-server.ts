@@ -7,7 +7,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { expect, request as pwRequest, type APIRequestContext } from "@playwright/test";
+import { expect, request as pwRequest, type APIRequestContext, type Cookie } from "@playwright/test";
 import { CSRF } from "./helpers";
 
 const ROOT = path.resolve(__dirname, "../../..");
@@ -33,8 +33,11 @@ export interface OwnServer {
   control(method: string, route: string, body?: unknown): Promise<{ status: number; body: string }>;
   /** Moves the server's test clock; the 2FA codes follow it. */
   advance(ms: number): Promise<void>;
-  /** A request context signed in as the owner with 2FA passed (enrolled on the first call), and its CSRF token. */
-  owner(): Promise<{ request: APIRequestContext; csrf: string }>;
+  /**
+   * A request context signed in as the owner with 2FA passed (enrolled on the first call), its CSRF token, and its cookies, for a
+   * page: `await page.context().addCookies(cookies)` gives a browser page the same owner session.
+   */
+  owner(): Promise<{ request: APIRequestContext; csrf: string; cookies: Cookie[] }>;
 }
 
 export function ownServer(workspace: string, extraEnv: Record<string, string> = {}): OwnServer {
@@ -84,7 +87,7 @@ export function ownServer(workspace: string, extraEnv: Record<string, string> = 
         expect((await request.post("/api/2fa/verify", { data: { code: totp(s.secret, now) }, headers: h })).status()).toBeLessThan(300);
       }
       await advance(30_000); // each code step is used once
-      return { request, csrf: await csrf() };
+      return { request, csrf: await csrf(), cookies: (await request.storageState()).cookies };
     },
   };
 }
