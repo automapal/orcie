@@ -8,7 +8,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FILE_LIMITS, FILE_URL_PATTERN } from "@orcie/contract";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { cleanFileName, contentDisposition, detectType } from "../src/domain/files.js";
+import { cleanFileName, contentDisposition, detectType, UPLOAD_DRAIN_BYTES, uploadBudget } from "../src/domain/files.js";
+import { openFileDisk } from "../src/adapters/file-disk.js";
+import { PassThrough } from "node:stream";
 import { ownerSession } from "./browser-auth.js";
 
 let dir: string; let srv: RunningServer;
@@ -211,5 +213,71 @@ describe("G5 files: pure rules", () => {
     expect(contentDisposition("attachment", "a\"b;c.txt")).toBe(`attachment; filename="ab;c.txt"; filename*=UTF-8''a%22b%3Bc.txt`);
     expect(contentDisposition("inline", "ü")).toBe(`inline; filename="file"; filename*=UTF-8''%C3%BC`);
     expect(readFileSync).toBeDefined();
+  });
+});
+
+/** Streams `total` bytes in 1 MB chunks (declared length or chunked); resolves with the status (or -1) and the bytes the client
+ *  had written when the server ended the connection (the socket's close: a request's own close fires when the answer ends). */
+function bigUpload(base: string, s: { cookie: string; csrf: string }, total: number, declare: boolean) {
+  return new Promise<{ status: number; written: number }>((done) => {
+    const u = new URL(`${base}/api/files?conversationId=dm-echo`);
+    const headers: Record<string, string> = { cookie: s.cookie, "x-csrf-token": s.csrf, connection: "keep-alive", ...(declare ? { "content-length": String(total) } : { "transfer-encoding": "chunked" }) };
+    let status = -1; let written = 0; let ended = false;
+    const rq = request(u, { method: "POST", headers, agent: false }, (res) => { status = res.statusCode ?? -1; res.resume(); });
+    rq.on("error", () => undefined);
+    rq.on("socket", (sock) => sock.on("close", () => { if (!ended) { ended = true; done({ status, written }); } }));
+    const chunk = Buffer.alloc(1024 * 1024, 0x61);
+    const pump = () => { while (written < total && !rq.destroyed && !(rq.socket?.destroyed)) { written += chunk.length; if (!rq.write(chunk)) { rq.once("drain", pump); return; } } if (written >= total) rq.end(); };
+    pump();
+  });
+}
+
+describe("G5 files: refused uploads and the instance total (#83, #84)", () => {
+  it("#83: a refused upload is answered, then cut off; a 200 MB one is not read in full", async () => {
+    const s = await login();
+    const total = 200 * 1024 * 1024;
+    for (const declare of [false, true]) {
+      const r = await bigUpload(srv.url, s, total, declare);
+      expect(r.status, `declared=${declare}: the client sees the refusal before the connection ends`).toBe(413);
+      // what the client got written before the server cut it: 25 MB (or nothing, when declared) plus the drain cap and socket buffers
+      expect(r.written, `declared=${declare}`).toBeLessThan(FILE_LIMITS.maxBytes + UPLOAD_DRAIN_BYTES + 32 * 1024 * 1024);
+    }
+    expect(stored()).toEqual([]);
+    const ok = await upload(s, PNG, "after.png"); // the server is fine afterwards
+    expect(ok.status).toBe(201);
+  }, 60_000);
+
+  it("#84: uploads in progress count against the instance total, so parallel ones cannot together pass it", () => {
+    let stored = 0;
+    const b = uploadBudget(100, () => stored);
+    const one = b.start(), two = b.start();
+    expect(one.take(60)).toBe(true);
+    expect(two.take(30)).toBe(true);
+    expect(two.take(20)).toBe(false); // 60 + 30 + 20 > 100, though each alone fits
+    expect(b.inProgress()).toBe(90);
+    stored += 60; one.release(); // committed: its bytes move from in-progress to stored
+    expect(b.inProgress()).toBe(30);
+    expect(two.take(10)).toBe(true);
+    expect(two.take(1)).toBe(false);
+    two.release(); two.release(); // twice is harmless
+    expect(b.inProgress()).toBe(0);
+    expect(two.take(1)).toBe(false); // a released claim takes nothing more
+    expect(b.start().take(40)).toBe(true);
+  });
+
+  it("#84: two uploads streaming at once against one budget: one is refused disk_quota, nothing partial is kept", async () => {
+    const disk = openFileDisk(dir);
+    const b = uploadBudget(30, () => 0);
+    // `complete`, as on a real request whose body arrived in full (file-disk treats a close without it as aborted)
+    const a = Object.assign(new PassThrough(), { complete: true }), c = Object.assign(new PassThrough(), { complete: true });
+    const ca = b.start(), cc = b.start();
+    const ra = disk.receive(a, { maxBytes: 1000, take: ca.take }), rc = disk.receive(c, { maxBytes: 1000, take: cc.take });
+    a.write(Buffer.alloc(10)); c.write(Buffer.alloc(10)); a.write(Buffer.alloc(10)); c.write(Buffer.alloc(10)); a.end(); c.end();
+    const [ga, gc] = await Promise.all([ra, rc]);
+    expect(ga.ok).toBe(true);
+    expect(gc).toEqual({ ok: false, code: "disk_quota" });
+    if (ga.ok) disk.discard(ga.tmp);
+    // the refused one's temporary file is gone too, even though it was refused while the file was still being opened
+    await expect.poll(() => readdirSync(join(dir, "files"))).toEqual([]);
   });
 });
