@@ -10,7 +10,7 @@ import { Writable } from "node:stream";
 import { createClaudeProvider } from "../adapters/claude-provider.js";
 import { createDockerRuntime } from "../adapters/docker-runtime.js";
 import { openFileCredentials } from "../adapters/file-credentials.js";
-import { down, logFile, printStatus, providerCommand, setup, up, validPort, type Deps } from "./ops.js";
+import { down, imagesCommand, logFile, namespaceFor, printStatus, providerCommand, setup, up, validPort, type Deps } from "./ops.js";
 
 // The server always starts from this checkout, whatever folder the shell is in (spec 09.1).
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
@@ -20,7 +20,13 @@ const prefix = process.env["ORCIE_PREFIX"]; // reserved for a second isolated st
 void prefix;
 
 const credentials = openFileCredentials(dataDir, workspaceId);
-const runtime = createDockerRuntime({ workspaceId });
+// D48: this install's Docker namespace, never the shared workspace id, so `down` (stopAll) can't reach another install's
+// containers, not even on the first run after an upgrade (before `up` has written the namespace into the settings).
+const dockerNamespace = (() => {
+  try { const j = JSON.parse(readFileSync(join(dataDir, "settings.json"), "utf8")) as { dockerNamespace?: unknown }; if (typeof j.dockerNamespace === "string" && /^[a-z0-9]{1,40}$/.test(j.dockerNamespace)) return j.dockerNamespace; } catch { /* none yet */ }
+  return namespaceFor(dataDir);
+})();
+const runtime = createDockerRuntime({ workspaceId: dockerNamespace });
 
 async function http(method: "GET" | "POST", url: string, headers: Record<string, string> = {}) {
   try {
@@ -118,8 +124,9 @@ const run = async (): Promise<number> => {
     case "down": return down(deps);
     case "status": return printStatus(deps);
     case "provider": return providerCommand(deps, rest);
+    case "images": return imagesCommand(deps, rest);
     default:
-      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | down | status | provider list|signin claude [--paste]|signin openai|remove claude|openai");
+      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | down | status | provider list|signin claude [--paste]|signin openai|remove claude|openai | images [list|prune]");
       return cmd === undefined || cmd === "help" ? 0 : 1;
   }
 };

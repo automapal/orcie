@@ -17,7 +17,8 @@ Usage: ./orcie <command>
   status                                        show what is running
   signin                                        print a fresh one-time sign-in link
   2fa-reset                                     lost phone: remove the owner's 2FA and sign out everywhere
-  provider list | signin claude [--paste] | remove claude
+  provider list | signin claude [--paste] | signin openai | remove claude|openai
+  images [list | prune]                         list Orcie's images; prune removes other builds' (never one in use)
   version                                       show which version this is
   help                                          this text
 USAGE
@@ -31,7 +32,7 @@ case "$cmd" in
     if [ -f RELEASE ]; then v=$(sed -n 1p RELEASE); c=$(sed -n 2p RELEASE); echo "orcie $v${c:+ (built from ${c:0:7})}"
     else echo "orcie dev ($(git rev-parse --short HEAD 2>/dev/null || echo unknown))"; fi
     exit 0 ;;
-  setup|up|down|status|signin|2fa-reset|provider) ;;
+  setup|up|down|status|signin|2fa-reset|provider|images) ;;
   *) echo "orcie: unknown command '$cmd'" >&2; usage >&2; exit 2 ;;
 esac
 

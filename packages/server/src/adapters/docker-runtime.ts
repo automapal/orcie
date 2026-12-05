@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { execFile, spawn as nodeSpawn } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -210,6 +211,30 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
 
   return {
     inspect,
+    async removeLegacy(oldNamespace: string, dataDir: string) {
+      if (!isValidId(oldNamespace) || oldNamespace === opts.workspaceId) return [];
+      const root = (() => { try { return realpathSync(dataDir); } catch { return dataDir; } })().replace(/\/+$/, "") + "/";
+      const r = await exec(["ps", "--all", "--filter", `label=${WORKSPACE_LABEL}=${oldNamespace}`, "--format", "{{.ID}}"]);
+      if (r.code !== 0) return [];
+      const removed: string[] = [];
+      for (const id of r.stdout.split("\n").map((x) => x.trim()).filter((x) => /^[a-f0-9]{12,64}$/.test(x))) {
+        const i = await exec(["container", "inspect", "--format", `{{index .Config.Labels "${WORKSPACE_LABEL}"}}|{{.Name}}|{{range .Mounts}}{{.Type}}={{if eq .Type "volume"}}{{.Name}}{{else}}{{.Source}}{{end}}\t{{end}}`, id]);
+        if (i.code !== 0) continue;
+        const [lab, name = "", mounts = ""] = i.stdout.trim().split("|");
+        const sources = mounts.split("\t").filter(Boolean);
+        // Ours only if labelled with the old namespace, named under it, and every mount is inside this data folder.
+        if (lab !== oldNamespace || !name.replace(/^\//, "").startsWith(`automapal-orcie-${oldNamespace.toLowerCase()}-`)) continue;
+        // A bind mount must be inside this data folder; a named volume (the browser socket) must be one of the old namespace's.
+        const inside = (m: string) => {
+          const [type, ...rest] = m.split("="); const v = rest.join("=");
+          if (type === "volume") return v.startsWith(`automapal-orcie-${oldNamespace.toLowerCase()}-`);
+          return type === "bind" && (v.replace(/\/+$/, "") + "/").startsWith(root);
+        };
+        if (!sources.some((m) => m.startsWith("bind=")) || !sources.every(inside)) continue;
+        if ((await exec(["rm", "--force", id])).code === 0) removed.push(name.replace(/^\//, ""));
+      }
+      return removed;
+    },
     async imageLabel(image: string, key: string) {
       if (!/^[A-Za-z0-9][A-Za-z0-9._\/:@-]{0,254}$/.test(image) || !/^[a-z0-9.-]{1,100}$/.test(key)) throw new Error("invalid image or label");
       const r = await exec(["image", "inspect", "--format", `{{ index .Config.Labels "${key}" }}`, image]);

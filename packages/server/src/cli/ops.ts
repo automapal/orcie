@@ -1,6 +1,7 @@
 // The operator commands (spec 09.1): setup, up, down, status, provider. All side effects go through `Deps`, so the flows are
 // tested with fakes and the real wiring in orcie.ts stays thin. Nothing here uses sudo or deletes anything.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ContainerRuntime, CredentialStore } from "../ports.js";
 
@@ -11,6 +12,11 @@ export interface Settings {
   readonly mode: "docker" | "fake";
   readonly image: string;
   readonly model: string;
+  /**
+   * D48: this install's Docker namespace (container names, the workspace label, the browser network, stopAll's scope). A hash
+   * of the data folder, kept here once made, so two installs on one machine never touch each other's containers.
+   */
+  readonly dockerNamespace?: string;
   /** P1: the Codex agent image, once setup has built it. Only then does the server offer OpenAI (ORCIE_CODEX_IMAGE). */
   readonly codexImage?: string;
 }
@@ -45,10 +51,35 @@ export interface Deps {
 }
 
 export const DEFAULT_PORT = 8088;
-export const DEFAULT_IMAGE = "orcie-agent:1";
+export const DEFAULT_IMAGE = "orcie-agent:1"; // the default agent image as settings record it (D48: the tag is by build)
 /** The browser sidecar's image (agent-browser B2), built next to the agent's; used only for agents with their browser on. */
 export const BROWSER_IMAGE = "orcie-browser:1";
 export const CODEX_IMAGE = "orcie-agent-codex:1";
+
+/**
+ * D48: images are tagged by build, not by install (`orcie-agent:<tag>`), so installs on one build share them and installs on
+ * different builds never relabel each other's. The tag is the build id with `+` as `-` (a Docker tag can't hold `+`); the
+ * full id stays in the D47 label. Without a build id, the old `:1` tags.
+ */
+export function imageTag(buildId: string | undefined): string {
+  if (!buildId) return "1";
+  const t = buildId.replace(/\+/g, "-").replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 128);
+  return /^[A-Za-z0-9_]/.test(t) ? t : `b${t.slice(0, 127)}`;
+}
+export interface Images { readonly agent: string; readonly browser: string; readonly codex: string }
+export const imagesFor = (buildId: string | undefined): Images => {
+  const t = imageTag(buildId);
+  return { agent: `orcie-agent:${t}`, browser: `orcie-browser:${t}`, codex: `orcie-agent-codex:${t}` };
+};
+/** A settings image of ours (any `orcie-agent:` tag) means "this build's"; anything else is the owner's own image, used as is. */
+const agentImageOf = (s: Settings, img: Images) => (s.image.startsWith("orcie-agent:") ? img.agent : s.image);
+
+/** D48: a short id for this install's Docker objects, from its data folder's real path. */
+export function namespaceFor(dataDir: string): string {
+  let p = dataDir;
+  try { p = realpathSync(dataDir); } catch { /* not made yet: the path as given */ }
+  return `i${createHash("sha256").update(p).digest("hex").slice(0, 10)}`;
+}
 /** The label every image setup builds carries: the build it came from. `up` and the server refuse an image from another build. */
 export { IMAGE_BUILD_LABEL } from "../domain/agent-containers.js";
 import { IMAGE_BUILD_LABEL } from "../domain/agent-containers.js";
@@ -66,13 +97,14 @@ export async function imageBuild(d: Deps, image: string): Promise<string | undef
  */
 async function buildImages(d: Deps, hadCodex: boolean): Promise<{ agent: boolean; codex: boolean }> {
   const label = d.buildId ? ["--label", `${IMAGE_BUILD_LABEL}=${d.buildId}`] : [];
-  const r = await d.run("docker", ["build", "-f", "packages/agent/Dockerfile", "-t", DEFAULT_IMAGE, ...label, "."], { cwd: d.root, inherit: true });
+  const img = imagesFor(d.buildId);
+  const r = await d.run("docker", ["build", "-f", "packages/agent/Dockerfile", "-t", img.agent, ...label, "."], { cwd: d.root, inherit: true });
   if (r.code !== 0) { d.log("Building the agent image failed (see above)."); return { agent: false, codex: false }; }
   // A failed browser image does not stop setup: agents work without it, and only turning a browser on needs it.
-  const b = await d.run("docker", ["build", "-f", "packages/browser/Dockerfile", "-t", BROWSER_IMAGE, ...label, "."], { cwd: d.root, inherit: true });
+  const b = await d.run("docker", ["build", "-f", "packages/browser/Dockerfile", "-t", img.browser, ...label, "."], { cwd: d.root, inherit: true });
   if (b.code !== 0) d.log("Building the browser image failed (see above). Agents work; an agent's browser will not start until setup builds it.");
   // P1: the Codex image. A failure does not stop setup: Claude agents work, and OpenAI is simply not offered.
-  const c = await d.run("docker", ["build", "-f", "packages/agent/Dockerfile.codex", "-t", CODEX_IMAGE, ...label, "."], { cwd: d.root, inherit: true });
+  const c = await d.run("docker", ["build", "-f", "packages/agent/Dockerfile.codex", "-t", img.codex, ...label, "."], { cwd: d.root, inherit: true });
   // Fails closed (lead on aa2d987): a failed rebuild drops the recorded image, so Codex agents never keep running on an older
   // image (same tag) without the hardening added since. OpenAI is offered again once a build succeeds.
   if (c.code !== 0) d.log(`Building the Codex (OpenAI) agent image failed (see above). Claude agents work; OpenAI agents are ${hadCodex ? "no longer" : "not"} offered until setup builds it.`);
@@ -187,10 +219,13 @@ export async function up(d: Deps): Promise<number> {
   if (!(await d.portFree(s0.port))) { d.log(`Port ${s0.port} is in use by something else. Run \`./orcie setup\` to choose another port.`); return 1; }
   if (!existsSync(join(d.root, "packages/server/dist/main.js"))) { d.log("The server is not built. Run `./orcie setup`."); return 1; }
   let s = s0;
+  // D48: an install from before keeps its settings and gets its namespace now (its old containers are moved by the server).
+  if (s.mode === "docker" && !s.dockerNamespace) { s = { ...s, dockerNamespace: namespaceFor(d.dataDir) }; writeSettings(d, s); }
+  const img = imagesFor(d.buildId);
   // Images from another build (an upgrade without setup, lead on 0.0.37) lack the fixes since: rebuild them, as setup does.
   // The agent image must rebuild or nothing starts; a failed Codex rebuild drops OpenAI (fails closed, as in bdbee23).
   if (s.mode === "docker" && d.buildId) {
-    const stale = [...(s.image === DEFAULT_IMAGE ? [DEFAULT_IMAGE] : []), BROWSER_IMAGE, ...(s.codexImage ? [s.codexImage] : [])];
+    const stale = [...(s.image.startsWith("orcie-agent:") ? [img.agent] : []), img.browser, ...(s.codexImage ? [img.codex] : [])];
     const old: string[] = [];
     for (const i of stale) if ((await imageBuild(d, i)) !== d.buildId) old.push(i);
     if (old.length) {
@@ -204,7 +239,10 @@ export async function up(d: Deps): Promise<number> {
   // Only these settings reach the server (an allow-list, spec 09.1).
   const env: Record<string, string> = {
     ORCIE_PORT: String(s.port), ORCIE_HOST: "127.0.0.1", ORCIE_DATA_DIR: d.dataDir, ORCIE_WORKSPACE: d.workspaceId,
-    ORCIE_WEB_DIR: join(d.root, "apps/web/dist"), ORCIE_MODEL: s.model, ORCIE_HR: "1", ...(s.mode === "docker" ? { ORCIE_AGENT_IMAGE: s.image, ...(s.codexImage ? { ORCIE_CODEX_IMAGE: s.codexImage } : {}) } : {}),
+    ORCIE_WEB_DIR: join(d.root, "apps/web/dist"), ORCIE_MODEL: s.model, ORCIE_HR: "1", ...(s.mode === "docker" ? {
+      ORCIE_AGENT_IMAGE: agentImageOf(s, img), ORCIE_BROWSER_IMAGE: img.browser, ...(s.codexImage ? { ORCIE_CODEX_IMAGE: img.codex } : {}),
+      ...(s.dockerNamespace ? { ORCIE_DOCKER_NAMESPACE: s.dockerNamespace } : {}),
+    } : {}),
     // The server reports these in /api/status and refuses to start an agent from an image labelled with another build.
     ...(d.buildId ? { ORCIE_BUILD: d.buildId, ORCIE_VERSION: d.buildId.split("+")[0]! } : {}),
   };
@@ -301,7 +339,10 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
     }
   }
 
-  const next: Settings = { version: 1, port, mode, image: prior?.image ?? DEFAULT_IMAGE, model: prior?.model ?? "sonnet", ...(codexBuilt ? { codexImage: CODEX_IMAGE } : {}) };
+  const next: Settings = {
+    version: 1, port, mode, image: prior?.image ?? DEFAULT_IMAGE, model: prior?.model ?? "sonnet", ...(codexBuilt ? { codexImage: CODEX_IMAGE } : {}),
+    ...(mode === "docker" ? { dockerNamespace: prior?.dockerNamespace ?? namespaceFor(d.dataDir) } : {}),
+  };
   // A running server keeps the settings it started with: when they change (the Codex image gained or dropped, the port, the
   // mode), restart it, or a re-run of setup would report success while the server still runs on the old ones.
   const otherBuild = d.buildId !== undefined && before?.build !== d.buildId; // a missing build counts as another (fails closed)
@@ -335,6 +376,37 @@ export async function signInLink(d: Deps): Promise<string | undefined> {
   const r = await d.post(`${url(s.port)}/api/local-signin/new`, { authorization: `Bearer ${token}` });
   const link = r?.status === 200 ? (r.body as { link?: string }).link : undefined;
   return typeof link === "string" ? link : undefined;
+}
+
+// ---------------------------------------------------------------- images
+
+/**
+ * D48: `images prune` removes Orcie image tags of other builds (orcie-agent, orcie-agent-codex, orcie-browser), and keeps this
+ * build's. It never forces: Docker refuses to remove an image a container (of any install) still uses, and that is reported.
+ * Only the owner runs it; nothing else in Orcie removes images.
+ */
+export async function imagesCommand(d: Deps, args: readonly string[]): Promise<number> {
+  const sub = args.find((a) => !a.startsWith("--"));
+  const keep = new Set(Object.values(imagesFor(d.buildId)));
+  const ls = await d.run("docker", ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"]);
+  if (ls.code !== 0) { d.log("Docker isn't reachable."); return 1; }
+  const ours = ls.stdout.split("\n").map((x) => x.trim()).filter((x) => /^orcie-(agent|agent-codex|browser):[A-Za-z0-9_.-]+$/.test(x));
+  if (sub === "list" || sub === undefined) {
+    for (const i of ours) d.log(`${keep.has(i) ? "this build " : "other      "} ${i}`);
+    if (!ours.length) d.log("No Orcie images.");
+    return 0;
+  }
+  if (sub !== "prune") { d.log("Usage: images [list] | images prune"); return 1; }
+  const others = ours.filter((i) => !keep.has(i));
+  if (!others.length) { d.log("Nothing to remove: only this build's images are here."); return 0; }
+  if (!(await d.confirm(`Remove ${others.length} Orcie image tag(s) of other builds? Images a container still uses are kept.`, false))) { d.log("Nothing changed."); return 0; }
+  let removed = 0;
+  for (const i of others) {
+    const r = await d.run("docker", ["image", "rm", i]); // never --force
+    if (r.code === 0) { removed++; d.log(`removed  ${i}`); } else d.log(`kept     ${i} (in use by a container, or Docker refused)`);
+  }
+  d.log(`${removed} removed, ${others.length - removed} kept.`);
+  return 0;
 }
 
 // ---------------------------------------------------------------- providers
