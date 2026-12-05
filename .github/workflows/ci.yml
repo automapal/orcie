@@ -197,11 +197,22 @@ jobs:
           sed 's/\x1b\[[0-9;]*m//g' /tmp/codex-syshook.raw > /tmp/codex-syshook.log # vitest colours its summary
           grep -qE "Tests +3 passed" /tmp/codex-syshook.log || { echo "expected exactly 3 passing system-hook cases" >&2; exit 1; }
           if grep -qiE "skipped" /tmp/codex-syshook.log; then echo "a system-hook case was skipped" >&2; exit 1; fi
+  codex-image:
+    name: P1 Codex agent image (builds; uid 1000 can't change the hook, its script, Codex or PATH)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs: build-test
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Build the image (Codex fetched by tools/fetch-codex.sh, checksum-pinned)
+        run: docker build -f packages/agent/Dockerfile.codex -t orcie-agent-codex:ci .
+      - name: Image checks
+        run: packages/agent/test/codex-image-check.sh orcie-agent-codex:ci
   release-package:
     name: Release package check
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    needs: [build-test, codex-gate]
+    needs: [build-test, codex-gate, codex-image]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4

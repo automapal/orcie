@@ -1,0 +1,43 @@
+# Codex agent image (row P, P1): non-root user, the agent service with the Codex runner, the pinned Codex CLI.
+# Build from the repository root:
+#   docker build -f packages/agent/Dockerfile.codex -t orcie-agent-codex:1 .
+# The Codex version and its checksums are pinned in tools/versions.env; tools/fetch-codex.sh refuses a tarball that doesn't match.
+ARG NODE_IMAGE=node:22.23.4-slim
+
+FROM ${NODE_IMAGE} AS build
+WORKDIR /src
+COPY tsconfig.base.json ./
+COPY packages/agent packages/agent
+WORKDIR /src/packages/agent
+RUN npm install --no-save --no-package-lock --ignore-scripts typescript@5.9.3 @types/node@22.20.7 \
+ && npx tsc -p tsconfig.build.json
+
+FROM ${NODE_IMAGE} AS reaper
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*
+COPY packages/agent/reaper/reaper.c /src/reaper.c
+RUN gcc -O2 -Wall -Wextra -Werror -o /exec-reaper /src/reaper.c
+
+FROM ${NODE_IMAGE} AS codex
+ARG TARGETARCH
+COPY tools/fetch-codex.sh tools/versions.env /tools/
+RUN case "${TARGETARCH:-$(dpkg --print-architecture)}" in amd64) a=x64 ;; arm64) a=arm64 ;; *) echo "unsupported architecture" >&2; exit 1 ;; esac \
+ && bin="$(/tools/fetch-codex.sh "$a" /fetch)" && install -m 0755 "$bin" /codex
+
+FROM ${NODE_IMAGE}
+WORKDIR /app
+COPY --from=build /src/packages/agent/package.json ./package.json
+COPY --from=build /src/packages/agent/dist ./dist
+COPY --from=reaper /exec-reaper /app/bin/exec-reaper
+COPY --from=codex /codex /usr/local/bin/codex
+# Codex's enforced system layer: the PreToolUse hook, root-owned 0644 (the runner's --ignore-user-config skips user config,
+# not this; system hooks need no trust entry). The agent (uid 1000) can't change it, the hook script, or anything on PATH.
+COPY packages/agent/codex-requirements.toml /etc/codex/requirements.toml
+RUN chown -R root:root /app /etc/codex /usr/local/bin/codex \
+ && chmod -R go-w /app /etc/codex \
+ && chmod 0644 /etc/codex/requirements.toml && chmod 0755 /etc/codex /usr/local/bin/codex \
+ && mkdir -p /data && chown 1000:1000 /data
+USER 1000:1000
+ENV HOME=/data AGENT_PORT=7000 ORCIE_EXEC_REAPER=/app/bin/exec-reaper
+EXPOSE 7000
+# Run with --init (D39 rule 3), like the Claude image.
+CMD ["node", "dist/main-codex.js"]
