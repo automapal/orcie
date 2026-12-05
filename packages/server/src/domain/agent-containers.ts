@@ -22,6 +22,14 @@ export interface AgentContainers {
   useBrowserOff?(fn: (agentId: string, off: BrowserOff | undefined) => void): void;
   /** Stops the agent's browser only (pause): no live Chromium with logged-in sites while paused. The next turn's ensure starts it. */
   stopBrowser(agentId: string): Promise<void>;
+  /** D62: starts the agent's sidecar now (per turn); fails as runtime.startBrowser does. Not for an agent without its browser. */
+  startBrowser(agentId: string): Promise<void>;
+  /** D62: whether this agent can have a browser here at all (a Claude agent, with the browser image); its switch aside. */
+  hasBrowser?(agentId: string): boolean;
+  /** D62: removes the sidecar container only; the profile folder stays. */
+  removeBrowser(agentId: string): Promise<void>;
+  /** D62: the engine's memory left after the agent containers, in MB; undefined when unknown. */
+  freeMemoryMb(): Promise<number | undefined>;
   /** A raw RFB stream to the agent's browser (live view); undefined when it has none running. */
   browserLive(agentId: string): Promise<import("../ports.js").BrowserLiveStream | undefined>;
   /** One control command to the agent's browser sidecar; undefined when it has none. */
@@ -84,6 +92,18 @@ export function createAgentContainers(opts: {
     useBrowserOff(fn) { browserOffFor = fn; },
     useProvider(fn) { providerFor = fn; },
     canRun: (providerId) => providerId === "claude" || !!opts.images?.[providerId],
+    async startBrowser(agentId) {
+      const providerId = providerFor(agentId) ?? "claude";
+      if (!opts.browser || providerId !== "claude" || !browserFor(agentId)) throw new Error("this agent has no browser");
+      if (!opts.runtime.startBrowser) throw new Error("this runtime has no browser");
+      await requireBuild(opts.browser.image);
+      const storageDir = join(opts.dataDir, "browser", agentId);
+      mkdirSync(storageDir, { recursive: true, mode: 0o700 });
+      await opts.runtime.startBrowser({ agentId, image: opts.browser.image, seccompProfile: opts.browser.seccompProfile, storageDir, cpus: limitsFor(agentId)?.cpus ?? opts.cpus ?? 1, ...(opts.user ? { user: opts.user } : {}) });
+    },
+    async removeBrowser(agentId) { await opts.runtime.removeBrowser?.(agentId); },
+    hasBrowser: (agentId) => !!opts.browser && (providerFor(agentId) ?? "claude") === "claude",
+    async freeMemoryMb() { try { return await opts.runtime.freeMemoryMb?.(); } catch { return undefined; } },
     async stopBrowser(agentId) { try { await opts.runtime.stopBrowser?.(agentId); } catch (e) { console.error("browser stop failed:", e instanceof Error ? e.message : "unknown error"); } },
     async browserLive(agentId) { return opts.runtime.browserLive?.(agentId); },
     async browserControl(agentId, command, timeoutMs) { return opts.runtime.browserControl?.(agentId, command, timeoutMs); },
@@ -129,7 +149,8 @@ export function createAgentContainers(opts: {
         ...(limitsFor(agentId) ?? { cpus: opts.cpus ?? 1, memoryMb: opts.memoryMb ?? 2048 }), servicePort: 7000,
         ...(opts.user ? { user: opts.user } : {}),
       });
-      if (browser) browserOffFor?.(agentId, info.browserOff);
+      // D62: the sidecar starts per turn (browser-sidecars.ts), so a start here no longer says anything about the browser.
+      if (browser && info.browserOff) browserOffFor?.(agentId, info.browserOff);
       return info;
     },
   };

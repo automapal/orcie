@@ -39,6 +39,12 @@ export interface RouterDeps {
   containsLiveToken?: ((text: string) => boolean) | undefined;
   /** Whether agents may use their browser (B2, browser-flag.ts); off unless given, so a stored `browser: true` alone gives nothing. */
   browserAvailable?: boolean | undefined;
+  /**
+   * D62: the agent's browser sidecar for one turn, started if needed (per turn, not with the agent). `ok: false`: the turn runs
+   * without browser tools (no room, a failed start, wrong profile) and the agent still answers. `release` is called once the
+   * turn ends, however it ends. Starting the sidecar never taints the turn.
+   */
+  browserLease?: ((agentId: string) => Promise<{ ok: boolean; release: () => void }>) | undefined;
   /** P0: true while the agent's AI provider isn't signed in (the server keeps this current); shown as `provider_signed_out`. */
   providerSignedOut?: ((agentId: string) => boolean) | undefined;
   /** V 1b (07.3): the workspace's grantable secrets for this agent's turn; read once as each turn starts. None: nothing to redact. */
@@ -217,6 +223,7 @@ export function createRouter(d: RouterDeps): Router {
     here.set(conversationId, (here.get(conversationId) ?? 0) + 1);
     if (here.get(conversationId) === 1) publishStatus(agentId); // working, or working in one more conversation
     let rowKey: string | undefined; // the turn's in-flight row (G4), deleted however the turn ends in this process
+    let browserRelease: (() => void) | undefined;
     try {
       // G4: one turn key for every attempt, so the activity log tells a retry what its earlier attempts did. The row (and a retry's
       // attempt number) is stored before anything slow (backend on #63): a kill while the container starts is retried too, and a
@@ -230,6 +237,10 @@ export function createRouter(d: RouterDeps): Router {
       // The profile goes into the system instructions (spec 02.3). A session made under another profile is not resumed, so an
       // edited or removed instruction can never linger in an old conversation; the memory block carries continuity instead.
       const browserOn = d.browserAvailable === true && agent.browser === true;
+      // D62: the sidecar for this turn. The note stays in the instructions either way (the session's hash must not change with
+      // the sidecar), but the tools come only with a running sidecar.
+      let browserNow = browserOn;
+      if (browserOn && d.browserLease) { const l = await d.browserLease(agentId); browserRelease = l.release; browserNow = l.ok; }
       const system = [profileFrame(agent.name, agent.profile, agent.org), browserOn ? BROWSER_NOTE : ""].filter(Boolean).join("\n\n");
       const hash = system ? frameHash(system) : "";
       const saved = d.sessions.get(agentId, conversationId);
@@ -325,7 +336,7 @@ export function createRouter(d: RouterDeps): Router {
       for (const c of earlier) if (c.argsHash && c.ok !== false) done.set(`${c.tool}\u0000${c.argsHash}`, (done.get(`${c.tool}\u0000${c.argsHash}`) ?? 0) + 1);
       try {
         const turn = found.provider.runTurn({
-          agentId, sessionRef: prior?.ref, prompt, model: agent.model, signal: abort.signal, ...(system ? { system } : {}), web: agent.web, browser: browserOn,
+          agentId, sessionRef: prior?.ref, prompt, model: agent.model, signal: abort.signal, ...(system ? { system } : {}), web: agent.web, browser: browserNow,
           // D46: the agent's web setting as it is now, read on each model call, so switching web off mid-turn applies at once.
           webNow: () => d.store.agent(agentId)?.web === true,
           ...(handler ? {
@@ -395,6 +406,7 @@ export function createRouter(d: RouterDeps): Router {
       // The turn's tool calls are tied to the reply it posted, so a client can show them under that message (L3).
       if (out) post(agentId, conversationId, out, ctx.tainted, agent, (seq) => { if (itemN > 0) d.activity?.attachReply(turnKey, seq); });
     } finally {
+      browserRelease?.();
       if (rowKey) d.turns?.end(rowKey); // ended in this process: done, stopped, failed or cancelled; only a kill leaves the row
       d.store.publishEvent({ type: "typing", conversationId, agentId, on: false });
       aborts.get(agentId)?.delete(abort);

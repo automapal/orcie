@@ -14,12 +14,12 @@ let dir = ""; let srv: RunningServer | undefined;
 afterEach(async () => { await srv?.stop(); srv = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); });
 
 describe("browser sidecar lifecycle", () => {
-  it("is passed to the runtime only with the switch on, with its own storage outside the agent's; pause stops it", async () => {
+  it("is passed to the runtime only with the switch on, with its own storage outside the agent's; pause removes it", async () => {
     dir = mkdtempSync(join(tmpdir(), "orcie-br-"));
     const credentials = openFileCredentials(dir, "default"); credentials.put("provider", "claude", "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz");
     const runtime = new FakeRuntime();
     const stopped: string[] = [];
-    (runtime as any).stopBrowser = async (id: string) => { stopped.push(id); };
+    (runtime as any).removeBrowser = async (id: string) => { stopped.push(id); }; // D62: removed, never paused
     const containers = createAgentContainers({ runtime, credentials, image: "orcie-agent:1", dataDir: dir, browser: { image: "orcie-browser:1", seccompProfile: "/opt/x/chromium.json" } });
     const providers = createProviderRegistry();
     providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token, fetch: (async () => new Response("")) as unknown as typeof fetch }));

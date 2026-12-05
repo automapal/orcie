@@ -46,7 +46,7 @@ if (image) {
   // D48: Docker objects are named and labelled by this install's namespace (set by `orcie up`), not by the shared workspace
   // id, so two installs on one machine never touch each other's containers. Data stays keyed by the workspace id.
   const dockerNamespace = env["ORCIE_DOCKER_NAMESPACE"] ?? workspaceId;
-  const runtime = createDockerRuntime({ workspaceId: dockerNamespace, envKey: loadEnvLabelKey(dataDir) });
+  const runtime = createDockerRuntime({ workspaceId: dockerNamespace, envKey: loadEnvLabelKey(dataDir), waitReady: {} });
   if (dockerNamespace !== workspaceId && runtime.removeLegacy) {
     const { removed, left } = await runtime.removeLegacy(workspaceId, dataDir);
     if (removed.length) console.log(`orcie: moved to this install's own container names (D48); removed old containers ${removed.join(", ")} (storage kept)`);
@@ -105,7 +105,12 @@ const testMaxAgents = testCap("ORCIE_TEST_MAX_AGENTS"), testPerHour = testCap("O
 if (env["ORCIE_TEST_BLOCK_FIRST_TURN"] !== undefined && (env["ORCIE_TEST_LOGIN"] !== "1" || env["ORCIE_TEST_BLOCK_FIRST_TURN"] !== "1")) {
   throw new Error("ORCIE_TEST_BLOCK_FIRST_TURN is a test-only setting: it must be 1 and needs ORCIE_TEST_LOGIN=1");
 }
+// D62: the browser sidecars' idle stop (minutes) and how many may run at once; a bad value keeps the default.
+const posInt = (v: string | undefined, max: number) => (v !== undefined && /^[0-9]{1,4}$/.test(v) && Number(v) >= 1 && Number(v) <= max ? Number(v) : undefined);
+const browserIdleMin = posInt(env["ORCIE_BROWSER_IDLE_MIN"], 1440), browserMax = posInt(env["ORCIE_BROWSER_MAX"], 64);
 const server = await startServer({
+  ...(browserIdleMin !== undefined ? { browserIdleMs: browserIdleMin * 60_000 } : {}),
+  ...(browserMax !== undefined ? { browserMax } : {}),
   port: Number(env["ORCIE_PORT"] ?? 8088),
   host: env["ORCIE_HOST"] ?? "127.0.0.1",
   workspaceId,

@@ -67,7 +67,7 @@ async function stack(opts: { browserMax?: number; browserIdleMs?: number; browse
   const clock = { now: () => now };
   const containers = createAgentContainers({ runtime, credentials, image: "orcie-agent:1", dataDir: dir, browser: { image: "orcie-browser:1", seccompProfile: "/opt/x/chromium.json" } });
   const providers = createProviderRegistry();
-  const turnFetch = (async () => { if (opts.turnMs) await new Promise((r) => setTimeout(r, opts.turnMs)); return ndjson({ type: "text", text: "done" }); }) as unknown as typeof fetch;
+  const turnFetch = (async () => { if (opts.turnMs) await new Promise((r) => setTimeout(r, opts.turnMs)); return ndjson({ type: "session", id: "s-1" }, { type: "text", text: "done" }); }) as unknown as typeof fetch;
   providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token, fetch: turnFetch }));
   srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, containers, browserAvailable: true, clock,
     ...({ browserMax: opts.browserMax ?? 10, browserIdleMs: opts.browserIdleMs ?? 10 * 60_000, browserReadyMs: opts.browserReadyMs ?? 20_000 } as object) });
@@ -82,7 +82,7 @@ async function stack(opts: { browserMax?: number; browserIdleMs?: number; browse
     expect(a.browser, "D62: on by default").toBe(true);
     return a;
   };
-  const say = (dmId: string, text = "hi") => call("POST", `/api/conversations/${dmId}/messages`, { text, clientMessageId: `c-${Math.random()}` });
+  const say = (dmId: string, text = "hi") => call("POST", `/api/conversations/${dmId}/messages`, { text, clientMessageId: `c-${Math.random().toString(36).slice(2)}` });
   const agentView = async (id: string) => ((await (await call("GET", "/api/agents")).json()) as { agents: Array<{ id: string; browserStatus?: string }> }).agents.find((a) => a.id === id);
   const messages = async (dmId: string) => ((await (await call("GET", `/api/conversations/${dmId}/messages`)).json()) as { messages: Array<{ senderRole: string; text: string }> }).messages;
   const advance = (ms: number) => { now = new Date(now.getTime() + ms); };
@@ -180,7 +180,9 @@ describe.skipIf(!PART2)("D62 part 2: the sidecar starts per turn and stops when 
   it("when every running sidecar is busy: no_capacity, one notice, and the turn still answers without the browser", async () => {
     const s = await stack({ browserMax: 1, turnMs: 400 });
     const a = await s.hire("Holder"), b = await s.hire("Waiter");
-    const busy = s.say(a.dmId);
+    // Two Holder turns back to back (the second queued behind the first), so Holder stays busy through both of Waiter's turns;
+    // with one, Waiter's second turn would start after Holder's ended and rightly evict the now idle sidecar.
+    const busy = s.say(a.dmId).then(() => s.say(a.dmId, "more"));
     await new Promise((r) => setTimeout(r, 100)); // Holder's turn is running, so its sidecar is busy
     await s.say(b.dmId); await s.say(b.dmId, "twice");
     await busy; await s.srv.idle();

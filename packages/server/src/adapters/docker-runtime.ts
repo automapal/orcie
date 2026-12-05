@@ -103,7 +103,15 @@ export class BrowserStartFailedError extends Error {
 const PROFILE_CACHE_MAX = 256;
 
 /** `envKey`: the ENV_LABEL key, kept across restarts by main.ts; without it a random key for this runtime's lifetime (every container is recreated once). */
-export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; spawn?: Spawn; envKey?: Buffer }): ContainerRuntime {
+/** How long ensure waits for a new agent container's service (QA's conditions on B), and how often it asks. */
+export const AGENT_READY_MS = 30_000;
+const AGENT_READY_EVERY_MS = 250;
+
+/**
+ * `waitReady` (main.ts sets it): after starting an agent container, ensure returns only once the service answers `/health` with
+ * 200 and the run id given to this start, so the first turn doesn't fail with "fetch failed" (commander's step-2 run, item B).
+ */
+export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; spawn?: Spawn; envKey?: Buffer; waitReady?: { fetch?: typeof fetch; timeoutMs?: number; everyMs?: number } }): ContainerRuntime {
   if (!isValidId(opts.workspaceId)) throw new Error("invalid workspace id");
   const envKey = opts.envKey ?? randomBytes(32);
   if (envKey.length < 32) throw new Error("env label key too short");
@@ -113,6 +121,33 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     return containerName(opts.workspaceId, agentId);
   };
   const label = `${WORKSPACE_LABEL}=${opts.workspaceId}`;
+  /** Readiness waits in progress, by agent: removing or stopping the agent ends its wait at once. */
+  const waits = new Map<string, AbortController>();
+  const endWait = (agentId: string) => { waits.get(agentId)?.abort(); waits.delete(agentId); };
+  /** Polls the new container's /health on its loopback port until it answers 200 with this run's id; one agent's wait only. */
+  async function waitReady(agentId: string, port: number, runId: string) {
+    const w = opts.waitReady!;
+    const f = w.fetch ?? fetch;
+    const ctrl = new AbortController();
+    endWait(agentId);
+    waits.set(agentId, ctrl);
+    const until = Date.now() + (w.timeoutMs ?? AGENT_READY_MS);
+    try {
+      for (;;) {
+        if (ctrl.signal.aborted) throw new Error("the agent was removed while its container was starting");
+        try {
+          const res = await f(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(2_000)]) });
+          if (res.status === 200) {
+            const j = await res.json().catch(() => undefined) as { run?: unknown } | undefined;
+            if (j?.run === runId) return;
+          }
+        } catch { /* not listening yet, or a cut connection: ask again */ }
+        if (ctrl.signal.aborted) throw new Error("the agent was removed while its container was starting");
+        if (Date.now() >= until) throw new Error(`the agent didn't come up: its service did not answer within ${Math.round((w.timeoutMs ?? AGENT_READY_MS) / 1000)} s`);
+        await new Promise<void>((r) => { const t = setTimeout(r, w.everyMs ?? AGENT_READY_EVERY_MS); ctrl.signal.addEventListener("abort", () => { clearTimeout(t); r(); }, { once: true }); });
+      }
+    } finally { if (waits.get(agentId) === ctrl) waits.delete(agentId); }
+  }
   const egressName = `automapal-orcie-${opts.workspaceId}-browser-egress`.toLowerCase();
   const must = async (argv: string[]) => {
     const r = await exec(argv);
@@ -205,7 +240,14 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
    * namespaces; capabilities stay dropped), on a network of its own where it can reach no other container, with only the
    * browser storage and the socket volume mounted. No environment from the agent, so no token of the agent's.
    */
-  async function ensureBrowser(spec: ContainerSpec, user: string, cpus: string) {
+  /** The sidecar's socket volume, labelled ours, made before the agent mounts it (D62: the sidecar may not exist yet). */
+  async function ensureSocketVolume(agentId: string) {
+    const vol = `${nameOf(agentId)}-browser-sock`;
+    const r = await exec(["volume", "inspect", "--format", `{{index .Labels "${WORKSPACE_LABEL}"}}`, vol]);
+    if (r.code === 0 && r.stdout.trim() !== opts.workspaceId) throw new Error("container runtime refused: a volume with this name is not ours (D34)");
+    if (r.code !== 0) await must(["volume", "create", "--label", label, vol]);
+  }
+  async function ensureBrowser(spec: Pick<ContainerSpec, "agentId" | "browser">, user: string, cpus: string) {
     const b = spec.browser!;
     if (!IMAGE_REF.test(b.image)) throw new Error("invalid browser image reference");
     if (!STORAGE_DIR.test(b.storageDir) || b.storageDir.split("/").includes("..")) throw new Error("invalid browser storage folder");
@@ -292,8 +334,13 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     try { j = JSON.parse(r.stdout) as Inspected; } catch { return { kind: "foreign" }; }
     return j.Config?.Labels?.[WORKSPACE_LABEL] === opts.workspaceId ? { kind: "ours", j } : { kind: "foreign" };
   }
+  /** D62: the sidecar container only (removed, never paused); its socket volume, network and profile folder stay. */
+  async function removeSidecarOnly(agentId: string) {
+    const l = await lookup(agentId, "-browser");
+    if (l.kind === "ours") await removeSidecar(l.j.Id ?? `${nameOf(agentId)}-browser`, l.j.Id);
+  }
   /** Removes the sidecar, its network and its socket volume; the browser storage stays on disk. */
-  async function removeBrowser(agentId: string) {
+  async function removeBrowserAll(agentId: string) {
     const base = nameOf(agentId);
     const l = await lookup(agentId, "-browser");
     if (l.kind === "ours") { forget(l.j.Id); await exec(["rm", "--force", `${base}-browser`]); }
@@ -367,24 +414,22 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       const wantId = want.stdout.trim();
       // D58(d), lead's decision on #96: when the browser can't start safely the agent still runs, with its browser off, and the
       // refusal is returned so the server can say so once. The agent never fails to start for a browser reason.
-      let browserOff: BrowserOff | undefined;
-      if (spec.browser !== undefined) {
-        try { await ensureBrowser(spec, user, cpus); }
-        catch (e) {
-          if (!(e instanceof WrongProfileError) && !(e instanceof BrowserStartFailedError)) throw e;
-          browserOff = { code: e.code, removal: e.removal };
-        }
-      }
-      const withBrowser = spec.browser !== undefined && browserOff === undefined;
+      // D62: the sidecar is no longer started here but per turn (startBrowser); the agent only gets the socket volume mounted, so
+      // starting or removing the sidecar never recreates the agent. `browserOff` stays for the port's shape and is never set.
+      const browserOff: BrowserOff | undefined = undefined;
+      if (spec.browser !== undefined) await ensureSocketVolume(spec.agentId);
+      const withBrowser = spec.browser !== undefined;
       const envHmac = envLabel(envKey, wantId, spec.env);
       const sameEnv = l.kind === "ours" && l.j.Config?.Labels?.[ENV_LABEL] === envHmac;
       if (current.state === "running" && current.imageId === wantId && hadBrowser === withBrowser && sameEnv) return browserOff ? { ...current, browserOff } : current;
       if (current.state !== "missing") await must(["rm", "--force", name]);
+      const runId = randomBytes(16).toString("hex");
       // Secrets go through a private env file, never argv (visible in process lists).
       const dir = mkdtempSync(join(tmpdir(), "orcie-env-"));
       const envFile = join(dir, "env");
       try {
-        writeFileSync(envFile, Object.entries(spec.env).map(([k, v]) => `${k}=${v}\n`).join(""), { mode: 0o600 });
+        // ORCIE_RUN_ID: this start's id, for the readiness wait; outside the env label, so it never forces a recreate.
+        writeFileSync(envFile, Object.entries({ ...spec.env, ORCIE_RUN_ID: runId }).map(([k, v]) => `${k}=${v}\n`).join(""), { mode: 0o600 });
         chmodSync(envFile, 0o600);
         await must([
           // --init (D39 rule 3): the agent service is the main process under Docker's init; if it dies the container ends, and the
@@ -405,14 +450,20 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
         rmSync(dir, { recursive: true, force: true });
       }
       // Turned off: the sidecar, its network and socket volume go once the agent's container no longer mounts the volume.
-      if (hadBrowser && !withBrowser) await removeBrowser(spec.agentId);
-      const info = await inspect(spec.agentId);
+      if (hadBrowser && !withBrowser) await removeBrowserAll(spec.agentId);
+      let info = await inspect(spec.agentId);
+      if (opts.waitReady) {
+        if (info.state !== "running" || info.hostPort === undefined) throw new Error("the agent didn't come up: its container is not running");
+        await waitReady(spec.agentId, info.hostPort, runId);
+        info = await inspect(spec.agentId);
+      }
       return browserOff ? { ...info, browserOff } : info;
     },
     async stop(agentId) {
-      // The browser stops with its agent (paused, halted, laid off): no live Chromium with logged-in sites left running
-      // (backend on 6709669). `ensure` starts both again.
-      if ((await lookup(agentId, "-browser")).kind === "ours") await exec(["stop", `${nameOf(agentId)}-browser`]);
+      endWait(agentId);
+      // The browser goes with its agent (paused, halted, laid off): no live Chromium with logged-in sites left running
+      // (backend on 6709669). D62: removed, never paused; the next turn starts it again, and its profile stays on disk.
+      await removeSidecarOnly(agentId);
       await must(["stop", await owned(agentId)]);
     },
     async stopAll() {
@@ -443,13 +494,42 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       return out;
     },
     async remove(agentId) {
+      endWait(agentId);
       const l = await lookup(agentId);
       if (l.kind === "foreign") throw new Error("container runtime refused: a container with this name is not ours (D34)");
       if (l.kind === "ours") await exec(["rm", "--force", nameOf(agentId)]);
-      await removeBrowser(agentId);
+      await removeBrowserAll(agentId);
     },
-    async stopBrowser(agentId) {
-      if ((await lookup(agentId, "-browser")).kind === "ours") await exec(["stop", `${nameOf(agentId)}-browser`]);
+    async stopBrowser(agentId) { await removeSidecarOnly(agentId); },
+    async startBrowser(b) {
+      const user = b.user ?? "1000:1000";
+      if (!USER_SPEC.test(user)) throw new Error("invalid user");
+      if (user.split(":").some((n) => Number(n) === 0)) throw new Error("containers must not run as root (uid or gid 0)");
+      await ensureSocketVolume(b.agentId);
+      await ensureBrowser({ agentId: b.agentId, browser: { image: b.image, storageDir: b.storageDir, seccompProfile: b.seccompProfile } }, user, num(b.cpus, "cpus"));
+    },
+    async removeBrowser(agentId) { await removeSidecarOnly(agentId); },
+    async inspectBrowser(agentId) {
+      const l = await lookup(agentId, "-browser");
+      if (l.kind !== "ours") return { state: "missing" as const };
+      if (l.j.State?.Running === true && l.j.State?.Restarting !== true) return { state: "running" as const };
+      return { state: "exited" as const, ...(typeof l.j.State?.ExitCode === "number" ? { exitCode: l.j.State.ExitCode } : {}) };
+    },
+    async freeMemoryMb() {
+      // The engine's memory minus the agent containers' limits; the sidecars are counted by the caller (1 GB each).
+      const info = await exec(["info", "--format", "{{.MemTotal}}"]);
+      const total = info.code === 0 && /^[0-9]{1,16}$/.test(info.stdout.trim()) ? Number(info.stdout.trim()) : undefined;
+      if (!total) return undefined;
+      const ps = await exec(["ps", "--filter", `label=${label}`, "--format", `{{.ID}} {{.Label "${BROWSER_LABEL}"}}`]);
+      if (ps.code !== 0) return undefined;
+      const agents = ps.stdout.split("\n").map((x) => x.trim().split(" ")).filter(([id, b]) => /^[a-f0-9]{12,64}$/.test(id ?? "") && b !== "sidecar" && b !== "egress").map(([id]) => id!);
+      let used = 0;
+      if (agents.length) {
+        const m = await exec(["container", "inspect", "--format", "{{.HostConfig.Memory}}", ...agents]);
+        if (m.code !== 0) return undefined;
+        for (const v of m.stdout.split("\n").map((x) => x.trim()).filter(Boolean)) used += /^[0-9]{1,16}$/.test(v) ? Number(v) : 0;
+      }
+      return Math.max(0, Math.floor((total - used) / (1024 * 1024)));
     },
     async browserLive(agentId): Promise<BrowserLiveStream | undefined> {
       const l = await lookup(agentId, "-browser");

@@ -99,6 +99,10 @@ describe("docker runtime", () => {
     };
     const rt = createDockerRuntime({ workspaceId: "default", exec });
     await rt.ensure({ ...spec, browser: { image: "orcie-browser:1", storageDir: "/srv/browser/alice", seccompProfile: "/opt/orcie/packages/browser/seccomp/chromium.json" } });
+    // D62: ensure only mounts the socket volume (made first, labelled ours); the sidecar starts per turn.
+    expect(calls.filter((c) => c[0] === "run").map((c) => c.at(-1))).toEqual(["orcie-agent:1"]);
+    expect(calls).toContainEqual(["volume", "create", "--label", `${WORKSPACE_LABEL}=default`, `${containerName("default", "alice")}-browser-sock`]);
+    await rt.startBrowser!({ agentId: "alice", cpus: 1, image: "orcie-browser:1", storageDir: "/srv/browser/alice", seccompProfile: "/opt/orcie/packages/browser/seccomp/chromium.json" });
     const base = containerName("default", "alice");
     // An internal network (no route out); the workspace's egress proxy joins it and is the only way out (QA on 6709669).
     expect(calls).toContainEqual(["network", "create", "--internal", "--label", `${WORKSPACE_LABEL}=default`, `${base}-browser-net`]);
@@ -124,17 +128,19 @@ describe("docker runtime", () => {
     expect(agent).toContain(`${BROWSER_LABEL}=1`);
     expect(agent.join(" ")).not.toContain("/srv/browser");
     // Bad paths are refused before Docker is asked.
-    await expect(rt.ensure({ ...spec, browser: { image: "orcie-browser:1", storageDir: "/srv/../etc", seccompProfile: "/x.json" } })).rejects.toThrow(/browser storage/);
-    await expect(rt.ensure({ ...spec, browser: { image: "-x", storageDir: "/srv/b", seccompProfile: "/x.json" } })).rejects.toThrow(/browser image/);
+    await expect(rt.startBrowser!({ agentId: "alice", cpus: 1, image: "orcie-browser:1", storageDir: "/srv/../etc", seccompProfile: "/x.json" })).rejects.toThrow(/browser storage/);
+    await expect(rt.startBrowser!({ agentId: "alice", cpus: 1, image: "-x", storageDir: "/srv/b", seccompProfile: "/x.json" })).rejects.toThrow(/browser image/);
     // Never as root (QA on 6709669): refused before anything runs, browser or not.
     const before = calls.length;
     await expect(rt.ensure({ ...spec, user: "0:0", browser: { image: "orcie-browser:1", storageDir: "/srv/b", seccompProfile: "/x.json" } })).rejects.toThrow(/root/);
     await expect(rt.ensure({ ...spec, user: "1000:0", browser: { image: "orcie-browser:1", storageDir: "/srv/b", seccompProfile: "/x.json" } })).rejects.toThrow(/root/);
+    await expect(rt.startBrowser!({ agentId: "alice", cpus: 1, user: "0:0", image: "orcie-browser:1", storageDir: "/srv/b", seccompProfile: "/x.json" })).rejects.toThrow(/root/);
     expect(calls.slice(before).filter((c) => c[0] === "run")).toEqual([]);
-    // Stopping the agent stops its browser first (pause, halt).
+    // Stopping the agent removes its browser first (pause, halt); D62: removed, never paused.
     calls.length = 0;
     await rt.stop("alice");
-    expect(calls.filter((c) => c[0] === "stop")).toEqual([["stop", `${base}-browser`], ["stop", base]]);
+    expect(calls.filter((c) => c[0] === "stop")).toEqual([["stop", base]]);
+    expect(calls.findIndex((c) => c[0] === "rm" && c.includes("--force"))).toBeLessThan(calls.findIndex((c) => c[0] === "stop"));
   });
   it("browser off again: the agent is recreated without the socket, then the sidecar, its network and volume go", async () => {
     const calls: string[][] = [];
@@ -420,7 +426,7 @@ describe("browser sidecar AppArmor check (D58(d))", () => {
       }
       if (a[0] === "image") return out(a.at(-1) === "orcie-browser:1" ? "sha256:bbb\n" : "sha256:aaa\n");
       if (a[0] === "network") return a[1] === "inspect" ? out(`true default\n`) : out();
-      if (a[0] === "volume") return out();
+      if (a[0] === "volume") return a[1] === "inspect" ? out("default\n") : out(); // the socket volume, ours
       if (a[0] === "run" && a.includes("orcie-browser:1") && !a.includes("/app/src/egress.mjs")) { sidecar = { id: `c${++made}`, startedAt: `2026-12-05T10:00:0${made}Z`, running: !o.exitsAtStart, ...(o.exitsAtStart && o.exitCode !== undefined ? { exitCode: o.exitCode } : {}) }; return out(); }
       if (a[0] === "rm" && isSidecar(a.at(-1))) { if (o.rm) return out("", o.rm); sidecar = undefined; return out(); }
       if (a[0] === "kill" && isSidecar(a.at(-1))) { if (o.kill) return out("", o.kill); if (sidecar) sidecar.running = false; return out(); }
@@ -435,72 +441,72 @@ describe("browser sidecar AppArmor check (D58(d))", () => {
   }
   const runs = (calls: string[][]) => calls.filter((c) => c[0] === "run" && !c.includes("/app/src/egress.mjs"));
   const reads = (calls: string[][]) => calls.filter((c) => c.at(-1) === "/proc/1/attr/current");
+  const bspec = { agentId: "alice", cpus: 1, ...browser };
+  /** D62: the sidecar starts on its own (startBrowser); a refusal comes back as the error's fixed code and removal. */
+  const startOff = (rt: ReturnType<typeof createDockerRuntime>) => rt.startBrowser!(bspec).then(() => undefined, (e: { code: string; removal: string }) => ({ code: e.code, removal: e.removal }));
   const fakeSpawn = (argvs: string[][] = []) => (argv: readonly string[]) => { argvs.push([...argv]); return { stdin: new PassThrough(), stdout: new PassThrough(), kill: () => undefined, on: () => undefined }; };
 
-  it("wrong_profile: the sidecar is removed, and the agent still starts with its browser off (no socket), saying why", async () => {
+  it("wrong_profile: the sidecar is removed, and the start fails saying why (D62: the agent's turn goes on without it)", async () => {
     for (const bad of ["unconfined\n", "docker-default (enforce)\n", "orcie-browser (complain)\n", "orcie-browser (enforce) extra\n", " orcie-browser (enforce)\n", "", undefined]) {
       const e = engine(() => bad);
-      const info = await createDockerRuntime({ workspaceId: "default", exec: e.exec }).ensure({ ...spec, browser });
+      const info = { browserOff: await startOff(createDockerRuntime({ workspaceId: "default", exec: e.exec })) };
       expect(info.browserOff, JSON.stringify(bad)).toEqual({ code: "wrong_profile", removal: "removed" });
       const r = runs(e.calls);
-      expect(r.map((c) => c.at(-1))).toEqual(["orcie-browser:1", "orcie-agent:1"]);
+      expect(r.map((c) => c.at(-1))).toEqual(["orcie-browser:1"]);
       expect(r[0]).toEqual(expect.arrayContaining(["--security-opt", "apparmor=orcie-browser"]));
-      expect(r[1]!.join(" ")).not.toContain("browser-sock"); // the agent gets no socket to a browser that isn't there
       expect(e.calls).toContainEqual(["rm", "--force", "c1"]); // by the id that was read
-      expect(e.calls.findIndex((c) => c[0] === "rm" && c.at(-1) === "c1")).toBeLessThan(e.calls.indexOf(r[1]!));
       expect(JSON.stringify(info)).not.toContain("unconfined"); // nothing the sidecar wrote goes back
     }
   });
   it("a failed rm is not ignored: the sidecar is kept from restarting and killed, and the outcome is reported", async () => {
     const e = engine(() => "unconfined\n", undefined, { rm: 1 });
-    expect((await createDockerRuntime({ workspaceId: "default", exec: e.exec }).ensure({ ...spec, browser })).browserOff).toEqual({ code: "wrong_profile", removal: "killed" });
+    expect((await startOff(createDockerRuntime({ workspaceId: "default", exec: e.exec })))).toEqual({ code: "wrong_profile", removal: "killed" });
     expect(e.calls).toContainEqual(["update", "--restart=no", "c1"]);
     expect(e.calls).toContainEqual(["kill", "c1"]);
     const f = engine(() => "unconfined\n", undefined, { rm: 1, kill: 1 });
-    expect((await createDockerRuntime({ workspaceId: "default", exec: f.exec }).ensure({ ...spec, browser })).browserOff).toEqual({ code: "wrong_profile", removal: "kill_failed" });
+    expect((await startOff(createDockerRuntime({ workspaceId: "default", exec: f.exec })))).toEqual({ code: "wrong_profile", removal: "kill_failed" });
   });
   it("a sidecar that is not running right after its start is browser_start_failed, not wrong_profile, and its profile is not read", async () => {
     const e = engine(() => `${BROWSER_APPARMOR_CURRENT}\n`, undefined, { exitsAtStart: true });
-    const info = await createDockerRuntime({ workspaceId: "default", exec: e.exec }).ensure({ ...spec, browser });
+    const info = { browserOff: await startOff(createDockerRuntime({ workspaceId: "default", exec: e.exec })) };
     expect(info.browserOff).toEqual({ code: "browser_start_failed", removal: "removed" });
     expect(e.calls).toContainEqual(["rm", "--force", "c1"]);
     expect(reads(e.calls)).toHaveLength(0);
-    expect(runs(e.calls).map((c) => c.at(-1))).toEqual(["orcie-browser:1", "orcie-agent:1"]);
+    expect(runs(e.calls).map((c) => c.at(-1))).toEqual(["orcie-browser:1"]);
   });
   it("classifies an exited sidecar by its exit code: the entrypoint's 78 is wrong_profile, any other exit is browser_start_failed", async () => {
     for (const [exitCode, code] of [[78, "wrong_profile"], [1, "browser_start_failed"], [139, "browser_start_failed"]] as const) {
       const e = engine(() => `${BROWSER_APPARMOR_CURRENT}\n`, undefined, { exitsAtStart: true, exitCode });
-      const info = await createDockerRuntime({ workspaceId: "default", exec: e.exec }).ensure({ ...spec, browser });
+      const info = { browserOff: await startOff(createDockerRuntime({ workspaceId: "default", exec: e.exec })) };
       expect(info.browserOff?.code, String(exitCode)).toBe(code);
       expect(reads(e.calls)).toHaveLength(0);
     }
   });
   it("a sidecar that crashes while its profile is read is browser_start_failed, not wrong_profile (commander's real-Docker run on #96)", async () => {
     const e = engine(() => undefined, undefined, { crashOnRead: 1 });
-    const info = await createDockerRuntime({ workspaceId: "default", exec: e.exec }).ensure({ ...spec, browser });
+    const info = { browserOff: await startOff(createDockerRuntime({ workspaceId: "default", exec: e.exec })) };
     expect(info.browserOff).toEqual({ code: "browser_start_failed", removal: "removed" });
-    expect(runs(e.calls).map((c) => c.at(-1))).toEqual(["orcie-browser:1", "orcie-agent:1"]); // the agent still starts
+    expect(runs(e.calls).map((c) => c.at(-1))).toEqual(["orcie-browser:1"]); // the agent still starts
     // A failed read, then exit 78 on the re-inspect: the entrypoint refused, so wrong_profile (QA).
     const g = engine(() => undefined, undefined, { crashOnRead: 78 });
-    expect((await createDockerRuntime({ workspaceId: "default", exec: g.exec }).ensure({ ...spec, browser })).browserOff?.code).toBe("wrong_profile");
+    expect((await startOff(createDockerRuntime({ workspaceId: "default", exec: g.exec })))?.code).toBe("wrong_profile");
     // A failed read while the sidecar is still running stays wrong_profile.
     const f = engine(() => undefined);
-    expect((await createDockerRuntime({ workspaceId: "default", exec: f.exec }).ensure({ ...spec, browser })).browserOff?.code).toBe("wrong_profile");
+    expect((await startOff(createDockerRuntime({ workspaceId: "default", exec: f.exec })))?.code).toBe("wrong_profile");
   });
   it("starts the browser when the profile reads exactly orcie-browser (enforce), with or without a trailing NUL", async () => {
     for (const ok of [`${BROWSER_APPARMOR_CURRENT}\n`, `${BROWSER_APPARMOR_CURRENT}\0\n`, BROWSER_APPARMOR_CURRENT]) {
       const e = engine(() => ok);
-      const info = await createDockerRuntime({ workspaceId: "default", exec: e.exec }).ensure({ ...spec, browser });
+      const info = { browserOff: await startOff(createDockerRuntime({ workspaceId: "default", exec: e.exec })) };
       expect(info.browserOff).toBeUndefined();
-      expect(runs(e.calls).map((c) => c.at(-1))).toEqual(["orcie-browser:1", "orcie-agent:1"]);
-      expect(runs(e.calls)[1]!.join(" ")).toContain("browser-sock");
+      expect(runs(e.calls).map((c) => c.at(-1))).toEqual(["orcie-browser:1"]);
       expect(e.calls.some((c) => c[0] === "rm" && (c.at(-1) === sc || c.at(-1) === "c1"))).toBe(false);
       expect(reads(e.calls)[0]![1]).toBe("c1"); // read by container id, never by name
     }
   });
   it("recreates a running sidecar that isn't under the profile (one from before D58), and checks the new one", async () => {
     const e = engine((n) => (n === 0 ? "docker-default (enforce)\n" : `${BROWSER_APPARMOR_CURRENT}\n`), { id: "old" });
-    await createDockerRuntime({ workspaceId: "default", exec: e.exec }).ensure({ ...spec, browser });
+    await createDockerRuntime({ workspaceId: "default", exec: e.exec }).startBrowser!(bspec);
     expect(e.calls).toContainEqual(["rm", "--force", sc]);
     expect(runs(e.calls)[0]).toEqual(expect.arrayContaining(["apparmor=orcie-browser"]));
     expect(reads(e.calls).map((c) => c[1])).toEqual(["old", "c1"]);
@@ -536,7 +542,7 @@ describe("browser sidecar AppArmor check (D58(d))", () => {
     const rt = createDockerRuntime({ workspaceId: "default", exec: e.exec, spawn: fakeSpawn() as never });
     expect(await rt.browserLive!("alice")).toBeDefined(); // c9 read and cached
     await rt.remove("alice"); // the sidecar goes, and its cache entry with it
-    await rt.ensure({ ...spec, browser }); // a new sidecar, c1, under the same name
+    await rt.startBrowser!(bspec); // a new sidecar, c1, under the same name
     expect(await rt.browserLive!("alice")).toBeDefined();
     expect(reads(e.calls).map((c) => c[1])).toEqual(["c9", "c1"]);
   });
