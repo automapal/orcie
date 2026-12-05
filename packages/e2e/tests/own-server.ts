@@ -27,6 +27,8 @@ export function totp(secret: string, ms: number): string {
 
 export interface OwnServer {
   base(): string;
+  /** The server's own data folder (throwaway, removed at teardown). */
+  dataDir(): string;
   setup(): Promise<void>;
   teardown(): Promise<void>;
   /** A service-token call (test hooks: /api/test/*). */
@@ -51,6 +53,7 @@ export function ownServer(workspace: string, extraEnv: Record<string, string> = 
   const advance = async (ms: number) => { expect((await control("POST", "/api/test/clock", { advanceMs: ms })).status).toBe(200); s.offsetMs += ms; };
   return {
     base,
+    dataDir: () => s.dir,
     control,
     advance,
     async setup() {

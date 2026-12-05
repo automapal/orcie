@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createClaudeProvider, extractToken } from "../src/adapters/claude-provider.js";
+import { createClaudeProvider, extractToken, runContainerTurn, TURN_QUIET_ERROR } from "../src/adapters/claude-provider.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
@@ -144,5 +144,83 @@ describe("claude provider", () => {
     expect(await r.resolve("claude")).toEqual({ ok: false, reason: "login-required" });
     credentials.put("provider", "claude", OAUTH);
     expect((await r.resolve("claude")).ok).toBe(true);
+  });
+});
+
+// D61 (QA's two tests): a stream that goes quiet for longer than the idle limit survives on pings, and without them ends with the
+// fixed error; pings never become events.
+describe("turn stream idle limit (D61)", () => {
+  /** A /turn answer: session, then `quietMs` with a ping every `pingMs` (0: none), then the text. */
+  const slowStream = (quietMs: number, pingMs: number) => new Response(new ReadableStream<Uint8Array>({
+    async start(c) {
+      const enc = new TextEncoder(); const line = (o: object) => c.enqueue(enc.encode(JSON.stringify(o) + "\n"));
+      line({ type: "session", id: "s-1" });
+      const end = Date.now() + quietMs;
+      while (Date.now() < end) { await new Promise((r) => setTimeout(r, pingMs || quietMs)); if (pingMs) line({ type: "ping" }); }
+      line({ type: "text", text: "after the quiet stretch" });
+      c.close();
+    },
+  }));
+  async function turn(body: () => Response) {
+    const runtime = new FakeRuntime(); await runtime.ensure(spec);
+    return runContainerTurn({
+      providerId: "claude", runtime, agentToken: () => "agent-token-1234567890",
+      fetch: (async () => body()) as unknown as typeof fetch,
+      limiter: { take: () => true } as never, credential: () => OAUTH, rules: {} as never, idleMs: 150,
+    }, { agentId: "alice", sessionRef: undefined, prompt: "x", model: "m" });
+  }
+
+  it("with pings every 50 ms, a 500 ms quiet stretch (over the 150 ms limit) keeps the turn alive; pings are not events", async () => {
+    const out = await drain(await turn(() => slowStream(500, 50)));
+    expect(out).toEqual([{ type: "text", text: "after the quiet stretch" }]);
+  });
+
+  it("without pings, the same stretch ends the turn with the fixed error", async () => {
+    await expect(drain(await turn(() => slowStream(500, 0)))).rejects.toThrow(TURN_QUIET_ERROR);
+  });
+});
+
+// QA on #98: every early stop cancels the body (the socket closes at once); a stream read to its end is not cancelled.
+describe("turn stream: cancelled on every early stop (D61, QA)", () => {
+  /** A stream of `lines`, then open (or closed when `close`), whose cancel() is counted. */
+  const counted = (lines: object[], close: boolean) => {
+    const seen = { cancelled: 0 };
+    const body = new ReadableStream<Uint8Array>({
+      start(c) { for (const l of lines) c.enqueue(new TextEncoder().encode(JSON.stringify(l) + "\n")); if (close) c.close(); },
+      cancel() { seen.cancelled++; },
+    });
+    return { seen, response: () => new Response(body) };
+  };
+  async function turn(respond: () => Response) {
+    const runtime = new FakeRuntime(); await runtime.ensure(spec);
+    return runContainerTurn({
+      providerId: "claude", runtime, agentToken: () => "agent-token-1234567890",
+      fetch: (async () => respond()) as unknown as typeof fetch,
+      limiter: { take: () => true } as never, credential: () => OAUTH, rules: {} as never, idleMs: 5_000,
+    }, { agentId: "alice", sessionRef: undefined, prompt: "x", model: "m" });
+  }
+
+  it("an invalid session id after a few lines: the turn fails and the body is cancelled", async () => {
+    const s = counted([{ type: "text", text: "a" }, { type: "text", text: "b" }, { type: "session", id: "--not a session" }], false);
+    await expect(drain(await turn(s.response))).rejects.toThrow(/invalid session id/);
+    expect(s.seen.cancelled).toBe(1);
+  });
+
+  it("an error line: cancelled", async () => {
+    const s = counted([{ type: "session", id: "s-1" }, { type: "error", message: "bad login" }], false);
+    await expect(drain(await turn(s.response))).rejects.toThrow(/bad login/);
+    expect(s.seen.cancelled).toBe(1);
+  });
+
+  it("the consumer stops early: cancelled", async () => {
+    const s = counted([{ type: "session", id: "s-1" }, { type: "text", text: "one" }, { type: "text", text: "two" }], false);
+    for await (const e of await turn(s.response)) { expect(e).toEqual({ type: "text", text: "one" }); break; }
+    expect(s.seen.cancelled).toBe(1);
+  });
+
+  it("a stream read to its end is not cancelled", async () => {
+    const s = counted([{ type: "session", id: "s-1" }, { type: "text", text: "done" }], true);
+    expect(await drain(await turn(s.response))).toEqual([{ type: "text", text: "done" }]);
+    expect(s.seen.cancelled).toBe(0);
   });
 });
