@@ -1,10 +1,9 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
-import { CSRF, raw, requireEnv, serviceToken, signInAsOwner } from "./helpers";
+import { CSRF, DENIED, PORT, raw, requireEnv, serviceToken, signInAsOwner } from "./helpers";
 
-// B2 held on the server (e0d72dd, browser-flag.ts): QA's black-box cases for the hold. While the browser is held,
-// `browser: true` on POST or PATCH /api/agents gets 409 browser_unavailable and nothing is stored; turning it off still works;
-// and the owner's view never shows a browser that isn't running. The sidecar container checks (non-root, read-only, no caps,
-// no tokens, loopback-only listeners, egress) need real Docker and come with the B2 lift, not this hold.
+// B2 on (browser-flag.ts, after step 2 on 54fc8d3): the owner switches an agent's browser on and off. The hold itself (409
+// browser_unavailable) is still tested in server.e2e.test.ts with browserAvailable: false. The sidecar container checks
+// (non-root, read-only, no caps, no tokens, loopback-only listeners, egress) need real Docker; see below.
 const letters = () => Array.from({ length: 8 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
 const nextHour = async () => expect((await raw("POST", "/api/test/clock", { authorization: `Bearer ${serviceToken()}` }, JSON.stringify({ advanceMs: 61 * 60_000 }))).status).toBe(200);
 let csrf = "";
@@ -12,7 +11,7 @@ const made: Array<{ id: string; name: string }> = [];
 const view = async (r: APIRequestContext, id: string) =>
   ((await (await r.get("/api/agents")).json()).agents as Array<{ id: string; browser?: boolean }>).find((a) => a.id === id);
 
-test.describe("B2 held: the browser is refused on the server", () => {
+test.describe("B2 on: the owner can switch an agent's browser on and off", () => {
   test.describe.configure({ mode: "serial" });
   test.beforeAll(nextHour);
   test.afterAll(async ({ request }) => {
@@ -22,36 +21,57 @@ test.describe("B2 held: the browser is refused on the server", () => {
   });
   test.beforeEach(async ({ request }) => { csrf = (await signInAsOwner(request)).csrfToken; });
 
-  test("hiring with browser:true gets 409 browser_unavailable and no agent is made", async ({ request }) => {
+  test("hiring with browser:true is accepted and stored", async ({ request }) => {
     const name = `Brw${letters()}`;
     const r = await request.post("/api/agents", { data: { name, providerId: "fake", web: true, browser: true }, headers: { [CSRF]: csrf } });
-    expect(r.status(), await r.text()).toBe(409);
-    expect((await r.json()).code).toBe("browser_unavailable");
-    const all = (await (await request.get("/api/agents")).json()).agents as Array<{ name: string }>;
-    expect(all.some((a) => a.name === name)).toBe(false);
+    expect(r.status(), await r.text()).toBe(201);
+    const a = (await r.json()) as { id: string; name: string; browser?: boolean };
+    made.push(a);
+    expect(a.browser).toBe(true);
+    expect((await view(request, a.id))?.browser).toBe(true);
   });
 
-  test("PATCH browser:true gets 409 and stores nothing; browser:false still works", async ({ request }) => {
+  test("PATCH turns it on and off; it needs web and CSRF", async ({ request }) => {
     const name = `Brw${letters()}`;
     const r = await request.post("/api/agents", { data: { name, providerId: "fake", web: true }, headers: { [CSRF]: csrf } });
     expect(r.status(), await r.text()).toBe(201);
     const a = (await r.json()) as { id: string; name: string };
     made.push(a);
-    const on = await request.patch(`/api/agents/${a.id}`, { data: { browser: true }, headers: { [CSRF]: csrf } });
-    expect(on.status()).toBe(409);
-    expect((await on.json()).code).toBe("browser_unavailable");
-    expect((await view(request, a.id))?.browser).not.toBe(true);
+    expect((await request.patch(`/api/agents/${a.id}`, { data: { browser: true }, headers: { [CSRF]: csrf } })).status()).toBe(200);
+    expect((await view(request, a.id))?.browser).toBe(true);
     expect((await request.patch(`/api/agents/${a.id}`, { data: { browser: false }, headers: { [CSRF]: csrf } })).status()).toBe(200);
-    // The refusal is the hold's, not CSRF's or the web rule's: without CSRF it's 403, without web it's still refused.
+    expect((await view(request, a.id))?.browser).toBe(false);
+    // Without CSRF it's 403; with web off it's needs_web.
     expect((await request.patch(`/api/agents/${a.id}`, { data: { browser: true } })).status()).toBe(403);
+    const noWeb = await request.patch(`/api/agents/${a.id}`, { data: { browser: true, web: false }, headers: { [CSRF]: csrf } });
+    expect([noWeb.status(), (await noWeb.json()).code]).toEqual([400, "needs_web"]);
+  });
+
+  test("a member, even approved, can't switch an agent's browser on, and the agent stays off", async ({ request, playwright }) => {
+    const name = `Brw${letters()}`;
+    const r = await request.post("/api/agents", { data: { name, providerId: "fake", web: true }, headers: { [CSRF]: csrf } });
+    expect(r.status(), await r.text()).toBe(201);
+    const a = (await r.json()) as { id: string; name: string };
+    made.push(a);
+    const ctx = await playwright.request.newContext({ baseURL: `http://127.0.0.1:${PORT}` });
+    const email = `brw-${letters()}@example.com`;
+    expect((await ctx.post("/api/test/login", { data: { as: "person", email }, headers: { authorization: `Bearer ${serviceToken()}` } })).status()).toBe(200);
+    const person = ((await (await request.get("/api/people")).json()).people as Array<{ id: string; email: string }>).find((p) => p.email === email)!;
+    expect((await request.patch(`/api/people/${person.id}`, { data: { state: "approved" }, headers: { [CSRF]: csrf } })).status()).toBe(200);
+    const m = await (await ctx.get("/api/session")).json();
+    expect(m.role).toBe("member");
+    const on = await ctx.patch(`/api/agents/${a.id}`, { data: { browser: true }, headers: { [CSRF]: m.csrfToken } });
+    expect(DENIED).toContain(on.status());
+    expect((await view(request, a.id))?.browser).not.toBe(true);
+    await ctx.dispose();
+    expect((await request.patch(`/api/people/${person.id}`, { data: { state: "disabled" }, headers: { [CSRF]: csrf } })).status()).toBe(200);
   });
 });
 
 // ---------------------------------------------------------------------------------------------------------------------------
 // B2 sidecar checks (QA's rulings on 6709669, ab8ee37, 8df34e5, f264bfc, 9135a6a). These need real Docker and a running
 // sidecar, so they inspect every container labelled com.automapal.orcie.browser=sidecar|egress on this machine and are
-// skipped, with the reason, when Docker or a sidecar is missing. Run them on a stack with the browser hold lifted locally
-// (BROWSER_AVAILABLE = true in a scratch build) and one agent with browser on; never lift the hold in a commit for this.
+// skipped, with the reason, when Docker or a sidecar is missing. Run them on a stack with one agent's browser on.
 // ---------------------------------------------------------------------------------------------------------------------------
 import { execFileSync } from "node:child_process";
 const docker = (...args: string[]): string | undefined => {
@@ -67,7 +87,7 @@ requireEnv("browser", !dockerUp || byLabel("sidecar").length === 0, dockerUp ? "
 test.describe("B2 sidecar: container, listeners and egress (real Docker)", () => {
   const sidecars = docker("version", "--format", "{{.Server.Version}}") ? byLabel("sidecar") : [];
   test.skip(docker("version", "--format", "{{.Server.Version}}") === undefined, "no Docker on this machine");
-  test.skip(sidecars.length === 0, "no running browser sidecar: start one agent with browser on (hold lifted in a scratch build)");
+  test.skip(sidecars.length === 0, "no running browser sidecar: start one agent with browser on");
 
   test("each sidecar: non-root, read-only, no caps, no-new-privileges, seccomp, limits, no published ports, two mounts", () => {
     for (const id of sidecars) {
