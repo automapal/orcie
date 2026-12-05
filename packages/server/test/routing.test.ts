@@ -1055,3 +1055,49 @@ describe("stop (web-ui design §8.4, spec 01.9)", () => {
     expect(router.stop("ada")).toBe(false);
   });
 });
+
+// Owner's report (2026-12-05): "I registered an OpenAI agent, and it does not talk back at all." An agent asked in its owner DM
+// must answer or say why it can't; a turn that ends with no output and no error must not be silent.
+describe("a turn never ends silently in the owner DM (OpenAI agent bug)", () => {
+  const agent = () => store.createAgent({ name: "Oz", providerId: "scripted", model: "m" });
+  const system = (cid: string) => (store.messages(cid, {}) ?? []).filter((m) => m.senderRole === "system").map((m) => m.text);
+  const replies = (cid: string, id: string) => (store.messages(cid, {}) ?? []).filter((m) => m.senderId === id).map((m) => m.text);
+
+  it("signed in: the agent's answer is posted", async () => {
+    const oz = agent(); script = () => "Hello! How can I help?";
+    owner(oz.dmId, "hi"); await router.idle();
+    expect(replies(oz.dmId, oz.id)).toEqual(["Hello! How can I help?"]);
+    expect(system(oz.dmId)).toEqual([]);
+  });
+
+  it("not signed in: no turn runs, and one visible notice says the provider isn't signed in", async () => {
+    const oz = agent(); providerLogin = "missing";
+    owner(oz.dmId, "hi"); await router.idle();
+    expect(calls).toEqual([]);
+    expect(system(oz.dmId)).toEqual([expect.stringMatching(/Oz cannot answer: .*not signed in/)]);
+  });
+
+  it("the provider refuses mid-turn (e.g. an expired login): one visible notice, no silent end", async () => {
+    const oz = agent(); script = () => new Error("401 Unauthorized: token expired");
+    owner(oz.dmId, "hi"); await router.idle();
+    expect(replies(oz.dmId, oz.id)).toEqual([]);
+    expect(system(oz.dmId)).toEqual([expect.stringMatching(/Oz could not answer/)]);
+    expect(system(oz.dmId).join("\n")).not.toContain("token expired"); // the provider's own text is not shown
+  });
+
+  // Today an empty answer posts nothing at all, which is exactly what the owner saw. The fix turns this into a plain `it`.
+  it.fails("asked in its owner DM, a turn that ends with no text and no error posts a visible notice", async () => {
+    const oz = agent(); script = () => "";
+    owner(oz.dmId, "hi"); await router.idle();
+    expect(calls).toHaveLength(1);
+    expect(replies(oz.dmId, oz.id)).toEqual([]);
+    expect(system(oz.dmId)).toEqual([expect.stringMatching(/Oz .*(no answer|didn't answer|could not answer)/i)]);
+  });
+
+  it("an exact NO_REPLY in the owner DM stays silent (an agent may choose not to answer)", async () => {
+    const oz = agent(); script = () => "NO_REPLY";
+    owner(oz.dmId, "thanks"); await router.idle();
+    expect(replies(oz.dmId, oz.id)).toEqual([]);
+    expect(system(oz.dmId)).toEqual([]);
+  });
+});
