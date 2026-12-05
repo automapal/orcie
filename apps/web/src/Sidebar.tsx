@@ -4,6 +4,7 @@ import { countsTowardOwnerUnread, type AgentStatus, type ConversationView } from
 import { externalPresence, footerStatus, uiStatus } from "./status";
 import { Icon, Logo, type IconName } from "./Icons";
 import { applyTheme, savedTheme, THEMES, type ThemeId } from "./themes";
+import { versionLine, type RunningVersion } from "./version";
 
 export interface SidebarAgent {
   readonly id: string; readonly name: string; readonly status: AgentStatus | string; readonly dmId: string;
@@ -76,7 +77,7 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
   return hit ? [hit, ...items.filter((c) => c.id !== id)] : items;
 }
 
-export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, pauseControl, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen }: {
+export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, pauseControl, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, version, onOpenVersion, onReload }: {
   conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void;
   onNewAgent?: () => void; onNewRoom?: () => void; hrDmId?: string | undefined; onSetUpTwoFactor?: (() => void) | undefined;
   /** Owner only: the People and Settings pages. */
@@ -98,6 +99,10 @@ export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNew
   onAddExternal?: (() => void) | undefined;
   /** The Home page (Get started and tips): the first row of the page list. */
   onOpenHome?: (() => void) | undefined; homeOpen?: boolean;
+  /** Owner only: which Orcie runs, under the status line; clicking it opens Settings (About this Orcie). */
+  version?: RunningVersion | undefined; onOpenVersion?: (() => void) | undefined;
+  /** Set when this page is older than the server: the version line then says so and reloads (the main pane may be hidden on a phone). */
+  onReload?: (() => void) | undefined;
   agents?: readonly SidebarAgent[]; workingIn?: ReadonlySet<string>; live?: boolean;
 }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(readCollapsed);
@@ -160,6 +165,10 @@ export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNew
       <p className="sidebar-footer" data-testid="sidebar-footer">
         <span>{footerStatus(agents, live)}</span>
         {total > 0 ? <span className="unread-total"> · <span data-testid="unread-total">{total}</span> unread</span> : <span className="unread-total" hidden><span data-testid="unread-total">0</span></span>}
+        {version && onReload ? <button type="button" className="version-line" data-testid="version-line" title="Orcie was updated: reload this page to use the new version" onClick={onReload}>{versionLine(version)} · <span className="version-new">Update ready: reload</span></button>
+          : version ? (onOpenVersion
+          ? <button type="button" className="version-line" data-testid="version-line" title="Which Orcie is running. Open Settings for details." onClick={onOpenVersion}>{versionLine(version)}</button>
+          : <span className="version-line" data-testid="version-line">{versionLine(version)}</span>) : null}
       </p>
       <div className="sidebar-tools" role="toolbar" aria-label="Workspace tools">
         {pauseControl ?? <span />}

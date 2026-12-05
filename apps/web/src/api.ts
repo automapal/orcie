@@ -376,6 +376,14 @@ export class Api {
     const r = await this.call<AuthMethods>("GET", "/api/auth/methods");
     return { google: r?.google === true };
   }
+  /** GET /api/status: which Orcie runs (spec 09: local, or an owner session). Undefined for an answer that isn't two strings. */
+  async status(): Promise<{ version: string; build: string } | undefined> {
+    const s = await this.call<unknown>("GET", "/api/status");
+    if (typeof s !== "object" || s === null) return undefined;
+    const { version, build } = s as Record<string, unknown>;
+    return typeof version === "string" && typeof build === "string" && version.length <= 40 && build.length <= 100 ? { version, build } : undefined;
+  }
+
   async people(): Promise<readonly PersonView[]> {
     return (await this.call<{ people: PersonView[] }>("GET", "/api/people")).people.filter((p) => isValidId(p.id));
   }

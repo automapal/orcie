@@ -22,6 +22,7 @@ import { groupByReply } from "./ToolCalls";
 import type { ActivityEntry } from "./contract";
 import { SettingsPage } from "./SettingsPage";
 import { noteSignedIn, noteSignedOutByHand, SignedOut, type SigninOutcomeCode } from "./SignedOut";
+import { pageIsStale, runningVersion, WEB_COMMIT, type RunningVersion } from "./version";
 import { RoomControls } from "./RoomControls";
 import { QuickSwitcher, type SwitchItem } from "./QuickSwitcher";
 import { EditProfileForm, type AgentChange } from "./EditProfileForm";
@@ -40,6 +41,8 @@ import type { SigninOutcome, AgentOrg, PersonView, AgentView, ConversationView, 
 export interface AppProps {
   api: Api;
   EventSourceImpl?: new (url: string) => never;
+  /** How often to look up which Orcie runs (GET /api/status), to notice an update. 0: only at start. */
+  versionPollMs?: number;
   /** How often to recheck the session as a fallback to the stream. 0 turns it off. */
   pollMs?: number;
   /** A typing indicator with no "off" is dropped after this long. */
@@ -77,7 +80,7 @@ function reducer(s: StreamState, a: Action): StreamState {
 
 const HIRE_PROMPT = "Please hire an agent named ";
 
-export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor, isOwner = true, signinOutcome }: AppProps) {
+export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor, isOwner = true, signinOutcome }: AppProps) {
   const [signedOut, setSignedOut] = useState(false);
   const [ready, setReady] = useState(false);
   const [conversations, setConversations] = useState<readonly ConversationView[]>([]);
@@ -100,6 +103,12 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const [ownerPages, setOwnerPages] = useState(false);
   // U10: Attach shows once this server stores files (the route answers 501 until then).
   const [filesOk, setFilesOk] = useState(false);
+  // Which Orcie runs (owner only, from the session), refreshed by the session recheck so an update is noticed.
+  const [running, setRunning] = useState<RunningVersion | undefined>(undefined);
+  const noteVersion = useCallback((s: { version: string; build: string }) => {
+    const v = runningVersion(s.version, s.build);
+    setRunning((old) => (old?.version === v?.version && old?.commit === v?.commit && old?.release === v?.release ? old : v));
+  }, []);
   const [requestsOk, setRequestsOk] = useState(false); // GET /api/session features.requests
   const [browserOk, setBrowserOk] = useState(false); // GET /api/session features.browser (B3)
   // B3: the agent whose browser panel is open, and the sessions the owner closed (they don't open again by themselves).
@@ -208,6 +217,16 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
     const t = setInterval(() => { api.session().catch((e) => { if (e instanceof SignedOutError) goSignedOut(); }); }, pollMs);
     return () => clearInterval(t);
   }, [api, ready, pollMs, goSignedOut]);
+
+  // Which Orcie runs (owner only: GET /api/status, spec 09), at start and every minute, so a tab notices an update.
+  useEffect(() => {
+    if (!ready || !isOwner) return;
+    let live = true;
+    const look = () => { Promise.resolve().then(() => api.status()).then((s) => { if (live && s) noteVersion(s); }).catch(() => undefined); };
+    look();
+    const t = versionPollMs > 0 ? setInterval(look, versionPollMs) : undefined;
+    return () => { live = false; if (t) clearInterval(t); };
+  }, [api, ready, isOwner, versionPollMs, noteVersion]);
 
   // Messages of the open conversation, and again after a resync.
   const loadMessages = useCallback(async (id: string) => {
@@ -634,6 +653,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
     <div className={`app${selected || page !== undefined || panel !== "none" || orgOpen || auditOpen || remindersOpen || needsOpen ? " has-selection" : ""}`}>
       <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen}
         onOpenNeeds={isOwner && ownerPages && requestsOk ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount}
+        version={running} onReload={pageIsStale(running, WEB_COMMIT) ? () => window.location.reload() : undefined} onOpenVersion={isOwner && ownerPages ? () => openPage("settings") : undefined}
         onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
         onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
         pauseControl={isOwner && ownerPages ? <PauseButton paused={pause.paused} onPause={pauseAll} /> : undefined} />
@@ -649,6 +669,12 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
           onDone={toHr} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {isOwner ? <PauseBanner state={pause} onResume={resumeAll} /> : null}
+        {pageIsStale(running, WEB_COMMIT) ? (
+          <p className="notice update-notice" role="status" data-testid="update-available">
+            <span>Orcie was updated{running!.release ? ` to ${running!.version}` : ""}. This page is still the older version: reload to use the new one. Unsent drafts in other conversations are lost on reload.</span>
+            <button type="button" className="gs-action primary" data-testid="update-reload" onClick={() => window.location.reload()}>Reload</button>
+          </p>
+        ) : null}
         {flash ? <p className="notice flash" role="status" data-testid="flash">{flash} <button type="button" className="gs-link" onClick={() => setFlash(undefined)}>Dismiss</button></p> : null}
         {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} actions={{ onSetUpTwoFactor, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
         {panel === "none" && location.kind === "reminders" && isOwner ? <RemindersPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} agentId={location.agentId}
@@ -666,7 +692,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
         {panel === "none" && orgOpen ? <OrgChart agents={agentsLive} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined}
           menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }), kind: (a as { kind?: "container" | "external" }).kind, providerId: (a as { providerId?: string }).providerId }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar, (a as { kind?: string }).kind)} compact /> : undefined} /> : null}
         {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} onBack={goHome} /> : null}
-        {panel === "none" && page === "settings" && isOwner ? <SettingsPage api={api} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed} /> : null}
+        {panel === "none" && page === "settings" && isOwner ? <SettingsPage api={api} running={running} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed} /> : null}
         {panel === "none" && unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}
         {panel === "none" && selected ? (
           <>

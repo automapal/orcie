@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { PairingSection } from "./Pairing";
 import { ProvidersSection } from "./Providers";
+import { pageIsStale, shortCommit, WEB_COMMIT, type RunningVersion } from "./version";
 
 function errorText(e: unknown): string {
   if (e instanceof ApiError) {
@@ -15,7 +16,7 @@ function errorText(e: unknown): string {
  * Owner only (spec 04 section 1, D40): link the owner's Google account. Sign-in with Google goes through the Automapal
  * cloud, so there is nothing to configure here; the button shows only when this instance offers Google sign-in.
  */
-export function SettingsPage({ api, onSignedOut, onBack, linkPending, linkFailed = false }: { api: Api; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean }) {
+export function SettingsPage({ api, onSignedOut, onBack, linkPending, linkFailed = false, running }: { api: Api; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean; running?: RunningVersion | undefined }) {
   const [google, setGoogle] = useState<boolean | undefined>(undefined);
   const [linked, setLinked] = useState<boolean | undefined>(undefined);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
@@ -66,6 +67,36 @@ export function SettingsPage({ api, onSignedOut, onBack, linkPending, linkFailed
           : <p className="admin-sub" data-testid="google-status">Signing in with Google isn't set up on this Orcie yet: it comes with connecting this Orcie to the Automapal cloud. For now, get a sign-in link by running <code>./orcie signin</code> in the Orcie folder on the computer running Orcie.</p>}
       <ProvidersSection api={api} onSignedOut={onSignedOut} />
       <PairingSection api={api} onSignedOut={onSignedOut} />
+      <AboutSection running={running} />
+    </section>
+  );
+}
+
+/** Which Orcie runs and which build this page is, to quote when reporting a problem or checking an update took. */
+function AboutSection({ running }: { running: RunningVersion | undefined }) {
+  const [copied, setCopied] = useState(false);
+  const stale = pageIsStale(running, WEB_COMMIT);
+  const lines = [
+    `Orcie: ${running ? (running.release ? running.version : "development build") : "unknown"}`,
+    `Server commit: ${running?.commit || "unknown"}`,
+    `This page: ${WEB_COMMIT || "unknown"}`,
+  ];
+  const copy = () => { void navigator.clipboard?.writeText(lines.join("\n")).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); }).catch(() => undefined); };
+  return (
+    <section data-testid="about-section" aria-labelledby="about-h">
+      <h2 id="about-h">About this Orcie</h2>
+      <p className="admin-sub page-lead">Which version is running. Quote it when you report a problem.</p>
+      <dl className="about-list">
+        <dt>Version</dt>
+        <dd data-testid="about-version">{running ? (running.release ? running.version : "Development build (from a source checkout)") : "Unknown"}</dd>
+        <dt>Server commit</dt>
+        <dd><code data-testid="about-commit" title={running?.commit || undefined}>{running?.commit ? shortCommit(running.commit) : "Unknown"}</code></dd>
+        <dt>This page</dt>
+        <dd><code data-testid="about-page" title={WEB_COMMIT || undefined}>{WEB_COMMIT ? shortCommit(WEB_COMMIT) : "Unknown"}</code>
+          {stale ? <> <span className="about-stale" data-testid="about-stale">older than the server</span> <button type="button" className="link" data-testid="about-reload" onClick={() => window.location.reload()}>Reload</button></>
+            : running?.commit && WEB_COMMIT ? <span className="admin-sub"> (matches the server)</span> : null}</dd>
+      </dl>
+      <button type="button" className="so-copy" data-testid="about-copy" onClick={copy}>{copied ? "Copied" : "Copy version details"}</button>
     </section>
   );
 }

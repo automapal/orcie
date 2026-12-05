@@ -892,3 +892,14 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .so-copy { padding: 2px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
 .admin .page-lead { margin: -4px 0 14px; max-width: 640px; line-height: 1.45; }
 .req { font-weight: 400; font-size: 12px; color: var(--muted); }
+
+/* Which Orcie runs: a line in the sidebar footer, the About section in Settings, and the update notice. */
+.sidebar .version-line { display: block; margin: 2px 0 0; padding: 0; border: 0; background: none; color: var(--side-muted); font: inherit; font-size: 11px; text-align: left; cursor: pointer; opacity: .85; }
+.sidebar button.version-line:hover { color: var(--side-title); text-decoration: underline; }
+.sidebar .version-line .version-new { color: var(--side-title); font-weight: 700; }
+.about-list { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0 0 12px; font-size: 14px; }
+.about-list dt { color: var(--muted); }
+.about-list dd { margin: 0; overflow-wrap: anywhere; }
+.about-stale { color: var(--warn, #b26a00); font-weight: 600; }
+.notice.update-notice { font-style: normal; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 8px 16px; padding: 8px 12px; border: 1px solid var(--accent); border-radius: 8px; background: color-mix(in srgb, var(--accent) 8%, transparent); font-size: 13px; }
+.notice.update-notice span { flex: 1 1 240px; }
