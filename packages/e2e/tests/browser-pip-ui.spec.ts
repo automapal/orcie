@@ -86,6 +86,28 @@ test.describe("browser picture in picture", () => {
       await page.getByRole("button", { name: "Shrink the browser view" }).click();
       expect(Math.round((await panel.boundingBox())!.y)).toBe(58);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+      if (width >= 1280) {
+        // Desktop: the top-left corner resizes it (drag left to widen), and the picture keeps its shape.
+        const before = (await panel.boundingBox())!;
+        const corner = (await page.getByTestId("browser-resize").boundingBox())!;
+        await page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(corner.x + corner.width / 2 - 120, corner.y + corner.height / 2, { steps: 5 });
+        await page.mouse.up();
+        const after = (await panel.boundingBox())!;
+        expect(Math.round(after.width - before.width)).toBe(120);
+        expect(after.height).toBeGreaterThan(before.height);
+        // A reload puts it back at the same place and size.
+        await page.reload();
+        await page.getByTestId("browser-open").click();
+        await expect(panel).toBeVisible();
+        const back = (await panel.boundingBox())!;
+        expect([Math.round(back.x), Math.round(back.width)]).toEqual([Math.round(after.x), Math.round(after.width)]);
+        await page.screenshot({ path: test.info().outputPath("pip-resized-1280.png") });
+      } else {
+        await expect(page.getByTestId("browser-resize")).toHaveCount(0); // a phone keeps its fixed size
+      }
     });
   }
 });

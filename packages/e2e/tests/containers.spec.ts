@@ -26,57 +26,68 @@ interface Inspect {
   Mounts: Array<{ Type: string; Source: string; Destination: string }>;
 }
 
+/** The labelled containers running now, inspected; one that stopped in between is left out. */
+const live = (): Array<{ name: string; i: Inspect }> => {
+  let now: string[] = [];
+  try { now = docker("ps", "--filter", `label=${LABEL}`, "--format", "{{.Names}}").split("\n").map((x) => x.trim()).filter(Boolean); } catch { now = []; }
+  return now.flatMap((name) => { try { return [{ name, i: (JSON.parse(docker("inspect", name)) as Inspect[])[0]! }]; } catch { return []; } });
+};
+
 requireEnv("containers", names.length === 0, "no labeled orcie agent containers running");
 
 test.describe("agent containers", () => {
   test.skip(names.length === 0, "no labeled orcie agent containers running (needs Docker, D34 and `./orcie up` with agents)");
 
-  for (const name of names) {
-    test(`${name}: not privileged, not root, read-only, no capabilities, own limits, loopback only`, () => {
-      const i = (JSON.parse(docker("inspect", name)) as Inspect[])[0]!;
+  // One test over the containers running when it runs, not one test per name found at load time: since D62 browser sidecars
+  // come and go (per turn, 10-minute idle stop) on every stack sharing the engine, so a name collected by the runner can be
+  // gone in the worker ("Test not found in the worker process"), and a container can vanish between ps and inspect.
+  test("every labelled agent container: not privileged, not root, read-only, no capabilities, own limits, loopback only", () => {
+    const now = live();
+    expect(now.length, "labelled containers running").toBeGreaterThan(0);
+    for (const { name, i } of now) {
       const h = i.HostConfig;
-      expect(h.Privileged, "privileged").toBe(false);
-      expect(h.ReadonlyRootfs, "read-only root filesystem").toBe(true);
-      expect(h.CapDrop ?? [], "capabilities dropped").toContain("ALL");
-      expect(h.CapAdd ?? [], "no capability added").toEqual([]);
-      expect((h.SecurityOpt ?? []).join(" "), "no-new-privileges").toContain("no-new-privileges");
-      expect(["host", "container"].some((m) => h.NetworkMode.startsWith(m)), "not on the host or another container's network").toBe(false);
-      expect(h.PidMode, "own PID namespace").toBe("");
-      expect(h.IpcMode === "host" || h.IpcMode === "container", "own IPC namespace").toBe(false);
+      expect(h.Privileged, `${name}: privileged`).toBe(false);
+      expect(h.ReadonlyRootfs, `${name}: read-only root filesystem`).toBe(true);
+      expect(h.CapDrop ?? [], `${name}: capabilities dropped`).toContain("ALL");
+      expect(h.CapAdd ?? [], `${name}: no capability added`).toEqual([]);
+      expect((h.SecurityOpt ?? []).join(" "), `${name}: no-new-privileges`).toContain("no-new-privileges");
+      expect(["host", "container"].some((m) => h.NetworkMode.startsWith(m)), `${name}: not on the host or another container's network`).toBe(false);
+      expect(h.PidMode, `${name}: own PID namespace`).toBe("");
+      expect(h.IpcMode === "host" || h.IpcMode === "container", `${name}: own IPC namespace`).toBe(false);
 
       const uid = i.Config.User.split(":")[0] ?? "";
-      expect(uid, "a user is set").not.toBe("");
-      expect(uid === "0" || uid === "root", "not root").toBe(false);
+      expect(uid, `${name}: a user is set`).not.toBe("");
+      expect(uid === "0" || uid === "root", `${name}: not root`).toBe(false);
 
       // Dedicated resources: both set, and memory is a hard limit (swap equal to memory, not unlimited).
-      expect(h.NanoCpus, "CPU limit set").toBeGreaterThan(0);
-      expect(h.Memory, "memory limit set").toBeGreaterThan(0);
-      expect(h.MemorySwap, "swap must equal memory, so memory is a hard limit").toBe(h.Memory);
-      expect(h.PidsLimit ?? 0, "process limit set").toBeGreaterThan(0);
+      expect(h.NanoCpus, `${name}: CPU limit set`).toBeGreaterThan(0);
+      expect(h.Memory, `${name}: memory limit set`).toBeGreaterThan(0);
+      expect(h.MemorySwap, `${name}: swap must equal memory, so memory is a hard limit`).toBe(h.Memory);
+      expect(h.PidsLimit ?? 0, `${name}: process limit set`).toBeGreaterThan(0);
 
       // Published ports are on loopback only.
       for (const [port, bindings] of Object.entries(h.PortBindings ?? {})) {
-        for (const b of bindings) expect(b.HostIp, `port ${port} host address`).toBe("127.0.0.1");
+        for (const b of bindings) expect(b.HostIp, `${name}: port ${port} host address`).toBe("127.0.0.1");
       }
 
       // Mounts: no Docker socket, no host root, nothing from the repo or the service-token folder.
       const sources = [...(h.Binds ?? []), ...i.Mounts.map((m) => `${m.Source}:${m.Destination}`)].join("\n");
-      expect(sources, "docker socket mounted").not.toContain("docker.sock");
-      expect(sources, "host root mounted").not.toMatch(/(^|\n)\/:/);
-      expect(sources, "service token mounted").not.toContain("service-token");
-      expect(i.Mounts.filter((m) => m.Type === "bind").length, "only the agent's own storage is bind-mounted").toBeLessThanOrEqual(1);
+      expect(sources, `${name}: docker socket mounted`).not.toContain("docker.sock");
+      expect(sources, `${name}: host root mounted`).not.toMatch(/(^|\n)\/:/);
+      expect(sources, `${name}: service token mounted`).not.toContain("service-token");
+      expect(i.Mounts.filter((m) => m.Type === "bind").length, `${name}: only the agent's own storage is bind-mounted`).toBeLessThanOrEqual(1);
 
       // Environment: only the agent's own variables; never the service token or another provider's token.
       const keys = i.Config.Env.map((e) => e.split("=")[0]!);
-      expect(keys.some((k) => /SERVICE_TOKEN|ORCIE_TEST|CSRF|SESSION_SECRET/i.test(k)), "a platform secret in the container environment").toBe(false);
+      expect(keys.some((k) => /SERVICE_TOKEN|ORCIE_TEST|CSRF|SESSION_SECRET/i.test(k)), `${name}: a platform secret in the container environment`).toBe(false);
       const providerTokens = keys.filter((k) => /(OAUTH_TOKEN|API_KEY|ANTHROPIC|OPENAI)/i.test(k));
-      expect(providerTokens.length, "at most one provider token").toBeLessThanOrEqual(1);
-      expect(keys.some((k) => /API_KEY/i.test(k)), "API keys are never given to an agent (spec 00.4.10)").toBe(false);
-    });
-  }
+      expect(providerTokens.length, `${name}: at most one provider token`).toBeLessThanOrEqual(1);
+      expect(keys.some((k) => /API_KEY/i.test(k)), `${name}: API keys are never given to an agent (spec 00.4.10)`).toBe(false);
+    }
+  });
 
   test("containers of different agents do not share a storage directory or a published port", () => {
-    const all = names.map((n) => (JSON.parse(docker("inspect", n)) as Inspect[])[0]!);
+    const all = live().map((x) => x.i);
     const storage = all.flatMap((i) => i.Mounts.filter((m) => m.Type === "bind").map((m) => m.Source));
     expect(new Set(storage).size, "each agent has its own storage").toBe(storage.length);
     const ports = all.flatMap((i) => Object.values(i.HostConfig.PortBindings ?? {}).flat().map((b) => b.HostPort).filter((p) => p !== ""));

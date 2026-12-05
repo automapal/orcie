@@ -37,7 +37,7 @@ function Row({ c, selected, pinned, working, agent, onSelect }: RowProps) {
         {c.kind === "room" ? <span className="room-mark" aria-hidden="true">#</span>
           : <Avatar name={agent?.name ?? c.title} size="sm" status={agent ? (working ? (uiStatus(agent.status) === "browsing" ? "browsing" : "working") : agent.kind === "external" ? externalPresence(agent.lastSeenAt, Date.now(), () => "").dot : uiStatus(agent.status)) : undefined} />}
         <span className="title">{c.title}</span>
-        {pinned ? <span className="tag">HR</span> : null}
+        {pinned && c.title.trim().toUpperCase() !== "HR" ? <span className="tag">HR</span> : null}
         {agent?.kind === "external" ? <span className="tag external-tag" data-testid="external-tag" title="Runs on another machine and connects with a token">External</span> : null}
         {working && c.kind !== "owner-dm" ? <span className="live" aria-label="working" /> : null}
         {c.unread > 0 ? <span className="badge">{c.unread}</span> : null}
@@ -77,7 +77,7 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
   return hit ? [hit, ...items.filter((c) => c.id !== id)] : items;
 }
 
-export function Sidebar({ agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen }: {
+export function Sidebar({ agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted }: {
   conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void;
   onNewAgent?: () => void; onNewRoom?: () => void; hrDmId?: string | undefined; onSetUpTwoFactor?: (() => void) | undefined;
   /** Owner only: the People and Settings pages. */
@@ -101,6 +101,9 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
   onAddExternal?: (() => void) | undefined;
   /** The Home page (Get started and tips): the first row of the page list. */
   onOpenHome?: (() => void) | undefined; homeOpen?: boolean;
+  /** Phone only, until every step is done: a "Get started (1/5)" row that opens the checklist (commander on #75: on a phone
+   * the sidebar is the home screen, so the checklist had no way in). */
+  getStarted?: { done: number; total: number; onOpen: () => void } | undefined;
   /** Owner only: which Orcie is running, shown at the bottom of the Account menu. */
   version?: AppVersion | undefined;
   /** Set when this page is older than the server (after an update): the footer says so, also on a phone where the page notice is hidden. */
@@ -162,6 +165,7 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
       <div className="sidebar-sections">
         <ul className="side-nav" aria-label="Pages">
           {onOpenHome ? <NavRow icon="home" label="Home" testId="open-home" current={!!homeOpen} onClick={onOpenHome} hint="Getting started and tips" /> : null}
+          {getStarted && getStarted.done < getStarted.total ? <NavRow icon="home" label={`Get started (${getStarted.done}/${getStarted.total})`} testId="gs-phone" className="phone-only" attention onClick={getStarted.onOpen} /> : null}
           {onOpenNeeds ? (
             <NavRow icon="bell" label="Needs you" testId="open-needs" current={!!needsOpen} onClick={onOpenNeeds} alert={needsCount > 0}
               hint={needsCount > 0 ? `${needsCount} ${needsCount === 1 ? "question or approval is" : "questions or approvals are"} waiting for you` : "Questions and approvals from your agents land here"}
@@ -195,12 +199,12 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
 }
 
 /** A page in the sidebar list: an icon and its name, always visible (no hover needed, so it reads the same on a phone). */
-function NavRow({ icon, label, testId, current, onClick, hint, ariaLabel, badge, alert, attention }: {
-  icon: IconName; label: string; testId: string; current?: boolean; onClick: () => void; hint?: string; ariaLabel?: string;
+function NavRow({ icon, label, testId, current, onClick, hint, ariaLabel, badge, alert, attention, className }: {
+  icon: IconName; label: string; testId: string; current?: boolean; onClick: () => void; hint?: string; ariaLabel?: string; className?: string;
   badge?: ReactElement | undefined; alert?: boolean; attention?: boolean;
 }) {
   return (
-    <li>
+    <li className={className}>
       <button type="button" className={`row nav-row${alert ? " alert" : ""}${attention ? " attention" : ""}`} data-testid={testId} title={hint} aria-label={ariaLabel}
         aria-current={current ? "page" : undefined} onClick={onClick}>
         <Icon name={icon} /><span className="title">{label}</span>{badge ?? null}

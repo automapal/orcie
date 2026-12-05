@@ -68,6 +68,9 @@ export function createHiring(d: {
         perTurn.set(ctx, (perTurn.get(ctx) ?? 0) + 1);
         const a = d.store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model, ...(parsed.value.resources ?? {}), ...(parsed.value.profile ? { profile: parsed.value.profile } : {}) });
         d.audit.record({ kind: "hr.hired", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `hired ${a.id}` }, d.clock.now());
+        // The sidebar learns of the new agent and its DM at once (the client refetches on an id it doesn't know).
+        d.store.publishEvent({ type: "agent", agentId: a.id, status: "idle", workingIn: [] });
+        d.store.publishEvent({ type: "conversation", conversationId: a.dmId, unread: 0 });
         d.started?.(a.id);
         return `hired ${a.name} (id ${a.id}, ${a.cpus} CPU, ${a.memoryMb} MB); the owner can talk to it in its direct message ${a.dmId}`;
         });
@@ -77,6 +80,7 @@ export function createHiring(d: {
       const room = d.store.createRoom(parsed.value);
       if (room === "no-agent") return refuse(ctx, name, "an agent in agentIds does not exist");
       d.audit.record({ kind: "hr.room_created", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `created ${room.id}` }, d.clock.now());
+      d.store.publishEvent({ type: "conversation", conversationId: room.id, unread: 0 });
       return `created room ${room.title} (id ${room.id})`;
     },
   };

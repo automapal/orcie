@@ -75,6 +75,21 @@ describe("HR hiring", () => {
     expect(audit.recent(10).some((e) => e.kind === "hr.hired" && e.agentId === "hr")).toBe(true);
   });
 
+  it("publishes agent and conversation events for a hire, and a conversation event for a room, so the sidebar updates live", async () => {
+    const hr = store.ensureHr("fake");
+    const seen: Array<Record<string, unknown>> = [];
+    const off = store.onEvent((_id, json) => { seen.push(JSON.parse(json) as Record<string, unknown>); });
+    script = hire({ name: "Researcher" });
+    say(hr.dmId, "Please hire a researcher"); await router.idle();
+    expect(seen).toContainEqual(expect.objectContaining({ type: "agent", agentId: "researcher" }));
+    expect(seen).toContainEqual(expect.objectContaining({ type: "conversation", conversationId: "dm-researcher" }));
+    seen.length = 0;
+    script = (id) => (id === "hr" ? { tools: [["create_room", { title: "Team", agentIds: ["researcher"] }]], text: "ok" } : "NO_REPLY");
+    say(hr.dmId, "make a room"); await router.idle();
+    expect(seen.some((e) => e["type"] === "conversation" && e["conversationId"] !== "dm-researcher")).toBe(true);
+    off();
+  });
+
   it("takes a custom size inside the host's limits and refuses one outside them, creating nothing", async () => {
     const hr = store.ensureHr("fake");
     script = () => ({ tools: [["hire_agent", { name: "Big", resources: { cpus: 2, memoryMb: 4096 } }], ["hire_agent", { name: "Huge", resources: { cpus: 64, memoryMb: 4096 } }]], text: "ok" });
