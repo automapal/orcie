@@ -174,7 +174,8 @@ Alongside: browser B3 (frontend, behind `BROWSER_AVAILABLE=false`); the containe
 - `vault_list` and `vault_get` are in the agent image's tool list, and an e2e run drives `vault_get` through a real agent container (not the fake adapter);
 - the G4 turn row carries `held_secret` next to `tainted`, and a session that held a secret is never resumed, on retry or otherwise;
 - every `vault.spec` and `external.spec` `test.fail` for the vault is lifted in that PR and passes;
-- the D39 egress lock after a `vault_get` is in place;
+- the D39 egress lock after a `vault_get` is in place, as `vault.proto` (`VaultToolGet`) describes it, with an e2e test for each part (web and browser reach only the entry's host; Bash, file writes and `remember` refused as `vault.egress_refused`; the session never resumed);
+- the wiring test that pins `export const VAULT_ENABLED = false;` in `vault-tools.test.ts` changes in that PR on purpose, and no other PR touches it;
 - QA reviews the PR, and it ships with both the e2e and the docker pass lines.
 
 ## 7. Rules that hold from M0
