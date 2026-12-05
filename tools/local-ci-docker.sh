@@ -85,6 +85,6 @@ fi
 arch=$(rx runner uname -m)
 # D60: browser-live runs here only when the sidecar is really under orcie-browser; otherwise the pass line names the gap.
 log="${TMPDIR:-/tmp}/orcie-local-ci-docker.log"; live=""; hostonly=""
-if grep -q "^browser-live: sidecar is .*, not orcie-browser; run on the host per D60$" "$log"; then hostonly=" (browser-live: host only)"
+if grep -q "^browser-live: sidecar is unconfined, not orcie-browser; run on the host per D60$" "$log"; then hostonly=" (browser-live: host only)"
 elif grep -q "^==== browser-live (B3b" "$log"; then live=", browser-live"; fi
 echo "docker CI passed ${sha}$([ -z "${ORCIE_DENY_PATTERNS:-}" ] && echo " (no deny list)") (${arch}: decoy${live}, hook-test, codex-gate, codex-image, release-package)${hostonly}"

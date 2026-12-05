@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -6,6 +7,7 @@ import { describe, expect, it } from "vitest";
 // with nothing added but what Chromium's sandbox needs. Rules are compared, comments and blank lines are not.
 const dir = new URL("../../browser/apparmor/", import.meta.url);
 const TEMPLATE = "moby-template-v0.2.1.go.txt";
+const ROOT_DIR = new URL("../../../", import.meta.url).pathname;
 /** moby/profiles/apparmor v0.2.1 template.go, as vendored in Docker 29.5.2 (moby 568f755). Bumping it is a reviewed change. */
 const TEMPLATE_SHA256 = "2e9f9780a9b64d4f547f8563399d1147b22d810d973701688b5eb4cb0ec46168";
 
@@ -57,4 +59,18 @@ describe("orcie-browser AppArmor profile (D58)", () => {
     for (const r of base.filter((x) => x.startsWith("deny "))) expect(ours).toContain(r);
     expect(ours.filter((r) => /^(capability|mount|ptrace|pivot_root|change_profile)\b/.test(r) && !base.includes(r))).toEqual([]);
   });
+});
+
+// D60 with QA's narrowing: only an exact `unconfined` makes browser-live "host only"; any other value is red.
+describe("browser-live: what the sidecar's AppArmor attr means (tools/ci-docker/live-attr.sh)", () => {
+  const verdict = (attr: string) => execFileSync("bash", ["-c", `. tools/ci-docker/live-attr.sh; live_attr_verdict "$1"`, "x", attr], { cwd: ROOT_DIR, encoding: "utf8" }).trim();
+  it.each([
+    ["orcie-browser (enforce)", "run"],
+    ["unconfined", "host"],
+    ["docker-default (enforce)", "red"],
+    ["some-other-profile (enforce)", "red"],
+    ["orcie-browser (complain)", "red"],
+    ["", "red"],
+    ["unconfined ", "red"],
+  ])("%j -> %s", (attr, want) => { expect(verdict(attr)).toBe(want); });
 });

@@ -26,9 +26,12 @@ if [ -f packages/e2e/live/photo.spec.ts ]; then
   docker build -q -f packages/browser/Dockerfile -t orcie-browser:ci . >/dev/null || fail "the browser image did not build"
   # One sidecar with the server's own hardening flags (docker-runtime.ts) and no network at all: the page draws its own picture.
   # It runs under the orcie-browser AppArmor profile (D58(a)). D60: an engine can drop that flag without a word (this job's
-  # docker-in-docker engine starts the sidecar `unconfined`), so the profile is read inside the sidecar first. Anything but
-  # `orcie-browser (enforce)` makes the step a named unavailable one (live check on the host, by hand, per release); with the
-  # profile in force, any later failure is red as usual.
+  # docker-in-docker engine starts the sidecar `unconfined`), so the profile is read inside the sidecar first
+  # (tools/ci-docker/live-attr.sh): exactly `unconfined` makes the step a named unavailable one (live check on the host, by
+  # hand, per release: tools/browser-live-host.sh); any other value but `orcie-browser (enforce)` is red, and so is any
+  # failure once the profile is in force.
+  # shellcheck source=live-attr.sh
+  . tools/ci-docker/live-attr.sh
   sidecar() { # sidecar <name> [extra docker run args...]
     local name="$1"; shift
     docker volume create "$name-sock" >/dev/null
@@ -37,12 +40,15 @@ if [ -f packages/e2e/live/photo.spec.ts ]; then
       --mount "type=volume,src=$name-sock,dst=/sock" --mount type=tmpfs,dst=/browser,tmpfs-mode=1777 "$@" orcie-browser:ci >/dev/null \
       || fail "the browser sidecar $name did not start (is the orcie-browser AppArmor profile loaded on the Docker host? see docs/design/agent-browser.md)"
     local attr
-    attr=$(docker exec "$name" cat /proc/1/attr/current 2>/dev/null | tr -d '\0\n') || attr=""
-    if [ "$attr" != "orcie-browser (enforce)" ]; then
-      echo "browser-live: sidecar is ${attr:-unreadable}, not orcie-browser; run on the host per D60"
-      docker rm -f "$name" >/dev/null; docker volume rm "$name-sock" >/dev/null
-      return 2
-    fi
+    attr=$(docker exec "$name" cat /proc/1/attr/current 2>/dev/null | tr -d '\0\n') || attr="" # empty: red
+    case "$(live_attr_verdict "$attr")" in
+      run) ;;
+      host)
+        echo "browser-live: sidecar is unconfined, not orcie-browser; run on the host per D60"
+        docker rm -f "$name" >/dev/null; docker volume rm "$name-sock" >/dev/null
+        return 2 ;;
+      *) fail "the browser sidecar $name runs as '${attr:-<empty>}', neither orcie-browser (enforce) nor unconfined (D60)" ;;
+    esac
     echo "$name: $attr"
     # x11vnc on its own, before anything needs Chromium: running and listening on the sidecar's Unix socket (#71: a flag it
     # didn't know made it exit, and nothing noticed).
