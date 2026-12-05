@@ -9,3 +9,9 @@ playwright-report/
 __pycache__/
 .venv/
 .pytest_cache/
+# Compiled output written next to the sources by a stray tsc run (the build writes to dist/).
+packages/*/src/**/*.js
+packages/*/src/**/*.d.ts
+packages/*/test/**/*.js
+packages/*/test/**/*.d.ts
+*.tsbuildinfo
