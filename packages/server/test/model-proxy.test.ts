@@ -128,6 +128,7 @@ describe("D46 model lock (QA and lead on c6bd3de)", () => {
   it("lets through only the betas the pinned CLI sends", () => {
     expect(betaRefusal(undefined)).toBeUndefined();
     expect(betaRefusal("claude-code-20250219, interleaved-thinking-2025-05-14")).toBeUndefined();
+    expect(betaRefusal("claude-code-20250219,per-turn-control-2026-07-01")).toBeUndefined(); // sent by 2.1.335 since 2026-12-05
     for (const h of ["files-api-2025-04-14", "claude-code-20250219,mcp-client-2025-11-20", "code-execution-2025-08-25", 5]) expect(betaRefusal(h), String(h)).toBeDefined();
   });
 });
@@ -146,6 +147,16 @@ describe("D46 model tunnel, end to end", () => {
     await turnThrough(agent.port, up.url);
     expect(agent.got.map((g) => g.status)).toEqual([403, 403]);
     expect(up.seen).toHaveLength(0);
+  });
+  it("per-turn-control unlocks nothing: with it, an unknown body key or a server tool is still refused (QA on PR #31)", async () => {
+    const up = await fakeAnthropic(() => ({ status: 200, body: "{}" }));
+    const h = { "anthropic-beta": "claude-code-20250219,per-turn-control-2026-07-01" };
+    const agent = await agentWith([{ path: "/v1/messages", headers: h, body: MSG({ anything: 1 }) }, { path: "/v1/messages", headers: h, body: MSG({ tools: [{ type: "code_execution_20250825", name: "x" }] }) },
+      { path: "/v1/messages", headers: h, body: MSG() }]);
+    await turnThrough(agent.port, up.url);
+    expect(agent.got.map((g) => g.status)).toEqual([403, 403, 200]);
+    expect(up.seen).toHaveLength(1);
+    expect(String(up.seen[0]!.headers["anthropic-beta"])).toContain("per-turn-control-2026-07-01");
   });
   it("web search reaches the provider only in a turn with web on", async () => {
     const up = await fakeAnthropic(() => ({ status: 200, body: "{}" }));
