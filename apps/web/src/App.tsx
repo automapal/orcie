@@ -618,7 +618,9 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
           onPickAgent={(id) => { const loc = { kind: "reminders" as const, agentId: id }; window.history.replaceState({}, "", formatLocation(loc)); setLocation(loc); }} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {panel === "none" && needsOpen && isOwner && requestsOk ? <NeedsPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} changes={state.needs?.changes ?? 0}
           onOpenConversation={openById} onSignedOut={goSignedOut} onBack={goHome} onCount={setNeedsCount} /> : null}
-        {panel === "none" && needsOpen && isOwner && ready && !requestsOk ? <section className="admin-page" data-testid="needs-off"><p className="admin-sub">Requests aren't on this Orcie yet.</p></section> : null}
+        {panel === "none" && needsOpen && isOwner && ready && !requestsOk ? <section className="admin needs-page" aria-label="Needs you">
+          <h1 className="org-title"><button type="button" className="back" data-testid="back" onClick={goHome} aria-label="Back to conversations">‹</button>Needs you</h1>
+          <p className="admin-sub" data-testid="needs-off">Requests aren't on this Orcie yet.</p></section> : null}
         {panel === "none" && auditOpen && isOwner ? <AuditPage api={api} onSignedOut={goSignedOut} onOpenConversation={openById} onBack={goHome}
           agentName={(id) => allAgents.find((a) => a.id === id)?.name} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title}
           toolCalls={<ActivityFeed api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title}
