@@ -15,7 +15,7 @@ and add the commit in the same push. Take the next open row in your own area wit
 | Setup | Fleet: `restart` that waits for idle agents, `logs`, `doctor`, `recreate` | missing | commander |
 | Setup | Autostart at login, watchdog | missing | commander |
 | Setup | A second isolated stack for trials and tests | partial (acceptance stack, by hand) | commander |
-| Agents | HR onboarding window: chat left, editable plan right, Hire | missing | automapal-frontend-dev |
+| Agents | HR onboarding window: chat left, editable plan right, Hire | partial (bd0ced0: HR's chat beside the editable plan, Send posts it to HR, which hires. Missing: HR filling the plan in itself, needs a server-side plan tool) | automapal-frontend-dev, automapal-backend-dev |
 | Agents | Profile: role, instructions, model, browser, resource limits, manager | done | - |
 | Agents | Profile: skills, starting memory, team | missing | automapal-frontend-dev, automapal-backend-dev |
 | Agents | Stop, restart, live model change, lay-off with confirm, archive | done | - |
@@ -23,7 +23,9 @@ and add the commit in the same push. Take the next open row in your own area wit
 | Tools | `remember`, `recall`, `read_room`, `send_message` (incl. `to`), `promise_*`, `remind_me`, `ask_owner`, vault | done | - |
 | Tools | `report_status` | missing | automapal-backend-dev |
 | Tools | `fetch_file`, `share_file` (D63) | missing | automapal-backend-dev |
-| Tools | `watch-video` | in progress | orcie-backend-dev |
+| Tools | `watch-video` | partial: frames done (`packages/agent/bin/watch-video`, ffmpeg in the agent image); transcript waits on the Whisper image-size decision | orcie-backend-dev |
+| People | Public mode (L2.5): `__Host-` cookies, Host/Origin guard, relay-header client address | missing (after L2.3; the tunnel waits on the cloud setup) | orcie-backend-dev |
+| Security | Audit viewer gaps: refused-write rows (`vault.refused`), same 404 for members on every owner-only route | missing (after L2.3) | orcie-backend-dev |
 | Chat | Rooms, DMs, agent-to-agent chats | done | - |
 | Chat | Reply threads | done (ThreadPanel; `thread-panel.test.tsx`, `threads.spec.ts`) | - |
 | Chat | `@name` wakes, mention doesn't, reply wakes the asker, loop guard | done | - |
