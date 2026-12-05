@@ -58,3 +58,20 @@ it("ToolSearch costs no action: a ToolSearch then a call is one action in total,
   const rows = (await j(await fetch(`${srv.url}/api/activity?agentId=echo`, { headers: { cookie } }))).entries as any[];
   expect(rows.map((x) => x.tool).sort()).toEqual(["Read", "ToolSearch"]);
 });
+
+it("a turn with only ToolSearch calls uses no action at all (QA: so a 'once per turn' count fails too); its token use still counts", async () => {
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, fakeScript: [{ text: "only loaded", tools: [
+    { name: "ToolSearch", args: {}, end: "ok" }, { name: "ToolSearch", args: {}, end: "ok" }, { name: "ToolSearch", args: {}, end: "ok" },
+  ] }] });
+  const token = readFileSync(join(dir, "service-token"), "utf8").trim();
+  const r = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ as: "owner" }) });
+  const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+  const csrf = (await j(await fetch(`${srv.url}/api/session`, { headers: { cookie } }))).csrfToken as string;
+  await fetch(`${srv.url}/api/conversations/dm-echo/messages`, { method: "POST", headers: { cookie, "x-csrf-token": csrf, "content-type": "application/json" }, body: JSON.stringify({ text: "just load", clientMessageId: "t2" }) });
+  await srv.idle();
+  const lim = await j(await fetch(`${srv.url}/api/agents/echo/limits`, { headers: { cookie } }));
+  expect(lim.usedActions).toBe(0);
+  expect(lim.usedTokens).toBeGreaterThan(0);
+  const rows = (await j(await fetch(`${srv.url}/api/activity?agentId=echo`, { headers: { cookie } }))).entries as any[];
+  expect(rows.filter((x) => x.tool === "ToolSearch")).toHaveLength(3);
+});
