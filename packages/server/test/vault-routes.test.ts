@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { vaultUrlOk } from "../src/domain/vault-routes.js";
+import { ownerSession } from "./browser-auth.js";
 
 let dir: string; let keyDir: string; let srv: RunningServer;
 const j = (r: Response) => r.json() as Promise<any>;
@@ -18,11 +19,8 @@ beforeEach(async () => {
 afterEach(async () => { await srv.stop(); rmSync(dir, { recursive: true, force: true }); rmSync(keyDir, { recursive: true, force: true }); });
 
 type S = { cookie: string; csrf: string };
-async function login(): Promise<S> {
-  const r = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` }, body: JSON.stringify({ as: "owner" }) });
-  const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
-  return { cookie, csrf: (await j(await fetch(`${srv.url}/api/session`, { headers: { cookie } }))).csrfToken as string };
-}
+/** The owner, signed in. D56: vault writes need 2FA, so by default the session has enrolled in it and passed. */
+const login = (twoFactor = true): Promise<S> => ownerSession(srv.url, dir, twoFactor);
 const call = (s: S, method: string, path: string, body?: unknown, csrf = true) =>
   fetch(`${srv.url}${path}`, { method, headers: { "content-type": "application/json", cookie: s.cookie, ...(csrf ? { "x-csrf-token": s.csrf } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
 const create = async (s: S, body: Record<string, unknown>) => { const r = await call(s, "POST", "/api/vault", body); return { status: r.status, body: await j(r) }; };
@@ -83,6 +81,34 @@ describe("vault owner routes (V 1b)", () => {
     expect((await fetch(`${srv.url}/api/vault`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(401);
   });
 
+  it("D56: the four writes need the owner's two-step sign-in (403 2fa_required without it); the list stays open", async () => {
+    const plain = await login(false); // not enrolled: the global gate lets this session in, the vault writes do not
+    const refused = { error: "turn on two-step sign-in to add or share passwords", code: "2fa_required" };
+    const writes: Array<[string, string, unknown]> = [
+      ["POST", "/api/vault", { service: "GitHub", account: "qa@example.com", secret: CANARY }],
+      ["PATCH", "/api/vault/v_abcdefgh12", { account: "x" }],
+      ["DELETE", "/api/vault/v_abcdefgh12", undefined],
+      ["PUT", "/api/vault/v_abcdefgh12/grants", { agentIds: [] }],
+    ];
+    for (const [m, p, b] of writes) {
+      const r = await call(plain, m, p, b);
+      expect(r.status, `${m} ${p}`).toBe(403);
+      expect(await j(r)).toEqual(refused);
+    }
+    const g = await call(plain, "GET", "/api/vault");
+    expect(g.status).toBe(200);
+    expect((await j(g)).entries).toEqual([]);
+    // With 2FA passed, each of the four goes through.
+    const s = await login();
+    const c = await create(s, { service: "GitHub", account: "qa@example.com", secret: CANARY });
+    expect(c.status).toBe(201);
+    const a = await j(await call(s, "POST", "/api/agents", { name: "Vlt", providerId: "fake" }));
+    expect((await call(s, "PATCH", `/api/vault/${c.body.id}`, { account: "qa2@example.com" })).status).toBe(200);
+    expect((await call(s, "PUT", `/api/vault/${c.body.id}/grants`, { agentIds: [a.id] })).status).toBe(200);
+    expect((await call(s, "DELETE", `/api/vault/${c.body.id}`)).status).toBe(204);
+    expect((await audit(s)).map((e) => e.kind)).toEqual(expect.arrayContaining(["vault.created", "vault.updated", "vault.grants", "vault.removed"]));
+  });
+
   it("short secrets: stored for the owner, never granted, and a granted secret cannot be shortened (D37)", async () => {
     const s = await login();
     const short = await create(s, { service: "pin", account: "a", secret: "1234567" });
@@ -138,7 +164,7 @@ describe("vault owner routes (V 1b)", () => {
     await srv.stop();
     rmSync(keyDir, { recursive: true, force: true }); keyDir = mkdtempSync(join(tmpdir(), "orcie-vr-key-")); // a different key
     srv = await start();
-    const s2 = await login();
+    const s2 = s; // the session survives the restart; a new one would have to pass 2FA again
     const r = await call(s2, "GET", "/api/vault");
     expect(r.status).toBe(503);
     expect(await j(r)).toMatchObject({ error: "vault_unavailable", message: expect.stringMatching(/server key/) });

@@ -9,7 +9,7 @@
 - Remote viewing must not require publishing extra ports, is restricted to the owner, and degrades to screenshots if live view fails. Members never.
 
 ## 2. Secrets vault (owner)
-- The owner stores secrets (logins, tokens). The owner grants individual entries to individual agents. An agent can use only its granted entries via its tools; all vault routes are refused during a tainted turn. Secrets never appear in logs, replies or the repository.
+- The owner stores secrets (logins, tokens). The owner grants individual entries to individual agents. An agent can use only its granted entries via its tools; all vault routes are refused during a tainted turn. Secrets never appear in logs, replies or the repository. Adding, changing, removing or sharing an entry needs the owner's two-step sign-in, the same as browser control (04); the list of entries, which never holds a secret, does not.
 
 ## 3. Apps / connectors
 - Per-agent optional apps installed into that agent's storage (never the shared image): a desktop environment, a chat app on the live display, a browser extension. The owner logs in by scanning a QR code in the live view. Apps are read-only for the agent by explicit rules in its instructions (never send, reply, delete, pay, add contacts). Registry with install/start/stop actions in the owner's Manage panel.
