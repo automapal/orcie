@@ -215,3 +215,40 @@ describe("BrowserPanel picture in picture (owner's choice)", () => {
     expect(panel.style.right).toBe("");
   });
 });
+
+describe("BrowserPanel picture in picture: size and memory", () => {
+  it("the corner resizes it with the arrow keys within its limits, and the place and width are remembered in this browser", async () => {
+    const { resetPipSpot, clampWidth, PIP_WIDTH } = await import("../src/browser/BrowserPanel");
+    resetPipSpot();
+    expect(clampWidth(50, 1280)).toBe(PIP_WIDTH.min);
+    expect(clampWidth(5000, 1280)).toBe(PIP_WIDTH.max);
+    expect(clampWidth(5000, 700)).toBe(684);
+    setup();
+    const panel = screen.getByTestId("browser-panel");
+    await waitFor(() => expect(panel.style.right).not.toBe(""));
+    const handle = screen.getByTestId("browser-resize");
+    fireEvent.keyDown(handle, { key: "ArrowLeft" }); // jsdom measures 0 wide: the first step lands on the minimum
+    fireEvent.keyDown(handle, { key: "ArrowLeft" });
+    expect(panel.style.width).toBe(`${PIP_WIDTH.min + PIP_WIDTH.step}px`);
+    fireEvent.keyDown(handle, { key: "ArrowRight" });
+    expect(panel.style.width).toBe(`${PIP_WIDTH.min}px`);
+    const saved = JSON.parse(window.localStorage.getItem("orcie.browserPip") ?? "{}");
+    expect(saved).toEqual({ right: parseInt(panel.style.right, 10), bottom: parseInt(panel.style.bottom, 10), width: PIP_WIDTH.min });
+    expect(Object.keys(saved).sort()).toEqual(["bottom", "right", "width"]); // a place on screen only
+  });
+  it("a reload reads the remembered place back, and ignores a bad one", async () => {
+    vi.resetModules();
+    window.localStorage.setItem("orcie.browserPip", JSON.stringify({ right: 40, bottom: 120, width: 520 }));
+    const fresh = await import("../src/browser/BrowserPanel");
+    render(<fresh.BrowserPanel api={{ browserView: vi.fn(async () => view()) } as never} agentId="a_1" agentName="Ada" twoFactorOk onClose={() => undefined} onSignedOut={() => undefined} liveDeps={LIVE} />);
+    const panel = await screen.findByTestId("browser-panel");
+    expect([panel.style.right, panel.style.bottom, panel.style.width]).toEqual(["40px", "120px", "520px"]);
+    vi.resetModules();
+    for (const bad of ["{\"right\":\"x\",\"bottom\":1}", "not json", "{\"right\":-5,\"bottom\":1}", "null"]) {
+      window.localStorage.setItem("orcie.browserPip", bad);
+      expect(fresh.readSpot(), bad).toBeUndefined();
+    }
+    fresh.resetPipSpot();
+    window.localStorage.removeItem("orcie.browserPip");
+  });
+});

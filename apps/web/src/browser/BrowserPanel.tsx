@@ -23,18 +23,35 @@ export interface BrowserPanelProps {
   quietMs?: number;
 }
 
-/** Where the floating view sits: px from the viewport's right and bottom edges. Kept for the page's life, never stored. */
-export interface PipSpot { readonly right: number; readonly bottom: number }
-let lastSpot: PipSpot | undefined;
-export function resetPipSpot(): void { lastSpot = undefined; }
+/** Where the floating view sits: px from the viewport's right and bottom edges, and its width on a desktop (the owner can
+ * resize it there). Remembered in this browser across reloads: a place on screen, nothing about the agent or the page. */
+export interface PipSpot { readonly right: number; readonly bottom: number; readonly width?: number | undefined }
+const PIP_KEY = "orcie.browserPip";
 const EDGE = 8; // never closer than this to a viewport edge
 const STEP = 24; // one arrow-key move
+export const PIP_WIDTH = { min: 300, max: 960, step: 40 } as const;
+export function readSpot(): PipSpot | undefined {
+  try {
+    const v = JSON.parse(window.localStorage.getItem(PIP_KEY) ?? "null") as { right?: unknown; bottom?: unknown; width?: unknown } | null;
+    const n = (x: unknown) => typeof x === "number" && Number.isFinite(x) && x >= 0 && x < 100_000;
+    if (!v || !n(v.right) || !n(v.bottom)) return undefined;
+    return { right: v.right as number, bottom: v.bottom as number, ...(n(v.width) ? { width: v.width as number } : {}) };
+  } catch { return undefined; }
+}
+function writeSpot(s: PipSpot): void {
+  try { window.localStorage.setItem(PIP_KEY, JSON.stringify(s)); } catch { /* storage may be unavailable */ }
+}
+let lastSpot: PipSpot | undefined = typeof window === "undefined" ? undefined : readSpot();
+export function resetPipSpot(): void { lastSpot = undefined; try { window.localStorage.removeItem(PIP_KEY); } catch { /* */ } }
+/** A width the floating view may take in a viewport this wide. */
+export function clampWidth(w: number, vw: number): number { return Math.round(Math.max(PIP_WIDTH.min, Math.min(w, PIP_WIDTH.max, vw - 2 * EDGE))); }
+const wideScreen = () => window.innerWidth > 640;
 
 /** Keeps the whole view on screen. */
 export function clampSpot(s: PipSpot, w: number, h: number, vw: number, vh: number): PipSpot {
   const right = Math.min(Math.max(EDGE, s.right), Math.max(EDGE, vw - w - EDGE));
   const bottom = Math.min(Math.max(EDGE, s.bottom), Math.max(EDGE, vh - h - EDGE));
-  return { right: Math.round(right), bottom: Math.round(bottom) };
+  return { right: Math.round(right), bottom: Math.round(bottom), ...(s.width !== undefined ? { width: s.width } : {}) };
 }
 
 /** First place (the owner's choice): the bottom right of the conversation, just above the message box, so typing is never covered. */
@@ -71,7 +88,7 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
   const [ended, setEnded] = useState(false);
   const [spot, setSpot] = useState<PipSpot | undefined>(lastSpot);
   const box = useRef<HTMLElement>(null);
-  const drag = useRef<{ id: number; x: number; y: number; from: PipSpot } | undefined>(undefined);
+  const drag = useRef<{ id: number; x: number; y: number; from: PipSpot; w?: number } | undefined>(undefined);
   const target = useRef<HTMLDivElement>(null);
   const handle = useRef<LiveHandle | undefined>(undefined);
 
@@ -142,8 +159,11 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
   const place = useCallback((s: PipSpot) => {
     const el = box.current;
     const r = el?.getBoundingClientRect();
-    const next = clampSpot(s, r?.width ?? 0, r?.height ?? 0, window.innerWidth, window.innerHeight);
-    lastSpot = next; setSpot(next);
+    const width = s.width !== undefined ? clampWidth(s.width, window.innerWidth) : undefined;
+    // A new width changes the height too (the picture keeps its shape): scale the measured height with it.
+    const h = r && width !== undefined && r.width > 0 ? r.height * (width / r.width) : r?.height ?? 0;
+    const next = clampSpot({ ...s, ...(width !== undefined ? { width } : {}) }, width ?? r?.width ?? 0, h, window.innerWidth, window.innerHeight);
+    lastSpot = next; setSpot(next); writeSpot(next);
   }, []);
   useLayoutEffect(() => { if (!spot && box.current) place(firstSpot(box.current)); }, [spot, place]);
   useEffect(() => {
@@ -160,7 +180,22 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
   const move = (e: PointerEvent<HTMLElement>) => {
     const d = drag.current;
     if (!d || d.id !== e.pointerId) return;
-    place({ right: d.from.right - (e.clientX - d.x), bottom: d.from.bottom - (e.clientY - d.y) });
+    if (d.w !== undefined) place({ ...d.from, width: d.w - (e.clientX - d.x) }); // the handle is on the left: drag left to widen
+    else place({ ...d.from, right: d.from.right - (e.clientX - d.x), bottom: d.from.bottom - (e.clientY - d.y) });
+  };
+  // Desktop only: the corner handle at the top left (the view is anchored bottom right, so that corner is the free one).
+  const grabResize = (e: PointerEvent<HTMLElement>) => {
+    if (expanded || !spot || e.button !== 0) return;
+    e.preventDefault(); e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, from: spot, w: spot.width ?? box.current?.getBoundingClientRect().width ?? 380 };
+  };
+  const resizeKey = (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (!spot) return;
+    const d = { ArrowLeft: PIP_WIDTH.step, ArrowRight: -PIP_WIDTH.step }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    place({ ...spot, width: (spot.width ?? box.current?.getBoundingClientRect().width ?? 380) + d });
   };
   const drop = (e: PointerEvent<HTMLElement>) => { if (drag.current?.id === e.pointerId) drag.current = undefined; };
   const nudge = (e: KeyboardEvent<HTMLButtonElement>) => {
@@ -168,9 +203,14 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
     const d = { ArrowLeft: [-STEP, 0], ArrowRight: [STEP, 0], ArrowUp: [0, STEP], ArrowDown: [0, -STEP] }[e.key];
     if (!d) return;
     e.preventDefault();
-    place({ right: spot.right - d[0]!, bottom: spot.bottom + d[1]! });
+    place({ ...spot, right: spot.right - d[0]!, bottom: spot.bottom + d[1]! });
   };
-  const floatStyle = expanded || !spot ? undefined : { right: `${spot.right}px`, bottom: `${spot.bottom}px` };
+  const wide = wideScreen();
+  const floatStyle = expanded || !spot ? undefined : { right: `${spot.right}px`, bottom: `${spot.bottom}px`, ...(wide && spot.width !== undefined ? { width: `${spot.width}px` } : {}) };
+  const resizer = expanded || !wide ? null : (
+    <button type="button" className="bp-resize" data-testid="browser-resize" onPointerDown={grabResize} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop}
+      onKeyDown={resizeKey} aria-label="Resize the browser view: Left arrow makes it wider, Right arrow narrower, or drag this corner" title="Drag to resize" />
+  );
   const grip = (
     <button type="button" className="bp-icon bp-grip" data-testid="browser-move" onKeyDown={nudge} aria-label="Move the browser view: arrow keys, or drag its top bar" title="Drag to move">
       <span aria-hidden="true">{"\u283F"}</span></button>
@@ -196,6 +236,7 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
 
   return (
     <section ref={box} className={`browser-panel${expanded ? " max" : " pip"}${owner ? " owner" : ""}`} style={floatStyle} data-testid="browser-panel" aria-label={`${agentName}'s browser`}>
+      {resizer}
       <header className="bp-head" data-testid="browser-head" onPointerDown={grab} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop}>
         {expanded ? null : grip}
         <span className={`bp-holder${owner ? " owner" : state?.helpPending ? " help" : ""}`} data-testid="browser-holder" role="status">{holderText}</span>

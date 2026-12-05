@@ -1076,3 +1076,10 @@ a.vault-site { color: var(--accent); }
   .sidebar .phone-only { display: list-item; list-style: none; }
   .sidebar button.section-extra { opacity: 1; color: var(--side-title, inherit); font-weight: 600; min-height: 44px; padding-left: 38px; text-decoration: underline; text-underline-offset: 3px; }
 }
+/* The floating browser's resize corner (desktop): top left, since the view is anchored bottom right. */
+.bp-resize { position: absolute; top: 0; left: 0; z-index: 2; width: 18px; height: 18px; padding: 0; border: 0; background: none; cursor: nwse-resize; touch-action: none; }
+.bp-resize::before { content: ""; position: absolute; top: 4px; left: 4px; width: 8px; height: 8px; border-top: 2px solid var(--muted); border-left: 2px solid var(--muted); border-top-left-radius: 3px; opacity: .7; }
+.bp-resize:hover::before, .bp-resize:focus-visible::before { opacity: 1; border-color: var(--accent); }
+.bp-resize:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.browser-panel.pip { min-width: 300px; }
+@media (max-width: 640px) { .browser-panel.pip { min-width: 0; } }
