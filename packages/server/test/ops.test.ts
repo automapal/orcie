@@ -233,6 +233,17 @@ describe("setup and OpenAI (P1)", () => {
     expect(readSettings(w.deps)?.codexImage).toBeUndefined();
     expect(w.spawned[0]!["ORCIE_CODEX_IMAGE"]).toBeUndefined();
   });
+  it("a failed rebuild drops an image recorded earlier: OpenAI isn't offered on the old image (lead on aa2d987)", async () => {
+    const ok = world({ confirm: async () => false });
+    expect(await setup(ok.deps)).toBe(0);
+    expect(readSettings(ok.deps)?.codexImage).toBe("orcie-agent-codex:1");
+    await down(ok.deps);
+    const failing = world({ run: async (cmd, args) => ({ code: cmd === "docker" && args.includes("packages/agent/Dockerfile.codex") ? 1 : 0, stdout: "1.0.0\n", stderr: "" }), confirm: async () => false });
+    expect(await setup(failing.deps)).toBe(0);
+    expect(failing.logs.join("\n")).toMatch(/OpenAI agents are no longer offered until setup builds it/);
+    expect(readSettings(failing.deps)?.codexImage).toBeUndefined();
+    expect(failing.spawned.at(-1)!["ORCIE_CODEX_IMAGE"]).toBeUndefined();
+  });
   it("fake mode builds no Codex image and sets nothing for it", async () => {
     const w = world({ signInOpenAI: async () => { throw new Error("not asked"); } });
     expect(await setup(w.deps, { fake: true })).toBe(0);

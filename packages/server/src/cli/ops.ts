@@ -231,7 +231,9 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
     if (b.code !== 0) d.log("Building the browser image failed (see above). Agents work; an agent's browser will not start until setup builds it.");
     // P1: the Codex image. A failure does not stop setup: Claude agents work, and OpenAI is simply not offered.
     const c = await d.run("docker", ["build", "-f", "packages/agent/Dockerfile.codex", "-t", CODEX_IMAGE, "."], { cwd: d.root, inherit: true });
-    if (c.code !== 0) d.log("Building the Codex (OpenAI) agent image failed (see above). Claude agents work; OpenAI agents are not offered until setup builds it.");
+    // Fails closed (lead on aa2d987): a failed rebuild drops the recorded image, so Codex agents never keep running on an older
+    // image (same tag) without the hardening added since. OpenAI is offered again once a build succeeds.
+    if (c.code !== 0) d.log(`Building the Codex (OpenAI) agent image failed (see above). Claude agents work; OpenAI agents are ${prior?.codexImage ? "no longer" : "not"} offered until setup builds it.`);
     codexBuilt = c.code === 0;
     // The key may also be saved later in Settings → AI providers (needs two-step sign-in there); here, on the machine, it doesn't.
     if (codexBuilt && d.signInOpenAI) {
@@ -242,7 +244,7 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
     }
   }
 
-  writeSettings(d, { version: 1, port, mode, image: prior?.image ?? DEFAULT_IMAGE, model: prior?.model ?? "sonnet", ...(codexBuilt ? { codexImage: CODEX_IMAGE } : prior?.codexImage && mode === "docker" ? { codexImage: prior.codexImage } : {}) });
+  writeSettings(d, { version: 1, port, mode, image: prior?.image ?? DEFAULT_IMAGE, model: prior?.model ?? "sonnet", ...(codexBuilt ? { codexImage: CODEX_IMAGE } : {}) });
   const code = await up(d);
   if (code !== 0) return code;
   const link = await signInLink(d);
