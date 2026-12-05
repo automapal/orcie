@@ -27,13 +27,13 @@ export function CreateRoomForm({ agents, onCreate, onCancel }: { agents: readonl
   return (
     <form className="create-form" onSubmit={(e) => void submit(e)} aria-label="Create a room">
       <h1>Create a room</h1>
-      <p className="hint">Every agent you add sees everything said here.</p>
+      <p className="hint">A room is a group chat with several agents. Each agent you add sees everything said here: a message that names no agent goes to all of them, and naming one (for example @{agents[0]?.name ?? "writer"}) asks only that agent.</p>
       <label>Name
         <input data-testid="room-title" value={title} maxLength={ROOM_TITLE_MAX + 20} onChange={(e) => setTitle(e.target.value)} autoComplete="off" placeholder="e.g. design" />
       </label>
       <fieldset className="pick-agents">
-        <legend>Agents</legend>
-        {agents.length === 0 ? <p className="hint">No agents yet. Hire one first, or add them later.</p> : null}
+        <legend>Agents in this room</legend>
+        {agents.length === 0 ? <p className="hint">No agents yet. Hire one first, or create the room now and add agents later.</p> : null}
         <AgentPicker agents={agents.map((a) => ({ id: a.id, name: a.name, status: a.status, role: (a as { profile?: { role?: string } }).profile?.role }))}
           checked={(id) => chosen.includes(id)} onToggle={toggle} testId="room-pick-agent" idPrefix="room-create" />
       </fieldset>
@@ -45,9 +45,10 @@ export function CreateRoomForm({ agents, onCreate, onCancel }: { agents: readonl
       </label> : null}
       {error ? <p data-testid="form-error" role="alert" className="error">{error}</p> : null}
       <div className="actions">
-        <button type="button" data-testid="room-create" disabled={!valid || busy} onClick={() => void submit()}>Create room</button>
+        <button type="button" data-testid="room-create" disabled={!valid || busy} onClick={() => void submit()}>{busy ? "Creating…" : "Create room"}</button>
         <button type="button" data-testid="form-cancel" onClick={onCancel}>Cancel</button>
       </div>
+      {!valid && !busy ? <p className="hint" data-testid="room-create-why">{title.length > ROOM_TITLE_MAX ? `The name can be at most ${ROOM_TITLE_MAX} characters.` : "Give the room a name to create it."}</p> : null}
     </form>
   );
 }

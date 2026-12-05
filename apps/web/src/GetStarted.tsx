@@ -32,9 +32,9 @@ export function stepsFor(s: GetStartedState, a: GetStartedActions): Step[] {
   }
   steps.push({ id: "hire", title: "Hire your first agent", detail: s.hasHr ? "Tell HR what you need, for example \"a writer who drafts our blog posts\". HR picks a name and sets it up." : "Add an agent from the sidebar.",
     done: s.workers > 0, action: a.onHire ? { label: "Ask HR to hire", run: a.onHire } : undefined });
-  steps.push({ id: "room", title: "Create a room and add agents", detail: "A room is a shared channel. Agents answer when you @-mention them.",
+  steps.push({ id: "room", title: "Create a room and add agents", detail: "A room is a group chat with several agents. Everyone in it hears every message.",
     done: s.roomsWithAgents > 0, action: a.onNewRoom ? { label: "Create a room", run: a.onNewRoom } : undefined });
-  steps.push({ id: "message", title: "Send your first message in a room", detail: "Try \"@name, what can you do?\"",
+  steps.push({ id: "message", title: "Send your first message in a room", detail: "Try \"what can each of you do?\" for all of them, or \"@name, ...\" to ask one.",
     done: s.roomsWithMessages > 0, action: s.roomsWithAgents > 0 && a.onOpenRoom ? { label: "Open the room", run: a.onOpenRoom } : undefined });
   return steps;
 }

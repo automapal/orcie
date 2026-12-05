@@ -74,8 +74,8 @@ export function RoomControls({ title, memberIds, agents, replyMode = "parallel",
         </div>
       ) : null}
       <div className="hdr-pop" ref={people.box}>
-        <button type="button" className="hdr-btn" data-testid="room-agents" aria-expanded={people.open} onClick={() => { setError(undefined); people.setOpen((o) => !o); }}>
-          <span aria-hidden="true">+ </span>Agents ({memberIds.length})
+        <button type="button" className="hdr-btn" data-testid="room-agents" title="Add or remove agents in this room" aria-expanded={people.open} onClick={() => { setError(undefined); people.setOpen((o) => !o); }}>
+          <span aria-hidden="true">+ </span>Add agents
         </button>
         {people.open ? (
           <div className="pop" role="dialog" aria-label="Agents in this room" data-testid="room-agents-menu">
@@ -92,7 +92,7 @@ export function RoomControls({ title, memberIds, agents, replyMode = "parallel",
         ) : null}
       </div>
       <div className="hdr-pop" ref={menu.box}>
-        <button type="button" className="hdr-btn" data-testid="room-menu" aria-label="Room settings" aria-expanded={menu.open} onClick={() => { setError(undefined); menu.setOpen((o) => !o); }}>⋯</button>
+        <button type="button" className="hdr-btn" data-testid="room-menu" aria-label="Room settings" title="Room settings: rename, archive" aria-expanded={menu.open} onClick={() => { setError(undefined); menu.setOpen((o) => !o); }}>⋯</button>
         {menu.open ? (
           <div className="pop" role="dialog" aria-label="Room settings" data-testid="room-menu-panel">
             <form className="pop-form" onSubmit={rename}>

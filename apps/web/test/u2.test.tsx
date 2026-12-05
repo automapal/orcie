@@ -27,7 +27,7 @@ describe("room controls", () => {
   it("Agents (N) ticks add and unticks remove, at once", async () => {
     const onAdd = vi.fn(async () => undefined); const onRemove = vi.fn(async () => undefined);
     render(<RoomControls {...base} memberIds={["ada"]} onAdd={onAdd} onRemove={onRemove} onUpdate={vi.fn()} />);
-    expect(screen.getByTestId("room-agents")).toHaveTextContent("Agents (1)");
+    expect(screen.getByTestId("room-agents")).toHaveTextContent("Add agents");
     fireEvent.click(screen.getByTestId("room-agents"));
     fireEvent.click(screen.getByLabelText("bo"));
     await waitFor(() => expect(onAdd).toHaveBeenCalledWith("bo"));
@@ -142,5 +142,17 @@ describe("sidebar pages and Account menu", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByTestId("tools-more-menu")).toBeNull();
     expect(document.activeElement).toBe(more);
+  });
+});
+
+describe("Create a room explains itself", () => {
+  it("says why Create is off, and how messages reach agents", () => {
+    render(<CreateRoomForm agents={[]} onCreate={vi.fn(async () => undefined)} onCancel={vi.fn()} />);
+    expect(screen.getByTestId("room-create")).toBeDisabled();
+    expect(screen.getByTestId("room-create-why")).toHaveTextContent("Give the room a name");
+    expect(screen.getByRole("form", { name: "Create a room" })).toHaveTextContent("a message that names no agent goes to all of them");
+    fireEvent.change(screen.getByTestId("room-title"), { target: { value: "design" } });
+    expect(screen.getByTestId("room-create")).toBeEnabled();
+    expect(screen.queryByTestId("room-create-why")).toBeNull();
   });
 });
