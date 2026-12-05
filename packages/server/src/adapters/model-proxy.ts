@@ -155,6 +155,8 @@ export interface ModelRules {
   allowed(method: string, path: string): boolean;
   headerRefusal(clientHeaders: Record<string, unknown> | undefined): string | undefined;
   bodyRefusal(hired: string, raw: ArrayBuffer, webAllowed: boolean): string | undefined;
+  /** After the checks pass: the body as sent upstream, if the provider's rules change it (none for Anthropic). */
+  rewrite?(raw: ArrayBuffer): ArrayBuffer;
   /** The upstream URL and headers for this stored credential, or a reason it can't be used. */
   upstream(path: string, clientHeaders: unknown, credential: string): { url: string; headers: Record<string, string> } | { refused: string };
 }
@@ -235,6 +237,7 @@ export async function proxyModelCall(d: ModelProxyDeps, l: ModelCallLine, signal
       if (!body) return refuse(413, "request too large");
       const why = d.rules.bodyRefusal(d.hiredModel, body, d.webAllowed());
       if (why) return refuse(403, why);
+      if (d.rules.rewrite) body = d.rules.rewrite(body);
     }
     let up: Response;
     try {

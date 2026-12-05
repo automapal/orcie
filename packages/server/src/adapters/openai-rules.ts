@@ -65,6 +65,13 @@ export function openaiBodyRefusal(hired: string, raw: ArrayBuffer): string | und
   if (b["include"] !== undefined && (!Array.isArray(b["include"]) || b["include"].some((x) => typeof x !== "string" || !OPENAI_INCLUDE.includes(x)))) return "an include value is not allowed through the platform";
   const tools = toolsRefusal(b["tools"], OPENAI_TOOL_TYPES);
   if (tools) return tools;
+  // tool_choice can never force a hosted tool: a mode, or a function or custom tool that is in `tools` (QA on 2e3829d).
+  const tc = b["tool_choice"];
+  if (tc !== undefined && !(typeof tc === "string" && ["auto", "none", "required"].includes(tc))) {
+    const named = isObj(tc) && (tc["type"] === "function" || tc["type"] === "custom") && typeof tc["name"] === "string" && Object.keys(tc).every((k) => k === "type" || k === "name")
+      && Array.isArray(b["tools"]) && (b["tools"] as unknown[]).some((t) => isObj(t) && t["type"] === tc["type"] && t["name"] === tc["name"]);
+    if (!named) return "tool_choice is not allowed through the platform";
+  }
   const input = b["input"];
   if (typeof input === "string") return undefined;
   if (!Array.isArray(input)) return "input must be text or a list";
@@ -104,6 +111,19 @@ export function parseOpenAICredential(stored: string): OpenAICredential | undefi
   return undefined;
 }
 
+/**
+ * client_metadata goes to OpenAI on the owner's account. The pinned CLI fills it with session_id, turn_id, root_turn_id,
+ * x-codex-installation-id and x-codex-turn-metadata (measured): the same identifying data dropped from the x-codex-* headers.
+ * Sent as {} instead (QA and lead on 2e3829d). Runs after the checks, so the body is known-good JSON.
+ */
+export function stripClientMetadata(raw: ArrayBuffer): ArrayBuffer {
+  const b = JSON.parse(new TextDecoder().decode(raw)) as Record<string, unknown>;
+  if (!("client_metadata" in b)) return raw;
+  b["client_metadata"] = {};
+  const out = new TextEncoder().encode(JSON.stringify(b));
+  return out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength) as ArrayBuffer;
+}
+
 /** Forwarded from the CLI: content-type and accept only. Codex's originator, session-id, thread-id and x-codex-* never leave. */
 const OPENAI_FORWARD = ["content-type", "accept"] as const;
 
@@ -111,13 +131,16 @@ const OPENAI_FORWARD = ["content-type", "accept"] as const;
  * Each credential goes only to its own host, with no fallback: an API key to api.openai.com/v1/responses, a ChatGPT login to
  * chatgpt.com/backend-api/codex/responses. The account header is set here from the stored credential, never from the client.
  * `bases` is only for tests (fakes).
+ * `allowChatGPT`: the ChatGPT-login route is off unless this is set (lead, 2026-12-05): it calls a non-public endpoint as the
+ * Codex app on the owner's account, which waits on the owner's terms decision (request #7). API keys need no such switch.
  */
-export function openaiRules(bases: { api?: string; chatgpt?: string } = {}): ModelRules {
+export function openaiRules(bases: { api?: string; chatgpt?: string; allowChatGPT?: boolean } = {}): ModelRules {
   return {
     provider: "openai",
     allowed: allowedOpenAI,
     headerRefusal: () => undefined, // nothing but OPENAI_FORWARD is passed on, so there is nothing to refuse
     bodyRefusal: (hired, raw) => openaiBodyRefusal(hired, raw),
+    rewrite: stripClientMetadata,
     upstream(path, client, stored) {
       const cred = parseOpenAICredential(stored);
       if (!cred) return { refused: "the OpenAI sign-in is not usable; sign in again" };
@@ -125,6 +148,7 @@ export function openaiRules(bases: { api?: string; chatgpt?: string } = {}): Mod
       const headers: Record<string, string> = {};
       for (const h of OPENAI_FORWARD) { const v = c[h]; if (typeof v === "string" && v.length <= 200 && !/[\r\n\0]/.test(v)) headers[h] = v; }
       if (cred.kind === "api_key") return { url: `${bases.api ?? OPENAI_API}${path}`, headers: { ...headers, authorization: `Bearer ${cred.key}` } };
+      if (bases.allowChatGPT !== true) return { refused: "signing in with a ChatGPT login is turned off; use an OpenAI API key" };
       if (path !== "/v1/responses") return { refused: "not allowed through the platform" };
       return { url: `${bases.chatgpt ?? CHATGPT_CODEX}/responses`, headers: { ...headers, authorization: `Bearer ${cred.accessToken}`, "chatgpt-account-id": cred.accountId } };
     },
