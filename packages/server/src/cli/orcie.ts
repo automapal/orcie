@@ -1,5 +1,5 @@
 // `./orcie setup | up | down | status | signin | provider`: the operator entry point. Thin wiring over ops.ts.
-import { saveOpenAIKey } from "../adapters/openai-provider.js";
+import { startChatGPTLogin } from "../adapters/chatgpt-login.js";
 import { execFileSync, spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -100,9 +100,13 @@ const deps: Deps = {
   signal: (pid, sig) => { try { process.kill(pid, sig); } catch { /* already gone */ } },
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   nodeVersion: process.version,
+  // Request #7: the owner's ChatGPT account, in a browser on this machine. The link goes only to this terminal.
   signInOpenAI: async () => {
-    const r = await saveOpenAIKey(credentials, (await askHidden("Paste your OpenAI API key (sk-...), then press Enter (it is not shown): "))?.trim());
-    if (!r.ok) throw new Error(r.code === "bad_key" ? "OpenAI did not accept that API key (it starts with sk-)" : "OpenAI could not be reached; nothing was saved");
+    const l = await startChatGPTLogin({ credentials });
+    console.log(`Sign in with your ChatGPT account in a browser on this computer (the link works for 10 minutes):\n${l.url}`);
+    if (process.platform === "darwin") spawn("open", [l.url], { stdio: "ignore", detached: true }).on("error", () => undefined).unref();
+    console.log("Waiting for the sign-in to finish (Ctrl-C to stop)...");
+    await l.done;
   },
   signInClaude: (paste) => createClaudeProvider({
     runtime, credentials, agentToken: () => undefined,

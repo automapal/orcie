@@ -6,7 +6,7 @@ import { createAgentContainers } from "../src/domain/agent-containers.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 
-const OAUTH = "sk-ant-oat01-0123456789abcdefghij", OPENAI = JSON.stringify({ kind: "api_key", key: "sk-proj-0123456789abcdefghijkl" });
+const OAUTH = "sk-ant-oat01-0123456789abcdefghij", OPENAI = JSON.stringify({ kind: "chatgpt", accessToken: "eyJchatgpt-access-0123456789", accountId: "acct_1" });
 function setup(providers: Record<string, string>, signedIn: string[]) {
   const dir = mkdtempSync(join(tmpdir(), "acp-"));
   const credentials = openFileCredentials(dir, "ws");
@@ -34,7 +34,7 @@ describe("AgentContainers per provider (P1)", () => {
     for (const id of ["ada", "cody"]) {
       const env = runtime.specs.get(id)!.env;
       expect(Object.keys(env).sort()).toEqual(["AGENT_PORT", "AGENT_TOKEN"]);
-      expect(JSON.stringify(env)).not.toContain("sk-ant"); expect(JSON.stringify(env)).not.toContain("sk-proj");
+      expect(JSON.stringify(env)).not.toContain("sk-ant"); expect(JSON.stringify(env)).not.toContain("eyJchatgpt");
     }
   });
   it("fails closed: a provider not signed in, or with no image, starts nothing (never another provider's image)", async () => {
