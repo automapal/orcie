@@ -46,6 +46,23 @@ describe("docker runtime", () => {
     expect(s.calls.some((c) => c[0] === "run")).toBe(true);
     expect(s.envFiles.at(-1)?.body ?? "").not.toMatch(/CLAUDE_CODE_OAUTH_TOKEN|oauth-secret/);
   });
+  // Lead's rule: the label is an HMAC over the image id and the sorted name=value pairs, so a changed value alone (a rotated
+  // AGENT_TOKEN) also recreates. Fails until ensure() compares that label.
+  it.fails("recreates a running container when only an environment value changed (same names, same image)", async () => {
+    const runtime = (container: { running: boolean; id: string; labels?: Record<string, string> }) => docker({ container });
+    // First ensure creates the container and labels it; read that label back as the existing container's.
+    const first = docker({});
+    await createDockerRuntime({ workspaceId: "default", exec: first.exec }).ensure(spec);
+    const run = first.calls.find((c) => c[0] === "run")!;
+    const labels: Record<string, string> = { [WORKSPACE_LABEL]: "default" };
+    for (let i = 0; i < run.length - 1; i++) if (run[i] === "--label") { const [k, ...v] = run[i + 1]!.split("="); labels[k!] = v.join("="); }
+    const s = runtime({ running: true, id: "sha256:aaa", labels });
+    await createDockerRuntime({ workspaceId: "default", exec: s.exec }).ensure({ ...spec, env: { ...spec.env, AGENT_TOKEN: "tok-rotated" } });
+    expect(s.calls.some((c) => c[0] === "rm")).toBe(true);
+    expect(s.envFiles.at(-1)?.body ?? "").toContain("AGENT_TOKEN=tok-rotated");
+    // The label must not carry a value in the clear.
+    expect(run.join(" ")).not.toMatch(/tok-secret|oauth-secret/);
+  });
   it("creates a hardened container, loopback-only, secrets only via a private env file", async () => {
     const s = docker({});
     const info = await createDockerRuntime({ workspaceId: "default", exec: s.exec }).ensure(spec);
