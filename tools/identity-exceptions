@@ -1,0 +1,4 @@
+# Commits on main that carry another identity and can't be rewritten (main's history stays as it is).
+# One line each: <full 40-hex commit> <reason>. Only the author, committer and Signed-off-by checks are waived, for that
+# exact commit (see check-identity.sh). Adding any line needs a PR approved by both the lead and QA (lead, 2026-12-05).
+3474eca8a56c4ecc86036ca3bb8e4d2a0b5cefe3 lead doc commit, wrong local identity, 2026-12-05
