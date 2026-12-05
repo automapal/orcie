@@ -57,8 +57,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/search", access: "viewer" },
   { method: "GET", pattern: "/api/providers", access: "owner" },
   /** P1: save or delete a provider's API key (providers.ts). Never returns the key. */
-  { method: "PUT", pattern: "/api/providers/:id/credential", access: "owner" },
-  { method: "DELETE", pattern: "/api/providers/:id/credential", access: "owner" },
+  { method: "PUT", pattern: "/api/providers/:id", access: "owner" },
+  { method: "DELETE", pattern: "/api/providers/:id", access: "owner" },
   { method: "GET", pattern: "/api/agents", access: "owner" },
   { method: "POST", pattern: "/api/agents", access: "owner" },
   /** Stop: cancels the running turn of the agent and clears its queue; nothing from the cancelled turn is posted (spec 01.9). */

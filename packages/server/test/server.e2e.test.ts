@@ -1203,7 +1203,7 @@ describe("providers list", () => {
     expect((await fetch(`${srv.url}/api/providers`)).status).toBe(401);
     const s = await login();
     const r = await j(await fetch(`${srv.url}/api/providers`, { headers: { cookie: s.cookie } }));
-    expect(r).toEqual({ providers: [{ id: "fake", ready: true }] });
+    expect(r).toEqual({ providers: [{ id: "fake", signedIn: true, ready: true }] });
   });
 
   it("reports a provider that is signed out as not ready, without leaking why", async () => {
@@ -1219,7 +1219,7 @@ describe("providers list", () => {
     const l = await fetch(`${srv2.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tok}` }, body: JSON.stringify({ as: "owner" }) });
     const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
     const r = await j(await fetch(`${srv2.url}/api/providers`, { headers: { cookie } }));
-    expect(r).toEqual({ providers: [{ id: "fake", ready: false }] });
+    expect(r).toEqual({ providers: [{ id: "fake", signedIn: false, ready: false }] });
     await srv2.stop();
     rmSync(d2, { recursive: true, force: true });
     rmSync(dir + "-pv", { recursive: true, force: true });

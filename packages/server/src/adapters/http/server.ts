@@ -1029,7 +1029,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         }
         case "GET /api/providers": {
           // Only the id and whether it can run a turn; never why a login failed.
-          const list = await Promise.all(providers.ids().map(async (pid) => ({ id: pid, ready: (await providers.resolve(pid)).ok })));
+          const list = await Promise.all(providers.ids().map(async (pid) => { const ok = (await providers.resolve(pid)).ok; return { id: pid, signedIn: ok, ready: ok }; }));
           return send(res, 200, { providers: list });
         }
         case "GET /api/agents": {
