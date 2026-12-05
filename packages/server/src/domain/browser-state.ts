@@ -1,4 +1,4 @@
-import { BROWSER_LIMITS, type BrowserState } from "@orcie/contract";
+import { BROWSER_LIMITS, BROWSER_TEXT_HIDDEN, type BrowserState } from "@orcie/contract";
 import type { ToolContext } from "../ports.js";
 import { BROWSER_HELP_WAIT_S } from "./tool-gate.js";
 
@@ -8,11 +8,10 @@ export const BROWSER_HELP_PER_DAY = 6;
 // The owner's view of an agent's browser (agent-browser B3): built from the sidecar's `state` answer, which comes from a
 // container that renders untrusted pages. Every field is checked and bounded here; nothing else of the answer passes.
 
-/** Plain text, no control or bidi-override characters, at most `max` characters. */
+/** Plain text, none of BROWSER_TEXT_HIDDEN (controls, invisible and bidi characters), at most `max` characters. */
 export function cleanText(v: unknown, max: number): string | undefined {
   if (typeof v !== "string") return undefined;
-  // eslint-disable-next-line no-control-regex
-  const t = v.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, " ").replace(/\s+/g, " ").trim();
+  const t = v.replace(BROWSER_TEXT_HIDDEN, " ").replace(/\s+/g, " ").trim();
   return t ? [...t].slice(0, max).join("") : undefined;
 }
 const HOST = /^[a-z0-9.-]{1,253}$|^\[[0-9a-f:.]{2,45}\]$/;

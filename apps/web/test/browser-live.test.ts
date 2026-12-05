@@ -140,3 +140,13 @@ describe("browser state (B3)", () => {
     expect(Object.keys(st.browsers ?? {})).toEqual(["a_1"]);
   });
 });
+
+describe("browser text cleaner on the page (widened, same set as the server)", () => {
+  it("drops every hidden character the server drops, and keeps visible text", () => {
+    for (const h of ["\u00ad", "\u061c", "\u180e", "\u200b", "\u2028", "\u202e", "\u2060", "\u2066", "\ufeff", "\u0085", "\u{e0041}"]) {
+      const s = normalizeBrowserState({ active: true, holder: "agent", since: "2026-12-05T10:00:00Z", helpPending: false, title: `Bank${h}login`, session: 1 });
+      expect(s?.title, JSON.stringify(h)).toBe("Bank login");
+    }
+    expect(normalizeBrowserState({ active: true, holder: "agent", since: "2026-12-05T10:00:00Z", helpPending: false, title: "Caf\u00e9 \u6771\u4eac \u{1f600}", session: 1 })?.title).toBe("Caf\u00e9 \u6771\u4eac \u{1f600}");
+  });
+});

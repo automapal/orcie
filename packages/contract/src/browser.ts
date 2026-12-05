@@ -54,6 +54,14 @@ export interface BrowserView extends BrowserState {
 export interface BrowserReleaseBody { readonly note?: string }
 export interface BrowserTypeBody { readonly text: string; readonly submit?: boolean }
 
+/**
+ * Characters taken out of untrusted browser text (page title, host, help reason) on the server and again on the page: C0 and C1
+ * controls, soft hyphen, Arabic letter mark, Mongolian vowel separator, zero-width and directional marks, line and paragraph
+ * separators, bidi embeddings, overrides and isolates, word joiner and invisible operators, the byte-order mark, and Unicode tag
+ * characters. The same set as file names (files.ts STRIP), plus U+2028/U+2029 and tags. Each becomes a space; spaces then collapse.
+ */
+export const BROWSER_TEXT_HIDDEN = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu;
+
 export const BROWSER_LIMITS = {
   noteMax: 1000,
   typeMax: 10_000,

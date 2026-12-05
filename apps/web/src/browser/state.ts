@@ -1,12 +1,12 @@
 // The owner's view of an agent's browser (agent-browser B3). Everything from the server is rebuilt field by field here; the
 // page title, host and help reason are untrusted text (the agent's page and the agent wrote them), shown as plain text only.
-import { BROWSER_LIMITS, type BrowserState, type BrowserView } from "../contract";
+import { BROWSER_LIMITS, BROWSER_TEXT_HIDDEN, type BrowserState, type BrowserView } from "../contract";
 
 const isIso = (v: unknown): v is string => typeof v === "string" && v.length <= 40 && !Number.isNaN(Date.parse(v));
-/** Drops control and bidi characters, then cuts to `max` code points. */
+/** Drops BROWSER_TEXT_HIDDEN (controls, invisible and bidi characters), collapses spaces, then cuts to `max` code points. */
 export const cleanUntrusted = (v: unknown, max: number): string | undefined => {
   if (typeof v !== "string") return undefined;
-  const t = [...v.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, " ").trim()].slice(0, max).join("");
+  const t = [...v.replace(BROWSER_TEXT_HIDDEN, " ").replace(/\s+/g, " ").trim()].slice(0, max).join("");
   return t === "" ? undefined : t;
 };
 
