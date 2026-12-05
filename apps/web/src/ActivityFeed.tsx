@@ -24,6 +24,19 @@ const STATE_WORDS: Readonly<Record<CallState, string>> = {
   ok: "worked", failed: "failed or stopped", running: "running", interrupted: "interrupted",
 };
 
+/**
+ * The page's own words for the server's fixed end codes on a failed call (#76: refused by the tool rules, or the tool
+ * reported an error). Only the code is read, never server text; any other value, or none, keeps "failed or stopped".
+ */
+const REASON_WORDS: ReadonlyMap<unknown, string> = new Map([
+  ["refused", "refused: not allowed for this agent"],
+  ["error", "failed: the tool reported an error"],
+]);
+export function failedWords(reason: unknown): string { return REASON_WORDS.get(reason) ?? STATE_WORDS.failed; }
+
+/** The words for a call's state; a failed call says why when the server sent a known code. */
+export function stateWords(st: CallState, reason: unknown): string { return st === "failed" ? failedWords(reason) : STATE_WORDS[st]; }
+
 /** "0.4 s", "12 s", "3 min" — empty when there is no end. */
 export function duration(startedAt: string, endedAt: string | undefined): string {
   if (!endedAt) return "";
@@ -89,7 +102,7 @@ export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpen
                 {conv ? <> · <button type="button" className="gs-link" data-testid="activity-conversation" onClick={() => onOpenConversation(e.conversationId)}>{conv}</button></> : null}
                 {e.summary && e.summary !== e.tool ? <small>{e.summary}</small> : null}
               </span>
-              <span className={`activity-state ${st}`} data-testid="activity-state">{STATE_WORDS[st]}{took ? ` · ${took}` : ""}</span>
+              <span className={`activity-state ${st}`} data-testid="activity-state">{stateWords(st, e.reason)}{took ? ` · ${took}` : ""}</span>
             </li>
           );
         })}

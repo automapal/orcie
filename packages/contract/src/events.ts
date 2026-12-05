@@ -152,10 +152,17 @@ export interface ActivityItem {
   readonly summary: string;
   readonly startedAt: string;
 }
+/** Why a provider tool call failed (owner's HR report): a code; clients choose the words. Older rows have none. */
+export type ActivityEndReason = "refused" | "error";
+export const ACTIVITY_END_REASONS: readonly ActivityEndReason[] = ["refused", "error"];
+export const isActivityEndReason = (v: unknown): v is ActivityEndReason => typeof v === "string" && (ACTIVITY_END_REASONS as readonly string[]).includes(v);
+
 export interface ActivityUpdate {
   readonly id: string;
   /** False when the call failed, or the turn was stopped or failed before it ended. */
   readonly ok: boolean;
+  /** Why a failed call failed, when known: a code, never the tool's own output. */
+  readonly reason?: ActivityEndReason;
   readonly endedAt: string;
 }
 

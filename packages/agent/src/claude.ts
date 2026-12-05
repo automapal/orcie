@@ -6,7 +6,12 @@ export type TurnLine =
   | { type: "session"; id: string }
   | { type: "text"; text: string }
   /** `host`: for WebFetch, the page's host name only; the URL itself never leaves the container in a turn line. */
-  | { type: "tool"; name: string; summary: string; host?: string }
+  | { type: "tool"; name: string; summary: string; host?: string; id?: string }
+  /**
+   * How a tool call from the stream ended (`id` from its `tool` line). `refused`: the CLI's permissions or the platform's hook
+   * refused it; `error`: the tool ran and failed. Only those words, never the result's own text.
+   */
+  | { type: "tool_end"; id: string; ok: boolean; reason?: "refused" | "error" }
   | { type: "usage"; inputTokens: number; outputTokens: number }
   /** `code` only from the provider's own structured error field, never from message text (P0b). */
   | { type: "error"; message: string; code?: "model_not_found" };
@@ -29,6 +34,18 @@ export function hostOf(url: unknown): string | undefined {
   } catch { return undefined; }
 }
 
+const TOOL_USE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+/**
+ * The known texts of a refused call (QA): the CLI's permission check, the CLI's answer for a tool the turn's flags disable
+ * (measured in hook-ci on 2.1.335: "Error: No such tool available: WebFetch. WebFetch is disabled for this session, …"), and
+ * our hook's reason (service.ts). Nothing else counts, so a tool whose output merely says "not allowed" stays an error. Only
+ * picks the code; the text goes nowhere.
+ */
+const REFUSED = /^Claude requested permissions to use |^(?:Error: )?No such tool available: ([\w-]+)\. \1 is disabled for this session\b|\S is not allowed for this agent\b/;
+const resultText = (c: unknown): string =>
+  typeof c === "string" ? c.slice(0, 2000) : Array.isArray(c) ? c.map((x) => (isObj(x) && typeof x["text"] === "string" ? x["text"] : "")).join("\n").slice(0, 2000) : "";
+const isRefusal = (t: string): boolean => REFUSED.test(t.replace(/^\s*<tool_use_error>\s*/, "").replace(/^PreToolUse:\S+ hook (?:error|blocking error)[^:\n]*:\s*/, ""));
+
 /** Maps one line of the Claude CLI's stream-json output to turn lines. Unknown shapes give nothing. */
 export function parseClaudeLine(line: string): TurnLine[] {
   let j: unknown;
@@ -45,8 +62,17 @@ export function parseClaudeLine(line: string): TurnLine[] {
       if (b["type"] === "text" && typeof b["text"] === "string" && b["text"] !== "") out.push({ type: "text", text: b["text"] });
       else if (b["type"] === "tool_use" && typeof b["name"] === "string") {
         const host = (b["name"] === "WebFetch" || b["name"] === `${BROWSER_SERVER}__browser_navigate`) && isObj(b["input"]) ? hostOf(b["input"]["url"]) : undefined;
-        out.push({ type: "tool", name: b["name"], summary: "", ...(host ? { host } : {}) });
+        const id = typeof b["id"] === "string" && TOOL_USE_ID.test(b["id"]) ? b["id"] : undefined;
+        out.push({ type: "tool", name: b["name"], summary: "", ...(host ? { host } : {}), ...(id ? { id } : {}) });
       }
+    }
+  } else if (j["type"] === "user" && isObj(j["message"]) && Array.isArray(j["message"]["content"])) {
+    // The result of each call, so a refused one shows as failed in the activity log (owner's HR report: ToolSearch was refused
+    // by --allowedTools and showed as ok).
+    for (const b of j["message"]["content"] as unknown[]) {
+      if (!isObj(b) || b["type"] !== "tool_result" || typeof b["tool_use_id"] !== "string" || !TOOL_USE_ID.test(b["tool_use_id"])) continue;
+      if (b["is_error"] !== true) { out.push({ type: "tool_end", id: b["tool_use_id"], ok: true }); continue; }
+      out.push({ type: "tool_end", id: b["tool_use_id"], ok: false, reason: isRefusal(resultText(b["content"])) ? "refused" : "error" });
     }
   } else if (j["type"] === "result") {
     if (validSession(j["session_id"])) out.push({ type: "session", id: j["session_id"] });
@@ -62,6 +88,9 @@ export function parseClaudeLine(line: string): TurnLine[] {
  */
 export const ALLOWED_TOOLS: readonly string[] = [
   "Read", "Write", "Edit", "Glob", "Grep", "Bash",
+  // The CLI's loader for deferred MCP tools (owner's HR report, 0.0.52): recent 2.1.x CLIs hold the platform's tools back until
+  // the model loads them with ToolSearch. Loading unlocks nothing: every call still goes through this list and the hook.
+  "ToolSearch",
   "mcp__orcie__remember", "mcp__orcie__recall", "mcp__orcie__read_room", "mcp__orcie__send_message",
   // Reminders and promises (spec 03.3-03.4): the caller's own only; refused while handling untrusted input.
   "mcp__orcie__remind_me", "mcp__orcie__list_reminders", "mcp__orcie__cancel_reminder",

@@ -12,7 +12,8 @@ export type { TwoFactorStatus, TwoFactorEnrollBody, TwoFactorConfirmBody, TwoFac
 export type { PersonView, PersonState, SessionView, AuthMethods, GoogleSettings, SigninOutcome, PeopleRefusal } from "@orcie/contract";
 export type { AuditEntry, AuditListBody, ReminderView, PromiseView } from "@orcie/contract";
 export { REMINDER_LIMITS, PROMISE_LIMITS } from "@orcie/contract";
-export type { AutonomyLevel, PauseState, ActivityEntry } from "@orcie/contract";
+export type { AutonomyLevel, PauseState, ActivityEntry, ActivityEndReason } from "@orcie/contract";
+export { isActivityEndReason } from "@orcie/contract";
 export type { RequestView, RequestKind, RequestState, RequestUrgency, RequestAnswer } from "@orcie/contract";
 export { REQUEST_LIMITS } from "@orcie/contract";
 export type { UploadedFile, SearchHit, SearchBody } from "@orcie/contract";

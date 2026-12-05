@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { Avatar } from "./Avatar";
 import { ApiError } from "./api";
 import { FILE_LIMITS, type UploadedFile } from "./contract";
+import { displayFileName } from "./fileName";
 import { insertMention, matchMentionables, mentionQuery, type Mentionable, type MentionQuery } from "./mentions";
 
 /** The server's longest message, in characters (spec 01). */
@@ -33,6 +34,9 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
 }) {
   const [files, setFiles] = useState<readonly Chip[]>([]);
   const picker = useRef<HTMLInputElement>(null);
+  // Drag and drop: true while files are dragged over the box. leftOut: files past the per-message limit, said, not dropped silently.
+  const [dropping, setDropping] = useState(false);
+  const [leftOut, setLeftOut] = useState(0);
   const [text, setText] = useState(() => (draftKey ? drafts.get(draftKey) ?? "" : ""));
   const [mention, setMention] = useState<MentionQuery | undefined>(undefined);
   const [pick, setPick] = useState(0);
@@ -75,12 +79,14 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
   const canSend = !disabled && !uploading && (text.trim().length > 0 || ready.length > 0) && left >= 0;
 
   // A different conversation starts with no files on the way.
-  useEffect(() => { setFiles([]); }, [draftKey]);
+  useEffect(() => { setFiles([]); setLeftOut(0); }, [draftKey]);
 
-  async function addFiles(list: FileList | null) {
-    if (!list || !onUpload) return;
+  async function addFiles(list: FileList | readonly File[] | null) {
+    if (!list || !onUpload || disabled) return;
     const room = FILE_LIMITS.attachmentsPerMessage - files.length;
-    const picked = Array.from(list).slice(0, Math.max(0, room));
+    const all = Array.from(list);
+    const picked = all.slice(0, Math.max(0, room));
+    setLeftOut(all.length - picked.length);
     for (const file of picked) {
       const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       if (file.size > FILE_LIMITS.maxBytes) { setFiles((f) => [...f, { key, name: file.name, size: file.size, state: "failed", error: "Too large (25 MB at most)" }]); continue; }
@@ -131,7 +137,7 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
     const names = ready.map((f) => f.name).join(", ");
     const body = text.trim() || (names.length <= 80 ? names : `Sent ${ready.length} file${ready.length === 1 ? "" : "s"}`);
     if (ready.length > 0) onSend(body, ready.map((f) => f.id)); else onSend(body);
-    setFiles([]);
+    setFiles([]); setLeftOut(0);
     setText("");
     setMention(undefined);
   }
@@ -147,7 +153,13 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
 
   const listId = `${testIdPrefix}-mention-options`;
   return (
-    <form className="mbox" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+    <form className={`mbox${dropping ? " dropping" : ""}`} onSubmit={(e) => { e.preventDefault(); submit(); }}
+      {...(onUpload && !disabled ? {
+        onDragOver: (e: DragEvent) => { if (hasFiles(e.dataTransfer)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; setDropping(true); } },
+        onDragLeave: (e: DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false); },
+        onDrop: (e: DragEvent) => { if (hasFiles(e.dataTransfer)) { e.preventDefault(); setDropping(false); void addFiles(e.dataTransfer.files); } },
+      } : {})}>
+      {dropping ? <div className="mbox-drop" data-testid={`${testIdPrefix}-drop`} aria-hidden="true">Drop to attach (up to {FILE_LIMITS.attachmentsPerMessage} files, 25 MB each)</div> : null}
       {listOpen ? (
         <ul className="mbox-mentions mention-list" id={listId} role="listbox" data-testid="mention-list" aria-label="Members">
           {options.map((o, i) => (
@@ -163,18 +175,20 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
         aria-autocomplete="list" aria-expanded={listOpen} {...(listOpen ? { "aria-controls": listId } : {})}
         onChange={(e) => { setText(e.target.value); track(e.target.value, e.target.selectionStart ?? e.target.value.length); }}
         onSelect={(e) => { const t = e.currentTarget; track(t.value, t.selectionStart ?? t.value.length); }}
-        onKeyDown={onKey} />
+        onKeyDown={onKey}
+        onPaste={(e) => { if (onUpload && e.clipboardData.files.length > 0) { e.preventDefault(); void addFiles(e.clipboardData.files); } }} />
       {files.length > 0 ? (
         <ul className="mbox-files" data-testid={`${testIdPrefix}-files`}>
           {files.map((f) => (
             <li key={f.key} className={`mbox-chip ${f.state}`} data-testid="file-chip" data-state={f.state}>
-              <span className="mbox-chip-name">{f.name}</span>
+              <span className="mbox-chip-name">{displayFileName(f.name)}</span>
               <span className="mbox-chip-meta">{f.state === "uploading" ? "Uploading…" : f.state === "failed" ? f.error : sizeText(f.size)}</span>
-              <button type="button" aria-label={`Remove ${f.name}`} data-testid="file-chip-remove" onClick={() => setFiles((all) => all.filter((x) => x.key !== f.key))}>×</button>
+              <button type="button" aria-label={`Remove ${displayFileName(f.name)}`} data-testid="file-chip-remove" onClick={() => setFiles((all) => all.filter((x) => x.key !== f.key))}>×</button>
             </li>
           ))}
         </ul>
       ) : null}
+      {leftOut > 0 ? <p className="mbox-note" role="status" data-testid={`${testIdPrefix}-left-out`}>{leftOut} {leftOut === 1 ? "file was" : "files were"} left out: a message takes up to {FILE_LIMITS.attachmentsPerMessage} files.</p> : null}
       <div className="mbox-bar">
         <button type="button" className="mbox-tool" data-testid={`${testIdPrefix}-bold`} title="Bold" aria-label="Bold" disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={() => wrap("**")}>
           <svg className="mbox-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h6a3.5 3.5 0 010 7H7zM7 12h7a3.5 3.5 0 010 7H7z" /></svg>
@@ -184,7 +198,7 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
         </button>
         {onUpload ? (
           <>
-            <button type="button" className="mbox-tool" data-testid={`${testIdPrefix}-attach`} title="Attach a file" aria-label="Attach a file" disabled={disabled || files.length >= FILE_LIMITS.attachmentsPerMessage} onClick={() => picker.current?.click()}>
+            <button type="button" className="mbox-tool" data-testid={`${testIdPrefix}-attach`} title="Attach files (or drag them here, or paste)" aria-label="Attach a file" disabled={disabled || files.length >= FILE_LIMITS.attachmentsPerMessage} onClick={() => picker.current?.click()}>
               <svg className="mbox-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9-9a3.7 3.7 0 0 1 5.2 5.2l-9 9a1.8 1.8 0 0 1-2.6-2.6l8.3-8.3" /></svg>
             </button>
             <input ref={picker} type="file" multiple hidden data-testid={`${testIdPrefix}-file`} onChange={(e) => void addFiles(e.target.files)} />
@@ -207,6 +221,9 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
 }
 
 interface Chip { readonly key: string; readonly name: string; readonly size: number; readonly state: "uploading" | "done" | "failed"; readonly stored?: UploadedFile; readonly error?: string }
+
+/** A drag that carries files (not text or a link from the page). */
+function hasFiles(dt: DataTransfer | null): boolean { return !!dt && Array.from(dt.types).includes("Files"); }
 
 export function sizeText(n: number): string {
   if (n < 1024) return `${n} B`;

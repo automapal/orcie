@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Api } from "./api";
 import type { SigninOutcome } from "./contract";
+import { Logo } from "./Icons";
 
 // The fixed ?signin= codes (spec 04 section 1, D40). cloud_unreachable arrives with D40's contract; until then it is simply known here.
 type Outcome = SigninOutcome | "cloud_unreachable";
@@ -23,16 +24,42 @@ export function takeSigninOutcome(): Outcome | undefined {
   return Object.prototype.hasOwnProperty.call(OUTCOME_TEXT, code) ? (code as Outcome) : "failed";
 }
 
-/** Signed out: the local sign-in command, and Google when this instance has it set up (spec 04 section 1). */
+const SIGNED_IN_BEFORE = "orcie.signedInBefore";
+const SIGNED_OUT_BY_HAND = "orcie.signedOutByHand";
+/** Remember this browser has been signed in, so a later signed-out screen can say "ended" instead of "welcome". */
+export function noteSignedIn(): void { try { window.localStorage.setItem(SIGNED_IN_BEFORE, "1"); window.sessionStorage.removeItem(SIGNED_OUT_BY_HAND); } catch { /* storage may be off */ } }
+/** The owner pressed Sign out (not an expired or revoked session). */
+export function noteSignedOutByHand(): void { try { window.sessionStorage.setItem(SIGNED_OUT_BY_HAND, "1"); } catch { /* storage may be off */ } }
+function signedOutKind(): "first" | "by-hand" | "ended" {
+  try {
+    if (window.sessionStorage.getItem(SIGNED_OUT_BY_HAND) === "1") return "by-hand";
+    return window.localStorage.getItem(SIGNED_IN_BEFORE) === "1" ? "ended" : "first";
+  } catch { return "first"; }
+}
+const SIGNIN_COMMAND = "./orcie signin";
+
+/** Signed out: what Orcie is (first visit) or what happened, then how to get in, step by step (spec 04 section 1). */
 export function SignedOut({ api, outcome }: { api: Api; outcome?: Outcome | undefined }) {
   const [google, setGoogle] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const kind = signedOutKind();
   useEffect(() => { Promise.resolve().then(() => api.authMethods()).then((m) => setGoogle(m.google)).catch(() => undefined); }, [api]);
+  const copy = () => { void navigator.clipboard?.writeText(SIGNIN_COMMAND).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); }).catch(() => undefined); };
   return (
     <main className="signed-out" data-testid="signed-out">
-      <h1>Signed out</h1>
-      {outcome ? <p className="error" role="alert" data-testid="signin-outcome">{OUTCOME_TEXT[outcome]}</p> : <p>Your session has ended.</p>}
+      <p className="so-brand"><Logo />Orcie</p>
+      <h1>{kind === "first" ? "Sign in to Orcie" : kind === "by-hand" ? "You signed out" : "Your sign-in has ended"}</h1>
+      {outcome ? <p className="error" role="alert" data-testid="signin-outcome">{OUTCOME_TEXT[outcome]}</p>
+        : <p className="so-lead">{kind === "first" ? "Orcie runs your team of AI agents on your own computer. Sign in to meet them." : kind === "by-hand" ? "Your agents keep working while you're away." : "This happens after a long time away, or when the sign-in was ended from another device. Your agents and messages are all still here."}</p>}
       {google ? <p><a className="google-signin" data-testid="google-signin" href="/api/auth/google/start">Sign in with Google</a></p> : null}
-      <p>{google ? "Or, on the computer running Orcie, run" : "On the computer running Orcie, run"} <code>orcie signin</code> to get a sign-in link.</p>
+      <div className="so-card">
+        <h2>{google ? "Are you the owner? Use a sign-in link" : "Get a sign-in link"}</h2>
+        <ol className="so-steps">
+          <li>On the computer running Orcie, open a terminal in the Orcie folder.</li>
+          <li>Run <span className="so-cmd"><code>{SIGNIN_COMMAND}</code><button type="button" className="so-copy" data-testid="signin-copy" onClick={copy}>{copied ? "Copied" : "Copy"}</button></span></li>
+          <li>Open the link it prints, in this browser. Each link works once, within 10 minutes.</li>
+        </ol>
+      </div>
     </main>
   );
 }

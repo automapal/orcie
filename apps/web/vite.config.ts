@@ -1,6 +1,18 @@
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
+
+// The commit this page was built from, so the page can say which build it is and notice when the server runs a newer one.
+// ORCIE_WEB_COMMIT wins (a build without git); otherwise git; otherwise "" (unknown, and the page never offers a reload).
+function webCommit(): string {
+  const env = process.env["ORCIE_WEB_COMMIT"];
+  if (env !== undefined) return /^[0-9a-f]{7,40}$/.test(env) ? env : "";
+  try {
+    const c = execFileSync("git", ["rev-parse", "HEAD"], { cwd: fileURLToPath(new URL(".", import.meta.url)), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return /^[0-9a-f]{40}$/.test(c) ? c : "";
+  } catch { return ""; }
+}
 
 // noVNC (B3 live view) draws the remote cursor as a data: URL, which the 'self'-only CSP blocks and our rules forbid. Its own
 // canvas cursor (used on touch screens) needs neither, so the build always takes that path. Fails loudly if noVNC changes.
@@ -21,6 +33,7 @@ export default defineConfig({
   // Build against the contract source, so the web build never depends on a prior contract build.
   resolve: { alias: { "@orcie/contract": fileURLToPath(new URL("../../packages/contract/src/index.ts", import.meta.url)) } },
   plugins: [react(), novncCanvasCursor],
+  define: { __ORCIE_WEB_COMMIT__: JSON.stringify(process.env["VITEST"] ? "" : webCommit()) },
   build: { outDir: "dist", emptyOutDir: true, assetsInlineLimit: 0, modulePreload: { polyfill: false } },
   test: { environment: "jsdom", globals: true, setupFiles: ["test/setup.ts"] },
 });

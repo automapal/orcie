@@ -22,6 +22,11 @@ AKIA[0-9A-Z]{16}
 -----BEGIN [A-Z ]*PRIVATE KEY-----
 xox[baprs]-[A-Za-z0-9-]{10,}
 AIza[0-9A-Za-z_-]{35}'
+# Invisible characters (QA on #77): bidi embeddings, overrides, isolates and marks, zero-width characters, the word joiner and
+# invisible operators, the soft hyphen, the Mongolian vowel separator and the BOM. Written literally they can reorder or hide
+# code in a diff, so every changed text file, tests and this script included, must spell them as \u escapes. Built from byte
+# escapes, so this script holds none of them itself; listed one by one because byte ranges in brackets aren't portable.
+hidden=$(printf '%b' '\xc2\xad|\xd8\x9c|\xe1\xa0\x8e|\xe2\x80\x8b|\xe2\x80\x8c|\xe2\x80\x8d|\xe2\x80\x8e|\xe2\x80\x8f|\xe2\x80\xaa|\xe2\x80\xab|\xe2\x80\xac|\xe2\x80\xad|\xe2\x80\xae|\xe2\x81\xa0|\xe2\x81\xa1|\xe2\x81\xa2|\xe2\x81\xa3|\xe2\x81\xa4|\xe2\x81\xa5|\xe2\x81\xa6|\xe2\x81\xa7|\xe2\x81\xa8|\xe2\x81\xa9|\xef\xbb\xbf')
 third=$(git show "$head:docs/THIRD_PARTY.md" 2>/dev/null | sed -n 's/^- `\([^`]*\)`.*/\1/p' || true)
 credited() { # path: is it under a folder listed in docs/THIRD_PARTY.md?
   printf '%s\n' "$third" | while IFS= read -r d; do [ -n "$d" ] && case "$1" in "$d"*) exit 0;; esac; done
@@ -44,6 +49,9 @@ while IFS= read -r -d '' f; do
   fi
   if [ "${f#tools/check-}" = "$f" ] && grep -Eq 'SPDX-License-Identifier:' "$f" && ! grep -Eq 'SPDX-License-Identifier: *Apache-2\.0' "$f"; then
     credited "$f" || { printf '%s: a non-Apache SPDX license; list its folder in docs/THIRD_PARTY.md\n' "$f" >&2; fail=1; }
+  fi
+  if LC_ALL=C grep -IqE "$hidden" "$f"; then
+    printf '%s:%s: a literal invisible character (bidi, zero-width, soft hyphen or BOM); write it as a \\u escape\n' "$f" "$(LC_ALL=C grep -nIE "$hidden" "$f" | head -1 | cut -d: -f1)" >&2; fail=1
   fi
   printf '%s' "$f" | grep -Eq "$exempt" && continue
   scan "$f" "$builtin" || fail=1

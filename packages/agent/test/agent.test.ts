@@ -38,7 +38,7 @@ describe("model not found (P0b)", () => {
 
 describe("claude invocation", () => {
   it("runs with the fixed tool allowlist and never a bypass or acceptEdits (D29)", () => {
-    expect(ALLOWED_TOOLS).toEqual(["Read", "Write", "Edit", "Glob", "Grep", "Bash",
+    expect(ALLOWED_TOOLS).toEqual(["Read", "Write", "Edit", "Glob", "Grep", "Bash", "ToolSearch",
       "mcp__orcie__remember", "mcp__orcie__recall", "mcp__orcie__read_room", "mcp__orcie__send_message",
       "mcp__orcie__remind_me", "mcp__orcie__list_reminders", "mcp__orcie__cancel_reminder",
       "mcp__orcie__promise_add", "mcp__orcie__promise_list", "mcp__orcie__promise_done", "mcp__orcie__promise_cancel",
@@ -161,5 +161,36 @@ describe("web tool lines (agent-browser B1)", () => {
     expect(JSON.stringify(parseClaudeLine(line({ url: "https://x.example/p?token=secret" })))).not.toContain("secret");
     expect(parseClaudeLine(line({ url: "file:///etc/passwd" }))).toEqual([{ type: "tool", name: "WebFetch", summary: "" }]);
     expect(hostOf("not a url")).toBeUndefined();
+  });
+});
+
+describe("ToolSearch and how stream calls end (owner's HR report, 0.0.52)", () => {
+  it("ToolSearch is on the allowlist, in --allowedTools and through the hook's check; loading doesn't unlock other tools", () => {
+    expect(ALLOWED_TOOLS).toContain("ToolSearch");
+    const args = claudeArgs({ prompt: "x", model: "claude-test" } as Parameters<typeof claudeArgs>[0]);
+    expect(args[args.indexOf("--allowedTools") + 1]!.split(",")).toContain("ToolSearch");
+    expect(toolAllowed("ToolSearch", false)).toBe(true);
+    // A tool ToolSearch can load but the turn isn't allowed is still refused by the same check.
+    expect(toolAllowed("mcp__browser__browser_run_code_unsafe", true, true)).toBe(false);
+    expect(toolAllowed("WebFetch", false)).toBe(false);
+  });
+
+  it("a tool_use carries its id, and each tool_result ends it: ok, refused, or error, never with the result's text", () => {
+    expect(parseClaudeLine(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "toolu_01AB", name: "ToolSearch", input: {} }] } })))
+      .toEqual([{ type: "tool", name: "ToolSearch", summary: "", id: "toolu_01AB" }]);
+    const res = (content: unknown, is_error?: boolean) => parseClaudeLine(JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_01AB", content, ...(is_error === undefined ? {} : { is_error }) }] } }));
+    expect(res("found 1 tool")).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: true }]);
+    expect(res("Claude requested permissions to use ToolSearch, but you haven't granted it yet.", true)).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "refused" }]);
+    expect(res([{ type: "text", text: "PreToolUse:WebFetch hook error: WebFetch is not allowed for this agent" }], true)).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "refused" }]);
+    expect(res("<tool_use_error>Claude requested permissions to use WebFetch, but you haven't granted it yet.</tool_use_error>", true)).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "refused" }]);
+    // The pinned CLI's text for a tool the turn's flags disable (hook-ci, 2.1.335).
+    expect(res("<tool_use_error>Error: No such tool available: WebFetch. WebFetch is disabled for this session, in subagents as well as here.</tool_use_error>", true)).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "refused" }]);
+    // QA: a tool whose own output says "not allowed" is an error, not a refusal; so is an unknown tool the model made up.
+    for (const t of ["<tool_use_error>Error: No such tool available: Foo</tool_use_error>", "No such tool available: A. B is disabled for this session", "Operation not allowed", "bash: PreToolUse: command not found", "blocked by the hook", "x requested permissions to use y"]) expect(res(t, true), t).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "error" }]);
+    expect(res("ENOENT: no such file", true)).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "error" }]);
+    // A malformed id is dropped, both ways.
+    expect(parseClaudeLine(JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "bad id!", content: "x", is_error: true }] } }))).toEqual([]);
+    expect(parseClaudeLine(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "x".repeat(65), name: "Read", input: {} }] } })))
+      .toEqual([{ type: "tool", name: "Read", summary: "" }]);
   });
 });

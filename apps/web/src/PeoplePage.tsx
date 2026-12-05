@@ -40,6 +40,7 @@ export function PeoplePage({ api, onSignedOut, onBack }: { api: Api; onSignedOut
   return (
     <section className="admin" data-testid="people-page" aria-label="People">
       <h1>{onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}People</h1>
+      <p className="admin-sub page-lead">Who can use this Orcie. People other than you sign in with Google. They see nothing until you approve them here, and you can turn anyone off at any time.</p>
       {error ? <p className="error" role="alert" data-testid="people-error">{error}</p> : null}
       {people === undefined ? <p>Loading…</p> : (
         <>
@@ -65,6 +66,7 @@ export function PeoplePage({ api, onSignedOut, onBack }: { api: Api; onSignedOut
             ))}
           </ul>
           <h2>Sign-ins</h2>
+          <p className="admin-sub page-lead">Every browser or device that is signed in right now. End one you don't recognise: it is signed out within seconds.</p>
           <ul className="admin-list">
             {sessions.map((s) => (
               <li key={s.id} className="admin-row" data-testid="session-row">

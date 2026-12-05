@@ -77,12 +77,12 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
     <form className="create-form hire-form" data-testid="hire-form" onSubmit={submit} aria-label="Hire an agent">
       <h1>Hire an agent</h1>
       <p className="hint">HR does the hiring. Fill this in and HR gets a clear request: you'll see it in HR's message box to check before you send it.</p>
-      <label>Name
+      <label>Name <span className="req">(required)</span>
         <input data-testid="hire-name" value={d.name} maxLength={LIMITS.name} autoComplete="off" placeholder="e.g. Ada" aria-invalid={nameBad || taken} onChange={(e) => set("name", e.target.value)} />
         {nameBad ? <span className="field-error" data-testid="hire-name-error">Use letters, digits, spaces, - and _ only, up to 40.</span> : null}
         {taken ? <span className="field-error" data-testid="hire-name-error">An agent already has that name.</span> : null}
       </label>
-      <label>Role
+      <label>Role <span className="req">(required)</span>
         <input data-testid="hire-role" value={d.role} maxLength={LIMITS.role} placeholder="e.g. Backend engineer" onChange={(e) => set("role", e.target.value)} />
       </label>
       <label>What is it for?
@@ -132,6 +132,7 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
         <button type="button" data-testid="hire-skip" onClick={onSkip}>Just talk to HR</button>
         <button type="button" data-testid="hire-cancel" onClick={onCancel}>Cancel</button>
       </div>
+      {!valid ? <p className="hint" data-testid="hire-why">{name === "" || d.role.trim() === "" ? `To write the request, give it ${name === "" && d.role.trim() === "" ? "a name and a role" : name === "" ? "a name" : "a role"}. Or press "Just talk to HR" and describe what you need in your own words.` : "Fix the field marked in red to write the request."}</p> : null}
     </form>
   );
 }

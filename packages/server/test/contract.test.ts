@@ -148,7 +148,7 @@ describe("notice codes", () => {
 
 describe("post body and retry dedupe", () => {
   it("allows only text, clientMessageId and parentSeq", () => {
-    expect([...POST_MESSAGE_FIELDS].sort()).toEqual(["clientMessageId", "parentSeq", "text"]);
+    expect([...POST_MESSAGE_FIELDS].sort()).toEqual(["attachmentIds", "clientMessageId", "parentSeq", "text"]);
     for (const f of FORBIDDEN_POST_FIELDS) expect(POST_MESSAGE_FIELDS.includes(f), f).toBe(false);
   });
   it("uses the contract id format for clientMessageId", () => {
