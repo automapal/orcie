@@ -49,7 +49,7 @@ import { openSqliteActivity } from "../sqlite-activity.js";
 import { openSqliteDelivery } from "../sqlite-delivery.js";
 import { openSqliteMemory } from "../sqlite-memory.js";
 import type { AgentContainers } from "../../domain/agent-containers.js";
-import type { AgentRow, Clock, CredentialStore, ProviderRegistry, Store } from "../../ports.js";
+import type { AgentRow, AiProvider, Clock, CredentialStore, ProviderRegistry, Store } from "../../ports.js";
 
 /** One provider's web sign-in (P1): save a key (checked with the provider first), delete it, and the stored kind. */
 export interface ProviderKeys {
@@ -102,6 +102,8 @@ export interface ServerOptions {
   readonly googleIdp?: IdentityProvider;
   /** Providers by id. Defaults to the fake provider only. */
   readonly providers?: ProviderRegistry;
+  /** Only with testLogin and the default registry: providers added next to the fake one (e2e of the ChatGPT sign-in, D49). */
+  readonly testProviders?: readonly AiProvider[];
   /**
    * Providers the owner signs in to from the web (P1: POST /api/providers/:id/chatgpt, DELETE /api/providers/:id): OpenAI,
    * with a ChatGPT account. A registered provider missing here signs in another way (Claude: `orcie setup`): sign_in_not_here.
@@ -203,7 +205,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const cookieAttrs = sessionCookieAttrs({ publicMode: publicMode, maxAgeSec: Math.floor(sessionMaxMs / 1000) });
   const workspaceId = opts.workspaceId ?? "default";
   const defaultFake = opts.providers ? undefined : new FakeProvider();
-  const providers = opts.providers ?? (() => { const r = createProviderRegistry(); r.register(defaultFake!); return r; })();
+  const providers = opts.providers ?? (() => { const r = createProviderRegistry(); r.register(defaultFake!);
+    if (opts.testLogin) for (const p of opts.testProviders ?? []) r.register(p);
+    return r; })();
   // The echo test agent exists only where the fake provider does; a real setup starts with HR alone (D33).
   const store = openSqliteStore(opts.dataDir, clock, workspaceId, { seedEcho: providers.ids().includes("fake") });
   const pending = new Set<Promise<void>>();
