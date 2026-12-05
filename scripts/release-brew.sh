@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Cut a Homebrew release from origin/main when it has new work and CI passed on it.
-#   scripts/release-brew.sh [--force]
+# Cut a Homebrew release of one commit on main, only when that commit's own CI run passed.
+#   scripts/release-brew.sh [--force] [<commit>]     (no commit: the tip of main; --force only lifts a "do not release" hold)
 # Needs push access to the releases repo and the tap. Prints what it did, or why it did nothing.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -14,29 +14,42 @@ gh repo clone "$REL_REPO" "$work/rel" -- -q
 last_src="$(cd "$work/rel" && git log -1 --format=%s | sed -n 's/.*from [^ ]* \([0-9a-f]\{7\}\).*/\1/p')"
 last_ver="$(cd "$work/rel" && git tag --list 'v*' --sort=-v:refname | head -1)"; last_ver="${last_ver#v}"
 
-# Release the newest commit on main whose whole ci workflow run finished and passed. Pushes often land faster than CI,
-# and a newer run cancels an older one, so the tip of main is rarely green itself; an older green commit still ships.
-# (Per-job check runs are not enough: jobs that wait on another have no check run yet while the first are green.)
-green="$(gh run list -R "$SRC_REPO" --branch main --workflow ci --status success -L 50 --json headSha --jq '.[].headSha')"
-strict="$green"
-# Advisory jobs: a run that finished with only these failing still counts as green. The D39 hook test guards the vault,
-# which ships off (routes answer 501) until V lands, so a red hook test must not stop every other release. Once
-# VAULT_ENABLED is true at the release commit, the vault gate below ignores this exception.
-ADVISORY_JOBS='D39 hook test (pinned CLI, fake API)'
-for id in $(gh run list -R "$SRC_REPO" --branch main --workflow ci --status failure -L 20 --json databaseId --jq '.[].databaseId'); do
-  bad="$(gh run view "$id" -R "$SRC_REPO" --json jobs --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .name')"
-  if [ -n "$bad" ] && [ -z "$(grep -vxF "$ADVISORY_JOBS" <<<"$bad")" ]; then
-    green="$green"$'\n'"$(gh run view "$id" -R "$SRC_REPO" --json headSha --jq .headSha)"
-  fi
-done
-sha=""
-for c in $(git rev-list --first-parent -n 50 origin/main); do
-  if [ -n "$last_src" ] && [ "${c:0:7}" = "$last_src" ]; then break; fi
-  if grep -qx "$c" <<<"$green"; then sha="$c"; break; fi
-done
-if [ -z "$sha" ] && [ "${1:-}" = "--force" ]; then sha="$(git rev-parse origin/main)"; fi
-if [ -z "$sha" ]; then echo "No commit since ${last_ver:-the start} ($last_src) has a green CI run yet; not releasing."; exit 0; fi
+# Which commit ships (lead, after 0.0.36 and 0.0.38 went out from commits nobody chose): exactly one, never a fallback.
+#   - Given a commit (`release-brew.sh <commit>`), that commit; it must be on main.
+#   - Given none, the tip of main as it is now.
+# That exact commit's own ci run must have finished with every job passed (or skipped). The one exception is the advisory
+# D39 hook test while the vault ships off (below). Pending, cancelled or failed: nothing ships; say why. --force no longer
+# skips this. (Per-job check runs are not enough: jobs that wait on another have no check run yet while the first are green.)
+want="${1:-}"; [ "$want" = "--force" ] && want="${2:-}"
+if [ -n "$want" ]; then
+  sha="$(git rev-parse -q --verify "$want^{commit}" 2>/dev/null || true)"
+  if [ -z "$sha" ]; then echo "No commit '$want' here; not releasing."; exit 1; fi
+  if ! git merge-base --is-ancestor "$sha" origin/main; then echo "${sha:0:7} is not on main; not releasing."; exit 1; fi
+else
+  sha="$(git rev-parse origin/main)"
+fi
 short="${sha:0:7}"
+if [ -n "$last_src" ] && [ "$short" = "$last_src" ]; then echo "$short is already released as ${last_ver}; nothing new."; exit 0; fi
+if [ -n "$last_src" ] && git merge-base --is-ancestor "$sha" "$(git rev-parse "$last_src")" 2>/dev/null; then echo "$short is older than the last release ($last_ver, $last_src); not releasing."; exit 1; fi
+run="$(gh run list -R "$SRC_REPO" --workflow ci --commit "$sha" -L 10 --json databaseId,event,status,conclusion --jq '[.[] | select(.event == "push")][0] // empty | "\(.databaseId) \(.status) \(.conclusion)"')"
+if [ -z "$run" ]; then echo "$short has no ci run of its own; not releasing."; exit 0; fi
+read -r run_id run_status run_concl <<<"$run"
+if [ "$run_status" != "completed" ]; then echo "$short: its ci run ($run_id) is still $run_status; not releasing yet."; exit 0; fi
+# Advisory jobs: a run whose only failures are these still counts. The D39 hook test guards the vault, which ships off
+# (routes answer 501) until V lands; once VAULT_ENABLED is true at the release commit, the vault gate below requires it too.
+ADVISORY_JOBS='D39 hook test (pinned CLI, fake API)'
+bad="$(gh run view "$run_id" -R "$SRC_REPO" --json jobs --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "\(.name): \(.conclusion)"')"
+njobs="$(gh run view "$run_id" -R "$SRC_REPO" --json jobs --jq '.jobs | length')"
+strict=""; [ -z "$bad" ] && [ "$run_concl" = "success" ] && strict="$sha"
+# The run itself must say success, or failure with only the advisory job failed. A run cancelled before any job started has
+# no jobs at all, so an empty list of failed jobs proves nothing (that is how 0.0.39 shipped from 16108d0's cancelled run).
+ok=""
+if [ "$run_concl" = "success" ] && [ -z "$bad" ]; then ok=1; fi
+if [ "$run_concl" = "failure" ] && [ -n "$bad" ] && [ -z "$(grep -v -F -x "$ADVISORY_JOBS: failure" <<<"$bad" || true)" ]; then ok=1; fi
+if [ -z "$ok" ] || [ "${njobs:-0}" -lt 2 ]; then
+  echo "$short: its ci run ($run_id) is $run_concl, not passed in every job; not releasing."; [ -n "$bad" ] && printf '  %s\n' "$bad"; exit 0
+fi
+
 
 # The vault gate (lead's rule). The vault counts as on unless the server source at the release commit defines it exactly
 # once, as the literal line `export const VAULT_ENABLED = false;` (any other definition, or none, counts as on). When on:
