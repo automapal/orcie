@@ -52,11 +52,13 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
   const set = <K extends keyof HireDraft>(k: K, v: HireDraft[K]) => setD((o) => ({ ...o, [k]: v }));
   // undefined while loading or when the list couldn't be read (the request then names no provider, as before P0).
   const [providers, setProviders] = useState<ProviderModels[] | undefined>(undefined);
+  // Every provider this Orcie knows, signed in or not, so the owner sees the choice (and how to unlock one) up front.
+  const [known, setKnown] = useState<readonly ProviderModels[]>([]);
   const pick = (p: ProviderModels | undefined) => setD((o) => ({ ...o, provider: p ? { id: p.id, name: p.name } : undefined, model: p?.defaultModel }));
   useEffect(() => {
     if (!loadProviders) return;
     let live = true;
-    loadProviders().then((all) => { if (!live) return; const ok = hireProviders(all); setProviders(ok); pick(ok[0]); }, () => undefined);
+    loadProviders().then((all) => { if (!live) return; const ok = hireProviders(all); setKnown(all); setProviders(ok); pick(ok[0]); }, () => undefined);
     return () => { live = false; };
     // Read once when the form opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -100,22 +102,32 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
       </div>
       {noProvider ? <p className="notice warn" role="status" data-testid="hire-no-provider">No AI provider is signed in, so HR will refuse the hire. {onOpenSettings ? <button type="button" className="link" data-testid="hire-settings-link" onClick={onOpenSettings}>Sign in under Settings</button> : "Sign in under Settings"} first.</p> : null}
       {chosen ? (
-        <div className="hire-row">
-          {providers!.length > 1 ? (
-            <label>AI provider
-              <select data-testid="hire-provider" value={chosen.id} onChange={(e) => pick(providers!.find((p) => p.id === e.target.value))}>
-                {providers!.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
-            </label>
+        <fieldset className="ai-pick" data-testid="hire-provider">
+          <legend>Which AI it runs on</legend>
+          <div className="ai-cards" role="radiogroup" aria-label="AI provider">
+            {known.filter((p) => p.models.length > 0).map((p) => {
+              const ok = providers!.some((x) => x.id === p.id);
+              return (
+                <label key={p.id} className={`ai-card${chosen.id === p.id ? " on" : ""}${ok ? "" : " off"}`} data-testid={`hire-ai-${p.id}`}>
+                  <input type="radio" name="hire-ai" value={p.id} checked={chosen.id === p.id} disabled={!ok} onChange={() => pick(providers!.find((x) => x.id === p.id))} />
+                  <span className="ai-card-name" {...(chosen.id === p.id ? { "data-testid": "hire-provider-name" } : {})}>{p.name}</span>
+                  <span className="ai-card-sub">{ok ? `${p.models.length} ${p.models.length === 1 ? "model" : "models"}` : "Not signed in"}</span>
+                </label>
+              );
+            })}
+          </div>
+          {known.some((p) => !p.signedIn && p.models.length > 0) ? (
+            <p className="hint" data-testid="hire-ai-signin">To hire on {known.filter((p) => !p.signedIn && p.models.length > 0).map((p) => p.name).join(" or ")}, {onOpenSettings
+              ? <button type="button" className="link" data-testid="hire-settings-link" onClick={onOpenSettings}>sign in under Settings</button> : "sign in under Settings"} first.</p>
           ) : null}
-          <label>{providers!.length > 1 ? "Model" : <span>Model · <span data-testid="hire-provider-name">{chosen.name}</span></span>}
+          <label>Model
             <select data-testid="hire-model" value={d.model ?? chosen.defaultModel} onChange={(e) => set("model", chosen.models.includes(e.target.value) ? e.target.value : chosen.defaultModel)}>
-              {chosen.models.map((m) => <option key={m} value={m}>{modelLabel(m)}{m === chosen.defaultModel ? " (default)" : ""}</option>)}
+              {chosen.models.map((m) => <option key={m} value={m}>{modelLabel(m)}{m === chosen.defaultModel ? " (recommended)" : ""}</option>)}
             </select>
           </label>
-        </div>
+          <p className="hint" data-testid="hire-provider-note">The AI can't be changed after the hire. The model can, later, under Manage → Resources and model.</p>
+        </fieldset>
       ) : null}
-      {chosen && providers!.length > 1 ? <p className="hint" data-testid="hire-provider-note">The provider can't be changed after the hire. The model can, within the same provider.</p> : null}
       <div className="hire-row">
         <label>Size
           <select data-testid="hire-size" value={d.size} onChange={(e) => set("size", e.target.value === "small" || e.target.value === "large" ? e.target.value : "standard")}>

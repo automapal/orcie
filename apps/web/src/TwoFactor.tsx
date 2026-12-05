@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, cleanRecoveryCode, SignedOutError, type Api } from "./api";
 import { QrCode } from "./QrCode";
 
@@ -76,8 +76,10 @@ export function VerifyScreen({ api, onPassed, onSignedOut }: { api: Api; onPasse
 }
 
 /** Enrolment: start, scan the QR code (or type the secret), confirm with a first code, then save the recovery codes. */
-export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut }: {
+export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, embedded = false }: {
   api: Api; required: boolean; onDone: () => void; onCancel?: () => void; onSignedOut: () => void;
+  /** A page inside the app (the owner chose it from the sidebar): Back in the header, no full-screen frame. */
+  embedded?: boolean;
 }) {
   const [step, setStep] = useState<"start" | "scan" | "codes">("start");
   const [secret, setSecret] = useState<{ secret: string; otpauthUri: string } | undefined>(undefined);
@@ -119,20 +121,27 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut }: {
   }
 
   return (
-    <main className="twofa" data-testid="twofa-enroll">
+    <Frame embedded={embedded}>
       <div className="twofa-card">
-        <h1>Set up two-factor</h1>
+        <h1>{embedded && onCancel && step !== "codes" ? <button type="button" className="back" data-testid="back" onClick={onCancel} aria-label="Back">‹</button> : null}Set up two-factor</h1>
+        <ol className="twofa-steps" aria-label="Steps" data-testid="twofa-steps">
+          {(["Get an authenticator app", "Scan the code", "Save recovery codes"] as const).map((t, i) => {
+            const at = step === "start" ? 0 : step === "scan" ? 1 : 2;
+            return <li key={t} className={i === at ? "now" : i < at ? "done" : undefined} aria-current={i === at ? "step" : undefined}>{t}</li>;
+          })}
+        </ol>
         {step === "start" ? (
           <>
-            <p>{required ? "This Orcie needs a second step at sign-in. " : ""}You'll need an authenticator app on your phone, such as Google Authenticator, 1Password or Authy.</p>
+            <p>{required ? "This Orcie needs a second step at sign-in. " : ""}With two-factor, signing in also needs a 6-digit code from your phone. Someone who gets hold of a sign-in link still can't get in without it.</p>
+            <p>You need an authenticator app on your phone, such as Google Authenticator, 1Password or Authy. It takes about a minute.</p>
             {error ? <p className="error" role="alert" data-testid="twofa-error">{error}</p> : null}
             <button type="button" data-testid="twofa-start" disabled={busy} onClick={() => void start()}>{busy ? "Starting…" : "Start"}</button>
-            {onCancel && !required ? <button type="button" className="link" data-testid="twofa-cancel" onClick={onCancel}>Not now</button> : null}
+            {onCancel && !required ? <button type="button" className="link" data-testid="twofa-cancel" onClick={onCancel}>{embedded ? "Cancel" : "Not now"}</button> : null}
           </>
         ) : null}
         {step === "scan" && secret ? (
           <form onSubmit={(e) => void confirm(e)}>
-            <p>Scan this with your authenticator app.</p>
+            <p>In your authenticator app, add an account and scan this code.</p>
             <QrCode text={secret.otpauthUri} label="QR code for your authenticator app" />
             <details className="secret">
               <summary>Can't scan it? Type this key instead</summary>
@@ -154,9 +163,17 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut }: {
             </div>
             <label className="check"><input type="checkbox" data-testid="recovery-saved" checked={saved} onChange={(e) => setSaved(e.target.checked)} /> I saved these codes somewhere safe</label>
             <button type="button" data-testid="twofa-done" disabled={!saved} onClick={onDone}>Continue</button>
+            {!saved ? <p className="hint" data-testid="twofa-done-why">Tick the box once the codes are saved, to continue.</p> : null}
           </>
         ) : null}
       </div>
-    </main>
+    </Frame>
   );
+}
+
+/** Full screen when Orcie requires two-factor before anything else; a page in the app when the owner chose it. */
+function Frame({ embedded, children }: { embedded: boolean; children: ReactNode }) {
+  return embedded
+    ? <section className="twofa embedded" data-testid="twofa-enroll" aria-label="Set up two-factor">{children}</section>
+    : <main className="twofa" data-testid="twofa-enroll">{children}</main>;
 }
