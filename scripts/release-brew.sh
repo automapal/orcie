@@ -100,10 +100,10 @@ gh repo clone "$TAP_REPO" "$work/tap" -- -q
   && git commit -q -s -am "orcie $ver" && git push -q origin HEAD:main )
 # D50: each release is also tagged v<version> (annotated) at its commit in the source repo. A tag that already exists
 # there is left alone and reported, never moved.
-if git ls-remote --exit-code --tags origin "refs/tags/v$ver" >/dev/null 2>&1; then
+if git ls-remote --exit-code --tags "https://github.com/$SRC_REPO.git" "refs/tags/v$ver" >/dev/null 2>&1; then
   echo "note: v$ver already exists in $SRC_REPO; left as it is."
 else
-  git tag -a "v$ver" "$sha" -m "orcie $ver (built from $short)" && git push -q origin "refs/tags/v$ver" \
+  git tag -a "v$ver" "$sha" -m "orcie $ver (built from $short)" && git push -q "https://github.com/$SRC_REPO.git" "refs/tags/v$ver" \
     || echo "note: could not tag v$ver in $SRC_REPO; tag it by hand at $sha."
 fi
 echo "Released orcie $ver from $short. Update with: brew update && brew upgrade --cask automapal/tap/orcie"
