@@ -52,6 +52,9 @@ export interface VaultStore {
   grantedEntry(agentId: string, service: string): VaultEntryView | undefined;
   /** Opens one secret. Throws VaultUnavailable(VAULT_ENTRY_UNREADABLE) if the value was changed, truncated or moved. */
   secretFor(id: string): string;
+  /** Every grantable (8+ character) secret in the workspace, opened, with whether it is granted to this agent: the turn's
+   *  redaction list (07.3). An entry that cannot be opened is left out: secretFor fails on it too, so it was never handed out. */
+  redactionSecrets(agentId: string): { service: string; secret: string; granted: boolean }[];
   close(): void;
 }
 
@@ -236,6 +239,15 @@ export function openSqliteVault(opts: { dataDir: string; workspaceId: string; se
       const r = q("SELECT secret_enc FROM vault_entries WHERE workspace_id=? AND id=?").get(workspaceId, id) as { secret_enc: string } | undefined;
       if (!r) throw new VaultRefused("not_found");
       return openSecret(key(), vaultId!, id, r.secret_enc);
+    },
+    redactionSecrets(agentId) {
+      const rows = q("SELECT e.id, e.service, e.secret_enc, EXISTS (SELECT 1 FROM vault_grants g WHERE g.entry_id=e.id AND g.agent_id=?) AS granted FROM vault_entries e WHERE e.workspace_id=? AND e.short=0")
+        .all(agentId, workspaceId) as { id: string; service: string; secret_enc: string; granted: number }[];
+      const out: { service: string; secret: string; granted: boolean }[] = [];
+      for (const r of rows) {
+        try { out.push({ service: r.service, secret: openSecret(key(), vaultId!, r.id, r.secret_enc), granted: Number(r.granted) === 1 }); } catch { /* unreadable: never handed out */ }
+      }
+      return out;
     },
     close() { db.close(); },
   };
