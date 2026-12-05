@@ -1,5 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { Api } from "../src/api";
+import { SettingsPage } from "../src/SettingsPage";
 import { parseVersion, versionText } from "../src/api";
 import { Sidebar } from "../src/Sidebar";
 
@@ -21,5 +23,14 @@ describe("version", () => {
     render(<Sidebar conversations={[]} selectedId={undefined} onSelect={() => undefined} onSignOut={() => undefined} />);
     fireEvent.click(screen.getByTestId("tools-more"));
     expect(screen.queryByTestId("app-version")).toBeNull();
+  });
+  it("Settings > About: nothing while loading, the version once known, 'Version unknown.' only when the call failed", () => {
+    const api = { authMethods: vi.fn(async () => ({ google: false })), people: vi.fn(async () => []) } as unknown as Api;
+    const { rerender } = render(<SettingsPage api={api} onSignedOut={() => undefined} linkPending={false} />);
+    expect(screen.getByTestId("settings-version").textContent).toBe("");
+    rerender(<SettingsPage api={api} version={{ version: "0.0.54", build: "6476cab" }} onSignedOut={() => undefined} linkPending={false} />);
+    expect(screen.getByTestId("settings-version").textContent).toBe("Orcie 0.0.54 (6476cab).");
+    rerender(<SettingsPage api={api} version={null} onSignedOut={() => undefined} linkPending={false} />);
+    expect(screen.getByTestId("settings-version").textContent).toBe("Version unknown.");
   });
 });

@@ -894,4 +894,4 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .req { font-weight: 400; font-size: 12px; color: var(--muted); }
 
 /* Owner's request: which Orcie is running, at the bottom of the Account menu. */
-.more-version { margin-top: 6px; padding: 6px 10px 2px; border-top: 1px solid var(--border, #ddd); font-size: 12px; color: var(--muted, #666); user-select: text; }
+.more-version { margin-top: 6px; padding: 6px 10px 2px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); user-select: text; }
