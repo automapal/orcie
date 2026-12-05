@@ -36,10 +36,12 @@ export function hostOf(url: unknown): string | undefined {
 
 const TOOL_USE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 /**
- * The two known texts of a refused call (QA): the CLI's own permission check, and our hook's reason (service.ts). Nothing
- * else counts, so a tool whose output merely says "not allowed" stays an error. Only picks the code; the text goes nowhere.
+ * The known texts of a refused call (QA): the CLI's permission check, the CLI's answer for a tool the turn's flags disable
+ * (measured in hook-ci on 2.1.335: "Error: No such tool available: WebFetch. WebFetch is disabled for this session, …"), and
+ * our hook's reason (service.ts). Nothing else counts, so a tool whose output merely says "not allowed" stays an error. Only
+ * picks the code; the text goes nowhere.
  */
-const REFUSED = /^Claude requested permissions to use |\S is not allowed for this agent\b/;
+const REFUSED = /^Claude requested permissions to use |^(?:Error: )?No such tool available: ([\w-]+)\. \1 is disabled for this session\b|\S is not allowed for this agent\b/;
 const resultText = (c: unknown): string =>
   typeof c === "string" ? c.slice(0, 2000) : Array.isArray(c) ? c.map((x) => (isObj(x) && typeof x["text"] === "string" ? x["text"] : "")).join("\n").slice(0, 2000) : "";
 const isRefusal = (t: string): boolean => REFUSED.test(t.replace(/^\s*<tool_use_error>\s*/, "").replace(/^PreToolUse:\S+ hook (?:error|blocking error)[^:\n]*:\s*/, ""));

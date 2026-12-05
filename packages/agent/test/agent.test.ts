@@ -183,8 +183,10 @@ describe("ToolSearch and how stream calls end (owner's HR report, 0.0.52)", () =
     expect(res("Claude requested permissions to use ToolSearch, but you haven't granted it yet.", true)).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "refused" }]);
     expect(res([{ type: "text", text: "PreToolUse:WebFetch hook error: WebFetch is not allowed for this agent" }], true)).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "refused" }]);
     expect(res("<tool_use_error>Claude requested permissions to use WebFetch, but you haven't granted it yet.</tool_use_error>", true)).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "refused" }]);
-    // QA: a tool whose own output says "not allowed" is an error, not a refusal.
-    for (const t of ["Operation not allowed", "bash: PreToolUse: command not found", "blocked by the hook", "x requested permissions to use y"]) expect(res(t, true), t).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "error" }]);
+    // The pinned CLI's text for a tool the turn's flags disable (hook-ci, 2.1.335).
+    expect(res("<tool_use_error>Error: No such tool available: WebFetch. WebFetch is disabled for this session, in subagents as well as here.</tool_use_error>", true)).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "refused" }]);
+    // QA: a tool whose own output says "not allowed" is an error, not a refusal; so is an unknown tool the model made up.
+    for (const t of ["<tool_use_error>Error: No such tool available: Foo</tool_use_error>", "No such tool available: A. B is disabled for this session", "Operation not allowed", "bash: PreToolUse: command not found", "blocked by the hook", "x requested permissions to use y"]) expect(res(t, true), t).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "error" }]);
     expect(res("ENOENT: no such file", true)).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "error" }]);
     // A malformed id is dropped, both ways.
     expect(parseClaudeLine(JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "bad id!", content: "x", is_error: true }] } }))).toEqual([]);
