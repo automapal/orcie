@@ -30,7 +30,7 @@ and add the commit in the same push. Take the next open row in your own area wit
 | Chat | Reply threads | done (ThreadPanel; `thread-panel.test.tsx`, `threads.spec.ts`) | - |
 | Chat | `@name` wakes, mention doesn't, reply wakes the asker, loop guard | done | - |
 | Chat | Per-conversation URLs | done (`/c/:id`, `routes.test.ts`, used by `ui-live.spec.ts`) | - |
-| Chat | Cmd/Ctrl+K search | done (quick switcher with message search, a hit opens at its message and thread; `quick-switch.test.tsx`, `u10.test.tsx`; no e2e yet) | - |
+| Chat | Cmd/Ctrl+K search | partial (the page is built; the server has no handler: `GET /api/search` answers 501 not_implemented, `server.ts` "search comes later". Corrected from done after a real-browser check) | server: unowned |
 | Chat | Typing indicators, live tool-activity bar | done | - |
 | Memory | Journal, long-term memory, private chat knows what was said elsewhere | done | - |
 | Browser | Live view, take control and hand back, floating window, screenshot fallback, browsing status | done | - |
