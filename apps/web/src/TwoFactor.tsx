@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, cleanRecoveryCode, SignedOutError, type Api } from "./api";
 import { QrCode } from "./QrCode";
 
@@ -91,6 +91,15 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const [copied, setCopied] = useState(false);
+  // QA: the recovery codes are shown once. While they are on screen and the box isn't ticked, closing or reloading the tab asks
+  // first (the browser's own prompt; its text can't be set).
+  const unsaved = step === "codes" && !saved;
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsaved]);
 
   async function run<T>(f: () => Promise<T>): Promise<T | undefined> {
     setBusy(true);

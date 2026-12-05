@@ -77,7 +77,7 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
   return hit ? [hit, ...items.filter((c) => c.id !== id)] : items;
 }
 
-export function Sidebar({ version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, pauseControl, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen }: {
+export function Sidebar({ version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen }: {
   conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void;
   onNewAgent?: () => void; onNewRoom?: () => void; hrDmId?: string | undefined; onSetUpTwoFactor?: (() => void) | undefined;
   /** Owner only: the People and Settings pages. */
@@ -91,6 +91,8 @@ export function Sidebar({ version, onReload, conversations, selectedId, onSelect
   onOpenReminders?: (() => void) | undefined; remindersOpen?: boolean;
   /** Owner only: Pause all (U8), first in the footer tools. */
   pauseControl?: ReactElement | undefined;
+  /** A notice for phones, where Home is the sidebar alone (the Claude banner, D59). Hidden on wider screens: the page shows it. */
+  phoneNotice?: ReactElement | undefined;
   /** Owner only: the Needs you bell (U6) with the open count. */
   onOpenNeeds?: (() => void) | undefined; needsOpen?: boolean; needsCount?: number;
   /** U9: Ctrl+K opens the quick switcher instead of focusing the filter box. */
@@ -137,6 +139,7 @@ export function Sidebar({ version, onReload, conversations, selectedId, onSelect
           <p className="workspace"><Logo />Orcie</p>
           {onNewAgent ? <button type="button" className="ws-btn" data-testid="hire-top" title="Hire a new agent through HR" onClick={onNewAgent}><Icon name="plus" />Hire</button> : null}
         </div>
+        {phoneNotice ? <div className="phone-notice">{phoneNotice}</div> : null}
         <input ref={search} className="search" data-testid="sidebar-search" type="search" placeholder={searchHint()} aria-label="Search conversations" value={query} onChange={(e) => setQuery(e.target.value)}
           onFocus={(e) => { if (onQuickSwitch && touchFirst()) { e.currentTarget.blur(); onQuickSwitch(); } }} />
       </div>
