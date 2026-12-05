@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { checkPrerequisites, down, imagesCommand, imagesFor, imageTag, namespaceFor, providerCommand, readSettings, setup, status, uninstall, up, validPort, type Deps } from "../src/cli/ops.js";
+import { checkPrerequisites, down, imagesCommand, imagesFor, imageTag, namespaceFor, providerCommand, readSettings, setup, status, uninstall, dataFolderRefusal, up, validPort, type Deps } from "../src/cli/ops.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 
@@ -476,7 +476,7 @@ describe("uninstall (owner's request)", () => {
   function uw(o: { yes?: boolean; typed?: string; interactive?: boolean } = {}) {
     const asked: string[] = [];
     const w = world({
-      interactive: o.interactive ?? true,
+      interactive: o.interactive ?? true, home: join(root, "fakehome"),
       confirm: async (q) => { asked.push(q); return o.yes === true; },
       ask: async (q) => { asked.push(q); return o.typed ?? ""; },
       run: async (cmd, args) => { w.ran.push([cmd, ...args].join(" ")); return { code: 0, stdout: args[1] === "ls" ? IMAGES : "", stderr: "" }; },
@@ -534,6 +534,60 @@ describe("uninstall (owner's request)", () => {
     await uninstall(w.deps, { keyPath });
     expect(existsSync(join(dataDir, "orcie.db"))).toBe(true);
     expect(w.logs.join("\n")).toContain("Orcie is still running");
+  });
+  it("the data-folder guard: never /, the home folder or above it, the install or above it, or a folder without Orcie's files", () => {
+    const home = join(root, "home", "me"); mkdirSync(home, { recursive: true });
+    const inst = join(root, "inst"); mkdirSync(inst);
+    const ok = join(root, "data-ok"); mkdirSync(ok); writeFileSync(join(ok, "settings.json"), "{}");
+    const g = (p: string) => dataFolderRefusal(p, { home, root: inst });
+    expect(g("/")).toMatch(/root of the disk/);
+    expect(g(home)).toMatch(/your home folder/);
+    expect(g(join(root, "home"))).toMatch(/holds your home folder/);
+    expect(g(root)).toMatch(/holds your home folder/); // root holds both home and the install
+    const parentOfInstall = join(root, "p"); mkdirSync(join(parentOfInstall, "inst2"), { recursive: true }); writeFileSync(join(parentOfInstall, "orcie.db"), "");
+    expect(dataFolderRefusal(parentOfInstall, { home, root: join(parentOfInstall, "inst2") })).toMatch(/holds this Orcie install/);
+    const empty = join(root, "empty"); mkdirSync(empty);
+    expect(g(empty)).toMatch(/none of Orcie's files/);
+    expect(g(ok)).toBeUndefined();
+  });
+  it("ORCIE_DATA_DIR pointing at the home folder: not offered, kept even when its name is typed", async () => {
+    const { w, asked, keyPath } = uw({ yes: true, typed: "fakehome" });
+    const home = join(root, "fakehome"); mkdirSync(home); writeFileSync(join(home, "orcie.db"), ""); writeFileSync(join(home, "precious.txt"), "x");
+    await uninstall({ ...w.deps, dataDir: home }, { keyPath });
+    expect(existsSync(join(home, "precious.txt"))).toBe(true);
+    expect(asked.some((q) => q.includes("To delete it"))).toBe(false);
+    expect(w.logs.join("\n")).toContain("because it is your home folder");
+  });
+  it("a folder without Orcie's files is not offered", async () => {
+    const { w, keyPath } = uw({ yes: true, typed: "plain" });
+    const plain = join(root, "plain"); mkdirSync(plain); writeFileSync(join(plain, "notes.txt"), "x");
+    await uninstall({ ...w.deps, dataDir: plain }, { keyPath });
+    expect(existsSync(join(plain, "notes.txt"))).toBe(true);
+  });
+  it("a symlinked data folder: the real folder is deleted (not only the link), and the summary says both", async () => {
+    const { w, keyPath } = uw({ yes: true, typed: "realdata" });
+    const realDir = join(root, "realdata"); mkdirSync(realDir); writeFileSync(join(realDir, "orcie.db"), "secret");
+    const link = join(root, "linkdata"); symlinkSync(realDir, link);
+    await uninstall({ ...w.deps, dataDir: link }, { keyPath });
+    expect(existsSync(realDir)).toBe(false); expect(existsSync(link)).toBe(false);
+    expect(w.logs.join("\n")).toContain(`and the link ${link}`);
+  });
+  it("step 1 also removes containers from before D48 (by the workspace id, only those mounting this data folder)", async () => {
+    const { w, keyPath } = uw({ yes: true });
+    const calls: string[][] = [];
+    const runtime = Object.assign(Object.create(w.runtime), { removeLegacy: async (ns: string, dir: string) => { calls.push([ns, dir]); return { removed: ["automapal-orcie-default-hr"], left: [{ name: "automapal-orcie-default-x", reason: "a mount outside this data folder" }] }; } });
+    await uninstall({ ...w.deps, runtime }, { keyPath });
+    expect(calls).toEqual([["default", dataDir]]);
+    const out = w.logs.join("\n");
+    expect(out).toContain("1 older container(s) removed"); expect(out).toContain("left automapal-orcie-default-x in place");
+  });
+  it("a server started by hand (no pid file) that answers on the saved port keeps the data folder", async () => {
+    const { w, keyPath } = uw({ typed: ".data" });
+    writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ version: 1, port: 8123, mode: "fake", image: "orcie-agent:1", model: "m" }));
+    w.healthy.value = true;
+    await uninstall(w.deps, { keyPath });
+    expect(existsSync(join(dataDir, "orcie.db"))).toBe(true);
+    expect(w.logs.join("\n")).toContain("something answers on port 8123");
   });
   it("a release points to brew for the command itself", async () => {
     const { w, keyPath } = uw();

@@ -2,8 +2,9 @@
 // tested with fakes and the real wiring in orcie.ts stays thin. Nothing here uses sudo. Only `uninstall` and `images prune`
 // delete anything, and only after the owner says yes to each step.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join, relative, isAbsolute, resolve } from "node:path";
 import type { ContainerRuntime, CredentialStore } from "../ports.js";
 
 export interface Settings {
@@ -34,6 +35,8 @@ export interface Deps {
   readonly confirm: (question: string, fallback: boolean) => Promise<boolean>;
   /** A person is at a terminal (stdin and stdout are TTYs). `uninstall` refuses to run without one. */
   readonly interactive?: boolean;
+  /** The user's home folder (tests give a fake one); uninstall never deletes it, an ancestor of it, or `/`. */
+  readonly home?: string;
   readonly run: (cmd: string, args: readonly string[], opts?: { cwd?: string; inherit?: boolean }) => Promise<{ code: number; stdout: string; stderr: string }>;
   readonly portFree: (port: number) => Promise<boolean>;
   readonly get: (url: string, headers?: Record<string, string>) => Promise<{ status: number; body: unknown } | undefined>;
@@ -422,6 +425,25 @@ export async function imagesCommand(d: Deps, args: readonly string[]): Promise<n
  * package manager (or the clone folder) to remove, as its last line says: removing it from inside would delete what is
  * running, and Homebrew may remove other formulae with it.
  */
+/** Files only an Orcie data folder has; uninstall deletes a folder only when it holds one of them (QA, backend). */
+const DATA_MARKERS = ["settings.json", "orcie.db", "service-token"];
+const within = (child: string, parent: string) => { const r = relative(parent, child); return r === "" || (!r.startsWith("..") && !isAbsolute(r)); };
+const real = (p: string) => { try { return realpathSync(p); } catch { return resolve(p); } };
+
+/**
+ * Why a data folder must not be deleted, or undefined when it may be: never `/`, the home folder or anything above it, the
+ * install folder or anything holding it, and only a folder with an Orcie marker file. Judged on the real path (a symlink's
+ * target), which is also what gets deleted.
+ */
+export function dataFolderRefusal(dataDir: string, o: { home: string; root: string }): string | undefined {
+  const p = real(dataDir), home = real(o.home), root = real(o.root);
+  if (p === "/" || p === resolve("/")) return "it is the root of the disk";
+  if (within(home, p)) return p === home ? "it is your home folder" : "it holds your home folder";
+  if (within(root, p)) return "it holds this Orcie install";
+  if (!DATA_MARKERS.some((f) => existsSync(join(p, f)))) return `it has none of Orcie's files (${DATA_MARKERS.join(", ")})`;
+  return undefined;
+}
+
 export async function uninstall(d: Deps, o: { keyPath?: string } = {}): Promise<number> {
   if (!d.interactive) { d.log("orcie uninstall asks before every step, so it only runs in a terminal. Nothing changed."); return 1; }
   const s = readSettings(d);
@@ -434,10 +456,14 @@ export async function uninstall(d: Deps, o: { keyPath?: string } = {}): Promise<
   if (await d.confirm("1/4 Stop Orcie and remove this install's agent containers, with their networks and volumes? Other Orcie installs and other containers are not touched.", false)) {
     await down(d).catch(() => 1);
     const r = await d.runtime.removeWorkspace?.().catch(() => undefined);
-    done.push(r ? `server stopped; ${r.containers} container(s), ${r.networks} network(s), ${r.volumes} volume(s) removed` : "server stopped");
+    // Containers from before D48, under the workspace id: only those whose every mount is in this data folder (backend).
+    const legacy = await d.runtime.removeLegacy?.(d.workspaceId, d.dataDir).catch(() => undefined);
+    for (const l of legacy?.left ?? []) d.log(`  left ${l.name} in place: ${l.reason}`);
+    done.push(`${r ? `server stopped; ${r.containers} container(s), ${r.networks} network(s), ${r.volumes} volume(s) removed` : "server stopped"}${legacy?.removed.length ? `; ${legacy.removed.length} older container(s) removed` : ""}`);
   } else kept.push("the server and its containers");
   const pid = readPid(d);
-  const running = pid !== undefined && d.alive(pid);
+  // A server started by hand has no pid file: anything answering on the saved port counts as running (backend).
+  const running = (pid !== undefined && d.alive(pid)) || (s !== undefined && (await d.get(`http://127.0.0.1:${s.port}/api/health`))?.status === 200);
 
   // 2. Images: every Orcie image, whatever build; Docker keeps any a container still uses (never --force).
   const ls = await d.run("docker", ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}\t{{.Size}}"]);
@@ -459,13 +485,21 @@ export async function uninstall(d: Deps, o: { keyPath?: string } = {}): Promise<
 
   // 3. The data folder: conversations, agents' files and memory, sign-ins, 2FA. Gone for good, so its name must be typed.
   if (existsSync(d.dataDir)) {
-    if (running) { d.log("3/4 Skipped: Orcie is still running, so its data folder stays. Stop it (step 1) first."); kept.push("the data folder"); }
+    const refusal = dataFolderRefusal(d.dataDir, { home: d.home ?? homedir(), root: d.root });
+    const target = real(d.dataDir);
+    const link = lstatSync(d.dataDir).isSymbolicLink();
+    if (refusal) { d.log(`3/4 Not offered: ${d.dataDir} won't be deleted, because ${refusal}. Delete Orcie's files there yourself if you mean to.`); kept.push(`the data folder (${d.dataDir})`); }
+    else if (running) { d.log(`3/4 Skipped: Orcie is still running${s ? ` (something answers on port ${s.port})` : ""}, so its data folder stays. Stop it (step 1) first.`); kept.push("the data folder"); }
     else {
-      d.log(`3/4 The data folder ${d.dataDir} holds every conversation, the agents' files and memory, your AI sign-ins and two-step sign-in. Deleting it can't be undone.`);
-      const name = basename(d.dataDir);
+      d.log(`3/4 The data folder ${target}${link ? ` (linked from ${d.dataDir})` : ""} holds every conversation, the agents' files and memory, your AI sign-ins and two-step sign-in. Deleting it can't be undone.`);
+      const name = basename(target);
       const typed = (await d.ask(`    To delete it, type its name (${name}); anything else keeps it`, "")).trim();
-      if (typed === name) { rmSync(d.dataDir, { recursive: true, force: true }); done.push(`data folder deleted (${d.dataDir})`); }
-      else { kept.push(`the data folder (${d.dataDir})`); d.log("    Kept."); }
+      if (typed === name) {
+        // The real folder, not just a link to it: otherwise the secrets would stay on disk (QA).
+        rmSync(target, { recursive: true, force: true });
+        if (link) rmSync(d.dataDir, { force: true });
+        done.push(`data folder deleted (${target}${link ? `, and the link ${d.dataDir}` : ""})`);
+      } else { kept.push(`the data folder (${target})`); d.log("    Kept."); }
     }
   }
 
