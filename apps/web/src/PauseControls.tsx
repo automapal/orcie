@@ -45,11 +45,11 @@ export function PauseButton({ paused, onPause }: { paused: boolean; onPause: () 
     setBusy(true); setError(undefined);
     try { await onPause(); } catch (e) { setError(pauseErrorText(e, "pause")); } finally { setBusy(false); }
   }
-  if (paused) return <span className="icon-tool pause-on" data-testid="paused-tag" title="All agents are paused. Resume from the banner." role="img" aria-label="Paused"><Icon name="pause" /><span className="vh">Paused</span></span>;
+  if (paused) return <span className="side-btn pause-on" data-testid="paused-tag" title="All agents are paused. Resume from the banner at the top." role="img" aria-label="Paused"><Icon name="pause" /><span>Paused</span></span>;
   return (
     <>
-      <button type="button" className="icon-tool pause-all" data-testid="pause-all" disabled={busy} onClick={() => void pause()}
-        title="Pause all: stop every agent now. Nothing wakes until you resume." aria-label={busy ? "Pausing…" : "Pause all"}><Icon name="pause" /></button>
+      <button type="button" className="side-btn pause-all" data-testid="pause-all" disabled={busy} onClick={() => void pause()}
+        title="Emergency stop: every agent stops now, and nothing wakes until you resume. Messages are kept." aria-label={busy ? "Pausing…" : "Pause all agents"}><Icon name="pause" /><span>{busy ? "Pausing…" : "Pause all"}</span></button>
       {error ? <span className="sidebar-error" role="alert" data-testid="pause-error">{error}</span> : null}
     </>
   );

@@ -66,7 +66,9 @@ export function GetStarted({ state, actions }: { state: GetStartedState; actions
       <ul className="gs-tips" aria-label="Tips">
         <li>Press <kbd>Ctrl</kbd> + <kbd>K</kbd> to search conversations.</li>
         {actions.onOpenOrg ? <li>See who reports to whom in the <button type="button" className="gs-link" data-testid="gs-org" onClick={actions.onOpenOrg}>org chart</button>.</li> : null}
-        <li>Change the sidebar colours with Theme at the bottom of the sidebar.</li>
+        <li><b>Needs you</b> in the sidebar collects the questions and approvals your agents are waiting on. A red count means someone is waiting.</li>
+        <li><b>Pause all</b> at the bottom of the sidebar stops every agent at once. Nothing is lost, and Resume starts them again.</li>
+        <li>Change the sidebar colours under <b>Account</b> at the bottom of the sidebar.</li>
       </ul>
     </section>
   );

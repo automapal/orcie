@@ -107,12 +107,29 @@ describe("App", () => {
 
 describe("App signed-out screen", () => {
   it("tells the owner how to get a sign-in link and offers no test login", async () => {
+    window.localStorage.clear(); window.sessionStorage.clear();
     const api = fakeApi({ session: vi.fn(async () => { throw new SignedOutError(); }) });
     render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
     const screenEl = await screen.findByTestId("signed-out");
     expect(screenEl).toHaveTextContent("orcie signin");
     expect(screen.queryByTestId("local-sign-in")).toBeNull();
-    expect(screen.queryByRole("button")).toBeNull();
+    // The only button copies the command; nothing signs in from the page itself.
+    expect(screen.getAllByRole("button").map((b) => b.dataset.testid)).toEqual(["signin-copy"]);
+    expect(screenEl).toHaveTextContent("./orcie signin");
+    expect(screenEl).toHaveTextContent("Sign in to Orcie");
+  });
+  it("says the sign-in ended for a browser that was signed in before, and 'You signed out' after Sign out", async () => {
+    const { SignedOut, noteSignedIn, noteSignedOutByHand } = await import("../src/SignedOut");
+    const api = fakeApi({});
+    noteSignedIn();
+    const { unmount } = render(<SignedOut api={api} />);
+    expect(screen.getByTestId("signed-out")).toHaveTextContent("Your sign-in has ended");
+    expect(screen.getByTestId("signed-out")).toHaveTextContent("still here");
+    unmount();
+    noteSignedOutByHand();
+    render(<SignedOut api={api} />);
+    expect(screen.getByTestId("signed-out")).toHaveTextContent("You signed out");
+    window.localStorage.clear(); window.sessionStorage.clear();
   });
 });
 

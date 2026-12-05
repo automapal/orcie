@@ -99,10 +99,10 @@ describe("Sidebar (Slack-style)", () => {
     fireEvent.click(screen.getByTestId("new-agent")); fireEvent.click(screen.getByTestId("new-room"));
     expect(onNewAgent).toHaveBeenCalled(); expect(onNewRoom).toHaveBeenCalled();
   });
-  it("picks a sidebar theme in the footer and keeps it in this browser", () => {
+  it("picks a sidebar theme under Account and keeps it in this browser", () => {
     render(<Sidebar {...base} />);
-    fireEvent.click(screen.getByTestId("theme-button"));
-    const opts = screen.getAllByTestId("theme-option");
+    fireEvent.click(screen.getByTestId("tools-more"));
+    const opts = screen.getAllByTestId("more-theme-option");
     expect(opts).toHaveLength(8);
     fireEvent.click(screen.getByLabelText("Ocean"));
     expect(document.documentElement.dataset.theme).toBe("ocean");
