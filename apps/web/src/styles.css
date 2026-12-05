@@ -158,6 +158,10 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .post-role { font-size: 11px; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, var(--fg) 10%, transparent); color: var(--muted); }
 .post-head time { font-size: 12px; color: var(--muted); }
 .post-body p { margin: 2px 0; }
+.post-table { overflow-x: auto; margin: 6px 0; max-width: 100%; }
+.post-table table { border-collapse: collapse; font-size: 14px; }
+.post-table th, .post-table td { border: 1px solid color-mix(in srgb, var(--fg) 18%, var(--bg)); padding: 4px 8px; text-align: left; vertical-align: top; }
+.post-table th { background: color-mix(in srgb, var(--fg) 6%, var(--bg)); font-weight: 600; }
 .post-plain { white-space: pre-wrap; }
 .post-notice { margin: 2px 0; color: var(--muted); font-style: italic; }
 .from-system { grid-template-columns: 44px 1fr; }

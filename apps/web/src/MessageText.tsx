@@ -1,4 +1,5 @@
 import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 
 // Raw HTML in message text is never rendered: react-markdown ignores it, so markup shows as text.
 // Live links are limited to http(s), mailto, in-page anchors and same-origin paths. A path that
@@ -19,6 +20,7 @@ export function safeUrl(url: string): string {
 export function MessageText({ text }: { text: string }) {
   return (
     <Markdown
+      remarkPlugins={[remarkGfm]}
       urlTransform={safeUrl}
       components={{
         a: ({ href, children }) => (
@@ -29,6 +31,8 @@ export function MessageText({ text }: { text: string }) {
         // Images would load third-party resources (blocked by img-src 'self', and a tracking route),
         // so an image is shown as its alt text only.
         img: ({ alt }) => <span>{alt}</span>,
+        // A wide table scrolls inside its own box instead of stretching the page on a phone.
+        table: ({ children }) => <div className="post-table"><table>{children}</table></div>,
       }}
     >
       {text}
