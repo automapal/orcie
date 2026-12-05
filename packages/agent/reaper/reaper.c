@@ -150,6 +150,9 @@ static int wrap(char **prog) {
     struct timespec ts = {0, 100000000};
     nanosleep(&ts, NULL);
   }
+  // Stopped by a signal: the program may have been reaped in the same pass (lead on 6f2ae24). Then keep its real status, and
+  // never signal its pid, which this process has reaped and the kernel may already have reused.
+  if (code < 0) { reap_nohang(); if (tracked_done) code = WIFEXITED(tracked_status) ? WEXITSTATUS(tracked_status) : 128 + WTERMSIG(tracked_status); }
   if (code < 0) kill(main_pid, SIGTERM);
   if (sweep(self) != 0) { fprintf(stderr, "exec-reaper: could not stop every process\n"); return 126; }
   return code < 0 ? 143 : code;
