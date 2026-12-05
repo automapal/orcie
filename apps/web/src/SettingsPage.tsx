@@ -15,7 +15,7 @@ function errorText(e: unknown): string {
  * Owner only (spec 04 section 1, D40): link the owner's Google account. Sign-in with Google goes through the Automapal
  * cloud, so there is nothing to configure here; the button shows only when this instance offers Google sign-in.
  */
-export function SettingsPage({ api, version, onSignedOut, onBack, linkPending, linkFailed = false }: { api: Api; version?: AppVersion | null | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean }) {
+export function SettingsPage({ api, version, onSignedOut, onBack, linkPending, linkFailed = false, onNeedTwoFactor, onProvidersChanged, claudeOpen = false, onClaudeOpened }: { api: Api; version?: AppVersion | null | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean; onNeedTwoFactor?: (() => void) | undefined; onProvidersChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined }) {
   const [google, setGoogle] = useState<boolean | undefined>(undefined);
   const [linked, setLinked] = useState<boolean | undefined>(undefined);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
@@ -64,7 +64,7 @@ export function SettingsPage({ api, version, onSignedOut, onBack, linkPending, l
         : google
           ? <p>Link your Google account to sign in as the owner from other devices. <a className="google-signin" data-testid="google-link" href="/api/auth/google/link">Link my Google account</a></p>
           : <p className="admin-sub" data-testid="google-status">Signing in with Google isn't set up on this Orcie yet: it comes with connecting this Orcie to the Automapal cloud. For now, get a sign-in link by running <code>./orcie signin</code> in the Orcie folder on the computer running Orcie.</p>}
-      <ProvidersSection api={api} onSignedOut={onSignedOut} />
+      <ProvidersSection api={api} onSignedOut={onSignedOut} onNeedTwoFactor={onNeedTwoFactor} onChanged={onProvidersChanged} claudeOpen={claudeOpen} onClaudeOpened={onClaudeOpened} />
       <PairingSection api={api} onSignedOut={onSignedOut} />
       <h2>About</h2>
       <p data-testid="settings-version">{version ? `${versionText(version)}.` : version === null ? "Version unknown." : null}</p>

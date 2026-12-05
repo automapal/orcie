@@ -1,0 +1,29 @@
+// A field for a secret the owner pastes (a Claude token now, vault passwords later). QA's rule (D59): it must never show the
+// secret in plain text, and the browser must not offer to save it as a password. A `type="password"` field triggers Chrome's
+// "Save password?" whatever `autocomplete` says, so where the engine can hide characters with `-webkit-text-security` the field
+// is plain text with its characters drawn as discs; anywhere else it falls back to `type="password"`. Never a reveal toggle.
+//
+// Uncontrolled on purpose: React mirrors a controlled input's value into its `value` attribute, which would put the secret in
+// the page's HTML. Here the secret lives only in the element's own value; the caller reads it through `inputRef` when sending
+// and clears it with `clearSecret`. Never in React state, browser storage, the address or the page's text.
+import { useMemo, type KeyboardEvent, type RefObject } from "react";
+
+export function canMaskText(): boolean {
+  return typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("-webkit-text-security", "disc");
+}
+
+export function clearSecret(ref: RefObject<HTMLInputElement | null>): void { if (ref.current) ref.current.value = ""; }
+
+export function SecretInput({ inputRef, onFilled, onEscape, label, testId, disabled = false, invalid = false, autoFocus = false }: {
+  inputRef: RefObject<HTMLInputElement | null>; onFilled: (filled: boolean) => void; onEscape?: (() => void) | undefined; label: string; testId: string;
+  disabled?: boolean; invalid?: boolean; autoFocus?: boolean;
+}) {
+  const masked = useMemo(canMaskText, []);
+  function key(e: KeyboardEvent<HTMLInputElement>) { if (e.key === "Escape" && onEscape) { e.preventDefault(); onEscape(); } }
+  return (
+    <input ref={inputRef} data-testid={testId} aria-label={label} className={masked ? "secret-input masked" : "secret-input"}
+      type={masked ? "text" : "password"} autoComplete="off" spellCheck={false} autoCapitalize="off" autoCorrect="off"
+      data-1p-ignore="true" data-lpignore="true" data-form-type="other" disabled={disabled} aria-invalid={invalid}
+      autoFocus={autoFocus} onChange={(e) => onFilled(e.target.value.trim() !== "")} onKeyDown={key} />
+  );
+}

@@ -2,6 +2,7 @@
 // everywhere: ids are validated before they reach a path, writes carry the anti-forgery token
 // (from the session body, never a URL), and a 401 anywhere means signed out.
 import { isAgentBrowserStatus } from "./browser-status";
+import { isClaudeToken, normalizeClaudeToken } from "./contract";
 import type { AgentBrowserStatus } from "./contract";
 import { endReason } from "./activity-reason";
 import {
@@ -494,6 +495,16 @@ export class Api {
   /** Owner only, D49: cancel this session's sign-in; without a flow id, whichever one this session has waiting (after a reload). */
   async cancelProviderSignIn(providerId: string, flow?: string): Promise<void> {
     await this.call("DELETE", `/api/providers/${Api.id(providerId)}/signin${flow === undefined ? "" : `/${Api.id(flow)}`}`);
+  }
+  /**
+   * Owner only, D59 step 1: store a token made with `claude setup-token`. The page cleans and checks it the same way the server
+   * does (normalizeClaudeToken, then the contract pattern) and sends only the cleaned value; the server answers 204 and never
+   * returns any of it. A token that fails the check is refused here as `token_invalid` without a request.
+   */
+  async saveClaudeToken(pasted: string): Promise<void> {
+    const token = normalizeClaudeToken(pasted);
+    if (!isClaudeToken(token)) throw new ApiError(400, "token_invalid");
+    await this.call("PUT", "/api/providers/claude", { token });
   }
   /** Owner only: sign out of a provider. Its agents then show provider_signed_out. */
   async signOutProvider(providerId: string): Promise<void> {

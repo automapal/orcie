@@ -95,6 +95,15 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   // Two-factor set-up is a page with its own address (/settings/two-factor). Once the recovery codes are on screen, `codesUp`
   // keeps that page mounted (covering the window) whatever the address does next, until the owner presses Continue.
   const [codesUp, setCodesUp] = useState(false);
+  // D59: whether Claude is signed in (owner only; undefined while unknown or when this Orcie has no Claude), for the banner and
+  // the Home step. `claudeOpen` opens the token card on Settings straight away: from the banner, the Home step, or the return
+  // from two-step set-up (`/settings?signin=claude`, a fixed value; the address is cleaned at once).
+  const [claudeSignedIn, setClaudeSignedIn] = useState<boolean | undefined>(undefined);
+  const [claudeOpen, setClaudeOpen] = useState(() => {
+    if (new URLSearchParams(window.location.search).get("signin") !== "claude") return false;
+    window.history.replaceState({}, "", window.location.pathname);
+    return true;
+  });
   const onSetUpTwoFactor = setUpOutside && onTwoFactorDone ? () => {
     setPanel("none");
     window.history.pushState({}, "", formatLocation({ kind: "twofa" }));
@@ -203,6 +212,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
         // Optional route groups: called only when the server says it serves them (no 501s, so no console errors).
         setFilesOk(features.files); setRequestsOk(features.requests); setBrowserOk(features.browser);
         if (isOwner) { Promise.resolve().then(() => api.people()).then(() => { if (live) setOwnerPages(true); }).catch(() => undefined); }
+        if (isOwner) { Promise.resolve().then(() => api.providers()).then((ps) => { if (live) setClaudeSignedIn(ps.find((p) => p.id === "claude")?.signedIn); }).catch(() => undefined); }
         if (isOwner) { Promise.resolve().then(() => api.pauseState()).then((p) => { if (live && !pauseEventSeen.current) setPause(p); }).catch(() => undefined); }
         setSignedOut(false); noteSignedIn();
         setReady(true);
@@ -580,6 +590,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   const roomsWithAgents = conversations.filter((c) => c.kind === "room" && (c.memberIds ?? []).length > 0);
   const getStarted = {
     twoFactorEnrolled: twoFactor ? twoFactor.enrolled : undefined,
+    claudeSignedIn,
     workers: allAgents.filter((a) => agentRole(a) !== "hr").length,
     hasHr: allAgents.some((a) => agentRole(a) === "hr"),
     roomsWithAgents: roomsWithAgents.length,
@@ -663,13 +674,30 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
     window.history.pushState({}, "", formatLocation({ kind: p }));
     setLocation({ kind: p });
   }
+  function signInClaude() { setClaudeOpen(true); openPage("settings"); }
+  // D59: on every page while Claude is signed out, owner only (Settings has the card itself; the 2FA page covers its own screen).
+  const showClaudeBanner = isOwner && claudeSignedIn === false && !(panel === "none" && page === "settings") && location.kind !== "twofa" && !codesUp;
+  const claudeBanner = (testId: string) => (
+    <p className="notice claude-banner" role="status" data-testid={testId}>
+      <span>Claude isn't signed in, so your agents can't answer.</span>
+      <button type="button" className="gs-action primary" data-testid={`${testId}-signin`} onClick={signInClaude}>Sign in</button>
+    </p>
+  );
+  const reloadClaude = () => { void api.providers().then((ps) => setClaudeSignedIn(ps.find((p) => p.id === "claude")?.signedIn)).catch(() => undefined); };
+  // The server refuses a provider's sign-in until two-step sign-in is on: set it up in the app, then come back to the card.
+  const claudeNeedsTwoFactor = onTwoFactorDone && twoFactor && !twoFactor.enrolled ? () => {
+    setPanel("none");
+    window.history.pushState({}, "", `${formatLocation({ kind: "twofa" })}?then=claude`);
+    setLocation({ kind: "twofa" });
+  } : undefined;
   return (
     <div className={`app${selected || page !== undefined || panel !== "none" || location.kind === "twofa" || orgOpen || auditOpen || remindersOpen || needsOpen ? " has-selection" : ""}`}>
       <Sidebar version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen}
         onOpenNeeds={isOwner && ownerPages && requestsOk ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount}
         onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
         onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
-        pauseControl={isOwner && ownerPages ? <PauseButton paused={pause.paused} onPause={pauseAll} /> : undefined} />
+        pauseControl={isOwner && ownerPages ? <PauseButton paused={pause.paused} onPause={pauseAll} /> : undefined}
+        phoneNotice={showClaudeBanner ? claudeBanner("claude-banner-phone") : undefined} />
       <main className="chat">
         {twoFactor?.enrolled && twoFactor.recoveryCodesLeft !== undefined && twoFactor.recoveryCodesLeft <= 2 ? (
           <p className="notice warn" role="status" data-testid="recovery-low">
@@ -680,7 +708,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
           twoFactor?.enrolled && !codesUp
             ? <p className="notice">Two-factor is already on for your account.</p>
             : onTwoFactorDone
-              ? <EnrollScreen api={api} required={false} embedded onDone={() => { window.history.replaceState({}, "", formatLocation({ kind: "home" })); onTwoFactorDone(); }} onCodes={() => setCodesUp(true)} onCancel={goHome} onSignedOut={goSignedOut} />
+              ? <EnrollScreen api={api} required={false} embedded onDone={() => { window.history.replaceState({}, "", new URLSearchParams(window.location.search).get("then") === "claude" ? `${formatLocation({ kind: "settings" })}?signin=claude` : formatLocation({ kind: "home" })); onTwoFactorDone(); }} onCodes={() => setCodesUp(true)} onCancel={goHome} onSignedOut={goSignedOut} />
               : null
         ) : null}
         {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} web={profileAgent.web} browser={profileAgent.browser} browserAllowed={profileAgent.kind !== "external" && agentRole(profileAgent) !== "hr"} onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
@@ -695,8 +723,9 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
             <button type="button" className="gs-action primary" data-testid="update-reload" onClick={() => window.location.reload()}>Reload</button>
           </p>
         ) : null}
+        {showClaudeBanner ? claudeBanner("claude-banner") : null}
         {flash ? <p className="notice flash" role="status" data-testid="flash">{flash} <button type="button" className="gs-link" onClick={() => setFlash(undefined)}>Dismiss</button></p> : null}
-        {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} actions={{ onSetUpTwoFactor, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
+        {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
         {panel === "none" && location.kind === "reminders" && isOwner ? <RemindersPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} agentId={location.agentId}
           onPickAgent={(id) => { const loc = { kind: "reminders" as const, agentId: id }; window.history.replaceState({}, "", formatLocation(loc)); setLocation(loc); }} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {panel === "none" && needsOpen && isOwner && requestsOk ? <NeedsPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} changes={state.needs?.changes ?? 0}
@@ -712,7 +741,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
         {panel === "none" && orgOpen ? <OrgChart agents={agentsLive} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined}
           menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }), kind: (a as { kind?: "container" | "external" }).kind, providerId: (a as { providerId?: string }).providerId }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar, (a as { kind?: string }).kind)} compact /> : undefined} /> : null}
         {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} onBack={goHome} /> : null}
-        {panel === "none" && page === "settings" && isOwner ? <SettingsPage api={api} version={version} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed} /> : null}
+        {panel === "none" && page === "settings" && isOwner ? <SettingsPage api={api} version={version} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed}
+          onNeedTwoFactor={claudeNeedsTwoFactor} onProvidersChanged={reloadClaude} claudeOpen={claudeOpen} onClaudeOpened={() => setClaudeOpen(false)} /> : null}
         {panel === "none" && unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}
         {panel === "none" && selected ? (
           <>

@@ -7,7 +7,7 @@ import { CSRF, signInAsOwner } from "./helpers";
 type Agent = { id: string; name: string; dmId: string };
 
 test("org chart lists every agent under You and opens the DM on click", async ({ page }) => {
-  await signInAsOwner(page.request);
+  const session = await signInAsOwner(page.request);
   await page.goto("/");
   const agents = ((await (await page.request.get("/api/agents")).json()) as { agents: Agent[] }).agents;
   expect(agents.length).toBeGreaterThan(0);
@@ -30,34 +30,41 @@ test("org chart lists every agent under You and opens the DM on click", async ({
   const workers = agents.filter((a) => (a as { role?: string }).role !== "hr");
   const [boss, report] = [workers[0]!, workers[1]!];
   const card = (id: string) => page.locator(`li:has(> .onode-card [data-testid="org-node"][data-id="${id}"])`);
-  await card(report.id).getByTestId("org-edit").first().click();
-  await page.getByTestId("org-manager").selectOption(boss.id);
-  await page.getByTestId("org-team").fill("Platform");
-  await page.getByTestId("org-save").click();
-  await expect(page.getByTestId("org-form")).toHaveCount(0);
-  await expect(card(boss.id).locator(`ul [data-testid="org-node"][data-id="${report.id}"]`)).toBeVisible();
-  await expect(card(report.id).getByTestId("org-node").first()).toContainText("team Platform");
-  await page.screenshot({ path: test.info().outputPath("org-nested-1280.png"), fullPage: true });
-  // Nothing on a card is cut off, on a desktop or a phone: names and roles wrap, and the chart needs no sideways scroll.
-  for (const width of [1280, 390]) {
-    await page.setViewportSize({ width, height: 844 });
-    await expect(card(report.id).getByTestId("org-node").first()).toBeVisible();
-    const cut = await page.evaluate(() => {
-      const org = document.querySelector(".org")!;
-      const clipped = [...document.querySelectorAll(".onode-text b, .onode-text small")]
-        .filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent);
-      return { clipped, overflow: org.scrollWidth > org.clientWidth + 1 };
-    });
-    expect(cut, `org chart at ${width} px`).toEqual({ clipped: [], overflow: false });
+  // QA: whatever fails on the way, the finally puts the report back under You, so a failed run can't leave a manager behind
+  // for the next spec (the UI reset below is part of the test; the API one in the finally is the safety net).
+  try {
+    await card(report.id).getByTestId("org-edit").first().click();
+    await page.getByTestId("org-manager").selectOption(boss.id);
+    await page.getByTestId("org-team").fill("Platform");
+    await page.getByTestId("org-save").click();
+    await expect(page.getByTestId("org-form")).toHaveCount(0);
+    await expect(card(boss.id).locator(`ul [data-testid="org-node"][data-id="${report.id}"]`)).toBeVisible();
+    await expect(card(report.id).getByTestId("org-node").first()).toContainText("team Platform");
+    await page.screenshot({ path: test.info().outputPath("org-nested-1280.png"), fullPage: true });
+    // Nothing on a card is cut off, on a desktop or a phone: names and roles wrap, and the chart needs no sideways scroll.
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(card(report.id).getByTestId("org-node").first()).toBeVisible();
+      const cut = await page.evaluate(() => {
+        const org = document.querySelector(".org")!;
+        const clipped = [...document.querySelectorAll(".onode-text b, .onode-text small")]
+          .filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent);
+        return { clipped, overflow: org.scrollWidth > org.clientWidth + 1 };
+      });
+      expect(cut, `org chart at ${width} px`).toEqual({ clipped: [], overflow: false });
+    }
+    await page.screenshot({ path: test.info().outputPath("org-nested-390.png"), fullPage: true });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    // And back to You, so the run leaves the data as it found it.
+    await card(report.id).getByTestId("org-edit").first().click();
+    await page.getByTestId("org-manager").selectOption("");
+    await page.getByTestId("org-team").fill("");
+    await page.getByTestId("org-save").click();
+    await expect(page.getByTestId("org-form")).toHaveCount(0);
+  } finally {
+    await page.request.patch(`/api/agents/${report.id}`, { data: { org: { manager: "", team: "" } }, headers: { [CSRF]: session.csrfToken } }).catch(() => undefined);
+    await page.setViewportSize({ width: 1280, height: 800 });
   }
-  await page.screenshot({ path: test.info().outputPath("org-nested-390.png"), fullPage: true });
-  await page.setViewportSize({ width: 1280, height: 800 });
-  // And back to You, so the run leaves the data as it found it.
-  await card(report.id).getByTestId("org-edit").first().click();
-  await page.getByTestId("org-manager").selectOption("");
-  await page.getByTestId("org-team").fill("");
-  await page.getByTestId("org-save").click();
-  await expect(page.getByTestId("org-form")).toHaveCount(0);
 
   const first = agents[0]!;
   await page.locator(`[data-testid="org-node"][data-id="${first.id}"]`).click();
@@ -76,57 +83,60 @@ test("org chart keeps long names, roles and teams whole under a lead with four r
     return ((await r.json()) as { id: string }).id;
   };
   const lead = await make(`Platform-Reliability-Lead-Night-${tag}`); // 36 characters, no spaces to break on
-  expect((await page.request.patch(`/api/agents/${lead}`, { data: { profile: { role: "Head of site reliability for builds and releases" }, org: { team: "Build, release and developer-experience tooling" } }, headers })).status()).toBe(200);
   const reports: string[] = [];
-  for (const n of ["Frontend-Accessibility-Reviewer", "Database-Migration-Specialist", "Incident-Response-Coordinator", "Continuous-Integration-Gardener"]) {
-    const id = await make(`${n}-${tag}`.slice(0, 40));
-    expect((await page.request.patch(`/api/agents/${id}`, { data: { profile: { role: "Keeps the long-running nightly pipelines green and fast" }, org: { manager: lead, team: "Build, release and developer-experience tooling" } }, headers })).status()).toBe(200);
-    reports.push(id);
+  // QA: everyone goes back under You in the finally, pass or fail, so a failed run can't leave this chain for the next spec.
+  try {
+    expect((await page.request.patch(`/api/agents/${lead}`, { data: { profile: { role: "Head of site reliability for builds and releases" }, org: { team: "Build, release and developer-experience tooling" } }, headers })).status()).toBe(200);
+    for (const n of ["Frontend-Accessibility-Reviewer", "Database-Migration-Specialist", "Incident-Response-Coordinator", "Continuous-Integration-Gardener"]) {
+      const id = await make(`${n}-${tag}`.slice(0, 40));
+      expect((await page.request.patch(`/api/agents/${id}`, { data: { profile: { role: "Keeps the long-running nightly pipelines green and fast" }, org: { manager: lead, team: "Build, release and developer-experience tooling" } }, headers })).status()).toBe(200);
+      reports.push(id);
+    }
+    await page.goto("/org");
+    await expect(page.getByTestId("org-chart")).toBeVisible();
+    const leadCard = page.locator(`li:has(> .onode-card [data-testid="org-node"][data-id="${lead}"])`);
+    for (const id of reports) await expect(leadCard.locator(`ul [data-testid="org-node"][data-id="${id}"]`)).toBeVisible();
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(leadCard.getByTestId("org-node").first()).toBeVisible();
+      const cut = await page.evaluate(() => {
+        const org = document.querySelector(".org")!;
+        const clipped = [...document.querySelectorAll(".onode-text b, .onode-text small")]
+          .filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent);
+        return { clipped, overflow: org.scrollWidth > org.clientWidth + 1 };
+      });
+      expect(cut, `long names at ${width} px`).toEqual({ clipped: [], overflow: false });
+      await page.screenshot({ path: test.info().outputPath(`org-long-${width}.png`), fullPage: true });
+    }
+    // The owner: "org chart still gets cutoff, I dont want the window in a window that requires scroller". The same agents as
+    // one deep chain (lead, then each report under the one before: five levels under You), from a wide window down to a
+    // narrow one: every card stays inside the chart, the chart has no scroller of its own, and the page does not scroll
+    // sideways. Before the fix, 800 and 700 px cut cards off on the right. (Reuses these agents: hires are capped per hour.)
+    for (let i = 1; i < reports.length; i++) {
+      expect((await page.request.patch(`/api/agents/${reports[i]}`, { data: { org: { manager: reports[i - 1]! } }, headers })).status()).toBe(200);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/org");
+    const deepest = page.locator(`[data-testid="org-node"][data-id="${reports[reports.length - 1]}"]`);
+    await expect(deepest).toBeVisible();
+    expect(await deepest.evaluate((e) => { let n = 0; for (let x = e.closest("li"); x; x = x.parentElement?.closest("li") ?? null) n++; return n; }), "five levels under You").toBe(6);
+    for (const width of [1280, 1024, 800, 700, 390]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect(deepest).toBeAttached();
+      const fit = await page.evaluate(() => {
+        const org = document.querySelector(".org")!;
+        const right = org.getBoundingClientRect().right + 1;
+        const past = [...document.querySelectorAll(".onode-card, .onode-you")].filter((e) => e.getBoundingClientRect().right > right).map((e) => e.textContent);
+        const clipped = [...document.querySelectorAll(".onode-text b, .onode-text small")].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent);
+        const scroller = ["auto", "scroll"].includes(getComputedStyle(org).overflowX);
+        const pageSideways = document.documentElement.scrollWidth > window.innerWidth + 1 || [...document.querySelectorAll(".org-page")].some((p) => p.scrollWidth > p.clientWidth + 1);
+        return { past, clipped, scroller, pageSideways };
+      });
+      expect(fit, `deep chain at ${width} px`).toEqual({ past: [], clipped: [], scroller: false, pageSideways: false });
+      await page.screenshot({ path: test.info().outputPath(`org-deep-${width}.png`), fullPage: true });
+    }
+  } finally {
+    for (const id of [...reports, lead]) await page.request.patch(`/api/agents/${id}`, { data: { org: { manager: "", team: "" } }, headers }).catch(() => undefined);
   }
-  await page.goto("/org");
-  await expect(page.getByTestId("org-chart")).toBeVisible();
-  const leadCard = page.locator(`li:has(> .onode-card [data-testid="org-node"][data-id="${lead}"])`);
-  for (const id of reports) await expect(leadCard.locator(`ul [data-testid="org-node"][data-id="${id}"]`)).toBeVisible();
-  for (const width of [1280, 390]) {
-    await page.setViewportSize({ width, height: 844 });
-    await expect(leadCard.getByTestId("org-node").first()).toBeVisible();
-    const cut = await page.evaluate(() => {
-      const org = document.querySelector(".org")!;
-      const clipped = [...document.querySelectorAll(".onode-text b, .onode-text small")]
-        .filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent);
-      return { clipped, overflow: org.scrollWidth > org.clientWidth + 1 };
-    });
-    expect(cut, `long names at ${width} px`).toEqual({ clipped: [], overflow: false });
-    await page.screenshot({ path: test.info().outputPath(`org-long-${width}.png`), fullPage: true });
-  }
-  // The owner: "org chart still gets cutoff, I dont want the window in a window that requires scroller". The same agents as
-  // one deep chain (lead, then each report under the one before: five levels under You), from a wide window down to a
-  // narrow one: every card stays inside the chart, the chart has no scroller of its own, and the page does not scroll
-  // sideways. Before the fix, 800 and 700 px cut cards off on the right. (Reuses these agents: hires are capped per hour.)
-  for (let i = 1; i < reports.length; i++) {
-    expect((await page.request.patch(`/api/agents/${reports[i]}`, { data: { org: { manager: reports[i - 1]! } }, headers })).status()).toBe(200);
-  }
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/org");
-  const deepest = page.locator(`[data-testid="org-node"][data-id="${reports[reports.length - 1]}"]`);
-  await expect(deepest).toBeVisible();
-  expect(await deepest.evaluate((e) => { let n = 0; for (let x = e.closest("li"); x; x = x.parentElement?.closest("li") ?? null) n++; return n; }), "five levels under You").toBe(6);
-  for (const width of [1280, 1024, 800, 700, 390]) {
-    await page.setViewportSize({ width, height: 800 });
-    await expect(deepest).toBeAttached();
-    const fit = await page.evaluate(() => {
-      const org = document.querySelector(".org")!;
-      const right = org.getBoundingClientRect().right + 1;
-      const past = [...document.querySelectorAll(".onode-card, .onode-you")].filter((e) => e.getBoundingClientRect().right > right).map((e) => e.textContent);
-      const clipped = [...document.querySelectorAll(".onode-text b, .onode-text small")].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent);
-      const scroller = ["auto", "scroll"].includes(getComputedStyle(org).overflowX);
-      const pageSideways = document.documentElement.scrollWidth > window.innerWidth + 1 || [...document.querySelectorAll(".org-page")].some((p) => p.scrollWidth > p.clientWidth + 1);
-      return { past, clipped, scroller, pageSideways };
-    });
-    expect(fit, `deep chain at ${width} px`).toEqual({ past: [], clipped: [], scroller: false, pageSideways: false });
-    await page.screenshot({ path: test.info().outputPath(`org-deep-${width}.png`), fullPage: true });
-  }
-  // Leave the chart as it was: everyone back under You.
-  for (const id of [...reports, lead]) expect((await page.request.patch(`/api/agents/${id}`, { data: { org: { manager: "", team: "" } }, headers })).status()).toBe(200);
 });
 
