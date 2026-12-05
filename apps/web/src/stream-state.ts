@@ -1,7 +1,8 @@
+import { endReason } from "./activity-reason";
 import { normalizePauseEvent } from "./pause-state";
 import { normalizeBrowserState } from "./browser/state";
 import type { BrowserState } from "./contract";
-import { assertNever, isValidId, type AgentStatus, type MessageView, type StreamEvent, type ThreadSummary } from "./contract";
+import { assertNever, isValidId, type ActivityEndReason, type AgentStatus, type MessageView, type StreamEvent, type ThreadSummary } from "./contract";
 
 export interface StreamState {
   /** Messages per conversation, unique by seq and sorted ascending. Thread replies are included. */
@@ -31,6 +32,8 @@ export interface StreamState {
 export interface ActivityCall {
   readonly id: string; readonly tool: string; readonly summary: string; readonly startedAt: string;
   readonly done: boolean; readonly ok?: boolean;
+  /** The server's fixed end code for a failed call (#76), shown only through the page's own words. */
+  readonly reason?: ActivityEndReason;
 }
 const MAX_CALLS = 50;
 
@@ -104,7 +107,7 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
         const next = [...calls, { id: ev.item.id, tool: ev.item.tool, summary: ev.item.summary, startedAt: ev.item.startedAt, done: false }].slice(-MAX_CALLS);
         return { ...base, activity: setCalls(state, ev.conversationId, ev.agentId, next) };
       }
-      const next = calls.map((c) => (c.id === ev.update.id ? { ...c, done: true, ok: ev.update.ok } : c));
+      const next = calls.map((c) => (c.id === ev.update.id ? { ...c, done: true, ok: ev.update.ok, ...endReason(ev.update.ok, (ev.update as { reason?: unknown }).reason) } : c));
       return { ...base, activity: setCalls(state, ev.conversationId, ev.agentId, next) };
     }
     case "pause":
