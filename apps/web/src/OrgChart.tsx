@@ -132,7 +132,7 @@ export function OrgChart({ agents, onOpen, onBack, onSave, menuFor }: {
         {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}
         Org chart
       </h1>
-      <p className="admin-note" data-testid="org-sub">
+      <p className={agents.length === 0 ? "admin-note" : "admin-sub page-lead"} data-testid="org-sub">
         {agents.length === 0
           ? "No agents yet."
           : onSave

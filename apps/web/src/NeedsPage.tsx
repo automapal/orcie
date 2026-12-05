@@ -76,7 +76,7 @@ export function NeedsPage({ api, agents, changes, onOpenConversation, onSignedOu
         {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}
         Needs you
       </h1>
-      <p className="admin-note">Questions and approvals from your agents. Your answer goes back into the conversation it came from. Nothing an agent asks for happens until you answer here.</p>
+      <p className="admin-sub page-lead">Questions and approvals from your agents. Your answer goes back into the conversation it came from. Nothing an agent asks for happens until you answer here.</p>
       <div className="audit-filters" role="tablist" aria-label="Requests">
         {TABS.map((t) => (
           <button key={t.id} type="button" role="tab" className="chip" data-testid="needs-tab" data-tab={t.id} aria-selected={tab === t.id} aria-pressed={tab === t.id} onClick={() => setTab(t.id)}>{t.label}</button>

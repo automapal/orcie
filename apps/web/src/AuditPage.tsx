@@ -117,7 +117,7 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
         </div>
       ) : null}
       {tab === "calls" && toolCalls ? toolCalls : <>
-      <p className="admin-note">Everything that changed who can do what: hiring, lay-offs, rooms, sign-ins, two-factor, and tool calls the platform refused. Newest first.</p>
+      <p className="admin-sub page-lead">Everything that changed who can do what: hiring, lay-offs, rooms, sign-ins, two-factor, and tool calls the platform refused. Newest first.</p>
       <div className="audit-filters" role="group" aria-label="Show">
         {AUDIT_AREAS.map((a) => (
           <button key={a.id || "all"} type="button" className="chip" data-testid="audit-filter" data-area={a.id} aria-pressed={area === a.id} onClick={() => setArea(a.id)}>{a.label}</button>
