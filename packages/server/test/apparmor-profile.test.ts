@@ -1,0 +1,48 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+// D58 (QA's rule for the browser sidecar's AppArmor profile): the shipped `orcie-browser` profile is moby's pinned docker-default
+// with nothing added but what Chromium's sandbox needs. Rules are compared, comments and blank lines are not.
+const dir = new URL("../../browser/apparmor/", import.meta.url);
+const TEMPLATE = "moby-template-v0.2.1.go.txt";
+/** moby/profiles/apparmor v0.2.1 template.go, as vendored in Docker 29.5.2 (moby 568f755). Bumping it is a reviewed change. */
+const TEMPLATE_SHA256 = "2e9f9780a9b64d4f547f8563399d1147b22d810d973701688b5eb4cb0ec46168";
+
+/** Renders the template the way moby does on a host that has the abi, tunables and abstractions files, as Ubuntu does. */
+function renderDockerDefault(src: string, name: string): string {
+  const tpl = src.split("const baseTemplate = `")[1]!.split("`")[0]!;
+  const out = tpl
+    .replace("{{if .Abi}}abi <{{.Abi}}>,\n{{- end}}", "abi <abi/3.0>,")
+    .replace("{{range $value := .Imports}}\n{{$value}}\n{{- end}}", "\n#include <tunables/global>")
+    .replace("{{- range $value := .InnerImports}}\n  {{$value}}\n{{- end}}{{if .InnerImports}}\n{{end}}", "\n  #include <abstractions/base>\n")
+    .replaceAll("{{.Name}}", name)
+    .replaceAll("{{.DaemonProfile}}", "unconfined");
+  if (out.includes("{{")) throw new Error("the pinned template has a construct this renderer doesn't know: review the bump");
+  return out;
+}
+const rules = (p: string) => p.split("\n").map((l) => l.replace(/#(?!include\b).*$/, "").trim()).filter(Boolean);
+
+describe("orcie-browser AppArmor profile (D58)", () => {
+  const src = readFileSync(new URL(TEMPLATE, dir), "utf8");
+  const ours = rules(readFileSync(new URL("orcie-browser", dir), "utf8"));
+  const base = rules(renderDockerDefault(src, "orcie-browser"));
+
+  it("starts from the pinned moby template", () => {
+    expect(createHash("sha256").update(src).digest("hex")).toBe(TEMPLATE_SHA256);
+  });
+
+  it("differs from docker-default only by ABI 4.0, userns and unix", () => {
+    const removed = base.filter((r) => !ours.includes(r));
+    const added = ours.filter((r) => !base.includes(r));
+    expect(removed).toEqual(["abi <abi/3.0>,"]);
+    expect(added.sort()).toEqual(["abi <abi/4.0>,", "unix,", "userns,"]);
+    // Same rules in the same order otherwise, so nothing was reordered into a different meaning.
+    expect(ours.filter((r) => !added.includes(r))).toEqual(base.filter((r) => !removed.includes(r)));
+  });
+
+  it("keeps every deny of docker-default, and adds no allow beyond the two", () => {
+    for (const r of base.filter((x) => x.startsWith("deny "))) expect(ours).toContain(r);
+    expect(ours.filter((r) => /^(capability|mount|ptrace|pivot_root|change_profile)\b/.test(r) && !base.includes(r))).toEqual([]);
+  });
+});

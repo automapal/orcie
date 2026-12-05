@@ -59,6 +59,12 @@ Status: requested by the owner ("I need that capability"); priority before L2. S
 
 **Browser hold (`BROWSER_AVAILABLE = false`) lifts only when all three are done:** the Linux CI proof that Chromium's sandbox is on, the AppArmor decision, and the disk quota (L1.9 gap above).
 
+### AppArmor profile `orcie-browser` (D58)
+
+The profile is `packages/browser/apparmor/orcie-browser`: moby's docker-default (pinned template `moby-template-v0.2.1.go.txt`) with `abi <abi/4.0>`, `userns,` and `unix,` (D58 has the why; `packages/server/test/apparmor-profile.test.ts` allows no other rule change). `tools/apparmor/check-userns-abi.sh` shows, read-only with the host's parser, that `userns,` needs ABI 4.0.
+
+**Loading it on Colima (owner's approval first).** Print the block with `node tools/apparmor/colima-provision.mjs`, add it to `~/.colima/default/colima.yaml`, and restart Colima once (`colima restart`). The block runs as root inside the VM at every start, installs `/etc/apparmor.d/orcie-browser` and runs `apparmor_parser -r` only when the file is missing or changed. It touches no other profile and no sysctl. Until the sidecar is started with `--security-opt apparmor=orcie-browser` (a later step, with QA's start-up check (d)), loading it changes nothing for any container.
+
 ### B2 as built (commander, on the owner's word "legacy already has the browser; add it")
 
 Ported from the legacy harness (`harness/src/browser.ts`, `ws-lite.ts`, `orcie-vncpipe`, its Dockerfile and its browser note) under D38, into the sidecar split above. What differs from the plan, for QA's review:
