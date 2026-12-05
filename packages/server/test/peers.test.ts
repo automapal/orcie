@@ -56,6 +56,7 @@ describe("C2 pairing (D44)", () => {
     const body = await j(r);
     expect(body.code).toBe("peer_closed");
     expect(body.message ?? body.error ?? JSON.stringify(body)).toContain("clocks");
+    expect((await b.audit("peer.refused")).some((d) => d.includes("stopped answering after the key check"))).toBe(true);
     expect((await a.get(`/api/peers/codes/${code.id}`)).state).toBe("waiting"); // A never took the code
     expect(await peersOf(a)).toEqual([]);
     expect(await peersOf(b)).toEqual([]);

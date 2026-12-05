@@ -4,7 +4,7 @@
 //   ask_owner {kind, title, body?, options?, urgency?, action?, conversationId?}  -> RequestView
 //     decision: 2 to 6 unique options, each at most 40 characters. input: options optional. approval: `action` required, options
 //     not allowed (they are always approve/deny). fyi: no options, no action. Unknown keys: refused. Asking the same title again
-//     while that request is open returns the open one, if it is the same kind with the same action (else refused); a
+//     while that request is open returns the open one, if it is the same kind with the same action and options (else refused); a
 //     repeat from a tainted turn marks the open one tainted (never the reverse). Limits: 10 open per agent, 20 asks per hour.
 //   check_request {id}           -> RequestView, the agent's own requests only
 //   use_approval {id, action}    -> {used: true}; own approved request, unused, unexpired, and `action` byte-equal to the one

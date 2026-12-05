@@ -80,9 +80,13 @@ describe("request store", () => {
     expect(ask("ann", { kind: "approval", title: "Deploy", action: "deploy web to prod" })).toMatchObject({ existing: true, request: { id: 1 } });
     expect(ask("ann", { kind: "approval", title: "Deploy", action: "deploy web to prod " })).toMatchObject({ refused: "conflict" });
     expect(ask("ann", { kind: "input", title: "Deploy" })).toMatchObject({ refused: "conflict" });
+    req(ask("ann", { kind: "decision", title: "Pick", options: ["a", "b"] }));
+    expect(ask("ann", { kind: "decision", title: "Pick", options: ["a", "b"] })).toMatchObject({ existing: true });
+    expect(ask("ann", { kind: "decision", title: "Pick", options: ["b", "a"] })).toMatchObject({ refused: "conflict" }); // option K must mean the same label
+    st.dismiss(2);
     expect(st.openCount()).toBe(1);
     st.dismiss(1);
-    expect(req(ask("ann", { kind: "input", title: "Deploy" })).id).toBe(2); // free again once closed
+    expect(req(ask("ann", { kind: "input", title: "Deploy" })).id).toBe(3); // free again once closed
   });
   it("limits: 10 open per agent", () => {
     for (let i = 0; i < 10; i++) req(ask("ann", { kind: "input", title: `q${i}` }, at(i)));

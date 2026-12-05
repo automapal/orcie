@@ -13,7 +13,7 @@
 //                                            Refusals: 400 bad_code (malformed, or an address outside the rules below),
 //                                            410 code_expired, 410 code_spoiled (a failed attempt used it up), 409 already_paired,
 //                                            403 peer_refused (used, cancelled or refused), 502 peer_closed (reached and verified,
-//                                            then it closed without an answer: most often clocks more than PEER_LIMITS.clockSkewMs
+//                                            then it stopped answering, closed or timed out: most often clocks more than PEER_LIMITS.clockSkewMs
 //                                            apart), 502 peer_unreachable (refused, timed
 //                                            out or failed TLS: one answer for all, so accept is no port scanner), 429 too_many
 //                                            (PEER_LIMITS.acceptsPerMinute per instance: another sign-in does not reset it).
