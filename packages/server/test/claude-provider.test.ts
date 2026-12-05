@@ -45,6 +45,20 @@ describe("claude provider", () => {
     ]);
     expect(JSON.parse(String(calls[0]!.init.body)).web).toBe(true);
   });
+  it("passes a refused or failed provider tool on with its fixed reason only; any other reason is dropped (HR on 0.0.52)", async () => {
+    const { provider, credentials } = await setup(() => ndjson(
+      { type: "session", id: "sess-1" },
+      { type: "tool", name: "ToolSearch", summary: "" },
+      { type: "tool_end", ok: false, reason: "not_allowed" },
+      { type: "tool", name: "Bash", summary: "" },
+      { type: "tool_end", ok: false, reason: "failed" },
+      { type: "tool_end", ok: false, reason: "<script>" },
+      { type: "text", text: "ok" },
+    ));
+    credentials.put("provider", "claude", OAUTH);
+    const out = await drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet" }));
+    expect(out.filter((e: any) => e.type === "tool_end")).toEqual([{ type: "tool_end", ok: false, reason: "not_allowed" }, { type: "tool_end", ok: false, reason: "failed" }]);
+  });
   it("closes the request to the container at once on Stop, even while no line is coming", async () => {
     let reqSignal: AbortSignal | undefined;
     const { provider, credentials } = await setup((_url, init) => {

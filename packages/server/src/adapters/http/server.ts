@@ -844,8 +844,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             const b = body.value as Record<string, unknown> | null;
             const r = b && typeof b === "object" ? b["replies"] : undefined;
             const okText = (x: unknown) => typeof x === "string" && x.length >= 1 && x.length <= 8000;
-            const okCall = (c: unknown) => typeof c === "object" && c !== null && !Array.isArray(c) && ["args,name", "args,hold,name"].includes(Object.keys(c).sort().join()) && ((c as { hold?: unknown }).hold ?? true) === true
-              && typeof (c as { name: unknown }).name === "string" && /^(?:[a-z_]{1,40}|WebSearch|WebFetch)$/.test((c as { name: string }).name)
+            const okCall = (c: unknown) => typeof c === "object" && c !== null && !Array.isArray(c) && ["args,name", "args,hold,name", "args,name,refused"].includes(Object.keys(c).sort().join()) && ((c as { hold?: unknown }).hold ?? true) === true
+              && ((c as { refused?: unknown }).refused ?? true) === true
+              && typeof (c as { name: unknown }).name === "string" && /^(?:[a-z_]{1,40}|WebSearch|WebFetch|ToolSearch)$/.test((c as { name: string }).name)
               && typeof (c as { args: unknown }).args === "object" && (c as { args: unknown }).args !== null && !Array.isArray((c as { args: unknown }).args);
             const okFail = (x: unknown) => typeof x === "object" && x !== null && !Array.isArray(x) && Object.keys(x).join() === "fail" && ["model_not_found", "transient"].includes((x as { fail: unknown }).fail as string);
             const okReply = (x: unknown) => okText(x) || okFail(x) || (typeof x === "object" && x !== null && !Array.isArray(x)

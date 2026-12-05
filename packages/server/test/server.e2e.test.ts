@@ -1501,6 +1501,20 @@ describe("stream", () => {
     expect(events.find((x) => x.type === "message" && x.message.seq === seq).message).toMatchObject({ tainted: true });
   });
 
+  it("a provider tool the CLI refused ends not ok, with the reason not_allowed, in the live view and the activity feed (HR on 0.0.52)", async () => {
+    const s = await login();
+    const auth = { "content-type": "application/json", authorization: `Bearer ${serviceToken()}` };
+    expect((await fetch(`${srv.url}/api/test/script`, { method: "POST", headers: auth, body: JSON.stringify({ replies: [{ tools: [{ name: "ToolSearch", args: {}, refused: false }] }] }) })).status).toBe(400);
+    await fetch(`${srv.url}/api/test/script`, { method: "POST", headers: auth, body: JSON.stringify({ replies: [{ text: "could not", tools: [{ name: "ToolSearch", args: {}, refused: true }] }] }) });
+    const live = readEvents({ cookie: s.cookie }, (e) => e.some((x) => x.type === "activity" && x.update));
+    await new Promise((r) => setTimeout(r, 100));
+    await post("/api/conversations/dm-echo/messages", { text: "hire someone", clientMessageId: "ts1" }, s);
+    expect((await live).find((x) => x.type === "activity" && x.update).update).toMatchObject({ ok: false });
+    await srv.idle();
+    const entries = (await j(await fetch(`${srv.url}/api/activity?agentId=echo&limit=5`, { headers: { cookie: s.cookie } }))).entries;
+    expect(entries.find((e: any) => e.tool === "ToolSearch")).toMatchObject({ ok: false, reason: "not_allowed" });
+  });
+
   it("holds a scripted call with hold: true as a running tool until release, then ends it ok", async () => {
     const s = await login();
     const auth = { "content-type": "application/json", authorization: `Bearer ${serviceToken()}` };

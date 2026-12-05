@@ -10,9 +10,10 @@ export function lastMessageText(prompt: string): string {
 /** A scripted reply: plain text, or text plus tool calls made during the turn (test control surface only). */
 /**
  * A scripted call with `hold: true` runs as the provider's own tool (like the CLI's Bash): it shows in the stream as running
- * until POST /api/test/release, then ends ok. It does not reach the platform's tool handler.
+ * until POST /api/test/release, then ends ok. It does not reach the platform's tool handler. One with `refused: true` is the
+ * provider's own tool refused as not permitted (the CLI outside --allowedTools): reported, then ended as not_allowed.
  */
-export type ScriptedReply = string | { text?: string; tools: Array<{ name: string; args: Record<string, unknown>; hold?: true }> }
+export type ScriptedReply = string | { text?: string; tools: Array<{ name: string; args: Record<string, unknown>; hold?: true; refused?: true }> }
   /** P0b: the turn fails, with the provider's "model not found" code or as an ordinary (transient) failure. */
   | { fail: "model_not_found" | "transient" };
 
@@ -80,6 +81,12 @@ export class FakeProvider implements AiProvider {
             try { const u = new URL(String(c.args["url"] ?? "")); if (u.protocol === "https:" || u.protocol === "http:") host = u.hostname; } catch { /* no host */ }
             yield { type: "tool" as const, name: c.name, summary: "", ...(host ? { host } : {}) };
             toolResults.push({ name: c.name, ok: true, out: "page read" });
+            continue;
+          }
+          if (c.refused) {
+            yield { type: "tool" as const, name: c.name, summary: "" };
+            yield { type: "tool_end" as const, ok: false as const, reason: "not_allowed" as const };
+            toolResults.push({ name: c.name, ok: false, out: "not permitted" });
             continue;
           }
           if (c.hold) {

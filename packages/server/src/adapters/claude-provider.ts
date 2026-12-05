@@ -143,6 +143,8 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
           const host = safeHost(l["host"]); // re-checked here: the container is not trusted to send only a host
           yield { type: "tool", name: l["name"], summary: typeof l["summary"] === "string" ? l["summary"] : "", ...(host ? { host } : {}) };
         }
+        // HR on 0.0.52: a call the CLI refused or that failed. Only the fixed codes pass; anything else from the container is dropped.
+        else if (l.type === "tool_end" && (l["reason"] === "not_allowed" || l["reason"] === "failed")) yield { type: "tool_end", ok: false, reason: l["reason"] };
         else if (l.type === "usage") yield { type: "usage", inputTokens: Number(l["inputTokens"]) || 0, outputTokens: Number(l["outputTokens"]) || 0 };
         else if (l.type === "model_request" && typeof l["id"] === "string" && typeof l["path"] === "string" && typeof l["method"] === "string") runModel(l);
         else if (l.type === "model_cancel" && typeof l["id"] === "string") modelCalls.get(l["id"])?.abort();

@@ -88,6 +88,10 @@ export interface AuditListBody { readonly entries: readonly AuditEntry[] }
  * design §6 and §8.3). The summary is built server-side from the tool name and an allow-listed argument; it never holds tool
  * output, message text, notes or vault values. `ok` and `endedAt` are absent while the call runs, or if the turn was cut off.
  */
+/** Why a tool call ended without success (HR on 0.0.52: a refused call showed as done). A fixed code, never tool output. */
+export type ActivityEndReason = "not_allowed" | "failed";
+export const ACTIVITY_END_REASONS: readonly ActivityEndReason[] = ["not_allowed", "failed"];
+
 export interface ActivityEntry {
   /** Increasing; use as `before` to page back. */
   readonly id: number;
@@ -98,6 +102,8 @@ export interface ActivityEntry {
   readonly startedAt: string;
   readonly endedAt?: string;
   readonly ok?: boolean;
+  /** Only when `ok` is false and the cause is known: `not_allowed` for a call refused as not permitted, `failed` otherwise. */
+  readonly reason?: ActivityEndReason;
   /** The `seq` of the reply the call's turn posted in `conversationId`; absent if the turn posted nothing (yet). */
   readonly replySeq?: number;
 }

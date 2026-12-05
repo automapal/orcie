@@ -1,6 +1,7 @@
 import type { NoticeCode, ReminderView } from "@orcie/contract";
 import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js";
 import { ProviderTurnError } from "../ports.js";
+import type { ActivityEndReason } from "@orcie/contract";
 import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, MemoryStore, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
 import type { AgentContainers } from "./agent-containers.js";
 import { wakeTargets } from "./addressing.js";
@@ -312,10 +313,10 @@ export function createRouter(d: RouterDeps): Router {
         taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 0) + 1);
         d.turns?.update(turnKey, { tainted: true }); // stored before the next tool call runs, so a kill now keeps it
       };
-      const endItem = (id: string | undefined, ok: boolean) => {
+      const endItem = (id: string | undefined, ok: boolean, reason?: ActivityEndReason) => {
         if (id === undefined || !openItems.delete(id)) return;
         d.store.publishEvent({ type: "activity", conversationId, agentId, update: { id, ok, endedAt: d.clock.now().toISOString() } });
-        d.activity?.end(id, ok, d.clock.now());
+        d.activity?.end(id, ok, d.clock.now(), reason);
       };
       // A post, reminder, promise, note, hire or room an earlier attempt already made is not made again (backend, G4): matched by
       // this turn's key, the tool and the redacted arguments, never by text alone, so a parallel turn's same words still post.
@@ -351,6 +352,8 @@ export function createRouter(d: RouterDeps): Router {
           if (next.done) break;
           const ev = next.value;
           // The provider's own tools (files, shell) are reported in the stream with no end: each one ends when the next event comes.
+          // A refused or failed call of the provider's own (HR on 0.0.52: a refused ToolSearch showed as done) ends as such.
+          if (ev.type === "tool_end") { endItem(streamItem, false, ev.reason); streamItem = undefined; continue; }
           if (ev.type !== "usage") { endItem(streamItem, true); streamItem = undefined; }
           if (ev.type === "text") text += replyStream.push(ev.text);
           else if (ev.type === "usage") { sawUsage = true; charge((ev.inputTokens || 0) + (ev.outputTokens || 0), 0); }

@@ -7,6 +7,11 @@ export type TurnLine =
   | { type: "text"; text: string }
   /** `host`: for WebFetch, the page's host name only; the URL itself never leaves the container in a turn line. */
   | { type: "tool"; name: string; summary: string; host?: string }
+  /**
+   * The CLI's own tools: the call just reported failed. `not_allowed` when the CLI refused it as not permitted. A fixed code
+   * only, never the result text (it can quote anything the tool saw); the activity feed shows it (HR on 0.0.52).
+   */
+  | { type: "tool_end"; ok: false; reason: "not_allowed" | "failed" }
   | { type: "usage"; inputTokens: number; outputTokens: number }
   /** `code` only from the provider's own structured error field, never from message text (P0b). */
   | { type: "error"; message: string; code?: "model_not_found" };
@@ -29,6 +34,18 @@ export function hostOf(url: unknown): string | undefined {
   } catch { return undefined; }
 }
 
+/**
+ * A refusal, not a failure: the CLI's own text for a tool outside --allowedTools (claude 2.x: "Claude requested permissions to
+ * use X, but you haven't granted it yet."), or our PreToolUse hook's reason (service.ts: "X is not allowed for this agent").
+ * Only picks the code; a tool that fakes this text can at most mislabel its own failure.
+ */
+const PERMISSION_REFUSED = /^Claude requested permissions to use |\S is not allowed for this agent\b/;
+/** A tool_result's content as one string (a string, or text blocks), at most 1000 characters. Only used to pick a fixed code. */
+function resultText(c: unknown): string {
+  const t = typeof c === "string" ? c : Array.isArray(c) ? c.map((x) => (isObj(x) && typeof x["text"] === "string" ? x["text"] : "")).join("") : "";
+  return t.slice(0, 1000).trim();
+}
+
 /** Maps one line of the Claude CLI's stream-json output to turn lines. Unknown shapes give nothing. */
 export function parseClaudeLine(line: string): TurnLine[] {
   let j: unknown;
@@ -48,6 +65,11 @@ export function parseClaudeLine(line: string): TurnLine[] {
         out.push({ type: "tool", name: b["name"], summary: "", ...(host ? { host } : {}) });
       }
     }
+  } else if (j["type"] === "user" && isObj(j["message"]) && Array.isArray(j["message"]["content"])) {
+    for (const b of j["message"]["content"] as unknown[]) {
+      if (!isObj(b) || b["type"] !== "tool_result" || b["is_error"] !== true) continue;
+      out.push({ type: "tool_end", ok: false, reason: PERMISSION_REFUSED.test(resultText(b["content"])) ? "not_allowed" : "failed" });
+    }
   } else if (j["type"] === "result") {
     if (validSession(j["session_id"])) out.push({ type: "session", id: j["session_id"] });
     if (isObj(j["usage"])) out.push({ type: "usage", inputTokens: num(j["usage"]["input_tokens"]), outputTokens: num(j["usage"]["output_tokens"]) });
@@ -62,6 +84,10 @@ export function parseClaudeLine(line: string): TurnLine[] {
  */
 export const ALLOWED_TOOLS: readonly string[] = [
   "Read", "Write", "Edit", "Glob", "Grep", "Bash",
+  // The CLI (2.1.x) defers MCP tools: the model loads a tool's definition with ToolSearch before it can call it. It only loads
+  // definitions; every call it makes possible still goes through this list and the PreToolUse hook. Without it, no agent could
+  // reach any platform tool once the CLI deferred them (HR could not hire on 0.0.52).
+  "ToolSearch",
   "mcp__orcie__remember", "mcp__orcie__recall", "mcp__orcie__read_room", "mcp__orcie__send_message",
   // Reminders and promises (spec 03.3-03.4): the caller's own only; refused while handling untrusted input.
   "mcp__orcie__remind_me", "mcp__orcie__list_reminders", "mcp__orcie__cancel_reminder",

@@ -1,5 +1,5 @@
 import type { Ask } from "./domain/requests.js";
-import type { NoticeCode, ActivityEntry, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent } from "@orcie/contract";
+import type { NoticeCode, ActivityEntry, ActivityEndReason, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent } from "@orcie/contract";
 
 export interface NewMessage {
   readonly conversationId: string;
@@ -172,6 +172,8 @@ export type TurnEvent =
   | { type: "text"; text: string }
   /** `host`: for a web page read, the page's host name only (never the URL), from the agent service. */
   | { type: "tool"; name: string; summary: string; host?: string }
+  /** The provider's own tool just reported (the last `tool` event) failed; `not_allowed` when it was refused as not permitted. */
+  | { type: "tool_end"; ok: false; reason: ActivityEndReason }
   | { type: "usage"; inputTokens: number; outputTokens: number };
 
 /** Runs one tool call an agent made during a turn, in the context of that turn. Throws to refuse; the message reaches the agent. */
@@ -398,7 +400,8 @@ export interface ActivityLog {
   start(e: { callId: string; turnId: string; agentId: string; conversationId: string; tool: string; summary: string; argsHash?: string }, at: Date): void;
   /** Every call logged under a turn, oldest first: what a retried turn's earlier attempts did (G4). */
   calls(turnId: string, agentId: string, conversationId: string): Array<{ tool: string; summary: string; argsHash: string | null; ok: boolean | null }>;
-  end(callId: string, ok: boolean, at: Date): void;
+  /** `reason` only with ok = false: why the call ended, when known (HR on 0.0.52: a refusal must show as one). */
+  end(callId: string, ok: boolean, at: Date, reason?: ActivityEndReason): void;
   /** Ties every call of a turn to the reply that turn posted (its seq in the conversation). */
   attachReply(turnId: string, replySeq: number): void;
   page(q: { limit: number; before?: number; agentId?: string; conversationId?: string; replySeq?: number }): ActivityEntry[];

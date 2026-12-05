@@ -1,8 +1,8 @@
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { claudeArgs, claudeEnv, createClaudeRunner, toolAllowed, toolResultIds, type Runner, type TurnFn, withDecide, type HookAccess } from "../src/claude.js";
-import { codexToolAllowed, createCodexRunner } from "../src/codex.js";
+import { claudeArgs, claudeEnv, createClaudeRunner, parseClaudeLine, toolAllowed, toolResultIds, type Runner, type TurnFn, withDecide, type HookAccess } from "../src/claude.js";
+import { CODEX_ALLOWED_TOOLS, codexToolAllowed, createCodexRunner } from "../src/codex.js";
 import { createAgentService } from "../src/service.js";
 import { pidsToKill } from "../src/sweep.js";
 
@@ -39,6 +39,20 @@ describe("D39 hook wiring in the CLI invocation", () => {
     expect(toolResultIds(JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_1" }, { type: "text", text: "x" }] } }))).toEqual(["toolu_1"]);
     expect(toolResultIds(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_result", tool_use_id: "toolu_1" }] } }))).toEqual([]);
     expect(toolResultIds("not json")).toEqual([]);
+  });
+  it("allows ToolSearch, which the CLI needs to load deferred MCP tools, in --allowedTools and in the hook's rule (HR on 0.0.52)", () => {
+    const allowed = (a: string[]) => a[a.indexOf("--allowedTools") + 1]!.split(",");
+    expect(allowed(claudeArgs({ prompt: "x", model: "sonnet" }))).toContain("ToolSearch");
+    expect(allowed(claudeArgs({ prompt: "x", model: "sonnet", web: true, browser: true }))).toContain("ToolSearch");
+    expect(toolAllowed("ToolSearch", false)).toBe(true);
+    expect(CODEX_ALLOWED_TOOLS).not.toContain("ToolSearch"); // Codex has no such tool; its list stays the platform tools and exec
+  });
+  it("maps a refused or failed tool_result to a fixed code, never its text; a good result gives nothing (HR on 0.0.52)", () => {
+    const res = (content: unknown, is_error = true) => parseClaudeLine(JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_1", is_error, content }] } }));
+    expect(res("Claude requested permissions to use ToolSearch, but you haven't granted it yet.")).toEqual([{ type: "tool_end", ok: false, reason: "not_allowed" }]);
+    expect(res([{ type: "text", text: "PreToolUse:Bash hook error: mcp__browser__browser_run_code_unsafe is not allowed for this agent" }])).toEqual([{ type: "tool_end", ok: false, reason: "not_allowed" }]);
+    expect(res("Exit code 1\nsecret-looking output")).toEqual([{ type: "tool_end", ok: false, reason: "failed" }]);
+    expect(res("fine", false)).toEqual([]);
   });
   it("allows the turn's tools only; web tools only when web is on", () => {
     expect(toolAllowed("Bash", false)).toBe(true);
@@ -99,6 +113,17 @@ describe("D39 hook endpoints on the agent service", () => {
     expect(() => createAgentService({ token: TOKEN, runner: bare })).toThrow(/no tool rule/);
     // @ts-expect-error: there is no separate decide option to pair a runner with another list
     createAgentService({ token: TOKEN, runner: createCodexRunner({ codexHome: "/nowhere" }), decide: toolAllowed }).close();
+  });
+  it("after ToolSearch, the hook still refuses a tool outside the list: loading a definition grants nothing (QA on the HR fix)", async () => {
+    const h = holdingRunner();
+    const url = await start(h.runner);
+    const t = turn(url, { prompt: "x", model: "m", web: true, browser: true });
+    await h.ready;
+    const decide = async (tool: string) => ((await (await hookCall(url, "/decide", h.hook().token, { tool, input: { query: "select:mcp__browser__browser_run_code_unsafe" } })).json()) as { allow: boolean }).allow;
+    expect(await decide("ToolSearch")).toBe(true);
+    for (const no of ["mcp__browser__browser_run_code_unsafe", "mcp__browser__browser_file_upload", "mcp__browser__browser_drop", "mcp__other__anything"]) expect(await decide(no), no).toBe(false);
+    expect(await decide("mcp__browser__browser_navigate")).toBe(true); // the browser's listed tools still work with web and browser on
+    h.release(); await (await t).text();
   });
   it("a Claude agent is never allowed the Codex exec tool", async () => {
     const h = holdingRunner();
