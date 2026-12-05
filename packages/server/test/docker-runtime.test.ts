@@ -290,6 +290,20 @@ describe("docker runtime: containers are ours only by label (D34)", () => {
     expect(ps.join(" ")).not.toMatch(/name=/);
     expect(s.calls.filter((c) => c[0] === "stop")).toEqual([["stop", "aaaaaaaaaaaa"]]);
   });
+  it("removeWorkspace (uninstall) lists by our label only, rechecks each object's label, and removes only ours", async () => {
+    const labelOf: Record<string, string> = { aaaaaaaaaaaa: "default", bbbbbbbbbbbb: "other", netours: "default", netother: "other", volours: "default", volother: "" };
+    const s = script([(a) => {
+      if (a[0] === "ps") return { code: 0, stdout: "aaaaaaaaaaaa\nbbbbbbbbbbbb\n" };
+      if (a[0] === "network" && a[1] === "ls") return { code: 0, stdout: "netours\nnetother\n" };
+      if (a[0] === "volume" && a[1] === "ls") return { code: 0, stdout: "volours\nvolother\n" };
+      if (a[1] === "inspect") return { code: 0, stdout: `${labelOf[a.at(-1)!] ?? ""}\n` };
+      return { code: 0 };
+    }]);
+    const r = await createDockerRuntime({ workspaceId: "default", exec: s.exec }).removeWorkspace!();
+    expect(r).toEqual({ containers: 1, networks: 1, volumes: 1 });
+    expect(s.calls.filter((c) => c[0] === "rm" || c[1] === "rm")).toEqual([["rm", "--force", "aaaaaaaaaaaa"], ["network", "rm", "netours"], ["volume", "rm", "volours"]]);
+    for (const c of s.calls.filter((c) => c.includes("--filter"))) expect(c.join(" ")).toContain(`label=${WORKSPACE_LABEL}=default`);
+  });
   it("no docker call in the runtime selects containers by name prefix", () => {
     const src = readFileSync(new URL("../src/adapters/docker-runtime.ts", import.meta.url), "utf8");
     expect(src).not.toMatch(/name=\^/);

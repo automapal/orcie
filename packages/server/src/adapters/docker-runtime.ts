@@ -322,6 +322,21 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       }
       return n;
     },
+    async removeWorkspace() {
+      // By our label only (D34), each object checked again by id before it is removed; never --force on volumes or networks.
+      const out = { containers: 0, networks: 0, volumes: 0 };
+      const ids = async (kind: "ps" | "network" | "volume") => {
+        const args = kind === "ps" ? ["ps", "--all", "--filter", `label=${label}`, "--format", "{{.ID}}"] : [kind, "ls", "--filter", `label=${label}`, "--format", kind === "volume" ? "{{.Name}}" : "{{.ID}}"];
+        const r = await exec(args);
+        return r.code === 0 ? r.stdout.split("\n").map((x) => x.trim()).filter((x) => /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(x)) : [];
+      };
+      const labelOf = async (kind: "container" | "network" | "volume", id: string) =>
+        (await exec([kind, "inspect", "--format", `{{index ${kind === "container" ? ".Config.Labels" : ".Labels"} "${WORKSPACE_LABEL}"}}`, id])).stdout.trim();
+      for (const id of await ids("ps")) if (await labelOf("container", id) === opts.workspaceId && (await exec(["rm", "--force", id])).code === 0) out.containers++;
+      for (const id of await ids("network")) if (await labelOf("network", id) === opts.workspaceId && (await exec(["network", "rm", id])).code === 0) out.networks++;
+      for (const id of await ids("volume")) if (await labelOf("volume", id) === opts.workspaceId && (await exec(["volume", "rm", id])).code === 0) out.volumes++;
+      return out;
+    },
     async remove(agentId) {
       const l = await lookup(agentId);
       if (l.kind === "foreign") throw new Error("container runtime refused: a container with this name is not ours (D34)");

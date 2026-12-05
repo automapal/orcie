@@ -1,8 +1,9 @@
 // The operator commands (spec 09.1): setup, up, down, status, provider. All side effects go through `Deps`, so the flows are
-// tested with fakes and the real wiring in orcie.ts stays thin. Nothing here uses sudo or deletes anything.
+// tested with fakes and the real wiring in orcie.ts stays thin. Nothing here uses sudo. Only `uninstall` and `images prune`
+// delete anything, and only after the owner says yes to each step.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { ContainerRuntime, CredentialStore } from "../ports.js";
 
 export interface Settings {
@@ -31,6 +32,8 @@ export interface Deps {
   readonly log: (line: string) => void;
   readonly ask: (question: string, fallback: string) => Promise<string>;
   readonly confirm: (question: string, fallback: boolean) => Promise<boolean>;
+  /** A person is at a terminal (stdin and stdout are TTYs). `uninstall` refuses to run without one. */
+  readonly interactive?: boolean;
   readonly run: (cmd: string, args: readonly string[], opts?: { cwd?: string; inherit?: boolean }) => Promise<{ code: number; stdout: string; stderr: string }>;
   readonly portFree: (port: number) => Promise<boolean>;
   readonly get: (url: string, headers?: Record<string, string>) => Promise<{ status: number; body: unknown } | undefined>;
@@ -406,6 +409,70 @@ export async function imagesCommand(d: Deps, args: readonly string[]): Promise<n
     if (r.code === 0) { removed++; d.log(`removed  ${i}`); } else d.log(`kept     ${i} (in use by a container, or Docker refused)`);
   }
   d.log(`${removed} removed, ${others.length - removed} kept.`);
+  return 0;
+}
+
+// ---------------------------------------------------------------- uninstall
+
+/**
+ * `orcie uninstall` (owner's request, 2026-12-05): removes this install from the machine, one step at a time, each asked
+ * first with "no" as the default, and only in a terminal. Deleting the data folder needs its name typed. The server key is
+ * shared by every Orcie on the machine, so it is a separate step that warns about that. The command itself is left for the
+ * package manager (or the clone folder) to remove, as its last line says: removing it from inside would delete what is
+ * running, and Homebrew may remove other formulae with it.
+ */
+export async function uninstall(d: Deps, o: { keyPath?: string } = {}): Promise<number> {
+  if (!d.interactive) { d.log("orcie uninstall asks before every step, so it only runs in a terminal. Nothing changed."); return 1; }
+  const s = readSettings(d);
+  const done: string[] = []; const kept: string[] = [];
+  d.log("This removes Orcie from this machine, one step at a time. Each step asks first; answer no to keep that part.");
+  d.log(`  install: ${d.root}`);
+  d.log(`  data folder: ${d.dataDir}${s ? ` (port ${s.port})` : ""}`);
+
+  // 1. The server and this install's containers (their files stay in the data folder until step 3).
+  if (await d.confirm("1/4 Stop Orcie and remove this install's agent containers, with their networks and volumes? Other Orcie installs and other containers are not touched.", false)) {
+    await down(d).catch(() => 1);
+    const r = await d.runtime.removeWorkspace?.().catch(() => undefined);
+    done.push(r ? `server stopped; ${r.containers} container(s), ${r.networks} network(s), ${r.volumes} volume(s) removed` : "server stopped");
+  } else kept.push("the server and its containers");
+  const pid = readPid(d);
+  const running = pid !== undefined && d.alive(pid);
+
+  // 2. Images: every Orcie image, whatever build; Docker keeps any a container still uses (never --force).
+  const ls = await d.run("docker", ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}\t{{.Size}}"]);
+  const images = ls.code === 0 ? ls.stdout.split("\n").map((x) => x.trim().split("\t")).filter(([n]) => /^orcie-(agent|agent-codex|browser):[A-Za-z0-9_.-]+$/.test(n ?? "")) : [];
+  if (images.length) {
+    for (const [n, size] of images) d.log(`  ${n}  ${size ?? ""}`);
+    if (await d.confirm(`2/4 Remove all ${images.length} Orcie image(s) above? Docker keeps any image a container still uses, including another install's.`, false)) {
+      let removed = 0;
+      for (const [n] of images) if ((await d.run("docker", ["image", "rm", n!])).code === 0) removed++; else d.log(`  kept ${n} (in use, or Docker refused)`);
+      done.push(`${removed} image(s) removed`); if (removed < images.length) kept.push(`${images.length - removed} image(s) still in use`);
+    } else kept.push("the images");
+  } else d.log(ls.code === 0 ? "2/4 No Orcie images here." : "2/4 Docker isn't reachable, so images are left as they are.");
+
+  // 3. The data folder: conversations, agents' files and memory, sign-ins, 2FA. Gone for good, so its name must be typed.
+  if (existsSync(d.dataDir)) {
+    if (running) { d.log("3/4 Skipped: Orcie is still running, so its data folder stays. Stop it (step 1) first."); kept.push("the data folder"); }
+    else {
+      d.log(`3/4 The data folder ${d.dataDir} holds every conversation, the agents' files and memory, your AI sign-ins and two-step sign-in. Deleting it can't be undone.`);
+      const name = basename(d.dataDir);
+      const typed = (await d.ask(`    To delete it, type its name (${name}); anything else keeps it`, "")).trim();
+      if (typed === name) { rmSync(d.dataDir, { recursive: true, force: true }); done.push(`data folder deleted (${d.dataDir})`); }
+      else { kept.push(`the data folder (${d.dataDir})`); d.log("    Kept."); }
+    }
+  }
+
+  // 4. The server key: shared by every Orcie on this machine.
+  if (o.keyPath && existsSync(o.keyPath)) {
+    if (await d.confirm(`4/4 Delete the server key (${o.keyPath})? Every Orcie on this machine shares it: another install would lose its two-step sign-in and need \`orcie 2fa-reset\`. Say no if you keep any other Orcie.`, false)) {
+      rmSync(o.keyPath, { force: true }); done.push("server key deleted");
+    } else kept.push(`the server key (${o.keyPath})`);
+  }
+
+  d.log("");
+  d.log(done.length ? `Removed: ${done.join("; ")}.` : "Nothing was removed.");
+  if (kept.length) d.log(`Kept: ${kept.join("; ")}.`);
+  d.log(d.prebuilt ? "To remove the orcie command itself: brew uninstall --cask automapal/tap/orcie" : `To remove the orcie command itself, delete this folder: ${d.root}`);
   return 0;
 }
 

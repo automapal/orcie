@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { checkPrerequisites, down, imagesCommand, imagesFor, imageTag, namespaceFor, providerCommand, readSettings, setup, status, up, validPort, type Deps } from "../src/cli/ops.js";
+import { checkPrerequisites, down, imagesCommand, imagesFor, imageTag, namespaceFor, providerCommand, readSettings, setup, status, uninstall, up, validPort, type Deps } from "../src/cli/ops.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 
@@ -468,5 +468,63 @@ describe("D48: two installs on one machine never touch each other", () => {
     const no = world({ buildId: "0.0.41+abc1234", confirm: async () => false, run: async (_c, a) => ({ code: 0, stdout: a[1] === "ls" ? tags.join("\n") : "", stderr: "" }) });
     expect(await imagesCommand(no.deps, ["prune"])).toBe(0);
     expect(no.logs.join("\n")).toMatch(/Nothing changed/);
+  });
+});
+
+describe("uninstall (owner's request)", () => {
+  const IMAGES = "orcie-agent:0.0.41-29662b5\t946MB\norcie-browser:1\t1.6GB\nnode:22\t200MB\n";
+  function uw(o: { yes?: boolean; typed?: string; interactive?: boolean } = {}) {
+    const asked: string[] = [];
+    const w = world({
+      interactive: o.interactive ?? true,
+      confirm: async (q) => { asked.push(q); return o.yes === true; },
+      ask: async (q) => { asked.push(q); return o.typed ?? ""; },
+      run: async (cmd, args) => { w.ran.push([cmd, ...args].join(" ")); return { code: 0, stdout: args[1] === "ls" ? IMAGES : "", stderr: "" }; },
+    });
+    mkdirSync(dataDir, { recursive: true }); writeFileSync(join(dataDir, "orcie.db"), "x");
+    const keyPath = join(root, "cfg", "server.key"); mkdirSync(join(root, "cfg")); writeFileSync(keyPath, "k");
+    return { w, asked, keyPath };
+  }
+  it("refuses without a terminal and changes nothing", async () => {
+    const { w, keyPath } = uw({ yes: true, typed: ".data", interactive: false });
+    expect(await uninstall(w.deps, { keyPath })).toBe(1);
+    expect(existsSync(dataDir)).toBe(true); expect(existsSync(keyPath)).toBe(true);
+    expect(w.ran.filter((r) => r.includes(" rm "))).toEqual([]);
+  });
+  it("answering no (the default) to everything removes nothing", async () => {
+    const { w, asked, keyPath } = uw();
+    expect(await uninstall(w.deps, { keyPath })).toBe(0);
+    expect(asked.filter((q) => /^[1-4]\/4|To delete it/.test(q.trim())).length).toBe(4); // every step was asked
+    expect(existsSync(dataDir)).toBe(true); expect(existsSync(keyPath)).toBe(true);
+    expect(w.ran.some((r) => r.startsWith("docker image rm"))).toBe(false);
+    expect(w.logs.join("\n")).toContain("Nothing was removed.");
+  });
+  it("yes to every step: containers, only Orcie's images (never --force), the data folder when its name is typed, the key", async () => {
+    const { w, keyPath } = uw({ yes: true, typed: ".data" });
+    await w.runtime.ensure({ agentId: "a1", image: "orcie-agent:1" } as never);
+    expect(await uninstall(w.deps, { keyPath })).toBe(0);
+    expect(w.runtime.specs.size).toBe(0);
+    expect(w.ran.filter((r) => r.startsWith("docker image rm"))).toEqual(["docker image rm orcie-agent:0.0.41-29662b5", "docker image rm orcie-browser:1"]);
+    expect(w.ran.some((r) => r.includes("--force") || r.includes("node:22"))).toBe(false);
+    expect(existsSync(dataDir)).toBe(false); expect(existsSync(keyPath)).toBe(false);
+    expect(w.logs.at(-1)).toContain("delete this folder");
+  });
+  it("a wrong name keeps the data folder; the key warns that every Orcie here shares it", async () => {
+    const { w, asked, keyPath } = uw({ yes: false, typed: "yes" });
+    await uninstall(w.deps, { keyPath });
+    expect(existsSync(dataDir)).toBe(true);
+    expect(asked.find((q) => q.startsWith("4/4"))).toContain("Every Orcie on this machine shares it");
+  });
+  it("keeps the data folder while the server still runs (step 1 answered no)", async () => {
+    const { w, keyPath } = uw({ typed: ".data" });
+    writeFileSync(join(dataDir, "server.pid"), "4242"); w.alive.add(4242);
+    await uninstall(w.deps, { keyPath });
+    expect(existsSync(join(dataDir, "orcie.db"))).toBe(true);
+    expect(w.logs.join("\n")).toContain("Orcie is still running");
+  });
+  it("a release points to brew for the command itself", async () => {
+    const { w, keyPath } = uw();
+    await uninstall({ ...w.deps, prebuilt: true }, { keyPath });
+    expect(w.logs.at(-1)).toBe("To remove the orcie command itself: brew uninstall --cask automapal/tap/orcie");
   });
 });
