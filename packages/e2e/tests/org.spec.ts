@@ -99,6 +99,34 @@ test("org chart keeps long names, roles and teams whole under a lead with four r
     expect(cut, `long names at ${width} px`).toEqual({ clipped: [], overflow: false });
     await page.screenshot({ path: test.info().outputPath(`org-long-${width}.png`), fullPage: true });
   }
+  // The owner: "org chart still gets cutoff, I dont want the window in a window that requires scroller". The same agents as
+  // one deep chain (lead, then each report under the one before: five levels under You), from a wide window down to a
+  // narrow one: every card stays inside the chart, the chart has no scroller of its own, and the page does not scroll
+  // sideways. Before the fix, 800 and 700 px cut cards off on the right. (Reuses these agents: hires are capped per hour.)
+  for (let i = 1; i < reports.length; i++) {
+    expect((await page.request.patch(`/api/agents/${reports[i]}`, { data: { org: { manager: reports[i - 1]! } }, headers })).status()).toBe(200);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/org");
+  const deepest = page.locator(`[data-testid="org-node"][data-id="${reports[reports.length - 1]}"]`);
+  await expect(deepest).toBeVisible();
+  expect(await deepest.evaluate((e) => { let n = 0; for (let x = e.closest("li"); x; x = x.parentElement?.closest("li") ?? null) n++; return n; }), "five levels under You").toBe(6);
+  for (const width of [1280, 1024, 800, 700, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(deepest).toBeAttached();
+    const fit = await page.evaluate(() => {
+      const org = document.querySelector(".org")!;
+      const right = org.getBoundingClientRect().right + 1;
+      const past = [...document.querySelectorAll(".onode-card, .onode-you")].filter((e) => e.getBoundingClientRect().right > right).map((e) => e.textContent);
+      const clipped = [...document.querySelectorAll(".onode-text b, .onode-text small")].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent);
+      const scroller = ["auto", "scroll"].includes(getComputedStyle(org).overflowX);
+      const pageSideways = document.documentElement.scrollWidth > window.innerWidth + 1 || [...document.querySelectorAll(".org-page")].some((p) => p.scrollWidth > p.clientWidth + 1);
+      return { past, clipped, scroller, pageSideways };
+    });
+    expect(fit, `deep chain at ${width} px`).toEqual({ past: [], clipped: [], scroller: false, pageSideways: false });
+    await page.screenshot({ path: test.info().outputPath(`org-deep-${width}.png`), fullPage: true });
+  }
   // Leave the chart as it was: everyone back under You.
   for (const id of [...reports, lead]) expect((await page.request.patch(`/api/agents/${id}`, { data: { org: { manager: "", team: "" } }, headers })).status()).toBe(200);
 });
+
