@@ -29,7 +29,7 @@ export interface ProviderInfo {
 
 /**
  * The providers this release ships, by id. P2 adds grok. OpenAI (P1) runs the Codex CLI and lists only models that passed the
- * entry tests (gpt-5.5); a server offers it only once setup has built the Codex image and the owner has saved an API key.
+ * entry tests (gpt-5.5); a server offers it only once setup has built the Codex image and the owner has signed in with ChatGPT (D49).
  */
 export const PROVIDERS: Readonly<Record<string, ProviderInfo>> = {
   claude: { name: "Claude", models: ["sonnet", "opus", "haiku"] },
@@ -62,6 +62,8 @@ export type ProviderRefusal = "model_not_for_provider" | "provider_fixed" | "pro
  *   "done": signed in; GET /api/providers then shows the provider with kind "chatgpt". "expired": the code ran out (after
  *   `expiresAt`). "denied": OpenAI refused it. 404 for a flow id that isn't this session's (another device's included).
  * DELETE /api/providers/:id/signin/:flow -> 204 cancels this session's flow; 404 otherwise.
+ * DELETE /api/providers/:id/signin -> 204 cancels this session's own waiting flow without its id (after a reload or a closed
+ *   tab, so the owner isn't locked out by 409 until the code expires); 404 if this session has none. Never another session's.
  * DELETE /api/providers/:id -> 204 signs out: the sign-in is deleted; agents keep their records, and their turns are refused
  *   until the owner signs in again.
  * PUT /api/providers/:id: no provider takes an API key; refused with `sign_in_with_chatgpt`.

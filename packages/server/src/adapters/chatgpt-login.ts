@@ -247,6 +247,13 @@ export function createDeviceSignIns(o: DeviceSignInOptions) {
       f.stop(); if (current === f) current = undefined;
       return true;
     },
+    /** Cancels this session's own waiting flow, without its id (a reloaded page); false (404) if it has none. */
+    cancelMine(session: string): boolean {
+      const f = current;
+      if (!f || !sameId(f.session, session) || statusOf(f) !== "waiting") return false;
+      f.stop(); current = undefined;
+      return true;
+    },
     /** Stops polling (server shutdown). */
     close() { current?.stop(); },
   };
