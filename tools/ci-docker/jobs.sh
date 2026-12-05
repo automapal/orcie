@@ -48,7 +48,11 @@ if [ -f packages/e2e/live/photo.spec.ts ]; then
       # Why Chromium isn't up: its processes, and one start by hand with its errors (the supervisor discards them).
       docker exec "$name" node -e 'const fs=require("fs");for(const p of fs.readdirSync("/proc").filter(x=>/^\d+$/.test(x))){try{console.log(p,fs.readFileSync("/proc/"+p+"/cmdline","utf8").split("\0").join(" ").slice(0,160))}catch{}}' >&2 || true
       echo "-- x11vnc started by hand, without -quiet:" >&2
-      docker exec "$name" timeout 8 x11vnc -display :99 -once -nopw -rfbport 0 -rfbportv6 -1 -noipv6 -unixsock /tmp/diag-vnc.sock -nojpeg 2>&1 | tail -15 >&2 || true
+      docker exec "$name" timeout 8 x11vnc -display :99 -once -nopw -rfbport 0 -rfbportv6 -1 -noipv6 -unixsock /tmp/diag-vnc.sock -nojpeg 2>&1 | grep -iv "renamed:\|removed:" | head -12 >&2 || true
+      echo "-- x11vnc's own help on jpeg and ipv6:" >&2
+      docker exec "$name" sh -c 'x11vnc -opts 2>&1 | grep -iE "jpeg|ipv6|unixsock" | head -10' >&2 || true
+      echo "-- x11vnc without -nojpeg:" >&2
+      docker exec "$name" timeout 6 x11vnc -display :99 -once -nopw -rfbport 0 -rfbportv6 -1 -noipv6 -unixsock /tmp/diag-vnc2.sock 2>&1 | grep -iv "renamed:\|removed:" | head -8 >&2 || true
       echo "-- chromium started by hand:" >&2
       docker exec -e DISPLAY=:99 "$name" timeout 20 chromium --no-first-run --user-data-dir=/tmp/diag --headless=new --dump-dom about:blank 2>&1 | tail -25 >&2 || true
       fail "could not draw the photo page in $name"
