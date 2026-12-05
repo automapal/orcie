@@ -13,7 +13,9 @@ export default defineConfig({
   reporter: [["list"]],
   use: { baseURL: `http://127.0.0.1:${port}`, trace: "retain-on-failure" },
   webServer: {
-    command: "npm run dev:local",
+    // A fresh data folder for every run, so a local run behaves like CI: stale e2e data (hire caps, agents, vault entries from
+    // an earlier run) has caused false reds (lead, 2026-12-05). Only the e2e folder, and only when this block starts the server.
+    command: "rm -rf .data/e2e && npm run dev:local",
     cwd: "../..",
     url: `http://127.0.0.1:${port}/api/health`,
     // Never reuse a server already on the port: a stale dev server gives false results. Playwright fails if the port is busy.

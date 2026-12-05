@@ -14,7 +14,12 @@ export function checkModelFor(providerId: string, model: string, lists: Readonly
 }
 
 export const PROVIDER_FIXED: ModelRefusal = { error: "an agent's provider is fixed at the hire; hire a new agent to use another provider", code: "provider_fixed" };
-export const providerNotSignedIn = (providerId: string): ModelRefusal => ({ error: `sign in to ${PROVIDERS[providerId]?.name ?? providerId} first (orcie setup or Settings)`, code: "provider_not_signed_in" });
+/** Where each provider signs in: OpenAI from the web (Settings → AI providers, P1); Claude only with `orcie setup`. */
+const SIGN_IN_WHERE: Readonly<Record<string, string>> = { openai: "under Settings → AI providers", claude: "with orcie setup on the server's machine" };
+export const providerNotSignedIn = (providerId: string): ModelRefusal => ({
+  error: `${PROVIDERS[providerId]?.name ?? providerId} isn't signed in: the owner can sign in ${SIGN_IN_WHERE[providerId] ?? "under Settings → AI providers or with orcie setup"}`,
+  code: "provider_not_signed_in",
+});
 
 /** A body that names `providerId` at all, after the hire: refused, never ignored. */
 export const touchesProvider = (raw: unknown) => typeof raw === "object" && raw !== null && !Array.isArray(raw) && "providerId" in raw;
