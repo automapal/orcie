@@ -3,6 +3,7 @@
 // Adapted under D38 from the earlier Orcie "Hire an agent" dialog (name, role, resources, web tools, notes): plain JSX.
 import { useEffect, useState, type FormEvent } from "react";
 import type { ProviderModels } from "./api";
+import { modelLabel } from "./ResourcesDialog";
 import { AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS } from "./contract";
 
 export interface HireDraft {
@@ -107,9 +108,9 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
               </select>
             </label>
           ) : null}
-          <label>Model{providers!.length > 1 ? null : <span className="hint" data-testid="hire-provider-name"> ({chosen.name})</span>}
+          <label>{providers!.length > 1 ? "Model" : <>Model · <span data-testid="hire-provider-name">{chosen.name}</span></>}
             <select data-testid="hire-model" value={d.model ?? chosen.defaultModel} onChange={(e) => set("model", chosen.models.includes(e.target.value) ? e.target.value : chosen.defaultModel)}>
-              {chosen.models.map((m) => <option key={m} value={m}>{m}{m === chosen.defaultModel ? " (default)" : ""}</option>)}
+              {chosen.models.map((m) => <option key={m} value={m}>{modelLabel(m)}{m === chosen.defaultModel ? " (default)" : ""}</option>)}
             </select>
           </label>
         </div>

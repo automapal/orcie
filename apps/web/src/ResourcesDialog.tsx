@@ -23,7 +23,9 @@ export function resourcesErrorText(e: unknown): string {
   return "Could not save. Try again.";
 }
 
-const MODEL_WORDS: Record<string, string> = { sonnet: "Sonnet: balanced", opus: "Opus: strongest, slowest", haiku: "Haiku: fastest, lightest" };
+const MODEL_WORDS: Record<string, string> = { sonnet: "Sonnet: balanced", opus: "Opus: strongest, slowest", haiku: "Haiku: fastest, lightest", "gpt-5.5": "GPT-5.5" };
+/** How a model is named in Hire and Resources alike. */
+export const modelLabel = (m: string): string => MODEL_WORDS[m] ?? m;
 
 export function ResourcesDialog({ name, current, load, onSave, onClose }: {
   name: string;
@@ -93,7 +95,7 @@ export function ResourcesDialog({ name, current, load, onSave, onClose }: {
             <label className="res-row">
               <span className="res-label">Model</span>
               <select ref={first} data-testid="resources-model" value={model} onChange={(e) => setModel(e.target.value)} disabled={busy}>
-                {modelChoices.map((m) => <option key={m} value={m} disabled={!models.includes(m)}>{MODEL_WORDS[m] ?? m}{m === current.model ? " (now)" : ""}</option>)}
+                {modelChoices.map((m) => <option key={m} value={m} disabled={!models.includes(m)}>{modelLabel(m)}{m === current.model ? " (now)" : ""}</option>)}
               </select>
             </label>
             {host.presets.length > 0 ? (
