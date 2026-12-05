@@ -786,6 +786,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
         {panel === "none" && selected ? (
           <>
             <ChatHeader conversation={selected} agent={openAgent} working={workingNow.length > 0} isOwner={isOwner}
+              pairNames={selected.kind === "agent-pair" ? (selected as { memberIds?: readonly string[] }).memberIds?.map((id) => allAgents.find((a) => a.id === id)?.name).filter((n): n is string => !!n) : undefined}
               providerOff={isOwner && openAgent && openAgent.kind !== "external" ? providerList.find((p) => p.id === (openAgent.providerId ?? "claude") && !p.signedIn)?.label : undefined}
               workingNames={workingNow.map((id) => agentsLive.find((a) => a.id === id)?.name ?? id)}
               resources={openResources ? formatResources(openResources) : undefined} onBack={goHome}

@@ -1067,3 +1067,6 @@ a.vault-site { color: var(--accent); }
 .provider-code-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0; }
 .openai-signin .provider-code { font-size: 20px; padding: 4px 10px; }
 .openai-signin ol { color: var(--fg); }
+/* An agent chat's header: both agents' pictures, the second tucked behind the first. */
+.pair-avatars { display: inline-flex; flex: none; }
+.pair-avatars > * + * { margin-left: -12px; box-shadow: 0 0 0 2px var(--bg); border-radius: 8px; }
