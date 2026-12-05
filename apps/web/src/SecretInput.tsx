@@ -6,7 +6,7 @@
 // Uncontrolled on purpose: React mirrors a controlled input's value into its `value` attribute, which would put the secret in
 // the page's HTML. Here the secret lives only in the element's own value; the caller reads it through `inputRef` when sending
 // and clears it with `clearSecret`. Never in React state, browser storage, the address or the page's text.
-import { useMemo, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useMemo, type KeyboardEvent, type RefObject } from "react";
 
 export function canMaskText(): boolean {
   return typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("-webkit-text-security", "disc");
@@ -19,6 +19,9 @@ export function SecretInput({ inputRef, onFilled, onEscape, label, testId, disab
   disabled?: boolean; invalid?: boolean; autoFocus?: boolean;
 }) {
   const masked = useMemo(canMaskText, []);
+  // Leaving the page (or closing the card) empties the field. The element is taken here because React has already cleared
+  // the ref by the time an unmount cleanup runs, so a caller's own `clearSecret(ref)` there would find nothing.
+  useEffect(() => { const el = inputRef.current; return () => { if (el) el.value = ""; }; }, [inputRef]);
   function key(e: KeyboardEvent<HTMLInputElement>) { if (e.key === "Escape" && onEscape) { e.preventDefault(); onEscape(); } }
   // QA: a text field drawn as discs is still read out by a screen reader; say so (the owner pastes, rarely reads it back).
   const hintId = `${testId}-hidden-hint`;

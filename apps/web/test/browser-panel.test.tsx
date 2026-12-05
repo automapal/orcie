@@ -164,3 +164,54 @@ describe("BrowserPanel hand-back failure (QA on #64)", () => {
     expect(sent[0]).toBe(4); // the gate is open again
   });
 });
+
+describe("BrowserPanel picture in picture (owner's choice)", () => {
+  it("keeps the view on screen", async () => {
+    const { clampSpot } = await import("../src/browser/BrowserPanel");
+    expect(clampSpot({ right: -50, bottom: 5000 }, 380, 300, 1280, 800)).toEqual({ right: 8, bottom: 492 });
+    expect(clampSpot({ right: 5000, bottom: -3 }, 380, 300, 1280, 800)).toEqual({ right: 892, bottom: 8 });
+  });
+  it("floats at a spot, moves with a drag of its top bar and with the arrow keys, and remembers the spot when reopened", async () => {
+    const { resetPipSpot } = await import("../src/browser/BrowserPanel");
+    resetPipSpot();
+    Object.assign(HTMLElement.prototype, { setPointerCapture: () => undefined });
+    // jsdom has no PointerEvent: a MouseEvent with a pointerId stands in, so clientX/clientY arrive.
+    if (typeof window.PointerEvent === "undefined") {
+      class PE extends MouseEvent { pointerId: number; constructor(t: string, i: PointerEventInit = {}) { super(t, i); this.pointerId = i.pointerId ?? 0; } }
+      vi.stubGlobal("PointerEvent", PE);
+    }
+    const { r } = setup();
+    const panel = screen.getByTestId("browser-panel");
+    expect(panel.className).toContain("pip");
+    await waitFor(() => expect(panel.style.right).not.toBe(""));
+    const at = () => ({ right: parseInt(panel.style.right, 10), bottom: parseInt(panel.style.bottom, 10) });
+    const start = at();
+    const head = screen.getByTestId("browser-head");
+    // Dragged right 60 and up 60: 60 nearer the right edge, 60 further from the bottom.
+    fireEvent.pointerDown(head, { pointerId: 1, button: 0, clientX: 100, clientY: 500 });
+    fireEvent.pointerMove(head, { pointerId: 1, clientX: 160, clientY: 440 });
+    fireEvent.pointerUp(head, { pointerId: 1 });
+    expect(at()).toEqual({ right: start.right - 60, bottom: start.bottom + 60 });
+    fireEvent.pointerMove(head, { pointerId: 1, clientX: 400, clientY: 100 }); // released: no more moving
+    expect(at()).toEqual({ right: start.right - 60, bottom: start.bottom + 60 });
+    fireEvent.keyDown(screen.getByTestId("browser-move"), { key: "ArrowLeft" });
+    fireEvent.keyDown(screen.getByTestId("browser-move"), { key: "ArrowUp" });
+    const after = { right: start.right - 36, bottom: start.bottom + 84 };
+    expect(at()).toEqual(after);
+    // A press on a button in the bar is that button's, not a drag.
+    fireEvent.pointerDown(screen.getByTestId("browser-close"), { pointerId: 2, button: 0, clientX: 0, clientY: 0 });
+    fireEvent.pointerMove(head, { pointerId: 2, clientX: 300, clientY: 300 });
+    expect(at()).toEqual(after);
+    r.unmount();
+    setup();
+    await waitFor(() => expect(screen.getByTestId("browser-panel").style.right).toBe(`${after.right}px`));
+  });
+  it("expanded, it fills the window and doesn't float", async () => {
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: "Expand the browser view" }));
+    const panel = screen.getByTestId("browser-panel");
+    expect(panel.className).toContain("max");
+    expect(panel.className).not.toContain("pip");
+    expect(panel.style.right).toBe("");
+  });
+});

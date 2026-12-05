@@ -31,3 +31,5 @@ export type { BrowserState, BrowserView, BrowserHolder, BrowserRefusal } from "@
 export { BROWSER_LIMITS, BROWSER_LIVE_REPLACED } from "@orcie/contract";
 
 export { CLAUDE_TOKEN_HINT, isClaudeToken, normalizeClaudeToken } from "@orcie/contract";
+export { VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX } from "@orcie/contract";
+export type { VaultEntryView, VaultRefusal } from "@orcie/contract";

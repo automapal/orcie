@@ -8,6 +8,7 @@ export type Location =
   | { kind: "people" }
   | { kind: "settings" }
   | { kind: "twofa" }
+  | { kind: "passwords" }
   | { kind: "org" }
   | { kind: "audit" }
   | { kind: "needs" }
@@ -30,6 +31,7 @@ export function parseLocation(pathname: string): Location {
   if (parts.length === 1 && parts[0] === "people") return { kind: "people" };
   if (parts.length === 1 && parts[0] === "settings") return { kind: "settings" };
   if (parts.length === 2 && parts[0] === "settings" && parts[1] === "two-factor") return { kind: "twofa" };
+  if (parts.length === 2 && parts[0] === "settings" && parts[1] === "passwords") return { kind: "passwords" };
   if (parts.length === 1 && parts[0] === "org") return { kind: "org" };
   if (parts.length === 1 && parts[0] === "audit") return { kind: "audit" };
   if (parts.length === 1 && parts[0] === "needs") return { kind: "needs" };
@@ -60,6 +62,7 @@ export function formatLocation(loc: Location): string {
   if (loc.kind === "people") return "/people";
   if (loc.kind === "settings") return "/settings";
   if (loc.kind === "twofa") return "/settings/two-factor";
+  if (loc.kind === "passwords") return "/settings/passwords";
   if (loc.kind === "org") return "/org";
   if (loc.kind === "audit") return "/audit";
   if (loc.kind === "needs") return "/needs";
@@ -72,4 +75,11 @@ export function formatLocation(loc: Location): string {
   if (!isValidConversationId(loc.id)) throw new Error("invalid conversation id");
   const base = `/c/${loc.id}`;
   return loc.seq === undefined ? base : `${base}/m/${loc.seq}`;
+}
+
+/** Where the 2FA set-up page goes when done, from its `then`: back to the page that needed it, else home. Fixed values only. */
+export function afterTwoFactor(then: string | null): string {
+  if (then === "claude") return `${formatLocation({ kind: "settings" })}?open=claude`;
+  if (then === "passwords") return formatLocation({ kind: "passwords" });
+  return formatLocation({ kind: "home" });
 }

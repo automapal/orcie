@@ -158,6 +158,10 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .post-role { font-size: 11px; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, var(--fg) 10%, transparent); color: var(--muted); }
 .post-head time { font-size: 12px; color: var(--muted); }
 .post-body p { margin: 2px 0; }
+.post-table { overflow-x: auto; margin: 6px 0; max-width: 100%; }
+.post-table table { border-collapse: collapse; font-size: 14px; width: max-content; min-width: 100%; }
+.post-table th, .post-table td { border: 1px solid color-mix(in srgb, var(--fg) 18%, var(--bg)); padding: 4px 8px; text-align: left; vertical-align: top; min-width: 5em; max-width: 20em; overflow-wrap: break-word; }
+.post-table th { background: color-mix(in srgb, var(--fg) 6%, var(--bg)); font-weight: 600; }
 .post-plain { white-space: pre-wrap; }
 .post-notice { margin: 2px 0; color: var(--muted); font-style: italic; }
 .from-system { grid-template-columns: 44px 1fr; }
@@ -197,11 +201,14 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 /* The working bar (owner's request): a light surface tinted from the page colours, never the sidebar's theme colour (it was
    var(--side), which the sidebar themes turn dark aubergine under dark text). In dark mode the same mix gives a slightly
    raised dark surface with the page's light text. Several agents at once: one row each, with space and a hairline between. */
-.activity { margin: 0 16px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--fg) 4%, var(--bg)); color: var(--fg); font-size: 13px; display: flex; flex-direction: column; }
+.activity { margin: 0 16px 10px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--fg) 4%, var(--bg)); color: var(--fg); font-size: 13px; display: flex; flex-direction: column; }
 .activity-agent { padding: 6px 0; }
 .activity-agent + .activity-agent { border-top: 1px solid var(--line); }
 .activity-agent summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; min-width: 0; }
 .activity-agent summary::-webkit-details-marker { display: none; }
+/* The focus ring stays inside the bar (an outline on the row ran over its border) and shows for the keyboard only. */
+.activity-agent summary:focus { outline: none; }
+.activity-agent summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 4px; }
 .activity .who { font-weight: 700; }
 .activity .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .activity .count { font-size: 12px; color: var(--muted); }
@@ -805,6 +812,20 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .browser-panel { margin: 10px 16px 0; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); display: flex; flex-direction: column; overflow: hidden; flex: 0 0 auto; box-shadow: 0 1px 3px color-mix(in srgb, var(--fg) 8%, transparent); }
 .browser-panel.owner { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .browser-panel.max { position: fixed; inset: 12px; margin: 0; z-index: 40; }
+/* Picture in picture (owner's choice): a small floating view, bottom right above the message box, dragged by its top bar. */
+.browser-panel.pip { position: fixed; right: 16px; bottom: 96px; z-index: 30; margin: 0; width: 380px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto;
+  box-shadow: 0 8px 28px color-mix(in srgb, #000 28%, transparent), 0 1px 3px color-mix(in srgb, #000 12%, transparent); }
+.browser-panel.pip.owner { box-shadow: 0 0 0 1px var(--accent), 0 8px 28px color-mix(in srgb, #000 28%, transparent); }
+.browser-panel.pip .bp-screen { width: 100%; }
+.browser-panel.pip .bp-head, .browser-panel.pip .bp-ended { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.browser-panel.pip .bp-head:active, .browser-panel.pip .bp-ended:active { cursor: grabbing; }
+.bp-grip { width: 22px; margin-left: -6px; color: var(--muted); font-size: 16px; cursor: grab; touch-action: none; }
+.browser-panel.pip .bp-row input[type=text] { flex-basis: 100%; }
+.browser-panel.pip .bp-row button { flex: 1 1 0; padding: 0 8px; }
+.browser-panel.pip .bp-head { flex-wrap: nowrap; }
+.browser-panel.pip .bp-page { display: none; } /* the page is in the picture; Expand shows its title */
+.browser-panel.pip .bp-holder { margin-right: auto; }
+.browser-panel.pip .bp-holder { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bp-head { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border-bottom: 1px solid var(--line); min-width: 0; font-size: 13px; }
 .bp-holder { flex: 0 0 auto; padding: 2px 9px; border-radius: 999px; font-weight: 600; font-size: 12px; background: color-mix(in srgb, var(--fg) 8%, var(--bg)); }
 .bp-holder.owner { background: var(--accent); color: #fff; }
@@ -842,6 +863,11 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 @media (max-width: 640px) {
   .browser-panel { margin: 8px 8px 0; }
   .browser-panel.max { inset: 0; border-radius: 0; }
+  .browser-panel.pip { width: min(300px, calc(100vw - 16px)); right: 8px; }
+  /* One row on a phone: the mode is in the note below the picture. */
+  .browser-panel.pip .bp-mode { display: none; }
+  .browser-panel.pip .bp-holder { flex: 0 1 auto; }
+  .bp-grip { width: 36px; }
   .bp-screen { width: min(100%, calc(34vh * 1.6)); }
   .bp-head { flex-wrap: wrap; row-gap: 0; }
   .bp-page { order: 9; flex-basis: 100%; padding-bottom: 4px; }
@@ -1009,3 +1035,38 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .chat-title .web-tag { line-height: 1.4; }
 .chat-title-name { min-width: 5ch; }
 @media (max-width: 640px) { .chat-title .browser-tag { display: none; } }
+
+/* Passwords (vault, D57). */
+.vault-list { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 12px; }
+.vault-row { border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: grid; gap: 8px; min-width: 0; }
+.vault-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.vault-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 200px; }
+.vault-service { font-weight: 600; overflow-wrap: anywhere; }
+.vault-account, .vault-site { overflow-wrap: anywhere; }
+a.vault-site { color: var(--accent); }
+.vault-who { margin: 0; }
+.vault-actions button { min-height: 32px; }
+.vault-form, .vault-share { padding-top: 4px; }
+.vault-field { display: grid; gap: 4px; font-size: 13px; font-weight: 500; }
+.vault-field input { font: inherit; font-weight: 400; font-size: 15px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); min-width: 0; width: 100%; box-sizing: border-box; }
+.vault-field input[aria-invalid="true"] { border-color: var(--bad, #c0392b); }
+.vault-agents { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 6px 12px; }
+.vault-agent { display: flex; align-items: center; gap: 8px; min-height: 32px; overflow-wrap: anywhere; }
+.vault-agent input { width: 18px; height: 18px; flex: none; }
+.vault-form .row, .vault-share .row { display: flex; flex-wrap: wrap; gap: 8px; }
+.passwords-page > .row { margin-top: 4px; }
+@media (max-width: 640px) {
+  .vault-actions { width: 100%; }
+  .vault-actions button { flex: 1 1 0; min-height: 40px; }
+  .vault-field input { font-size: 16px; } /* iOS zooms into smaller fields */
+}
+.vault-new { max-width: 520px; margin-top: 4px; padding: 14px; border: 1px solid var(--line); border-radius: 8px; }
+.vault-off { font-size: 14px; margin: 0 0 14px; max-width: 640px; line-height: 1.45; }
+/* The OpenAI device-code card: the code, one button that copies it and opens OpenAI's code page, then what happens there. */
+.openai-signin .provider-step-lead { margin: 0; }
+.provider-code-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0; }
+.openai-signin .provider-code { font-size: 20px; padding: 4px 10px; }
+.openai-signin ol { color: var(--fg); }
+/* An agent chat's header: both agents' pictures, the second tucked behind the first. */
+.pair-avatars { display: inline-flex; flex: none; }
+.pair-avatars > * + * { margin-left: -12px; box-shadow: 0 0 0 2px var(--bg); border-radius: 8px; }

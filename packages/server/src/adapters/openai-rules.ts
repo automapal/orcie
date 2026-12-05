@@ -17,6 +17,9 @@ export const allowedOpenAIModel = (hired: string, requested: unknown): boolean =
 export const OPENAI_BODY_KEYS: readonly string[] = ["client_metadata", "include", "input", "model", "parallel_tool_calls", "prompt_cache_key", "reasoning", "store", "stream", "text", "tool_choice", "tools"];
 /** Plain client tools only: no hosted web_search, file_search, code_interpreter, mcp, image_generation or computer_use. */
 export const OPENAI_TOOL_TYPES: readonly string[] = ["function", "custom"];
+/** Top-level tools: the plain ones, plus Codex's own tool_search, which must run in the client (execution "client"), the
+ *  same rule as its tool_search_call/tool_search_output items. Codex declares it when an agent has deferred MCP tools. */
+export const OPENAI_TOP_TOOL_TYPES: readonly string[] = [...OPENAI_TOOL_TYPES, "tool_search"];
 /** What a tool_search_output may list: client tools, and namespaces of them (how Codex delivers MCP tools). */
 export const OPENAI_SEARCH_TOOL_TYPES: readonly string[] = ["function", "custom", "namespace"];
 /** Input items: the measured ones, plus `reasoning`, which the CLI echoes back from a real model (encrypted). */
@@ -36,6 +39,7 @@ function toolsRefusal(tools: unknown, allowed: readonly string[], depth = 0): st
   for (const t of tools) {
     if (!isObj(t) || typeof t["type"] !== "string" || !allowed.includes(t["type"])) return `tool type ${isObj(t) ? String(t["type"]).slice(0, 40) : "?"} is not allowed through the platform`;
     if (t["type"] === "namespace") { const why = toolsRefusal(t["tools"], OPENAI_TOOL_TYPES, depth + 1); if (why) return why; }
+    if (t["type"] === "tool_search" && t["execution"] !== "client") return "tool search must run in the client";
   }
   return undefined;
 }
@@ -63,7 +67,7 @@ export function openaiBodyRefusal(hired: string, raw: ArrayBuffer): string | und
   // The Responses API stores by default: it must be off, explicitly.
   if (b["store"] !== false) return "store must be false";
   if (b["include"] !== undefined && (!Array.isArray(b["include"]) || b["include"].some((x) => typeof x !== "string" || !OPENAI_INCLUDE.includes(x)))) return "an include value is not allowed through the platform";
-  const tools = toolsRefusal(b["tools"], OPENAI_TOOL_TYPES);
+  const tools = toolsRefusal(b["tools"], OPENAI_TOP_TOOL_TYPES);
   if (tools) return tools;
   // tool_choice can never force a hosted tool: a mode, or a function or custom tool that is in `tools` (QA on 2e3829d).
   const tc = b["tool_choice"];

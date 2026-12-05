@@ -141,8 +141,16 @@ export function createAgentContainers(opts: {
       // The browser's storage is its own folder, outside the agent's: the agent's container never has the path (B2).
       const browserDir = join(opts.dataDir, "browser", agentId);
       // The browser sidecar is a Claude agent's only (a Codex agent has no browser tools in P1).
-      const browser = opts.browser && providerId === "claude" && browserFor(agentId) ? (mkdirSync(browserDir, { recursive: true, mode: 0o700 }), { ...opts.browser, storageDir: browserDir }) : undefined;
-      if (browser) await requireBuild(browser.image);
+      let browser = opts.browser && providerId === "claude" && browserFor(agentId) ? (mkdirSync(browserDir, { recursive: true, mode: 0o700 }), { ...opts.browser, storageDir: browserDir }) : undefined;
+      // A browser image from another build is refused, but only the browser: the agent starts and answers without it (its
+      // own start refuses the image too, so the owner sees the browser as off) until `orcie setup` rebuilds it. On the owner's
+      // 0.0.69 an old browser image stopped every agent from answering.
+      if (browser) {
+        try { await requireBuild(browser.image); } catch (e) {
+          console.error("browser left off:", e instanceof Error ? e.message : "unknown error");
+          browser = undefined;
+        }
+      }
       const info = await opts.runtime.ensure({
         ...(browser ? { browser } : {}),
         agentId, image, storageDir, env: { AGENT_TOKEN: t, AGENT_PORT: "7000" },

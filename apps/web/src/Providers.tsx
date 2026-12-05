@@ -39,6 +39,7 @@ const timeOf = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-di
 function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut }: { api: Api; provider: ProviderInfo; onSignedIn: () => void; onSignedOut: () => void }) {
   const [flow, setFlow] = useState<DeviceSignIn | undefined>(undefined);
   const [shown, setShown] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const [waitingElsewhere, setWaitingElsewhere] = useState(false);
@@ -79,7 +80,7 @@ function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut }: { api: Api; p
 
   async function start() {
     setBusy(true); setError(undefined); setWaitingElsewhere(false);
-    try { const f = await api.startProviderSignIn(provider.id); live.current = f.id; setShown(false); setFlow(f); }
+    try { const f = await api.startProviderSignIn(provider.id); live.current = f.id; setShown(false); setCopied(false); setFlow(f); }
     catch (e) {
       if (e instanceof ApiError && e.code === "signin_in_progress") setWaitingElsewhere(true);
       else fail(e);
@@ -105,21 +106,34 @@ function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut }: { api: Api; p
   }
   async function copy() {
     if (!flow) return;
-    try { await navigator.clipboard.writeText(flow.userCode); setShown(true); } catch { setShown(true); }
+    try { await navigator.clipboard.writeText(flow.userCode); setCopied(true); } catch { setShown(true); } // can't copy: show it to type
+  }
+
+  // Copy the code and open OpenAI's code page in one tap: the window opens in the click itself (a popup blocker allows that),
+  // and the copy runs alongside. The owner's report: "how am I supposed to use that 8 char string?"
+  function go() {
+    if (!flow) return;
+    void navigator.clipboard?.writeText(flow.userCode).then(() => setCopied(true), () => setShown(true));
+    window.open(flow.verificationUrl, "_blank", "noopener,noreferrer");
   }
 
   if (flow && isOpenAISignInUrl(flow.verificationUrl)) {
     return (
-      <div className="provider-signin" data-testid={`provider-signin-flow-${provider.id}`}>
+      <div className="provider-signin openai-signin" data-testid={`provider-signin-flow-${provider.id}`}>
+        <p className="provider-step-lead">Sign in to OpenAI with this one-time code. It works until {timeOf(flow.expiresAt)}.</p>
+        <p className="provider-code-row">
+          <code className="provider-code" data-testid={`provider-signin-code-${provider.id}`} aria-label={shown ? undefined : "Code hidden"}>{shown ? flow.userCode : "••••-•••••"}</code>
+          <button type="button" className="link" data-testid={`provider-signin-show-${provider.id}`} onClick={() => setShown((s) => !s)}>{shown ? "Hide code" : "Show code"}</button>
+        </p>
+        <div className="row"><button type="button" className="primary" data-testid={`provider-signin-go-${provider.id}`} onClick={go}>Copy code and open OpenAI</button></div>
         <ol>
-          <li>Open <a href={flow.verificationUrl} target="_blank" rel="noopener noreferrer" data-testid={`provider-signin-link-${provider.id}`}>OpenAI's sign-in page</a> on any device and sign in with your ChatGPT account.</li>
-          <li>Enter this code there:{" "}
-            <code className="provider-code" data-testid={`provider-signin-code-${provider.id}`} aria-label={shown ? undefined : "Code hidden"}>{shown ? flow.userCode : "••••-•••••"}</code>{" "}
-            <button type="button" className="link" data-testid={`provider-signin-show-${provider.id}`} onClick={() => setShown((s) => !s)}>{shown ? "Hide" : "Show"}</button>{" "}
-            <button type="button" className="link" data-testid={`provider-signin-copy-${provider.id}`} onClick={() => void copy()}>Copy</button>
-          </li>
+          <li>On the OpenAI page, sign in with your ChatGPT account if it asks.</li>
+          <li>OpenAI then asks for a code: paste it there (the blue button copies it) and confirm.</li>
+          <li>Come back here. This card says <strong>Signed in</strong> by itself.</li>
         </ol>
-        <p className="admin-sub" role="status" data-testid={`provider-signin-waiting-${provider.id}`}>Waiting for you to finish on OpenAI's page. The code works until {timeOf(flow.expiresAt)}. Keep this page open.</p>
+        <p className="admin-sub">On another device? Open <a href={flow.verificationUrl} target="_blank" rel="noopener noreferrer" data-testid={`provider-signin-link-${provider.id}`}>{flow.verificationUrl.replace(/^https:\/\//, "")}</a> there and type the code.{" "}
+          <button type="button" className="link" data-testid={`provider-signin-copy-${provider.id}`} onClick={() => void copy()}>{copied ? "Copied" : "Copy code"}</button></p>
+        <p className="admin-sub" role="status" data-testid={`provider-signin-waiting-${provider.id}`}>Waiting for OpenAI. Keep this page open.</p>
         <button type="button" data-testid={`provider-signin-cancel-${provider.id}`} onClick={() => void cancel()}>Cancel</button>
       </div>
     );
@@ -156,8 +170,6 @@ export function ClaudeTokenSignIn({ api, onSignedIn, onSignedOut, onNeedTwoFacto
   const [needs2fa, setNeeds2fa] = useState(false);
   const wipe = useCallback(() => { clearSecret(field); setFilled(false); }, []);
   const close = useCallback(() => { wipe(); setOpen(false); setError(undefined); }, [wipe]);
-  // Leaving the page empties the field too (it is the only place the token is held).
-  useEffect(() => () => clearSecret(field), []);
 
   async function send() {
     const pasted = field.current?.value ?? "";

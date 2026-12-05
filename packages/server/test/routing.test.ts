@@ -209,12 +209,13 @@ describe("rooms", () => {
     expect(who().sort()).toEqual(["ada", "bo", "cy"]);
     expect(calls[0]!.prompt).toContain("nobody asked you directly"); // not asked by name
   });
-  it("an agent's @mention wakes the other agent, which answers; replies that ask nobody end the chain", async () => {
+  it("an agent's @mention wakes the other agent, which answers and wakes the asker (Test Room fix); replies that ask nobody end the chain", async () => {
     const { room } = world();
-    script = ({ agentId }) => (agentId === "ada" ? "@Bo can you check the numbers?" : "numbers look fine");
+    let adaTurns = 0;
+    script = ({ agentId }) => (agentId === "ada" ? (++adaTurns === 1 ? "@Bo can you check the numbers?" : "NO_REPLY") : "numbers look fine");
     owner(room.id, "Ada, find out about the numbers"); await router.idle();
     expect(texts(room.id)).toEqual(["Owner: Ada, find out about the numbers", "Ada: @Bo can you check the numbers?", "Bo: numbers look fine"]);
-    expect(who()).toEqual(["ada", "bo"]);
+    expect(who()).toEqual(["ada", "bo", "ada"]);
   });
   it("an agent that is only mentioned in passing is not woken", async () => {
     const { room } = world();
@@ -382,7 +383,7 @@ describe("loop guard", () => {
 // is exactly NO_REPLY or a bare acknowledgement; (3) the loop guard still ends a chain, with one notice that says how to go on.
 // `it.fails` marks behaviour the fix adds: each passes today because it fails, and the fix must turn it into `it`.
 describe("wake rules (Test Room bug)", () => {
-  it.fails("the turn note tells agents that only @name (or a leading 'name,') wakes another agent", () => {
+  it("the turn note tells agents that only @name (or a leading 'name,') wakes another agent", () => {
     for (const kind of ["room", "agent-pair"] as const) {
       const n = wakeNote({ agentName: "Ada", conversationTitle: "Team", kind, asked: true });
       expect(n).toMatch(/@name/);
@@ -395,7 +396,7 @@ describe("wake rules (Test Room bug)", () => {
     owner(room.id, "Bo, start"); await router.idle();
     expect(who()).toEqual(["bo"]);
   });
-  it.fails("a reply wakes the agent that asked: Ada @-asks Bo, Bo answers 'Hi Ada! ... your turn' without @, and Ada is woken", async () => {
+  it("a reply wakes the agent that asked: Ada @-asks Bo, Bo answers 'Hi Ada! ... your turn' without @, and Ada is woken", async () => {
     const { room } = world();
     let adaTurns = 0;
     script = ({ agentId }) => {
@@ -429,7 +430,7 @@ describe("wake rules (Test Room bug)", () => {
     owner(room.id, "Ada, the number?"); await router.idle();
     expect(texts(room.id)).toContain("Ada: If you have nothing to add, reply NO_REPLY. My answer: 42");
   });
-  it.fails("a two-agent back-and-forth without @ runs until the loop guard (12), with one notice that says how to continue", async () => {
+  it("a two-agent back-and-forth without @ runs until the loop guard (12), with one notice that says how to continue", async () => {
     const { room } = world();
     let first = true;
     script = ({ agentId }) => {
@@ -462,7 +463,7 @@ describe("send_message tool", () => {
     const { ada, bo, room } = world();
     const other = store.createRoom({ title: "Secret", agentIds: [bo.id] });
     if (other === "no-agent") throw new Error("room");
-    script = ({ agentId, prompt }) => agentId === "ada"
+    script = ({ agentId, prompt }) => agentId === "ada" && prompt.includes("send Bo a ping")
       ? { text: "NO_REPLY", tools: [["send_message", { conversationId: room.id, text: "@Bo ping from a tool" }], ["send_message", { conversationId: other.id, text: "leak" }]] }
       : prompt.includes("ping from a tool") ? "pong" : "NO_REPLY";
     owner(ada.dmId, "send Bo a ping"); await router.idle();
@@ -512,6 +513,9 @@ describe("agent-to-agent DM (send_message {to}, spec 01)", () => {
     await expect(asAda(false)("send_message", { to: ext.name, text: "x" })).rejects.toThrow("no agent with that name");
     await expect(asAda(false)("send_message", { conversationId: ada.dmId, to: "Bo", text: "x" })).rejects.toThrow(/exactly one/);
     await expect(asAda(false)("send_message", { text: "x" })).rejects.toThrow(/exactly one/);
+    expect(await asAda(true)("send_message", { to: "Owner", text: "tainted note to my owner" })).toBe("sent"); // own DM: allowed, marked tainted
+    expect(texts(ada.dmId)).toContain("Ada: tainted note to my owner");
+    expect(store.messages(ada.dmId, {})!.at(-1)!.tainted).toBe(true);
     expect(store.retire(bo.id)).toBe(true);
     await expect(asAda(false)("send_message", { to: "Bo", text: "x" })).rejects.toThrow("no agent with that name");
     expect(pairOf()).toHaveLength(0);
@@ -522,7 +526,7 @@ describe("agent-to-agent DM (send_message {to}, spec 01)", () => {
       ? { text: "asked Bo", tools: [["send_message", { to: "Bo", text: "colour?" }]] }
       : agentId === "bo" && prompt.includes("colour?") && prompt.includes("You were asked something") ? "teal"
       : agentId === "ada" && prompt.includes("teal") && prompt.includes("You were asked something")
-        ? { text: "thanks!", tools: [["send_message", { conversationId: ada.dmId, text: "Bo says teal" }]] }
+        ? { text: "thanks!", tools: [["send_message", { to: "owner", text: "Bo says teal" }]] }
       : prompt.includes("nobody asked you directly") ? "NO_REPLY" : "chatter";
     owner(ada.dmId, "start"); await router.idle();
     const id = pairOf()[0]!.id;
@@ -530,7 +534,7 @@ describe("agent-to-agent DM (send_message {to}, spec 01)", () => {
     expect(texts(ada.dmId)).toContain("Ada: Bo says teal"); // the answer reached the owner
     const pairTurns = calls.filter((c) => c.prompt.includes("your chat with another agent"));
     expect(pairTurns.map((c) => [c.agentId, c.prompt.includes("You were asked something")])).toEqual([["bo", true], ["ada", true], ["bo", false]]);
-    expect(pairTurns[0]!.prompt).toContain("use send_message to your direct message with the owner");
+    expect(pairTurns[0]!.prompt).toContain("use send_message with to \"owner\"");
   });
   it("stops a ping-pong at the agent-pair loop limit", async () => {
     const { ada } = world(); withPairs();
@@ -1050,5 +1054,51 @@ describe("stop (web-ui design §8.4, spec 01.9)", () => {
   it("returns false when nothing was running", () => {
     world();
     expect(router.stop("ada")).toBe(false);
+  });
+});
+
+// Owner's report (2026-12-05): "I registered an OpenAI agent, and it does not talk back at all." An agent asked in its owner DM
+// must answer or say why it can't; a turn that ends with no output and no error must not be silent.
+describe("a turn never ends silently in the owner DM (OpenAI agent bug)", () => {
+  const agent = () => store.createAgent({ name: "Oz", providerId: "scripted", model: "m" });
+  const system = (cid: string) => (store.messages(cid, {}) ?? []).filter((m) => m.senderRole === "system").map((m) => m.text);
+  const replies = (cid: string, id: string) => (store.messages(cid, {}) ?? []).filter((m) => m.senderId === id).map((m) => m.text);
+
+  it("signed in: the agent's answer is posted", async () => {
+    const oz = agent(); script = () => "Hello! How can I help?";
+    owner(oz.dmId, "hi"); await router.idle();
+    expect(replies(oz.dmId, oz.id)).toEqual(["Hello! How can I help?"]);
+    expect(system(oz.dmId)).toEqual([]);
+  });
+
+  it("not signed in: no turn runs, and one visible notice says the provider isn't signed in", async () => {
+    const oz = agent(); providerLogin = "missing";
+    owner(oz.dmId, "hi"); await router.idle();
+    expect(calls).toEqual([]);
+    expect(system(oz.dmId)).toEqual([expect.stringMatching(/Oz cannot answer: .*not signed in/)]);
+  });
+
+  it("the provider refuses mid-turn (e.g. an expired login): one visible notice, no silent end", async () => {
+    const oz = agent(); script = () => new Error("401 Unauthorized: token expired");
+    owner(oz.dmId, "hi"); await router.idle();
+    expect(replies(oz.dmId, oz.id)).toEqual([]);
+    expect(system(oz.dmId)).toEqual([expect.stringMatching(/Oz could not answer/)]);
+    expect(system(oz.dmId).join("\n")).not.toContain("token expired"); // the provider's own text is not shown
+  });
+
+  // Today an empty answer posts nothing at all, which is exactly what the owner saw. The fix turns this into a plain `it`.
+  it.fails("asked in its owner DM, a turn that ends with no text and no error posts a visible notice", async () => {
+    const oz = agent(); script = () => "";
+    owner(oz.dmId, "hi"); await router.idle();
+    expect(calls).toHaveLength(1);
+    expect(replies(oz.dmId, oz.id)).toEqual([]);
+    expect(system(oz.dmId)).toEqual([expect.stringMatching(/Oz .*(no answer|didn't answer|could not answer)/i)]);
+  });
+
+  it("an exact NO_REPLY in the owner DM stays silent (an agent may choose not to answer)", async () => {
+    const oz = agent(); script = () => "NO_REPLY";
+    owner(oz.dmId, "thanks"); await router.idle();
+    expect(replies(oz.dmId, oz.id)).toEqual([]);
+    expect(system(oz.dmId)).toEqual([]);
   });
 });

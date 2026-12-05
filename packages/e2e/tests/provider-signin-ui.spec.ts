@@ -118,6 +118,8 @@ test("sign in with ChatGPT from Settings: masked code, OpenAI's link, signed in 
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
   expect(await page.getByTestId("provider-signin-link-openai").getAttribute("href")).toBe(LINK); // never the test issuer
   expect(await page.getByTestId("provider-signin-link-openai").getAttribute("rel")).toContain("noreferrer");
+  await expect(page.getByTestId("provider-signin-flow-openai")).toContainText("OpenAI then asks for a code: paste it there");
+  await page.getByTestId("provider-signin-flow-openai").screenshot({ path: test.info().outputPath("openai-card.png") });
   await page.getByTestId("provider-signin-show-openai").click();
   await expect(page.getByTestId("provider-signin-code-openai")).toHaveText(code);
   await page.getByTestId("provider-signin-show-openai").click();

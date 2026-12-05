@@ -178,3 +178,14 @@ describe("Claude sign-out asks first (commander, QA on #115)", () => {
     expect(await screen.findByTestId("provider-state-claude")).toHaveTextContent("Not signed in");
   });
 });
+
+describe("Claude token card, leaving", () => {
+  it("empties the field when the card goes away", () => {
+    const api = { saveClaudeToken: vi.fn() } as unknown as Api;
+    const { unmount } = render(<ClaudeTokenSignIn api={api} onSignedIn={() => undefined} onSignedOut={() => undefined} startOpen />);
+    const f = screen.getByTestId("claude-token") as HTMLInputElement;
+    fireEvent.change(f, { target: { value: TOKEN } });
+    unmount();
+    expect(f.value).toBe("");
+  });
+});
