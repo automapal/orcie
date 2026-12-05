@@ -55,7 +55,8 @@ export function runExec(args: unknown, opts: { cwd: string; env?: NodeJS.Process
       // Whatever the command left running in its group goes with it.
       if (pid !== undefined) { killGroup(pid); live.delete(pid); }
       if (err) return resolve({ text: `could not run: ${err.message}`, isError: true });
-      const tail = `${cut ? `\n[output cut at ${max} bytes]` : ""}${timedOut ? `\n[stopped after ${t} s]` : ""}\n[exit ${code ?? "killed"}]`;
+      const reaperNote = opts.reaper && code === 126 ? "\n[some processes it started could not be stopped]" : opts.reaper && code === 143 && !timedOut ? "\n[stopped by the platform]" : "";
+      const tail = `${cut ? `\n[output cut at ${max} bytes]` : ""}${timedOut ? `\n[stopped after ${t} s]` : ""}${reaperNote}\n[exit ${code ?? "killed"}]`;
       resolve({ text: out + tail, isError: timedOut || code !== 0 });
     };
     child.on("error", (e) => done(null, e));

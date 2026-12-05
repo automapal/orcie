@@ -66,6 +66,13 @@ describe.skipIf(!REAPER)("exec under exec-reaper", () => {
     const t = await runR("setsid sleep 30", 1);
     expect(t.text).toContain("[stopped after 1 s]");
   });
+  it("a stop signal is not reported as a timeout (QA on fc9dd16)", async () => {
+    const { spawn } = await import("node:child_process");
+    const p = spawn(REAPER!, ["30", "sleep 30"], { stdio: "ignore" });
+    await new Promise((res) => setTimeout(res, 300));
+    const code = await new Promise((res) => { p.on("exit", (c) => res(c)); p.kill("SIGTERM"); });
+    expect(code).toBe(143);
+  });
   it("sweeps a fork loop", async () => {
     const r = await runR("(while :; do setsid sleep 7777 & done) >/dev/null 2>&1 & sleep 0.3; echo forkloop", 3);
     expect(r.text).toContain("forkloop");

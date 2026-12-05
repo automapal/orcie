@@ -4,7 +4,8 @@
 // fork included, is re-parented to it rather than to init. It runs `/bin/sh -c <command>` with stdin on /dev/null. When sh
 // exits, at the timeout, on SIGTERM/SIGINT/SIGHUP, or when its own parent (the MCP server) dies (PR_SET_PDEATHSIG), it
 // sweeps: every descendant found through /proc is stopped, then killed, and reaped, repeated until none is left, so a fork
-// loop can't outrun it. Exit status: sh's, or 124 on timeout, 125 if it could not start. No privileges needed.
+// loop can't outrun it. Exit status: sh's; 124 on timeout; 143 when stopped by a signal or its parent's death; 125 if it
+// could not start; 126 if the sweep could not stop everything (never reported as a clean exit). No privileges needed.
 //
 //   exec-reaper --wrap <program> [args...]
 // The second layer (QA on fc9dd16): the MCP server runs under this, so if a per-call reaper is itself SIGKILLed mid-call
@@ -25,8 +26,8 @@
 #include <unistd.h>
 
 #define MAXP 65536
-static volatile sig_atomic_t stop_req = 0;
-static void on_sig(int s) { (void)s; stop_req = 1; }
+static volatile sig_atomic_t stop_req = 0, alarm_hit = 0;
+static void on_sig(int s) { if (s == SIGALRM) alarm_hit = 1; stop_req = 1; }
 
 static int ppid_of(int pid) {
   char path[64], buf[512];
@@ -71,17 +72,19 @@ static int descendants(int self, int *out) {
   return k;
 }
 
-static void sweep(int self) {
+// Returns 0 once nothing is left below `self`, -1 if it gave up (round limit, or /proc unreadable).
+static int sweep(int self) {
   static int ds[MAXP];
   for (int round = 0; round < 1000; round++) {
     int k = descendants(self, ds);
-    if (k <= 0) { while (waitpid(-1, NULL, WNOHANG) > 0) {} if (k == 0) return; }
+    if (k <= 0) { while (waitpid(-1, NULL, WNOHANG) > 0) {} if (k == 0) return 0; return -1; }
     for (int i = 0; i < k; i++) kill(ds[i], SIGSTOP);
     for (int i = 0; i < k; i++) kill(ds[i], SIGKILL);
     struct timespec ts = {0, 2000000};
     nanosleep(&ts, NULL);
     while (waitpid(-1, NULL, WNOHANG) > 0) {}
   }
+  return -1;
 }
 
 // Kill `root` and everything below it, repeating until none is left.
@@ -139,17 +142,19 @@ static int wrap(char **prog) {
     nanosleep(&ts, NULL);
   }
   if (code < 0) kill(main_pid, SIGTERM);
-  sweep(self);
+  if (sweep(self) != 0) { fprintf(stderr, "exec-reaper: could not stop every process\n"); return 126; }
   return code < 0 ? 143 : code;
 }
 
 int main(int argc, char **argv) {
+  // The parent before any prctl: if it changes later, the parent died (pid 1 or a subreaper above took this process).
+  pid_t parent = getppid();
   if (argc >= 3 && strcmp(argv[1], "--wrap") == 0) {
     if (prctl(PR_SET_CHILD_SUBREAPER, 1) != 0) { perror("PR_SET_CHILD_SUBREAPER"); return 125; }
     struct sigaction wa; memset(&wa, 0, sizeof wa); wa.sa_handler = on_sig;
     sigaction(SIGTERM, &wa, NULL); sigaction(SIGINT, &wa, NULL); sigaction(SIGHUP, &wa, NULL);
     prctl(PR_SET_PDEATHSIG, SIGTERM);
-    if (getppid() == 1) return 125;
+    if (getppid() != parent) return 125;
     return wrap(argv + 2);
   }
   if (argc != 3) { fprintf(stderr, "usage: exec-reaper <timeout-seconds> <command>\n"); return 125; }
@@ -159,7 +164,7 @@ int main(int argc, char **argv) {
   struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_handler = on_sig;
   sigaction(SIGTERM, &sa, NULL); sigaction(SIGINT, &sa, NULL); sigaction(SIGHUP, &sa, NULL); sigaction(SIGALRM, &sa, NULL);
   prctl(PR_SET_PDEATHSIG, SIGTERM);
-  if (getppid() == 1) return 125; // the parent is already gone
+  if (getppid() != parent) return 125; // the parent is already gone
   int self = getpid();
   pid_t sh = fork();
   if (sh < 0) { perror("fork"); return 125; }
@@ -175,10 +180,11 @@ int main(int argc, char **argv) {
   for (;;) {
     pid_t w = waitpid(-1, &status, 0);
     if (w == sh) { code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status); break; }
-    if (w < 0 && errno == EINTR && stop_req) { timed = 1; break; }
+    if (w < 0 && errno == EINTR && stop_req) { timed = alarm_hit ? 1 : 2; break; }
     if (w < 0 && errno == ECHILD) break;
   }
-  sweep(self);
-  if (timed) return 124;
+  if (sweep(self) != 0) { fprintf(stderr, "exec-reaper: could not stop every process\n"); return 126; }
+  if (timed == 1) return 124; // the timeout
+  if (timed == 2) return 143; // stopped: SIGTERM, SIGINT or SIGHUP, or the parent died
   return code < 0 ? 125 : code;
 }
