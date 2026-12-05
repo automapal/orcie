@@ -23,7 +23,7 @@ const letters = () => Array.from({ length: 6 }, () => String.fromCharCode(97 + M
 const freePort = () => new Promise<number>((res, rej) => { const s = net.createServer(); s.once("error", rej); s.listen(0, "127.0.0.1", () => { const p = (s.address() as net.AddressInfo).port; s.close(() => res(p)); }); });
 
 interface Turn { agentId: string; prompt: string; toolResults: Array<{ name: string; ok: boolean; out: string }> }
-interface Msg { seq: number; senderId: string; senderRole: string; text: string }
+interface Msg { seq: number; senderId: string; senderRole: string; text: string; tainted?: boolean }
 
 class Client {
   cookie = ""; csrf = "";
@@ -178,7 +178,7 @@ test.describe("G4: a turn cut by a restart is retried (scenarios 5, 38)", () => 
     await expect.poll(async () => replies(await c.messages(a.dmId), a.id).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
   });
 
-  test("taint: a turn that was tainted when it was cut is still tainted on retry (a gated tool is refused)", async () => {
+  test("taint: a turn that was tainted when it was cut is still tainted on retry (its reply is stored tainted)", async () => {
     test.fail(true, PENDING);
     let c = await s.start();
     const a = (await c.req("POST", "/api/agents", { name: `Rt${letters()}`, providerId: "fake", web: true })).json as { id: string; dmId: string };
@@ -188,19 +188,18 @@ test.describe("G4: a turn cut by a restart is retried (scenarios 5, 38)", () => 
     ] }] })).status).toBe(200);
     await s.release(c); // the hold, not the gate, keeps this turn in flight
     expect((await c.post(a.dmId, `read the news ${letters()}`)).status).toBe(201);
-    await expect.poll(async () => (await s.turns(c)).filter((t) => t.agentId === a.id).length, { timeout: 15_000 }).toBe(1);
-    await new Promise((r) => setTimeout(r, 500)); // the WebFetch event is handled before the hold
+    await expect.poll(async () => (await s.turns(c)).find((t) => t.agentId === a.id)?.toolResults.length ?? 0, { timeout: 15_000 }).toBe(1);
+    expect((await s.turns(c)).find((t) => t.agentId === a.id)!.toolResults[0], "the cut attempt really read the web").toMatchObject({ name: "WebFetch", ok: true });
     await s.kill();
 
+    // The retry runs the fake's default reply (its script is read when the turn starts, during start-up). That reply has no web
+    // read of its own, so it is stored tainted only if the taint of the cut attempt was kept. A gated tool refused on retry is
+    // the unit test's part (G4, #63).
     c = await s.start();
-    // Script the retry before opening the gate: it tries a gated tool.
-    expect((await s.control(c, "POST", "/api/test/script", { replies: [{ text: "noted", tools: [{ name: "remember", args: { text: "from the retry" } }] }] })).status).toBe(200);
     await expect.poll(async () => (await s.turns(c)).filter((t) => t.agentId === a.id).length, { timeout: 20_000 }).toBe(1);
     await s.release(c);
-    await expect.poll(async () => (await s.turns(c)).find((t) => t.agentId === a.id)?.toolResults.length ?? 0, { timeout: 15_000 }).toBe(1);
-    const r = (await s.turns(c)).find((t) => t.agentId === a.id)!.toolResults[0]!;
-    expect(r.name).toBe("remember");
-    expect(r.ok, "the retried turn is still tainted, so remember is refused").toBe(false);
+    await expect.poll(async () => replies(await c.messages(a.dmId), a.id).length, { timeout: 15_000 }).toBe(1);
+    expect(replies(await c.messages(a.dmId), a.id)[0]!.tainted, "the retried reply is stored tainted").toBe(true);
   });
 
   test("no duplicates: a post made by the cut attempt is not posted again by the retry, but a later turn's same text still posts", async () => {
