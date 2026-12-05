@@ -397,12 +397,12 @@ describe("D48: moving this install's containers out of the old shared namespace"
 describe("browser sidecar AppArmor check (D58(d))", () => {
   const browser = { image: "orcie-browser:1", storageDir: "/srv/browser/alice", seccompProfile: "/opt/x/chromium.json" };
   const sc = `${containerName("default", "alice")}-browser`;
-  interface Sidecar { id: string; startedAt: string; running: boolean }
+  interface Sidecar { id: string; startedAt: string; running: boolean; exitCode?: number }
   /**
    * A Docker whose sidecar reads `profile` (or whose exec fails when undefined); `existing` is a sidecar already running.
    * `o.rm`/`o.kill`: exit codes for removing the sidecar; `o.exitsAtStart`: a new sidecar is not running when inspected.
    */
-  function engine(profile: (n: number) => string | undefined, existing?: Partial<Sidecar> & { id: string }, o: { rm?: number; kill?: number; exitsAtStart?: boolean } = {}) {
+  function engine(profile: (n: number) => string | undefined, existing?: Partial<Sidecar> & { id: string }, o: { rm?: number; kill?: number; exitsAtStart?: boolean; exitCode?: number; crashOnRead?: number } = {}) {
     const calls: string[][] = [];
     let sidecar: Sidecar | undefined = existing ? { startedAt: "2026-12-05T09:00:00Z", running: true, ...existing } : undefined;
     let made = 0, reads = 0;
@@ -414,17 +414,21 @@ describe("browser sidecar AppArmor check (D58(d))", () => {
         if (String(a.at(-1)).endsWith("-browser")) {
           if (!sidecar) return out("", 1);
           const j = JSON.parse(inspectJson(sidecar.running, "sha256:bbb"));
-          return out(JSON.stringify({ ...j, Id: sidecar.id, State: { Running: sidecar.running, StartedAt: sidecar.startedAt } }));
+          return out(JSON.stringify({ ...j, Id: sidecar.id, State: { Running: sidecar.running, StartedAt: sidecar.startedAt, ...(sidecar.exitCode !== undefined ? { ExitCode: sidecar.exitCode } : {}) } }));
         }
         return out(inspectJson(true, "sha256:aaa"));
       }
       if (a[0] === "image") return out(a.at(-1) === "orcie-browser:1" ? "sha256:bbb\n" : "sha256:aaa\n");
       if (a[0] === "network") return a[1] === "inspect" ? out(`true default\n`) : out();
       if (a[0] === "volume") return out();
-      if (a[0] === "run" && a.includes("orcie-browser:1") && !a.includes("/app/src/egress.mjs")) { sidecar = { id: `c${++made}`, startedAt: `2026-12-05T10:00:0${made}Z`, running: !o.exitsAtStart }; return out(); }
+      if (a[0] === "run" && a.includes("orcie-browser:1") && !a.includes("/app/src/egress.mjs")) { sidecar = { id: `c${++made}`, startedAt: `2026-12-05T10:00:0${made}Z`, running: !o.exitsAtStart, ...(o.exitsAtStart && o.exitCode !== undefined ? { exitCode: o.exitCode } : {}) }; return out(); }
       if (a[0] === "rm" && isSidecar(a.at(-1))) { if (o.rm) return out("", o.rm); sidecar = undefined; return out(); }
       if (a[0] === "kill" && isSidecar(a.at(-1))) { if (o.kill) return out("", o.kill); if (sidecar) sidecar.running = false; return out(); }
-      if (a[0] === "exec" && a.at(-1) === "/proc/1/attr/current") { const p = profile(reads++); return p === undefined ? out("", 1) : out(p); }
+      if (a[0] === "exec" && a.at(-1) === "/proc/1/attr/current") {
+        // The read races a crash: the sidecar dies while it is read, and the read fails.
+        if (o.crashOnRead !== undefined && sidecar) { sidecar.running = false; sidecar.exitCode = o.crashOnRead; reads++; return out("", 1); }
+        const p = profile(reads++); return p === undefined ? out("", 1) : out(p);
+      }
       return out();
     };
     return { exec, calls, restart: (at: string) => { if (sidecar) sidecar.startedAt = at; } };
@@ -462,6 +466,26 @@ describe("browser sidecar AppArmor check (D58(d))", () => {
     expect(e.calls).toContainEqual(["rm", "--force", "c1"]);
     expect(reads(e.calls)).toHaveLength(0);
     expect(runs(e.calls).map((c) => c.at(-1))).toEqual(["orcie-browser:1", "orcie-agent:1"]);
+  });
+  it("classifies an exited sidecar by its exit code: the entrypoint's 78 is wrong_profile, any other exit is browser_start_failed", async () => {
+    for (const [exitCode, code] of [[78, "wrong_profile"], [1, "browser_start_failed"], [139, "browser_start_failed"]] as const) {
+      const e = engine(() => `${BROWSER_APPARMOR_CURRENT}\n`, undefined, { exitsAtStart: true, exitCode });
+      const info = await createDockerRuntime({ workspaceId: "default", exec: e.exec }).ensure({ ...spec, browser });
+      expect(info.browserOff?.code, String(exitCode)).toBe(code);
+      expect(reads(e.calls)).toHaveLength(0);
+    }
+  });
+  it("a sidecar that crashes while its profile is read is browser_start_failed, not wrong_profile (commander's real-Docker run on #96)", async () => {
+    const e = engine(() => undefined, undefined, { crashOnRead: 1 });
+    const info = await createDockerRuntime({ workspaceId: "default", exec: e.exec }).ensure({ ...spec, browser });
+    expect(info.browserOff).toEqual({ code: "browser_start_failed", removal: "removed" });
+    expect(runs(e.calls).map((c) => c.at(-1))).toEqual(["orcie-browser:1", "orcie-agent:1"]); // the agent still starts
+    // A failed read, then exit 78 on the re-inspect: the entrypoint refused, so wrong_profile (QA).
+    const g = engine(() => undefined, undefined, { crashOnRead: 78 });
+    expect((await createDockerRuntime({ workspaceId: "default", exec: g.exec }).ensure({ ...spec, browser })).browserOff?.code).toBe("wrong_profile");
+    // A failed read while the sidecar is still running stays wrong_profile.
+    const f = engine(() => undefined);
+    expect((await createDockerRuntime({ workspaceId: "default", exec: f.exec }).ensure({ ...spec, browser })).browserOff?.code).toBe("wrong_profile");
   });
   it("starts the browser when the profile reads exactly orcie-browser (enforce), with or without a trailing NUL", async () => {
     for (const ok of [`${BROWSER_APPARMOR_CURRENT}\n`, `${BROWSER_APPARMOR_CURRENT}\0\n`, BROWSER_APPARMOR_CURRENT]) {

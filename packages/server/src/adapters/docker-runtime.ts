@@ -84,6 +84,8 @@ export const BROWSER_APPARMOR_CURRENT = `${BROWSER_APPARMOR} (enforce)`;
  */
 export type SidecarRemoval = "removed" | "killed" | "kill_failed";
 /** D58(d): the browser sidecar is not under its AppArmor profile; the sidecar is removed and the browser and its view stay off. */
+/** The exit code of the sidecar's entrypoint when its own profile check fails (packages/browser/src/main.mjs). */
+export const WRONG_PROFILE_EXIT = 78;
 export class WrongProfileError extends Error {
   readonly code = "wrong_profile";
   constructor(readonly removal: SidecarRemoval) {
@@ -123,7 +125,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
   };
 
   type Inspected = {
-    Id?: string; State?: { Running?: boolean; StartedAt?: string }; Config?: { Image?: string; Labels?: Record<string, string> | null }; Image?: string;
+    Id?: string; State?: { Running?: boolean; Restarting?: boolean; StartedAt?: string; ExitCode?: number }; Config?: { Image?: string; Labels?: Record<string, string> | null }; Image?: string;
     NetworkSettings?: { Ports?: Record<string, Array<{ HostIp?: string; HostPort?: string }> | null> };
   };
   /** The container with this agent's name: ours (labelled for this workspace), foreign (same name, not ours) or absent. */
@@ -242,11 +244,22 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     // D58(d): fail closed. The image's entrypoint refuses to start Chromium unless it reads its own profile (the first layer);
     // this outside read is the second. Not running: a start failure, not a profile problem. Running but not under the profile:
     // removed at once, and the start fails with wrong_profile.
+    // A sidecar that has exited is classified by its exit code: 78 is the entrypoint's own profile refusal (wrong_profile); any
+    // other exit is a crash (browser_start_failed). A failed read is checked again the same way, because the read can race a
+    // crash: the commander's real-Docker run on #96 saw an immediate crash reported as wrong_profile.
+    const gone = async (j: Inspected | undefined) => {
+      const removal = j ? await removeSidecar(j.Id ?? sc, j.Id) : "removed";
+      throw j?.State?.ExitCode === WRONG_PROFILE_EXIT ? new WrongProfileError(removal) : new BrowserStartFailedError(removal);
+    };
+    // Restarting counts as not running (QA): it exited and Docker is starting it again.
+    const up = (j: Inspected) => j.State?.Running === true && j.State?.Restarting !== true;
     const started = await lookup(spec.agentId, "-browser");
-    if (started.kind !== "ours" || started.j.State?.Running !== true) {
-      throw new BrowserStartFailedError(started.kind === "ours" ? await removeSidecar(started.j.Id ?? sc, started.j.Id) : "removed");
+    if (started.kind !== "ours" || !up(started.j)) return gone(started.kind === "ours" ? started.j : undefined);
+    if (!await sidecarConfined(started.j)) {
+      const again = await lookup(spec.agentId, "-browser");
+      if (again.kind !== "ours" || !up(again.j) || again.j.Id !== started.j.Id) return gone(again.kind === "ours" ? again.j : undefined);
+      throw new WrongProfileError(await removeSidecar(started.j.Id ?? sc, started.j.Id));
     }
-    if (!await sidecarConfined(started.j)) throw new WrongProfileError(await removeSidecar(started.j.Id ?? sc, started.j.Id));
   }
   /**
    * The browsers' egress proxy: one hardened container per workspace on the default bridge, joined to every sidecar's internal
