@@ -27,14 +27,14 @@ and add the commit in the same push. Take the next open row in your own area wit
 | People | Public mode (L2.5): `__Host-` cookies, Host/Origin guard, relay-header client address | missing (after L2.3; the tunnel waits on the cloud setup) | orcie-backend-dev |
 | Security | Audit viewer gaps: refused-write rows (`vault.refused`), same 404 for members on every owner-only route | missing (after L2.3) | orcie-backend-dev |
 | Chat | Rooms, DMs, agent-to-agent chats | done | - |
-| Chat | Reply threads | partial (server has `parentSeq`; check the page) | orcie-frontend-dev |
+| Chat | Reply threads | done (ThreadPanel; `thread-panel.test.tsx`, `threads.spec.ts`) | - |
 | Chat | `@name` wakes, mention doesn't, reply wakes the asker, loop guard | done | - |
-| Chat | Per-conversation URLs | partial (check) | orcie-frontend-dev |
-| Chat | Cmd/Ctrl+K search | partial (`/api/search` exists; check the page) | orcie-frontend-dev |
+| Chat | Per-conversation URLs | done (`/c/:id`, `routes.test.ts`, used by `ui-live.spec.ts`) | - |
+| Chat | Cmd/Ctrl+K search | done (quick switcher with message search, a hit opens at its message and thread; `quick-switch.test.tsx`, `u10.test.tsx`; no e2e yet) | - |
 | Chat | Typing indicators, live tool-activity bar | done | - |
 | Memory | Journal, long-term memory, private chat knows what was said elsewhere | done | - |
 | Browser | Live view, take control and hand back, floating window, screenshot fallback, browsing status | done | - |
-| Browser | Floating window: corner resize, remembered position | missing | automapal-frontend-dev |
+| Browser | Floating window: corner resize, remembered position | done (f8c5418: top-left corner, 300 to 960 px, desktop; place and width remembered) | - |
 | Browser | Browser help request (agent asks the owner to take over) | missing | automapal-backend-dev, automapal-frontend-dev |
 | People | Owner sign-in with 2FA | done | - |
 | People | Member accounts, roles, grants (L2.3/L2.4) | in progress | orcie-backend-dev |

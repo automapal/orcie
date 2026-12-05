@@ -32,7 +32,8 @@ class Client {
   constructor(readonly port: number) {}
   get base() { return `http://127.0.0.1:${this.port}`; }
   async req(method: string, route: string, body?: unknown, extra: Record<string, string> = {}) {
-    const headers: Record<string, string> = { ...extra };
+    // A fresh connection per request: a kept-alive socket can outlive a server restart (or race its idle close) and reset.
+    const headers: Record<string, string> = { connection: "close", ...extra };
     if (this.cookie) headers.cookie = this.cookie;
     if (method !== "GET") { headers.origin = this.base; if (this.csrf) headers["x-csrf-token"] = this.csrf; }
     if (body !== undefined) headers["content-type"] = "application/json";
