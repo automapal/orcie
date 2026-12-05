@@ -16,10 +16,16 @@ const ROLE_WORD: Readonly<Record<MessageView["senderRole"], string>> = { owner: 
 const LONG_PRESS_MS = 450;
 
 
-/** A short badge for a download card: the extension ("PDF", "ZIP"), or "FILE". */
-function fileKind(name: string): string {
-  const m = /\.([A-Za-z0-9]{1,4})$/.exec(name);
-  return m ? m[1]!.toUpperCase() : "FILE";
+/**
+ * A short badge for a download card, from the type the server found in the file's bytes (never the name's extension, so a
+ * "report.pdf" the server stored as octet-stream reads FILE). Anything not listed is "FILE".
+ */
+const KIND_OF_TYPE: ReadonlyMap<string, string> = new Map([
+  ["image/png", "PNG"], ["image/jpeg", "JPEG"], ["image/gif", "GIF"], ["image/webp", "WEBP"],
+  ["application/pdf", "PDF"], ["application/zip", "ZIP"], ["application/gzip", "GZ"], ["text/plain", "TXT"],
+]);
+export function fileKind(contentType: string): string {
+  return KIND_OF_TYPE.get(contentType.split(";")[0]!.trim().toLowerCase()) ?? "FILE";
 }
 
 function replyLabel(n: number): string { return n === 1 ? "1 reply" : `${n} replies`; }
@@ -84,7 +90,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
               );
               // Anything else is a download card: what kind of file, its name, its size, and that clicking downloads it.
               const body = <>
-                <span className="file-ic" aria-hidden="true">{fileKind(name)}</span>
+                <span className="file-ic" aria-hidden="true">{fileKind(a.contentType)}</span>
                 <span className="file-meta"><span className="file-name">{name}</span>
                   <span className="post-file-size">{[size, href ? "Download" : "Not available"].filter(Boolean).join(" · ")}</span></span>
               </>;

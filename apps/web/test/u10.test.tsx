@@ -216,3 +216,15 @@ describe("attachment cards", () => {
     expect(bare).toHaveTextContent("FILE");
   });
 });
+
+describe("download card badge (QA on #77)", () => {
+  it("comes from the type the server found in the bytes, never the name's extension", async () => {
+    const { fileKind } = await import("../src/MessageItem");
+    expect(fileKind("application/pdf")).toBe("PDF");
+    expect(fileKind("text/plain; charset=utf-8")).toBe("TXT");
+    expect(fileKind("application/zip")).toBe("ZIP");
+    expect(fileKind("application/octet-stream")).toBe("FILE");
+    expect(fileKind("image/svg+xml")).toBe("FILE");
+    expect(fileKind("")).toBe("FILE");
+  });
+});
