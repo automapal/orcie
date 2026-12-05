@@ -3,6 +3,7 @@
 // its inbox, says when it is working, replies, reads rooms and sends messages. Adapted under D38 from the earlier Orcie private
 // API (inbox, ack, reply, working, per-address lockout) and its host tools (read_room, send_message).
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { keepAlive } from "./keep-alive.js";
 import { isIP } from "node:net";
 import { EXTERNAL_BASE, EXTERNAL_LIMITS, isValidId, type ExternalInboxItem, type ExternalMessage } from "@orcie/contract";
 import type { AuditLog, Clock, ControlStore, DeliveredMessage, DeliveryStore, Store } from "../../ports.js";
@@ -190,6 +191,7 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       try { if (!res.headersSent) { res.writeHead(500, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "internal error" })); } } catch { /* closed */ }
     });
   });
+  keepAlive(server);
   await new Promise<void>((ok, bad) => { server.once("error", bad); server.listen(d.port, d.host, ok); });
   const addr = server.address();
   const port = typeof addr === "object" && addr ? addr.port : d.port;
