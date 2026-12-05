@@ -4,7 +4,7 @@ Purpose: record where each part of this repository came from, for intellectual-p
 
 **New entries (from 2026-12-05, after PR #44):** don't append to this file. Each PR adds its own file under
 `docs/provenance/`, named `YYYY-MM-DD-<branch>.md`, holding the same kind of line as below (date, agent, what, source).
-The record is this file plus every file in that folder, read in name order. That way PRs that land on the same day don't
+The record is this file plus every `YYYY-MM-DD-*.md` file in that folder, read in name order. That way PRs that land on the same day don't
 conflict here. This file is changed only to correct an existing entry.
 
 ## License
