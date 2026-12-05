@@ -38,6 +38,20 @@ test("org chart lists every agent under You and opens the DM on click", async ({
   await expect(card(boss.id).locator(`ul [data-testid="org-node"][data-id="${report.id}"]`)).toBeVisible();
   await expect(card(report.id).getByTestId("org-node").first()).toContainText("team Platform");
   await page.screenshot({ path: test.info().outputPath("org-nested-1280.png"), fullPage: true });
+  // Nothing on a card is cut off, on a desktop or a phone: names and roles wrap, and the chart needs no sideways scroll.
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(card(report.id).getByTestId("org-node").first()).toBeVisible();
+    const cut = await page.evaluate(() => {
+      const org = document.querySelector(".org")!;
+      const clipped = [...document.querySelectorAll(".onode-text b, .onode-text small")]
+        .filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent);
+      return { clipped, overflow: org.scrollWidth > org.clientWidth + 1 };
+    });
+    expect(cut, `org chart at ${width} px`).toEqual({ clipped: [], overflow: false });
+  }
+  await page.screenshot({ path: test.info().outputPath("org-nested-390.png"), fullPage: true });
+  await page.setViewportSize({ width: 1280, height: 800 });
   // And back to You, so the run leaves the data as it found it.
   await card(report.id).getByTestId("org-edit").first().click();
   await page.getByTestId("org-manager").selectOption("");
