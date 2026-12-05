@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { safeHost } from "../domain/activity.js";
-import { anthropicRules, createModelLimiter, proxyModelCall } from "./model-proxy.js";
+import { anthropicRules, createModelLimiter, proxyModelCall, type ModelLimiter, type ModelRules } from "./model-proxy.js";
 import { ProviderTurnError, type AiProvider, type ContainerRuntime, type CredentialStore, type LoginState, type SessionRef, type TurnEvent } from "../ports.js";
 
 export const CLAUDE_PROVIDER_ID = "claude";
@@ -71,99 +71,117 @@ export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
     async checkLogin(): Promise<LoginState> {
       return opts.credentials.get("provider", CLAUDE_PROVIDER_ID) ? "ok" : "missing";
     },
-    runTurn(input) {
-      let resolveSession!: (s: SessionRef) => void; let rejectSession!: (e: unknown) => void;
-      const session = new Promise<SessionRef>((res, rej) => { resolveSession = res; rejectSession = rej; });
-      session.catch(() => {}); // the stream's own error is the one the caller sees
-      async function* events(): AsyncGenerator<TurnEvent> {
-        const abort = new AbortController(); // stops the request when a stream breaks a limit or the caller stops reading
-        // Stop: closing the request makes the agent service kill the CLI in the container, even mid-thought with no line coming.
-        const onStop = () => abort.abort();
-        if (input.signal?.aborted) abort.abort(); else input.signal?.addEventListener("abort", onStop, { once: true });
-        try {
-          const info = await opts.runtime.inspect(input.agentId);
-          if (info.state !== "running" || !info.hostPort) throw new Error("agent container is not running");
-          const token = opts.agentToken(input.agentId);
-          if (!token) throw new Error("agent has no token");
-          const r = await doFetch(`http://127.0.0.1:${info.hostPort}/turn`, {
-            method: "POST",
-            headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-            signal: abort.signal,
-            body: JSON.stringify({ prompt: input.prompt, model: input.model, ...(input.sessionRef ? { sessionId: input.sessionRef.value } : {}), ...(input.system ? { system: input.system } : {}), web: input.web === true, browser: input.browser === true }),
-          });
-          if (!r.ok || !r.body) throw new Error(`agent service answered ${r.status}`);
-          let sessionValue = input.sessionRef?.value;
-          const base = `http://127.0.0.1:${info.hostPort}`;
-          const answer = (id: string, body: { ok: boolean; result?: string; error?: string }) =>
-            doFetch(`${base}/toolresult`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ id, ...body }) }).catch(() => undefined);
-          // D46: a model call runs beside the stream too; it is cut when its CLI gives up or the turn ends.
-          const modelCalls = new Map<string, AbortController>();
-          const runModel = (l: Line) => {
-            const id = String(l["id"]);
-            if (modelCalls.has(id)) return;
-            const ac = new AbortController(); modelCalls.set(id, ac);
-            const signal = AbortSignal.any([abort.signal, ac.signal]);
-            void proxyModelCall({
-              fetch: doFetch, base, agentToken: token, agentId: input.agentId, hiredModel: input.model, limiter,
-              // D46: web search exactly when the agent's web setting is on, read on each call (5165349; taint does not apply).
-              webAllowed: () => (input.webNow ? input.webNow() : input.web === true),
-              credential: () => opts.credentials.get("provider", CLAUDE_PROVIDER_ID),
-              rules: anthropicRules(opts.modelUpstream),
-              ...(opts.modelAudit ? { audit: opts.modelAudit } : {}),
-            }, { id, provider: String(l["provider"]), method: String(l["method"]), path: String(l["path"]), headers: l["headers"], length: l["length"] }, signal)
-              .catch(() => undefined).finally(() => modelCalls.delete(id));
-          };
-          // A tool call runs beside the stream (the CLI waits for the answer while the stream stays open); it is refused unless the caller gave a handler.
-          const runCall = (id: string, name: string, args: unknown) => {
-            if (!input.onToolCall) { void answer(id, { ok: false, error: "tools are not available" }); return; }
-            input.onToolCall(name, args).then((result) => answer(id, { ok: true, result }), (e: unknown) => answer(id, { ok: false, error: e instanceof Error ? e.message.slice(0, 300) : "tool failed" }));
-          };
-          const decoder = new TextDecoder(); let buf = "";
-          const handle = function* (raw: string): Generator<TurnEvent> {
-            let l: Line;
-            try { l = JSON.parse(raw) as Line; } catch { return; }
-            if (l.type === "session") {
-              if (typeof l["id"] !== "string" || !SESSION_ID.test(l["id"])) throw new Error("agent service sent an invalid session id");
-              sessionValue = l["id"];
-            }
-            else if (l.type === "text" && typeof l["text"] === "string") yield { type: "text", text: l["text"] };
-            else if (l.type === "tool" && typeof l["name"] === "string") {
-              const host = safeHost(l["host"]); // re-checked here: the container is not trusted to send only a host
-              yield { type: "tool", name: l["name"], summary: typeof l["summary"] === "string" ? l["summary"] : "", ...(host ? { host } : {}) };
-            }
-            else if (l.type === "usage") yield { type: "usage", inputTokens: Number(l["inputTokens"]) || 0, outputTokens: Number(l["outputTokens"]) || 0 };
-            else if (l.type === "model_request" && typeof l["id"] === "string" && typeof l["path"] === "string" && typeof l["method"] === "string") runModel(l);
-            else if (l.type === "model_cancel" && typeof l["id"] === "string") modelCalls.get(l["id"])?.abort();
-            else if (l.type === "toolcall" && typeof l["id"] === "string" && l["id"].length <= 64 && typeof l["name"] === "string" && l["name"].length <= 40) runCall(l["id"], l["name"], l["args"]);
-            else if (l.type === "error") {
-              const msg = typeof l["message"] === "string" ? l["message"] : "turn failed";
-              throw l["code"] === "model_not_found" ? new ProviderTurnError(msg, "model_not_found") : new Error(msg);
-            }
-          };
-          for await (const chunk of r.body as unknown as AsyncIterable<Uint8Array>) {
-            buf += decoder.decode(chunk, { stream: true });
-            let nl: number;
-            while ((nl = buf.indexOf("\n")) >= 0) {
-              const raw = buf.slice(0, nl); buf = buf.slice(nl + 1);
-              if (Buffer.byteLength(raw) > MAX_LINE_BYTES) throw new Error("agent stream line too large");
-              if (raw) yield* handle(raw);
-            }
-            if (Buffer.byteLength(buf) > MAX_LINE_BYTES) throw new Error("agent stream line too large"); // no newline in sight: stop buffering
-          }
-          if (buf.trim()) yield* handle(buf);
-          if (!sessionValue) throw new Error("turn ended without a session");
-          resolveSession({ providerId: CLAUDE_PROVIDER_ID, value: sessionValue });
-        } catch (e) {
-          abort.abort();
-          rejectSession(e);
-          throw e;
-        } finally {
-          input.signal?.removeEventListener("abort", onStop);
-          abort.abort(); // ended early (return) or done: never leave the request open
-          rejectSession(new Error("turn ended without a session")); // no effect after a resolve
-        }
-      }
-      return Object.assign(events(), { session });
-    },
+    runTurn: (input) => runContainerTurn({ providerId: CLAUDE_PROVIDER_ID, runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, limiter,
+      credential: () => opts.credentials.get("provider", CLAUDE_PROVIDER_ID), rules: anthropicRules(opts.modelUpstream), ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}) }, input),
   };
+}
+
+type TurnInput = Parameters<AiProvider["runTurn"]>[0];
+/** What a turn in an agent container needs; shared by every provider whose CLI runs behind our agent service (Claude, Codex). */
+export interface ContainerTurnDeps {
+  providerId: string;
+  runtime: ContainerRuntime;
+  agentToken(agentId: string): string | undefined;
+  fetch: typeof fetch;
+  /** Per agent, across all its turns. */
+  limiter: ModelLimiter;
+  credential(): string | undefined;
+  rules: ModelRules;
+  modelAudit?(agentId: string, detail: string): void;
+}
+
+/** One turn: POST /turn to the agent's service, then its NDJSON lines (text, tools, usage, tool calls, D46 model calls). */
+export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): ReturnType<AiProvider["runTurn"]> {
+  let resolveSession!: (s: SessionRef) => void; let rejectSession!: (e: unknown) => void;
+  const session = new Promise<SessionRef>((res, rej) => { resolveSession = res; rejectSession = rej; });
+  session.catch(() => {}); // the stream's own error is the one the caller sees
+  async function* events(): AsyncGenerator<TurnEvent> {
+    const abort = new AbortController(); // stops the request when a stream breaks a limit or the caller stops reading
+    // Stop: closing the request makes the agent service kill the CLI in the container, even mid-thought with no line coming.
+    const onStop = () => abort.abort();
+    if (input.signal?.aborted) abort.abort(); else input.signal?.addEventListener("abort", onStop, { once: true });
+    try {
+      const info = await t.runtime.inspect(input.agentId);
+      if (info.state !== "running" || !info.hostPort) throw new Error("agent container is not running");
+      const token = t.agentToken(input.agentId);
+      if (!token) throw new Error("agent has no token");
+      const r = await t.fetch(`http://127.0.0.1:${info.hostPort}/turn`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        signal: abort.signal,
+        body: JSON.stringify({ prompt: input.prompt, model: input.model, ...(input.sessionRef ? { sessionId: input.sessionRef.value } : {}), ...(input.system ? { system: input.system } : {}), web: input.web === true, browser: input.browser === true }),
+      });
+      if (!r.ok || !r.body) throw new Error(`agent service answered ${r.status}`);
+      let sessionValue = input.sessionRef?.value;
+      const base = `http://127.0.0.1:${info.hostPort}`;
+      const answer = (id: string, body: { ok: boolean; result?: string; error?: string }) =>
+        t.fetch(`${base}/toolresult`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ id, ...body }) }).catch(() => undefined);
+      // D46: a model call runs beside the stream too; it is cut when its CLI gives up or the turn ends.
+      const modelCalls = new Map<string, AbortController>();
+      const runModel = (l: Line) => {
+        const id = String(l["id"]);
+        if (modelCalls.has(id)) return;
+        const ac = new AbortController(); modelCalls.set(id, ac);
+        const signal = AbortSignal.any([abort.signal, ac.signal]);
+        void proxyModelCall({
+          fetch: t.fetch, base, agentToken: token, agentId: input.agentId, hiredModel: input.model, limiter: t.limiter,
+          // D46: web search exactly when the agent's web setting is on, read on each call (5165349; taint does not apply).
+          webAllowed: () => (input.webNow ? input.webNow() : input.web === true),
+          credential: t.credential,
+          rules: t.rules,
+          ...(t.modelAudit ? { audit: t.modelAudit } : {}),
+        }, { id, provider: String(l["provider"]), method: String(l["method"]), path: String(l["path"]), headers: l["headers"], length: l["length"] }, signal)
+          .catch(() => undefined).finally(() => modelCalls.delete(id));
+      };
+      // A tool call runs beside the stream (the CLI waits for the answer while the stream stays open); it is refused unless the caller gave a handler.
+      const runCall = (id: string, name: string, args: unknown) => {
+        if (!input.onToolCall) { void answer(id, { ok: false, error: "tools are not available" }); return; }
+        input.onToolCall(name, args).then((result) => answer(id, { ok: true, result }), (e: unknown) => answer(id, { ok: false, error: e instanceof Error ? e.message.slice(0, 300) : "tool failed" }));
+      };
+      const decoder = new TextDecoder(); let buf = "";
+      const handle = function* (raw: string): Generator<TurnEvent> {
+        let l: Line;
+        try { l = JSON.parse(raw) as Line; } catch { return; }
+        if (l.type === "session") {
+          if (typeof l["id"] !== "string" || !SESSION_ID.test(l["id"])) throw new Error("agent service sent an invalid session id");
+          sessionValue = l["id"];
+        }
+        else if (l.type === "text" && typeof l["text"] === "string") yield { type: "text", text: l["text"] };
+        else if (l.type === "tool" && typeof l["name"] === "string") {
+          const host = safeHost(l["host"]); // re-checked here: the container is not trusted to send only a host
+          yield { type: "tool", name: l["name"], summary: typeof l["summary"] === "string" ? l["summary"] : "", ...(host ? { host } : {}) };
+        }
+        else if (l.type === "usage") yield { type: "usage", inputTokens: Number(l["inputTokens"]) || 0, outputTokens: Number(l["outputTokens"]) || 0 };
+        else if (l.type === "model_request" && typeof l["id"] === "string" && typeof l["path"] === "string" && typeof l["method"] === "string") runModel(l);
+        else if (l.type === "model_cancel" && typeof l["id"] === "string") modelCalls.get(l["id"])?.abort();
+        else if (l.type === "toolcall" && typeof l["id"] === "string" && l["id"].length <= 64 && typeof l["name"] === "string" && l["name"].length <= 40) runCall(l["id"], l["name"], l["args"]);
+        else if (l.type === "error") {
+          const msg = typeof l["message"] === "string" ? l["message"] : "turn failed";
+          throw l["code"] === "model_not_found" ? new ProviderTurnError(msg, "model_not_found") : new Error(msg);
+        }
+      };
+      for await (const chunk of r.body as unknown as AsyncIterable<Uint8Array>) {
+        buf += decoder.decode(chunk, { stream: true });
+        let nl: number;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+          const raw = buf.slice(0, nl); buf = buf.slice(nl + 1);
+          if (Buffer.byteLength(raw) > MAX_LINE_BYTES) throw new Error("agent stream line too large");
+          if (raw) yield* handle(raw);
+        }
+        if (Buffer.byteLength(buf) > MAX_LINE_BYTES) throw new Error("agent stream line too large"); // no newline in sight: stop buffering
+      }
+      if (buf.trim()) yield* handle(buf);
+      if (!sessionValue) throw new Error("turn ended without a session");
+      resolveSession({ providerId: t.providerId, value: sessionValue });
+    } catch (e) {
+      abort.abort();
+      rejectSession(e);
+      throw e;
+    } finally {
+      input.signal?.removeEventListener("abort", onStop);
+      abort.abort(); // ended early (return) or done: never leave the request open
+      rejectSession(new Error("turn ended without a session")); // no effect after a resolve
+    }
+  }
+  return Object.assign(events(), { session });
 }
