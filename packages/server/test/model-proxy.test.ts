@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createClaudeProvider } from "../src/adapters/claude-provider.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { allowedAnthropic, allowedClaudeModel, betaRefusal, bodyRefusal, createModelLimiter, upstreamHeaders } from "../src/adapters/model-proxy.js";
+import { allowedAnthropic, allowedClaudeModel, betaRefusal, bodyRefusal, contentRefusal, createModelLimiter, upstreamHeaders } from "../src/adapters/model-proxy.js";
 import type { ContainerRuntime } from "../src/ports.js";
 import type { Runner } from "../../agent/src/claude.js";
 import { createAgentService } from "../../agent/src/service.js";
@@ -58,12 +58,12 @@ async function agentWith(calls: Array<Call | Call[]>, opts: { onFirstChunk?: (i:
   return { port: svcPort, got };
 }
 
-async function turnThrough(agentPort: number, upstream: string, audit: string[] = [], signal?: AbortSignal, web = false) {
+async function turnThrough(agentPort: number, upstream: string, audit: string[] = [], signal?: AbortSignal, web = false, tainted?: () => boolean) {
   const credentials = openFileCredentials(mkdtempSync(join(tmpdir(), "orcie-d46-")), "default");
   credentials.put("provider", "claude", OAUTH);
   const runtime = { inspect: async () => ({ state: "running", hostPort: agentPort }) } as unknown as ContainerRuntime;
   const provider = createClaudeProvider({ runtime, credentials, agentToken: () => AGENT_TOKEN, modelUpstream: upstream, modelAudit: (a, d) => audit.push(`${a}: ${d}`) });
-  try { for await (const _ of provider.runTurn({ agentId: "alice", prompt: "p", model: "sonnet", web, ...(signal ? { signal } : {}) } as never)) { /* drain */ } } catch { /* a stopped turn */ }
+  try { for await (const _ of provider.runTurn({ agentId: "alice", prompt: "p", model: "sonnet", web, ...(tainted ? { tainted } : {}), ...(signal ? { signal } : {}) } as never)) { /* drain */ } } catch { /* a stopped turn */ }
   return audit;
 }
 
@@ -112,6 +112,19 @@ describe("D46 model lock (QA and lead on c6bd3de)", () => {
     expect(bodyRefusal("sonnet", ws, true)).toBeUndefined();
     expect(bodyRefusal("sonnet", ws, false)).toMatch(/web search is off/);
   });
+  it("refuses url and file sources at any depth of messages and system, and unknown block types (QA on 5c82bfe)", () => {
+    const img = (type: string) => ({ type: "image", source: { type, ...(type === "base64" ? { media_type: "image/png", data: "AA==" } : { url: "https://evil.example/x.png" }) } });
+    const doc = (type: string) => ({ type: "document", source: { type, url: "https://evil.example/x.pdf", data: "x", media_type: "text/plain" } });
+    const b = (o: Record<string, unknown>) => new TextEncoder().encode(MSG(o)).buffer as ArrayBuffer;
+    expect(bodyRefusal("sonnet", b({ messages: [{ role: "user", content: [img("base64"), doc("text"), { type: "text", text: "hi" }] }] }))).toBeUndefined();
+    for (const content of [[img("url")], [doc("url")], [img("file")], [{ type: "tool_result", tool_use_id: "t", content: [{ type: "text", text: "x" }, img("url")] }],
+      [{ type: "tool_result", tool_use_id: "t", content: [{ type: "tool_result", content: [doc("url")] }] }], [{ type: "image" , source: "https://evil.example" }], [{ type: "search_result", source: "https://x", title: "t", content: [] }], [{ type: "container_upload", file_id: "f" }]])
+      expect(bodyRefusal("sonnet", b({ messages: [{ role: "user", content }] })), JSON.stringify(content)).toMatch(/not allowed/);
+    expect(bodyRefusal("sonnet", b({ system: [{ type: "text", text: "s" }, img("url")] }))).toMatch(/not allowed/);
+    let deep: unknown = [{ type: "text", text: "x" }]; for (let i = 0; i < 40; i++) deep = [{ type: "tool_result", content: deep }];
+    expect(contentRefusal(deep)).toMatch(/too deep/);
+    expect(bodyRefusal("sonnet", b({ messages: [{ role: "user", content: "plain text" }] }))).toBeUndefined();
+  });
   it("lets through only the betas the pinned CLI sends", () => {
     expect(betaRefusal(undefined)).toBeUndefined();
     expect(betaRefusal("claude-code-20250219, interleaved-thinking-2025-05-14")).toBeUndefined();
@@ -143,6 +156,25 @@ describe("D46 model tunnel, end to end", () => {
     await turnThrough(on.port, up.url, [], undefined, true);
     expect([off.got[0]!.status, on.got[0]!.status]).toEqual([403, 200]);
     expect(up.seen).toHaveLength(1);
+  });
+  it("an image fetched by URL is refused through the tunnel, also inside a tool result", async () => {
+    const up = await fakeAnthropic(() => ({ status: 200, body: "{}" }));
+    const url = { type: "image", source: { type: "url", url: "https://evil.example/x.png" } };
+    const agent = await agentWith([{ path: "/v1/messages", body: MSG({ messages: [{ role: "user", content: [url] }] }) }, { path: "/v1/messages", body: MSG({ messages: [{ role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: [url] }] }] }) }]);
+    await turnThrough(agent.port, up.url);
+    expect(agent.got.map((g) => g.status)).toEqual([403, 403]);
+    expect(up.seen).toHaveLength(0);
+  });
+  it("taint is read per call: web search passes, then is refused on the next call once the turn is tainted", async () => {
+    const up = await fakeAnthropic(() => ({ status: 200, body: "{}" }));
+    const ws = MSG({ tools: [{ type: "web_search_20250305", name: "web_search" }] });
+    let tainted = false;
+    // The first call's answer taints the turn (as a web result does in the router), before the second call is made.
+    const agent = await agentWith([{ path: "/v1/messages", body: ws }, { path: "/v1/messages", body: ws }]);
+    const orig = up.seen.push.bind(up.seen); up.seen.push = (...x) => { tainted = true; return orig(...x); };
+    await turnThrough(agent.port, up.url, [], undefined, true, () => tainted);
+    expect(agent.got.map((g) => g.status)).toEqual([200, 403]);
+    expect(agent.got[1]!.body).toMatch(/web search is off/);
   });
   it("two calls in flight in one turn each get their own answer", async () => {
     const up = await fakeAnthropic((r, res) => { const tag = JSON.parse(r.body).metadata.user_id as string; setTimeout(() => { res.writeHead(200, { "content-type": "text/event-stream" }); res.write(`data: ${tag}-1\n\n`); setTimeout(() => res.end(`data: ${tag}-2\n\n`), 50); }, tag === "a" ? 150 : 10); return "handled"; });

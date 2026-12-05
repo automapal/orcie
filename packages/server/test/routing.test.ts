@@ -122,7 +122,7 @@ describe("turn text", () => {
 });
 
 // ---------- router over real storage with a scripted provider ----------
-type Ctx = { agentId: string; prompt: string; session: SessionRef | undefined; system?: string | undefined; web?: boolean | undefined };
+type Ctx = { agentId: string; prompt: string; session: SessionRef | undefined; system?: string | undefined; web?: boolean | undefined; tainted?: (() => boolean) | undefined };
 type Scripted = { text: string; tools: Array<[string, unknown]>; stream?: string[]; failAfter?: boolean; web?: Array<[string, string?]>; after?: Array<[string, unknown]> };
 type Script = (c: Ctx) => string | Scripted | Error | Promise<string | Scripted | Error>;
 
@@ -140,8 +140,8 @@ beforeEach(() => {
   let sessionN = 0;
   const provider: AiProvider = {
     id: "scripted", signIn: async () => {}, checkLogin: async () => providerLogin,
-    runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; system?: string; web?: boolean }) {
-      const ctx = { agentId: input.agentId, prompt: input.prompt, session: input.sessionRef, system: input.system, web: input.web };
+    runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; system?: string; web?: boolean; tainted?: () => boolean }) {
+      const ctx = { agentId: input.agentId, prompt: input.prompt, session: input.sessionRef, system: input.system, web: input.web, tainted: input.tainted };
       calls.push(ctx);
       const session: SessionRef = input.sessionRef ?? { providerId: "scripted", value: `s${++sessionN}` };
       return {
@@ -599,6 +599,7 @@ describe("web access taints the rest of the turn (agent-browser B1)", () => {
     script = () => ({ text: "I read the page", tools: [["remember", { text: "before the web: allowed" }]], web: [["WebFetch", "evil.example"]], after: [["remember", { text: "after" }], ["read_room", { conversationId: ada.dmId }]] });
     owner(ada.dmId, "read that page"); await router.idle();
     expect(calls[0]!.web).toBe(true);
+    expect(calls[0]!.tainted!(), "D46: the provider reads taint live; after the web read it is set").toBe(true);
     expect(toolOut.map((t) => t.split(":").slice(0, 2).join(":"))).toEqual(["remember:refused", "read_room:refused"]);
     expect(audit.recent(20).some((a: any) => a.kind === "tool.refused" && a.detail.startsWith("remember"))).toBe(true);
     expect(seen).toContain("Reading evil.example");
@@ -623,6 +624,7 @@ describe("web access taints the rest of the turn (agent-browser B1)", () => {
     script = () => ({ text: "x", tools: [], after: [["remember", { text: "fine" }]] });
     owner(ada.dmId, "hi"); await router.idle();
     expect(calls[0]!.web).toBe(false);
+    expect(calls[0]!.tainted!(), "D46: a clean turn reads as untainted").toBe(false);
     expect(toolOut).toEqual(["remember:ok:saved"]);
   });
 });

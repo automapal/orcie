@@ -121,13 +121,18 @@ describe("D39 hook test (pinned CLI, fake API, managed-settings hooks)", { concu
 
   it("D46: the pinned CLI sends only body fields, tool types and betas the server's allow-lists know (a CLI bump that adds one fails here)", async () => {
     // A web turn, so WebSearch's own call (tool_choice, a web_search tool) is in the log too; the earlier cases add plain turns.
-    await turn([{ tool: "WebSearch", input: { query: "orcie" } }, { text: "ok" }], url, { web: true });
-    const { BODY_KEYS, CLIENT_BETAS } = await import("../../server/dist/adapters/model-proxy.js");
+    // Also an image read from disk, so the log has an image block (and its source type) inside a tool result.
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
+    await turn([{ tool: "Bash", input: { command: `echo ${png} | base64 -d > /data/dot.png` } }, { tool: "Read", input: { file_path: "/data/dot.png" } }, { tool: "WebSearch", input: { query: "orcie" } }, { text: "ok" }], url, { web: true });
+    const { BODY_KEYS, CLIENT_BETAS, BLOCK_TYPES, SOURCE_TYPES } = await import("../../server/dist/adapters/model-proxy.js");
     const calls = fakeLines().filter((l) => l.shape);
     assert.ok(calls.some((l) => l.shape.toolTypes.some((t) => /^web_search_\d{8}$/.test(t))), "WebSearch made its call");
+    assert.ok(calls.some((l) => (l.shape.sourceTypes ?? []).includes("base64")), "the image read made it into a call");
     for (const l of calls) {
       for (const k of l.shape.keys) assert.ok(BODY_KEYS.includes(k), `body field ${k} is not on BODY_KEYS (packages/server/src/adapters/model-proxy.ts)`);
       for (const t of l.shape.toolTypes) assert.ok(t === "(none)" || t === "custom" || /^web_search_\d{8}$/.test(t), `tool type ${t} is not allowed`);
+      for (const t of l.shape.blockTypes ?? []) assert.ok(BLOCK_TYPES.includes(t), `content block ${t} is not on BLOCK_TYPES`);
+      for (const t of l.shape.sourceTypes ?? []) assert.ok(SOURCE_TYPES.includes(t), `source type ${t} is not on SOURCE_TYPES`);
       for (const b of (l.auth?.beta ?? "").split(",").map((x) => x.trim()).filter(Boolean)) assert.ok(CLIENT_BETAS.includes(b), `beta ${b} is not on CLIENT_BETAS`);
     }
   });

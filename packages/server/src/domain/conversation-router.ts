@@ -234,6 +234,8 @@ export function createRouter(d: RouterDeps): Router {
       try {
         const turn = found.provider.runTurn({
           agentId, sessionRef: prior?.ref, prompt, model: agent.model, signal: abort.signal, ...(system ? { system } : {}), web: agent.web, browser: browserOn,
+          // D46: read when each model call arrives, so taint picked up mid-turn (a web result, a member's message elsewhere) counts.
+          tainted: () => ctx.tainted || agentTainted(agentId),
           ...(handler ? {
             onToolCall: async (n: string, a: unknown) => {
               usedTools = true;

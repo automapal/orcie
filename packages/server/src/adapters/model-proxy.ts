@@ -42,6 +42,35 @@ export const BODY_KEYS: readonly string[] = ["context_management", "max_tokens",
   "temperature", "top_p", "top_k", "stop_sequences"];
 export const CLIENT_BETAS: readonly string[] = ["advanced-tool-use-2025-11-20", "claude-code-20250219", "context-management-2025-06-27", "effort-2025-11-24", "interleaved-thinking-2025-05-14",
   "mid-conversation-tool-changes-2026-07-01", "thinking-display-updates-2026-08-18", "thinking-token-count-2026-05-13"];
+/**
+ * Content blocks, at any depth of `messages` and `system`. Measured in hook-ci (text, tool_use, tool_result, image with a
+ * base64 source), plus what the CLI echoes back from a real model or a file it reads: thinking, redacted_thinking, web
+ * search's own blocks, and a PDF or text document. Sources are base64 or text only: a `url` (or `file`) source would make
+ * Anthropic fetch it from its own side, past egress and /decide (QA on 5c82bfe).
+ */
+export const BLOCK_TYPES: readonly string[] = ["text", "image", "document", "tool_use", "tool_result", "thinking", "redacted_thinking", "server_tool_use", "web_search_tool_result"];
+export const SOURCE_TYPES: readonly string[] = ["base64", "text"];
+const MAX_DEPTH = 32;
+
+/** Walks content (a string, or a list of blocks, whose `content` may nest). Returns why not, or undefined. */
+export function contentRefusal(v: unknown, depth = 0): string | undefined {
+  if (depth > MAX_DEPTH) return "content is nested too deep";
+  if (typeof v === "string" || v === undefined || v === null) return undefined;
+  if (!Array.isArray(v)) return "content must be text or a list of blocks";
+  for (const b of v) {
+    if (typeof b !== "object" || b === null || Array.isArray(b)) return "a content block must be an object";
+    const o = b as Record<string, unknown>;
+    if (typeof o["type"] !== "string" || !BLOCK_TYPES.includes(o["type"])) return `content block ${String(o["type"]).slice(0, 40)} is not allowed through the platform`;
+    if (o["source"] !== undefined) {
+      const st = typeof o["source"] === "object" && o["source"] !== null ? (o["source"] as Record<string, unknown>)["type"] : undefined;
+      if (typeof st !== "string" || !SOURCE_TYPES.includes(st)) return `a ${o["type"]} source of type ${String(st).slice(0, 40)} is not allowed through the platform`;
+    }
+    const inner = contentRefusal(o["content"], depth + 1);
+    if (inner) return inner;
+  }
+  return undefined;
+}
+
 /** A tool is a plain client tool (no type, or custom), or Anthropic's web search, which Claude Code's WebSearch uses. */
 const WEB_SEARCH_TOOL = /^web_search_\d{8}$/;
 
@@ -73,6 +102,16 @@ export function bodyRefusal(hired: string, raw: ArrayBuffer, web = false): strin
       return `tool type ${String(type).slice(0, 40)} is not allowed through the platform`;
     }
   }
+  if (o["messages"] !== undefined) {
+    if (!Array.isArray(o["messages"])) return "messages must be a list";
+    for (const m of o["messages"] as unknown[]) {
+      if (typeof m !== "object" || m === null) return "a message must be an object";
+      const why = contentRefusal((m as Record<string, unknown>)["content"]);
+      if (why) return why;
+    }
+  }
+  const sys = contentRefusal(o["system"]);
+  if (sys) return sys;
   if (!allowedClaudeModel(hired, o["model"])) return `model ${String(o["model"]).slice(0, 60)} is not this agent's model`;
   if (o["max_tokens"] !== undefined && !(typeof o["max_tokens"] === "number" && Number.isInteger(o["max_tokens"]) && o["max_tokens"] > 0 && o["max_tokens"] <= MAX_OUTPUT_TOKENS)) return `max_tokens must be 1 to ${MAX_OUTPUT_TOKENS}`;
   return undefined;
@@ -113,8 +152,11 @@ export interface ModelProxyDeps {
   agentId: string;
   /** The model the agent was hired with, for the model lock. */
   hiredModel: string;
-  /** Whether this turn has web tools on (web search allowed in the body). */
-  web: boolean;
+  /**
+   * Whether web search may run in this call: read as each call arrives, since a turn can become tainted partway through
+   * (QA and lead on 5c82bfe). False once the turn or the agent is tainted.
+   */
+  webAllowed(): boolean;
   credential(): string | undefined;
   upstream?: string;
   /** Per-agent limits, shared across turns (see createModelLimiter). */
@@ -165,7 +207,7 @@ export async function proxyModelCall(d: ModelProxyDeps, l: ModelCallLine, signal
       if (!b.ok) { await b.body?.cancel(); return refuse(502, "the request body could not be read"); }
       body = await readCapped(b, MODEL_BODY_MAX);
       if (!body) return refuse(413, "request too large");
-      const why = bodyRefusal(d.hiredModel, body, d.web);
+      const why = bodyRefusal(d.hiredModel, body, d.webAllowed());
       if (why) return refuse(403, why);
     }
     let up: Response;
