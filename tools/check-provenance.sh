@@ -3,7 +3,12 @@
 # Judged on the range as a whole (what the PR leaves behind, merges included), not commit by commit:
 # - if the range adds lines to docs/PROVENANCE.md, a commit in it must say "provenance: correct" (that file changes only to
 #   correct an existing entry; new entries go in their own file);
-# - every file the range adds under docs/provenance/ is README.md or named YYYY-MM-DD-<branch>.md.
+# - every file the range adds under docs/provenance/ is README.md or named YYYY-MM-DD-<branch>.md;
+# - at <head>, the newest spec hash on record matches docs/spec as it is in <head>. The record is docs/PROVENANCE.md, then the
+#   files in docs/provenance/ in C-locale name order; a line saying "SHA-256" with a `<64 hex>` in backticks is a hash line,
+#   and its first such hash counts. The hash is PROVENANCE line 19's method: every file in docs/spec, concatenated in C-locale
+#   name order, SHA-256 of the bytes as stored (cd docs/spec && cat $(ls | LC_ALL=C sort) | shasum -a 256). A head with no
+#   docs/spec skips this rule.
 # The range starts no earlier than the rule itself (PROVENANCE_RULE_SINCE, default the merge of #47), so older history passes.
 set -eu
 base=$1; head=$2
@@ -25,4 +30,21 @@ for p in $(git diff --name-only --diff-filter=AR "$from" "$head" -- docs/provena
     *) echo "provenance: $p is not named YYYY-MM-DD-<branch>.md" >&2; fail=1 ;;
   esac
 done
+if [ -n "$(git ls-tree --name-only "$head" docs/spec/)" ]; then
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  git archive "$head" docs/spec | tar -x -C "$tmp"
+  if command -v sha256sum >/dev/null 2>&1; then sum() { sha256sum; }; else sum() { shasum -a 256; }; fi
+  have=$(cd "$tmp/docs/spec" && cat $(ls | LC_ALL=C sort) | sum | cut -c1-64)
+  # The first hash of the newest hash line: re-read that line, since a line can name an older value after the current one.
+  line=$({ git show "$head:$F" 2>/dev/null
+    for p in $(git ls-tree --name-only "$head" docs/provenance/ | LC_ALL=C sort); do git show "$head:$p"; done; } \
+    | grep 'SHA-256' | grep '`[0-9a-f]\{64\}`' | tail -n 1 || true)
+  recorded=$(printf '%s\n' "$line" | grep -o '`[0-9a-f]\{64\}`' | head -n 1 | tr -d '`')
+  if [ -z "$recorded" ]; then
+    echo "provenance: no spec hash on record (a line with \"SHA-256\" and the hash in backticks)" >&2; fail=1
+  elif [ "$recorded" != "$have" ]; then
+    echo "provenance: docs/spec hashes to $have, but the newest spec hash on record is $recorded. A spec change needs a new" \
+      "\"SHA-256\" line in a \"provenance: correct\" commit (method: PROVENANCE line 19)." >&2; fail=1
+  fi
+fi
 exit $fail
