@@ -34,21 +34,26 @@ if [ -f packages/e2e/live/photo.spec.ts ]; then
   . tools/ci-docker/live-attr.sh
   sidecar() { # sidecar <name> [extra docker run args...]
     local name="$1"; shift
-    docker volume create "$name-sock" >/dev/null
-    docker run -d --name "$name" --network none --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --security-opt apparmor=orcie-browser \
-      --security-opt "seccomp=$PWD/packages/browser/seccomp/chromium.json" --read-only --tmpfs /tmp:rw,nosuid,nodev,size=512m --shm-size 1g \
-      --mount "type=volume,src=$name-sock,dst=/sock" --mount type=tmpfs,dst=/browser,tmpfs-mode=1777 "$@" orcie-browser:ci >/dev/null \
-      || fail "the browser sidecar $name did not start (is the orcie-browser AppArmor profile loaded on the Docker host? see docs/design/agent-browser.md)"
+    local flags=(--network none --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --security-opt apparmor=orcie-browser
+      --security-opt "seccomp=$PWD/packages/browser/seccomp/chromium.json" --read-only)
+    # First the label the engine gives a container with these flags, from a one-shot `cat` in the image's place. Since #106 the
+    # image itself exits 78 outside the profile, so the sidecar can't be read reliably once the engine has dropped the flag.
     local attr
-    attr=$(live_attr_clean "$(docker exec "$name" cat /proc/1/attr/current 2>/dev/null)") || attr="" # empty: red
+    attr=$(live_attr_clean "$(docker run --rm "${flags[@]}" --entrypoint cat orcie-browser:ci /proc/self/attr/current 2>/dev/null)") || attr=""
     case "$(live_attr_verdict "$attr")" in
       run) ;;
       host)
         echo "browser-live: sidecar is unconfined, not orcie-browser; run on the host per D60"
-        docker rm -f "$name" >/dev/null; docker volume rm "$name-sock" >/dev/null
         return 2 ;;
       *) fail "the browser sidecar $name runs as '${attr:-<empty>}', neither orcie-browser (enforce) nor unconfined (D60)" ;;
     esac
+    docker volume create "$name-sock" >/dev/null
+    docker run -d --name "$name" "${flags[@]}" --tmpfs /tmp:rw,nosuid,nodev,size=512m --shm-size 1g \
+      --mount "type=volume,src=$name-sock,dst=/sock" --mount type=tmpfs,dst=/browser,tmpfs-mode=1777 "$@" orcie-browser:ci >/dev/null \
+      || fail "the browser sidecar $name did not start (is the orcie-browser AppArmor profile loaded on the Docker host? see docs/design/agent-browser.md)"
+    # Then the sidecar's own label: under the profile it must read exactly orcie-browser (enforce), anything else is red.
+    attr=$(live_attr_clean "$(docker exec "$name" cat /proc/1/attr/current 2>/dev/null)") || attr=""
+    [ "$(live_attr_verdict "$attr")" = run ] || fail "the browser sidecar $name runs as '${attr:-<empty>}', not orcie-browser (enforce) (D58)"
     echo "$name: $attr"
     # x11vnc on its own, before anything needs Chromium: running and listening on the sidecar's Unix socket (#71: a flag it
     # didn't know made it exit, and nothing noticed).
