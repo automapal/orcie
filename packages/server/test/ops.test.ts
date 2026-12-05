@@ -233,6 +233,23 @@ describe("setup and OpenAI (P1)", () => {
     expect(readSettings(w.deps)?.codexImage).toBeUndefined();
     expect(w.spawned[0]!["ORCIE_CODEX_IMAGE"]).toBeUndefined();
   });
+  it("a re-run on a running stack restarts it when the settings changed, so the server picks up ORCIE_CODEX_IMAGE; unchanged, it doesn't", async () => {
+    const failing = world({ run: async (cmd, args) => ({ code: cmd === "docker" && args.includes("packages/agent/Dockerfile.codex") ? 1 : 0, stdout: "1.0.0\n", stderr: "" }), confirm: async () => false });
+    expect(await setup(failing.deps)).toBe(0);
+    expect(failing.spawned.at(-1)!["ORCIE_CODEX_IMAGE"]).toBeUndefined();
+    // Same data folder, server still running; this time the image builds.
+    const ok = world({ confirm: async () => false });
+    for (const p of failing.alive) ok.alive.add(p); ok.healthy.value = true;
+    expect(await setup(ok.deps)).toBe(0);
+    expect(ok.logs.join("\n")).toMatch(/settings changed; restarting/);
+    expect(ok.signals.some((x) => x.startsWith("SIGTERM"))).toBe(true);
+    expect(ok.spawned.at(-1)!["ORCIE_CODEX_IMAGE"]).toBe("orcie-agent-codex:1");
+    const again = world({ confirm: async () => false });
+    for (const p of ok.alive) again.alive.add(p); again.healthy.value = true;
+    expect(await setup(again.deps)).toBe(0);
+    expect(again.signals).toEqual([]);
+    expect(again.spawned).toHaveLength(0);
+  });
   it("a failed rebuild drops an image recorded earlier: OpenAI isn't offered on the old image (lead on aa2d987)", async () => {
     const ok = world({ confirm: async () => false });
     expect(await setup(ok.deps)).toBe(0);

@@ -244,7 +244,15 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
     }
   }
 
-  writeSettings(d, { version: 1, port, mode, image: prior?.image ?? DEFAULT_IMAGE, model: prior?.model ?? "sonnet", ...(codexBuilt ? { codexImage: CODEX_IMAGE } : {}) });
+  const next: Settings = { version: 1, port, mode, image: prior?.image ?? DEFAULT_IMAGE, model: prior?.model ?? "sonnet", ...(codexBuilt ? { codexImage: CODEX_IMAGE } : {}) };
+  // A running server keeps the settings it started with: when they change (the Codex image gained or dropped, the port, the
+  // mode), restart it, or a re-run of setup would report success while the server still runs on the old ones.
+  if (current && JSON.stringify(next) !== JSON.stringify(prior)) {
+    d.log("\nThe settings changed; restarting Orcie to apply them.");
+    const stopped = await down(d);
+    if (stopped !== 0) return stopped;
+  }
+  writeSettings(d, next);
   const code = await up(d);
   if (code !== 0) return code;
   const link = await signInLink(d);
