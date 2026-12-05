@@ -41,6 +41,18 @@ describe("orcie-browser AppArmor profile (D58)", () => {
     expect(ours.filter((r) => !added.includes(r))).toEqual(base.filter((r) => !removed.includes(r)));
   });
 
+  it("signal and ptrace peers name orcie-browser only, never docker-default (QA)", () => {
+    const peers = ours.filter((r) => r.includes("peer="));
+    expect(peers.filter((r) => /peer="?orcie-browser"?/.test(r))).toHaveLength(2);
+    expect(peers.some((r) => r.includes("docker-default"))).toBe(false);
+  });
+
+  it("the sidecar's seccomp profile allows what the sandbox needs: clone and unshare with no argument filter or capability (QA)", () => {
+    const sc = JSON.parse(readFileSync(new URL("../seccomp/chromium.json", dir), "utf8")) as { syscalls: Array<{ names: string[]; action: string; args?: unknown; includes?: Record<string, unknown> }> };
+    const open = sc.syscalls.filter((s) => s.action === "SCMP_ACT_ALLOW" && !s.args && Object.keys(s.includes ?? {}).length === 0);
+    for (const n of ["clone", "unshare"]) expect(open.some((s) => s.names.includes(n)), n).toBe(true);
+  });
+
   it("keeps every deny of docker-default, and adds no allow beyond the two", () => {
     for (const r of base.filter((x) => x.startsWith("deny "))) expect(ours).toContain(r);
     expect(ours.filter((r) => /^(capability|mount|ptrace|pivot_root|change_profile)\b/.test(r) && !base.includes(r))).toEqual([]);
