@@ -55,6 +55,34 @@ export async function restart(d: Deps, o: { now?: boolean; waitMs?: number; poll
   return up(d);
 }
 
+/**
+ * `orcie recreate <agent> | --all [--now]`: a new container on the same storage (memory, files and sessions stay), as after a
+ * provider sign-in, an image or a resource change. Refuses while a target is working, unless --now (its turn is stopped).
+ */
+export async function recreate(d: Deps, o: { agent?: string; all?: boolean; now?: boolean }): Promise<number> {
+  const s = readSettings(d);
+  if (!s) { d.log("Not set up yet. Run `orcie setup` first."); return 1; }
+  if ((o.agent === undefined) === (o.all !== true)) { d.log("Name one agent, or give --all."); return 1; }
+  if (!(await status(d)).running) { d.log(`Orcie is not running on port ${s.port}. Run \`orcie up\` first.`); return 1; }
+  const token = serviceToken(d);
+  if (!o.now) {
+    const agents = await fleet(d, s.port);
+    if (!agents) { d.log("Couldn't ask the server which agents are working."); return 1; }
+    const want = o.agent?.trim().toLowerCase();
+    const busy = agents.filter((a) => (want === undefined || a.name.toLowerCase() === want) && BUSY_STATUSES.includes(a.status));
+    if (busy.length) { d.log(`${busy.map((a) => a.name).join(", ")} ${busy.length === 1 ? "is" : "are"} working. Try again when idle, or add --now to stop the turn.`); return 1; }
+  }
+  const r = await d.post(`${url(s.port)}/api/fleet/recreate`, { authorization: `Bearer ${token}` }, { json: o.all ? { all: true } : { agent: o.agent }, timeoutMs: 600_000 });
+  if (!r) { d.log("The server did not answer."); return 1; }
+  if (r.status === 404) { d.log(`No agent named "${o.agent}" has a container.`); return 1; }
+  const b = r.body as { recreated?: string[]; failed?: string[] } | undefined;
+  if (r.status !== 200 && r.status !== 503) { d.log(`The server refused (${r.status}).`); return 1; }
+  if (b?.recreated?.length) d.log(`Recreated on the same storage: ${b.recreated.join(", ")}.`);
+  else if (!b?.failed?.length) d.log("No agent has a container to recreate.");
+  if (b?.failed?.length) { d.log(`Could not recreate: ${b.failed.join(", ")}. See \`orcie logs\`.`); return 1; }
+  return 0;
+}
+
 export interface DoctorCheck { readonly name: string; readonly level: "ok" | "warn" | "fail"; readonly detail: string; readonly fix?: string }
 
 /** `orcie doctor`: checks the install and the running stack, and says how to fix each problem. Exit 1 when anything failed. */
