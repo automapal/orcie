@@ -45,7 +45,7 @@ import { acceptUpgrade, refuseUpgrade, type WsConn } from "./ws.js";
 import { RfbClientFilter, RfbRefused } from "../../domain/rfb-filter.js";
 import { AGENT_MODELS, WEB_MEMORY_MB, AGENT_NAME_PATTERN, PROFILE_LIMITS, EXTERNAL_BASE, EXTERNAL_LIMITS, PEER_LIMITS } from "@orcie/contract";
 import { agentNameKey, isReservedAgentName, parseAddMember, parseCreateAgent, parseCreateRoom, parseUpdateAgent, parseUpdateRoom } from "../../domain/agents.js";
-import { createToolHandlers, type BrowserHelp } from "../../domain/agent-tools.js";
+import { agentPairResolver, createToolHandlers, type BrowserHelp } from "../../domain/agent-tools.js";
 import { createHiring, hireCapHit, type HireCaps } from "../../domain/hiring.js";
 import { createRouter, EXTERNAL_PROVIDER } from "../../domain/conversation-router.js";
 import { openSqliteAudit } from "../sqlite-audit.js";
@@ -542,7 +542,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       return JSON.stringify({ used: true });
     },
   };
-  const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring, reminders, browserHelp, requestTools, vaultTools);
+  const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring, reminders, browserHelp, requestTools, vaultTools,
+    agentPairResolver(store, EXTERNAL_PROVIDER));
   // An agent as the API shows it: its live status from the router and the time of its last reply.
   /** D58(d), D62: the agent's browser as the page shows it (contract AgentBrowserStatus). */
   const browserStatusOf = (a: AgentRow): AgentBrowserStatus | undefined => {

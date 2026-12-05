@@ -7,7 +7,7 @@ import { createScheduler } from "../src/domain/scheduler.js";
 import { IMITATION_PLACEHOLDER, messageLine, replyToPost, wakeNote } from "../src/domain/turns.js";
 import { createRouter, LOOP_LIMITS, type Router } from "../src/domain/conversation-router.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { createToolHandlers } from "../src/domain/agent-tools.js";
+import { agentPairResolver, createToolHandlers } from "../src/domain/agent-tools.js";
 import { openSqliteStore } from "../src/adapters/sqlite-store.js";
 import { openSqliteMemory } from "../src/adapters/sqlite-memory.js";
 import { openSqliteSessions } from "../src/adapters/sqlite-sessions.js";
@@ -470,6 +470,62 @@ describe("send_message tool", () => {
     expect(texts(other.id)).toEqual([]);
     await expect(tools({ agentId: ada.id, conversationId: ada.dmId, tainted: false })("send_message", { conversationId: other.id, text: "x" })).rejects.toThrow("not a conversation you are part of");
     await expect(tools({ agentId: ada.id, conversationId: ada.dmId, tainted: false })("send_message", { conversationId: "nope", text: "x" })).rejects.toThrow("not a conversation you are part of");
+  });
+});
+
+describe("agent-to-agent DM (send_message {to}, spec 01)", () => {
+  const withPairs = () => { const m = openSqliteMemory(dir, "w"); handles.push(m); tools = createToolHandlers(m, clock, (a, c, t, tainted) => router.post(a, c, t, tainted), undefined, undefined, undefined, undefined, undefined, agentPairResolver(store, "external")); };
+  const pairOf = () => store.conversations().filter((c) => c.kind === "agent-pair");
+  it("creates one private chat on first use, wakes the other agent there, and reuses it either way round", async () => {
+    const { ada, bo } = world(); withPairs();
+    script = ({ agentId, prompt }) => agentId === "ada" && prompt.includes("ask Bo")
+      ? { text: "asked", tools: [["send_message", { to: "bo", text: "what is the launch date?" }]] }
+      : agentId === "bo" && prompt.includes("launch date") ? "Friday" : "NO_REPLY";
+    owner(ada.dmId, "ask Bo the date"); await router.idle();
+    const pairs = pairOf();
+    expect(pairs).toHaveLength(1);
+    expect(pairs[0]!.title).toBe("Ada & Bo");
+    expect([...pairs[0]!.memberIds].sort()).toEqual(["ada", "bo"]);
+    expect(texts(pairs[0]!.id)).toEqual(["Ada: what is the launch date?", "Bo: Friday"]); // Bo answered without an @name
+    const t = (id: string) => tools({ agentId: id, conversationId: id === ada.id ? ada.dmId : bo.dmId, tainted: false });
+    expect(await t(bo.id)("send_message", { to: "@Ada", text: "and the time?" })).toBe("sent");
+    await router.idle();
+    expect(pairOf()).toHaveLength(1);
+    expect(await t(ada.id)("read_room", { conversationId: pairs[0]!.id })).toContain("and the time?");
+  });
+  it("is private to the two: a third agent cannot read or post into it", async () => {
+    const { ada, bo, cy } = world(); withPairs();
+    await tools({ agentId: ada.id, conversationId: ada.dmId, tainted: false })("send_message", { to: "Bo", text: "secret" });
+    const id = pairOf()[0]!.id;
+    const asCy = tools({ agentId: cy.id, conversationId: cy.dmId, tainted: false });
+    await expect(asCy("read_room", { conversationId: id })).rejects.toThrow("not a conversation you are part of");
+    await expect(asCy("send_message", { conversationId: id, text: "x" })).rejects.toThrow("not a conversation you are part of");
+    expect(bo.id).toBeTruthy();
+  });
+  it("refuses: while tainted, to itself, an unknown or laid-off name, an external agent, and both or neither of conversationId and to", async () => {
+    const { ada, bo } = world(); withPairs();
+    const ext = store.createAgent({ name: "Ext", providerId: "external", model: "m" });
+    const asAda = (tainted: boolean) => tools({ agentId: ada.id, conversationId: ada.dmId, tainted });
+    await expect(asAda(true)("send_message", { to: "Bo", text: "x" })).rejects.toThrow("not available while handling untrusted input");
+    await expect(asAda(false)("send_message", { to: "Ada", text: "x" })).rejects.toThrow(/that is you/);
+    await expect(asAda(false)("send_message", { to: "Nobody", text: "x" })).rejects.toThrow("no agent with that name");
+    await expect(asAda(false)("send_message", { to: ext.name, text: "x" })).rejects.toThrow("no agent with that name");
+    await expect(asAda(false)("send_message", { conversationId: ada.dmId, to: "Bo", text: "x" })).rejects.toThrow(/exactly one/);
+    await expect(asAda(false)("send_message", { text: "x" })).rejects.toThrow(/exactly one/);
+    expect(store.retire(bo.id)).toBe(true);
+    await expect(asAda(false)("send_message", { to: "Bo", text: "x" })).rejects.toThrow("no agent with that name");
+    expect(pairOf()).toHaveLength(0);
+  });
+  it("stops a ping-pong at the agent-pair loop limit", async () => {
+    const { ada } = world(); withPairs();
+    script = ({ agentId, prompt }) => agentId === "ada" && prompt.includes("start")
+      ? { text: "ok", tools: [["send_message", { to: "Bo", text: "ping" }]] }
+      : (prompt.includes("ping") || prompt.includes("pong")) ? (agentId === "ada" ? "ping" : "pong") : "NO_REPLY";
+    owner(ada.dmId, "start"); await router.idle();
+    const id = pairOf()[0]!.id;
+    const all = store.messages(id, {}) ?? [];
+    expect(all.filter((m) => m.senderRole === "agent")).toHaveLength(LOOP_LIMITS["agent-pair"]);
+    expect(all.at(-1)!.senderRole).toBe("system");
   });
 });
 
