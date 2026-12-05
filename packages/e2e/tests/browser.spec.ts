@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
-import { CSRF, raw, serviceToken, signInAsOwner } from "./helpers";
+import { CSRF, raw, requireEnv, serviceToken, signInAsOwner } from "./helpers";
 
 // B2 held on the server (e0d72dd, browser-flag.ts): QA's black-box cases for the hold. While the browser is held,
 // `browser: true` on POST or PATCH /api/agents gets 409 browser_unavailable and nothing is stored; turning it off still works;
@@ -60,6 +60,9 @@ const docker = (...args: string[]): string | undefined => {
 const byLabel = (v: string) => (docker("ps", "-q", "--filter", `label=com.automapal.orcie.browser=${v}`) ?? "").split("\n").filter(Boolean);
 const inspect = (id: string) => JSON.parse(docker("inspect", id) ?? "[]")[0] as any;
 const inside = (id: string, script: string) => docker("exec", id, "node", "-e", script);
+
+const dockerUp = docker("version", "--format", "{{.Server.Version}}") !== undefined;
+requireEnv("browser", !dockerUp || byLabel("sidecar").length === 0, dockerUp ? "no running browser sidecar" : "no Docker on this machine");
 
 test.describe("B2 sidecar: container, listeners and egress (real Docker)", () => {
   const sidecars = docker("version", "--format", "{{.Server.Version}}") ? byLabel("sidecar") : [];

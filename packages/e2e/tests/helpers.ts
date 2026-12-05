@@ -1,7 +1,7 @@
 import http from "node:http";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { APIRequestContext } from "@playwright/test";
+import { expect, test, type APIRequestContext } from "@playwright/test";
 import type { SessionBody } from "@orcie/contract";
 
 export const PORT = process.env.ORCIE_PORT ?? "8088";
@@ -10,6 +10,22 @@ export const CSRF = "x-csrf-token";
 export const serviceToken = (): string =>
   readFileSync(resolve(__dirname, "../../..", process.env.ORCIE_DATA_DIR ?? ".data/e2e", "service-token"), "utf8").trim();
 export const ECHO_DM = "dm-echo";
+
+/**
+ * Some specs need the machine to provide something (Docker, running containers, a sidecar, a non-loopback interface) and skip
+ * without it. Locally that stays a skip. With ORCIE_E2E_STRICT=1 (the CI e2e job) a missing condition is a failed test instead,
+ * so a CI runner that loses Docker cannot go quiet and stay green (lead, 2026-12-05). A spec CI cannot serve today is named in
+ * ORCIE_E2E_ALLOW_SKIP (comma-separated), so the gap is written down in the workflow rather than invisible.
+ * Call at the top level of the spec file, outside any describe that skips.
+ */
+export function requireEnv(spec: string, missing: boolean, reason: string): void {
+  if (process.env.ORCIE_E2E_STRICT !== "1") return;
+  const allowed = (process.env.ORCIE_E2E_ALLOW_SKIP ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (allowed.includes(spec)) return;
+  test(`environment: ${spec} can run on this machine`, () => {
+    expect(missing, `${reason}. ORCIE_E2E_STRICT=1 turns this skip into a failure; list "${spec}" in ORCIE_E2E_ALLOW_SKIP only if CI cannot provide it`).toBe(false);
+  });
+}
 
 /** Fresh owner session through the test-only fake sign-in; returns the session body with its token. */
 export async function signInAsOwner(ctx: APIRequestContext): Promise<SessionBody> {

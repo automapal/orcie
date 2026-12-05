@@ -3,7 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import type { MessageView } from "@orcie/contract";
-import { CSRF, DENIED, ECHO_DM, PORT, isHtml, raw, serviceToken, signInAsOwner } from "./helpers";
+import { CSRF, DENIED, ECHO_DM, PORT, isHtml, raw, requireEnv, serviceToken, signInAsOwner } from "./helpers";
+
+requireEnv("security-exposure", !Object.values(os.networkInterfaces()).flat().some((i) => i && !i.internal && i.family === "IPv4"), "no non-loopback IPv4 interface on this machine");
 
 // Spec 04 (default deny, request protection, sign-in), 09 5b (status, CSP) and 10 scenarios 10, 16 and 18
 // as black-box checks. Everything here talks HTTP to a running server and assumes nothing about its code.

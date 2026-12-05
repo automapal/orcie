@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
+import { requireEnv } from "./helpers";
 
 // Runs only where Docker is reachable and agent containers exist (the Mac acceptance run, after
 // `./orcie up` with agents): inspects every `orcie-*` container the platform started and checks the
@@ -24,6 +25,8 @@ interface Inspect {
   };
   Mounts: Array<{ Type: string; Source: string; Destination: string }>;
 }
+
+requireEnv("containers", names.length === 0, "no labeled orcie agent containers running");
 
 test.describe("agent containers", () => {
   test.skip(names.length === 0, "no labeled orcie agent containers running (needs Docker, D34 and `./orcie up` with agents)");

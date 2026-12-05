@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { requireEnv } from "./helpers";
 
 // D34 decoy test against real Docker: a container with an `orcie-` name and no label must survive
 // the platform's stopAll (what `./orcie down` calls), while a container carrying our label is stopped.
@@ -26,6 +27,8 @@ try {
 } catch {
   reason = "Docker is not reachable";
 }
+
+requireEnv("decoy", reason !== "", reason || "decoy can run");
 
 test.describe("D34 decoy", () => {
   test.skip(reason !== "", reason);
