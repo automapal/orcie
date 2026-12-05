@@ -9,11 +9,11 @@ import { CSRF, signInAsOwner } from "./helpers";
 const SCREENS = ["/", "/settings", "/people", "/org", "/audit", "/reminders", "/needs", "/c/dm-echo"] as const;
 const SIZES = [{ name: "desktop", width: 1280, height: 800 }, { name: "phone", width: 390, height: 844 }] as const;
 type Rule = "scroll" | "clip" | "tap" | "console" | "a11y" | "nav";
-// Known failures, "<path>@<width>": rules. Tap targets on phones are a shared fix (frontend); /needs on a phone has no way back
-// while requests are off (#39). Remove an entry in the change that fixes it; the test fails until you do.
+// Known failures, "<path>@<width>": rules. Tap targets on phones are a shared fix (frontend's tap-target PR). Remove an entry in
+// the change that fixes it; the test fails until you do.
 const KNOWN: Partial<Record<string, Rule[]>> = {
   "/@390": ["tap"], "/settings@390": ["tap"], "/people@390": ["tap"], "/audit@390": ["tap"],
-  "/reminders@390": ["tap"], "/c/dm-echo@390": ["tap"], "/needs@390": ["nav"],
+  "/reminders@390": ["tap"], "/c/dm-echo@390": ["tap"], "/needs@390": ["tap"],
   // A long agent name widens its org card, and the card's ⋯ menu ends up past the chart's right edge on a phone.
   "/org@390": ["tap", "clip"],
 };
