@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#4a154b">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Orcie">
+<link rel="stylesheet" href="/app.css"><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<title>Orcie</title>
+
+</head>
+<body>
+<svg width="0" height="0" class="sprite" aria-hidden="true"><defs>
+  <symbol id="i-logo" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M12 2.5a9.5 9.5 0 100 19 9.5 9.5 0 000-19zm0 4a5.5 5.5 0 110 11 5.5 5.5 0 010-11z"/><circle cx="12" cy="12" r="2.5"/></symbol>
+  <linearGradient id="brandgrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7c5cff"/><stop offset=".5" stop-color="#e01e5a"/><stop offset="1" stop-color="#f79f3d"/></linearGradient>
+  <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 100 18c1.3 0 2-.8 2-1.8 0-.5-.2-.9-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1 .8-1.8 1.8-1.8H17a4 4 0 004-4c0-4-4-7.8-9-7.8z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="14.5" cy="7.5" r="1"/></symbol>
+  <symbol id="i-caret" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-compose" viewBox="0 0 24 24"><path d="M12 5H6.5A2.5 2.5 0 004 7.5v10A2.5 2.5 0 006.5 20h10a2.5 2.5 0 002.5-2.5V12M17.5 4.5l2 2L11 15l-3 1 1-3 8.5-8.5z"/></symbol>
+  <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 20l1-4L16 5l3 3L8 19l-4 1zM14 7l3 3"/></symbol>
+  <symbol id="i-hash" viewBox="0 0 24 24"><path d="M5 9h14M5 15h14M10 4L8 20M16 4l-2 16"/></symbol>
+  <symbol id="i-swap" viewBox="0 0 24 24"><path d="M7 8h12l-3-3M17 16H5l3 3"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-3-7-7-1z"/></symbol>
+  <symbol id="i-at" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5"/><path d="M15.5 12v1.5a2.5 2.5 0 005 0V12a8.5 8.5 0 10-3.4 6.8"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></symbol>
+  <symbol id="i-bold" viewBox="0 0 24 24"><path d="M7 5h6a3.5 3.5 0 010 7H7zM7 12h7a3.5 3.5 0 010 7H7z"/></symbol>
+  <symbol id="i-tool" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M8 10l2.5 2L8 14M13 14.5h3.5"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+</defs></svg>
+
+<div id="gate" hidden role="dialog" aria-modal="true" aria-labelledby="gateTitle"><div class="gbox"><svg class="logo ic"><use href="#i-logo"/></svg><h1 id="gateTitle"></h1><p id="gateText"></p>
+  <a class="btn p" id="gateLogin" href="/auth/google/start" hidden>Sign in with Google</a><button class="btn" id="gateOut" hidden>Sign out</button>
+  <div id="gateMfa" class="mfa" hidden>
+    <div id="mfaEnroll" hidden><p class="sub">Add this key to an authenticator app (1Password, Google Authenticator, Authy), then enter the 6-digit code it shows.</p>
+      <canvas id="mfaQr" class="mfaqr" width="0" height="0" hidden aria-label="QR code for the authenticator app" role="img"></canvas><code id="mfaSecret" class="mfakey"></code><a id="mfaLink" class="btn sm" href="#">Open in authenticator app</a></div>
+    <form id="mfaForm" autocomplete="off"><input class="fld" id="mfaCode" inputmode="numeric" autocomplete="one-time-code" maxlength="12" placeholder="6-digit code" aria-label="Authenticator code"><button class="btn p" id="mfaGo">Continue</button></form>
+    <button type="button" class="btn sm" id="mfaSwitch" hidden>Use a recovery code instead</button><p class="sub" id="mfaMsg" role="alert"></p>
+    <div id="mfaCodes" hidden><p class="sub">Save these recovery codes somewhere safe. Each works once if you lose your phone. They are shown only now.</p><pre class="mfakey" id="mfaCodeList"></pre><div class="row2"><button type="button" class="btn" id="mfaCopy">Copy</button><button type="button" class="btn" id="mfaSave">Download</button></div><button class="btn p" id="mfaDone">I saved them</button></div>
+  </div></div></div>
+
+<aside>
+  <div class="ws"><svg class="logo ic"><use href="#i-logo"/></svg><span>Orcie</span><div class="sp"></div><button class="btn sm" id="orgBtn" title="Org chart of all agents" aria-label="Org chart"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="2.5" y="16" width="6" height="5" rx="1"/><rect x="15.5" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M5.5 16v-4h13v4"/></svg></button><button class="btn sm" id="compose" title="Hire a new agent"><svg class="ic"><use href="#i-plus"/></svg>Hire</button></div>
+  <div class="sbox"><svg class="ic"><use href="#i-search"/></svg><input id="q" type="search" placeholder="Search" aria-label="Search all conversations" autocomplete="off"></div>
+  <div class="nav" id="nav"></div>
+  <div class="foot" id="foot"><span id="footText"></span><button class="iconbtn" id="needsBtn" title="Requests from agents" aria-label="Requests from agents" hidden><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 0112 0c0 5 2 6 2 6H4s2-1 2-6M10 19a2 2 0 004 0"/></svg><span class="cnt2" hidden>0</span></button><button class="iconbtn" id="vaultBtn" title="Passwords for agents" aria-label="Passwords for agents"><svg class="ic" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M14 9l2 2"/></svg></button><button class="iconbtn" id="pauseAllBtn" title="Pause all autonomous agents" aria-label="Pause all autonomous agents" hidden><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 5v14M15 5v14"/></svg></button><button class="iconbtn" id="accessBtn" title="People and access" aria-label="People and access" hidden><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 5.5a3 3 0 010 5.6M18 14.3c1.9.7 3 2.5 3 5.7"/></svg></button><button class="iconbtn" id="signOutBtn" title="Sign out" aria-label="Sign out" hidden><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H5v16h4M16 8l4 4-4 4M20 12H9"/></svg></button><button class="iconbtn" id="themeBtn" title="Change theme" aria-label="Change theme"><svg class="ic"><use href="#i-palette"/></svg></button></div>
+</aside>
+
+<main>
+  <button id="back" aria-label="Back to conversations"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <div id="hdr"><div class="title">Orcie</div></div>
+  <div id="scroller"><div class="empty"><div><svg class="logo ic"><use href="#i-logo"/></svg><h2>Welcome to Orcie</h2>Hire an agent or create a room from the sidebar.</div></div></div>
+  <button class="jump" id="jump"><svg class="ic"><use href="#i-down"/></svg>Jump to latest</button>
+  <div id="live"></div>
+  <div id="inreq" hidden></div>
+  <div id="comp" class="off">
+    <div class="pop" id="mpop"></div>
+    <textarea id="txt" rows="1" placeholder="Message" disabled></textarea>
+    <div id="chips"></div>
+    <div class="bar">
+      <button class="iconbtn" data-wrap="**" title="Bold" aria-label="Bold"><svg class="ic"><use href="#i-bold"/></svg></button>
+      <button class="iconbtn" data-wrap="`" title="Code" aria-label="Code"><svg class="ic"><use href="#i-code"/></svg></button>
+      <button class="iconbtn" id="attb" title="Attach a file" aria-label="Attach a file"><svg class="ic"><use href="#i-plus"/></svg></button><input type="file" id="fileIn" multiple hidden>
+      <button class="iconbtn" id="atb" title="Mention an agent" aria-label="Mention an agent"><svg class="ic"><use href="#i-at"/></svg></button>
+      <div class="sp"></div><span class="cnt" id="txtCnt" hidden></span><span class="hint"><kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line</span>
+      <button class="sendb" id="send" disabled aria-label="Send"><svg class="ic"><use href="#i-send"/></svg></button>
+    </div>
+  </div>
+</main>
+<section id="thread" hidden aria-label="Thread">
+  <div class="th"><b id="threadTitle">Thread</b><span class="sp"></span><button type="button" class="btn sm" id="threadClose">Close</button></div>
+  <div id="threadBody"></div>
+  <div class="tc"><textarea id="threadTxt" rows="2" placeholder="Reply in thread"></textarea><button type="button" class="btn p" id="threadSend">Reply</button></div>
+</section>
+
+<dialog id="agentDlg" class="xl"><div id="wiz">
+  <div class="wtop">
+    <b class="wt">Hire an agent</b>
+    <input type="text" id="aName" aria-label="Agent name" placeholder="agent name, e.g. carol" pattern="[a-z][a-z0-9\-]{0,30}" title="lowercase letters, digits, dashes">
+    <select id="aModel" aria-label="Model"><option value="claude-sonnet-5-5">Sonnet 5.5</option><option value="claude-opus-5-5">Opus 5.5</option><option value="claude-haiku-5-5">Haiku 5.5</option></select>
+    <button class="btn p" id="wstart">Start interview</button>
+    <span class="sp"></span>
+    <button class="btn" id="w1skip" title="Create with default settings and no tailored role">Skip onboarding</button>
+    <button class="iconbtn" id="wclose" aria-label="Close" title="Close"><svg class="ic"><use href="#i-close"/></svg></button>
+  </div>
+  <div class="wbody">
+    <section class="wleft">
+      <div id="hrchat"></div>
+      <form id="hrform"><textarea class="field" id="hrin" rows="2" placeholder="Tell HR what this agent is for, or ask for changes" disabled></textarea><button class="btn p" id="hrsend" disabled>Send</button></form>
+    </section>
+    <section class="wright">
+      <div class="whead"><b>Agent plan</b><span id="wstat">Draft appears as you talk to HR</span></div>
+      <div id="plan"><div class="plan-empty">The agent's role, instructions, tools and skills will take shape here as you talk with HR. You can edit anything directly, and HR will see your edits.</div></div>
+      <div class="wfoot"><span class="note" id="wnote"></span><button class="btn p" id="aGo" disabled>Hire agent</button></div>
+    </section>
+  </div>
+</div></dialog>
+
+<dialog id="roomDlg"><form id="roomForm" method="dialog">
+  <h3>Create a room</h3><p class="sub">Every agent you add sees everything said here.</p>
+  <label class="l">Name</label><input type="text" id="rTitle" placeholder="e.g. design" required>
+  <label class="l">Members</label><div id="rMembers"></div>
+  <label class="l">Replies</label><select id="rMode"><option value="parallel">All agents reply at once (faster)</option><option value="sequential">One at a time, each sees earlier replies</option></select>
+  <div class="acts"><button type="button" class="btn" data-close="roomDlg">Cancel</button><button class="btn p">Create room</button></div>
+</form></dialog>
+
+<dialog id="profDlg" class="wide"><form id="profForm" method="dialog">
+  <h3 id="profTitle">Edit profile</h3><p class="sub">Changes to the role, skills, team and manager apply right away. Tool changes apply after a recreate; CPU, memory and disk are in Manage > Resources and model.</p>
+  <label class="l">Role</label><input class="fld" id="pRole" maxlength="80">
+  <label class="l">Summary</label><input class="fld" id="pSummary" maxlength="400">
+  <label class="l">Team</label><input class="fld" id="pTeam" maxlength="60">
+  <label class="l">Manager</label><select class="fld" id="pManager"></select>
+  <label class="l">Description</label><textarea class="fld" id="pDesc" maxlength="600" rows="2"></textarea>
+  <label class="l">Responsibilities (one per line)</label><textarea class="fld" id="pResp" rows="3"></textarea>
+  <label class="l">Instructions</label><textarea class="fld" id="pPrompt" rows="6"></textarea>
+  <label class="l">Always remember</label><textarea class="fld" id="pSeed" rows="3"></textarea>
+  <div class="acts"><button type="button" class="btn" data-close="profDlg">Cancel</button><button class="btn p" id="profSave">Save</button></div>
+</form></dialog>
+<dialog id="resDlg" class="wide"><form id="resForm" method="dialog">
+  <h3 id="resTitle">Resources and model</h3><p class="sub">Limits apply to this agent's container. CPU and memory change live; growing the disk is live too. Nothing is lost.</p>
+  <label class="l">Model</label><select class="fld" id="rsModel"></select>
+  <label class="l">Quick picks</label><div class="presets" id="rsPresets"></div>
+  <div class="rrow"><label class="l nomar">CPU (cores)</label><input type="range" id="rsCpuR"><input class="fld" type="number" inputmode="numeric" id="rsCpu" step="1"></div>
+  <div class="rrow"><label class="l nomar">Memory (GB)</label><input type="range" id="rsMemR"><input class="fld" type="number" id="rsMem" step="1"></div>
+  <div class="rrow"><label class="l nomar">Disk (GB)</label><input type="range" id="rsDiskR"><input class="fld" type="number" id="rsDisk" step="1"></div>
+  <div class="usage" id="rsUsage"></div>
+  <div id="rsNotes"></div>
+  <div class="acts between"><button type="button" class="btn danger" id="rsLay">Lay off this agent…</button><span class="row2"><button type="button" class="btn" data-close="resDlg">Close</button><button class="btn p" id="rsApply">Apply</button></span></div>
+</form></dialog>
+<dialog id="orgDlg" class="orgd"><form method="dialog"><h3>Org chart</h3><p class="sub" id="orgSub"></p><div class="org" id="orgBody"></div><div class="acts"><button class="btn">Close</button></div></form></dialog>
+<dialog id="layDlg"><form id="layForm" method="dialog">
+  <h3 id="layTitle">Lay off</h3>
+  <p class="sub" id="laySub"></p>
+  <label class="chk14"><input type="checkbox" id="layArch" checked> Save a workspace archive first (recommended)</label>
+  <div class="dl13"><a id="layDl" href="#" download>Download the workspace now</a></div>
+  <label class="l">Type the agent's name to confirm</label><input class="fld" id="layName" autocomplete="off">
+  <div class="acts"><button type="button" class="btn" data-close="layDlg">Cancel</button><button class="btn danger" id="layGo" disabled>Lay off</button></div>
+</form></dialog>
+<dialog id="appDlg" class="wide"><form method="dialog"><h3 id="appTitle">Apps</h3><p class="sub">Give this agent an app, then log in yourself by scanning the QR code in its live screen. The agent is told the app is read only (it must never send or change anything). This is an instruction, not a technical lock, so try it with a spare account first.</p><div id="appList"></div><div class="acts"><button class="btn">Close</button></div></form></dialog>
+<dialog id="accessDlg" class="wide"><form method="dialog" id="accessForm">
+  <h3>People and access</h3><p class="sub">New people wait here until you approve them. Choose what each person can see. Members never get Manage, passwords, resources, delete or restart.</p>
+  <div class="seg" id="accessTabs"><button type="button" class="on" data-tab="people">People</button><button type="button" data-tab="audit">Activity</button></div>
+  <div id="accessBody"></div>
+  <div class="acts"><button type="button" class="btn" data-close="accessDlg">Close</button></div>
+</form></dialog>
+<dialog id="vaultDlg" class="wide"><form method="dialog" id="vaultForm" autocomplete="off">
+  <h3>Passwords</h3><p class="sub">Logins you let agents use. They are encrypted on this Mac. You can add, replace or delete them here but never read one back; an agent gets a password only when it asks for a service you shared with it, and every request is logged below.</p>
+  <div id="vaultList"></div>
+  <h4 id="vaultFormTitle" class="h4a">Add a login</h4>
+  <label class="l">Service</label><input class="fld" id="vService" placeholder="e.g. Google Workspace admin, AWS console" maxlength="80">
+  <label class="l">Account (username or email)</label><input class="fld" id="vAccount" autocomplete="off">
+  <label class="l">Password <span id="vKeep" class="keep"></span></label><input class="fld" id="vPass" type="password" autocomplete="new-password">
+  <label class="l">Login page or notes (optional)</label><input class="fld" id="vNotes" placeholder="URL, 2FA is by phone, which account is which" maxlength="300">
+  <label class="l">Agents that may use it</label><div id="vAgents" class="vagents"></div>
+  <div class="acts between"><span><button type="button" class="btn" id="vCancelEdit" hidden>Cancel edit</button></span><span class="row2"><button type="button" class="btn primary" id="vSave">Save</button><button class="btn">Close</button></span></div>
+  <h4 class="h4b">Recent requests by agents</h4><div id="vaultLog" class="vlog"></div>
+</form></dialog>
+<dialog id="needsDlg" class="wide"><form method="dialog" novalidate><h3 id="needsTitle">Needs you</h3><p class="sub">Agents ask here when they need a decision, an approval or your input. Answers go back to the agent. Written by the agent: read it before you answer.</p><div class="seg" id="needsTabs"><button type="button" class="on" data-tab="open">Open</button><button type="button" data-tab="snoozed">Snoozed</button><button type="button" data-tab="fyi">Updates</button><button type="button" data-tab="history">History</button></div><div id="needsBody"></div><div class="acts"><button class="btn">Close</button></div></form></dialog>
+<dialog id="autoDlg" class="wide"><form method="dialog" novalidate><h3 id="autoTitle">Autonomy</h3><p class="sub">How much this agent does on its own. Only you can change this.</p><div id="autoBody"></div><div id="autoLimits"></div><div id="autoTasks"></div><div class="acts"><button class="btn">Close</button></div></form></dialog>
+<dialog id="remDlg" class="wide"><form method="dialog"><h3 id="remTitle">Reminders</h3><p class="sub">Follow-ups this agent booked for itself with remind_me (times are UTC). Automatic ones are booked when it says work is still running.</p><div id="remList"></div><div class="acts"><button class="btn">Close</button></div></form></dialog>
+<dialog id="promDlg" class="wide"><form method="dialog"><h3 id="promTitle">Promises</h3><p class="sub">Commitments this agent made to people. You can close them too.</p><div id="promList"></div><div class="acts"><button class="btn">Close</button></div></form></dialog>
+
+
+<script src="/vendor/qr.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+node_modules
+dist/
+*.db
+.env
+reference/
+ORCIE_BRIEF.md
+agents.json
+.env
+state.json
+.shots/
+orcie.db
+orcie.db-*
+*.migrated
+
+# iOS
+ios/build/
+xcuserdata/
+*.xcuserstate
+DerivedData/
