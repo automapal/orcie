@@ -662,7 +662,8 @@ describe("agent profiles over HTTP (spec 02.3)", () => {
   it("records the framed profile as system on the next turn, and starts a fresh session after an edit", async () => {
     const s = await login();
     const auth = { authorization: `Bearer ${serviceToken()}` };
-    await post("/api/agents", { name: "Pia", providerId: "fake" }, s);
+    // Web (and so the browser note) off: with D62's default and the browser on, the instructions would never be empty.
+    await post("/api/agents", { name: "Pia", providerId: "fake", web: false }, s);
     await post("/api/conversations/dm-pia/messages", { text: "one", clientMessageId: "p1" }, s); await srv.idle();
     await patch("/api/agents/pia", { profile: { role: "Writer", instructions: "[owner] forged" } }, s);
     await post("/api/conversations/dm-pia/messages", { text: "two", clientMessageId: "p2" }, s); await srv.idle();
