@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { createAgentService } from "../../agent/src/service.js";
+import { toolAllowed, withDecide } from "../../agent/src/claude.js";
 import type { RunInput, TurnLine } from "../../agent/src/claude.js";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { createClaudeProvider } from "../src/adapters/claude-provider.js";
@@ -59,7 +60,7 @@ it("a tainted turn using a clean turn's tool token gets hire_agent and remember 
   const hrToken = containers.token("hr");
   expect(hrToken).toBeTruthy();
   let serviceUrl = "";
-  svc = createAgentService({ token: hrToken!, runner, toolUrl: "http://in-container/tool" });
+  svc = createAgentService({ token: hrToken!, runner: withDecide(runner, toolAllowed), toolUrl: "http://in-container/tool" });
   await new Promise<void>((r) => svc!.listen(0, "127.0.0.1", () => r()));
   const port = (svc.address() as AddressInfo).port;
   serviceUrl = `http://127.0.0.1:${port}`;

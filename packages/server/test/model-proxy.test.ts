@@ -9,7 +9,7 @@ import { createClaudeProvider } from "../src/adapters/claude-provider.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { allowedAnthropic, allowedClaudeModel, betaRefusal, bodyRefusal, contentRefusal, createModelLimiter, proxyModelCall, upstreamHeaders, type ModelProxyDeps } from "../src/adapters/model-proxy.js";
 import type { ContainerRuntime } from "../src/ports.js";
-import type { Runner } from "../../agent/src/claude.js";
+import { toolAllowed, withDecide, type TurnFn } from "../../agent/src/claude.js";
 import { createAgentService } from "../../agent/src/service.js";
 
 // D46 end to end: the real agent service (its CLI played by a runner that calls the tunnel with the key it was given), the real
@@ -38,7 +38,7 @@ type Call = { method?: string; path: string; headers?: Record<string, string>; b
 async function agentWith(calls: Array<Call | Call[]>, opts: { onFirstChunk?: (i: number, t: number) => void } = {}) {
   const got: Array<{ status: number; body: string }> = [];
   let svcPort = 0;
-  const runner: Runner = async function* (input) {
+  const runner: TurnFn = async function* (input) {
     const m = input.modelAccess!;
     const base = `${m.root}/anthropic`.replace("127.0.0.1:7000/", `127.0.0.1:${svcPort}/`);
     const one = async (c: Call, i: number) => {
@@ -53,7 +53,7 @@ async function agentWith(calls: Array<Call | Call[]>, opts: { onFirstChunk?: (i:
     }
     yield { type: "session", id: "sess-1" };
   };
-  const svc = createAgentService({ token: AGENT_TOKEN, runner, port: 7000 });
+  const svc = createAgentService({ token: AGENT_TOKEN, runner: withDecide(runner, toolAllowed), port: 7000 });
   svcPort = await listen(svc);
   return { port: svcPort, got };
 }
