@@ -40,6 +40,7 @@ elif [ -n "${ORCIE_CI_BASE:-}" ]; then
   base=$(git rev-parse "$ORCIE_CI_BASE")
 fi
 if [ "$base" != "$sha" ]; then
+  [ "$base" = root ] || sh tools/check-identity.sh "$base" HEAD
   bash tools/check-content.sh "$base" HEAD
 fi
 
