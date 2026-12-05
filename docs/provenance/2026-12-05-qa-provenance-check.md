@@ -1,0 +1,1 @@
+- 2026-12-05, `automapal-qa-security`: `tools/check-provenance.sh` and its tests `tools/test-check-provenance.sh`, run by `tools/local-ci.sh`: enforce the one-file-per-PR provenance rule (PR #47). Own work, no outside source.
