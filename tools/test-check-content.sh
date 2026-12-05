@@ -9,7 +9,7 @@ g() { git -C "$t/r" -c user.name=t -c user.email=t@t "$@"; }
 fresh() { rm -rf "$t/r"; git init -q -b main "$t/r"; printf 'start\n' > "$t/r/a.txt"; g add -A; g commit -qm start; base=$(g rev-parse HEAD); }
 case_() { # case_ <0|1> <name> <path> <printf format for the file's content>
   local want="$1" name="$2" path="$3"; fresh; mkdir -p "$t/r/$(dirname "$path")"; printf "$4" > "$t/r/$path"; g add -A; g commit -qm change
-  (cd "$t/r" && ORCIE_DENY_PATTERNS= "$chk" "$base" HEAD >/dev/null 2>&1); local got=$?; [ "$got" -ne 0 ] && got=1
+  (cd "$t/r" && "$chk" "$base" HEAD >/dev/null 2>&1); local got=$?; [ "$got" -ne 0 ] && got=1
   [ "$got" = "$want" ] || { echo "check-content test FAILED: $name (want $want, got $got)"; fails=1; }
 }
 case_ 1 "right-to-left override (U+202E)" src/a.ts 'const s = "a\xe2\x80\xaeb";\n'

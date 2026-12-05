@@ -37,11 +37,10 @@ if grep -qi 'do not release' <<<"$marker" && [ "${1:-}" != "--force" ]; then ech
 
 # D50 (GitHub Actions are off, owner's answer to request #12): the commit is checked here, on a clean copy of exactly that
 # commit, by the full local suite. Both must pass, and neither allows a skip; --force does not skip this.
-#   - tools/local-ci.sh of the release commit itself, with e2e (identity, content (with the deny list when set), clean install, build,
+#   - tools/local-ci.sh of the release commit itself, with e2e (safety scan, clean install, build,
 #     typecheck, unit tests, codegen diff, Python conformance, strict Playwright);
 #   - tools/local-ci-docker.sh from this checkout, on that commit (decoy, hook test, Codex gate, Codex image, release package).
 # Each must end with its pass line naming this commit. A commit from before D50 has no tools/local-ci.sh: not releasing.
-# ORCIE_DENY_PATTERNS is used when set and skipped otherwise (owner, request #15; D50); without it both pass lines say "(no deny list)".
 git worktree add -q --detach "$work/check" "$sha"
 if [ ! -x "$work/check/tools/local-ci.sh" ]; then git worktree remove --force "$work/check"; echo "$short has no tools/local-ci.sh (from before D50); not releasing."; exit 1; fi
 # Its e2e server stays off the ports a running Orcie uses here (8088 and its listeners), as a busy port fails the run.

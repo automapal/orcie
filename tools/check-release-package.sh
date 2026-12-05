@@ -19,12 +19,10 @@ if grep -rIlE 'gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A
   bad "contains a token or private key: $(grep -rIlE 'gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----' "$pkg" | head -3 | tr '\n' ' ')"
 fi
 
-# 2. The D16 content scan over every file: the built-in patterns, plus ORCIE_DENY_PATTERNS when set (CI secret).
+# 2. The personal-path scan over every file (the clean-room deny list is gone, D64).
 patterns='/Users/[A-Za-z0-9._-]+
 /home/[A-Za-z0-9._-]+
 @orcie\.local'
-[ -n "${ORCIE_DENY_PATTERNS:-}" ] && patterns="$patterns
-$ORCIE_DENY_PATTERNS"
 while IFS= read -r pat; do
   [ -z "$pat" ] && continue
   hits=$(grep -rIilE -- "$pat" "$pkg" 2>/dev/null | sed "s|^$pkg/||" | head -3)

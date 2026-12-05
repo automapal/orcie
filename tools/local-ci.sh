@@ -1,6 +1,7 @@
 #!/bin/sh
 # Local CI (D50): the checks GitHub Actions used to run, on this machine, before a push.
-# Usage: npm run ci                  identity and content checks from origin/main to HEAD, clean install, build, typecheck,
+# Usage: npm run ci                  safety scan (secrets, invisible characters, personal paths, licenses) from origin/main
+#                                    to HEAD, clean install, build, typecheck,
 #                                    unit tests, codegen diff, Python conformance
 #        ORCIE_CI_E2E=1 npm run ci   also runs the Playwright suite, strict as the CI job was
 #        ORCIE_CI_DECOY_IN_DOCKER=1  with e2e: leaves out decoy.spec.ts only, for a machine where the decoy refuses to run
@@ -27,12 +28,11 @@ if ! ln -s "$$" "$lock" 2>/dev/null; then
 fi
 trap 'rm -f "$lock"' EXIT
 trap 'exit 130' INT TERM
-# Private deny list skipped for now (owner, request #15): generic checks always run; ORCIE_DENY_PATTERNS is used
-# only if set. Before going public the owner runs one full scan with it (ORCIE_CI_BASE=root, which includes the first commit).
+# The clean-room gates (identity, provenance, deny list) are gone (owner, 2026-12-05, D64). The safety scan stays.
 sha=$(git rev-parse HEAD)
 git fetch -q origin main
 base=$(git merge-base origin/main HEAD)
-# ORCIE_CI_BASE=<sha> checks identity and content from an older commit (catch-up after a run without the deny list).
+# ORCIE_CI_BASE=<sha> runs the safety scan from an older commit; ORCIE_CI_BASE=root scans the whole history.
 if [ "${ORCIE_CI_BASE:-}" = root ]; then
   base=root   # the whole history, first commit included (the owner's pre-launch scan)
 elif [ -n "${ORCIE_CI_BASE:-}" ]; then
@@ -40,9 +40,7 @@ elif [ -n "${ORCIE_CI_BASE:-}" ]; then
   base=$(git rev-parse "$ORCIE_CI_BASE")
 fi
 if [ "$base" != "$sha" ]; then
-  sh tools/check-identity.sh "$base" HEAD
   bash tools/check-content.sh "$base" HEAD
-  sh tools/check-provenance.sh "$base" HEAD || fail "provenance rule: new entries go in docs/provenance/ (see above)"
 fi
 
 npm ci --ignore-scripts --silent
@@ -75,7 +73,6 @@ else
 fi
 
 tools/test-check-pass-lines.sh || fail "the pass-line check's own tests failed"
-tools/test-check-provenance.sh || fail "the provenance check's own tests failed"
 tools/test-check-content.sh || fail "the content check's own tests failed"
 
 decoy_elsewhere=0
@@ -100,4 +97,4 @@ fi
 
 [ -z "$(git status --porcelain)" ] || fail "the run changed tracked files"
 [ "$(git rev-parse HEAD)" = "$sha" ] || fail "HEAD moved during the run (was $sha); nothing is proven for either commit"
-echo "local CI passed ${sha}$([ -z "${ORCIE_DENY_PATTERNS:-}" ] && echo " (no deny list)")$([ -n "${ORCIE_CI_BASE:-}" ] && echo " (from ${base})")$([ "${ORCIE_CI_E2E:-0}" = "1" ] && { [ "$decoy_elsewhere" = 1 ] && echo " (with e2e, decoy in docker)" || echo " (with e2e)"; })"
+echo "local CI passed ${sha}$([ -n "${ORCIE_CI_BASE:-}" ] && echo " (from ${base})")$([ "${ORCIE_CI_E2E:-0}" = "1" ] && { [ "$decoy_elsewhere" = 1 ] && echo " (with e2e, decoy in docker)" || echo " (with e2e)"; })"
