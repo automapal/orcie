@@ -1383,6 +1383,7 @@ describe("stream", () => {
     const events: any[] = [];
     let buf = "";
     const reader = r.body!.getReader();
+    // CI run 47469039429 (bdbee23): the hold/release test got [] here when the old reader lost a chunk to an abandoned read.
     // One read stays pending across idle ticks: a read abandoned by a lost race would swallow the next chunk. A slow CI runner
     // can be quiet for more than 500 ms between a release and its events, so idleness ends the read only when asked to.
     const deadline = Date.now() + 10_000;
