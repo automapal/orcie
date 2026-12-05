@@ -1928,6 +1928,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!body) return notFound(res);
           res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
           res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+          res.setHeader("Cache-Control", "private, no-store"); // behind the session: no copy left on disk after sign-out (QA)
           res.writeHead(200, { "Content-Type": f.contentType, "Content-Length": body.size,
             "Content-Disposition": contentDisposition(isInlineImage(f.contentType) ? "inline" : "attachment", f.name) });
           body.stream.on("error", () => res.destroy());

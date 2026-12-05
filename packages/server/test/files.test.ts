@@ -155,6 +155,31 @@ describe("G5 files: serving", () => {
     expect((await fetch(`${srv.url}${f.url}`)).status).toBe(401);
   });
 
+  it("a signed-in member gets the same answer as for an unknown id (404 once approved, the gate's 403 while pending); the owner's copy is never cached", async () => {
+    const s = await login();
+    const f = await (await upload(s, PNG, "p.png")).json() as { url: string };
+    const own = await fetch(`${srv.url}${f.url}`, { headers: { cookie: s.cookie } });
+    expect(own.status).toBe(200);
+    expect(own.headers.get("cache-control")).toBe("private, no-store");
+    const token = readFileSync(join(dir, "service-token"), "utf8").trim();
+    const r = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ as: "person", email: "mia@example.com" }) });
+    const cookie = (r.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
+    expect(cookie).not.toBe("");
+    const unknown = `/api/files/f_${"B".repeat(22)}`;
+    const check = async (status: number) => {
+      const a = await fetch(`${srv.url}${f.url}`, { headers: { cookie } });
+      const b = await fetch(`${srv.url}${unknown}`, { headers: { cookie } });
+      expect([a.status, b.status]).toEqual([status, status]);
+      expect(await a.text()).toBe(await b.text());
+      expect(a.headers.get("content-type")).toBe(b.headers.get("content-type"));
+    };
+    await check(403); // pending: the app-wide gate answers before the route, alike for any id
+    const me = await (await fetch(`${srv.url}/api/session`, { headers: { cookie } })).json() as { personId: string };
+    const ok = await fetch(`${srv.url}/api/people/${me.personId}`, { method: "PATCH", headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, body: JSON.stringify({ state: "approved" }) });
+    expect(ok.status).toBe(200);
+    await check(404); // approved, but not in the conversation
+  });
+
   it("the page's flag says files are on", async () => {
     const s = await login();
     expect((await (await fetch(`${srv.url}/api/session`, { headers: { cookie: s.cookie } })).json() as { features: { files: boolean } }).features.files).toBe(true);
