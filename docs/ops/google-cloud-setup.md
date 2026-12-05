@@ -15,7 +15,7 @@ Still to do, later: the DNS steps 0 to 2, the organization (step 3), Search Cons
 `automapal-orcie` into the organization instead of creating it (step 5), and add the branding links and authorized domain
 (step 7.1). The checklist below is the original plan and still describes those later steps.
 
-> For the owner. Decided: **Cloud Identity Free** (not paid Workspace) on **automapal.com**. The domain is registered at Namecheap (checked with WHOIS, 2026-12-05), and its DNS is Namecheap's.
+> For the owner. Decided: **Cloud Identity Free** (not paid Workspace) on **automapal.com**. The domain is registered at **GoDaddy** (WHOIS, checked again 2026-12-05; client transfer, update, delete and renew locks on), but its DNS is still on Namecheap's nameservers (`dns1/dns2.registrar-servers.com`). That zone holds only Namecheap's parking records (an apex A record and `www` to the parking page): no MX, no TXT, no DNSSEC, so moving DNS cannot break email.
 > Steps marked **[owner]** need the owner's own sign-in, consent or payment; the team can't do them. Agents never sign in to
 > Google or type passwords, so the owner does every step on Google's and Cloudflare's sites; the team helps from chat. Basis: `docs/design/cloud-connect.md` C0 and D40 (Automapal owns the one Google OAuth client; installs
 > never set up Google Cloud).
@@ -32,17 +32,11 @@ Still to do, later: the DNS steps 0 to 2, the organization (step 3), Search Cons
 
 Nothing here costs money. If any screen asks for a card, stop and tell us before you continue.
 
-## 0. Before anything: copy down the current DNS records [owner]
+## 0. Before anything: copy down the current DNS records
 
-1. Sign in to Namecheap, open **Domain List → automapal.com → Manage → Advanced DNS**.
-2. Export the zone file if offered (**Actions → Export Zone File**). Otherwise, take screenshots of every record.
-3. Note especially:
-   - **MX** records (where email for @automapal.com goes);
-   - **TXT** records: SPF (`v=spf1 ...`), DMARC (`_dmarc`), and any `google-site-verification` or other verification records;
-   - **CNAME** records for DKIM (often names like `selector1._domainkey`), and any `www`, `mail` or `autodiscover` records.
-4. Keep this copy until step 2 is finished and email has been checked.
-
-Also check whether **DNSSEC** is on for the domain at Namecheap (**Advanced DNS → DNSSEC**). If it is, step 2 turns it off first.
+Done by the commander from public lookups on 2026-12-05 (no login needed): NS `dns1/dns2.registrar-servers.com`, an apex A record to
+Namecheap's parking host, `www` CNAME to `parkingpage.namecheap.com`, and no AAAA, MX, TXT, CAA, DS or DNSKEY. There is nothing to
+carry over. If email is ever added before the move, redo this step.
 
 ## 1. Move DNS to Cloudflare first (recommended)
 
@@ -59,18 +53,17 @@ again after the move.
 
 ## 2. Point the domain at Cloudflare's nameservers [owner]
 
-1. If DNSSEC is on at Namecheap, **turn it off first** and wait for Namecheap to confirm. Leaving it on while the nameservers change can
-   make the whole domain stop resolving.
-2. In Namecheap: **Domain List → automapal.com → Manage → Domain tab → Nameservers**, choose **Custom DNS**, enter the two
-   nameservers from Cloudflare exactly as shown, and click the green check to save.
-3. Wait. The change usually shows up within an hour, and can take up to 24 hours (Cloudflare's guidance). Cloudflare emails you and
-   marks the domain **Active** when it sees the change.
-4. Check after it's active:
-   - Send an email to an @automapal.com address from an outside account and reply from it, if the domain has email.
-   - Visit any website on the domain.
-   - In Cloudflare, check the records still match your step 0 copy.
-5. Optional, after everything works: turn **DNSSEC** on again, this time in Cloudflare (**DNS → Settings → DNSSEC**), and add the DS
-   record Cloudflare gives you in Namecheap (**Advanced DNS → DNSSEC**).
+DNSSEC is off (no DS record), so there is nothing to turn off first.
+
+1. In GoDaddy: **My Products → automapal.com → DNS → Nameservers → Change Nameservers → I'll use my own nameservers**, enter the two
+   nameservers from Cloudflare exactly as shown, and save. **Leave the domain locks on** (lead): the nameserver change works with
+   them on, and turning them off only makes the domain easier to take over. If GoDaddy refuses with a lock message, tell the
+   commander before unlocking anything.
+2. Wait. The change usually shows up within an hour, and can take up to 24 hours (Cloudflare's guidance). Cloudflare emails you and
+   marks the domain **Active** when it sees the change. The commander watches the public lookups and reports when it has spread.
+3. Check after it's active: in Cloudflare, the records match the step 0 copy (only parking records; they can be deleted later).
+4. Optional, after everything works: turn **DNSSEC** on in Cloudflare (**DNS → Settings → DNSSEC**) and add the DS record it gives
+   you in GoDaddy (**DNS → DNSSEC**).
 
 ## 3. Sign up for Cloud Identity Free and verify the domain
 
