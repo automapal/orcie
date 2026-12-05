@@ -75,7 +75,7 @@ export function RoomControls({ title, memberIds, agents, replyMode = "parallel",
       ) : null}
       <div className="hdr-pop" ref={people.box}>
         <button type="button" className="hdr-btn" data-testid="room-agents" title="Add or remove agents in this room" aria-expanded={people.open} onClick={() => { setError(undefined); people.setOpen((o) => !o); }}>
-          <span aria-hidden="true">+ </span>Add agents
+          <span aria-hidden="true">+ </span>Add<span className="wide-only"> agents</span>
         </button>
         {people.open ? (
           <div className="pop" role="dialog" aria-label="Agents in this room" data-testid="room-agents-menu">

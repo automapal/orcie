@@ -28,6 +28,7 @@ describe("room controls", () => {
     const onAdd = vi.fn(async () => undefined); const onRemove = vi.fn(async () => undefined);
     render(<RoomControls {...base} memberIds={["ada"]} onAdd={onAdd} onRemove={onRemove} onUpdate={vi.fn()} />);
     expect(screen.getByTestId("room-agents")).toHaveTextContent("Add agents");
+    expect(screen.getByTestId("room-agents")).toHaveAccessibleName("Add agents");
     fireEvent.click(screen.getByTestId("room-agents"));
     fireEvent.click(screen.getByLabelText("bo"));
     await waitFor(() => expect(onAdd).toHaveBeenCalledWith("bo"));

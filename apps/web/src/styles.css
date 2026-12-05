@@ -875,6 +875,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
   .sidebar [data-testid="open-home"] { display: none; }
   .sidebar .side-btn { height: 44px; }
   .sidebar .section-add { width: 44px; height: 44px; opacity: 1; }
+  .wide-only { display: none; }
 }
 
 /* Signed out: a branded card with numbered steps and a copyable command. */
