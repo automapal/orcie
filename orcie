@@ -14,7 +14,11 @@ Usage: ./orcie <command>
   setup [--fake|--docker] [--yes] [--port=N]   install, sign in to an AI provider, build, start, print the URL
   up                                            start the platform (prints the URL and a sign-in link)
   down                                          stop the platform and the agent containers
+  restart [--now] [--wait=SECONDS]              restart once no agent is working (up to 10 minutes; --now: don't wait)
+  recreate <agent> | --all [--now]              a new container for an agent, on the same storage (memory and files stay)
   status                                        show what is running
+  logs [-n N] [-f]                              the server log's last lines; -f follows it
+  doctor                                        check the install and the running stack, with a fix for each problem
   signin                                        print a fresh one-time sign-in link
   2fa-reset                                     lost phone: remove the owner's 2FA and sign out everywhere
   provider list | signin claude [--paste] | signin openai [--browser] | remove claude|openai
@@ -33,7 +37,7 @@ case "$cmd" in
     if [ -f RELEASE ]; then v=$(sed -n 1p RELEASE); c=$(sed -n 2p RELEASE); echo "orcie $v${c:+ (built from ${c:0:7})}"
     else echo "orcie dev ($(git rev-parse --short HEAD 2>/dev/null || echo unknown))"; fi
     exit 0 ;;
-  setup|up|down|status|signin|2fa-reset|provider|images|uninstall) ;;
+  setup|up|down|restart|status|logs|doctor|recreate|signin|2fa-reset|provider|images|uninstall) ;;
   *) echo "orcie: unknown command '$cmd'" >&2; usage >&2; exit 2 ;;
 esac
 
