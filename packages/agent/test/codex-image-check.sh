@@ -4,7 +4,10 @@
 # the MCP server, the Codex binary, or anything on PATH (QA on PR #15). Extend with further cases as needed.
 set -eu
 img="${1:?image}"
-docker run --rm --init --network none -e AGENT_TOKEN=0123456789abcdef0123 "$img" sh -eu -c '
+# The production hardening (docker-runtime.ts), so the checks test the container that ships (qa-security on PR #16).
+docker run --rm --init --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
+  --pids-limit 256 --tmpfs /tmp:rw,nosuid,nodev,size=256m --tmpfs /data:rw,nosuid,nodev,uid=1000,gid=1000,mode=0755 \
+  -e AGENT_TOKEN=0123456789abcdef0123 "$img" sh -eu -c '
 fail() { echo "FAIL: $*" >&2; exit 1; }
 [ "$(id -u)" = 1000 ] || fail "runs as $(id -u), not 1000"
 codex --version | grep -q "^codex-cli " || fail "codex missing"
@@ -22,6 +25,9 @@ for d in $(echo "$PATH" | tr : " "); do
 done
 [ "$(command -v node)" = /usr/local/bin/node ] || fail "node resolves to $(command -v node)"
 touch /etc/codex/hooks.json 2>/dev/null && fail "/etc/codex is writable"
+# Only the one enforced layer: no second hook source a later Dockerfile edit could add quietly (qa-security on PR #16).
+for f in config.toml managed_config.toml hooks.json; do [ -e "/etc/codex/$f" ] && fail "/etc/codex/$f exists"; done
+[ "$(ls -A /etc/codex)" = requirements.toml ] || fail "/etc/codex holds more than requirements.toml: $(ls -A /etc/codex)"
 # The service starts with the Codex runner and answers.
 node dist/main-codex.js >/tmp/svc.log 2>&1 &
 i=0; until node -e "fetch(\"http://127.0.0.1:7000/health\").then(r=>process.exit(r.ok?0:1),()=>process.exit(1))" 2>/dev/null; do i=$((i+1)); [ $i -lt 50 ] || fail "service did not start: $(cat /tmp/svc.log)"; sleep 0.1; done
