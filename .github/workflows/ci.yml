@@ -120,7 +120,8 @@ jobs:
         env: { ORCIE_E2E_REUSE: "1", ORCIE_E2E_STRICT: "1" }
         run: |
           npx playwright test decoy.spec.ts --project=desktop --reporter=list 2>&1 | tee /tmp/decoy.log
-          grep -q "1 passed" /tmp/decoy.log || { echo "decoy test did not pass (skipped?)" >&2; exit 1; }
+          # Strict mode adds "environment: decoy can run on this machine", so 2 tests run and both must pass (QA).
+          grep -q "2 passed" /tmp/decoy.log && ! grep -qE "skipped|failed" /tmp/decoy.log || { echo "decoy test did not run and pass" >&2; exit 1; }
 
   hook-test:
     name: D39 hook test (pinned CLI, fake API)
