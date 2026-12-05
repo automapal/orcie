@@ -173,6 +173,6 @@ describe("provider_not_signed_in says where to sign in (lead, 2026-12-05)", () =
   it("OpenAI points to Settings → AI providers; Claude to orcie setup", async () => {
     const { providerNotSignedIn } = await import("../src/domain/provider-models.js");
     expect(providerNotSignedIn("openai")).toEqual({ code: "provider_not_signed_in", error: "OpenAI isn't signed in: the owner can sign in under Settings → AI providers" });
-    expect(providerNotSignedIn("claude").error).toBe("Claude isn't signed in: the owner can sign in with orcie setup on the server's machine");
+    expect(providerNotSignedIn("claude").error).toBe("Claude isn't signed in: the owner can sign in under Settings → AI providers or with orcie provider signin claude");
   });
 });
