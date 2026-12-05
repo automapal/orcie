@@ -335,9 +335,12 @@ async function main() {
   for (let i = 0; i < 50 && !existsSync("/tmp/.X11-unix/X99"); i++) await new Promise((r) => setTimeout(r, 100));
   // VNC on a Unix socket only (no TCP port: -rfbport 0, -rfbportv6 -1), read by vncpipe.mjs over `docker exec` for the live view
   // (B3). Not -localhost: with it x11vnc drops every Unix-socket client, which has no IP address.
-  // -nojpeg (QA on #64): noVNC draws JPEG rects as data: images, which the page's CSP (img-src 'self') blocks.
+  // No JPEG reaches the page (QA on #64: noVNC draws JPEG rects as data: images, which the CSP img-src 'self' blocks), but not by
+  // a flag here: x11vnc 0.9.16 has no -nojpeg. It hands that flag to libvncserver, which refuses it, and x11vnc exits. The server's
+  // RfbClientFilter keeps only the contract's RFB_ALLOWED_ENCODINGS in the page's SetEncodings (no Tight, no JPEG), so x11vnc
+  // never picks an encoding that sends JPEG. The B3b ci:docker check shows this through the real image, with a negative probe.
   rmSync(VNC_SOCK, { force: true });
-  supervise("x11vnc", "x11vnc", ["-display", DISPLAY, "-forever", "-shared", "-nopw", "-rfbport", "0", "-rfbportv6", "-1", "-noipv6", "-unixsock", VNC_SOCK, "-nojpeg", "-quiet"]);
+  supervise("x11vnc", "x11vnc", ["-display", DISPLAY, "-forever", "-shared", "-nopw", "-rfbport", "0", "-rfbportv6", "-1", "-noipv6", "-unixsock", VNC_SOCK, "-quiet"]);
   // Owner-only, as QA asked: x11vnc makes the socket 0755 and again after each restart, so keep it at 0600.
   setInterval(() => { try { if ((statSync(VNC_SOCK).mode & 0o777) !== 0o600) chmodSync(VNC_SOCK, 0o600); } catch { /* not there yet */ } }, 500).unref();
   startChromium();
