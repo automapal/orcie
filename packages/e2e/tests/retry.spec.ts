@@ -181,7 +181,7 @@ test.describe("G4: a turn cut by a restart is retried (scenarios 5, 38)", () => 
   test("taint: a turn that was tainted when it was cut is still tainted on retry (a gated tool is refused)", async () => {
     test.fail(true, PENDING);
     let c = await s.start();
-    const a = (await c.req("POST", "/api/agents", { name: `Rt${letters()}`, providerId: "fake" })).json as { id: string; dmId: string };
+    const a = (await c.req("POST", "/api/agents", { name: `Rt${letters()}`, providerId: "fake", web: true })).json as { id: string; dmId: string };
     // The first attempt reads the web (taints the rest of the turn), then holds on its own tool, as the CLI's Bash would.
     expect((await s.control(c, "POST", "/api/test/script", { replies: [{ text: "reading", tools: [
       { name: "WebFetch", args: { url: "https://news.example/" } }, { name: "bash", args: { command: "sleep" }, hold: true },
@@ -223,6 +223,7 @@ test.describe("G4: a turn cut by a restart is retried (scenarios 5, 38)", () => 
     await expect.poll(async () => (await s.turns(c)).filter((t) => t.agentId === a.id).length, { timeout: 20_000 }).toBe(1);
     await s.release(c);
     await expect.poll(async () => (await s.turns(c)).find((t) => t.agentId === a.id)?.toolResults.length ?? 0, { timeout: 15_000 }).toBe(1);
+    expect((await s.turns(c)).find((t) => t.agentId === a.id)!.toolResults[0]!.name, "the retry really made the same call").toBe("send_message");
     await expect.poll(async () => replies(await c.messages(a.dmId), a.id).length, { timeout: 15_000 }).toBe(1);
     expect((await c.messages(room.id)).filter((m) => m.text === said), "the retry did not post it twice").toHaveLength(1);
 
