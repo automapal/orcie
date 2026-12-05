@@ -29,7 +29,7 @@ function sidecar() {
     }
     return { error: "unknown command" };
   };
-  const containers = { useBrowser: () => undefined, useLimits: () => undefined, ensure: async () => undefined, stopBrowser: async () => undefined,
+  const containers = { useBrowser: () => undefined, useProvider: () => undefined, useLimits: () => undefined, ensure: async () => undefined, stopBrowser: async () => undefined,
     browserControl: async (_id: string, c: Record<string, unknown>) => answer(c) } as unknown as AgentContainers;
   return { s, containers };
 }

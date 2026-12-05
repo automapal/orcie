@@ -202,6 +202,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   opts.containers?.useLimits((id) => { const a = store.agent(id); return a ? { cpus: a.cpus, memoryMb: a.memoryMb } : undefined; });
   const browserAvailable = opts.browserAvailable ?? BROWSER_AVAILABLE;
   // While the browser is held (browser-flag.ts) no sidecar starts, whatever an agent's stored switch says.
+  opts.containers?.useProvider((id) => store.agent(id)?.providerId);
   opts.containers?.useBrowser((id) => browserAvailable && store.agent(id)?.browser === true);
   if (opts.hrProviderId !== undefined) {
     if (!providers.ids().includes(opts.hrProviderId)) { store.close(); throw new Error(`refusing to start: the HR agent's provider "${opts.hrProviderId}" is not registered`); }

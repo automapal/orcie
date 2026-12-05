@@ -47,7 +47,7 @@ afterEach(async () => { await srv?.stop(); srv = undefined; if (dir) rmSync(dir,
 function fakes() {
   const st = { down: false, holder: "agent" as "agent" | "human", received: [] as Buffer[], opened: 0, closed: 0, pipes: [] as Array<(d: Buffer) => void> };
   const containers = {
-    useBrowser: () => undefined, useLimits: () => undefined, ensure: async () => undefined, stopBrowser: async () => undefined,
+    useBrowser: () => undefined, useProvider: () => undefined, useLimits: () => undefined, ensure: async () => undefined, stopBrowser: async () => undefined,
     browserControl: async (_id: string, c: Record<string, unknown>) => {
       if (st.down) return undefined;
       if (c["cmd"] === "take") st.holder = "human";

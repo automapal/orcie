@@ -2,7 +2,6 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ContainerRuntime, CredentialStore, ContainerInfo } from "../ports.js";
-import { claudeContainerEnv } from "../adapters/claude-provider.js";
 
 export interface AgentContainers {
   /** Starts the agent's container if it is not running on the current image; idempotent. Storage is kept. */
@@ -11,6 +10,8 @@ export interface AgentContainers {
   token(agentId: string): string | undefined;
   /** Where an agent's CPU and memory come from, asked at every start so a recreated container keeps its limits (D33). */
   useLimits(limitsFor: (agentId: string) => { cpus: number; memoryMb: number } | undefined): void;
+  /** The agent's provider (fixed at the hire), asked at every start: it picks the image (P1). */
+  useProvider(providerFor: (agentId: string) => string | undefined): void;
   /** Whether the agent has its browser on (agent-browser B2), asked at every start. */
   useBrowser(browserFor: (agentId: string) => boolean): void;
   /** Stops the agent's browser only (pause): no live Chromium with logged-in sites while paused. The next turn's ensure starts it. */
@@ -34,11 +35,15 @@ export interface AgentContainers {
 }
 
 /**
- * Per-agent container lifecycle: its storage folder, its own token (issued once, spec 02.5) and the one provider token it is
- * allowed to see (D21, D25). Only the Claude provider exists in v1, so every container gets the Claude token.
+ * Per-agent container lifecycle: its storage folder, its own token (issued once, spec 02.5), and the image of its provider (P1).
+ * No provider credential enters any container (D46): the env is the agent's own token and the service port, nothing else.
  */
 export function createAgentContainers(opts: {
-  runtime: ContainerRuntime; credentials: CredentialStore; image: string; dataDir: string;
+  runtime: ContainerRuntime; credentials: CredentialStore; dataDir: string;
+  /** The Claude agent image (the default provider). */
+  image: string;
+  /** Other providers' images by provider id (P1: openai → the Codex image). A provider with none here can't start. */
+  images?: Readonly<Record<string, string>>;
   cpus?: number; memoryMb?: number; user?: string;
   /** The browser sidecar's image and seccomp profile; without them no agent gets a browser. */
   browser?: { image: string; seccompProfile: string };
@@ -46,10 +51,18 @@ export function createAgentContainers(opts: {
   const token = (agentId: string) => opts.credentials.get("agent", agentId);
   let limitsFor: (agentId: string) => { cpus: number; memoryMb: number } | undefined = () => undefined;
   let browserFor: (agentId: string) => boolean = () => false;
+  let providerFor: (agentId: string) => string | undefined = () => undefined;
+  const imageFor = (providerId: string): string => {
+    if (providerId === "claude") return opts.image;
+    const img = opts.images?.[providerId];
+    if (!img) throw new Error(`no agent image for provider ${providerId.slice(0, 40)}`);
+    return img;
+  };
   const api: AgentContainers = {
     token,
     useLimits(fn) { limitsFor = fn; },
     useBrowser(fn) { browserFor = fn; },
+    useProvider(fn) { providerFor = fn; },
     async stopBrowser(agentId) { try { await opts.runtime.stopBrowser?.(agentId); } catch (e) { console.error("browser stop failed:", e instanceof Error ? e.message : "unknown error"); } },
     async browserLive(agentId) { return opts.runtime.browserLive?.(agentId); },
     async browserControl(agentId, command, timeoutMs) { return opts.runtime.browserControl?.(agentId, command, timeoutMs); },
@@ -75,16 +88,21 @@ export function createAgentContainers(opts: {
       opts.credentials.remove("agent", agentId);
     },
     async ensure(agentId) {
+      const providerId = providerFor(agentId) ?? "claude";
+      // Refused before anything is made: the provider must be signed in, and have an image (fails closed, never another one's).
+      if (!opts.credentials.get("provider", providerId)) throw new Error(`${providerId.slice(0, 40)} is not signed in`);
+      const image = imageFor(providerId);
       let t = token(agentId);
       if (!t) { t = randomBytes(32).toString("hex"); opts.credentials.put("agent", agentId, t); }
       const storageDir = join(opts.dataDir, "agents", agentId);
       mkdirSync(storageDir, { recursive: true, mode: 0o700 });
       // The browser's storage is its own folder, outside the agent's: the agent's container never has the path (B2).
       const browserDir = join(opts.dataDir, "browser", agentId);
-      const browser = opts.browser && browserFor(agentId) ? (mkdirSync(browserDir, { recursive: true, mode: 0o700 }), { ...opts.browser, storageDir: browserDir }) : undefined;
+      // The browser sidecar is a Claude agent's only (a Codex agent has no browser tools in P1).
+      const browser = opts.browser && providerId === "claude" && browserFor(agentId) ? (mkdirSync(browserDir, { recursive: true, mode: 0o700 }), { ...opts.browser, storageDir: browserDir }) : undefined;
       return opts.runtime.ensure({
         ...(browser ? { browser } : {}),
-        agentId, image: opts.image, storageDir, env: claudeContainerEnv(opts.credentials, t),
+        agentId, image, storageDir, env: { AGENT_TOKEN: t, AGENT_PORT: "7000" },
         ...(limitsFor(agentId) ?? { cpus: opts.cpus ?? 1, memoryMb: opts.memoryMb ?? 2048 }), servicePort: 7000,
         ...(opts.user ? { user: opts.user } : {}),
       });

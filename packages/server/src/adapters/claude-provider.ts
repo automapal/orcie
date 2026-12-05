@@ -15,15 +15,6 @@ const TOKEN_PATTERN = /sk-ant-[A-Za-z0-9_-]{20,}/;
 /** Pulls the long-lived subscription token out of the CLI's sign-in output. */
 export const extractToken = (output: string): string | undefined => TOKEN_PATTERN.exec(output)?.[0];
 
-/**
- * Environment for an agent's container: its own platform token, nothing else. The provider's credential never enters the
- * container (D46): the agent's model calls are tunnelled over its turns and the server adds the credential (model-proxy.ts).
- */
-export function claudeContainerEnv(credentials: CredentialStore, agentToken: string): Record<string, string> {
-  if (!credentials.get("provider", CLAUDE_PROVIDER_ID)) throw new Error("claude is not signed in");
-  return { AGENT_TOKEN: agentToken, AGENT_PORT: "7000" };
-}
-
 type Line = { type: string; [k: string]: unknown };
 
 export interface ClaudeProviderOptions {
