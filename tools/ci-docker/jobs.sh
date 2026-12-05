@@ -25,8 +25,10 @@ if [ -f packages/e2e/live/photo.spec.ts ]; then
   step "browser-live (B3b: live view of a photo-like page, no CSP violation)"
   docker build -q -f packages/browser/Dockerfile -t orcie-browser:ci . >/dev/null || fail "the browser image did not build"
   # One sidecar with the server's own hardening flags (docker-runtime.ts) and no network at all: the page draws its own picture.
-  # It runs under the orcie-browser AppArmor profile (D58(a)), which must be loaded on the Docker host (the owner's approved
-  # one-time load); Docker refuses to start a container whose named profile isn't loaded, and this step then fails saying so.
+  # It runs under the orcie-browser AppArmor profile (D58(a)). D60: an engine can drop that flag without a word (this job's
+  # docker-in-docker engine starts the sidecar `unconfined`), so the profile is read inside the sidecar first. Anything but
+  # `orcie-browser (enforce)` makes the step a named unavailable one (live check on the host, by hand, per release); with the
+  # profile in force, any later failure is red as usual.
   sidecar() { # sidecar <name> [extra docker run args...]
     local name="$1"; shift
     docker volume create "$name-sock" >/dev/null
@@ -34,6 +36,14 @@ if [ -f packages/e2e/live/photo.spec.ts ]; then
       --security-opt "seccomp=$PWD/packages/browser/seccomp/chromium.json" --read-only --tmpfs /tmp:rw,nosuid,nodev,size=512m --shm-size 1g \
       --mount "type=volume,src=$name-sock,dst=/sock" --mount type=tmpfs,dst=/browser,tmpfs-mode=1777 "$@" orcie-browser:ci >/dev/null \
       || fail "the browser sidecar $name did not start (is the orcie-browser AppArmor profile loaded on the Docker host? see docs/design/agent-browser.md)"
+    local attr
+    attr=$(docker exec "$name" cat /proc/1/attr/current 2>/dev/null | tr -d '\0\n') || attr=""
+    if [ "$attr" != "orcie-browser (enforce)" ]; then
+      echo "browser-live: sidecar is ${attr:-unreadable}, not orcie-browser; run on the host per D60"
+      docker rm -f "$name" >/dev/null; docker volume rm "$name-sock" >/dev/null
+      return 2
+    fi
+    echo "$name: $attr"
     # x11vnc on its own, before anything needs Chromium: running and listening on the sidecar's Unix socket (#71: a flag it
     # didn't know made it exit, and nothing noticed).
     local up=""
@@ -66,11 +76,17 @@ if [ -f packages/e2e/live/photo.spec.ts ]; then
     fi
     echo "$name: $painted"
   }
-  sidecar orcie-live-browser
+  rc=0; sidecar orcie-live-browser || rc=$?
+  if [ "$rc" = 2 ]; then
+    : # D60: named unavailable, the pass line says "browser-live: host only"
+  elif [ "$rc" != 0 ]; then
+    fail "the browser sidecar did not come up"
+  else
   (cd packages/e2e && npx playwright install --with-deps chromium >/dev/null 2>&1) || fail "Playwright's Chromium did not install"
   (cd packages/e2e && ORCIE_LIVE_SIDECAR=orcie-live-browser npx playwright test -c live/playwright.config.ts --reporter=list 2>&1 | tee /tmp/live.log; test "${PIPESTATUS[0]}" -eq 0) || fail "the live-view photo check failed"
   grep -q "2 passed" /tmp/live.log && ! grep -qE "skipped|failed" /tmp/live.log || fail "the live-view photo check and its probe did not both run and pass"
   docker rm -f orcie-live-browser >/dev/null; docker volume rm orcie-live-browser-sock >/dev/null
+  fi
 else
   step "browser-live: not in this commit (packages/e2e/live/photo.spec.ts is missing)"
 fi

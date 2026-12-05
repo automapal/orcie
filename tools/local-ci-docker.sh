@@ -83,5 +83,8 @@ if ! rx runner orcie-ci-jobs 2>&1 | tee "${TMPDIR:-/tmp}/orcie-local-ci-docker.l
   fail "a job failed (log: ${TMPDIR:-/tmp}/orcie-local-ci-docker.log)"
 fi
 arch=$(rx runner uname -m)
-live=""; grep -q "^==== browser-live (B3b" "${TMPDIR:-/tmp}/orcie-local-ci-docker.log" && live=", browser-live"
-echo "docker CI passed ${sha}$([ -z "${ORCIE_DENY_PATTERNS:-}" ] && echo " (no deny list)") (${arch}: decoy${live}, hook-test, codex-gate, codex-image, release-package)"
+# D60: browser-live runs here only when the sidecar is really under orcie-browser; otherwise the pass line names the gap.
+log="${TMPDIR:-/tmp}/orcie-local-ci-docker.log"; live=""; hostonly=""
+if grep -q "^browser-live: sidecar is .*, not orcie-browser; run on the host per D60$" "$log"; then hostonly=" (browser-live: host only)"
+elif grep -q "^==== browser-live (B3b" "$log"; then live=", browser-live"; fi
+echo "docker CI passed ${sha}$([ -z "${ORCIE_DENY_PATTERNS:-}" ] && echo " (no deny list)") (${arch}: decoy${live}, hook-test, codex-gate, codex-image, release-package)${hostonly}"
