@@ -50,6 +50,14 @@ import { openSqliteMemory } from "../sqlite-memory.js";
 import type { AgentContainers } from "../../domain/agent-containers.js";
 import type { AgentRow, Clock, CredentialStore, ProviderRegistry, Store } from "../../ports.js";
 
+/** One provider's web sign-in (P1): save a key (checked with the provider first), delete it, and the stored kind. */
+export interface ProviderKeys {
+  save(apiKey: unknown): Promise<{ ok: true } | { ok: false; code: "bad_key" | "provider_unreachable" }>;
+  /** Deletes the stored credential; whether there was one. */
+  remove(): boolean;
+  kind(): "api_key" | "chatgpt" | undefined;
+}
+
 export interface ServerOptions {
   readonly port: number;
   readonly host?: string;
@@ -92,6 +100,11 @@ export interface ServerOptions {
   readonly googleIdp?: IdentityProvider;
   /** Providers by id. Defaults to the fake provider only. */
   readonly providers?: ProviderRegistry;
+  /**
+   * Providers whose API key the owner saves from the web (P1, PUT/DELETE /api/providers/:id): OpenAI. A registered provider
+   * missing here signs in another way (Claude: `orcie setup`) and gets sign_in_not_here.
+   */
+  readonly providerKeys?: Readonly<Record<string, ProviderKeys>>;
   readonly clock?: Clock;
   /** Peer listener for direct pairing (C2, D44): same address rules as the external listener; absent means none opens. */
   readonly peer?: { readonly host: string; readonly port: number };
@@ -1029,9 +1042,33 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           return t ? send(res, 200, { parent: messageForViewer(v, t.parent), replies: t.replies.map((m) => messageForViewer(v, m)) }) : notFound(res);
         }
         case "GET /api/providers": {
-          // Only the id and whether it can run a turn; never why a login failed.
-          const list = await Promise.all(providers.ids().map(async (pid) => { const ok = (await providers.resolve(pid)).ok; return { id: pid, signedIn: ok }; }));
+          // Only the id, whether it can run a turn, and how it is signed in; never why a login failed, never the credential.
+          const list = await Promise.all(providers.ids().map(async (pid) => {
+            const ok = (await providers.resolve(pid)).ok; const kind = ok ? opts.providerKeys?.[pid]?.kind() : undefined;
+            return { id: pid, signedIn: ok, ...(kind ? { kind } : {}) };
+          }));
           return send(res, 200, { providers: list });
+        }
+        // P1 (plan row P): save or delete a provider's API key. The key is never returned, logged or audited, even masked.
+        case "PUT /api/providers/:id":
+        case "DELETE /api/providers/:id": {
+          const pid = hit.params["id"] ?? "";
+          if (!providers.ids().includes(pid)) return send(res, 404, { error: "provider_unknown", code: "provider_unknown" });
+          const keys = opts.providerKeys?.[pid];
+          if (!keys) return send(res, 400, { error: "this provider signs in with orcie setup on the server's machine", code: "sign_in_not_here" });
+          if (req.method === "DELETE") {
+            const had = keys.remove();
+            if (had) audit.record({ kind: "provider.signed_out", detail: pid }, clock.now());
+            res.writeHead(204).end(); return;
+          }
+          const body = await readJson(req);
+          const b = body.ok ? body.value : undefined;
+          const apiKey = typeof b === "object" && b !== null && !Array.isArray(b) && Object.keys(b).join() === "apiKey" ? (b as Record<string, unknown>)["apiKey"] : undefined;
+          const r = await keys.save(apiKey);
+          if (!r.ok) return send(res, r.code === "provider_unreachable" ? 502 : 400, { error: r.code === "bad_key" ? "the provider did not accept this key" : "the provider could not be reached; nothing was saved", code: r.code });
+          audit.record({ kind: "provider.signed_in", detail: `${pid} api_key` }, clock.now());
+          const ok = (await providers.resolve(pid)).ok; const kind = ok ? keys.kind() : undefined;
+          return send(res, 200, { id: pid, signedIn: ok, ...(kind ? { kind } : {}) });
         }
         case "GET /api/agents": {
           const inc = url.searchParams.get("include");

@@ -3,11 +3,12 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createClaudeProvider } from "./adapters/claude-provider.js";
+import { createOpenAIProvider, openaiProviderKeys } from "./adapters/openai-provider.js";
 import { openFileCredentials } from "./adapters/file-credentials.js";
 import { createDockerRuntime, loadEnvLabelKey } from "./adapters/docker-runtime.js";
 import { createAgentContainers } from "./domain/agent-containers.js";
 import { createProviderRegistry } from "./domain/provider-registry.js";
-import { startServer } from "./adapters/http/server.js";
+import { startServer, type ProviderKeys } from "./adapters/http/server.js";
 import { HIRE_CAPS } from "./domain/hiring.js";
 
 const env = process.env;
@@ -26,7 +27,7 @@ const workspaceId = env["ORCIE_WORKSPACE"] ?? "default";
 // ORCIE_AGENT_IMAGE turns on real agents: one container per agent on the Docker CLI, the Claude provider with the
 // owner's subscription token. Without it the server keeps the fake provider (no Docker, no token), as CI does.
 const image = env["ORCIE_AGENT_IMAGE"];
-let real: { providers: ReturnType<typeof createProviderRegistry>; containers: ReturnType<typeof createAgentContainers> } | undefined;
+let real: { providers: ReturnType<typeof createProviderRegistry>; containers: ReturnType<typeof createAgentContainers>; providerKeys: Record<string, ProviderKeys> } | undefined;
 if (image) {
   const credentials = openFileCredentials(dataDir, workspaceId);
   const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
@@ -37,8 +38,11 @@ if (image) {
   }
   // The env label key stays in the data folder, never in a container: a restart reuses containers whose env is unchanged.
   const runtime = createDockerRuntime({ workspaceId, envKey: loadEnvLabelKey(dataDir) });
+  // P1: OpenAI agents run the Codex image. Without ORCIE_CODEX_IMAGE (set by setup once it has built that image) the OpenAI
+  // provider is not registered at all, so it is never offered.
+  const codexImage = env["ORCIE_CODEX_IMAGE"];
   const containers = createAgentContainers({
-    runtime, credentials, image, dataDir,
+    runtime, credentials, image, dataDir, ...(codexImage ? { images: { openai: codexImage } } : {}),
     // The browser sidecar (agent-browser B2): its image is built by setup next to the agent's; the seccomp profile ships here.
     browser: { image: env["ORCIE_BROWSER_IMAGE"] ?? "orcie-browser:1", seccompProfile: fileURLToPath(new URL("../../browser/seccomp/chromium.json", import.meta.url)) },
     ...(uid !== undefined && gid !== undefined ? { user: `${uid}:${gid}` } : {}),
@@ -46,8 +50,15 @@ if (image) {
   const providers = createProviderRegistry();
   // D46: model calls go through the server, which audits each one (its own handle on the audit log; WAL, so it can share).
   const modelAudit = openSqliteAudit(dataDir, workspaceId);
-  providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token, modelAudit: (agentId, detail) => modelAudit.record({ kind: "model.call", agentId, detail }, new Date()) }));
-  real = { providers, containers };
+  const audited = (agentId: string, detail: string) => modelAudit.record({ kind: "model.call", agentId, detail }, new Date());
+  providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited }));
+  const providerKeys: Record<string, ProviderKeys> = {};
+  if (codexImage) {
+    // API keys only: the ChatGPT-login route stays off (allowChatGPT unset) until the owner decides (request #7).
+    providers.register(createOpenAIProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited }));
+    providerKeys["openai"] = openaiProviderKeys(credentials);
+  }
+  real = { providers, containers, providerKeys };
 }
 // Test-only hiring caps (ORCIE_TEST_MAX_AGENTS, ORCIE_TEST_HIRES_PER_HOUR): honoured only with ORCIE_TEST_LOGIN=1, so the shared e2e
 // server is not capped by the sum of every spec's hires. Set without test login, start-up stops rather than run uncapped.
