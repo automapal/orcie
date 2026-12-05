@@ -27,22 +27,16 @@ if ! ln -s "$$" "$lock" 2>/dev/null; then
 fi
 trap 'rm -f "$lock"' EXIT
 trap 'exit 130' INT TERM
-# Private deny list skipped for now (owner, request #15): generic checks always run; ORCIE_DENY_PATTERNS is used
-# only if set. Before going public the owner runs one full scan with it (ORCIE_CI_BASE=root, which includes the first commit).
+# No identity, deny-list or provenance gates (owner, 2026-12-05, D63): nothing clean-room holds a merge back.
+# One quick guard stays: no secret-shaped strings (API keys, tokens, private keys) in the commits since origin/main.
 sha=$(git rev-parse HEAD)
 git fetch -q origin main
 base=$(git merge-base origin/main HEAD)
-# ORCIE_CI_BASE=<sha> checks identity and content from an older commit (catch-up after a run without the deny list).
-if [ "${ORCIE_CI_BASE:-}" = root ]; then
-  base=root   # the whole history, first commit included (the owner's pre-launch scan)
-elif [ -n "${ORCIE_CI_BASE:-}" ]; then
-  git merge-base --is-ancestor "$ORCIE_CI_BASE" HEAD 2>/dev/null || fail "ORCIE_CI_BASE is not an ancestor of HEAD"
-  base=$(git rev-parse "$ORCIE_CI_BASE")
-fi
 if [ "$base" != "$sha" ]; then
-  sh tools/check-identity.sh "$base" HEAD
-  bash tools/check-content.sh "$base" HEAD
-  sh tools/check-provenance.sh "$base" HEAD || fail "provenance rule: new entries go in docs/provenance/ (see above)"
+  if git diff "$base" HEAD -- . ':(exclude)**/test/**' ':(exclude)**/tests/**' ':(exclude)**/*.test.*' ':(exclude)package-lock.json' \
+     | grep -E '^\+' | grep -nE 'sk-ant-[A-Za-z0-9_-]{20,}|sk-(proj-|svcacct-)?[A-Za-z0-9_-]{32,}|gh[pousr]_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----' >/dev/null; then
+    fail "a secret-shaped string (API key, token or private key) is in the commits since origin/main; remove it"
+  fi
 fi
 
 npm ci --ignore-scripts --silent
@@ -75,8 +69,6 @@ else
 fi
 
 tools/test-check-pass-lines.sh || fail "the pass-line check's own tests failed"
-tools/test-check-provenance.sh || fail "the provenance check's own tests failed"
-tools/test-check-content.sh || fail "the content check's own tests failed"
 
 decoy_elsewhere=0
 if [ "${ORCIE_CI_E2E:-0}" = "1" ]; then
@@ -100,4 +92,4 @@ fi
 
 [ -z "$(git status --porcelain)" ] || fail "the run changed tracked files"
 [ "$(git rev-parse HEAD)" = "$sha" ] || fail "HEAD moved during the run (was $sha); nothing is proven for either commit"
-echo "local CI passed ${sha}$([ -z "${ORCIE_DENY_PATTERNS:-}" ] && echo " (no deny list)")$([ -n "${ORCIE_CI_BASE:-}" ] && echo " (from ${base})")$([ "${ORCIE_CI_E2E:-0}" = "1" ] && { [ "$decoy_elsewhere" = 1 ] && echo " (with e2e, decoy in docker)" || echo " (with e2e)"; })"
+echo "local CI passed ${sha}$([ "${ORCIE_CI_E2E:-0}" = "1" ] && { [ "$decoy_elsewhere" = 1 ] && echo " (with e2e, decoy in docker)" || echo " (with e2e)"; })"
