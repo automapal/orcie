@@ -128,6 +128,8 @@ const server = await startServer({
   ...(env["ORCIE_TEST_BLOCK_FIRST_TURN"] === "1" ? { fakeBlockFirstTurn: true } : {}),
   ...(testMaxAgents !== undefined || testPerHour !== undefined ? { hireCaps: { ...HIRE_CAPS, ...(testMaxAgents !== undefined ? { maxAgents: testMaxAgents } : {}), ...(testPerHour !== undefined ? { perHour: testPerHour } : {}) } } : {}),
   publicMode: env["ORCIE_PUBLIC_MODE"] === "1",
+  // L2.3: member posting is off unless this is 1; each person also needs the owner's can-send grant.
+  memberSending: env["ORCIE_MEMBER_SEND"] === "1",
   // Owner 2FA (spec 04 section 2): required once enrolled, or from the start with ORCIE_REQUIRE_2FA=1.
   require2fa: env["ORCIE_REQUIRE_2FA"] === "1",
   // Optional pre-seed for setups without a screen: the first Google sign-in with this verified email becomes the owner (L2.2).

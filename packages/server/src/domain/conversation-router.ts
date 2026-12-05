@@ -58,7 +58,7 @@ export interface Router {
    */
   recover(): void;
   /** Call for every stored message: decides who is woken, applies the loop guard. */
-  onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string }): void;
+  onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; addressable?: readonly string[] }): void;
   /** An agent posts into a conversation it takes part in (the send tool). */
   post(agentId: string, conversationId: string, text: string, tainted?: boolean): boolean;
   idle(): Promise<void>;
@@ -456,7 +456,7 @@ export function createRouter(d: RouterDeps): Router {
   /** Agent-pair chats whose last message was a send_message: who sent it, waiting for an answer. */
   const pairAsker = new Map<string, string>();
   /** `direct`: the agent sent it on purpose with send_message, not as the answer of its turn. */
-  function onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; direct?: boolean }) {
+  function onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; direct?: boolean; addressable?: readonly string[] }) {
     const kind = d.delivery.kind(conversationId);
     if (!kind || m.senderRole === "system" || d.control?.paused()) return;
     if (m.senderRole === "agent") {
@@ -477,7 +477,10 @@ export function createRouter(d: RouterDeps): Router {
       for (const x of members) if (x.id !== m.senderId) scheduler.wake(x.id, conversationId, m.direct === true || waiting === x.id);
       return;
     }
-    const { woken, asked } = wakeTargets({ ...m }, members);
+    const all = wakeTargets({ senderId: m.senderId, senderRole: m.senderRole, text: m.text }, members);
+    // L2.3: a member may address only the agents the owner granted them. A message naming nobody wakes only those, never the whole room.
+    const may = m.addressable ? new Set(m.addressable) : undefined;
+    const woken = may ? all.woken.filter((id) => may.has(id)) : all.woken, asked = may ? new Set([...all.asked].filter((id) => may.has(id))) : all.asked;
     const isAsked = (id: string) => asked.has(id) || (kind === "owner-dm" && m.senderRole === "owner");
     // Sequential rooms (U2): a person's message is answered one agent at a time, in member order. Agent messages wake as usual.
     if (kind === "room" && m.senderRole !== "agent" && woken.length > 1 && d.delivery.replyMode(conversationId) === "sequential") {
