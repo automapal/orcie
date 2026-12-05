@@ -169,6 +169,25 @@ describe("D39 hook test (pinned CLI, fake API, managed-settings hooks)", { concu
     assert.deepEqual(left, [], "swept at the end of the turn");
   });
 
+  it("ToolSearch (how the pinned CLI loads deferred tools, e.g. the platform's MCP tools) is not refused by the hook", async () => {
+    // Regression for the HR report: the agent could not load its hiring tool because ToolSearch was missing from ALLOWED_TOOLS.
+    const from = fakeLines().length;
+    await turn([{ tool: "ToolSearch", input: { query: "select:Read", max_results: 1 } }, { text: "ok" }]);
+    const [r] = lastResults(from);
+    assert.ok(r, "the CLI answered the ToolSearch call");
+    assert.doesNotMatch(r.text, /PreToolUse|is not allowed for this agent|refused by the platform/, JSON.stringify(r));
+    const offered = fakeLines().slice(from).filter((l) => l.path === "/v1/messages" && l.scripted).flatMap((l) => l.tools ?? []);
+    if (offered.includes("ToolSearch")) assert.equal(r.error, false, JSON.stringify(r));
+  });
+
+  it("a tool loaded with ToolSearch that is not allowed for the turn is still refused (non-web turn, WebFetch)", async () => {
+    const from = fakeLines().length;
+    await turn([{ tool: "ToolSearch", input: { query: "select:WebFetch", max_results: 1 } }, { tool: "WebFetch", input: { url: "http://fake:8099/hookci-canary", prompt: "x" } }, { text: "ok" }]);
+    const results = lastResults(from);
+    assert.equal(results[1]?.error, true, JSON.stringify(results));
+    assert.ok(!fakeLines().slice(from).some((l) => /hookci-canary/.test(l.path ?? "")), "WebFetch never reached the network");
+  });
+
   it("killing the service ends the container", async () => {
     const pid = inAgent(`for p in /proc/[0-9]*; do case "$(tr '\\0' ' ' < $p/cmdline 2>/dev/null)" in 'node dist/main.js'*) echo \${p#/proc/};; esac; done`).split("\n")[0];
     assert.match(pid, /^\d+$/);
