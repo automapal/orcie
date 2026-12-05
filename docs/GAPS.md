@@ -38,6 +38,7 @@ and add the commit in the same push. Take the next open row in your own area wit
 | People | Member accounts, roles, grants (L2.3/L2.4) | in progress | orcie-backend-dev |
 | Security | Taint rule, approvals, audit log, per-agent tokens, request guard | done | - |
 | Security | Vault with redaction, switched on for agents (V1c, `VAULT_ENABLED`) | partial (page and store on main, agents off) | lead |
+| Security | Code-hosting credential per agent or group, repo-scoped, read-only by default, exclusions (spec 02, scenario 29) | missing | lead |
 | Autonomy | Reminders and promises | done | - |
 | Autonomy | Automatic follow-up when an agent says work is still running | missing | automapal-backend-dev |
 | Autonomy | Tasks, budgets | partial (budgets done; tasks missing) | automapal-backend-dev |
@@ -81,7 +82,7 @@ Filled by QA on 2026-12-05 from the test names on main, not by running each scen
 | 26 autonomy off refused on task routes | partial (autonomy exists; no task routes) | `server.e2e.test.ts` autonomy, `agent-limits.test.ts` | backend-dev (tasks) |
 | 27 hire via wizard; answers a DM; survives restart with memory | done | e2e `profile-ui.spec.ts` (wizard), `restart.spec.ts`; `app.test.tsx` | - |
 | 28 lay-off keeps history readable | done | `server.e2e.test.ts` (lays off … keeps history) | - |
-| 29 agent excluded from a code-host credential can't authenticate from its container | not found | - | QA with lead: is a code-host credential in scope yet? |
+| 29 agent excluded from a code-host credential can't authenticate from its container | missing: no code-host credential in this build yet (spec 02 §35) | - | lead (built on the vault, after V1c) |
 | 30 server from another folder reports its own install's version; one status endpoint | partial | `server.e2e.test.ts` (status: version and build), `ops.test.ts` | QA: run from another folder |
 | 31 hire relayed by another agent refused | done | e2e `scenario31.spec.ts`; `hiring.test.ts` | - |
 | 32 deep link opens the right conversation after reload | done | e2e `ui-live.spec.ts`, `smoke.spec.ts`; web `routes.test.ts` | - |
@@ -92,7 +93,7 @@ Filled by QA on 2026-12-05 from the test names on main, not by running each scen
 | 37 short unasked acknowledgement dropped | done | `routing.test.ts` (acknowledgements only when not asked) | - |
 | 38 retried at most twice; agent told it is a retry | done | e2e `retry.spec.ts` S38; `turn-retry.test.ts` | - |
 | 39 agent-to-agent chats don't change owner unread total | done | contract `contract.test.ts`; web `components.test.tsx` | - |
-| 40 setup ends with the UI on the chosen port; refuses with no provider | changed by D59 (setup finishes without a provider); port part in `ops.test.ts` | `ops.test.ts` | lead: amend the scenario to D59 |
+| 40 setup ends with the UI on the chosen port, with or without a provider (reworded for D59) | partial: port part in `ops.test.ts`; no-provider path untested | `ops.test.ts` | automapal-qa-security |
 | 41 provider A's agent never gets B's token; connected agent gets none; removed provider stops turns | partial | `agent-containers-provider.test.ts` (D46), `codex.test.ts`, `provider-models.test.ts` | QA: removed-provider case |
 | 42 one session per conversation; DM fact reaches a room only via memory | done | `routing.test.ts` (separate session per conversation), `providers.test.ts` | - |
 | 43 connected agent: own room session, only its conversations, tainted replies, owner consent to add | partial | e2e `external.spec.ts`; `external-agents.test.ts`, `external-client.test.ts` | QA: consent-to-add check |

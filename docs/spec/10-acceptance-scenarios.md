@@ -54,7 +54,7 @@ Format: Given / When / Then. Implementers write these as automated tests first.
 39. Messages in agent-to-agent chats do not change the owner's unread total.
 
 ## v1.1.9 decisions
-40. Setup on a fresh checkout with one provider signed in ends with the web interface answering on the chosen local port; setup refuses to finish with no provider signed in.
+40. Setup on a fresh checkout ends with the web interface answering on the chosen local port, with or without a provider signed in (D59); with none signed in, agents show `provider_signed_out` and the owner sees the sign-in banner.
 41. An agent on provider A never receives provider B's token, and a turn for it runs with provider A's adapter. A connected agent receives no provider token at all. After provider A is removed, its agents take no turns and get a system notice; none is run on provider B.
 42. An agent in two rooms and one direct message has three separate sessions; a fact told in its direct message reaches it in a room only through its memory block.
 43. A connected agent in a room gets a session for that room separate from its direct message; messages of a conversation it is not in are never sent to its service; its replies are tainted. Adding it to a room needs the owner's confirmation, and only messages posted after it joined are sent. Removing it from the room ends that room's session. While its service is unreachable a system notice names it, and its delivery positions stay where they were, so the held messages are delivered once the service is back.
