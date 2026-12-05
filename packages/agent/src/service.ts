@@ -8,6 +8,9 @@ const MAX_TURNS = 4;
 const MAX_QUEUED = 64; // turns waiting for a free slot; beyond this the service says busy
 const MAX_TOOL_BYTES = 64 * 1024;
 const TOOL_TIMEOUT_MS = 120_000;
+/** D61: a turn's stream sends this every PING_MS, so a long quiet stretch (a test run, a CI wait) never looks like a dead turn. */
+export const PING_MS = 30_000;
+const PING_LINE = `${JSON.stringify({ type: "ping" })}\n`;
 
 const digest = (s: string) => createHash("sha256").update(s).digest();
 
@@ -32,7 +35,7 @@ function readBody(req: IncomingMessage, max = MAX_BODY): Promise<string | undefi
  * turn with the pids of the CLIs still running (D39 rule 4); main.ts gives it only inside the container.
  */
 /** The hook's tool rule is the runner's own (`runner.decide`); there is no default. */
-export function createAgentService(opts: { token: string; runner: Runner; toolUrl?: string; toolTimeoutMs?: number; maxTurns?: number; maxQueued?: number; port?: number; sweep?: (keep: number[]) => void }): Server {
+export function createAgentService(opts: { token: string; runner: Runner; toolUrl?: string; toolTimeoutMs?: number; maxTurns?: number; maxQueued?: number; pingMs?: number; port?: number; sweep?: (keep: number[]) => void }): Server {
   if (opts.token.length < 16) throw new Error("agent token too short");
   if (typeof opts.runner.decide !== "function") throw new Error("the runner has no tool rule");
   let active = 0;
@@ -114,17 +117,21 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
     const ac = new AbortController();
     let gone = false;
     res.on("close", () => { gone = true; if (!res.writableEnded) ac.abort(); }); // the caller went away or pressed stop
+    if (active >= maxTurns && queue.length >= maxQueued) return json(429, { error: "busy" });
+    // D61: the answer starts at once and a ping line goes out every PING_MS until it ends, also while the turn waits for a
+    // slot, so the server's idle limit only ever ends a stream that has really stopped.
+    res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+    const ping = setInterval(() => { if (!res.writableEnded) res.write(PING_LINE); }, opts.pingMs ?? PING_MS);
+    res.on("close", () => clearInterval(ping));
     if (active >= maxTurns) {
-      if (queue.length >= maxQueued) return json(429, { error: "busy" });
       let handedOver = false; // release() gave this turn a slot
       await new Promise<void>((go) => {
         const slot = () => { handedOver = true; go(); };
         queue.push(slot);
         res.on("close", () => { const i = queue.indexOf(slot); if (i >= 0) { queue.splice(i, 1); go(); } });
       });
-      if (gone) { if (handedOver) release(); return; } // left while waiting: give a handed-over slot straight back
+      if (gone) { clearInterval(ping); if (handedOver) release(); res.end(); return; } // left while waiting: give a handed-over slot straight back
     } else active++;
-    res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
     const turnToken = randomBytes(24).toString("hex");
     const mine = { emit: (line: object) => { if (!res.writableEnded) res.write(`${JSON.stringify(line)}\n`); }, pending: new Set<string>() };
     turns.set(turnToken, mine);
@@ -145,6 +152,7 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
       hookTurns.delete(hookToken); cliPids.delete(hookToken); // the CLI has exited: its calls count as finished
       if (opts.sweep) { try { opts.sweep([...cliPids.values()]); } catch { /* a failed sweep must not break the reply */ } }
       for (const id of mine.pending) { pending.get(id)?.resolve({ ok: false, error: "turn ended" }); pending.delete(id); }
+      clearInterval(ping);
       release();
       res.end();
     }
