@@ -6,6 +6,7 @@ import type { Duplex } from "node:stream";
 import { browserStateOf, createBrowserHelp, screenshotOf } from "../../domain/browser-state.js";
 import { execFile } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { keepAlive } from "./keep-alive.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
@@ -2258,6 +2259,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   });
 
   await checkProviders(); // the first agent view already shows provider_signed_out
+  keepAlive(server);
   await new Promise<void>((ok, bad) => { server.once("error", bad); server.listen(opts.port, host, ok); });
   const addr = server.address() as AddressInfo;
   const urlHost = host === "::1" ? "[::1]" : host;
