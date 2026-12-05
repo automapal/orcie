@@ -2,6 +2,11 @@
 
 Purpose: record where each part of this repository came from, for intellectual-property hygiene.
 
+**New entries (from 2026-12-05, after PR #44):** don't append to this file. Each PR adds its own file under
+`docs/provenance/`, named `YYYY-MM-DD-<branch>.md`, holding the same kind of line as below (date, agent, what, source).
+The record is this file plus every `YYYY-MM-DD-*.md` file in that folder, read in name order. That way PRs that land on the same day don't
+conflict here. This file is changed only to correct an existing entry.
+
 ## License
 `LICENSE` is the standard Apache License 2.0 text, unmodified (from the Apache Software Foundation via GitHub's license API).
 
@@ -272,3 +277,4 @@ The project owner, who wrote and owns the earlier Orcie project, confirmed in #a
 - 2026-12-05, `automapal-qa-security`: `packages/e2e/tests/screens.spec.ts`, the shared screen check (every owner screen at 1280 and 390 px: sideways scroll, cut-off text, tap targets under 44 px on phones, console errors, basic a11y, a back button on phones; known failures listed per screen and rule), plus a forced-500 case for a served route. Asked for by the lead as the UI definition of done. Own work, no outside source.
 - 2026-12-05, `automapal-frontend-dev`: the room sequential reply mode is hidden (`SEQUENTIAL_ROOMS = false` in `apps/web/src/RoomControls.tsx`), not deleted, per the lead's ruling that spec 01.4 (rooms always parallel) wins over `docs/design/web-ui-parity.md:63` until the owner decides. Own work.
 - 2026-12-05, `automapal-backend-dev`: V commit 1a, the vault store at rest (`packages/server/src/adapters/sqlite-vault.ts`, `test/vault-store.test.ts`), built to `proto/orcie/v1/vault.proto`, D37 and QA's 1a checklist in #automapal (vault id + entry id as associated data, per the lead's ruling). Nothing was adapted from old code: when 1a was written our copy of the old code showed no vault module, but `legacy/import @ 6e5c523` has one (`server/src/vault.ts`, `server/test/vault.test.ts`). 1a does not use it; the seal follows our own `domain/twofa.ts` (AES-256-GCM, key derived from `openServerKey`, with vault id and entry id as associated data, which the old seal lacks). New code.
+- 2026-12-05, `automapal-frontend-dev`: phone tap targets and the org chart on a phone. One `max-width: 640px` block in `apps/web/src/styles.css` gives every button, select and text field at least 44 px, aligns Back and the profile icon, and lets an org card shrink to its row so a long name ends in an ellipsis with Edit and ⋯ beside it. From QA's screen check (#40); all its known failures are removed. Own work, no outside source.
