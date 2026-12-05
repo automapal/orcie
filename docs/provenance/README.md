@@ -9,3 +9,6 @@ the usual form:
   license of any outside code and, for old code, `legacy/import @ 6e5c523` plus the file path.
 
 Never name a personal account, path or host. The full record is `docs/PROVENANCE.md` plus the `YYYY-MM-DD-*.md` files here in name order (this README is not an entry).
+
+`tools/check-provenance.sh` (run by `npm run ci`) enforces this: a commit that adds a line to `docs/PROVENANCE.md` needs
+"provenance: correct" in its message, and files here must be named `YYYY-MM-DD-<branch>.md`.
