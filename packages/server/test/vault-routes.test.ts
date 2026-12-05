@@ -44,7 +44,9 @@ describe("vault owner routes (V 1b)", () => {
     expect(ub.account).toBe("qa2@example.com"); expect(ub.url).toBeUndefined();
     const everything = JSON.stringify([c.body, list, ub, await audit(s)]);
     expect(everything).not.toContain(CANARY);
-    expect(everything).not.toMatch(new RegExp(`\\b${CANARY.length}\\b|\\b${CANARY.length + 2}\\b`));
+    // Timestamps come from the wall clock, so their seconds could be "22" by chance; they are taken out before the length check.
+    const noTimes = everything.replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z/g, "T");
+    expect(noTimes).not.toMatch(new RegExp(`\\b${CANARY.length}\\b|\\b${CANARY.length + 2}\\b`));
     expect((await audit(s)).map((e) => e.kind)).toEqual(expect.arrayContaining(["vault.created", "vault.updated"]));
     for (const f of readdirSync(dir)) {
       try { expect(readFileSync(join(dir, f)).includes(Buffer.from(CANARY)), f).toBe(false); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EISDIR") throw e; }
