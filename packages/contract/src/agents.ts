@@ -215,8 +215,6 @@ export interface ProviderView {
   readonly signedIn: boolean;
   /** How it is signed in, for providers with more than one way (OpenAI). Never the credential itself. */
   readonly kind?: "api_key" | "chatgpt";
-  /** The same as signedIn; kept for one release while the web moves to signedIn. */
-  readonly ready: boolean;
 }
 export interface ProviderListBody { readonly providers: readonly ProviderView[] }
 

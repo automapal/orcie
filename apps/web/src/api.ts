@@ -429,9 +429,9 @@ export class Api {
     const body = await this.call<{ providers?: unknown }>("GET", "/api/providers");
     const raw = Array.isArray(body.providers) ? body.providers : [];
     const out: ProviderInfo[] = [];
-    for (const p of raw as Array<{ id?: unknown; label?: unknown; ready?: unknown }>) {
+    for (const p of raw as Array<{ id?: unknown; label?: unknown; signedIn?: unknown }>) {
       if (typeof p?.id !== "string" || !isValidId(p.id)) continue;
-      out.push({ id: p.id, label: typeof p.label === "string" && p.label.length > 0 ? p.label : p.id, ready: p.ready === true });
+      out.push({ id: p.id, label: typeof p.label === "string" && p.label.length > 0 ? p.label : p.id, ready: p.signedIn === true }); // the wire field is signedIn (plan row P); the web's own name is unchanged
     }
     return out;
   }

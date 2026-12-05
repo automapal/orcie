@@ -108,7 +108,7 @@ describe("api client", () => {
 
 describe("providers", () => {
   it("reads the registered providers and whether each is ready", async () => {
-    const { f, calls } = fake([{ body: { providers: [{ id: "fake", ready: true }, { id: "claude", ready: false }] } }]);
+    const { f, calls } = fake([{ body: { providers: [{ id: "fake", signedIn: true }, { id: "claude", signedIn: false }] } }]);
     const list = await new Api({ fetch: f }).providers();
     expect(calls[0]!.url).toBe("/api/providers");
     expect(list).toEqual([{ id: "fake", label: "fake", ready: true }, { id: "claude", label: "claude", ready: false }]);
@@ -122,7 +122,7 @@ describe("providers", () => {
     await expect(new Api({ fetch: f }).providers()).rejects.toMatchObject({ status: 404 });
   });
   it("drops entries whose id is not a valid id", async () => {
-    const { f } = fake([{ body: { providers: [{ id: "ok", ready: true }, { id: "bad/id" }, { id: 5 }] } }]);
+    const { f } = fake([{ body: { providers: [{ id: "ok", signedIn: true }, { id: "bad/id" }, { id: 5 }] } }]);
     expect((await new Api({ fetch: f }).providers()).map((p) => p.id)).toEqual(["ok"]);
   });
 });
