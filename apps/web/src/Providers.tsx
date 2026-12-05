@@ -155,11 +155,11 @@ export function ProvidersSection({ api, onSignedOut }: { api: Api; onSignedOut: 
               <p className="provider-head">
                 <strong>{nameOf(p)}</strong>{" "}
                 <span className={p.signedIn ? "provider-state on" : "provider-state todo"} data-testid={`provider-state-${p.id}`}>
-                  {p.signedIn ? (p.kind === "chatgpt" ? "Signed in with ChatGPT" : "Signed in") : "Signed out"}
+                  {p.signedIn ? (p.kind === "chatgpt" ? "Signed in with ChatGPT" : "Signed in") : "Not signed in"}
                 </span>
                 {p.signedIn && CHATGPT_PROVIDERS.has(p.id) ? <> <button type="button" className="link" data-testid={`provider-signout-${p.id}`} disabled={busy} onClick={() => void signOut(p)}>Sign out</button></> : null}
               </p>
-              {p.id === "claude" && !p.signedIn ? <p className="admin-sub">Sign in to Claude on the computer running Orcie with <code>orcie setup</code>.</p> : null}
+              {p.id === "claude" ? <p className="admin-sub" data-testid="provider-hint-claude">{p.signedIn ? <>To change or remove Claude's sign-in, run <code>orcie provider signin claude</code> or <code>orcie provider remove claude</code> on the computer running Orcie.</> : <>Sign in to Claude on the computer running Orcie with <code>orcie setup</code>.</>}</p> : null}
               {CHATGPT_PROVIDERS.has(p.id) && !p.signedIn ? <ChatGPTSignIn api={api} provider={p} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} /> : null}
             </li>
           ))}
