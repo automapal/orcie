@@ -7,7 +7,7 @@ Status: requested by the owner ("I need that capability"); priority before L2. S
 ## B1. Read the public web (web search and fetch)
 
 - Turn on the AI tool's own web search and web fetch for agents with `web: true`.
-- **Off by default, owner only.** `web` is off for every agent, new and existing, HR included. Only the owner turns it on, with `POST /api/agents {web}`, `PATCH /api/agents/:id {web}` or the Profile view. HR cannot set it in `hire_agent`, not even to off. The default is fail closed (spec 00.4.3).
+- **On by default (D62, owner 2026-12-05), owner only to change.** `web` is on for every agent, new and existing, HR included; the owner can turn it off. (Was: off by default.) Only the owner turns it on, with `POST /api/agents {web}`, `PATCH /api/agents/:id {web}` or the Profile view. HR cannot set it in `hire_agent`, not even to off. The default is fail closed (spec 00.4.3).
 - **What turning it on means:** v1 has no egress filtering (spec 00 §6), so an agent with `web` on can reach the open internet. Taint (below) is the only safeguard; the owner should turn it on only for agents that need it.
 - **Taint:** a page is untrusted text. From the first web call in a turn, the rest of that turn is tainted (spec 04.5): no hiring, no vault, no memory writes, no room reading, no help requests, and replies carry the taint mark.
 - Activity rows show "Searching the web" or "Reading example.com" (host only, never the full URL: query strings can hold tokens).
@@ -15,7 +15,7 @@ Status: requested by the owner ("I need that capability"); priority before L2. S
 
 ## B2. A browser in each agent's container
 
-- **Browser on/off** is a profile field. Off by default; the agent image without a browser stays small. With it on, the agent runs from a second image that adds Chromium, a virtual display and a standard browser-automation tool for the agent.
+- **Browser on/off** is a profile field. On by default (D62), with the sidecar started on demand; (was: off by default;) the agent image without a browser stays small. With it on, the agent runs from a second image that adds Chromium, a virtual display and a standard browser-automation tool for the agent.
 - **Persistent profile:** the browser profile lives in the agent's own storage, so logins survive restarts and upgrades. Never shared between agents.
 - Runs as the container's non-root user with the same limits (CPU, memory with swap equal to memory, read-only root, no capabilities). The browser's own sandbox may need a documented exception; QA reviews it before it ships.
 - Resource preset for browser agents: at least 2 CPU and 4 GB.
