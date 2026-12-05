@@ -84,7 +84,7 @@ test("rooms: closed body, title limit, and an unknown agent creates nothing", as
   expect(await count(), "no room created by a refused request").toBe(before);
 });
 
-test("providers: owner-only, ids and a ready flag, nothing about logins", async ({ request }) => {
+test("providers: owner-only, ids and a signedIn flag, nothing about logins", async ({ request }) => {
   const anon = await raw("GET", "/api/providers");
   expect(anon.status, "signed out").toBe(401);
   expect(anon.body).not.toMatch(/ready|provider/i);
@@ -96,9 +96,9 @@ test("providers: owner-only, ids and a ready flag, nothing about logins", async 
   expect(Object.keys(body)).toEqual(["providers"]);
   expect(body.providers.length).toBeGreaterThan(0);
   for (const p of body.providers) {
-    expect(Object.keys(p).sort(), JSON.stringify(p)).toEqual(["id", "ready"]);
+    expect(Object.keys(p).sort(), JSON.stringify(p)).toEqual(["id", "signedIn"]); // ProviderView (plan row P); kind only for OpenAI
     expect(String(p["id"])).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
-    expect(typeof p["ready"]).toBe("boolean");
+    expect(typeof p["signedIn"]).toBe("boolean");
   }
   // No credential detail anywhere in the text of the response.
   expect(JSON.stringify(body)).not.toMatch(/token|secret|expire|login|credential|password|key/i);
