@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createRedactor, REDACTED, redactDeep, type RedactSecret } from "../src/domain/redact.js";
+import { createRedactor, REDACT_MAX_DEPTH, REDACTED, redactDeep, type RedactSecret } from "../src/domain/redact.js";
 import { createRouter, type Router } from "../src/domain/conversation-router.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { createToolHandlers } from "../src/domain/agent-tools.js";
@@ -55,8 +55,23 @@ describe("createRedactor (unit)", () => {
     expect(hits).toEqual(["bank", "bank", "github"]);    expect(x.quiet(`log: ${U}`)).toBe(`log: ${REDACTED}`);
     expect(x.counts()).toEqual({ granted: 1, ungranted: 2 }); // a logged copy is not counted again
   });
-  it("redactDeep redacts every string in tool arguments, keys and other values untouched", () => {
+  it("redactDeep redacts every string in tool arguments, other values untouched", () => {
     expect(redactDeep(r(), { text: `x ${G}`, list: [U, 3, null], n: { ok: true } })).toEqual({ text: "x [password:github]", list: [REDACTED, 3, null], n: { ok: true } });
+  });
+  it("redactDeep redacts object keys too (QA on 5f10fd2)", () => {
+    const out = redactDeep(r(), { [U]: 1, nested: { [`k ${G}`]: "v" } });
+    expect(JSON.stringify(out)).not.toMatch(new RegExp(`${G}|${U}`));
+    expect(out).toEqual({ [REDACTED]: 1, nested: { "k [password:github]": "v" } });
+  });
+  it("redactDeep fails closed past the depth limit: the deep value becomes [redacted], never passed on unread", () => {
+    let deep: unknown = U;
+    for (let i = 0; i < REDACT_MAX_DEPTH + 5; i++) deep = [deep];
+    const out = JSON.stringify(redactDeep(r(), { text: deep }));
+    expect(out).not.toContain(U);
+    expect(out).toContain(REDACTED);
+    let plain: unknown = "harmless"; // the limit applies even when nothing below it is a secret
+    for (let i = 0; i < REDACT_MAX_DEPTH + 5; i++) plain = { a: plain };
+    expect(JSON.stringify(redactDeep(r(), plain))).toContain(REDACTED);
   });
 });
 
@@ -172,12 +187,21 @@ describe("redaction in a turn", () => {
     expect(notices[0]).not.toContain("bank");
     expect(JSON.stringify(audit.recent(200))).not.toContain(U);
   });
-  it("a granted match alone is audited vault.redacted with a count and sends no notice", async () => {
+  it("an echoed granted secret is audited vault.redacted with a count, and the owner gets one notice naming agent and service", async () => {
     const ada = setup();
-    step = { frames: [`${G} ${G}`] };
+    step = { frames: [`${G} ${G}`, ` and ${G}`] };
     await ask(ada.dmId);
-    expect(vaultRows().map((r) => [r.kind, r.detail])).toEqual([["vault.redacted", "2"]]);
-    expect(stored(ada.dmId).some((t) => t.startsWith("Orcie hid"))).toBe(false);
+    expect(vaultRows().map((r) => [r.kind, r.detail])).toEqual([["vault.redacted", "3"]]);
+    const notes = stored(ada.dmId).filter((t) => t.includes("tried to show the password"));
+    expect(notes).toEqual(["Ada tried to show the password for github in its output; it was hidden."]);
+    expect(stored(ada.dmId).some((t) => t.startsWith("Orcie hid"))).toBe(false); // not the ungranted notice
+  });
+  it("both kinds in one turn: two rows, one notice each", async () => {
+    const ada = setup();
+    step = { frames: [`${G} ${U} ${G} ${U}`] };
+    await ask(ada.dmId);
+    expect(vaultRows().map((r) => [r.kind, r.detail]).sort()).toEqual([["vault.redacted", "2"], ["vault.redacted_ungranted", "2"]]);
+    expect(stored(ada.dmId).filter((t) => t.includes("tried to show the password") || t.startsWith("Orcie hid"))).toHaveLength(2);
   });
   it("tool arguments are redacted before the tool sees them (a post, a memory note)", async () => {
     const ada = setup();

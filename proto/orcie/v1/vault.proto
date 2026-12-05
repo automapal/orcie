@@ -113,5 +113,7 @@ message VaultToolGet {
 // granted to the agent by [password:<service>], any other by a plain [redacted]. The longest match wins.
 // The reply stream holds back only a tail that starts some secret, and is flushed however the turn ends.
 // Each turn writes at most one vault.redacted and one vault.redacted_ungranted audit row, with a count and
-// no service name; the owner is told at the first ungranted match. No marker can hide that a guessed value
+// no service name; the owner is told once per turn for each kind (a granted secret is only ever used inside
+// the agent's own container, so an echo is misuse too). Tool arguments are redacted in keys and values; past
+// 32 levels of nesting the value becomes [redacted]. No marker can hide that a guessed value
 // was right: the defence against guessing is the 8-character floor and the strength of the owner's secrets.

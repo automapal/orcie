@@ -201,11 +201,18 @@ export function createRouter(d: RouterDeps): Router {
       // its stream (holding back only a tail that starts a secret), tool arguments through text(), before anything sees them.
       // Built before the gate opens: if the vault cannot be read, the turn fails here with nothing to clean up.
       // The owner hears of the first ungranted match at once; the counts are audited once when the turn ends, however it ends.
-      let warned = false;
+      // A granted secret is used only inside the agent's own container (its login), never in a post, a note or a platform tool
+      // argument, so an echo of one is misuse or injection too: one notice per turn for each kind (lead, reversing; QA on #54).
+      // The ungranted notice names no service. The list is read once here: a secret added mid-turn is covered from the next turn.
+      let warnedGranted = false; let warnedUngranted = false;
       const redactor = createRedactor(d.redactionFor?.(agentId) ?? [], (s) => {
-        if (s.granted || warned) return;
-        warned = true;
-        notice(agent.dmId, `Orcie hid a vault password that is not granted to ${agent.name} in its output. If you did not expect that, check what it is doing.`);
+        if (s.granted && !warnedGranted) {
+          warnedGranted = true;
+          notice(agent.dmId, `${agent.name} tried to show the password for ${s.service} in its output; it was hidden.`);
+        } else if (!s.granted && !warnedUngranted) {
+          warnedUngranted = true;
+          notice(agent.dmId, `Orcie hid a vault password that is not granted to ${agent.name} in its output. If you did not expect that, check what it is doing.`);
+        }
       });
       const replyStream = redactor.stream();
       const turnGate = gate.begin(ctx);

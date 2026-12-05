@@ -80,11 +80,17 @@ export function createRedactor(secrets: readonly RedactSecret[], onHit?: (s: Red
   };
 }
 
-/** Redacts every string inside a JSON-like value (tool arguments), leaving keys and structure as they are. */
+export const REDACT_MAX_DEPTH = 32;
+
+/**
+ * Redacts every string inside a JSON-like value (tool arguments): values and object keys alike. Past REDACT_MAX_DEPTH it
+ * fails closed: the whole nested value becomes [redacted] rather than being passed on unread (QA on 5f10fd2).
+ */
 export function redactDeep(r: Redactor, v: unknown, depth = 0): unknown {
-  if (r.empty || depth > 32) return v;
+  if (r.empty) return v;
+  if (depth > REDACT_MAX_DEPTH) return REDACTED;
   if (typeof v === "string") return r.text(v);
   if (Array.isArray(v)) return v.map((x) => redactDeep(r, x, depth + 1));
-  if (v !== null && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, redactDeep(r, x, depth + 1)]));
+  if (v !== null && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [r.text(k), redactDeep(r, x, depth + 1)]));
   return v;
 }
