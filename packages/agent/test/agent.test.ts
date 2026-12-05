@@ -93,9 +93,11 @@ describe("claude invocation", () => {
     expect(() => claudeArgs({ prompt: "p", model: "--x" })).toThrow();
     expect(() => claudeArgs({ prompt: "p", model: "m", sessionId: "--resume" })).toThrow();
   });
-  it("gives the CLI its own token only: API keys and other secrets are stripped", () => {
-    const env = claudeEnv({ PATH: "/bin", HOME: "/data", CLAUDE_CODE_OAUTH_TOKEN: "oauth", ANTHROPIC_API_KEY: "k", AGENT_TOKEN: "a", OPENAI_API_KEY: "o" });
-    expect(env).toEqual({ PATH: "/bin", HOME: "/data", CLAUDE_CODE_OAUTH_TOKEN: "oauth" });
+  it("D46: the CLI gets no provider credential, only the tunnel's base URL and the turn's model key", () => {
+    const src = { PATH: "/bin", HOME: "/data", CLAUDE_CODE_OAUTH_TOKEN: "oauth", ANTHROPIC_API_KEY: "k", AGENT_TOKEN: "a", OPENAI_API_KEY: "o" };
+    expect(claudeEnv(src)).toEqual({ PATH: "/bin", HOME: "/data" });
+    expect(claudeEnv(src, undefined, { baseUrl: "http://127.0.0.1:7000/model/anthropic", key: "turnkey" }))
+      .toEqual({ PATH: "/bin", HOME: "/data", ANTHROPIC_BASE_URL: "http://127.0.0.1:7000/model/anthropic", ANTHROPIC_API_KEY: "turnkey" });
   });
 });
 

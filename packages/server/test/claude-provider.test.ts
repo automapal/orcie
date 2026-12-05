@@ -138,13 +138,14 @@ describe("claude provider", () => {
     await expect(drain(s.provider.runTurn({ agentId: "nobody", sessionRef: undefined, prompt: "x", model: "m" }))).rejects.toThrow();
     expect(s.calls).toHaveLength(1);
   });
-  it("mounts only the claude token plus the agent's own token into a container", async () => {
+  it("D46: a container gets the agent's own token only, never a provider credential", async () => {
     const { credentials } = await setup(() => ndjson());
     expect(() => claudeContainerEnv(credentials, "tok")).toThrow(/not signed in/);
     credentials.put("provider", "claude", OAUTH); credentials.put("provider", "other", "other-secret");
     const env = claudeContainerEnv(credentials, "agent-token-1234567890");
-    expect(Object.keys(env).sort()).toEqual(["AGENT_PORT", "AGENT_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]);
+    expect(Object.keys(env).sort()).toEqual(["AGENT_PORT", "AGENT_TOKEN"]);
     expect(JSON.stringify(env)).not.toContain("other-secret");
+    expect(JSON.stringify(env)).not.toContain(OAUTH);
   });
   it("fails closed in the registry until signed in, with no other provider used", async () => {
     const { provider, credentials } = await setup(() => ndjson());

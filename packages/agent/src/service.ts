@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { timingSafeEqual, createHash, randomBytes } from "node:crypto";
 import { toolAllowed, validModel, validSession, validSystem, type Runner } from "./claude.js";
+import { createModelTunnel } from "./model-tunnel.js";
 
 const MAX_BODY = 1024 * 1024;
 const MAX_TURNS = 4;
@@ -45,10 +46,14 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
   // A call finishes at the first of its PostToolUse, its tool_result in the stream, or the end of the turn's CLI.
   const hookTurns = new Map<string, { web: boolean; browser: boolean; inFlight: Set<string> }>();
   const cliPids = new Map<string, number>(); // hook token -> the turn's CLI pid, spared by the sweep while the turn runs
+  const tunnel = createModelTunnel(); // D46: model calls go out over the turn's stream; the container holds no credential
   return createServer(async (req, res) => {
     const json = (code: number, body: object) => { res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }); res.end(JSON.stringify(body)); };
     const path = (req.url ?? "").split("?")[0];
     if (req.method === "GET" && path === "/health") return json(200, { ok: true });
+    // D46: the CLI's model calls, with the turn's model key (checked inside); /modelbody and /modelresponse need the agent token.
+    const mm = /^\/model\/([a-z]+)(\/.*)$/.exec(path ?? "");
+    if (mm && opts.port !== undefined) return tunnel.request(req, res, mm[1]!, (req.url ?? "").slice(`/model/${mm[1]}`.length));
     if (req.method === "POST" && path === "/tool") {
       const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? "");
       const turn = m ? turns.get(m[1]!) : undefined;
@@ -83,6 +88,9 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
       return json(200, { allow: true });
     }
     if (!tokenMatches(req.headers.authorization, opts.token)) return json(401, { error: "unauthorized" });
+    const mb = /^\/model(body|response)\/([0-9a-f]{24})$/.exec(path ?? "");
+    if (mb && req.method === "GET" && mb[1] === "body") return tunnel.body(mb[2]!, res);
+    if (mb && req.method === "POST" && mb[1] === "response") return tunnel.answer(mb[2]!, req, res);
     if (req.method === "POST" && path === "/toolresult") {
       const raw = await readBody(req, MAX_TOOL_BYTES);
       let b: Record<string, unknown> = {};
@@ -121,14 +129,17 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
     const hookToken = randomBytes(24).toString("hex"); // separate from the tool token: the hook can ask for decisions, not run tools
     const ht = { web: b["web"] === true, browser: b["web"] === true && b["browser"] === true, inFlight: new Set<string>() };
     hookTurns.set(hookToken, ht);
+    const modelKey = opts.port !== undefined ? tunnel.open(mine.emit) : undefined;
+    const modelAccess = modelKey ? { baseUrl: `http://127.0.0.1:${opts.port}/model/anthropic`, key: modelKey } : undefined;
     const hook = opts.port !== undefined ? { port: opts.port, token: hookToken, onPid: (pid: number) => { cliPids.set(hookToken, pid); }, onToolResult: (id: string) => { ht.inFlight.delete(id); } } : undefined;
     try {
       const tools = opts.toolUrl ? { url: opts.toolUrl, token: turnToken } : undefined;
-      for await (const line of opts.runner({ prompt: b["prompt"], model: b["model"], sessionId: b["sessionId"] as string | undefined, tools, ...(b["system"] !== undefined ? { system: b["system"] as string } : {}), web: b["web"] === true, browser: ht.browser, ...(hook ? { hook } : {}) }, ac.signal)) res.write(`${JSON.stringify(line)}\n`);
+      for await (const line of opts.runner({ prompt: b["prompt"], model: b["model"], sessionId: b["sessionId"] as string | undefined, tools, ...(b["system"] !== undefined ? { system: b["system"] as string } : {}), web: b["web"] === true, browser: ht.browser, ...(hook ? { hook } : {}), ...(modelAccess ? { modelAccess } : {}) }, ac.signal)) res.write(`${JSON.stringify(line)}\n`);
     } catch (e) {
       res.write(`${JSON.stringify({ type: "error", message: e instanceof Error ? e.message.slice(0, 300) : "turn failed" })}\n`);
     } finally {
       turns.delete(turnToken);
+      if (modelKey) tunnel.close(modelKey);
       hookTurns.delete(hookToken); cliPids.delete(hookToken); // the CLI has exited: its calls count as finished
       if (opts.sweep) { try { opts.sweep([...cliPids.values()]); } catch { /* a failed sweep must not break the reply */ } }
       for (const id of mine.pending) { pending.get(id)?.resolve({ ok: false, error: "turn ended" }); pending.delete(id); }

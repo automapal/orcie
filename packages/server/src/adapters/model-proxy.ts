@@ -1,0 +1,146 @@
+// D46: the server end of the model tunnel. The agent's container holds no provider credential: its CLI calls the agent service,
+// which announces each call on the turn's stream as a `model_request` line. Here the call is checked, its body pulled from the
+// container, sent to the provider with the real credential, and the answer streamed back into the container.
+// - Strip, then set: nothing the container sends is used as a credential; only FORWARD_HEADERS pass, then the real one is set.
+// - Only allow-listed methods and paths on the provider's own host; redirects are never followed.
+// - Errors carry no request headers. Every call is audited per agent and rate-limited.
+
+export const ANTHROPIC_API = "https://api.anthropic.com";
+export const MODEL_BODY_MAX = 32 * 1024 * 1024;
+export const MODEL_CALLS_PER_MINUTE = 300;
+export const MODEL_CONCURRENT_PER_AGENT = 8;
+/** The largest max_tokens a request may ask for. */
+export const MAX_OUTPUT_TOKENS = 128_000;
+const FORWARD_HEADERS = ["content-type", "accept", "anthropic-version", "anthropic-beta"] as const;
+/** The OAuth beta that a subscription token (sk-ant-oat…) needs on the API. */
+const OAUTH_BETA = "oauth-2025-04-20";
+
+/** Anthropic calls an agent may make: messages, token counting, the model list. Query: nothing, or Claude Code's `beta=true`. */
+export function allowedAnthropic(method: string, path: string): boolean {
+  if (method === "POST" && /^\/v1\/messages(\/count_tokens)?(\?beta=true)?$/.test(path)) return true;
+  return method === "GET" && /^\/v1\/models(\/[A-Za-z0-9._-]{1,100})?(\?beta=true)?$/.test(path);
+}
+
+/**
+ * The model lock, enforced here because exec can call the tunnel itself with the turn's key (QA on D46). A Claude agent may use
+ * the family it was hired with (`sonnet` allows `claude-sonnet-…`; a full id allows only itself) and the Haiku family, which
+ * Claude Code uses for background work such as titles. Nothing else.
+ */
+export function allowedClaudeModel(hired: string, requested: unknown): boolean {
+  if (typeof requested !== "string" || !/^claude-[a-z0-9.-]{1,80}$/.test(requested)) return false;
+  if (requested === hired) return true;
+  const fam = (f: string) => requested.startsWith(`claude-${f}-`) || new RegExp(`^claude-[0-9.-]+-${f}(-|$)`).test(requested);
+  return (/^(sonnet|opus|haiku)$/.test(hired) && fam(hired)) || fam("haiku");
+}
+
+/** Checks a messages or count_tokens body: JSON, a locked model, and a bounded max_tokens. Returns why not, or undefined. */
+export function bodyRefusal(hired: string, raw: ArrayBuffer): string | undefined {
+  let b: unknown;
+  try { b = JSON.parse(Buffer.from(raw).toString("utf8")); } catch { return "the request body is not JSON"; }
+  if (typeof b !== "object" || b === null) return "the request body is not a JSON object";
+  const o = b as Record<string, unknown>;
+  if (!allowedClaudeModel(hired, o["model"])) return `model ${String(o["model"]).slice(0, 60)} is not this agent's model`;
+  if (o["max_tokens"] !== undefined && !(typeof o["max_tokens"] === "number" && Number.isInteger(o["max_tokens"]) && o["max_tokens"] > 0 && o["max_tokens"] <= MAX_OUTPUT_TOKENS)) return `max_tokens must be 1 to ${MAX_OUTPUT_TOKENS}`;
+  return undefined;
+}
+
+/** Reads a response body, giving up (undefined) past `max` bytes: the cap holds before the whole body is in memory. */
+async function readCapped(r: Response, max: number): Promise<ArrayBuffer | undefined> {
+  if (Number(r.headers.get("content-length") ?? 0) > max) { await r.body?.cancel(); return undefined; }
+  const parts: Uint8Array[] = []; let n = 0;
+  for await (const c of r.body as unknown as AsyncIterable<Uint8Array>) {
+    n += c.length;
+    if (n > max) { await r.body?.cancel().catch(() => undefined); return undefined; }
+    parts.push(c);
+  }
+  const buf = Buffer.concat(parts); // may sit in Node's shared pool: copy out exactly its own bytes
+  return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
+}
+
+/** The headers sent upstream: the forwardable ones from the CLI (no credential among them, CR/LF refused), then the real one. */
+export function upstreamHeaders(client: unknown, credential: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const c = (typeof client === "object" && client !== null ? client : {}) as Record<string, unknown>;
+  for (const h of FORWARD_HEADERS) { const v = c[h]; if (typeof v === "string" && v.length <= 2000 && !/[\r\n\0]/.test(v)) out[h] = v; }
+  if (credential.startsWith("sk-ant-oat")) {
+    out["authorization"] = `Bearer ${credential}`;
+    const betas = (out["anthropic-beta"] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+    if (!betas.includes(OAUTH_BETA)) betas.push(OAUTH_BETA);
+    out["anthropic-beta"] = betas.join(",");
+  } else out["x-api-key"] = credential;
+  return out;
+}
+
+export interface ModelCallLine { id: string; provider: string; method: string; path: string; headers?: unknown; length?: unknown }
+export interface ModelProxyDeps {
+  fetch: typeof fetch;
+  /** The container's agent service and its token. */
+  base: string; agentToken: string;
+  agentId: string;
+  /** The model the agent was hired with, for the model lock. */
+  hiredModel: string;
+  credential(): string | undefined;
+  upstream?: string;
+  /** Per-agent limits, shared across turns (see createModelLimiter). */
+  limiter: ModelLimiter;
+  audit?: (agentId: string, detail: string) => void;
+}
+
+export interface ModelLimiter { take(agentId: string): boolean; done(agentId: string): void }
+/** Per agent: at most MODEL_CONCURRENT_PER_AGENT calls at once and MODEL_CALLS_PER_MINUTE in any minute. */
+export function createModelLimiter(now: () => number = Date.now, perMinute = MODEL_CALLS_PER_MINUTE, concurrent = MODEL_CONCURRENT_PER_AGENT): ModelLimiter {
+  const recent = new Map<string, number[]>(), open = new Map<string, number>();
+  return {
+    take(agentId) {
+      const t = now(), w = (recent.get(agentId) ?? []).filter((x) => t - x < 60_000);
+      if (w.length >= perMinute || (open.get(agentId) ?? 0) >= concurrent) { recent.set(agentId, w); return false; }
+      w.push(t); recent.set(agentId, w); open.set(agentId, (open.get(agentId) ?? 0) + 1);
+      return true;
+    },
+    done(agentId) { open.set(agentId, Math.max(0, (open.get(agentId) ?? 1) - 1)); },
+  };
+}
+
+/** Handles one model_request: always ends by answering the container (the provider's answer, or a refusal). */
+export async function proxyModelCall(d: ModelProxyDeps, l: ModelCallLine, signal: AbortSignal): Promise<void> {
+  const auth = { Authorization: `Bearer ${d.agentToken}` };
+  const started = Date.now();
+  const reply = async (status: number, type: string, body: BodyInit | null) => {
+    await d.fetch(`${d.base}/modelresponse/${l.id}`, { method: "POST", headers: { ...auth, "x-orcie-status": String(status), "x-orcie-content-type": type }, body, signal, ...(body && typeof body !== "string" ? { duplex: "half" } : {}) } as RequestInit).then((r) => r.body?.cancel(), () => undefined);
+  };
+  const refuse = async (status: number, message: string) => {
+    d.audit?.(d.agentId, `refused ${status} ${l.method} ${l.path.slice(0, 120)}: ${message}`);
+    await reply(status, "application/json", JSON.stringify({ type: "error", error: { type: status === 429 ? "rate_limit_error" : "permission_error", message } }));
+  };
+  if (!/^[0-9a-f]{24}$/.test(l.id)) return;
+  if (l.provider !== "anthropic") return refuse(403, "this agent's provider is Anthropic");
+  if (!allowedAnthropic(l.method, l.path)) return refuse(403, `${l.method} ${l.path.split("?")[0]?.slice(0, 80)} is not allowed through the platform`);
+  if (typeof l.length === "number" && l.length > MODEL_BODY_MAX) return refuse(413, "request too large");
+  const credential = d.credential();
+  if (!credential) return refuse(503, "the provider is not signed in");
+  if (!d.limiter.take(d.agentId)) return refuse(429, "too many model calls from this agent; slow down");
+  try {
+    let body: ArrayBuffer | undefined;
+    if (l.method === "POST") {
+      const b = await d.fetch(`${d.base}/modelbody/${l.id}`, { headers: auth, signal });
+      if (!b.ok) { await b.body?.cancel(); return; }
+      body = await readCapped(b, MODEL_BODY_MAX);
+      if (!body) return refuse(413, "request too large");
+      const why = bodyRefusal(d.hiredModel, body);
+      if (why) return refuse(403, why);
+    }
+    let up: Response;
+    try {
+      up = await d.fetch(`${d.upstream ?? ANTHROPIC_API}${l.path}`, { method: l.method, headers: upstreamHeaders(l.headers, credential), ...(body ? { body } : {}), redirect: "manual", signal });
+    } catch (e) {
+      if (signal.aborted) return;
+      return refuse(502, "the provider could not be reached");
+    }
+    // A redirect would carry the real credential elsewhere: never followed, and its target is not passed on either.
+    if (up.status >= 300 && up.status < 400) { await up.body?.cancel(); return refuse(502, "the provider answered with a redirect, which is refused"); }
+    d.audit?.(d.agentId, `${l.method} ${l.path.split("?")[0]} ${up.status} ${Date.now() - started}ms`);
+    await reply(up.status, up.headers.get("content-type") ?? "application/json", up.body);
+  } finally {
+    d.limiter.done(d.agentId);
+  }
+}

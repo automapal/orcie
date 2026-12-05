@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { safeHost } from "../domain/activity.js";
+import { createModelLimiter, proxyModelCall } from "./model-proxy.js";
 import { ProviderTurnError, type AiProvider, type ContainerRuntime, type CredentialStore, type LoginState, type SessionRef, type TurnEvent } from "../ports.js";
 
 export const CLAUDE_PROVIDER_ID = "claude";
@@ -15,13 +16,12 @@ const TOKEN_PATTERN = /sk-ant-[A-Za-z0-9_-]{20,}/;
 export const extractToken = (output: string): string | undefined => TOKEN_PATTERN.exec(output)?.[0];
 
 /**
- * Environment for an agent's container: its own platform token and the Claude subscription token, nothing else.
- * Only this provider's token is mounted, so an agent never sees another provider's token (D21, D25).
+ * Environment for an agent's container: its own platform token, nothing else. The provider's credential never enters the
+ * container (D46): the agent's model calls are tunnelled over its turns and the server adds the credential (model-proxy.ts).
  */
 export function claudeContainerEnv(credentials: CredentialStore, agentToken: string): Record<string, string> {
-  const token = credentials.get("provider", CLAUDE_PROVIDER_ID);
-  if (!token) throw new Error("claude is not signed in");
-  return { AGENT_TOKEN: agentToken, AGENT_PORT: "7000", CLAUDE_CODE_OAUTH_TOKEN: token };
+  if (!credentials.get("provider", CLAUDE_PROVIDER_ID)) throw new Error("claude is not signed in");
+  return { AGENT_TOKEN: agentToken, AGENT_PORT: "7000" };
 }
 
 type Line = { type: string; [k: string]: unknown };
@@ -36,6 +36,10 @@ export interface ClaudeProviderOptions {
   runSignIn?(): Promise<string>;
   /** Fallback when the sign-in tool's output holds no recognisable token (or the tool is missing): asks the owner to paste it. */
   askToken?(): Promise<string | undefined>;
+  /** D46: every model call an agent makes through the server, and every refusal (no headers, ever). */
+  modelAudit?(agentId: string, detail: string): void;
+  /** D46: the provider's API host; a test points it at a fake. */
+  modelUpstream?: string;
 }
 
 const runCliSignIn = () => new Promise<string>((resolve, reject) => {
@@ -48,6 +52,7 @@ const runCliSignIn = () => new Promise<string>((resolve, reject) => {
 
 export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
   const doFetch = opts.fetch ?? fetch;
+  const limiter = createModelLimiter(); // per agent, across all its turns
   return {
     id: CLAUDE_PROVIDER_ID,
     async signIn() {
@@ -91,6 +96,21 @@ export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
           const base = `http://127.0.0.1:${info.hostPort}`;
           const answer = (id: string, body: { ok: boolean; result?: string; error?: string }) =>
             doFetch(`${base}/toolresult`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ id, ...body }) }).catch(() => undefined);
+          // D46: a model call runs beside the stream too; it is cut when its CLI gives up or the turn ends.
+          const modelCalls = new Map<string, AbortController>();
+          const runModel = (l: Line) => {
+            const id = String(l["id"]);
+            if (modelCalls.has(id)) return;
+            const ac = new AbortController(); modelCalls.set(id, ac);
+            const signal = AbortSignal.any([abort.signal, ac.signal]);
+            void proxyModelCall({
+              fetch: doFetch, base, agentToken: token, agentId: input.agentId, hiredModel: input.model, limiter,
+              credential: () => opts.credentials.get("provider", CLAUDE_PROVIDER_ID),
+              ...(opts.modelUpstream ? { upstream: opts.modelUpstream } : {}),
+              ...(opts.modelAudit ? { audit: opts.modelAudit } : {}),
+            }, { id, provider: String(l["provider"]), method: String(l["method"]), path: String(l["path"]), headers: l["headers"], length: l["length"] }, signal)
+              .catch(() => undefined).finally(() => modelCalls.delete(id));
+          };
           // A tool call runs beside the stream (the CLI waits for the answer while the stream stays open); it is refused unless the caller gave a handler.
           const runCall = (id: string, name: string, args: unknown) => {
             if (!input.onToolCall) { void answer(id, { ok: false, error: "tools are not available" }); return; }
@@ -110,6 +130,8 @@ export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
               yield { type: "tool", name: l["name"], summary: typeof l["summary"] === "string" ? l["summary"] : "", ...(host ? { host } : {}) };
             }
             else if (l.type === "usage") yield { type: "usage", inputTokens: Number(l["inputTokens"]) || 0, outputTokens: Number(l["outputTokens"]) || 0 };
+            else if (l.type === "model_request" && typeof l["id"] === "string" && typeof l["path"] === "string" && typeof l["method"] === "string") runModel(l);
+            else if (l.type === "model_cancel" && typeof l["id"] === "string") modelCalls.get(l["id"])?.abort();
             else if (l.type === "toolcall" && typeof l["id"] === "string" && l["id"].length <= 64 && typeof l["name"] === "string" && l["name"].length <= 40) runCall(l["id"], l["name"], l["args"]);
             else if (l.type === "error") {
               const msg = typeof l["message"] === "string" ? l["message"] : "turn failed";

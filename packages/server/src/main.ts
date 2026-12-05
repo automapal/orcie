@@ -1,3 +1,4 @@
+import { openSqliteAudit } from "./adapters/sqlite-audit.js";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,7 +43,9 @@ if (image) {
     ...(uid !== undefined && gid !== undefined ? { user: `${uid}:${gid}` } : {}),
   });
   const providers = createProviderRegistry();
-  providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token }));
+  // D46: model calls go through the server, which audits each one (its own handle on the audit log; WAL, so it can share).
+  const modelAudit = openSqliteAudit(dataDir, workspaceId);
+  providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token, modelAudit: (agentId, detail) => modelAudit.record({ kind: "model.call", agentId, detail }, new Date()) }));
   real = { providers, containers };
 }
 // Test-only hiring caps (ORCIE_TEST_MAX_AGENTS, ORCIE_TEST_HIRES_PER_HOUR): honoured only with ORCIE_TEST_LOGIN=1, so the shared e2e

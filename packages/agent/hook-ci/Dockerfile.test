@@ -1,7 +1,5 @@
-# Test layer for the D39 hook test only, never shipped: points the pinned CLI at the fake Anthropic API by adding an env block
-# to the managed settings (the service's own environment filter stays as in production).
+# Test layer for the D39 hook test, never shipped. Since D46 it adds nothing: the CLI's model calls go to the agent service's
+# tunnel (ANTHROPIC_BASE_URL from the service, which wins over a managed-settings env), and run.mjs plays the server's side of
+# the tunnel against the fake API. Kept so the test keeps a separate image tag to change if it ever needs to.
 ARG BASE=orcie-agent:hookci-base
 FROM ${BASE}
-USER root
-RUN node -e 'const f="/etc/claude-code/managed-settings.json",fs=require("fs"),s=JSON.parse(fs.readFileSync(f,"utf8"));s.env={...s.env,ANTHROPIC_BASE_URL:"http://fake:8099"};fs.writeFileSync(f,JSON.stringify(s))'
-USER 1000:1000

@@ -26,7 +26,7 @@ async function startAgent(name, extra = []) {
   docker("run", "-d", "--init", "--name", name, "--network", NET, "-p", "127.0.0.1::7000",
     "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "256",
     "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m", "--tmpfs", "/data:rw,nosuid,nodev,mode=1777,size=256m",
-    "-e", `AGENT_TOKEN=${TOKEN}`, "-e", "CLAUDE_CODE_OAUTH_TOKEN=dummy-not-a-token", ...extra, "orcie-agent:hookci");
+    "-e", `AGENT_TOKEN=${TOKEN}`, ...extra, "orcie-agent:hookci");
   const u = `http://${docker("port", name, "7000/tcp").split("\n")[0]}`;
   for (let i = 0; i < 60; i++) {
     try { if ((await fetch(`${u}/health`)).ok) return u; } catch { /* starting */ }
@@ -47,15 +47,38 @@ const procs = () => inAgent(`for p in /proc/[0-9]*; do [ "$p" = /proc/$$ ] || tr
 const fakeLines = () => (existsSync(LOG) ? readFileSync(LOG, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
 const lastResults = (from) => fakeLines().slice(from).filter((l) => l.path === "/v1/messages" && l.scripted).at(-1)?.results ?? [];
 
-/** Runs one turn with a scripted model: each step is a tool call ({tool, input}) or {text}. Returns the stream lines. */
+/**
+ * Runs one turn with a scripted model: each step is a tool call ({tool, input}) or {text}. Returns the stream lines.
+ * This harness plays the platform server's side of the D46 tunnel: each `model_request` line is answered by pulling the body
+ * from the container, sending it to the fake API with the credential only the server holds, and streaming the answer back.
+ */
+const SERVER_KEY = "server-held-test-key";
 async function turn(steps, base = url) {
   const r = await fetch(`${base}/turn`, {
     method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
     body: JSON.stringify({ prompt: `D39 hook test. SCRIPT: ${JSON.stringify(steps)}`, model: "claude-test" }),
   });
   assert.equal(r.status, 200);
-  return (await r.text()).trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  const lines = []; const work = []; let buf = "";
+  for await (const chunk of r.body) {
+    buf += Buffer.from(chunk).toString();
+    let nl; while ((nl = buf.indexOf("\n")) >= 0) {
+      const raw = buf.slice(0, nl); buf = buf.slice(nl + 1); if (!raw) continue;
+      const l = JSON.parse(raw); lines.push(l);
+      if (l.type === "model_request") work.push(serveModel(base, l).catch((e) => { throw new Error(`serving ${l.method} ${l.path}: ${e.message}`); }));
+    }
+  }
+  await Promise.all(work);
+  return lines;
 }
+async function serveModel(base, l) {
+  const auth = { authorization: `Bearer ${TOKEN}` };
+  const step = (name, p) => p.catch((e) => { throw new Error(`${name}: ${e.message} ${e.cause?.message ?? ""}`); });
+  const body = l.method === "POST" ? await step("body", fetch(`${base}/modelbody/${l.id}`, { headers: auth }).then((r) => r.arrayBuffer())) : undefined;
+  const up = await step("upstream", fetch(`${fakeUrl}${l.path}`, { method: l.method, headers: { ...(l.headers ?? {}), "x-api-key": SERVER_KEY }, ...(body ? { body } : {}), redirect: "manual" }));
+  await step("answer", fetch(`${base}/modelresponse/${l.id}`, { method: "POST", headers: { ...auth, "x-orcie-status": String(up.status), "x-orcie-content-type": up.headers.get("content-type") ?? "application/json" }, body: up.body, duplex: "half" }));
+}
+let fakeUrl = "";
 
 before(async () => {
   docker("build", "-f", "packages/agent/Dockerfile", "-t", "orcie-agent:hookci-base", ROOT);
@@ -63,8 +86,9 @@ before(async () => {
   docker("network", "create", NET);
   const uid = String(process.getuid()), gid = String(process.getgid());
   docker("run", "-d", "--rm", "--name", `orcie-hookci-fake-${tag}`, "--network", NET, "--network-alias", FAKE, "--user", `${uid}:${gid}`,
-    "-v", `${HERE}:/fake:ro`, "-v", `${work}:/w`, "-e", "FAKE_LOG=/w/fake.log", "-e", "FAKE_PORT=8099", NODE_IMAGE, "node", "/fake/fake-anthropic.mjs");
-  // As in production: --init (D39 rule 3), not root, read-only root, the port on loopback only. The OAuth token is a dummy.
+    "-p", "127.0.0.1::8099", "-v", `${HERE}:/fake:ro`, "-v", `${work}:/w`, "-e", "FAKE_LOG=/w/fake.log", "-e", "FAKE_PORT=8099", NODE_IMAGE, "node", "/fake/fake-anthropic.mjs");
+  fakeUrl = `http://${docker("port", `orcie-hookci-fake-${tag}`, "8099/tcp").split("\n")[0]}`;
+  // As in production: --init (D39 rule 3), not root, read-only root, the port on loopback only. No provider credential (D46).
   url = await startAgent(AGENT);
 });
 
@@ -81,6 +105,18 @@ describe("D39 hook test (pinned CLI, fake API, managed-settings hooks)", { concu
     assert.equal(r?.error, false, JSON.stringify(r));
     assert.match(r.text, /^1000\ndocker-init/m);
     assert.equal(inAgent("cat /data/c0.txt"), "baseline");
+  });
+
+  it("D46: the container holds no provider credential; model calls go through the tunnel with the server's key", async () => {
+    const from = fakeLines().length;
+    await turn([{ tool: "Bash", input: { command: "env; for p in /proc/[0-9]*; do tr '\\0' '\\n' < $p/environ 2>/dev/null; done | sort -u" } }, { text: "ok" }]);
+    const [r] = lastResults(from);
+    assert.equal(r?.error, false, JSON.stringify(r));
+    assert.doesNotMatch(r.text, /CLAUDE_CODE_OAUTH_TOKEN|sk-ant-|OPENAI_API_KEY/);
+    assert.match(r.text, /ANTHROPIC_BASE_URL=http:\/\/127\.0\.0\.1:7000\/model\/anthropic/);
+    const calls = fakeLines().slice(from).filter((l) => l.path === "/v1/messages");
+    assert.ok(calls.length >= 2);
+    for (const c of calls) assert.deepEqual([c.auth.xApiKey, c.auth.authorization], [SERVER_KEY, null]); // the turn's key never left the container
   });
 
   it("settings the agent can write (user settings under /data) are ignored; only managed settings apply", async () => {

@@ -96,7 +96,9 @@ export interface ToolAccess { url: string; token: string }
  * and when an allowed call's tool_result appeared in the stream (it counts as finished).
  */
 export interface HookAccess { port: number; token: string; onPid?: (pid: number) => void; onToolResult?: (id: string) => void }
-export interface RunInput { prompt: string; model: string; sessionId?: string | undefined; tools?: ToolAccess | undefined; system?: string | undefined; web?: boolean | undefined; browser?: boolean | undefined; hook?: HookAccess | undefined }
+/** D46: where the CLI sends its model calls (the agent service's tunnel) and the per-turn key it uses there. Never a real key. */
+export interface ModelAccess { baseUrl: string; key: string }
+export interface RunInput { prompt: string; model: string; sessionId?: string | undefined; tools?: ToolAccess | undefined; system?: string | undefined; web?: boolean | undefined; browser?: boolean | undefined; hook?: HookAccess | undefined; modelAccess?: ModelAccess | undefined }
 
 /** Whether the hook may allow this tool in a turn (the same list the CLI gets; D39 adds the holds-a-secret rules with V). */
 /** B4: asking the owner for help in the browser; a platform tool, only for an agent with its browser on (it does not taint). */
@@ -117,13 +119,15 @@ export const validSystem = (s: unknown): s is string => typeof s === "string" &&
 export type Runner = (input: RunInput, signal: AbortSignal) => AsyncIterable<TurnLine>;
 
 /**
- * The environment the CLI gets: its own subscription token only, plus the hook's port and per-turn token when given. API keys
- * and everything else are dropped.
+ * The environment the CLI gets: PATH, HOME, LANG and TERM, the hook's port and per-turn token, and (D46) the tunnel's base URL
+ * with the turn's model key. No provider credential is ever passed on: the container has none, and any key or token in the
+ * service's own environment is dropped.
  */
-export function claudeEnv(src: NodeJS.ProcessEnv, hook?: HookAccess): NodeJS.ProcessEnv {
+export function claudeEnv(src: NodeJS.ProcessEnv, hook?: HookAccess, model?: ModelAccess): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const k of ["PATH", "HOME", "LANG", "TERM", "CLAUDE_CODE_OAUTH_TOKEN"]) if (src[k] !== undefined) env[k] = src[k];
+  for (const k of ["PATH", "HOME", "LANG", "TERM"]) if (src[k] !== undefined) env[k] = src[k];
   if (hook) { env["AGENT_PORT"] = String(hook.port); env["ORCIE_HOOK_TOKEN"] = hook.token; }
+  if (model) { env["ANTHROPIC_BASE_URL"] = model.baseUrl; env["ANTHROPIC_API_KEY"] = model.key; }
   return env;
 }
 
@@ -151,7 +155,7 @@ export function claudeArgs(input: RunInput): string[] {
 /** `extraArgs` is for the local hook test only (it passes `--settings`, as it cannot write managed settings); main.ts never sets it. */
 export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: NodeJS.ProcessEnv; extraArgs?: readonly string[] } = {}): Runner {
   return async function* (input, signal) {
-    const child = spawn(opts.bin ?? "claude", [...claudeArgs(input), ...(opts.extraArgs ?? [])], { cwd: opts.cwd, env: claudeEnv(opts.env ?? process.env, input.hook), stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(opts.bin ?? "claude", [...claudeArgs(input), ...(opts.extraArgs ?? [])], { cwd: opts.cwd, env: claudeEnv(opts.env ?? process.env, input.hook, input.modelAccess), stdio: ["pipe", "pipe", "pipe"] });
     if (child.pid !== undefined) input.hook?.onPid?.(child.pid);
     const kill = () => child.kill("SIGTERM");
     signal.addEventListener("abort", kill, { once: true });

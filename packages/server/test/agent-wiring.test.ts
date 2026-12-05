@@ -164,7 +164,7 @@ describe("agents in containers", () => {
     expect((await runtime.inspect("ada")).state).toBe("running");
     const spec = runtime.specs.get("ada")!;
     expect(statSync(spec.storageDir).isDirectory()).toBe(true);
-    expect(Object.keys(spec.env).sort()).toEqual(["AGENT_PORT", "AGENT_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]);
+    expect(Object.keys(spec.env).sort()).toEqual(["AGENT_PORT", "AGENT_TOKEN"]);
     expect(spec.env["AGENT_TOKEN"]).toMatch(/^[0-9a-f]{64}$/);
     await post(`/api/conversations/${a.dmId}/messages`, { text: "hello", clientMessageId: "m1" }, s);
     await srv.idle();
