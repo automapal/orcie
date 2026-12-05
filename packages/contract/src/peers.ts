@@ -12,7 +12,9 @@
 // POST   /api/peers/accept {code}         -> 200 {peer: PeerView}: dials the code's address, proves the secret, pins the key.
 //                                            Refusals: 400 bad_code (malformed, or an address outside the rules below),
 //                                            410 code_expired, 410 code_spoiled (a failed attempt used it up), 409 already_paired,
-//                                            403 peer_refused (used, cancelled or refused), 502 peer_unreachable (refused, timed
+//                                            403 peer_refused (used, cancelled or refused), 502 peer_closed (reached and verified,
+//                                            then it closed without an answer: most often clocks more than PEER_LIMITS.clockSkewMs
+//                                            apart), 502 peer_unreachable (refused, timed
 //                                            out or failed TLS: one answer for all, so accept is no port scanner), 429 too_many
 //                                            (PEER_LIMITS.acceptsPerMinute per instance: another sign-in does not reset it).
 //                                            Every attempt is audited. The dialed address must be an IP literal on a private
@@ -79,7 +81,7 @@ export interface PeerListenerView { readonly listener: { readonly host: string; 
 
 /** 201 from POST /api/peers/codes. `code` is a secret that works once: show it once, never store it, mask it in screenshots. */
 export interface PairingCodeCreated { readonly id: string; readonly code: string; readonly expiresAt: string }
-export type PeerRefusal = "bad_body" | "bad_code" | "code_expired" | "code_spoiled" | "peer_unreachable" | "already_paired" | "peer_refused" | "fingerprint_mismatch" | "too_many" | "not_found" | "no_listener";
+export type PeerRefusal = "bad_body" | "bad_code" | "code_expired" | "code_spoiled" | "peer_unreachable" | "already_paired" | "peer_refused" | "peer_closed" | "fingerprint_mismatch" | "too_many" | "not_found" | "no_listener";
 
 // ---------------------------------------------------------------------------------------------------------------------------
 // The pairing code: "orcie-pair:1:" + base64url(JSON PairingCodeBody). It fits a QR code (about 300 characters).

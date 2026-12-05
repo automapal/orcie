@@ -19,9 +19,9 @@ async function freePort(): Promise<number> {
   const net = await import("node:net");
   return new Promise((ok) => { const s = net.createServer(); s.listen(0, "127.0.0.1", () => { const p = (s.address() as { port: number }).port; s.close(() => ok(p)); }); });
 }
-async function instance(name: string, peer: boolean | "off" | number = true) {
+async function instance(name: string, peer: boolean | "off" | number = true, clk: { now: () => Date } = clock) {
   const dir = mkdtempSync(join(tmpdir(), "orcie-peer-")); dirs.push(dir);
-  const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock, instanceName: name, peerTimers: false, ...(peer === true || typeof peer === "number" ? { peer: { host: "127.0.0.1", port: typeof peer === "number" ? peer : 0 } } : {}) });
+  const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock: clk, instanceName: name, peerTimers: false, ...(peer === true || typeof peer === "number" ? { peer: { host: "127.0.0.1", port: typeof peer === "number" ? peer : 0 } } : {}) });
   servers.push(srv);
   const r = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` }, body: JSON.stringify({ as: "owner" }) });
   const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
@@ -47,6 +47,20 @@ async function pair(a: I, b: I) {
 }
 
 describe("C2 pairing (D44)", () => {
+  it("a peer whose clock is more than 5 minutes off closes at the first frame: the owner hears peer_closed, and the code still waits", async () => {
+    const a = await instance("Alpha");
+    const b = await instance("Beta", true, { now: () => new Date(now + PEER_LIMITS.clockSkewMs + 60_000) }); // B's clock 6 min ahead
+    const code = await j(await a.call("POST", "/api/peers/codes", {}));
+    const r = await b.call("POST", "/api/peers/accept", { code: code.code });
+    expect(r.status).toBe(502);
+    const body = await j(r);
+    expect(body.code).toBe("peer_closed");
+    expect(body.message ?? body.error ?? JSON.stringify(body)).toContain("clocks");
+    expect((await a.get(`/api/peers/codes/${code.id}`)).state).toBe("waiting"); // A never took the code
+    expect(await peersOf(a)).toEqual([]);
+    expect(await peersOf(b)).toEqual([]);
+  });
+
   it("the listener opens only while a code waits or a pairing exists; codes are owner-only and cancellable", async () => {
     const a = await instance("Alpha");
     expect((await a.get("/api/peers/listener")).listener).toBeNull();

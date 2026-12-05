@@ -1,0 +1,1 @@
+- 2026-12-05, `automapal-commander`: `peer_closed` pairing answer (`packages/contract/src/peers.ts`, `packages/server/src/adapters/peer-link.ts`, `apps/web/src/Pairing.tsx`, test in `packages/server/test/peers.test.ts`), from qa-security's finding on PR #48. Own work, no outside source.

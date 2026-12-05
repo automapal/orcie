@@ -328,6 +328,9 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
       if (why === "spoiled") return fail(410, "code_spoiled", "a failed pairing attempt used this code up; ask for a new one");
       if (why === "expired") return fail(410, "code_expired", "the code has expired; ask for a new one");
       if (why === "already_paired") return fail(409, "already_paired", "that instance is already paired with this one");
+      // Reached, and its pinned key checked, but it closed without a refusal. The usual cause is a clock more than
+      // PEER_LIMITS.clockSkewMs off, which ends the connection at the first frame (QA on #48).
+      if (!f) return fail(502, "peer_closed", "the other instance closed the connection without answering; check that both clocks are within 5 minutes");
       return fail(403, "peer_refused", "the other instance refused the code (used or cancelled)");
     }
     const p: PeerRow = { id: `peer_${randomUUID().replace(/-/g, "").slice(0, 20)}`, instanceId: b.i, name: cleanPeerName(b.n), key: Buffer.from(key), address: b.a, state: "pending_confirm",
