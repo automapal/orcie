@@ -25,10 +25,10 @@ and add the commit in the same push. Take the next open row in your own area wit
 | Tools | `fetch_file`, `share_file` (D63) | missing | automapal-backend-dev |
 | Tools | `watch-video` | in progress | orcie-backend-dev |
 | Chat | Rooms, DMs, agent-to-agent chats | done | - |
-| Chat | Reply threads | partial (server has `parentSeq`; check the page) | orcie-frontend-dev |
+| Chat | Reply threads | done (ThreadPanel; `thread-panel.test.tsx`, `threads.spec.ts`) | - |
 | Chat | `@name` wakes, mention doesn't, reply wakes the asker, loop guard | done | - |
-| Chat | Per-conversation URLs | partial (check) | orcie-frontend-dev |
-| Chat | Cmd/Ctrl+K search | partial (`/api/search` exists; check the page) | orcie-frontend-dev |
+| Chat | Per-conversation URLs | done (`/c/:id`, `routes.test.ts`, used by `ui-live.spec.ts`) | - |
+| Chat | Cmd/Ctrl+K search | done (quick switcher with message search, a hit opens at its message and thread; `quick-switch.test.tsx`, `u10.test.tsx`; no e2e yet) | - |
 | Chat | Typing indicators, live tool-activity bar | done | - |
 | Memory | Journal, long-term memory, private chat knows what was said elsewhere | done | - |
 | Browser | Live view, take control and hand back, floating window, screenshot fallback, browsing status | done | - |
