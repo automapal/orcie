@@ -1,5 +1,5 @@
 import type { Ask } from "./domain/requests.js";
-import type { NoticeCode, ActivityEntry, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent } from "@orcie/contract";
+import type { NoticeCode, ActivityEndReason, ActivityEntry, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent } from "@orcie/contract";
 
 export interface NewMessage {
   readonly conversationId: string;
@@ -171,7 +171,9 @@ export class ProviderTurnError extends Error {
 export type TurnEvent =
   | { type: "text"; text: string }
   /** `host`: for a web page read, the page's host name only (never the URL), from the agent service. */
-  | { type: "tool"; name: string; summary: string; host?: string }
+  | { type: "tool"; name: string; summary: string; host?: string; id?: string }
+  /** How a `tool` with that `id` ended; a provider that doesn't send it has each call end when the next event comes. */
+  | { type: "tool_end"; id: string; ok: boolean; reason?: "refused" | "error" }
   | { type: "usage"; inputTokens: number; outputTokens: number };
 
 /** Runs one tool call an agent made during a turn, in the context of that turn. Throws to refuse; the message reaches the agent. */
@@ -398,7 +400,8 @@ export interface ActivityLog {
   start(e: { callId: string; turnId: string; agentId: string; conversationId: string; tool: string; summary: string; argsHash?: string }, at: Date): void;
   /** Every call logged under a turn, oldest first: what a retried turn's earlier attempts did (G4). */
   calls(turnId: string, agentId: string, conversationId: string): Array<{ tool: string; summary: string; argsHash: string | null; ok: boolean | null }>;
-  end(callId: string, ok: boolean, at: Date): void;
+  /** `reason`: the code for a failed call whose cause is known, never the tool's own text. */
+  end(callId: string, ok: boolean, at: Date, reason?: ActivityEndReason): void;
   /** Ties every call of a turn to the reply that turn posted (its seq in the conversation). */
   attachReply(turnId: string, replySeq: number): void;
   page(q: { limit: number; before?: number; agentId?: string; conversationId?: string; replySeq?: number }): ActivityEntry[];

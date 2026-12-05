@@ -1,4 +1,4 @@
-import type { NoticeCode, ReminderView } from "@orcie/contract";
+import type { ActivityEndReason, NoticeCode, ReminderView } from "@orcie/contract";
 import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js";
 import { ProviderTurnError } from "../ports.js";
 import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, MemoryStore, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
@@ -312,11 +312,13 @@ export function createRouter(d: RouterDeps): Router {
         taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 0) + 1);
         d.turns?.update(turnKey, { tainted: true }); // stored before the next tool call runs, so a kill now keeps it
       };
-      const endItem = (id: string | undefined, ok: boolean) => {
+      const endItem = (id: string | undefined, ok: boolean, reason?: ActivityEndReason) => {
         if (id === undefined || !openItems.delete(id)) return;
-        d.store.publishEvent({ type: "activity", conversationId, agentId, update: { id, ok, endedAt: d.clock.now().toISOString() } });
-        d.activity?.end(id, ok, d.clock.now());
+        d.store.publishEvent({ type: "activity", conversationId, agentId, update: { id, ok, ...(!ok && reason ? { reason } : {}), endedAt: d.clock.now().toISOString() } });
+        d.activity?.end(id, ok, d.clock.now(), reason);
       };
+      // The provider's own calls that say how they ended (tool_end, by the CLI's tool_use id): the activity row they opened.
+      const streamItems = new Map<string, string>();
       // A post, reminder, promise, note, hire or room an earlier attempt already made is not made again (backend, G4): matched by
       // this turn's key, the tool and the redacted arguments, never by text alone, so a parallel turn's same words still post.
       const done = new Map<string, number>();
@@ -350,15 +352,22 @@ export function createRouter(d: RouterDeps): Router {
           if (next === "stopped") { Promise.resolve(it.return?.()).catch(() => {}); break; }
           if (next.done) break;
           const ev = next.value;
-          // The provider's own tools (files, shell) are reported in the stream with no end: each one ends when the next event comes.
+          // The provider's own tools (files, shell) with no id end when the next event comes; with an id, on their tool_end.
+          if (ev.type === "tool_end") {
+            const item = streamItems.get(ev.id);
+            if (item !== undefined) { streamItems.delete(ev.id); endItem(item, ev.ok, ev.ok ? undefined : ev.reason ?? "error"); }
+            continue;
+          }
           if (ev.type !== "usage") { endItem(streamItem, true); streamItem = undefined; }
           if (ev.type === "text") text += replyStream.push(ev.text);
           else if (ev.type === "usage") { sawUsage = true; charge((ev.inputTokens || 0) + (ev.outputTokens || 0), 0); }
           else if (ev.type === "tool") {
             usedTools = true;
             if (!isPlatformToolEvent(ev.name)) countRanAction();
-            if (isWebTool(ev.name)) { taintNow(); streamItem = startItem(ev.name, undefined, webSummary(ev.name, ev.host)); }
-            else if (!isPlatformToolEvent(ev.name)) streamItem = startItem(ev.name);
+            const opened = isWebTool(ev.name) ? (taintNow(), startItem(ev.name, undefined, webSummary(ev.name, ev.host)))
+              : !isPlatformToolEvent(ev.name) ? startItem(ev.name) : undefined;
+            if (opened !== undefined && ev.id !== undefined) streamItems.set(ev.id, opened);
+            else streamItem = opened;
           }
         }
         // The session is marked tainted if this turn was, from the start or from a web call or tool result mid-turn (04.5).
