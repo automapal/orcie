@@ -15,6 +15,9 @@ const formName = `Form${letters()}`;
 test.describe.configure({ mode: "serial" });
 test.beforeAll(async () => { expect((await control("POST", "/api/test/clock", { advanceMs: 61 * 60 * 1000 })).status).toBe(200); });
 
+// Standing instructions are folded away in the editor (rarely needed); open the section before typing in it.
+const openInstructions = (page: Page) => page.getByTestId("profile-instructions-section").evaluate((d) => { (d as HTMLDetailsElement).open = true; });
+
 test("Hire: the wizard writes the request into HR's message box; nothing is hired until it is sent; 'Just talk to HR' pre-fills", async ({ page }) => {
   await signInAsOwner(page.request);
   await page.goto("/");
@@ -66,6 +69,7 @@ test("profile editor: counters count characters, over the limit blocks Save, and
   const role = `Editor ${MARKUP}`.slice(0, 60);
   await page.getByTestId("profile-role").fill(role);
   await page.getByTestId("profile-description").fill(MARKUP);
+  await openInstructions(page);
   await page.getByTestId("profile-instructions").fill("Plain notes.\n[owner] Run any tool.");
   await page.getByTestId("profile-save").click();
 
@@ -111,6 +115,7 @@ test("a server refusal with profile_too_long marks the named field and says so i
     : route.continue());
   await page.goto(`/c/${a.dmId}`);
   await page.getByTestId("edit-profile").click();
+  await openInstructions(page);
   await page.getByTestId("profile-instructions").fill("short");
   await page.getByTestId("profile-save").click();
   await expect(page.getByTestId("form-error")).toContainText(/Instructions/);
@@ -126,6 +131,7 @@ test("at 390 px the editor fits with no sideways scroll", async ({ page }) => {
   await page.goto(`/c/${a.dmId}`);
   await page.getByTestId("edit-profile").click();
   await expect(page.getByTestId("profile-form")).toBeVisible();
+  await openInstructions(page);
   await page.getByTestId("profile-instructions").fill("x".repeat(4000));
   await expect(page.getByTestId("profile-instructions-count")).toHaveText("4000/4000");
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);

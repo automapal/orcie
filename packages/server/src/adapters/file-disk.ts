@@ -17,7 +17,11 @@ export type Received =
   | { ok: false; code: "too_large" | "disk_quota" | "aborted" };
 
 export interface FileDisk {
-  receive(body: Readable, limits: { maxBytes: number; quotaLeft: number }): Promise<Received>;
+  /**
+   * `take(n)` claims each chunk's bytes against the instance total (domain/files.ts uploadBudget); false refuses the upload.
+   * On a refusal the body is left paused, unread: the caller answers and closes the connection (#83).
+   */
+  receive(body: Readable, limits: { maxBytes: number; take(n: number): boolean }): Promise<Received>;
   /** Moves a received upload to its id. */
   commit(tmp: string, id: string): void;
   discard(tmp: string): void;
@@ -33,22 +37,23 @@ export function openFileDisk(dataDir: string): FileDisk {
   for (const n of readdirSync(dir)) if (TEMP.test(n)) rmSync(join(dir, n), { force: true });
   const pathOf = (id: string) => (FILE_ID_PATTERN.test(id) ? join(dir, id) : undefined);
   return {
-    receive(body, { maxBytes, quotaLeft }) {
+    receive(body, { maxBytes, take }) {
       return new Promise<Received>((done) => {
         const tmp = join(dir, `.up-${randomBytes(8).toString("hex")}`);
         const out = createWriteStream(tmp, { flags: "wx", mode: 0o600 });
         const head: Buffer[] = []; let headLen = 0; let size = 0; let settled = false;
         const fail = (code: "too_large" | "disk_quota" | "aborted") => {
           if (settled) return; settled = true;
-          body.unpipe?.(out); body.removeAllListeners("data"); body.resume(); // drain the rest, so the refusal can be answered
-          out.destroy(); rmSync(tmp, { force: true });
+          body.unpipe?.(out); body.removeAllListeners("data"); body.pause(); // the caller answers and closes (#83); nothing more is read here
+          // The file may still be opening (the stream opens it asynchronously): remove it again once the stream has closed.
+          out.once("close", () => rmSync(tmp, { force: true })); out.destroy(); rmSync(tmp, { force: true });
           done({ ok: false, code });
         };
         body.on("data", (c: Buffer) => {
           if (settled) return;
           size += c.length;
           if (size > maxBytes) return fail("too_large");
-          if (size > quotaLeft) return fail("disk_quota");
+          if (!take(c.length)) return fail("disk_quota");
           if (headLen < HEAD_BYTES) { const part = c.subarray(0, HEAD_BYTES - headLen); head.push(part); headLen += part.length; }
           if (!out.write(c)) { body.pause(); out.once("drain", () => body.resume()); }
         });

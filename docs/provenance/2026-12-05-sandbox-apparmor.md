@@ -1,0 +1,7 @@
+- 2026-12-05, `automapal-backend-dev`: D58 wiring and the start-up check (d). `packages/server/src/adapters/docker-runtime.ts` starts the browser sidecar with `--security-opt apparmor=orcie-browser` (`BROWSER_APPARMOR`). After start, it reads `/proc/1/attr/current` inside the sidecar and requires exactly `orcie-browser (enforce)` (`BROWSER_APPARMOR_CURRENT`; only a trailing newline or NUL is trimmed).
+  - Anything else, including a failed read: the sidecar is removed at once, the start fails with `WrongProfileError` (`code: "wrong_profile"`), and the agent's container is not started with the browser socket.
+  - A running sidecar that isn't under the profile is recreated, then read again.
+  - `browserLive` and `browserControl` refuse such a sidecar (undefined), so no view or command reaches it. The read is by container id and is cached per container id and start time (`State.StartedAt`), so a `--restart unless-stopped` restart is read again (QA on #96).
+  - QA on #96: if `rm` fails on the fail-closed path, the sidecar is killed. A sidecar that is not running right after start fails with `BrowserStartFailedError` (`code: "browser_start_failed"`) instead of `wrong_profile`, and is removed.
+  - Tests in `packages/server/test/docker-runtime.test.ts` (`browser sidecar AppArmor check (D58(d))`). `packages/e2e/tests/browser.spec.ts` checks `SecurityOpt` and the read on a real sidecar.
+  - Written from `docs/ARCHITECTURE.md` D58(a) and D58(d) and `docs/design/agent-browser.md` step 5. No legacy code used. No spec change.

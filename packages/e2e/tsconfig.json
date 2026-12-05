@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": { "module": "CommonJS", "moduleResolution": "Node10", "noEmit": true, "declaration": false, "types": ["node"] },
-  "include": ["tests", "playwright.config.ts"]
+  "include": ["tests", "live", "playwright.config.ts"]
 }

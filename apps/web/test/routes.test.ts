@@ -52,4 +52,10 @@ describe("address validation (the id ends up in API paths)", () => {
   it("only formats ids that would parse", () => {
     expect(() => formatLocation({ kind: "conversation", id: "..", seq: undefined })).toThrow();
   });
+  it("gives two-factor set-up its own address", () => {
+    expect(parseLocation("/settings/two-factor")).toEqual({ kind: "twofa" });
+    expect(parseLocation("/settings/two-factor/")).toEqual({ kind: "twofa" });
+    expect(formatLocation({ kind: "twofa" })).toBe("/settings/two-factor");
+    expect(parseLocation("/settings/two-factor/x")).toEqual({ kind: "unknown" });
+  });
 });

@@ -192,6 +192,71 @@ describe("Root", () => {
     await act(async () => { await api.conversations().catch(() => undefined); });
     expect(await screen.findByTestId("twofa-verify")).toBeInTheDocument();
   });
+  function enrollFetch(over: Record<string, (init?: RequestInit) => Response> = {}) {
+    let enrolled = false;
+    return routedFetch({
+      "GET /api/session": () => json(sess({ secondFactorEnrolled: enrolled })),
+      "GET /api/conversations": () => json({ conversations: [] }),
+      "GET /api/agents": () => json({ agents: [] }),
+      "GET /api/2fa": () => json({ recoveryCodesLeft: 0 }),
+      "POST /api/2fa/enroll": () => json({ secret: "JBSWY3DPEHPK3PXP", otpauthUri: "otpauth://totp/Orcie:owner?secret=JBSWY3DPEHPK3PXP&issuer=Orcie" }),
+      "POST /api/2fa/confirm": () => { enrolled = true; return json({ recoveryCodes: ["aaaa-1111", "bbbb-2222"] }); },
+      ...over,
+    });
+  }
+  it("set-up from the sidebar has its own address, and a deep link opens it", async () => {
+    window.history.replaceState({}, "", "/");
+    const { unmount } = render(<Root api={new Api({ fetch: enrollFetch() as unknown as typeof fetch })} EventSourceImpl={ES as never} pollMs={0} />);
+    fireEvent.click(await screen.findByTestId("twofa-setup"));
+    expect(await screen.findByTestId("twofa-enroll")).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/settings/two-factor");
+    expect(screen.getByTestId("conversation-list")).toBeInTheDocument(); // a page in the app: the sidebar stays
+    fireEvent.click(screen.getByTestId("twofa-cancel"));
+    expect(window.location.pathname).toBe("/");
+    unmount();
+    window.history.replaceState({}, "", "/settings/two-factor");
+    render(<Root api={new Api({ fetch: enrollFetch() as unknown as typeof fetch })} EventSourceImpl={ES as never} pollMs={0} />);
+    expect(await screen.findByTestId("twofa-enroll")).toBeInTheDocument();
+    window.history.replaceState({}, "", "/");
+  });
+  it("QA #89: once the recovery codes show they cover the window, and a sidebar click or Back leaves them on screen", async () => {
+    window.history.replaceState({}, "", "/");
+    render(<Root api={new Api({ fetch: enrollFetch() as unknown as typeof fetch })} EventSourceImpl={ES as never} pollMs={0} />);
+    fireEvent.click(await screen.findByTestId("twofa-setup"));
+    fireEvent.click(await screen.findByTestId("twofa-start"));
+    await screen.findByTestId("qr-code");
+    expect(screen.getByTestId("twofa-enroll")).not.toHaveClass("cover"); // scanning: still a page beside the sidebar
+    fireEvent.change(screen.getByTestId("twofa-code"), { target: { value: "654321" } });
+    fireEvent.click(screen.getByTestId("twofa-confirm"));
+    expect(await screen.findByTestId("recovery-codes")).toHaveTextContent("aaaa-1111");
+    const cover = screen.getByTestId("twofa-enroll");
+    expect(cover).toHaveClass("cover");
+    expect(cover).toHaveAttribute("role", "dialog");
+    expect(cover).toHaveAttribute("aria-modal", "true");
+    fireEvent.click(screen.getByTestId("open-home"));
+    expect(screen.getByTestId("recovery-codes")).toHaveTextContent("aaaa-1111");
+    await act(async () => { window.history.pushState({}, "", "/org"); window.dispatchEvent(new PopStateEvent("popstate")); });
+    expect(screen.getByTestId("recovery-codes")).toHaveTextContent("bbbb-2222");
+    fireEvent.click(screen.getByTestId("recovery-saved"));
+    fireEvent.click(screen.getByTestId("twofa-done"));
+    await waitFor(() => expect(screen.queryByTestId("recovery-codes")).toBeNull());
+    expect(window.location.pathname).toBe("/"); // Continue goes Home, so a phone shows the sidebar again
+  });
+  it("a second Start asks the server for a new secret and shows that one", async () => {
+    const secrets = ["AAAAAAAAAAAAAAAA", "BBBBBBBBBBBBBBBB"];
+    let n = 0;
+    window.history.replaceState({}, "", "/");
+    render(<Root api={new Api({ fetch: enrollFetch({ "POST /api/2fa/enroll": () => { const secret = secrets[n++]!; return json({ secret, otpauthUri: `otpauth://totp/Orcie:owner?secret=${secret}&issuer=Orcie` }); } }) as unknown as typeof fetch })} EventSourceImpl={ES as never} pollMs={0} />);
+    fireEvent.click(await screen.findByTestId("twofa-setup"));
+    fireEvent.click(await screen.findByTestId("twofa-start"));
+    expect(await screen.findByTestId("twofa-secret")).toHaveTextContent("AAAA");
+    fireEvent.click(screen.getByTestId("back"));
+    fireEvent.click(await screen.findByTestId("twofa-setup"));
+    fireEvent.click(await screen.findByTestId("twofa-start"));
+    await waitFor(() => expect(screen.getByTestId("twofa-secret")).toHaveTextContent("BBBB"));
+    expect(screen.getByTestId("twofa-secret")).not.toHaveTextContent("AAAA");
+    window.history.replaceState({}, "", "/");
+  });
   it("a refused write for an owner without 2FA keeps Root in the app and does not re-read the session", async () => {
     let sessions = 0;
     const f = routedFetch({

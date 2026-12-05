@@ -82,3 +82,32 @@ export function contentDisposition(kind: "inline" | "attachment", name: string):
 
 /** Unattached uploads go after this long (contract files.ts). */
 export const UNATTACHED_TTL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The instance total (FILE_LIMITS.instanceBytes) with uploads in progress counted as their bytes arrive (#84): each upload
+ * takes from the same budget, so parallel uploads cannot together go past the limit. `stored` is what is on disk now; an
+ * upload's bytes move from in-progress to stored when it is committed, and its claim ends then (or when it is refused).
+ */
+export function uploadBudget(limit: number, stored: () => number) {
+  let inProgress = 0;
+  return {
+    /** One upload's claim on the budget. */
+    start() {
+      let mine = 0; let open = true;
+      return {
+        /** Adds `n` bytes; false (and nothing added) when they would take the total past the limit. */
+        take(n: number): boolean {
+          if (!open || stored() + inProgress + n > limit) return false;
+          mine += n; inProgress += n; return true;
+        },
+        /** Ends the claim; call it once the upload is stored (its bytes now in `stored`) or refused. */
+        release() { if (open) { open = false; inProgress -= mine; mine = 0; } },
+      };
+    },
+    inProgress: () => inProgress,
+  };
+}
+
+/** #83: how much more of a refused upload is read, and for how long, before its connection is cut. */
+export const UPLOAD_DRAIN_BYTES = 1024 * 1024;
+export const UPLOAD_DRAIN_MS = 2000;
