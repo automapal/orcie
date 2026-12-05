@@ -1089,3 +1089,10 @@ a.vault-site { color: var(--accent); }
 .code-block pre { margin: 0; overflow-x: auto; }
 .code-copy { position: absolute; top: 4px; right: 4px; font-size: 12px; padding: 2px 8px; opacity: .85; }
 @media (max-width: 600px) { .code-copy { min-height: 44px; min-width: 44px; } }
+/* The HR onboarding window: HR's chat in the middle, the agent plan in the side column (a full overlay below 900px). */
+.hire-plan { width: 400px; overflow-y: auto; background: var(--bg); }
+.hire-plan .hire-form { max-width: none; padding: 16px; }
+.hire-plan .hire-form h1 { font-size: 17px; margin-top: 0; }
+.hire-preview { font-size: 13px; color: var(--muted); }
+.hire-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; padding: 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; }
+@media (max-width: 900px) { .hire-plan { width: auto; } }

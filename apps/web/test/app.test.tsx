@@ -591,17 +591,26 @@ describe("App: Hire goes through HR", () => {
     expect(screen.queryByTestId("new-agent")).toBeNull();
     expect(screen.getByTestId("new-room")).toBeInTheDocument();
   });
-  it("Hire opens the wizard; 'Just talk to HR' opens HR's DM pre-filled; no form creates agents directly", async () => {
+  it("Hire opens the onboarding window: HR's chat beside the agent plan, which is sent to HR as a message; no form creates agents", async () => {
     window.history.pushState({}, "", "/");
-    render(<App api={fakeApi({ agents: vi.fn(async () => [hr]) })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    const api = fakeApi({ agents: vi.fn(async () => [hr]) });
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
     await screen.findByTestId("conversation-list");
     await waitFor(() => expect(screen.getByTestId("sidebar-footer")).toHaveTextContent("1 agent"));
     fireEvent.click(screen.getByTestId("new-agent"));
-    fireEvent.click(await screen.findByTestId("hire-skip"));
-    const box = (await screen.findByTestId("composer-input")) as HTMLTextAreaElement;
-    await waitFor(() => expect(box.value).toBe("Please hire an agent named "));
-    expect(document.activeElement).toBe(box);
-    expect(window.location.pathname).toBe("/c/dm-echo");
+    expect(await screen.findByTestId("hire-plan")).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/c/dm-echo"); // HR's chat is open beside the plan
+    expect(screen.getByTestId("composer-input")).toBeInTheDocument();
+    expect(screen.queryByTestId("hire-skip")).toBeNull(); // the chat is right there
+    fireEvent.change(screen.getByTestId("hire-name"), { target: { value: "Ada" } });
+    fireEvent.change(screen.getByTestId("hire-role"), { target: { value: "Writer" } });
+    expect(screen.getByTestId("hire-preview")).toHaveTextContent("Please hire an agent named Ada.");
+    fireEvent.click(screen.getByTestId("hire-submit"));
+    await waitFor(() => expect(api.postMessage).toHaveBeenCalled());
+    const [cid, body] = (api.postMessage as unknown as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    expect(cid).toBe("dm-echo");
+    expect(JSON.stringify(body)).toContain("Please hire an agent named Ada.");
+    await waitFor(() => expect(screen.queryByTestId("hire-plan")).toBeNull());
     expect(screen.queryByTestId("agent-name")).toBeNull();
   });
 });

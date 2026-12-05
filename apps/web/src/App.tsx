@@ -502,9 +502,21 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   // Hiring goes through HR (the owner asks in HR's DM); the form is only for a setup with no HR agent.
   const [prefill, setPrefill] = useState<{ text: string; nonce: number; id: string } | undefined>(undefined);
   // + Hire opens the hire wizard; it writes a request into HR's message box, and HR does the hiring.
+  // The HR onboarding window (legacy parity): HR's chat on the left, the agent plan on the right. The plan is sent to HR as a
+  // message, and HR does the hiring as always (no second way to hire).
   function hire() {
-    if (!allAgents.some((a) => agentRole(a) === "hr")) return;
+    const hr = allAgents.find((a) => agentRole(a) === "hr");
+    if (!hr) return;
+    openById(hr.dmId);
     setPanel("hire");
+  }
+  async function sendPlan(text: string) {
+    const hr = allAgents.find((a) => agentRole(a) === "hr");
+    if (!hr) return;
+    await sendMessage(api, outbox.current, hr.dmId, text, undefined, undefined);
+    bump((n) => n + 1);
+    if (outbox.current.isFrozen()) goSignedOut();
+    setPanel("none");
   }
   function toHr(text: string) {
     const hr = allAgents.find((a) => agentRole(a) === "hr");
@@ -754,9 +766,6 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
               : null
         ) : null}
         {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} web={profileAgent.web} browser={profileAgent.browser} browserAllowed={profileAgent.kind !== "external" && agentRole(profileAgent) !== "hr"} onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
-        {panel === "hire" ? <HireForm agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name }))} takenNames={allAgents.map((a) => a.name)}
-          loadProviders={() => api.modelsByProvider()} onOpenSettings={() => openPage("settings")}
-          onDone={toHr} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {isOwner ? <PauseBanner state={pause} onResume={resumeAll} /> : null}
         {stale ? (
@@ -788,7 +797,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
         {panel === "none" && passwordsOpen && isOwner ? <PasswordsPage api={api} agentsUse={vaultOn} onSignedOut={goSignedOut} onBack={() => openPage("settings")} onNeedTwoFactor={vaultNeedsTwoFactor}
           agents={allAgents.map((a) => ({ id: a.id, name: a.name, external: (a as { kind?: string }).kind === "external" }))} /> : null}
         {panel === "none" && unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}
-        {panel === "none" && selected ? (
+        {(panel === "none" || panel === "hire") && selected ? (
           <>
             <ChatHeader conversation={selected} agent={openAgent} working={workingNow.length > 0} isOwner={isOwner}
               pairNames={selected.kind === "agent-pair" ? (selected as { memberIds?: readonly string[] }).memberIds?.map((id) => allAgents.find((a) => a.id === id)?.name).filter((n): n is string => !!n) : undefined}
@@ -823,6 +832,9 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
           </>
         ) : null}
       </main>
+      {panel === "hire" ? <aside className="thread hire-plan" data-testid="hire-plan" aria-label="Agent plan"><HireForm side agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name }))} takenNames={allAgents.map((a) => a.name)}
+          loadProviders={() => api.modelsByProvider()} onOpenSettings={() => openPage("settings")}
+          onDone={(t) => void sendPlan(t)} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} /></aside> : null}
       {panel === "none" && selected && thread && messages.find((x) => x.seq === thread.seq) ? (
         <ThreadPanel
           parent={messages.find((x) => x.seq === thread.seq)!}

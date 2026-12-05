@@ -36,7 +36,9 @@ export function hirePrompt(d: HireDraft): string {
 /** The providers a hire may use: signed in, with at least one model (P0). */
 export const hireProviders = (all: readonly ProviderModels[]): ProviderModels[] => all.filter((p) => p.signedIn && p.models.length > 0);
 
-export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, onDone, onSkip, onCancel }: {
+export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, onDone, onSkip, onCancel, side = false }: {
+  /** The onboarding window (legacy parity): the plan sits beside HR's chat and Send posts it to HR straight away. */
+  side?: boolean;
   agents: readonly { id: string; name: string }[];
   takenNames: readonly string[];
   /** P0: GET /api/models. The provider step shows only when more than one provider is signed in. */
@@ -76,8 +78,10 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
   }
   return (
     <form className="create-form hire-form" data-testid="hire-form" onSubmit={submit} aria-label="Hire an agent">
-      <h1>Hire an agent</h1>
-      <p className="hint">HR does the hiring. Fill this in and HR gets a clear request: you'll see it in HR's message box to check before you send it.</p>
+      <h1>{side ? "Agent plan" : "Hire an agent"}</h1>
+      <p className="hint">{side
+        ? "Fill in the plan and send it to HR, in the chat beside it. HR asks about anything missing, then hires. You can also just tell HR what you need in the chat."
+        : "HR does the hiring. Fill this in and HR gets a clear request: you'll see it in HR's message box to check before you send it."}</p>
       <label><span className="label-text">Name <span className="req">(required)</span></span>
         <input data-testid="hire-name" value={d.name} maxLength={LIMITS.name} autoComplete="off" placeholder="e.g. Ada" aria-invalid={nameBad || taken} onChange={(e) => set("name", e.target.value)} />
         {nameBad ? <span className="field-error" data-testid="hire-name-error">Use letters, digits, spaces, - and _ only, up to 40.</span> : null}
@@ -140,11 +144,14 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
         <textarea data-testid="hire-notes" rows={2} value={d.notes} maxLength={LIMITS.notes} placeholder="optional: tools, skills, people it works with" onChange={(e) => set("notes", e.target.value)} />
       </label>
       <div className="form-actions">
-        <button type="submit" className="primary" data-testid="hire-submit" disabled={!valid}>Write the request to HR</button>
-        <button type="button" data-testid="hire-skip" onClick={onSkip}>Just talk to HR</button>
+        <button type="submit" className="primary" data-testid="hire-submit" disabled={!valid}>{side ? "Send the plan to HR" : "Write the request to HR"}</button>
+        {side ? null : <button type="button" data-testid="hire-skip" onClick={onSkip}>Just talk to HR</button>}
         <button type="button" data-testid="hire-cancel" onClick={onCancel}>Cancel</button>
       </div>
-      {!valid ? <p className="hint" data-testid="hire-why">{name === "" || d.role.trim() === "" ? `To write the request, give it ${name === "" && d.role.trim() === "" ? "a name and a role" : name === "" ? "a name" : "a role"}. Or press "Just talk to HR" and describe what you need in your own words.` : "Fix the field marked in red to write the request."}</p> : null}
+      {side && valid ? (
+        <details className="hire-preview" data-testid="hire-preview"><summary>What HR gets</summary><pre>{hirePrompt(d)}</pre></details>
+      ) : null}
+      {!valid ? <p className="hint" data-testid="hire-why">{name === "" || d.role.trim() === "" ? `To write the request, give it ${name === "" && d.role.trim() === "" ? "a name and a role" : name === "" ? "a name" : "a role"}. ${side ? "Or describe what you need to HR in the chat." : "Or press \"Just talk to HR\" and describe what you need in your own words."}` : "Fix the field marked in red to write the request."}</p> : null}
     </form>
   );
 }
