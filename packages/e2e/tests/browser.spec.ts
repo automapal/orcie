@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
-import { CSRF, raw, requireEnv, serviceToken, signInAsOwner } from "./helpers";
+import { CSRF, DENIED, PORT, raw, requireEnv, serviceToken, signInAsOwner } from "./helpers";
 
 // B2 on (browser-flag.ts, after step 2 on 54fc8d3): the owner switches an agent's browser on and off. The hold itself (409
 // browser_unavailable) is still tested in server.e2e.test.ts with browserAvailable: false. The sidecar container checks
@@ -45,6 +45,26 @@ test.describe("B2 on: the owner can switch an agent's browser on and off", () =>
     expect((await request.patch(`/api/agents/${a.id}`, { data: { browser: true } })).status()).toBe(403);
     const noWeb = await request.patch(`/api/agents/${a.id}`, { data: { browser: true, web: false }, headers: { [CSRF]: csrf } });
     expect([noWeb.status(), (await noWeb.json()).code]).toEqual([400, "needs_web"]);
+  });
+
+  test("a member, even approved, can't switch an agent's browser on, and the agent stays off", async ({ request, playwright }) => {
+    const name = `Brw${letters()}`;
+    const r = await request.post("/api/agents", { data: { name, providerId: "fake", web: true }, headers: { [CSRF]: csrf } });
+    expect(r.status(), await r.text()).toBe(201);
+    const a = (await r.json()) as { id: string; name: string };
+    made.push(a);
+    const ctx = await playwright.request.newContext({ baseURL: `http://127.0.0.1:${PORT}` });
+    const email = `brw-${letters()}@example.com`;
+    expect((await ctx.post("/api/test/login", { data: { as: "person", email }, headers: { authorization: `Bearer ${serviceToken()}` } })).status()).toBe(200);
+    const person = ((await (await request.get("/api/people")).json()).people as Array<{ id: string; email: string }>).find((p) => p.email === email)!;
+    expect((await request.patch(`/api/people/${person.id}`, { data: { state: "approved" }, headers: { [CSRF]: csrf } })).status()).toBe(200);
+    const m = await (await ctx.get("/api/session")).json();
+    expect(m.role).toBe("member");
+    const on = await ctx.patch(`/api/agents/${a.id}`, { data: { browser: true }, headers: { [CSRF]: m.csrfToken } });
+    expect(DENIED).toContain(on.status());
+    expect((await view(request, a.id))?.browser).not.toBe(true);
+    await ctx.dispose();
+    expect((await request.patch(`/api/people/${person.id}`, { data: { state: "disabled" }, headers: { [CSRF]: csrf } })).status()).toBe(200);
   });
 });
 
