@@ -29,7 +29,8 @@ mkdir -p "$out/packages/agent"
 mkdir -p "$out/tools"; cp tools/fetch-codex.sh tools/versions.env "$out/tools/"
 # Browser sidecar image source (agent-browser B2) and its seccomp profile, which the server passes to Docker.
 mkdir -p "$out/packages/browser"
-( cd packages/browser && tar --exclude node_modules -cf - Dockerfile src mcp/package.json mcp/package-lock.json seccomp ) | ( cd "$out/packages/browser" && tar -xf - )
+# chromium-policy.json is COPY'd by the Dockerfile; apparmor/orcie-browser is the profile the owner loads on the Docker host (D58a).
+( cd packages/browser && tar --exclude node_modules -cf - Dockerfile src mcp/package.json mcp/package-lock.json seccomp chromium-policy.json apparmor/orcie-browser ) | ( cd "$out/packages/browser" && tar -xf - )
 
 # Run-time dependencies: the contract (as a real folder, not a workspace link) and its one dependency.
 mkdir -p "$out/node_modules/@orcie/contract" "$out/node_modules/@bufbuild"
