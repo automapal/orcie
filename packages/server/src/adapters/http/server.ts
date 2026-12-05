@@ -1,3 +1,4 @@
+import type { DeviceSignIns } from "../chatgpt-login.js";
 import { BROWSER_AVAILABLE } from "../../browser-flag.js";
 import type { Duplex } from "node:stream";
 import { browserStateOf, createBrowserHelp, screenshotOf } from "../../domain/browser-state.js";
@@ -52,8 +53,8 @@ import type { AgentRow, Clock, CredentialStore, ProviderRegistry, Store } from "
 
 /** One provider's web sign-in (P1): save a key (checked with the provider first), delete it, and the stored kind. */
 export interface ProviderKeys {
-  /** The ChatGPT browser sign-in (OpenAI, request #7): the link to open, and when it settles. */
-  startSignIn?(): Promise<{ url: string; done: Promise<void> }>;
+  /** D49: the device-code sign-ins (OpenAI, ChatGPT account), made once by the server with its audit. */
+  deviceSignIns?(onEvent: (kind: "provider.signin_started" | "provider.signed_in" | "provider.signin_expired" | "provider.signin_denied") => void): DeviceSignIns;
   /** Deletes the stored credential; whether there was one. */
   remove(): boolean;
   kind(): "chatgpt" | undefined;
@@ -238,6 +239,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const memory = openSqliteMemory(opts.dataDir, workspaceId);
   const delivery = openSqliteDelivery(opts.dataDir, workspaceId);
   const audit = openSqliteAudit(opts.dataDir, workspaceId);
+  // D49: one device-code sign-in manager per provider that offers it; audited without the code or any token.
+  const deviceSignIns = new Map<string, DeviceSignIns>();
+  for (const [pid, keys] of Object.entries(opts.providerKeys ?? {})) {
+    const d = keys.deviceSignIns?.((kind) => audit.record({ kind, detail: `${pid} chatgpt` }, clock.now()));
+    if (d) deviceSignIns.set(pid, d);
+  }
   const reminders = openSqliteReminders(opts.dataDir, workspaceId);
   const control = openSqliteControl(opts.dataDir, workspaceId);
   const external = openSqliteExternal(opts.dataDir, workspaceId);
@@ -1070,19 +1077,30 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           }));
           return send(res, 200, { providers: list });
         }
-        // P1 (request #7): OpenAI signs in only with a ChatGPT account, started here and finished in a browser on this machine
-        // (OpenAI redirects to 127.0.0.1:1455). The tokens are never returned, logged or audited. There is no API-key route.
-        case "POST /api/providers/:id/chatgpt": {
+        // D49 (request #7): OpenAI signs in only with a ChatGPT account, by device code, from any browser. Start, poll and cancel
+        // need 2FA set up and passed; a flow belongs to the session that started it (404 for any other). The user code is in the
+        // start response only; polls return the status only; the tokens never leave the server.
+        case "POST /api/providers/:id/signin":
+        case "GET /api/providers/:id/signin/:flow":
+        case "DELETE /api/providers/:id/signin/:flow": {
           const pid = hit.params["id"] ?? "";
           if (!providers.ids().includes(pid)) return send(res, 404, { error: "provider_unknown", code: "provider_unknown" });
-          const keys = opts.providerKeys?.[pid];
-          if (!keys?.startSignIn) return send(res, 400, { error: "this provider signs in with orcie setup on the server's machine", code: "sign_in_not_here" });
+          const signIns = deviceSignIns.get(pid);
+          if (!signIns) return send(res, 400, { error: "this provider signs in with orcie setup on the server's machine", code: "sign_in_not_here" });
           // Whose account receives every agent's conversation: the same check as pairing and browser control (2FA set up and passed).
           if (!browserTwoFactorOk(session)) return send(res, 403, { error: "turn on two-step sign-in in Settings before changing a provider's sign-in", code: "2fa_required" });
-          let l: { url: string; done: Promise<void> };
-          try { l = await keys.startSignIn(); } catch { return send(res, 409, { error: "the sign-in could not start: another ChatGPT or Codex sign-in may be running on this machine", code: "sign_in_busy" }); }
-          l.done.then(() => audit.record({ kind: "provider.signed_in", detail: `${pid} chatgpt` }, clock.now()), () => undefined);
-          return send(res, 200, { url: l.url });
+          const sk = hash(cookieToken(req) ?? "");
+          if (req.method === "POST") {
+            const r = await signIns.start(sk);
+            if (!r.ok) return send(res, r.code === "signin_in_progress" ? 409 : r.code === "device_code_unavailable" ? 503 : 502, {
+              error: r.code === "signin_in_progress" ? "a sign-in is already running; cancel it first" : r.code === "device_code_unavailable" ? "OpenAI has turned off sign-in by code; run `orcie provider signin openai --browser` on the computer running Orcie" : "OpenAI could not be reached; try again",
+              code: r.code });
+            return send(res, 200, r.value);
+          }
+          const fid = hit.params["flow"] ?? "";
+          if (req.method === "DELETE") { if (!signIns.cancel(fid, sk)) return send(res, 404, { error: "not_found" }); res.writeHead(204).end(); return; }
+          const st = signIns.status(fid, sk);
+          return st ? send(res, 200, { status: st }) : send(res, 404, { error: "not_found" });
         }
         case "PUT /api/providers/:id":
         case "DELETE /api/providers/:id": {
@@ -1703,6 +1721,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     pendingSignInLinks: () => signInTokens.size,
     async idle() { do { while (pending.size > 0) await Promise.allSettled([...pending]); await router.idle(); } while (pending.size > 0); },
     async stop() {
+      for (const d of deviceSignIns.values()) d.close();
       clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(providerPoll); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
       clearInterval(reminderTimer);
       await peers?.stop();

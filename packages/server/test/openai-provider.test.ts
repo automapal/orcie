@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
-import { CODEX_CLIENT_ID, credentialFrom, freshChatGPTCredential, startChatGPTLogin } from "../src/adapters/chatgpt-login.js";
+import { CODEX_CLIENT_ID, createDeviceSignIns, credentialFrom, freshChatGPTCredential, startChatGPTLogin } from "../src/adapters/chatgpt-login.js";
 import { createOpenAIProvider, openaiKind } from "../src/adapters/openai-provider.js";
 
 const dirs: string[] = [];
@@ -122,5 +122,55 @@ describe("ChatGPT tokens stay fresh, on the server only", () => {
   it("credentialFrom keeps the account id and refresh token from before when a refresh omits them", () => {
     const prev = { kind: "chatgpt" as const, accessToken: ACCESS, accountId: "acct_9", refreshToken: "rt_keep_0123456789" };
     expect(credentialFrom({ access_token: jwt({ exp: 1 }) }, NOW, prev)).toMatchObject({ accountId: "acct_9", refreshToken: "rt_keep_0123456789", expiresAt: 1000 });
+  });
+});
+
+describe("device code (D49)", () => {
+  const usercode = () => ok({ device_auth_id: "dev_abc", user_code: "ABCD-1234", interval: "0" });
+  it("only an https link on auth.openai.com is ever shown: another issuer's link is refused and nothing starts", async () => {
+    const c = creds();
+    const iss = fakeIssuer(usercode);
+    // No test override of the host: the production rule. The fake issuer's link (http, issuer.fake) must be refused.
+    const d = createDeviceSignIns({ credentials: c, fetch: iss.f, issuer: "http://issuer.fake" });
+    expect(await d.start("s1")).toEqual({ ok: false, code: "provider_unreachable" });
+    // ...and the start was refused before any flow existed, so a new one isn't blocked.
+    expect(await d.start("s1")).toEqual({ ok: false, code: "provider_unreachable" });
+  });
+  it("the code the CLI sends: client id to usercode; device id and user code to the poll; the exchange with OpenAI's verifier", async () => {
+    const c = creds(); let polls = 0;
+    const iss = fakeIssuer((b) => {
+      if (b["client_id"] && !b["grant_type"]) return usercode();
+      if (b["device_auth_id"]) return ++polls < 2 ? new Response("{}", { status: 403 }) : ok({ authorization_code: "ac_1", code_challenge: "cc", code_verifier: "ver_0123456789" });
+      return ok({ access_token: ACCESS, refresh_token: "rt_first_0123456789", id_token: ID });
+    });
+    const events: string[] = [];
+    const d = createDeviceSignIns({ credentials: c, fetch: iss.f, issuer: "http://issuer.fake", signinHost: "issuer.fake", minIntervalMs: 5, onEvent: (k) => events.push(k) });
+    const r = await d.start("s1");
+    expect(r.ok && r.value.verificationUrl).toBe("http://issuer.fake/codex/device");
+    const id = r.ok ? r.value.id : "";
+    for (let i = 0; i < 100 && d.status(id, "s1") === "waiting"; i++) await new Promise((x) => setTimeout(x, 10));
+    expect(d.status(id, "s1")).toBe("done");
+    expect(iss.calls.map((x) => x.url)).toEqual(["http://issuer.fake/api/accounts/deviceauth/usercode", "http://issuer.fake/api/accounts/deviceauth/token", "http://issuer.fake/api/accounts/deviceauth/token", "http://issuer.fake/oauth/token"]);
+    expect(iss.calls[0]!.body).toEqual({ client_id: CODEX_CLIENT_ID });
+    expect(iss.calls[1]!.body).toEqual({ device_auth_id: "dev_abc", user_code: "ABCD-1234" });
+    expect(iss.calls[3]!.body).toMatchObject({ grant_type: "authorization_code", code: "ac_1", code_verifier: "ver_0123456789", redirect_uri: "http://issuer.fake/deviceauth/callback", client_id: CODEX_CLIENT_ID });
+    expect(events).toEqual(["provider.signin_started", "provider.signed_in"]);
+    expect(openaiKind(c)).toBe("chatgpt");
+    expect(d.status(id, "s2")).toBeUndefined();
+  });
+  it("expires when OpenAI's code does (15 minutes), and says so once; a network blip just keeps waiting", async () => {
+    const c = creds(); let t = NOW; let down = true;
+    const iss = fakeIssuer((b) => (b["device_auth_id"] ? (down ? Promise.reject(new TypeError("fetch failed")) : new Response("{}", { status: 403 })) : usercode()));
+    const events: string[] = [];
+    const d = createDeviceSignIns({ credentials: c, fetch: iss.f, issuer: "http://issuer.fake", signinHost: "issuer.fake", minIntervalMs: 5, now: () => t, onEvent: (k) => events.push(k) });
+    const r = await d.start("s1"); const id = r.ok ? r.value.id : "";
+    await new Promise((x) => setTimeout(x, 40));
+    expect(d.status(id, "s1")).toBe("waiting"); down = false;
+    t = NOW + 15 * 60_000;
+    expect(d.status(id, "s1")).toBe("expired");
+    await new Promise((x) => setTimeout(x, 40));
+    expect(events.filter((e) => e === "provider.signin_expired")).toHaveLength(1);
+    expect(c.get("provider", "openai")).toBeUndefined();
+    d.close();
   });
 });
