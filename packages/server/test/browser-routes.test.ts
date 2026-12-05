@@ -47,6 +47,8 @@ async function boot(available = true, enroll = true) {
 describe("browser routes (B3)", () => {
   it("state, take, type, release and restart; bad bodies, not_holding, audit; untrusted fields cleaned", async () => {
     const { sc, call } = await boot();
+    // features.browser follows browserAvailable (BROWSER_AVAILABLE), never an agent's own browser switch.
+    expect(((await (await call("GET", "/api/session")).json()) as { features: { browser: boolean } }).features.browser).toBe(true);
     await call("POST", "/api/agents", { name: "Cy", providerId: "fake" });
     expect((await call("GET", "/api/agents/cy/browser")).status).toBe(409); // browser_off: not on
     expect((await call("PATCH", "/api/agents/cy", { web: true, browser: true })).status).toBe(200);
