@@ -1,0 +1,1 @@
+- 2026-12-05, `automapal-commander`: pairing codes are ended with the server's clock (`endCode` takes `now`; `packages/server/src/adapters/sqlite-peers.ts`, `peer-link.ts`) and `packages/server/test/peer-codes-clock.test.ts`, from qa-security's finding on PR #48. Own work, no outside source.

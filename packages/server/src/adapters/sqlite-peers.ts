@@ -23,7 +23,8 @@ export interface PeerStore {
    * erased when it ends; its state is kept for PEER_LIMITS.codeStateKeepMs (the code panel polls it).
    */
   takeCode(id: string, now: Date): TakeResult;
-  endCode(id: string, state: "accepted" | "spoiled", peerId?: string): void;
+  /** Ends a taken code; `now` is the server clock, the same one purge() keeps codes by (QA on #48). */
+  endCode(id: string, state: "accepted" | "spoiled", now: Date, peerId?: string): void;
   codeState(id: string, now: Date): { state: CodeState; expiresAt: string; peerId?: string } | undefined;
   cancelCode(id: string, now: Date): boolean;
   /** Codes before their expiry that are waiting, or were spoiled (so a second try still hears "spoiled"). */
@@ -80,8 +81,8 @@ export function openSqlitePeers(dataDir: string, workspaceId: string): PeerStore
       q("UPDATE peer_codes SET state='taken' WHERE workspace_id=? AND id=? AND state='waiting'").run(workspaceId, id);
       return { ok: true, code: { id: r.id, label: r.label, secret: Buffer.from(r.secret), expiresAt: r.expires_at } };
     },
-    endCode(id, state, peerId) {
-      q("UPDATE peer_codes SET state=?, peer_id=?, secret=X'', ended_at=? WHERE workspace_id=? AND id=?").run(state, peerId ?? null, new Date().toISOString(), workspaceId, id);
+    endCode(id, state, now, peerId) {
+      q("UPDATE peer_codes SET state=?, peer_id=?, secret=X'', ended_at=? WHERE workspace_id=? AND id=?").run(state, peerId ?? null, now.toISOString(), workspaceId, id);
     },
     codeState(id, now) {
       purge(now);
