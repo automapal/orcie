@@ -19,7 +19,7 @@ and add the commit in the same push. Take the next open row in your own area wit
 | Agents | Profile: role, instructions, model, browser, resource limits, manager | done | - |
 | Agents | Profile: skills, starting memory, team | missing | automapal-frontend-dev, automapal-backend-dev |
 | Agents | Stop, restart, live model change, lay-off with confirm, archive | done | - |
-| Agents | Per-agent disk limit on `/data` (sized volume or size-limited filesystem, Colima and Linux) | missing | automapal-commander |
+| Agents | Per-agent disk limit on `/data` (sized volume or size-limited filesystem, Colima and Linux) | partial (sparse ext4 disks for /data, 20 GB, and the browser profile, 2 GB, on by default; `docs/design/disk-limit.md`, `agent-disks.test.ts`, real-Docker `agent-disks.docker.test.ts`. Missing: per-agent sizes and the Profile field; a Linux run) | automapal-commander |
 | Agents | Host Mac agents linked from tmux sessions | missing | orcie-backend-dev (after L2.3) |
 | Tools | `remember`, `recall`, `read_room`, `send_message` (incl. `to`), `promise_*`, `remind_me`, `ask_owner`, vault | done | - |
 | Tools | `report_status` | missing | automapal-backend-dev |

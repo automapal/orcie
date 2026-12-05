@@ -33,6 +33,8 @@ const image = env["ORCIE_AGENT_IMAGE"];
 // without test login. The link the owner is shown stays OpenAI's own.
 const openaiIssuer = testOpenAIIssuer(env);
 const issuerOpt = openaiIssuer ? { issuer: openaiIssuer } : {};
+/** A disk size in whole GB from the environment (1 to 2000); anything else keeps the default. */
+const diskGb = (v: string | undefined, dflt: number) => (v !== undefined && /^[0-9]{1,4}$/.test(v) && Number(v) >= 1 && Number(v) <= 2000 ? Number(v) : dflt);
 let real: { providers: ReturnType<typeof createProviderRegistry>; containers: ReturnType<typeof createAgentContainers>; providerKeys: Record<string, ProviderKeys> } | undefined;
 if (image) {
   const credentials = openFileCredentials(dataDir, workspaceId);
@@ -46,7 +48,9 @@ if (image) {
   // D48: Docker objects are named and labelled by this install's namespace (set by `orcie up`), not by the shared workspace
   // id, so two installs on one machine never touch each other's containers. Data stays keyed by the workspace id.
   const dockerNamespace = env["ORCIE_DOCKER_NAMESPACE"] ?? workspaceId;
-  const runtime = createDockerRuntime({ workspaceId: dockerNamespace, envKey: loadEnvLabelKey(dataDir), waitReady: {} });
+  // The disk limit's attach, growth and copy-in are audited with the agent id only (lead); the audit handle comes below.
+  let diskAudit: (e: { kind: string; agentId: string }) => void = () => undefined;
+  const runtime = createDockerRuntime({ workspaceId: dockerNamespace, envKey: loadEnvLabelKey(dataDir), waitReady: {}, onDisk: (e) => diskAudit(e) });
   if (dockerNamespace !== workspaceId && runtime.removeLegacy) {
     const { removed, left } = await runtime.removeLegacy(workspaceId, dataDir);
     if (removed.length) console.log(`orcie: moved to this install's own container names (D48); removed old containers ${removed.join(", ")} (storage kept)`);
@@ -62,11 +66,14 @@ if (image) {
     ...(uid !== undefined && gid !== undefined ? { user: `${uid}:${gid}` } : {}),
     // Set by `orcie up`: images labelled with another build are refused (an upgrade without setup).
     ...(env["ORCIE_BUILD"] ? { build: env["ORCIE_BUILD"] } : {}),
+    // The disk limit (GAPS): on unless ORCIE_DISK_LIMIT=0; 20 GB for /data and 2 GB for the browser profile (lead).
+    ...(env["ORCIE_DISK_LIMIT"] === "0" ? {} : { disks: { dataGb: diskGb(env["ORCIE_DISK_GB"], 20), browserGb: diskGb(env["ORCIE_BROWSER_DISK_GB"], 2) } }),
   });
   const providers = createProviderRegistry();
   // D46: model calls go through the server, which audits each one (its own handle on the audit log; WAL, so it can share).
   const modelAudit = openSqliteAudit(dataDir, workspaceId);
   const audited = (agentId: string, detail: string) => modelAudit.record({ kind: "model.call", agentId, detail }, new Date());
+  diskAudit = (e) => modelAudit.record({ kind: e.kind, agentId: e.agentId, detail: "" }, new Date());
   providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited }));
   // D59: the page's pasted-token sign-in for Claude (owner, CSRF and two-step gated in the server).
   const providerKeys: Record<string, ProviderKeys> = { claude: claudeProviderKeys(credentials) };

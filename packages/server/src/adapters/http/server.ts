@@ -194,6 +194,11 @@ function packArchive(dir: string, out: string): Promise<boolean> {
   });
 }
 
+/** The archive lists back (tar -tzf): a broken one stops the lay-off. */
+function listsBack(out: string): Promise<boolean> {
+  return new Promise((resolve) => execFile("tar", ["-tzf", out], { timeout: 60_000, maxBuffer: 64 * 1024 * 1024 }, (e) => resolve(!e)));
+}
+
 /** A 400 body: the text, plus a stable code and field when the parser gave them. */
 const refusal = (p: { error: string; code?: string; field?: string }) => ({ error: p.error, ...(p.code ? { code: p.code } : {}), ...(p.field ? { field: p.field } : {}) });
 const LOCAL_SIGNIN: RoutePolicy = { method: "GET", pattern: "/api/local-signin", access: "local" };
@@ -1978,7 +1983,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
                   return send(res, 503, { error: "the agent's container could not be stopped; nothing was changed", code: "halt_failed" });
                 }
               }
-              const ok = await packArchive(dir, join(outDir, name));
+              // With the disk limit on, the agent's files are on its disk: packed by an unprivileged container with the disk
+              // read-only, and listed back here. The server never reads a host path the agent controls.
+              let ok: boolean;
+              try {
+                const packed = (await opts.containers?.archive?.(a.id, outDir, name)) ?? false;
+                ok = packed ? await listsBack(join(outDir, name)) : await packArchive(dir, join(outDir, name));
+              } catch { ok = false; }
               if (!ok) {
                 rmSync(join(outDir, name), { force: true });
                 if (opts.containers && a.providerId !== EXTERNAL_PROVIDER) { try { await opts.containers.ensure(a.id); } catch { /* it starts again before its next turn */ } }

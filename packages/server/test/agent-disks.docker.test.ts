@@ -1,0 +1,66 @@
+// The per-agent disk limit against a real Docker engine (Colima or Linux). Opt-in: ORCIE_DISK_DOCKER=1 and ORCIE_DISK_IMAGE (a
+// local agent image). The folder must be one the engine can see (Colima shares the home folder): ORCIE_DISK_TEST_DIR or ~/.cache.
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createDisks } from "../src/adapters/agent-disks.js";
+import { cliExec } from "../src/adapters/docker-runtime.js";
+
+const ON = process.env["ORCIE_DISK_DOCKER"] === "1";
+const IMAGE = process.env["ORCIE_DISK_IMAGE"] ?? "";
+const exec = cliExec();
+let root: string;
+const ws = `disktest${process.pid}`;
+const label = `com.automapal.orcie.workspace=${ws}`;
+const disks = createDisks({ exec, workspaceId: ws, containerName: (a) => `automapal-orcie-${ws}-${a}`, label });
+const user = "1000:1000";
+const run = async (vol: string, cmd: string) => exec(["run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", user, "--mount", `type=volume,src=${vol},dst=/data`, "--entrypoint", "sh", "--", IMAGE, "-c", cmd], undefined, 120_000);
+
+describe.skipIf(!ON)("per-agent disk on real Docker", () => {
+  beforeAll(() => {
+    const base = process.env["ORCIE_DISK_TEST_DIR"] ?? join(homedir(), ".cache");
+    mkdirSync(base, { recursive: true });
+    root = mkdtempSync(join(base, "orcie-disk-test-"));
+  });
+  afterAll(async () => {
+    for (const a of ["ada", "bo"]) await disks.release(a, "data", join(root, "disks"), IMAGE).catch(() => undefined);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("migrates the old folder without following links, enforces the size (dd stops with ENOSPC), keeps the host's space, and grows", async () => {
+    const old = join(root, "agents", "ada");
+    mkdirSync(join(old, "notes"), { recursive: true });
+    writeFileSync(join(old, "notes", "a.txt"), "hello\n");
+    symlinkSync("/", join(old, "root-link")); // must be copied as a link, never followed
+    const vol = await disks.ensure({ agentId: "ada", kind: "data", dir: join(root, "disks"), gb: 1, user, image: IMAGE, migrateFrom: old });
+    let r = await run(vol, "cat /data/notes/a.txt; readlink /data/root-link; test -L /data/root-link && echo is-link; ls /data/root-link/ | head -1 >/dev/null; df -k /data | tail -1");
+    expect(r.stdout).toContain("hello\n/\nis-link\n");
+    r = await run(vol, "dd if=/dev/zero of=/data/fill bs=1M count=2000 2>&1; echo exit=$?");
+    expect(r.stdout).toMatch(/No space left on device/);
+    expect(r.stdout).not.toContain("exit=0");
+    const file = disks.file("ada", "data", join(root, "disks"));
+    expect(statSync(file).size).toBe(1024 ** 3); // the file never grows past its size
+    // Grow while attached: the filesystem gets the room.
+    await disks.ensure({ agentId: "ada", kind: "data", dir: join(root, "disks"), gb: 2, user, image: IMAGE });
+    r = await run(vol, "rm -f /data/fill; df -k /data | tail -1 | awk '{print $2}'");
+    expect(Number(r.stdout.trim())).toBeGreaterThan(1.8 * 1024 * 1024);
+  }, 300_000);
+
+  it("survives a detach (the engine restarting): attached again after e2fsck, files kept; and packs an archive", async () => {
+    const dir = join(root, "disks");
+    let vol = await disks.ensure({ agentId: "bo", kind: "data", dir, gb: 1, user, image: IMAGE });
+    await run(vol, "echo kept > /data/k");
+    await disks.release("bo", "data", dir, IMAGE);
+    vol = await disks.ensure({ agentId: "bo", kind: "data", dir, gb: 1, user, image: IMAGE });
+    expect((await run(vol, "cat /data/k")).stdout).toBe("kept\n");
+    mkdirSync(join(root, "archives"));
+    await disks.archive("bo", "data", join(root, "archives"), "bo.tar.gz", user, IMAGE);
+    expect(existsSync(join(root, "archives", "bo.tar.gz"))).toBe(true);
+  }, 300_000);
+
+  it("refuses an id with ../ and a disk folder with ..", async () => {
+    await expect(disks.ensure({ agentId: "../x", kind: "data", dir: join(root, "disks"), gb: 1, user, image: IMAGE })).rejects.toThrow(/invalid agent id/);
+    await expect(disks.ensure({ agentId: "ok", kind: "data", dir: `${root}/../x`, gb: 1, user, image: IMAGE })).rejects.toThrow(/invalid disk folder/);
+  });
+});

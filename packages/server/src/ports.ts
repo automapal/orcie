@@ -297,8 +297,16 @@ export interface ContainerSpec {
    * storageDir, never mounted into the agent). Absent: no sidecar, and one left from before is removed.
    * D62: `ensure` only mounts the sidecar's socket volume into the agent; the sidecar itself starts per turn (startBrowser).
    */
-  readonly browser?: { readonly image: string; readonly storageDir: string; readonly seccompProfile: string };
+  readonly browser?: { readonly image: string; readonly storageDir: string; readonly seccompProfile: string; readonly disk?: DiskLimit };
+  /**
+   * The size limit on /data: a sparse ext4 image in `dir` (`<dataDir>/disks`), mounted instead of storageDir. storageDir's files
+   * are copied in once when the disk is made, and the folder is kept. Absent: storageDir is bind-mounted, with no limit.
+   */
+  readonly disk?: DiskLimit;
 }
+
+/** A size-limited disk: its image folder (`<dataDir>/disks`) and its size in GB. */
+export interface DiskLimit { readonly dir: string; readonly gb: number }
 
 export type ContainerState = "running" | "stopped" | "missing";
 
@@ -314,7 +322,7 @@ export interface ContainerInfo {
 }
 
 /** D62: what startBrowser needs; the same fields as ContainerSpec.browser plus the agent's id, user and CPUs. */
-export interface BrowserStartSpec { readonly agentId: string; readonly image: string; readonly storageDir: string; readonly seccompProfile: string; readonly user?: string; readonly cpus: number }
+export interface BrowserStartSpec { readonly agentId: string; readonly image: string; readonly storageDir: string; readonly seccompProfile: string; readonly user?: string; readonly cpus: number; readonly disk?: DiskLimit }
 
 /** Why an agent's browser stayed off at its start, and what happened to the sidecar (fixed words; D58(d)). */
 export interface BrowserOff { readonly code: "wrong_profile" | "browser_start_failed"; readonly removal: "removed" | "killed" | "kill_failed" }
@@ -335,6 +343,10 @@ export interface ContainerRuntime {
   stop(agentId: string): Promise<void>;
   /** Removes the container only; storage stays. */
   remove(agentId: string): Promise<void>;
+  /** The disk limit: detaches the agent's disks (after its containers are gone); the image files stay. */
+  releaseDisks?(agentId: string, dir: string, images: { data: string; browser?: string }): Promise<void>;
+  /** Lay-off: packs the agent's data disk into outDir/name in an unprivileged container; false when it has no disk. */
+  archiveDisk?(agentId: string, dir: string, outDir: string, name: string, user: string, image: string): Promise<boolean>;
   /** Stops every container of this workspace (for `down`); returns how many were stopped. Storage stays. */
   stopAll(): Promise<number>;
   /**
