@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { allowedOpenAI, allowedOpenAIModel, openaiBodyRefusal } from "../src/adapters/openai-rules.js";
+import { allowedOpenAI, allowedOpenAIModel, openaiBodyRefusal, openaiRules, parseOpenAICredential } from "../src/adapters/openai-rules.js";
+import { anthropicRules, createModelLimiter, proxyModelCall, type ModelProxyDeps } from "../src/adapters/model-proxy.js";
 
 const enc = (o: unknown) => new TextEncoder().encode(JSON.stringify(o)).buffer as ArrayBuffer;
 /** The shape the pinned Codex sends (measured), with one of each measured item. */
@@ -60,5 +61,55 @@ describe("OpenAI allow-lists (D46, lead 2026-12-05)", () => {
     for (const item of [{ type: "item_reference", id: "msg_1" }, { type: "web_search_call" }, { type: "mcp_call" }, { type: "computer_call_output" }, { type: "message", role: "system", content: "x" }])
       expect(openaiBodyRefusal("gpt-5.5", enc({ ...ok(), input: [item] })), JSON.stringify(item)).toBeDefined();
     expect(openaiBodyRefusal("gpt-5.5", new TextEncoder().encode("not json").buffer as ArrayBuffer)).toMatch(/JSON/);
+  });
+});
+
+
+describe("OpenAI routing through the proxy (lead on 2e3829d)", () => {
+  const ID = "0123456789abcdef01234567";
+  const BODY = JSON.stringify(ok());
+  const API_KEY = JSON.stringify({ kind: "api_key", key: "sk-proj-0123456789abcdefghij" });
+  const CHATGPT = JSON.stringify({ kind: "chatgpt", accessToken: "eyJ0123456789abcdefghijkl", accountId: "acct_123", refreshToken: "rt_x", expiresAt: 1 });
+  function run(stored: string | undefined, o: { body?: string; provider?: string; rules?: ModelProxyDeps["rules"]; headers?: Record<string, string> } = {}) {
+    const calls: Array<{ url: string; headers: Record<string, string>; redirect?: string }> = []; const answers: Array<{ status: string | null }> = []; const audit: string[] = [];
+    const fetchFake = (async (url: string | URL | Request, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes("/modelbody/")) return new Response(o.body ?? BODY, { status: 200 });
+      if (u.includes("/modelresponse/")) { answers.push({ status: new Headers(init?.headers).get("x-orcie-status") }); return new Response("{}"); }
+      calls.push({ url: u, headers: Object.fromEntries(new Headers(init?.headers).entries()), ...(init?.redirect ? { redirect: init.redirect } : {}) });
+      return new Response("data: {}\n\n", { status: 200, headers: { "content-type": "text/event-stream" } });
+    }) as typeof fetch;
+    const d: ModelProxyDeps = { fetch: fetchFake, base: "http://agent", agentToken: "agent-token-0123456789", agentId: "ada", hiredModel: "gpt-5.5", webAllowed: () => true,
+      credential: () => stored, rules: o.rules ?? openaiRules({ api: "http://api.fake", chatgpt: "http://chatgpt.fake/backend-api/codex" }), limiter: createModelLimiter(), audit: (_a, x) => audit.push(x) };
+    const headers = o.headers ?? { "content-type": "application/json", accept: "text/event-stream", originator: "codex_exec", "session-id": "s", "thread-id": "t", "x-codex-turn-metadata": "{}", "x-codex-window-id": "w", authorization: "Bearer turnkey", "chatgpt-account-id": "acct_evil" };
+    return proxyModelCall(d, { id: ID, provider: o.provider ?? "openai", method: "POST", path: "/v1/responses", headers, length: BODY.length }, new AbortController().signal).then(() => ({ calls, answers, audit }));
+  }
+  it("an API key goes only to api.openai.com/v1/responses, with only content-type, accept and the key", async () => {
+    const r = await run(API_KEY);
+    expect(r.calls).toEqual([{ url: "http://api.fake/v1/responses", redirect: "manual", headers: { "content-type": "application/json", accept: "text/event-stream", authorization: "Bearer sk-proj-0123456789abcdefghij" } }]);
+    expect(r.answers[0]!.status).toBe("200");
+  });
+  it("a ChatGPT login goes only to chatgpt.com/backend-api/codex/responses; the account header comes from the stored credential", async () => {
+    const r = await run(CHATGPT);
+    expect(r.calls).toEqual([{ url: "http://chatgpt.fake/backend-api/codex/responses", redirect: "manual", headers: { "content-type": "application/json", accept: "text/event-stream", authorization: "Bearer eyJ0123456789abcdefghijkl", "chatgpt-account-id": "acct_123" } }]);
+  });
+  it("refuses, with nothing sent upstream: no sign-in, an unusable credential, another provider's call, a body off the lists", async () => {
+    for (const [stored, status] of [[undefined, "503"], ["not json", "503"], [JSON.stringify({ kind: "chatgpt", accessToken: "eyJ0123456789abcdefghijkl", accountId: "../x" }), "503"], [JSON.stringify({ kind: "other", key: "sk-proj-0123456789abcdefghij" }), "503"]] as const) {
+      const r = await run(stored);
+      expect(r.calls, String(stored)).toEqual([]); expect(r.answers[0]!.status).toBe(status);
+    }
+    const anthropicCall = await run(API_KEY, { provider: "anthropic" });
+    expect(anthropicCall.calls).toEqual([]); expect(anthropicCall.answers[0]!.status).toBe("403");
+    const stored = await run(API_KEY, { body: JSON.stringify({ ...ok(), store: true }) });
+    expect(stored.calls).toEqual([]); expect(stored.answers[0]!.status).toBe("403");
+    // A Claude agent's rules never pass an OpenAI call either.
+    const viaClaude = await run(API_KEY, { rules: anthropicRules("http://anthropic.fake") });
+    expect(viaClaude.calls).toEqual([]); expect(viaClaude.answers[0]!.status).toBe("403");
+    expect(viaClaude.audit.join("\n")).not.toContain("sk-proj");
+  });
+  it("parses only well-formed stored credentials", () => {
+    expect(parseOpenAICredential(API_KEY)).toEqual({ kind: "api_key", key: "sk-proj-0123456789abcdefghij" });
+    expect(parseOpenAICredential(CHATGPT)).toMatchObject({ kind: "chatgpt", accountId: "acct_123" });
+    for (const bad of ["", "{}", JSON.stringify({ kind: "api_key", key: "short" }), JSON.stringify({ kind: "api_key", key: "has space 0123456789abcdef" }), JSON.stringify({ kind: "chatgpt", accessToken: "eyJ0123456789abcdefghijkl" })]) expect(parseOpenAICredential(bad), bad).toBeUndefined();
   });
 });

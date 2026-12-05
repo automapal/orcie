@@ -144,6 +144,32 @@ export function upstreamHeaders(client: unknown, credential: string): Record<str
   return out;
 }
 
+/**
+ * One provider's side of the proxy (D46): which calls may pass, the checks on their headers and body, and where they go with
+ * which credential headers. Each provider brings its own; proxyModelCall has no default, so a call is only ever checked by the
+ * rules of the provider the agent was hired with.
+ */
+export interface ModelRules {
+  /** The provider segment of /model/<provider>/… this agent may use. */
+  provider: "anthropic" | "openai";
+  allowed(method: string, path: string): boolean;
+  headerRefusal(clientHeaders: Record<string, unknown> | undefined): string | undefined;
+  bodyRefusal(hired: string, raw: ArrayBuffer, webAllowed: boolean): string | undefined;
+  /** The upstream URL and headers for this stored credential, or a reason it can't be used. */
+  upstream(path: string, clientHeaders: unknown, credential: string): { url: string; headers: Record<string, string> } | { refused: string };
+}
+
+/** Anthropic (Claude agents). `base` is only for tests (a fake API). */
+export function anthropicRules(base = ANTHROPIC_API): ModelRules {
+  return {
+    provider: "anthropic",
+    allowed: allowedAnthropic,
+    headerRefusal: (h) => betaRefusal(h?.["anthropic-beta"]),
+    bodyRefusal: (hired, raw, web) => bodyRefusal(hired, raw, web),
+    upstream: (path, client, credential) => ({ url: `${base}${path}`, headers: upstreamHeaders(client, credential) }),
+  };
+}
+
 export interface ModelCallLine { id: string; provider: string; method: string; path: string; headers?: unknown; length?: unknown }
 export interface ModelProxyDeps {
   fetch: typeof fetch;
@@ -155,7 +181,8 @@ export interface ModelProxyDeps {
   /** Whether web search may run: the agent's web setting, read as each call arrives (lead and QA, 5165349). */
   webAllowed(): boolean;
   credential(): string | undefined;
-  upstream?: string;
+  /** The hired provider's rules (anthropicRules, openaiRules). Required: there is no default. */
+  rules: ModelRules;
   /** Per-agent limits, shared across turns (see createModelLimiter). */
   limiter: ModelLimiter;
   audit?: (agentId: string, detail: string) => void;
@@ -189,13 +216,15 @@ export async function proxyModelCall(d: ModelProxyDeps, l: ModelCallLine, signal
   };
   // Not an id our agent service makes: there is no call to answer (its /modelresponse route would not match); audit it.
   if (!/^[0-9a-f]{24}$/.test(l.id)) { d.audit?.(d.agentId, "refused: a model_request with a malformed id"); return; }
-  if (l.provider !== "anthropic") return refuse(403, "this agent's provider is Anthropic");
-  if (!allowedAnthropic(l.method, l.path)) return refuse(403, `${l.method} ${l.path.split("?")[0]?.slice(0, 80)} is not allowed through the platform`);
+  if (l.provider !== d.rules.provider) return refuse(403, `this agent's provider is ${d.rules.provider === "anthropic" ? "Anthropic" : "OpenAI"}`);
+  if (!d.rules.allowed(l.method, l.path)) return refuse(403, `${l.method} ${l.path.split("?")[0]?.slice(0, 80)} is not allowed through the platform`);
   if (typeof l.length === "number" && l.length > MODEL_BODY_MAX) return refuse(413, "request too large");
-  const beta = betaRefusal((l.headers as Record<string, unknown> | undefined)?.["anthropic-beta"]);
-  if (beta) return refuse(403, beta);
+  const hdr = d.rules.headerRefusal(typeof l.headers === "object" && l.headers !== null ? l.headers as Record<string, unknown> : undefined);
+  if (hdr) return refuse(403, hdr);
   const credential = d.credential();
   if (!credential) return refuse(503, "the provider is not signed in");
+  const target = d.rules.upstream(l.path, l.headers, credential);
+  if ("refused" in target) return refuse(503, target.refused);
   if (!d.limiter.take(d.agentId)) return refuse(429, "too many model calls from this agent; slow down");
   try {
     let body: ArrayBuffer | undefined;
@@ -204,12 +233,12 @@ export async function proxyModelCall(d: ModelProxyDeps, l: ModelCallLine, signal
       if (!b.ok) { await b.body?.cancel(); return refuse(502, "the request body could not be read"); }
       body = await readCapped(b, MODEL_BODY_MAX);
       if (!body) return refuse(413, "request too large");
-      const why = bodyRefusal(d.hiredModel, body, d.webAllowed());
+      const why = d.rules.bodyRefusal(d.hiredModel, body, d.webAllowed());
       if (why) return refuse(403, why);
     }
     let up: Response;
     try {
-      up = await d.fetch(`${d.upstream ?? ANTHROPIC_API}${l.path}`, { method: l.method, headers: upstreamHeaders(l.headers, credential), ...(body ? { body } : {}), redirect: "manual", signal });
+      up = await d.fetch(target.url, { method: l.method, headers: target.headers, ...(body ? { body } : {}), redirect: "manual", signal });
     } catch (e) {
       if (signal.aborted) return;
       return refuse(502, "the provider could not be reached");

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { safeHost } from "../domain/activity.js";
-import { createModelLimiter, proxyModelCall } from "./model-proxy.js";
+import { anthropicRules, createModelLimiter, proxyModelCall } from "./model-proxy.js";
 import { ProviderTurnError, type AiProvider, type ContainerRuntime, type CredentialStore, type LoginState, type SessionRef, type TurnEvent } from "../ports.js";
 
 export const CLAUDE_PROVIDER_ID = "claude";
@@ -108,7 +108,7 @@ export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
               // D46: web search exactly when the agent's web setting is on, read on each call (5165349; taint does not apply).
               webAllowed: () => (input.webNow ? input.webNow() : input.web === true),
               credential: () => opts.credentials.get("provider", CLAUDE_PROVIDER_ID),
-              ...(opts.modelUpstream ? { upstream: opts.modelUpstream } : {}),
+              rules: anthropicRules(opts.modelUpstream),
               ...(opts.modelAudit ? { audit: opts.modelAudit } : {}),
             }, { id, provider: String(l["provider"]), method: String(l["method"]), path: String(l["path"]), headers: l["headers"], length: l["length"] }, signal)
               .catch(() => undefined).finally(() => modelCalls.delete(id));

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createClaudeProvider } from "../src/adapters/claude-provider.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { allowedAnthropic, allowedClaudeModel, betaRefusal, bodyRefusal, contentRefusal, createModelLimiter, proxyModelCall, upstreamHeaders, type ModelProxyDeps } from "../src/adapters/model-proxy.js";
+import { allowedAnthropic, anthropicRules, allowedClaudeModel, betaRefusal, bodyRefusal, contentRefusal, createModelLimiter, proxyModelCall, upstreamHeaders, type ModelProxyDeps } from "../src/adapters/model-proxy.js";
 import type { ContainerRuntime } from "../src/ports.js";
 import { toolAllowed, withDecide, type TurnFn } from "../../agent/src/claude.js";
 import { createAgentService } from "../../agent/src/service.js";
@@ -248,7 +248,7 @@ describe("D46 proxy, QA cases", () => {
       if (u.includes("/modelresponse/")) return new Response("{}", { status: 200 });
       return new Response('{"ok":true}', { status: 200, headers: { "content-type": "application/json" } });
     }) as typeof fetch;
-    const d: ModelProxyDeps = { fetch: fetchFake, base: "http://agent", agentToken: AGENT_TOKEN, agentId: "alice", hiredModel: "sonnet", webAllowed, credential: () => OAUTH, upstream: "http://upstream", limiter: createModelLimiter(), audit: (_a, x) => audit.push(x) };
+    const d: ModelProxyDeps = { fetch: fetchFake, base: "http://agent", agentToken: AGENT_TOKEN, agentId: "alice", hiredModel: "sonnet", webAllowed, credential: () => OAUTH, rules: anthropicRules("http://upstream"), limiter: createModelLimiter(), audit: (_a, x) => audit.push(x) };
     return { d, urls, audit };
   }
   const line = (id = ID) => ({ id, provider: "anthropic", method: "POST", path: "/v1/messages", headers: { "content-type": "application/json" }, length: WS.length });
