@@ -1,17 +1,45 @@
 #!/bin/sh
 # Local CI (D50): the checks GitHub Actions used to run, on this machine, before a push.
-# Usage: npm run ci            checks commits from origin/main to HEAD, then build, typecheck and unit tests
-#        ORCIE_CI_E2E=1 npm run ci   also runs the Playwright end-to-end suite
+# Usage: npm run ci                  identity and content checks from origin/main to HEAD, clean install, build, typecheck,
+#                                    unit tests, codegen diff, Python conformance
+#        ORCIE_CI_E2E=1 npm run ci   also runs the Playwright suite, strict as the CI job was
+# It tests the commit, not the working tree: a dirty tree is refused, and the last line names the commit.
+# The Docker and Codex jobs (decoy, hook test, Codex gate and image, release package) are not here yet; see D50.
 set -eu
 cd "$(dirname "$0")/.."
+fail() { echo "local CI FAILED: $*" >&2; exit 1; }
+
+[ -z "$(git status --porcelain)" ] || fail "uncommitted or untracked changes; commit or stash them first"
+[ -n "${ORCIE_DENY_PATTERNS:-}" ] || fail "ORCIE_DENY_PATTERNS is not set, so the content check would run without the deny list"
+sha=$(git rev-parse HEAD)
+
 git fetch -q origin main
 base=$(git merge-base origin/main HEAD)
-if [ "$base" != "$(git rev-parse HEAD)" ]; then
+if [ "$base" != "$sha" ]; then
   sh tools/check-identity.sh "$base" HEAD
   bash tools/check-content.sh "$base" HEAD
 fi
+
+npm ci --ignore-scripts --silent
 npm run -s build
 npm run -s typecheck
 npm test -s
-if [ "${ORCIE_CI_E2E:-0}" = "1" ]; then (cd packages/e2e && npx playwright test); fi
-echo "local CI passed"
+
+command -v protoc >/dev/null || fail "protoc is missing (pinned version in tools/versions.env)"
+. tools/versions.env
+protoc --version | grep -q "${PROTOC_VERSION}" || fail "protoc is not the pinned ${PROTOC_VERSION}"
+npm run -s gen
+git diff --exit-code -- packages/contract/gen py/orcie_contract/gen || fail "generated code differs from what is committed"
+
+command -v python3 >/dev/null || fail "python3 is missing"
+venv=${TMPDIR:-/tmp}/orcie-ci-venv
+[ -x "$venv/bin/python" ] || python3 -m venv "$venv"
+"$venv/bin/python" -m pip install --quiet protobuf==7.36.2 pytest==9.0.3
+(cd py && "$venv/bin/python" -m pytest -q)
+
+if [ "${ORCIE_CI_E2E:-0}" = "1" ]; then
+  (cd packages/e2e && ORCIE_E2E_STRICT=1 ORCIE_E2E_ALLOW_SKIP=containers,browser npx playwright test)
+fi
+
+[ -z "$(git status --porcelain)" ] || fail "the run changed tracked files"
+echo "local CI passed ${sha}$([ "${ORCIE_CI_E2E:-0}" = "1" ] && echo " (with e2e)")"
