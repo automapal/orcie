@@ -83,6 +83,8 @@ export interface AgentView {
    * While a build holds the browser back (server `browser-flag.ts`), turning it on is refused with 409 `browser_unavailable`.
    */
   readonly browser: boolean;
+  /** Where the agent's browser stands (D58(d), D62); container agents only. See AgentBrowserStatus. */
+  readonly browserStatus?: AgentBrowserStatus;
   /** Present only on laid-off agents, which GET /api/agents lists only with ?include=retired (spec 02.4). */
   readonly retired?: true;
   /** Spec 06.1 (U8). Absent means "off". */
@@ -226,3 +228,14 @@ export type AgentCreateRefusal = "name_taken" | "agent_limit" | "hire_rate";
 
 /** 400 on POST /api/agents or PATCH /api/agents/:id when a profile field is too long: `{ error, code: "profile_too_long", field }`. */
 export type ProfileRefusal = { readonly code: "profile_too_long"; readonly field: keyof AgentProfile };
+
+/**
+ * The agent's browser as the page shows it (D58(d), D62). Also sent on the `agent` event whenever it changes.
+ *   off            the owner switched it off (or this build holds the browser back)
+ *   stopped        on, with no browser running: it starts on first use
+ *   running        on, with its browser running
+ *   wrong_profile  kept off: the browser's security profile (orcie-browser) isn't loaded on this computer; the agent works without it
+ *   start_failed   kept off: the browser stopped right after starting; it is tried again on next use
+ *   no_capacity    kept off for now: no room for another browser on this computer (D62)
+ */
+export type AgentBrowserStatus = "off" | "stopped" | "running" | "wrong_profile" | "start_failed" | "no_capacity";

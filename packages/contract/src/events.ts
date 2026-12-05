@@ -1,6 +1,7 @@
 import type { ThreadSummary } from "./conversations.js";
 import type { RequestView } from "./requests.js";
 import type { BrowserState } from "./browser.js";
+import type { AgentBrowserStatus } from "./agents.js";
 import type { UploadResponse } from "./index.js";
 
 // Push stream (SSE). Spec 08 section 1 and 04 section 1. Every event carries an integer id that
@@ -119,7 +120,7 @@ export type StreamEvent =
   | (Base & { readonly type: "message"; readonly message: MessageView; readonly thread?: ThreadSummary })
   | (Base & { readonly type: "conversation"; readonly conversationId: string; readonly unread: number })
   /** Sent when the status or the set of conversations it works in changes. `workingIn` as on AgentView. Live only, not replayed. */
-  | (Base & { readonly type: "agent"; readonly agentId: string; readonly status: AgentStatus; readonly workingIn?: readonly string[] })
+  | (Base & { readonly type: "agent"; readonly agentId: string; readonly status: AgentStatus; readonly workingIn?: readonly string[]; readonly browserStatus?: AgentBrowserStatus })
   /**
    * Typing indicator: an agent started or stopped working in a conversation. Transient, not
    * stored. Goes through the same per-viewer filter as messages: nobody is told about an
