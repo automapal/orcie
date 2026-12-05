@@ -20,10 +20,10 @@ test("the Needs you bell follows the session's features; a server without reques
     await expect(page.getByTestId("open-needs")).toHaveCount(0);
     await page.goto("/needs");
     await expect(page.getByTestId("needs-off")).toHaveText("Requests aren't on this Orcie yet.");
-    await expect(page.getByTestId("back")).toBeVisible();
   }
   expect(unserved).toEqual([]);
   await page.screenshot({ path: test.info().outputPath("needs-1280.png") });
   await page.setViewportSize({ width: 390, height: 844 });
+  if (!on) await expect(page.getByTestId("back")).toBeVisible(); // phones have no sidebar: the header's Back is the way out
   await page.screenshot({ path: test.info().outputPath("needs-390.png") });
 });
