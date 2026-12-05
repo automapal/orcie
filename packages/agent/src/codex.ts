@@ -2,7 +2,7 @@
 // as the Claude runner. Everything that decides what Codex may do is on this command line or in the image's config, never in
 // anything the model can influence: the prompt goes through stdin, the profile is the owner's text.
 import { spawn } from "node:child_process";
-import { MCP_SERVER_PATH, validModel, validSession, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
+import { ALLOWED_TOOLS, MCP_SERVER_PATH, validModel, validSession, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -13,6 +13,15 @@ const NAME = /^[A-Za-z0-9_-]{1,64}$/;
  * `write_stdin` (the confirmed hook bypass); one-shot commands come from our MCP `exec` tool instead.
  */
 export const CODEX_DISABLED_FEATURES: readonly string[] = ["shell_tool", "multi_agent", "view_image", "apps", "plugins", "browser_use", "computer_use", "in_app_browser", "image_generation", "goals"];
+/**
+ * What the PreToolUse hook may allow for a Codex agent (row P, ruling (c)): the platform's MCP tools, as for Claude, plus our
+ * one-shot `exec`, which only the Codex runner's MCP server offers. Not Claude's built-ins: Codex reports its own shell to the
+ * hook as `Bash`, so leaving those out refuses that shell even if a feature ever brought it back. No web or browser tools
+ * (hosted web search is off in P1), and no `apply_patch` until its entry tests pass. Default deny for everything else.
+ */
+export const CODEX_EXEC_TOOL = "mcp__orcie__exec";
+export const CODEX_ALLOWED_TOOLS: readonly string[] = [...ALLOWED_TOOLS.filter((t) => t.startsWith("mcp__orcie__")), CODEX_EXEC_TOOL];
+export const codexToolAllowed = (tool: string, _web = false, _browser = false) => CODEX_ALLOWED_TOOLS.includes(tool);
 /** P1 starts with this model only: every other current model is code-mode-only, which needs its own review. */
 export const CODEX_MODELS: readonly string[] = ["gpt-5.5"];
 

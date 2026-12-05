@@ -2,6 +2,7 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { claudeArgs, claudeEnv, toolAllowed, toolResultIds, type Runner, type HookAccess } from "../src/claude.js";
+import { codexToolAllowed } from "../src/codex.js";
 import { createAgentService } from "../src/service.js";
 import { pidsToKill } from "../src/sweep.js";
 
@@ -64,8 +65,8 @@ describe("D39 hook endpoints on the agent service", () => {
     };
     return { runner, ready, hook: () => hook, release: () => release() };
   }
-  async function start(runner: Runner) {
-    server = createAgentService({ token: TOKEN, runner, port: 1, sweep: (keep) => swept.push(keep) });
+  async function start(runner: Runner, decide?: (tool: string, web: boolean, browser: boolean) => boolean) {
+    server = createAgentService({ token: TOKEN, runner, port: 1, sweep: (keep) => swept.push(keep), ...(decide ? { decide } : {}) });
     server.listen(0, "127.0.0.1"); await once(server, "listening");
     return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   }
@@ -89,5 +90,25 @@ describe("D39 hook endpoints on the agent service", () => {
     expect((await (await t).text()).trim()).toBe(JSON.stringify({ type: "text", text: "done" }));
     expect(swept.at(-1)).toEqual([]); // that turn's CLI is no longer spared
     expect((await hookCall(url, "/decide", tok, { tool: "Bash" })).status).toBe(401); // the token dies with the turn
+  });
+  it("a Claude agent is never allowed the Codex exec tool", async () => {
+    const h = holdingRunner();
+    const url = await start(h.runner);
+    const t = turn(url, { prompt: "x", model: "m", web: true, browser: true });
+    await h.ready;
+    expect(await (await hookCall(url, "/decide", h.hook().token, { tool: "mcp__orcie__exec" })).json()).toMatchObject({ allow: false });
+    h.release(); await (await t).text();
+  });
+  it("a Codex agent (decide = codexToolAllowed): exec and the platform tools; not Bash (Codex's own shell), apply_patch, web or browser tools", async () => {
+    const h = holdingRunner();
+    const url = await start(h.runner, codexToolAllowed);
+    const t = turn(url, { prompt: "x", model: "gpt-5.5", web: true, browser: true });
+    await h.ready;
+    const tok = h.hook().token;
+    const decide = async (tool: string) => ((await (await hookCall(url, "/decide", tok, { tool, input: {} })).json()) as { allow: boolean }).allow;
+    for (const ok of ["mcp__orcie__exec", "mcp__orcie__remember", "mcp__orcie__send_message", "mcp__orcie__hire_agent"]) expect(await decide(ok), ok).toBe(true);
+    for (const no of ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "apply_patch", "exec_command", "write_stdin", "WebSearch", "WebFetch", "web_search",
+      "mcp__browser__browser_navigate", "mcp__orcie__request_browser_help", "mcp__orcie__exec2", "mcp__other__exec", "update_plan", "request_user_input"]) expect(await decide(no), no).toBe(false);
+    h.release(); await (await t).text();
   });
 });

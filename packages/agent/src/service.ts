@@ -31,7 +31,10 @@ function readBody(req: IncomingMessage, max = MAX_BODY): Promise<string | undefi
  * `port` turns on the hook endpoints (/decide, /posttool) and passes the hook its per-turn token. `sweep` runs at the end of every
  * turn with the pids of the CLIs still running (D39 rule 4); main.ts gives it only inside the container.
  */
-export function createAgentService(opts: { token: string; runner: Runner; toolUrl?: string; toolTimeoutMs?: number; maxTurns?: number; maxQueued?: number; port?: number; sweep?: (keep: number[]) => void }): Server {
+/**
+ * `decide` is the hook's tool rule for this runner: `toolAllowed` (Claude) by default, `codexToolAllowed` for the Codex runner.
+ */
+export function createAgentService(opts: { decide?: (tool: string, web: boolean, browser: boolean) => boolean; token: string; runner: Runner; toolUrl?: string; toolTimeoutMs?: number; maxTurns?: number; maxQueued?: number; port?: number; sweep?: (keep: number[]) => void }): Server {
   if (opts.token.length < 16) throw new Error("agent token too short");
   let active = 0;
   const maxTurns = opts.maxTurns ?? MAX_TURNS, maxQueued = opts.maxQueued ?? MAX_QUEUED;
@@ -83,7 +86,7 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
       const id = typeof b["id"] === "string" && b["id"].length <= 200 ? b["id"] : undefined;
       if (path === "/posttool") { if (id) ht.inFlight.delete(id); return json(200, { ok: true }); }
       if (typeof b["tool"] !== "string") return json(400, { error: "bad request" });
-      if (!toolAllowed(b["tool"], ht.web, ht.browser)) return json(200, { allow: false, reason: `${b["tool"].slice(0, 80)} is not allowed for this agent` });
+      if (!(opts.decide ?? toolAllowed)(b["tool"], ht.web, ht.browser)) return json(200, { allow: false, reason: `${b["tool"].slice(0, 80)} is not allowed for this agent` });
       if (id) ht.inFlight.add(id);
       return json(200, { allow: true });
     }
