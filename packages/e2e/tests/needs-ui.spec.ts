@@ -24,5 +24,6 @@ test("the Needs you bell follows the session's features; a server without reques
   expect(unserved).toEqual([]);
   await page.screenshot({ path: test.info().outputPath("needs-1280.png") });
   await page.setViewportSize({ width: 390, height: 844 });
+  if (!on) await expect(page.getByTestId("back")).toBeVisible(); // phones have no sidebar: the header's Back is the way out
   await page.screenshot({ path: test.info().outputPath("needs-390.png") });
 });

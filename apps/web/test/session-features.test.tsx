@@ -37,6 +37,16 @@ describe("session features", () => {
     expect(api.requests).not.toHaveBeenCalled();
     expect(screen.queryByTestId("open-needs")).toBeNull();
   });
+  it("/needs with requests off has the owner-page header and a way back", async () => {
+    window.history.pushState({}, "", "/needs");
+    const api = fakeApi({ requests: false, files: false });
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
+    expect(await screen.findByTestId("needs-off")).toHaveTextContent("Requests aren't on this Orcie yet.");
+    expect(screen.getByRole("heading", { name: /Needs you/ })).toBeTruthy();
+    screen.getByTestId("back").click();
+    await waitFor(() => expect(window.location.pathname).not.toBe("/needs"));
+    expect(api.requests).not.toHaveBeenCalled();
+  });
   it("calls /api/requests when the server says it serves it", async () => {
     const api = fakeApi({ requests: true, files: false });
     render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
