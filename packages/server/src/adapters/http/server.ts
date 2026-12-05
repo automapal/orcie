@@ -112,6 +112,8 @@ export interface ServerOptions {
   readonly providers?: ProviderRegistry;
   /** Tests only (with testLogin): replies the built-in fake provider gives first, set before start-up's retries run (G4). */
   readonly fakeScript?: readonly ScriptedReply[];
+  /** Tests only (with testLogin): the fake provider's first turn waits for POST /api/test/release, a start-up retry included (G4). */
+  readonly fakeBlockFirstTurn?: boolean;
   /** Only with testLogin and the default registry: providers added next to the fake one (e2e of the ChatGPT sign-in, D49). */
   readonly testProviders?: readonly AiProvider[];
   /**
@@ -219,6 +221,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (opts.testLogin) for (const p of opts.testProviders ?? []) r.register(p);
     return r; })();
   if (opts.testLogin && opts.fakeScript) defaultFake?.script(opts.fakeScript);
+  if (opts.testLogin && opts.fakeBlockFirstTurn) defaultFake?.blockNext();
   // The echo test agent exists only where the fake provider does; a real setup starts with HR alone (D33).
   const store = openSqliteStore(opts.dataDir, clock, workspaceId, { seedEcho: providers.ids().includes("fake") });
   const pending = new Set<Promise<void>>();
