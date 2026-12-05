@@ -75,7 +75,7 @@ describe("vault tools with the vault on (unit, enabled: true)", () => {
   });
   it("is reached through the agent's tool handler", async () => {
     add("github");
-    const h = createToolHandlers({} as never, clock, undefined, undefined, undefined, undefined, on())(ctx());
+    const h = createToolHandlers({} as never, clock, undefined, undefined, undefined, undefined, undefined, on())(ctx());
     expect(JSON.parse(String(await h("vault_get", { service: "GITHUB" }))).secret).toBe(SECRET);
   });
 });

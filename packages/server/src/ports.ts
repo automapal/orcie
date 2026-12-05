@@ -1,4 +1,5 @@
-import type { NoticeCode, ActivityEntry, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, AgentOrg, AgentProfile, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent } from "@orcie/contract";
+import type { Ask } from "./domain/requests.js";
+import type { NoticeCode, ActivityEntry, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent } from "@orcie/contract";
 
 export interface NewMessage {
   readonly conversationId: string;
@@ -85,7 +86,7 @@ export interface Store {
   onEvent(listener: (id: number, json: string) => void): () => void;
   /** Puts a platform event (typing, agent status, activity) on the stream, with the next event id. */
   /** Sends a live-only event: it gets the next event id but is not stored, so it is never replayed after Last-Event-ID. */
-  publishEvent(event: { type: "typing" | "agent" | "activity" | "pause" | "browser"; [k: string]: unknown }): void;
+  publishEvent(event: { type: "typing" | "agent" | "activity" | "pause" | "browser" | "request"; [k: string]: unknown }): void;
   close(): void;
 }
 
@@ -123,6 +124,26 @@ export interface ReminderStore {
   addPromise(agentId: string, text: string, dueAt: Date | undefined, now: Date): PromiseView | "limit";
   promises(q: { agentId?: string | undefined; all?: boolean }, now: Date): PromiseView[];
   endPromise(agentId: string, id: string, state: "done" | "cancelled", now: Date): boolean;
+}
+
+/** Requests for input and approvals (spec 05, G1); see adapters/sqlite-requests.ts. */
+export type RequestListState = "open" | "snoozed" | "history" | "fyi" | "all";
+export type RedeemResult = "used" | "not_yours" | "not_an_approval" | "not_answered" | "not_approved" | "denied" | "already_used" | "grant_expired" | "action_differs";
+export interface RequestStore {
+  /** Stores a request, or returns the open one with the same title (existing), or refuses over a limit. */
+  ask(agentId: string, conversationId: string, a: Ask, tainted: boolean, now: Date):
+    { request: RequestView; existing: boolean } | { refused: "limit" | "rate"; error: string };
+  get(id: number): RequestView | undefined;
+  list(state: RequestListState, agentId?: string): RequestView[];
+  /** Open requests only, never snoozed or fyi: the Needs you bell. */
+  openCount(): number;
+  answer(id: number, a: RequestAnswer, now: Date): RequestView | "not_found" | "already_answered";
+  snooze(id: number, minutes: number, now: Date): RequestView | "not_found" | "not_open";
+  dismiss(id: number): { request: RequestView; changed: boolean } | "not_found" | "answered";
+  /** Marks the agent's approved grant used, atomically, when the action text is byte-equal; otherwise why not. */
+  redeem(agentId: string, id: number, action: string, now: Date): RedeemResult;
+  /** Expires open approvals past 24 hours and wakes snoozed requests that are due; the ones it changed. */
+  sweep(now: Date): { expired: RequestView[]; woken: RequestView[] };
 }
 
 export interface AiAdapter {

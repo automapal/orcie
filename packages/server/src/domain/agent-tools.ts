@@ -36,6 +36,11 @@ export function reminderDue(a: Record<string, unknown>, now: Date): Date {
 }
 const oneLine = (s: string) => flatten(s).slice(0, 600);
 
+/** Requests for input and approvals (spec 05.2, G1): ask_owner, check_request, use_approval. Never gated by taint. */
+export interface RequestTools {
+  call(ctx: ToolContext, name: "ask_owner" | "check_request" | "use_approval", args: unknown): string;
+}
+
 /** HR's tools (spec 02.3): the platform decides who may use them; see domain/hiring.ts. */
 export interface HiringTools {
   call(ctx: ToolContext, name: "hire_agent" | "create_room", args: unknown): string | Promise<string>;
@@ -60,7 +65,7 @@ const count = (v: unknown, def: number, max: number): number => {
  * Executes the agent's tool calls (D29 allowlist, default deny). The caller is fixed by the running turn, never by an argument,
  * so an agent can only reach its own notes and its own conversations. Unknown tools and extra arguments are refused.
  */
-export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean, hiring?: HiringTools, reminders?: ReminderStore, browserHelp?: BrowserHelp, vault?: VaultTools): (ctx: ToolContext) => ToolHandler {
+export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean, hiring?: HiringTools, reminders?: ReminderStore, browserHelp?: BrowserHelp, requests?: RequestTools, vault?: VaultTools): (ctx: ToolContext) => ToolHandler {
   return (ctx) => async (name, args) => {
     // Defence in depth (D30): the gate already refuses these while any turn of the agent is tainted; refuse here too.
     if (ctx.tainted && GATED.has(name)) throw new Error("not available while handling untrusted input");
@@ -142,6 +147,11 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         if (!reminders.endPromise(ctx.agentId, text(a["id"], "id", 40), name === "promise_done" ? "done" : "cancelled", clock.now())) throw new Error("no open promise of yours with that id");
         return name === "promise_done" ? "marked done" : "cancelled";
       }
+      case "ask_owner":
+      case "check_request":
+      case "use_approval":
+        if (!requests) throw new Error("unknown tool");
+        return requests.call(ctx, name, args);
       case "hire_agent":
       case "create_room":
         if (!hiring) throw new Error("unknown tool");
