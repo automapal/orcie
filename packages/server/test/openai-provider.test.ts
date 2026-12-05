@@ -157,6 +157,10 @@ describe("device code (D49)", () => {
     expect(events).toEqual(["provider.signin_started", "provider.signed_in"]);
     expect(openaiKind(c)).toBe("chatgpt");
     expect(d.status(id, "s2")).toBeUndefined();
+    // the right length in characters, not in bytes: undefined (404), never a throw (500) from the constant-time compare (QA)
+    expect(d.status("é".repeat(id.length), "s1")).toBeUndefined();
+    expect(d.cancel("é".repeat(id.length), "s1")).toBe(false);
+    expect(d.status(id, "é".repeat(2))).toBeUndefined();
   });
   it("expires when OpenAI's code does (15 minutes), and says so once; a network blip just keeps waiting", async () => {
     const c = creds(); let t = NOW; let down = true;

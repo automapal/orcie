@@ -176,7 +176,8 @@ export function createDeviceSignIns(o: DeviceSignInOptions) {
   const accounts = `${issuer}/api/accounts`;
   type Flow = { id: string; session: string; status: DeviceStatus; expires: number; stop: () => void };
   let current: Flow | undefined;
-  const sameId = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+  // Byte lengths, not string lengths: a non-ASCII id of the right length would make timingSafeEqual throw (500, not 404; QA).
+  const sameId = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
   const mine = (id: string, session: string) => (current && sameId(current.id, id) && sameId(current.session, session) ? current : undefined);
   const statusOf = (f: Flow): DeviceStatus => (f.status === "waiting" && now() >= f.expires ? "expired" : f.status);
 
@@ -214,9 +215,9 @@ export function createDeviceSignIns(o: DeviceSignInOptions) {
       if (now() >= flow.expires) return end("expired");
       let r: Response;
       try { r = await doFetch(`${accounts}/deviceauth/token`, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(30_000), headers: { "content-type": "application/json" }, body: JSON.stringify({ device_auth_id: deviceAuthId, user_code: userCode }) }); }
-      catch { if (!stopped) timer = setTimeout(() => void poll(), interval); return; } // a network blip: keep waiting until the code expires
+      catch { if (!stopped) { timer = setTimeout(() => void poll(), interval); timer.unref?.(); } return; } // a network blip: keep waiting until the code expires
       if (stopped) { await r.body?.cancel().catch(() => undefined); return; }
-      if (r.status === 403 || r.status === 404) { await r.body?.cancel().catch(() => undefined); timer = setTimeout(() => void poll(), interval); return; }
+      if (r.status === 403 || r.status === 404) { await r.body?.cancel().catch(() => undefined); timer = setTimeout(() => void poll(), interval); timer.unref?.(); return; }
       if (!r.ok) { await r.body?.cancel().catch(() => undefined); return end("denied"); }
       let code: { authorization_code?: unknown; code_verifier?: unknown };
       try { code = await r.json() as typeof code; } catch { return end("denied"); }

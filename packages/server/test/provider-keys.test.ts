@@ -99,6 +99,8 @@ describe("OpenAI sign-in from the web: ChatGPT device code only (D49)", () => {
     expect(again.status).toBe(409); expect(await again.json()).toMatchObject({ code: "signin_in_progress" });
     other = await passedSession(srv.url, dir); // the same owner, another device
     expect(await status(st.id, other)).toBe(404);
+    // an id of the right length in characters but not in bytes: 404, not a 500 from the constant-time compare (QA)
+    expect(await status(encodeURIComponent("é".repeat(st.id.length)))).toBe(404);
     expect((await call("DELETE", `/api/providers/openai/signin/${st.id}`, undefined, other)).status).toBe(404);
     expect(await status(st.id)).toBe("waiting");
     const poll1 = await (await call("GET", `/api/providers/openai/signin/${st.id}`)).text();
