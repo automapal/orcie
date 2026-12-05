@@ -42,6 +42,7 @@ fi
 if [ "$base" != "$sha" ]; then
   sh tools/check-identity.sh "$base" HEAD
   bash tools/check-content.sh "$base" HEAD
+  sh tools/check-provenance.sh "$base" HEAD || fail "provenance rule: new entries go in docs/provenance/ (see above)"
 fi
 
 npm ci --ignore-scripts --silent
@@ -74,6 +75,7 @@ else
 fi
 
 tools/test-check-pass-lines.sh || fail "the pass-line check's own tests failed"
+tools/test-check-provenance.sh || fail "the provenance check's own tests failed"
 
 decoy_elsewhere=0
 if [ "${ORCIE_CI_E2E:-0}" = "1" ]; then
