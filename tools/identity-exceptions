@@ -1,7 +1,0 @@
-# Commits on main that carry another identity and can't be rewritten (main's history stays as it is).
-# One line each: <full 40-hex commit> <reason>. Only the author, committer and Signed-off-by checks are waived, for that
-# exact commit (see check-identity.sh). Adding any line needs a PR approved by both the lead and QA (lead, 2026-12-05).
-3474eca8a56c4ecc86036ca3bb8e4d2a0b5cefe3 lead doc commit, wrong local identity, 2026-12-05
-6bb30595fb86bbf4c08f9469b39b5032859b5ba3 merge of PR #17 through GitHub's merge button, which writes the account name as author (commander's mistake), 2026-12-05
-d03c0f3cf2f4bb2d9abba829e360b784dca7e9af merge of PR #96 committed under the wrong identity by a lead session, 2026-12-05
-54b6e6c9dca24fe2ef7f0367ea640df654f755cb merge of PR #103 committed under the wrong identity by a lead session, 2026-12-05
