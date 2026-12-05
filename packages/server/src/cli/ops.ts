@@ -177,8 +177,9 @@ export async function up(d: Deps): Promise<number> {
   if (st.running) {
     // After an upgrade the old server keeps running on its own build. `brew upgrade` then `orcie up` must be enough (lead on
     // f40d6cb): restart it, saying why, and go on to the image check and start below.
-    if (!(d.buildId && st.build && st.build !== d.buildId)) { d.log(`Already running at ${url(s0.port)}`); return 0; }
-    d.log(`Restarting Orcie because this is a new build (${d.buildId}; running ${st.build}). Any agent turn running now is stopped; the agents and their storage are kept.`);
+    // A missing build (a failed status call, or a server too old to report one) counts as another build: fails closed.
+    if (!d.buildId || st.build === d.buildId) { d.log(`Already running at ${url(s0.port)}`); return 0; }
+    d.log(`Restarting Orcie because this is a new build (${d.buildId}; running ${st.build ?? "an unknown build"}). Any agent turn running now is stopped; the agents and their storage are kept.`);
     const stopped = await down(d);
     if (stopped !== 0) return stopped;
   }
@@ -303,10 +304,10 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   const next: Settings = { version: 1, port, mode, image: prior?.image ?? DEFAULT_IMAGE, model: prior?.model ?? "sonnet", ...(codexBuilt ? { codexImage: CODEX_IMAGE } : {}) };
   // A running server keeps the settings it started with: when they change (the Codex image gained or dropped, the port, the
   // mode), restart it, or a re-run of setup would report success while the server still runs on the old ones.
-  const otherBuild = d.buildId !== undefined && before?.build !== undefined && before.build !== d.buildId;
+  const otherBuild = d.buildId !== undefined && before?.build !== d.buildId; // a missing build counts as another (fails closed)
   if (current && (JSON.stringify(next) !== JSON.stringify(prior) || otherBuild)) {
     const why = [
-      otherBuild ? `this is a new build (${d.buildId}; running ${before!.build})` : "",
+      otherBuild ? `this is a new build (${d.buildId}; running ${before?.build ?? "an unknown build"})` : "",
       next.codexImage !== prior?.codexImage ? (next.codexImage ? "OpenAI (Codex) agents are now available" : "OpenAI (Codex) agents are no longer available") : "",
       next.port !== prior?.port ? `the port changes to ${next.port}` : "",
       next.mode !== prior?.mode ? `the mode changes to ${next.mode}` : "",

@@ -382,6 +382,20 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     expect(same.w.logs.join("\n")).toMatch(/Already running/);
     expect(same.w.signals).toEqual([]);
   });
+  it("a running server that reports build \"dev\" (0.0.37 and earlier) or no build at all is restarted, never taken as current (QA, lead)", async () => {
+    for (const [what, body] of [["dev", { version: "0.0.0", build: "dev" }], ["none", { version: "0.0.37" }], ["failed", undefined]] as const) {
+      const { w } = labelled({});
+      expect(await setup(w.deps)).toBe(0);
+      const again = labelled({ "orcie-agent:1": BUILD, "orcie-browser:1": BUILD, "orcie-agent-codex:1": BUILD });
+      for (const p of w.alive) again.w.alive.add(p); again.w.healthy.value = true;
+      const healthy = again.w.healthy;
+      again.w.deps = { ...again.w.deps, get: async (u) => (u.endsWith("/api/health") ? (healthy.value ? { status: 200, body: {} } : undefined) : body ? { status: 200, body } : undefined) };
+      expect(await up(again.w.deps), what).toBe(0);
+      expect(again.w.logs.join("\n"), what).toMatch(what === "dev" ? /new build \(0\.0\.38\+abc1234; running dev\)/ : /new build \(0\.0\.38\+abc1234; running an unknown build\)/);
+      expect(again.w.signals.some((x) => x.startsWith("SIGTERM")), what).toBe(true);
+      expect(again.w.spawned, what).toHaveLength(1);
+    }
+  });
   it("setup also restarts a server running another build, and says why", async () => {
     const { w } = labelled({});
     expect(await setup(w.deps)).toBe(0);
