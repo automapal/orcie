@@ -144,11 +144,11 @@ test.describe("B2 sidecar: container, listeners and egress (real Docker)", () =>
   });
 
   test("the egress proxy: public 80/443 only; private, link-local, gateway, other sidecars and other ports get 403", () => {
-    // One egress proxy per workspace: count only the one serving sidecars[0]'s workspace, not other stacks' on a shared engine.
-    const WS = "com.automapal.orcie.workspace", ws = inspect(sidecars[0]!).Config.Labels?.[WS];
-    expect(ws, "the sidecar carries its workspace label").toBeTruthy();
-    const egress = byLabel("egress").filter((id) => inspect(id).Config.Labels?.[WS] === ws);
-    expect(egress.length).toBe(1);
+    // One egress proxy per workspace. Other stacks on the same engine (an acceptance stack, a release check) have their own,
+    // so count only the one in the workspace of the sidecar that is probed below.
+    const ws = inspect(sidecars[0]!).Config.Labels["com.automapal.orcie.workspace"];
+    const egress = byLabel("egress").filter((id) => inspect(id).Config.Labels["com.automapal.orcie.workspace"] === ws);
+    expect(egress.length, `egress proxies in workspace ${ws}`).toBe(1);
     const e = inspect(egress[0]!), hc = e.HostConfig;
     expect(hc.ReadonlyRootfs).toBe(true);
     expect((hc.CapDrop ?? []).map((c: string) => c.toUpperCase())).toContain("ALL");
