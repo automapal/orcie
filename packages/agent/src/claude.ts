@@ -61,7 +61,7 @@ export function parseClaudeLine(line: string): TurnLine[] {
  * container, plus the platform's MCP tools by exact name. Anything else is refused. Never a bypass or skip-permissions flag.
  */
 export const ALLOWED_TOOLS: readonly string[] = [
-  "Read", "Write", "Edit", "Glob", "Grep", "Bash",
+  "Read", "Write", "Edit", "Glob", "Grep", "Bash", "ToolSearch",
   "mcp__orcie__remember", "mcp__orcie__recall", "mcp__orcie__read_room", "mcp__orcie__send_message",
   // Reminders and promises (spec 03.3-03.4): the caller's own only; refused while handling untrusted input.
   "mcp__orcie__remind_me", "mcp__orcie__list_reminders", "mcp__orcie__cancel_reminder",
