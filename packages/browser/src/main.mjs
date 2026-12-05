@@ -337,8 +337,8 @@ async function main() {
   // (B3). Not -localhost: with it x11vnc drops every Unix-socket client, which has no IP address.
   // No JPEG reaches the page (QA on #64: noVNC draws JPEG rects as data: images, which the CSP img-src 'self' blocks), but not by
   // a flag here: x11vnc 0.9.16 has no -nojpeg. It hands that flag to libvncserver, which refuses it, and x11vnc exits. The server's
-  // RfbClientFilter drops every JPEG quality and TightPNG encoding from the page's SetEncodings, and without one Tight sends no
-  // JPEG. The B3b ci:docker check shows this through the real image, with a negative probe.
+  // RfbClientFilter keeps only the contract's RFB_ALLOWED_ENCODINGS in the page's SetEncodings (no Tight, no JPEG), so x11vnc
+  // never picks an encoding that sends JPEG. The B3b ci:docker check shows this through the real image, with a negative probe.
   rmSync(VNC_SOCK, { force: true });
   supervise("x11vnc", "x11vnc", ["-display", DISPLAY, "-forever", "-shared", "-nopw", "-rfbport", "0", "-rfbportv6", "-1", "-noipv6", "-unixsock", VNC_SOCK, "-quiet"]);
   // Owner-only, as QA asked: x11vnc makes the socket 0755 and again after each restart, so keep it at 0600.
