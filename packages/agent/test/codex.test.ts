@@ -1,0 +1,132 @@
+import { describe, it, expect, afterEach } from "vitest";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { CODEX_DISABLED_FEATURES, codexArgs, codexEnv, createCodexRunner, parseCodexLine, tomlString } from "../src/codex.js";
+import type { RunInput, TurnLine } from "../src/claude.js";
+import { startResponsesMock, type MockResponses } from "./codex-mock/responses-mock.js";
+
+const access = { root: "http://127.0.0.1:7000/model", key: "turnkey" };
+const base: RunInput = { prompt: "secret prompt", model: "gpt-5.5", modelAccess: access, tools: { url: "http://127.0.0.1:7000/tool", token: "tooltoken" } };
+const cfg = (args: string[]) => args.flatMap((a, i) => (args[i - 1] === "-c" ? [a] : []));
+
+describe("codexArgs (row P: everything fixed on the command line, nothing from the model)", () => {
+  it("fixes sandbox, approvals, disabled features, web search, telemetry, the tunnel provider and the MCP server", () => {
+    const a = codexArgs(base, { reaper: "/app/bin/exec-reaper", execCwd: "/data" });
+    expect(a.slice(0, 4)).toEqual(["exec", "--json", "--skip-git-repo-check", "--ignore-user-config"]);
+    expect(a.join(" ")).toContain("-s danger-full-access");
+    for (const f of CODEX_DISABLED_FEATURES) expect(a.join(" ")).toContain(`--disable ${f}`);
+    expect(cfg(a)).toEqual(expect.arrayContaining(['approval_policy="never"', 'web_search="disabled"', "analytics.enabled=false", 'model_provider="orcie"',
+      'model_providers.orcie={name="orcie",base_url="http://127.0.0.1:7000/model/openai/v1",wire_api="responses",env_key="ORCIE_MODEL_KEY"}',
+      'mcp_servers.orcie={command="node",args=["/app/dist/mcp.js"],env={ORCIE_LOCAL_EXEC="1",ORCIE_EXEC_REAPER="/app/bin/exec-reaper",ORCIE_EXEC_CWD="/data",ORCIE_TOOL_URL="http://127.0.0.1:7000/tool",ORCIE_TURN_TOKEN="tooltoken"}}']));
+    expect(a.some((x) => /dangerously|bypass|full-auto|yolo/.test(x))).toBe(false);
+    expect(a.join(" ")).not.toContain("secret prompt"); // stdin only
+    expect(a.join(" ")).not.toContain("turnkey"); // the model key is in the env, never argv
+    expect(a.slice(-3)).toEqual(["-m", "gpt-5.5", "-"]);
+  });
+  it("resumes a session, and passes the profile as developer instructions, TOML-escaped", () => {
+    const a = codexArgs({ ...base, sessionId: "01a243a6-2402-7d51-9178-452ab9d65e96", system: 'line1\nsays "hi" \\ \u007f' });
+    expect(a.slice(-5)).toEqual(["-m", "gpt-5.5", "resume", "01a243a6-2402-7d51-9178-452ab9d65e96", "-"]);
+    expect(cfg(a)).toContain('developer_instructions="line1\\nsays \\"hi\\" \\\\ \\u007F"');
+  });
+  it("refuses a model that isn't approved, a bad session or profile, and a turn without the model tunnel (D46)", () => {
+    expect(() => codexArgs({ ...base, model: "gpt-6.2-sol" })).toThrow(/not approved/);
+    expect(() => codexArgs({ ...base, model: "x;rm" })).toThrow();
+    expect(() => codexArgs({ ...base, sessionId: "../x" })).toThrow(/session/);
+    expect(() => codexArgs({ ...base, system: "a\u0000b" })).toThrow(/system/);
+    const { modelAccess: _drop, ...noTunnel } = base;
+    expect(() => codexArgs(noTunnel)).toThrow(/model tunnel/);
+  });
+});
+
+describe("tomlString", () => {
+  it("escapes quotes, backslashes, control characters and DEL; replaces lone surrogates", () => {
+    expect(tomlString('a"b\\c\nd\te\u0001')).toBe('"a\\"b\\\\c\\nd\\te\\u0001"');
+    expect(tomlString("\u007f")).toBe('"\\u007F"');
+    expect(tomlString("x\uD800y\uDC00z")).toBe('"x�y�z"');
+    expect(tomlString("😀")).toBe('"😀"');
+  });
+});
+
+describe("codexEnv", () => {
+  it("keeps only the basics, Codex's home, the hook's port and token and the turn's model key; nothing else", () => {
+    const src = { PATH: "/bin", HOME: "/data", OPENAI_API_KEY: "sk-real", CODEX_API_KEY: "real", AGENT_TOKEN: "agent", ORCIE_EXEC_REAPER: "/r" };
+    expect(codexEnv(src, "/data/.codex", { port: 7000, token: "hooktok" }, access)).toEqual({ PATH: "/bin", HOME: "/data", CODEX_HOME: "/data/.codex", AGENT_PORT: "7000", ORCIE_HOOK_TOKEN: "hooktok", ORCIE_MODEL_KEY: "turnkey" });
+  });
+});
+
+describe("parseCodexLine (codex exec --json, 0.174, as captured)", () => {
+  it("maps session, text, MCP tool calls, file changes and usage; ignores the rest", () => {
+    const lines = [
+      '{"type":"thread.started","thread_id":"01a243a6-2402-7d51-9178-452ab9d65e96"}',
+      '{"type":"turn.started"}',
+      '{"type":"item.started","item":{"id":"item_0","type":"mcp_tool_call","server":"orcie","tool":"remember","arguments":{"text":"x"},"result":null,"error":null,"status":"in_progress"}}',
+      '{"type":"item.completed","item":{"id":"item_0","type":"mcp_tool_call","server":"orcie","tool":"remember","arguments":{"text":"x"},"result":{"content":[{"type":"text","text":"saved"}]},"error":null,"status":"completed"}}',
+      '{"type":"item.started","item":{"id":"item_1","type":"file_change","changes":[],"status":"in_progress"}}',
+      '{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"done"}}',
+      '{"type":"item.completed","item":{"id":"item_3","type":"reasoning","text":"thinking"}}',
+      '{"type":"turn.completed","usage":{"input_tokens":30,"cached_input_tokens":0,"output_tokens":15,"reasoning_output_tokens":0}}',
+    ];
+    expect(lines.flatMap(parseCodexLine)).toEqual([
+      { type: "session", id: "01a243a6-2402-7d51-9178-452ab9d65e96" }, { type: "tool", name: "mcp__orcie__remember", summary: "" },
+      { type: "tool", name: "apply_patch", summary: "" }, { type: "text", text: "done" }, { type: "usage", inputTokens: 30, outputTokens: 15 }]);
+  });
+  it("reports failures, and drops malformed names and sessions", () => {
+    expect(parseCodexLine('{"type":"turn.failed","error":{"message":"rate limited"}}')).toEqual([{ type: "error", message: "rate limited" }]);
+    expect(parseCodexLine('{"type":"error","message":"stream disconnected"}')).toEqual([{ type: "error", message: "stream disconnected" }]);
+    expect(parseCodexLine('{"type":"thread.started","thread_id":"../../etc"}')).toEqual([]);
+    expect(parseCodexLine('{"type":"item.started","item":{"type":"mcp_tool_call","server":"a b","tool":"x"}}')).toEqual([]);
+    expect(parseCodexLine("not json")).toEqual([]);
+  });
+});
+
+let dir: string | undefined;
+let mock: MockResponses | undefined;
+afterEach(async () => { if (dir) rmSync(dir, { recursive: true, force: true }); dir = undefined; await mock?.stop(); mock = undefined; });
+const collect = async (it: AsyncIterable<TurnLine>) => { const out: TurnLine[] = []; for await (const l of it) out.push(l); return out; };
+
+describe("createCodexRunner (a stand-in codex)", () => {
+  it("gives the CLI's pid to the service (kept by the sweep), the prompt on stdin, and maps its output", async () => {
+    dir = mkdtempSync(join(tmpdir(), "codex-runner-"));
+    const bin = join(dir, "codex"), seen = join(dir, "seen");
+    writeFileSync(bin, `#!/bin/sh\n{ echo "pid=$$"; echo "key=$ORCIE_MODEL_KEY"; echo "home=$CODEX_HOME"; echo "stdin=$(cat)"; } > '${seen}'\necho '{"type":"thread.started","thread_id":"t-1"}'\necho '{"type":"item.completed","item":{"type":"agent_message","text":"hi"}}'\n`);
+    chmodSync(bin, 0o755);
+    const pids: number[] = [];
+    const out = await collect(createCodexRunner({ bin, codexHome: "/h", env: { PATH: process.env["PATH"] ?? "" } })({ ...base, hook: { port: 7000, token: "h", onPid: (p) => pids.push(p) } }, new AbortController().signal));
+    expect(out).toEqual([{ type: "session", id: "t-1" }, { type: "text", text: "hi" }]);
+    const s = readFileSync(seen, "utf8");
+    expect(s).toContain(`pid=${pids[0]}`);
+    expect(s).toContain("key=turnkey");
+    expect(s).toContain("home=/h");
+    expect(s).toContain("stdin=secret prompt");
+  });
+  it("reports a non-zero exit as an error, with the last stderr line", async () => {
+    dir = mkdtempSync(join(tmpdir(), "codex-runner-"));
+    const bin = join(dir, "codex");
+    writeFileSync(bin, "#!/bin/sh\ncat >/dev/null\necho 'boom' >&2\nexit 3\n"); chmodSync(bin, 0o755);
+    const out = await collect(createCodexRunner({ bin, codexHome: "/h", env: {} })(base, new AbortController().signal));
+    expect(out).toEqual([{ type: "error", message: "codex exited with code 3: boom" }]);
+  });
+});
+
+// The real CLI, offline, through the tunnel's path shape: run where CODEX_BIN is set (codex-gate in CI).
+const CODEX = process.env["CODEX_BIN"];
+describe.runIf(!!CODEX && existsSync(CODEX))("createCodexRunner with the real Codex CLI against the mock", () => {
+  it("calls the model at <root>/openai/v1 with the turn's key, answers, and resumes the session", async () => {
+    dir = mkdtempSync(join(tmpdir(), "codex-runner-"));
+    mock = await startResponsesMock([{ text: "first" }, { text: "second" }]);
+    const root = mock.url.replace(/\/v1$/, "");
+    const run = createCodexRunner({ bin: CODEX!, codexHome: dir, cwd: dir, env: { PATH: process.env["PATH"] ?? "", HOME: dir } });
+    const input: RunInput = { prompt: "go", model: "gpt-5.5", modelAccess: { root, key: "turnkey" }, system: "PROFILE-MARKER" };
+    const one = await collect(run(input, new AbortController().signal));
+    const session = one.find((l) => l.type === "session");
+    expect(one.filter((l) => l.type === "text")).toEqual([{ type: "text", text: "first" }]);
+    expect(mock.requests[0]!.path).toBe("/openai/v1/responses");
+    expect(mock.requests[0]!.auth).toBe("Bearer turnkey");
+    expect(JSON.stringify(mock.requests[0]!.body)).toContain("PROFILE-MARKER");
+    expect(mock.other).toEqual([]); // no telemetry or other calls
+    const two = await collect(run({ ...input, prompt: "again", sessionId: (session as { id: string }).id }, new AbortController().signal));
+    expect(two.filter((l) => l.type === "text")).toEqual([{ type: "text", text: "second" }]);
+    expect(JSON.stringify(mock.requests[1]!.body)).toContain("first"); // the resumed history
+  }, 120_000);
+});

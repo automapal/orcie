@@ -15,7 +15,7 @@ export interface MockResponses {
   /** For Codex: -c model_providers.mock={name="mock",base_url="<url>",wire_api="responses",env_key="<any set env var>"}. */
   readonly url: string;
   /** Every request, in order: path and parsed JSON body (undefined when the body wasn't JSON). */
-  readonly requests: Array<{ path: string; body: Record<string, unknown> | undefined }>;
+  readonly requests: Array<{ path: string; body: Record<string, unknown> | undefined; auth?: string | undefined }>;
   /** Any request that wasn't a model call (a catch-all for telemetry and other outbound calls). */
   readonly other: string[];
   stop(): Promise<void>;
@@ -32,7 +32,7 @@ export async function startResponsesMock(script: readonly MockStep[]): Promise<M
       if (!(req.method === "POST" && path.endsWith("/responses"))) { other.push(`${req.method} ${path}`); res.writeHead(404); res.end(); return; }
       let body: Record<string, unknown> | undefined;
       try { body = JSON.parse(raw) as Record<string, unknown>; } catch { body = undefined; }
-      requests.push({ path, body });
+      requests.push({ path, body, auth: req.headers.authorization });
       const step = script[Math.min(n++, script.length - 1)] ?? { text: "done" };
       const session = [...raw.matchAll(/session ID (\d+)/g)].pop()?.[1] ?? "0";
       const id = `resp_${n}`;

@@ -1,0 +1,115 @@
+// The Codex runner (row P, P1): `codex exec --json`, headless, behind the same turn stream, hooks, sweep and model tunnel
+// as the Claude runner. Everything that decides what Codex may do is on this command line or in the image's config, never in
+// anything the model can influence: the prompt goes through stdin, the profile is the owner's text.
+import { spawn } from "node:child_process";
+import { MCP_SERVER_PATH, validModel, validSession, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+const NAME = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * Built-in features switched off (the 0.174 spike, docs ARCHITECTURE row P). `shell_tool` takes away `exec_command` and
+ * `write_stdin` (the confirmed hook bypass); one-shot commands come from our MCP `exec` tool instead.
+ */
+export const CODEX_DISABLED_FEATURES: readonly string[] = ["shell_tool", "multi_agent", "view_image", "apps", "plugins", "browser_use", "computer_use", "in_app_browser", "image_generation", "goals"];
+/** P1 starts with this model only: every other current model is code-mode-only, which needs its own review. */
+export const CODEX_MODELS: readonly string[] = ["gpt-5.5"];
+
+/**
+ * A TOML basic string. JSON's escapes are TOML's, except that TOML also refuses a raw DEL and has no lone surrogates: DEL
+ * is escaped, a lone surrogate becomes U+FFFD.
+ */
+export function tomlString(s: string): string {
+  const fixed = s.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "�");
+  return JSON.stringify(fixed).replace(/\u007f/g, "\\u007F");
+}
+
+/** Arguments for one turn. Throws on anything malformed, and without the model tunnel (D46: no key ever enters the container). */
+export function codexArgs(input: RunInput, opts: { reaper?: string | undefined; execCwd?: string | undefined } = {}): string[] {
+  if (!validModel(input.model) || !CODEX_MODELS.includes(input.model)) throw new Error("model not approved for the Codex runner");
+  if (input.sessionId !== undefined && !validSession(input.sessionId)) throw new Error("invalid session");
+  if (input.system !== undefined && !validSystem(input.system)) throw new Error("invalid system text");
+  if (!input.modelAccess) throw new Error("the Codex runner needs the model tunnel");
+  const c = (kv: string) => ["-c", kv];
+  const mcpEnv: Record<string, string> = { ORCIE_LOCAL_EXEC: "1", ...(opts.reaper ? { ORCIE_EXEC_REAPER: opts.reaper } : {}), ...(opts.execCwd ? { ORCIE_EXEC_CWD: opts.execCwd } : {}),
+    ...(input.tools ? { ORCIE_TOOL_URL: input.tools.url, ORCIE_TURN_TOKEN: input.tools.token } : {}) };
+  const env = Object.entries(mcpEnv).map(([k, v]) => `${k}=${tomlString(v)}`).join(",");
+  return ["exec", "--json", "--skip-git-repo-check", "--ignore-user-config",
+    // Row P: Codex's own sandbox can't start under Docker's default seccomp, so the hardened container is the boundary and the
+    // mode is fixed here. The PreToolUse hook (image config, pre-trusted) decides every call; nothing asks a person.
+    "-s", "danger-full-access", ...c('approval_policy="never"'),
+    ...CODEX_DISABLED_FEATURES.flatMap((f) => ["--disable", f]),
+    ...c('web_search="disabled"'), ...c("analytics.enabled=false"),
+    // D46: the model is reached only through this turn's tunnel, with the turn's model key.
+    ...c('model_provider="orcie"'),
+    ...c(`model_providers.orcie={name="orcie",base_url=${tomlString(`${input.modelAccess.root}/openai/v1`)},wire_api="responses",env_key="ORCIE_MODEL_KEY"}`),
+    ...c(`mcp_servers.orcie={command="node",args=[${tomlString(MCP_SERVER_PATH)}],env={${env}}}`),
+    ...(input.system !== undefined ? c(`developer_instructions=${tomlString(input.system)}`) : []),
+    "-m", input.model,
+    ...(input.sessionId ? ["resume", input.sessionId] : []),
+    "-"]; // the prompt, from stdin
+}
+
+/** The CLI's environment: no provider key (D46), the turn's model key, the hook's port and token, Codex's home. */
+export function codexEnv(src: NodeJS.ProcessEnv, codexHome: string, hook?: HookAccess, model?: ModelAccess): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const k of ["PATH", "HOME", "LANG", "TERM"]) if (src[k] !== undefined) env[k] = src[k];
+  env["CODEX_HOME"] = codexHome;
+  if (hook) { env["AGENT_PORT"] = String(hook.port); env["ORCIE_HOOK_TOKEN"] = hook.token; }
+  if (model) env["ORCIE_MODEL_KEY"] = model.key;
+  return env;
+}
+
+/** Maps one line of `codex exec --json` (0.174) to turn lines. Unknown shapes give nothing. */
+export function parseCodexLine(line: string): TurnLine[] {
+  let j: unknown;
+  try { j = JSON.parse(line); } catch { return []; }
+  if (!isObj(j)) return [];
+  const t = j["type"];
+  if (t === "thread.started") return validSession(j["thread_id"]) ? [{ type: "session", id: j["thread_id"] }] : [];
+  if (t === "turn.completed") return isObj(j["usage"]) ? [{ type: "usage", inputTokens: num(j["usage"]["input_tokens"]), outputTokens: num(j["usage"]["output_tokens"]) }] : [];
+  if (t === "turn.failed") return [{ type: "error", message: isObj(j["error"]) && typeof j["error"]["message"] === "string" ? j["error"]["message"].slice(0, 500) : "turn failed" }];
+  if (t === "error") return [{ type: "error", message: typeof j["message"] === "string" ? j["message"].slice(0, 500) : "turn failed" }];
+  const item = j["item"];
+  if (!isObj(item)) return [];
+  if (t === "item.completed" && item["type"] === "agent_message") return typeof item["text"] === "string" && item["text"] !== "" ? [{ type: "text", text: item["text"] }] : [];
+  if (t === "item.started" && item["type"] === "mcp_tool_call" && typeof item["server"] === "string" && NAME.test(item["server"]) && typeof item["tool"] === "string" && NAME.test(item["tool"]))
+    return [{ type: "tool", name: `mcp__${item["server"]}__${item["tool"]}`, summary: "" }];
+  if (t === "item.started" && item["type"] === "file_change") return [{ type: "tool", name: "apply_patch", summary: "" }];
+  return [];
+}
+
+/**
+ * `codexHome` is Codex's state directory (sessions, and the image's pre-trusted hook config); `reaper` and `execCwd` go to the
+ * MCP server's exec tool. Like the Claude runner, the CLI's pid goes to the service (`hook.onPid`), so the end-of-turn sweep
+ * spares a Codex CLI whose turn is still running.
+ */
+export function createCodexRunner(opts: { bin?: string; cwd?: string; codexHome: string; reaper?: string; env?: NodeJS.ProcessEnv }): Runner {
+  return async function* (input, signal) {
+    const child = spawn(opts.bin ?? "codex", codexArgs(input, { reaper: opts.reaper, execCwd: opts.cwd }), { cwd: opts.cwd, env: codexEnv(opts.env ?? process.env, opts.codexHome, input.hook, input.modelAccess), stdio: ["pipe", "pipe", "pipe"] });
+    if (child.pid !== undefined) input.hook?.onPid?.(child.pid);
+    const kill = () => child.kill("SIGTERM");
+    signal.addEventListener("abort", kill, { once: true });
+    child.stdin.end(input.prompt);
+    let stderr = "";
+    child.stderr.on("data", (d: Buffer) => { stderr = (stderr + d.toString()).slice(-2000); });
+    const exited = new Promise<number>((res) => child.on("close", (c) => res(c ?? 1)));
+    let buf = "";
+    let failed = false;
+    const lines = function* (line: string) { for (const l of parseCodexLine(line)) { if (l.type === "error") failed = true; yield l; } };
+    try {
+      for await (const chunk of child.stdout) {
+        buf += (chunk as Buffer).toString();
+        let nl: number;
+        while ((nl = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, nl); buf = buf.slice(nl + 1); yield* lines(line); }
+      }
+      if (buf.trim()) yield* lines(buf);
+      const code = await exited;
+      if (code !== 0 && !failed && !signal.aborted) yield { type: "error", message: `codex exited with code ${code}${stderr ? `: ${stderr.trim().split("\n").pop()}` : ""}` };
+    } finally {
+      signal.removeEventListener("abort", kill);
+      kill();
+    }
+  };
+}

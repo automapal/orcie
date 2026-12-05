@@ -97,7 +97,8 @@ export interface ToolAccess { url: string; token: string }
  */
 export interface HookAccess { port: number; token: string; onPid?: (pid: number) => void; onToolResult?: (id: string) => void }
 /** D46: where the CLI sends its model calls (the agent service's tunnel) and the per-turn key it uses there. Never a real key. */
-export interface ModelAccess { baseUrl: string; key: string }
+/** D46: the turn's model tunnel. `root` is http://127.0.0.1:<port>/model; each runner adds its provider (/anthropic, /openai). */
+export interface ModelAccess { root: string; key: string }
 export interface RunInput { prompt: string; model: string; sessionId?: string | undefined; tools?: ToolAccess | undefined; system?: string | undefined; web?: boolean | undefined; browser?: boolean | undefined; hook?: HookAccess | undefined; modelAccess?: ModelAccess | undefined }
 
 /** Whether the hook may allow this tool in a turn (the same list the CLI gets; D39 adds the holds-a-secret rules with V). */
@@ -127,7 +128,7 @@ export function claudeEnv(src: NodeJS.ProcessEnv, hook?: HookAccess, model?: Mod
   const env: NodeJS.ProcessEnv = {};
   for (const k of ["PATH", "HOME", "LANG", "TERM"]) if (src[k] !== undefined) env[k] = src[k];
   if (hook) { env["AGENT_PORT"] = String(hook.port); env["ORCIE_HOOK_TOKEN"] = hook.token; }
-  if (model) { env["ANTHROPIC_BASE_URL"] = model.baseUrl; env["ANTHROPIC_API_KEY"] = model.key; }
+  if (model) { env["ANTHROPIC_BASE_URL"] = `${model.root}/anthropic`; env["ANTHROPIC_API_KEY"] = model.key; }
   return env;
 }
 

@@ -161,6 +161,13 @@ jobs:
           npx vitest run test/codex-mock --reporter=verbose 2>&1 | tee /tmp/codex-gate.log
           test "${PIPESTATUS[0]}" -eq 0 || exit 1
           if grep -qiE "skipped|todo" /tmp/codex-gate.log; then echo "a Codex gate case was skipped" >&2; exit 1; fi
+      - name: The Codex runner against the real pinned CLI (tunnel path, turn key, resume), never skip
+        working-directory: packages/agent
+        run: |
+          npx vitest run test/codex.test.ts --reporter=verbose 2>&1 | tee /tmp/codex-runner.log
+          test "${PIPESTATUS[0]}" -eq 0 || exit 1
+          grep -q "with the real Codex CLI against the mock" /tmp/codex-runner.log || { echo "the real-CLI case did not run" >&2; exit 1; }
+          if grep -qiE "skipped" /tmp/codex-runner.log; then echo "a Codex runner case was skipped" >&2; exit 1; fi
       - name: exec-reaper, nothing an exec call starts outlives it (setsid, double fork, fork loop), never skip
         working-directory: packages/agent
         run: |

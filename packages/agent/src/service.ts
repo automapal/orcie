@@ -130,7 +130,7 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
     const ht = { web: b["web"] === true, browser: b["web"] === true && b["browser"] === true, inFlight: new Set<string>() };
     hookTurns.set(hookToken, ht);
     const modelKey = opts.port !== undefined ? tunnel.open(mine.emit) : undefined;
-    const modelAccess = modelKey ? { baseUrl: `http://127.0.0.1:${opts.port}/model/anthropic`, key: modelKey } : undefined;
+    const modelAccess = modelKey ? { root: `http://127.0.0.1:${opts.port}/model`, key: modelKey } : undefined;
     const hook = opts.port !== undefined ? { port: opts.port, token: hookToken, onPid: (pid: number) => { cliPids.set(hookToken, pid); }, onToolResult: (id: string) => { ht.inFlight.delete(id); } } : undefined;
     try {
       const tools = opts.toolUrl ? { url: opts.toolUrl, token: turnToken } : undefined;

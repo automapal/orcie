@@ -40,7 +40,7 @@ async function agentWith(calls: Array<Call | Call[]>, opts: { onFirstChunk?: (i:
   let svcPort = 0;
   const runner: Runner = async function* (input) {
     const m = input.modelAccess!;
-    const base = m.baseUrl.replace("127.0.0.1:7000/", `127.0.0.1:${svcPort}/`);
+    const base = `${m.root}/anthropic`.replace("127.0.0.1:7000/", `127.0.0.1:${svcPort}/`);
     const one = async (c: Call, i: number) => {
       const r = await fetch(`${base}${c.path}`, { method: c.method ?? "POST", headers: { "x-api-key": m.key, "content-type": "application/json", ...(c.headers ?? {}) }, ...(c.method === "GET" ? {} : { body: c.body ?? MSG() }) });
       let text = "";

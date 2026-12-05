@@ -38,7 +38,7 @@ async function turn(base: string, onCall: (l: Record<string, unknown>) => Promis
 }
 const auth = { authorization: `Bearer ${TOKEN}` };
 /** The service was made with port 1 (it only builds the URL from it); point the URL at where it really listens. */
-const tunnelUrl = (m: { baseUrl: string }) => m.baseUrl.replace("127.0.0.1:1/", `127.0.0.1:${(server!.address() as AddressInfo).port}/`);
+const tunnelUrl = (m: { root: string }) => `${m.root}/anthropic`.replace("127.0.0.1:1/", `127.0.0.1:${(server!.address() as AddressInfo).port}/`);
 
 describe("D46 model tunnel, agent service side", () => {
   it("a CLI call goes out on the turn's stream; the server pulls the body and streams the answer back", async () => {
