@@ -1,9 +1,9 @@
-# CI on every push to main and every pull request (D17, D26): the enforcing control.
+# Automatic GitHub Actions runs are OFF (owner, D50): no GitHub feature that costs money while the repo is private.
+# The same checks run locally with `npm run ci` before every push. Do not start this workflow by hand;
+# turn the push and pull_request triggers back on only when the repo is public (free runners) or the owner says so.
 name: ci
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
   actions: read
