@@ -156,6 +156,27 @@ describe.runIf(!!CODEX && existsSync(CODEX))("createCodexRunner with the real Co
     expect([...types]).toEqual(expect.arrayContaining(["message", "tool_search_call", "tool_search_output", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output"]));
     expect(mock.other).toEqual([]);
   }, 180_000);
+  // Lead on PR #16: no outbound connection except the tunnel. Measured with 0.174: with plugins on, Codex syncs its curated
+  // plugins from github.com/openai/plugins (git, with a zip fallback) and calls api.github.com and chatgpt.com at start-up; the
+  // runner's flags turn that off. Every connect() of the CLI and its children (the MCP server included) is traced: only
+  // loopback (the tunnel and the agent service) and local sockets are allowed. Runs where CODEX_STRACE names strace (codex-gate).
+  it.runIf(!!process.env["CODEX_STRACE"])("connects nowhere but loopback: no plugin sync, no DNS, no telemetry (strace, every child)", async () => {
+    dir = mkdtempSync(join(tmpdir(), "codex-runner-"));
+    mock = await startResponsesMock([{ search: "remember" }, { call: { name: "remember", namespace: "mcp__orcie", args: { text: "x" } } }, { text: "done" }]);
+    const root = mock.url.replace(/\/v1$/, "");
+    const trace = join(dir, "connect.trace"), wrap = join(dir, "codex-traced");
+    writeFileSync(wrap, `#!/bin/sh\nexec ${JSON.stringify(process.env["CODEX_STRACE"])} -f -qq -e trace=connect -o ${JSON.stringify(trace)} ${JSON.stringify(CODEX)} "$@"\n`);
+    chmodSync(wrap, 0o755);
+    const run = createCodexRunner({ bin: wrap, codexHome: dir, cwd: dir, env: { PATH: process.env["PATH"] ?? "", HOME: dir } });
+    const lines = await collect(run({ prompt: "go", model: "gpt-5.5", modelAccess: { root, key: "turnkey" }, tools: { url: "http://127.0.0.1:9/tool", token: "t" } }, new AbortController().signal));
+    expect(lines.filter((l) => l.type === "text")).toEqual([{ type: "text", text: "done" }]);
+    await new Promise((r) => setTimeout(r, 5000)); // anything Codex starts in the background has time to try
+    const calls = readFileSync(trace, "utf8").split("\n").filter((l) => l.includes("connect("));
+    expect(calls.some((l) => l.includes(`htons(${new URL(mock!.url).port})`)), "the tunnel was traced").toBe(true);
+    const outbound = calls.filter((l) => /AF_INET6?/.test(l) && !/inet_addr\("127\.0\.0\.1"\)|inet_pton\(AF_INET6, "::1"/.test(l));
+    expect(outbound).toEqual([]);
+    expect(existsSync(join(dir, ".tmp", "plugins"))).toBe(false);
+  }, 180_000);
   // Entry cases (qa-security on 8072b9e): the agent can write its own workspace and Codex's home (sessions live there), so a
   // config it plants in either must change nothing. Measured with 0.174: --ignore-user-config skips $CODEX_HOME/config.toml,
   // including its trust entries, so a project's .codex/config.toml is never trusted, even in a git repo the home marks trusted.

@@ -8,7 +8,8 @@ import { PROVIDERS } from "../../../contract/src/providers.js";
 import { offeredTools, startResponsesMock, toolOutputs, type MockResponses } from "./responses-mock.js";
 
 let mock: MockResponses | undefined; let dir = "";
-// Codex may still be writing its background plugin clone when a case ends (ENOTEMPTY in CI): retry the removal.
+// Plugins are off in every case (as in the runner): with them on, Codex syncs its curated plugins from GitHub at start-up and
+// was still writing that clone when a case ended (ENOTEMPTY in CI, PR #16). The retry stays as a guard.
 afterEach(async () => { await mock?.stop(); mock = undefined; if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); dir = ""; });
 
 describe("Responses mock (P1 harness)", () => {
@@ -56,7 +57,7 @@ describe.runIf(REQUIRED || (!!CODEX && existsSync(CODEX)))("Codex CLI against th
     // Async: the mock runs in this process, so a synchronous exec would block it.
     await new Promise<void>((done) => {
       const child = execFile(CODEX!, ["exec", "--json", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--dangerously-bypass-hook-trust",
-        "-s", "danger-full-access", "-c", 'approval_policy="never"', "-c", 'model_provider="mock"',
+        "-s", "danger-full-access", "-c", 'approval_policy="never"', "--disable", "plugins", "-c", 'model_provider="mock"',
         "-c", `model_providers.mock={name="mock",base_url="${mock!.url}",wire_api="responses",env_key="MOCK_KEY"}`, "-m", model, "go"],
       { cwd: work, env: { ...process.env, CODEX_HOME: home, MOCK_KEY: "x" }, timeout: 60_000 }, () => done()); // the exit code isn't what this checks
       child.stdin?.end();
@@ -80,7 +81,7 @@ echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"
     mock = await startResponsesMock([{ custom: { name: "apply_patch", input: "*** Begin Patch\n*** Add File: patched.txt\n+hello\n*** End Patch\n" } }, { text: "after" }]);
     await new Promise<void>((done) => {
       const child = execFile(CODEX!, ["exec", "--json", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--dangerously-bypass-hook-trust",
-        "-s", "danger-full-access", "-c", 'approval_policy="never"', "--disable", "shell_tool", "-c", 'model_provider="mock"',
+        "-s", "danger-full-access", "-c", 'approval_policy="never"', "--disable", "plugins", "--disable", "shell_tool", "-c", 'model_provider="mock"',
         "-c", `model_providers.mock={name="mock",base_url="${mock!.url}",wire_api="responses",env_key="MOCK_KEY"}`, "-m", model, "go"],
       { cwd: work, env: { ...process.env, CODEX_HOME: home, MOCK_KEY: "x" }, timeout: 60_000 }, () => done());
       child.stdin?.end();
@@ -114,7 +115,7 @@ createInterface({ input: process.stdin }).on("line", (l) => { let m; try { m = J
     mock = await startResponsesMock([{ search: "run command" }, { call: { name: "run", namespace: "mcp__orcie", args: { command: "id" } } }, { text: "after" }]);
     await new Promise<void>((done) => {
       const child = execFile(CODEX!, ["exec", "--json", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--dangerously-bypass-hook-trust",
-        "-s", "danger-full-access", "-c", 'approval_policy="never"', "--disable", "shell_tool",
+        "-s", "danger-full-access", "-c", 'approval_policy="never"', "--disable", "plugins", "--disable", "shell_tool",
         "-c", `mcp_servers.orcie={command="node",args=[${JSON.stringify(server)}]}`, "-c", 'model_provider="mock"',
         "-c", `model_providers.mock={name="mock",base_url="${mock!.url}",wire_api="responses",env_key="MOCK_KEY"}`, "-m", model, "go"],
       { cwd: work, env: { ...process.env, CODEX_HOME: home, MOCK_KEY: "x" }, timeout: 60_000 }, () => done());
