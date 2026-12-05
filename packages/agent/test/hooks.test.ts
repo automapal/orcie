@@ -1,8 +1,8 @@
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { claudeArgs, claudeEnv, toolAllowed, toolResultIds, type Runner, type HookAccess } from "../src/claude.js";
-import { codexToolAllowed } from "../src/codex.js";
+import { claudeArgs, claudeEnv, createClaudeRunner, toolAllowed, toolResultIds, type Runner, type TurnFn, withDecide, type HookAccess } from "../src/claude.js";
+import { codexToolAllowed, createCodexRunner } from "../src/codex.js";
 import { createAgentService } from "../src/service.js";
 import { pidsToKill } from "../src/sweep.js";
 
@@ -57,7 +57,7 @@ describe("D39 hook endpoints on the agent service", () => {
   function holdingRunner() {
     let hook!: HookAccess; let release!: () => void;
     const ready = new Promise<void>((r) => { (holdingRunner as any).r = r; });
-    const runner: Runner = async function* (i) {
+    const runner: TurnFn = async function* (i) {
       hook = i.hook!; hook.onPid?.(4242);
       (holdingRunner as any).r();
       await new Promise<void>((r) => (release = r));
@@ -65,8 +65,8 @@ describe("D39 hook endpoints on the agent service", () => {
     };
     return { runner, ready, hook: () => hook, release: () => release() };
   }
-  async function start(runner: Runner, decide?: (tool: string, web: boolean, browser: boolean) => boolean) {
-    server = createAgentService({ token: TOKEN, runner, port: 1, sweep: (keep) => swept.push(keep), ...(decide ? { decide } : {}) });
+  async function start(runner: TurnFn, decide?: (tool: string, web: boolean, browser: boolean) => boolean) {
+    server = createAgentService({ token: TOKEN, runner: withDecide(runner, decide ?? toolAllowed), port: 1, sweep: (keep) => swept.push(keep) });
     server.listen(0, "127.0.0.1"); await once(server, "listening");
     return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   }
@@ -91,6 +91,15 @@ describe("D39 hook endpoints on the agent service", () => {
     expect(swept.at(-1)).toEqual([]); // that turn's CLI is no longer spared
     expect((await hookCall(url, "/decide", tok, { tool: "Bash" })).status).toBe(401); // the token dies with the turn
   });
+  it("the tool rule comes only from the runner (lead on 9f58cc3): each runner carries its own, and the service has no default", () => {
+    expect(createClaudeRunner().decide).toBe(toolAllowed);
+    expect(createCodexRunner({ codexHome: "/nowhere" }).decide).toBe(codexToolAllowed);
+    expect(createCodexRunner({ codexHome: "/nowhere" }).decide("Bash", true, true)).toBe(false); // Codex's own shell, under any setting
+    const bare = (async function* () { /* no rule */ }) as unknown as Runner;
+    expect(() => createAgentService({ token: TOKEN, runner: bare })).toThrow(/no tool rule/);
+    // @ts-expect-error: there is no separate decide option to pair a runner with another list
+    createAgentService({ token: TOKEN, runner: createCodexRunner({ codexHome: "/nowhere" }), decide: toolAllowed }).close();
+  });
   it("a Claude agent is never allowed the Codex exec tool", async () => {
     const h = holdingRunner();
     const url = await start(h.runner);
@@ -101,7 +110,7 @@ describe("D39 hook endpoints on the agent service", () => {
   });
   it("a Codex agent (decide = codexToolAllowed): exec and the platform tools; not Bash (Codex's own shell), apply_patch, web or browser tools", async () => {
     const h = holdingRunner();
-    const url = await start(h.runner, codexToolAllowed);
+    const url = await start(h.runner, createCodexRunner({ codexHome: "/nowhere" }).decide); // the rule comes from the Codex runner itself
     const t = turn(url, { prompt: "x", model: "gpt-5.5", web: true, browser: true });
     await h.ready;
     const tok = h.hook().token;

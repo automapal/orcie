@@ -117,7 +117,15 @@ export function toolResultIds(line: string): string[] {
 /** The framed profile from the platform (spec 02.3): text only, bounded, no NUL. */
 export const SYSTEM_MAX = 8000;
 export const validSystem = (s: unknown): s is string => typeof s === "string" && s.length > 0 && s.length <= SYSTEM_MAX && !s.includes("\u0000");
-export type Runner = (input: RunInput, signal: AbortSignal) => AsyncIterable<TurnLine>;
+/** The hook's tool rule: whether a tool may run in a turn with this web and browser setting. */
+export type Decide = (tool: string, web: boolean, browser: boolean) => boolean;
+export type TurnFn = (input: RunInput, signal: AbortSignal) => AsyncIterable<TurnLine>;
+/**
+ * A runner is its turn function and its own tool rule (lead on 9f58cc3): the service takes the rule from the runner it is
+ * given, never a default, so a Codex runner can't end up with Claude's list (which allows `Bash`, Codex's own shell).
+ */
+export type Runner = TurnFn & { readonly decide: Decide };
+export const withDecide = (fn: TurnFn, decide: Decide): Runner => Object.assign(fn, { decide });
 
 /**
  * The environment the CLI gets: PATH, HOME, LANG and TERM, the hook's port and per-turn token, and (D46) the tunnel's base URL
@@ -155,7 +163,7 @@ export function claudeArgs(input: RunInput): string[] {
 
 /** `extraArgs` is for the local hook test only (it passes `--settings`, as it cannot write managed settings); main.ts never sets it. */
 export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: NodeJS.ProcessEnv; extraArgs?: readonly string[] } = {}): Runner {
-  return async function* (input, signal) {
+  return withDecide(async function* (input, signal) {
     const child = spawn(opts.bin ?? "claude", [...claudeArgs(input), ...(opts.extraArgs ?? [])], { cwd: opts.cwd, env: claudeEnv(opts.env ?? process.env, input.hook, input.modelAccess), stdio: ["pipe", "pipe", "pipe"] });
     if (child.pid !== undefined) input.hook?.onPid?.(child.pid);
     const kill = () => child.kill("SIGTERM");
@@ -183,5 +191,5 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
       signal.removeEventListener("abort", kill);
       kill();
     }
-  };
+  }, toolAllowed);
 }

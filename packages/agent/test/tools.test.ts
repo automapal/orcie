@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, afterAll, describe, expect, it } from "vitest";
-import { ALLOWED_TOOLS, BROWSER_HELP_TOOL, claudeArgs, type Runner } from "../src/claude.js";
+import { ALLOWED_TOOLS, BROWSER_HELP_TOOL, claudeArgs, toolAllowed, type TurnFn, withDecide } from "../src/claude.js";
 import { createAgentService } from "../src/service.js";
 import { TOOLS } from "../src/tools.js";
 
@@ -34,12 +34,12 @@ describe("tool catalogue", () => {
 describe("tool calls through the service", () => {
   let server: ReturnType<typeof createAgentService> | undefined;
   afterEach(() => { server?.close(); server = undefined; });
-  async function start(runner: Runner, extra: { toolTimeoutMs?: number } = {}) {
-    server = createAgentService({ token: TOKEN, runner, toolUrl: "http://127.0.0.1:1/tool", ...extra }); server.listen(0, "127.0.0.1"); await once(server, "listening");
+  async function start(runner: TurnFn, extra: { toolTimeoutMs?: number } = {}) {
+    server = createAgentService({ token: TOKEN, runner: withDecide(runner, toolAllowed), toolUrl: "http://127.0.0.1:1/tool", ...extra }); server.listen(0, "127.0.0.1"); await once(server, "listening");
     return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   }
   // A runner that behaves like the MCP process: it calls /tool with the turn token it was given, then reports the answer.
-  const toolRunner = (url: () => string): Runner => async function* (input) {
+  const toolRunner = (url: () => string): TurnFn => async function* (input) {
     yield { type: "text", text: "calling" };
     const r = await fetch(`${url()}/tool`, { method: "POST", headers: { Authorization: `Bearer ${input.tools!.token}`, "Content-Type": "application/json" }, body: JSON.stringify({ name: "remember", args: { text: "x" } }) });
     yield { type: "text", text: `answer: ${JSON.stringify(await r.json())}` };
@@ -104,8 +104,8 @@ describe("mcp server process", () => {
 describe("queued turns (F6)", () => {
   let server: ReturnType<typeof createAgentService> | undefined;
   afterEach(() => { server?.close(); server?.closeAllConnections(); server = undefined; });
-  async function start(runner: Runner, o: { maxTurns: number; maxQueued?: number }) {
-    server = createAgentService({ token: TOKEN, runner, ...o }); server.listen(0, "127.0.0.1"); await once(server, "listening");
+  async function start(runner: TurnFn, o: { maxTurns: number; maxQueued?: number }) {
+    server = createAgentService({ token: TOKEN, runner: withDecide(runner, toolAllowed), ...o }); server.listen(0, "127.0.0.1"); await once(server, "listening");
     return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   }
   const turn = (url: string, prompt: string, signal?: AbortSignal) => fetch(`${url}/turn`, { method: "POST", headers: auth, signal, body: JSON.stringify({ prompt, model: "m" }) });

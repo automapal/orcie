@@ -2,7 +2,7 @@
 // as the Claude runner. Everything that decides what Codex may do is on this command line or in the image's config, never in
 // anything the model can influence: the prompt goes through stdin, the profile is the owner's text.
 import { spawn } from "node:child_process";
-import { ALLOWED_TOOLS, MCP_SERVER_PATH, validModel, validSession, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
+import { ALLOWED_TOOLS, MCP_SERVER_PATH, withDecide, validModel, validSession, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -95,7 +95,7 @@ export function parseCodexLine(line: string): TurnLine[] {
  * spares a Codex CLI whose turn is still running.
  */
 export function createCodexRunner(opts: { bin?: string; cwd?: string; codexHome: string; reaper?: string; env?: NodeJS.ProcessEnv }): Runner {
-  return async function* (input, signal) {
+  return withDecide(async function* (input, signal) {
     const child = spawn(opts.bin ?? "codex", codexArgs(input, { reaper: opts.reaper, execCwd: opts.cwd }), { cwd: opts.cwd, env: codexEnv(opts.env ?? process.env, opts.codexHome, input.hook, input.modelAccess), stdio: ["pipe", "pipe", "pipe"] });
     if (child.pid !== undefined) input.hook?.onPid?.(child.pid);
     const kill = () => child.kill("SIGTERM");
@@ -120,5 +120,5 @@ export function createCodexRunner(opts: { bin?: string; cwd?: string; codexHome:
       signal.removeEventListener("abort", kill);
       kill();
     }
-  };
+  }, codexToolAllowed);
 }

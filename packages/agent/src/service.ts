@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { timingSafeEqual, createHash, randomBytes } from "node:crypto";
-import { toolAllowed, validModel, validSession, validSystem, type Runner } from "./claude.js";
+import { validModel, validSession, validSystem, type Runner } from "./claude.js";
 import { createModelTunnel } from "./model-tunnel.js";
 
 const MAX_BODY = 1024 * 1024;
@@ -31,11 +31,10 @@ function readBody(req: IncomingMessage, max = MAX_BODY): Promise<string | undefi
  * `port` turns on the hook endpoints (/decide, /posttool) and passes the hook its per-turn token. `sweep` runs at the end of every
  * turn with the pids of the CLIs still running (D39 rule 4); main.ts gives it only inside the container.
  */
-/**
- * `decide` is the hook's tool rule for this runner: `toolAllowed` (Claude) by default, `codexToolAllowed` for the Codex runner.
- */
-export function createAgentService(opts: { decide?: (tool: string, web: boolean, browser: boolean) => boolean; token: string; runner: Runner; toolUrl?: string; toolTimeoutMs?: number; maxTurns?: number; maxQueued?: number; port?: number; sweep?: (keep: number[]) => void }): Server {
+/** The hook's tool rule is the runner's own (`runner.decide`); there is no default. */
+export function createAgentService(opts: { token: string; runner: Runner; toolUrl?: string; toolTimeoutMs?: number; maxTurns?: number; maxQueued?: number; port?: number; sweep?: (keep: number[]) => void }): Server {
   if (opts.token.length < 16) throw new Error("agent token too short");
+  if (typeof opts.runner.decide !== "function") throw new Error("the runner has no tool rule");
   let active = 0;
   const maxTurns = opts.maxTurns ?? MAX_TURNS, maxQueued = opts.maxQueued ?? MAX_QUEUED;
   // Turns beyond the running limit wait their turn in arrival order instead of being refused (F6); a caller that goes away leaves the queue.
@@ -86,7 +85,7 @@ export function createAgentService(opts: { decide?: (tool: string, web: boolean,
       const id = typeof b["id"] === "string" && b["id"].length <= 200 ? b["id"] : undefined;
       if (path === "/posttool") { if (id) ht.inFlight.delete(id); return json(200, { ok: true }); }
       if (typeof b["tool"] !== "string") return json(400, { error: "bad request" });
-      if (!(opts.decide ?? toolAllowed)(b["tool"], ht.web, ht.browser)) return json(200, { allow: false, reason: `${b["tool"].slice(0, 80)} is not allowed for this agent` });
+      if (!opts.runner.decide(b["tool"], ht.web, ht.browser)) return json(200, { allow: false, reason: `${b["tool"].slice(0, 80)} is not allowed for this agent` });
       if (id) ht.inFlight.add(id);
       return json(200, { allow: true });
     }

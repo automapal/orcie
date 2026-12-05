@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { ALLOWED_TOOLS, claudeArgs, toolAllowed, claudeEnv, parseClaudeLine, validModel, validSession, type Runner, type TurnLine } from "../src/claude.js";
+import { ALLOWED_TOOLS, claudeArgs, toolAllowed, claudeEnv, parseClaudeLine, validModel, validSession, type TurnFn, withDecide, type TurnLine } from "../src/claude.js";
 import { createAgentService, tokenMatches } from "../src/service.js";
 
 const TOKEN = "t".repeat(32);
@@ -104,13 +104,13 @@ describe("claude invocation", () => {
 describe("agent service", () => {
   let server: ReturnType<typeof createAgentService> | undefined;
   afterEach(() => { server?.close(); server = undefined; });
-  async function start(runner: Runner) {
-    server = createAgentService({ token: TOKEN, runner }); server.listen(0, "127.0.0.1"); await once(server, "listening");
+  async function start(runner: TurnFn) {
+    server = createAgentService({ token: TOKEN, runner: withDecide(runner, toolAllowed) }); server.listen(0, "127.0.0.1"); await once(server, "listening");
     return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   }
   const post = (url: string, body: unknown, headers: Record<string, string> = { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }) =>
     fetch(`${url}/turn`, { method: "POST", headers, body: typeof body === "string" ? body : JSON.stringify(body) });
-  const echo: Runner = async function* (i) { yield { type: "session", id: i.sessionId ?? "new-1" }; yield { type: "text", text: `echo: ${i.prompt}` }; };
+  const echo: TurnFn = async function* (i) { yield { type: "session", id: i.sessionId ?? "new-1" }; yield { type: "text", text: `echo: ${i.prompt}` }; };
 
   it("answers health without a token and nothing else", async () => {
     const url = await start(echo);
@@ -148,7 +148,7 @@ describe("agent service", () => {
     expect(tokenMatches(`Bearer ${TOKEN}`, TOKEN)).toBe(true);
     expect(tokenMatches(`Bearer ${TOKEN}x`, TOKEN)).toBe(false);
     expect(tokenMatches(undefined, TOKEN)).toBe(false);
-    expect(() => createAgentService({ token: "short", runner: echo })).toThrow();
+    expect(() => createAgentService({ token: "short", runner: withDecide(echo, toolAllowed) })).toThrow();
   });
 });
 

@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import type { Runner, RunInput } from "../src/claude.js";
+import { toolAllowed, withDecide, type TurnFn, type RunInput } from "../src/claude.js";
 import { createAgentService } from "../src/service.js";
 
 // D46: the agent service end of the model tunnel, with a runner that plays the CLI (it calls the tunnel with the key it was
@@ -14,13 +14,13 @@ async function start(cli: (m: NonNullable<RunInput["modelAccess"]>) => Promise<u
   const results: unknown[] = [];
   let access: RunInput["modelAccess"];
   // Like the real runner, it stops when the turn is aborted.
-  const runner: Runner = async function* (input, signal) {
+  const runner: TurnFn = async function* (input, signal) {
     access = input.modelAccess;
     const stopped = new Promise((res) => signal.addEventListener("abort", () => res("stopped"), { once: true }));
     results.push(await Promise.race([cli(input.modelAccess!), stopped]));
     yield { type: "session", id: "s1" };
   };
-  server = createAgentService({ token: TOKEN, runner, port: 1 });
+  server = createAgentService({ token: TOKEN, runner: withDecide(runner, toolAllowed), port: 1 });
   server.listen(0, "127.0.0.1"); await once(server, "listening");
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return { base, results, access: () => access };
