@@ -17,6 +17,7 @@ exempt='^(tools/check-content\.sh|packages/[^/]+/test/|packages/e2e/tests/)'
 secrets='gh[pousr]_[A-Za-z0-9]{36}
 github_pat_[A-Za-z0-9_]{22,}
 sk-ant-[A-Za-z0-9_-]{20,}
+sk-(proj-|svcacct-)?[A-Za-z0-9_-]{32,}
 AKIA[0-9A-Z]{16}
 -----BEGIN [A-Z ]*PRIVATE KEY-----
 xox[baprs]-[A-Za-z0-9-]{10,}
