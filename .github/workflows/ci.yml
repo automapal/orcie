@@ -24,12 +24,14 @@ jobs:
           ORCIE_DENY_PATTERNS: ${{ secrets.ORCIE_DENY_PATTERNS }}
           BEFORE: ${{ github.event.before }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           # Check everything since the last commit that passed CI on main, so commits whose own run
           # was cancelled or never started are still checked (qa-security).
-          head=$(git rev-parse HEAD)
+          # On a pull request HEAD is GitHub's merge commit, which is not ours to sign: check the PR's own commits.
+          head=${PR_HEAD_SHA:-$(git rev-parse HEAD)}
           if [ -n "${BASE_SHA:-}" ]; then base=$BASE_SHA
           else
             base=""
@@ -41,9 +43,9 @@ jobs:
               else base=$(git rev-parse HEAD~1); fi
             fi
           fi
-          echo "Checking $base..HEAD"
-          sh tools/check-identity.sh "$base" HEAD
-          bash tools/check-content.sh "$base" HEAD
+          echo "Checking $base..$head"
+          sh tools/check-identity.sh "$base" "$head"
+          bash tools/check-content.sh "$base" "$head"
 
   build-test:
     name: Build, typecheck, tests, codegen
