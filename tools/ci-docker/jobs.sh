@@ -25,13 +25,15 @@ if [ -f packages/e2e/live/photo.spec.ts ]; then
   step "browser-live (B3b: live view of a photo-like page, no CSP violation)"
   docker build -q -f packages/browser/Dockerfile -t orcie-browser:ci . >/dev/null || fail "the browser image did not build"
   # One sidecar with the server's own hardening flags (docker-runtime.ts) and no network at all: the page draws its own picture.
+  # It runs under the orcie-browser AppArmor profile (D58(a)), which must be loaded on the Docker host (the owner's approved
+  # one-time load); Docker refuses to start a container whose named profile isn't loaded, and this step then fails saying so.
   sidecar() { # sidecar <name> [extra docker run args...]
     local name="$1"; shift
     docker volume create "$name-sock" >/dev/null
-    docker run -d --name "$name" --network none --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges \
+    docker run -d --name "$name" --network none --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --security-opt apparmor=orcie-browser \
       --security-opt "seccomp=$PWD/packages/browser/seccomp/chromium.json" --read-only --tmpfs /tmp:rw,nosuid,nodev,size=512m --shm-size 1g \
       --mount "type=volume,src=$name-sock,dst=/sock" --mount type=tmpfs,dst=/browser,tmpfs-mode=1777 "$@" orcie-browser:ci >/dev/null \
-      || fail "the browser sidecar $name did not start"
+      || fail "the browser sidecar $name did not start (is the orcie-browser AppArmor profile loaded on the Docker host? see docs/design/agent-browser.md)"
     # x11vnc on its own, before anything needs Chromium: running and listening on the sidecar's Unix socket (#71: a flag it
     # didn't know made it exit, and nothing noticed).
     local up=""
