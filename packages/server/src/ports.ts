@@ -80,6 +80,8 @@ export interface Store {
   /** Time of the agent's newest message, if any. */
   lastReplyAt(agentId: string): string | undefined;
   createRoom(input: { title: string; agentIds: readonly string[]; replyMode?: ReplyMode }): ConversationView | "no-agent";
+  /** The one agent-pair conversation of two agents (spec 01: agents message each other), created on first use. */
+  ensurePair(agentId: string, otherId: string): ConversationView | "no-agent" | "self";
   /** PATCH /api/rooms/:id (U2). Undefined when there is no such room (DMs are not rooms). */
   updateRoom(roomId: string, patch: { title?: string; replyMode?: ReplyMode; archived?: boolean }): ConversationView | undefined;
   /** The agent leaves the room; its messages stay. */

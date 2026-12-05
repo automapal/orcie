@@ -452,6 +452,11 @@ export function createRouter(d: RouterDeps): Router {
       }
     }
     const members = d.delivery.members(conversationId);
+    // An agent-pair chat is a DM between two agents: the other one always answers, @name or not (LOOP_LIMITS stops a ping-pong).
+    if (kind === "agent-pair" && m.senderRole === "agent") {
+      for (const x of members) if (x.id !== m.senderId) scheduler.wake(x.id, conversationId, true);
+      return;
+    }
     const { woken, asked } = wakeTargets({ ...m }, members);
     const isAsked = (id: string) => asked.has(id) || (kind === "owner-dm" && m.senderRole === "owner");
     // Sequential rooms (U2): a person's message is answered one agent at a time, in member order. Agent messages wake as usual.

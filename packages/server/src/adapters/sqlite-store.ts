@@ -219,6 +219,27 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       }
       return this.conversation(id)!;
     },
+    ensurePair(agentId, otherId) {
+      if (agentId === otherId) return "self";
+      const live = (id: string) => { const r = q("SELECT * FROM agents WHERE workspace_id=? AND id=? AND retired=0").get(workspaceId, id); return r ? agentRow(r) : undefined; };
+      const a = live(agentId); const b = live(otherId);
+      if (!a || !b) return "no-agent"; // a laid-off agent gets no new chats
+      const found = q(`SELECT c.id FROM conversations c WHERE c.workspace_id=? AND c.kind='agent-pair'
+        AND (SELECT COUNT(*) FROM room_members r WHERE r.workspace_id=c.workspace_id AND r.room_id=c.id AND r.agent_id IN (?,?)) = 2`).get(workspaceId, agentId, otherId) as { id: string } | undefined;
+      if (found) return this.conversation(found.id)!;
+      const [x, y] = [a, b].sort((p, r) => (p.id < r.id ? -1 : 1));
+      const id = uniqueId("conversations", `pair-${x!.id}-${y!.id}`.slice(0, 60));
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        q("INSERT INTO conversations (workspace_id, id, kind, title) VALUES (?,?,?,?)").run(workspaceId, id, "agent-pair", `${x!.name} & ${y!.name}`);
+        for (const m of [x!, y!]) q("INSERT INTO room_members (workspace_id, room_id, agent_id) VALUES (?,?,?)").run(workspaceId, id, m.id);
+        db.exec("COMMIT");
+      } catch (e) {
+        try { db.exec("ROLLBACK"); } catch { /* already rolled back */ }
+        throw e;
+      }
+      return this.conversation(id)!;
+    },
     addRoomMember(roomId, agentId) {
       const room = q("SELECT 1 FROM conversations WHERE workspace_id=? AND id=? AND kind='room'").get(workspaceId, roomId);
       if (!room) return "no-room";
