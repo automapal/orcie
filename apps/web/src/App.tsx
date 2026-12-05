@@ -116,6 +116,10 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   const [live, setLive] = useState(true);
   const wasDown = useRef(false);
   const loadAgentsRef = useRef<() => Promise<void>>(async () => undefined);
+  // Ids the sidebar already knows, for the stream handler below (HR hires an agent or creates a room: its first event names an unknown id).
+  const knownIds = useRef<{ agents: Set<string>; conversations: Set<string> }>({ agents: new Set(), conversations: new Set() });
+  const listsRefreshing = useRef(false);
+  const triedIds = useRef(new Set<string>()); // one refetch per unknown id, so an id the list never shows (not granted) can't loop
   const [stopping, setStopping] = useState(false);
   const [newMarker, setNewMarker] = useState<{ id: string; unread: number; lastSeq: number } | undefined>(undefined);
   const [thread, setThread] = useState<{ seq: number; error?: string } | undefined>(undefined);
@@ -243,6 +247,18 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
     }, onEvent: (ev) => {
       setLive(true);
       if (ev.type === "session-revoked") { goSignedOut(); return; }
+      // A new agent or room (HR's tool, another tab) shows up without a reload: an event for an id we don't have refetches the lists.
+      const k = knownIds.current;
+      const unknownAgent = ev.type === "agent" && k.agents.size > 0 && !k.agents.has(ev.agentId);
+      const unknownConv = (ev.type === "conversation" && !k.conversations.has(ev.conversationId)) || (ev.type === "message" && !k.conversations.has(ev.message.conversationId));
+      const unknownId = ev.type === "agent" ? ev.agentId : ev.type === "conversation" ? ev.conversationId : ev.type === "message" ? ev.message.conversationId : "";
+      if ((unknownAgent || unknownConv) && !listsRefreshing.current && !triedIds.current.has(unknownId)) {
+        triedIds.current.add(unknownId);
+        listsRefreshing.current = true;
+        void Promise.all([loadAgentsRef.current(), api.conversations().then((l) => setConversations(l))])
+          .catch((e) => { if (e instanceof SignedOutError) goSignedOut(); })
+          .finally(() => { listsRefreshing.current = false; });
+      }
       dispatch({ type: "event", ev });
     } });
     return () => stream.close();
@@ -266,6 +282,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
     (async () => {
       try {
         setConversations(await api.conversations());
+        void loadAgentsRef.current();
         if (selectedId) await loadMessages(selectedId);
         dispatch({ type: "resync-done" });
       } catch (e) { if (e instanceof SignedOutError) goSignedOut(); }
@@ -353,6 +370,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   const typingNow = liveTyping(typingHere, typingSeen, now, typingTimeoutMs);
   const agentNames = useMemo(() => Object.fromEntries(allAgents.map((a) => [a.id, a.name])), [allAgents]);
   // Agents with their live status from the stream, and the conversations where an agent is working.
+  useEffect(() => { knownIds.current = { agents: new Set(allAgents.map((a) => a.id)), conversations: new Set(conversations.map((x) => x.id)) }; }, [allAgents, conversations]);
   const agentsLive = useMemo(() => allAgents.map((a) => ({ ...a, status: state.agents[a.id] ?? a.status, workingIn: state.agentWorkingIn[a.id] ?? a.workingIn, browserStatus: state.agentBrowser?.[a.id] ?? a.browserStatus })), [allAgents, state.agents, state.agentWorkingIn, state.agentBrowser]);
   const workingIn = useMemo(() => {
     const set = new Set(Object.entries(state.typing).filter(([, ids]) => ids.length > 0).map(([cid]) => cid));
