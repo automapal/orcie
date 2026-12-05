@@ -53,6 +53,7 @@ import { openSqliteAudit } from "../sqlite-audit.js";
 import { openSqliteVault, VaultRefused, VaultUnavailable, type VaultStore } from "../sqlite-vault.js";
 import { parseVaultCreate, parseVaultGrants, parseVaultUpdate } from "../../domain/vault-routes.js";
 import { createVaultTools } from "../../domain/vault-tools.js";
+import { createVaultEgress } from "../../domain/vault-egress.js";
 import { VAULT_ENABLED } from "../../vault-flag.js";
 import { openSqliteReminders } from "../sqlite-reminders.js";
 import { openSqliteRequests } from "../sqlite-requests.js";
@@ -472,7 +473,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     noteState: (agentId, st) => noteBrowserState(agentId, st),
   });
   // The agent's vault tools. `enabled` is the literal VAULT_ENABLED and nothing else (vault-wiring test): off, both are refused.
-  const vaultTools = createVaultTools({ enabled: VAULT_ENABLED, vault: () => vault, audit, clock });
+  // D37: one decision point for every tool call; after a vault get the egress rules apply agent-wide while that turn runs.
+  const egress = createVaultEgress();
+  const vaultTools = createVaultTools({ enabled: VAULT_ENABLED, vault: () => vault, audit, clock,
+    serverDecides: (agentId) => { const p = store.agent(agentId)?.providerId; return p === "claude" || p === "fake"; },
+    onGet: (ctx, held) => { if (ctx.turnKey) egress.hold(ctx.agentId, ctx.turnKey, held); },
+  });
   // Requests for input and approvals (spec 05, G1). Every change is an owner-only `request` event with the open count; audit rows
   // carry ids, kind and agent, never title or body (05.6). Expiry and snooze wake-up run on the 5 s tick and before every read
   // or change, so a late timer never lets an expired approval be answered (05.7).
@@ -601,7 +607,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   })().catch((e: unknown) => { console.error("provider sign-in check failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => { checking = undefined; }));
   const providerPoll = setInterval(() => { void checkProviders(); }, 3000);
   providerPoll.unref();
-  const router = createRouter({ store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? (agentId) => (opts.containers!.hasBrowser?.(agentId) === false ? Promise.resolve({ ok: false, release: () => undefined }) : sidecars.lease(agentId)) : undefined, reminders, control, activity, turns, providerSignedOut,
+  const router = createRouter({ egress, store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? (agentId) => (opts.containers!.hasBrowser?.(agentId) === false ? Promise.resolve({ ok: false, release: () => undefined }) : sidecars.lease(agentId)) : undefined, reminders, control, activity, turns, providerSignedOut,
     // V 1b (07.3): every grantable secret, opened as each turn starts; a vault error fails the turn rather than skip redaction.
     redactionFor: (id) => vault?.redactionSecrets(id) ?? [],
     containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });

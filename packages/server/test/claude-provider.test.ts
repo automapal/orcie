@@ -45,6 +45,32 @@ describe("claude provider", () => {
     ]);
     expect(JSON.parse(String(calls[0]!.init.body)).web).toBe(true);
   });
+  it("D37: asks the server for every decision line, answers on /decideresult with the agent token, and says the server decides", async () => {
+    const asked: Array<[string, unknown]> = [];
+    const { provider, credentials, calls } = await setup((url) => (url.endsWith("/decideresult") ? new Response("{}") : ndjson(
+      { type: "session", id: "sess-1" },
+      { type: "decide", id: "d1", tool: "Bash", input: null },
+      { type: "decide", id: "d2", tool: "WebFetch", input: { host: "login.example" } },
+      { type: "decide", id: "d3", tool: "Boom", input: null },
+      { type: "text", text: "ok" },
+    )));
+    credentials.put("provider", "claude", OAUTH);
+    await drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet", decide: (tool, input) => {
+      asked.push([tool, input]);
+      if (tool === "Boom") throw new Error("broken rule");
+      return tool === "Bash" ? { allow: false, reason: "Bash is not allowed after vault_get" } : { allow: true };
+    } }));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(asked).toEqual([["Bash", null], ["WebFetch", { host: "login.example" }], ["Boom", null]]);
+    expect(JSON.parse(String(calls[0]!.init.body)).serverDecides).toBe(true);
+    const answers = calls.filter((c) => c.url.endsWith("/decideresult"));
+    expect(answers.map((c) => JSON.parse(String(c.init.body)))).toEqual([
+      { id: "d1", allow: false, reason: "Bash is not allowed after vault_get" },
+      { id: "d2", allow: true },
+      { id: "d3", allow: false, reason: "the platform could not decide" }, // a rule that throws refuses
+    ]);
+    expect(answers.every((c) => (c.init.headers as Record<string, string>)["Authorization"] === "Bearer agent-token-1234567890")).toBe(true);
+  });
   it("closes the request to the container at once on Stop, even while no line is coming", async () => {
     let reqSignal: AbortSignal | undefined;
     const { provider, credentials } = await setup((_url, init) => {
@@ -117,7 +143,7 @@ describe("claude provider", () => {
     const port = (await runtime.inspect("alice")).hostPort;
     expect(calls[0]!.url).toBe(`http://127.0.0.1:${port}/turn`);
     expect((calls[0]!.init.headers as Record<string, string>)["Authorization"]).toBe("Bearer agent-token-1234567890");
-    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ prompt: "hi", model: "sonnet", sessionId: "s-0", web: false, browser: false });
+    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ prompt: "hi", model: "sonnet", sessionId: "s-0", web: false, browser: false, serverDecides: true });
   });
   it("handles lines split across chunks", async () => {
     const enc = new TextEncoder(); const line = JSON.stringify({ type: "text", text: "split" }) + "\n" + JSON.stringify({ type: "session", id: "s-2" }) + "\n";
