@@ -118,6 +118,7 @@ describe("request store", () => {
     expect(late.expired.map((r) => [r.id, r.state])).toEqual([[1, "expired"]]);
     expect(late.woken.map((r) => [r.id, r.state])).toEqual([[2, "open"]]);
     expect(st.answer(1, { option: 0 }, at(30 * H))).toBe("already_answered");
+    expect(st.dismiss(1)).toMatchObject({ changed: false, request: { state: "expired" } }); // stays expired, no second notice
   });
   it("a snoozed approval still expires 24 hours after it was asked", () => {
     req(ask("ann", { kind: "approval", title: "pay", action: "pay $5" }));
@@ -284,8 +285,10 @@ describe("Needs you end to end (spec 05)", () => {
     await ctl("POST", "/api/test/clock", { advanceMs: 24 * 3600_000 + 1000 });
     expect((await post(s, "/api/requests/1/answer", { option: 0 })).status).toBe(409);
     expect((await get(s, "/api/requests?state=history")).requests[0]).toMatchObject({ id: 1, state: "expired" });
+    expect(await j(await post(s, "/api/requests/1/dismiss", {}))).toMatchObject({ state: "expired" });
     const msgs = (await get(s, "/api/conversations/dm-echo/messages")).messages;
     expect(msgs.filter((m: any) => m.senderRole === "system" && m.text === "Request #1 expired without an answer.")).toHaveLength(1);
+    expect(msgs.some((m: any) => m.text === "The owner dismissed request #1.")).toBe(false);
   });
 
   it("snooze hides it from the count until it wakes; dismiss posts a notice; fyi never counts", async () => {

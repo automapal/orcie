@@ -103,19 +103,24 @@ export function openSqliteRequests(dataDir: string, workspaceId: string): Reques
       });
     },
     snooze(id, minutes, now) {
-      const r = row(id);
-      if (!r) return "not_found";
-      if (r.state !== "open") return "not_open";
-      q("UPDATE requests SET state='snoozed', snoozed_until=? WHERE workspace_id=? AND id=? AND state='open'").run(iso(new Date(now.getTime() + minutes * 60_000)), workspaceId, id);
-      return view(row(id)!);
+      return tx(() => {
+        const r = row(id);
+        if (!r) return "not_found" as const;
+        if (r.state !== "open") return "not_open" as const;
+        q("UPDATE requests SET state='snoozed', snoozed_until=? WHERE workspace_id=? AND id=? AND state='open'").run(iso(new Date(now.getTime() + minutes * 60_000)), workspaceId, id);
+        return view(row(id)!);
+      });
     },
     dismiss(id) {
-      const r = row(id);
-      if (!r) return "not_found";
-      if (r.state === "answered") return "answered";
-      if (r.state === "dismissed") return { request: view(r), changed: false };
-      q("UPDATE requests SET state='dismissed', snoozed_until=NULL WHERE workspace_id=? AND id=?").run(workspaceId, id);
-      return { request: view(row(id)!), changed: true };
+      return tx(() => {
+        const r = row(id);
+        if (!r) return "not_found" as const;
+        if (r.state === "answered") return "answered" as const;
+        // Already closed without an answer: dismissed, or expired (the agent was told then). No change, no second notice.
+        if (r.state === "dismissed" || r.state === "expired") return { request: view(r), changed: false };
+        q("UPDATE requests SET state='dismissed', snoozed_until=NULL WHERE workspace_id=? AND id=? AND state NOT IN ('answered','dismissed','expired')").run(workspaceId, id);
+        return { request: view(row(id)!), changed: true };
+      });
     },
     redeem(agentId, id, action, now) {
       const t = iso(now);
