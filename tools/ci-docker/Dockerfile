@@ -1,11 +1,11 @@
 # Runner for tools/local-ci-docker.sh (D50): the five Docker and Codex jobs of the old ci.yml, on Linux like the old runners.
 # Ubuntu 24.04 as ci.yml's runs-on; Node 22 and the Docker CLI copied from their official images (no curl | sh).
-# Pinned by digest (QA on cf11c63); keep the BASE_IMAGES list in tools/local-ci-docker.sh in step.
+# Pinned by digest (QA on cf11c63). Built inside the run's own engine, so these never land on this machine's Docker.
 FROM node:22.23.4-bookworm-slim@sha256:5ec23b7c622b00547753bc6ffd78085dd868a68aeb41c8e0a1418f033e13d96d AS node
 FROM docker:29.5.2-cli@sha256:9ba8e32bfc35a2c7ae2feb1e3241b2778ae21dee80f4dcd31d04e1cfdea86ea2 AS dockercli
 FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-      ca-certificates git gcc libc6-dev make strace unzip xz-utils python3 sudo && rm -rf /var/lib/apt/lists/*
+      ca-certificates curl git gcc libc6-dev make strace unzip xz-utils python3 sudo && rm -rf /var/lib/apt/lists/*
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
