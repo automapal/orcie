@@ -458,6 +458,16 @@ describe("browser sidecar AppArmor check (D58(d))", () => {
     expect(argvs).toEqual([]);
     expect(e.calls.filter((c) => c[0] === "exec").map((c) => c.at(-1))).toEqual(["/proc/1/attr/current", "/proc/1/attr/current"]);
   });
+  it("a sidecar removed and recreated under the same name is read again: the cache is by container id, not name (commander on #96)", async () => {
+    const fakeSpawn = () => ({ stdin: new PassThrough(), stdout: new PassThrough(), kill: () => undefined, on: () => undefined });
+    const e = engine(() => `${BROWSER_APPARMOR_CURRENT}\n`, { id: "c9" });
+    const rt = createDockerRuntime({ workspaceId: "default", exec: e.exec, spawn: fakeSpawn as never });
+    expect(await rt.browserLive!("alice")).toBeDefined(); // c9 read and cached
+    await rt.remove("alice"); // the sidecar goes
+    await rt.ensure({ ...spec, browser }); // a new sidecar, c1, under the same name
+    expect(await rt.browserLive!("alice")).toBeDefined();
+    expect(e.calls.filter((c) => c.at(-1) === "/proc/1/attr/current")).toHaveLength(2); // c9 once, c1 once
+  });
   it("reads a confined sidecar's profile once per container id, not at every view or command", async () => {
     const argvs: string[][] = [];
     const fakeSpawn = (argv: readonly string[]) => { argvs.push([...argv]); return { stdin: new PassThrough(), stdout: new PassThrough(), kill: () => undefined, on: () => undefined }; };
