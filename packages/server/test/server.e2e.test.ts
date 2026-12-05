@@ -1374,7 +1374,8 @@ describe("agents and rooms", () => {
 });
 
 describe("stream", () => {
-  async function readEvents(headers: Record<string, string>, until: (ev: any[]) => boolean) {
+  /** Reads the event stream until `until` holds (or 10 s pass). `quiet`: also stop after 500 ms without data (for "everything since"). */
+  async function readEvents(headers: Record<string, string>, until: (ev: any[]) => boolean, opts: { quiet?: boolean } = {}) {
     const ctl = new AbortController();
     const r = await fetch(`${srv.url}/api/events`, { headers, signal: ctl.signal });
     expect(r.headers.get("content-type")).toContain("text/event-stream");
@@ -1382,12 +1383,16 @@ describe("stream", () => {
     const events: any[] = [];
     let buf = "";
     const reader = r.body!.getReader();
-    const deadline = Date.now() + 3000;
+    // One read stays pending across idle ticks: a read abandoned by a lost race would swallow the next chunk. A slow CI runner
+    // can be quiet for more than 500 ms between a release and its events, so idleness ends the read only when asked to.
+    const deadline = Date.now() + 10_000;
+    let pending: Promise<ReadableStreamReadResult<Uint8Array>> | undefined;
     while (Date.now() < deadline && !until(events)) {
-      const { value, done } = await Promise.race([
-        reader.read(),
-        new Promise<{ value: undefined; done: true }>((res) => setTimeout(() => res({ value: undefined, done: true }), 500)),
-      ]);
+      pending ??= reader.read();
+      const got = await Promise.race([pending, new Promise<"idle">((res) => setTimeout(() => res("idle"), 500))]);
+      if (got === "idle") { if (opts.quiet) break; continue; }
+      pending = undefined;
+      const { value, done } = got;
       if (done) break;
       buf += dec.decode(value);
       let i: number;
@@ -1456,7 +1461,7 @@ describe("stream", () => {
     const replay = await readEvents({ cookie: s.cookie, "last-event-id": "0" }, (e) => e.some((x) => x.type === "message" && x.message.senderId === "echo"));
     expect(replay.some((x) => x.type === "message")).toBe(true);
     expect(replay.filter((x) => ["typing", "agent", "activity"].includes(x.type))).toEqual([]);
-    const fromLive = await readEvents({ cookie: s.cookie, "last-event-id": String(lastLive) }, (e) => e.length >= 1);
+    const fromLive = await readEvents({ cookie: s.cookie, "last-event-id": String(lastLive) }, (e) => e.length >= 1, { quiet: true }); // may be empty: stop when quiet
     expect(fromLive.some((x) => x.type === "resync")).toBe(false); // a live-only id is a valid resume point
     const agents = (await j(await fetch(`${srv.url}/api/agents`, { headers: { cookie: s.cookie } }))).agents;
     expect(agents.every((a: any) => a.status === "idle")).toBe(true);
@@ -1477,7 +1482,7 @@ describe("stream", () => {
     const maxBefore = Math.max(...before.map((e) => e.id));
     await fetch(`${srv.url}/api/conversations/dm-echo/messages`, { headers: { cookie: s.cookie } });
     await fetch(`${srv.url}/api/conversations/dm-echo/messages`, { headers: { cookie: s.cookie } });
-    const after = await readEvents({ cookie: s.cookie, "last-event-id": String(maxBefore) }, () => false); // everything, until the stream is quiet
+    const after = await readEvents({ cookie: s.cookie, "last-event-id": String(maxBefore) }, () => false, { quiet: true }); // everything, until the stream is quiet
     expect(after.filter((x) => x.type === "conversation")).toEqual([expect.objectContaining({ conversationId: "dm-echo", unread: 0 })]);
   });
 
