@@ -453,6 +453,8 @@ export function createRouter(d: RouterDeps): Router {
     return true;
   }
 
+  /** Agent-pair chats whose last message was a send_message: who sent it, waiting for an answer. */
+  const pairAsker = new Map<string, string>();
   /** `direct`: the agent sent it on purpose with send_message, not as the answer of its turn. */
   function onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; direct?: boolean }) {
     const kind = d.delivery.kind(conversationId);
@@ -466,9 +468,13 @@ export function createRouter(d: RouterDeps): Router {
     }
     const members = d.delivery.members(conversationId);
     // An agent-pair chat is a DM between two agents: the other one is always woken, @name or not. A message sent on purpose with
-    // send_message asks it; a turn's answer only wakes it unasked, so it may end the exchange with NO_REPLY (LOOP_LIMITS backstops).
+    // send_message asks it, and the first answer to that asks the sender back (so it can pass the answer on). Any other answer
+    // wakes it unasked, so the exchange can end with NO_REPLY (LOOP_LIMITS is the backstop).
     if (kind === "agent-pair" && m.senderRole === "agent") {
-      for (const x of members) if (x.id !== m.senderId) scheduler.wake(x.id, conversationId, m.direct === true);
+      const waiting = pairAsker.get(conversationId);
+      if (m.direct === true) pairAsker.set(conversationId, m.senderId);
+      else pairAsker.delete(conversationId);
+      for (const x of members) if (x.id !== m.senderId) scheduler.wake(x.id, conversationId, m.direct === true || waiting === x.id);
       return;
     }
     const { woken, asked } = wakeTargets({ ...m }, members);
