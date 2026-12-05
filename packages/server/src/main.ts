@@ -83,6 +83,13 @@ const testOpenAI = !real && openaiIssuer ? (() => {
   const credentials = openFileCredentials(dataDir, workspaceId);
   return { provider: createOpenAIProvider({ runtime: new FakeRuntime(), credentials, agentToken: () => "", modelUpstream: issuerOpt }), keys: openaiProviderKeys(credentials, issuerOpt) };
 })() : undefined;
+// D59 on the e2e server (test login, no Docker): Claude is registered so the page's pasted-token sign-in and sign-out run end to
+// end, with the token stored in this data folder's credentials like a real setup. No turn can run: the runtime is a fake with
+// no containers and no agent ever has a token here, so a Claude turn fails closed with a notice instead of reaching anything.
+const testClaude = !real && env["ORCIE_TEST_LOGIN"] === "1" ? (() => {
+  const credentials = openFileCredentials(dataDir, workspaceId);
+  return { provider: createClaudeProvider({ runtime: new FakeRuntime(), credentials, agentToken: () => undefined }), keys: claudeProviderKeys(credentials) };
+})() : undefined;
 // Test-only hiring caps (ORCIE_TEST_MAX_AGENTS, ORCIE_TEST_HIRES_PER_HOUR): honoured only with ORCIE_TEST_LOGIN=1, so the shared e2e
 // server is not capped by the sum of every spec's hires. Set without test login, start-up stops rather than run uncapped.
 const testCap = (k: string) => {
@@ -104,7 +111,10 @@ const server = await startServer({
   workspaceId,
   dataDir,
   ...(real ?? {}),
-  ...(testOpenAI ? { testProviders: [testOpenAI.provider], providerKeys: { openai: testOpenAI.keys } } : {}),
+  ...(testOpenAI || testClaude ? {
+    testProviders: [...(testClaude ? [testClaude.provider] : []), ...(testOpenAI ? [testOpenAI.provider] : [])],
+    providerKeys: { ...(testClaude ? { claude: testClaude.keys } : {}), ...(testOpenAI ? { openai: testOpenAI.keys } : {}) },
+  } : {}),
   // ORCIE_HR=1 (set by `orcie up`): the platform starts with its HR agent, on Claude in Docker mode and on the fake provider otherwise (D33).
   // Docker mode starts with HR only (lead's decision); the owner hires everyone else through HR or the form.
   ...(env["ORCIE_HR"] === "1" ? { hrProviderId: real ? "claude" : "fake", ...(real ? { hrModel: env["ORCIE_MODEL"] ?? "sonnet" } : {}) } : {}),
