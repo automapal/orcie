@@ -1,0 +1,4 @@
+{
+  "error": "vault_unavailable",
+  "message": "the server key is not the one the vault was sealed with; restore the server key"
+}

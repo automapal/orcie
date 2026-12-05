@@ -47,15 +47,13 @@ test.describe("vault, D37", () => {
   test.describe.configure({ mode: "serial" });
   test.beforeAll(async () => { expect((await control("POST", "/api/test/clock", { advanceMs: 61 * 60_000 })).status).toBe(200); });
   test.beforeEach(async ({ request }) => {
-    // Marked here, before sign-in and reset, so a setup refusal also counts as the expected failure while V is pending
-    // (backend's finding); a test that is meant to pass removes its own line in the V commit.
-    test.fail(true, PENDING);
+    // V 1b landed the owner routes: the tests below that still wait for the agent tools and the egress rules (V 1c) keep their
+    // own test.fail line; a setup refusal in those still counts as their expected failure.
     csrf = (await signInAsOwner(request)).csrfToken;
     expect((await control("POST", "/api/test/reset")).status).toBe(200);
   });
 
   test("owner routes never return a secret, refuse duplicates, non-https and user-info URLs, and need the CSRF token", async ({ request }) => {
-    test.fail(true, PENDING);
     const canary = `Canary${uniq()}${uniq()}`;
     const e = await entry(request, canary, "https://login.example/");
     expect(e.res.status()).toBe(201);
@@ -68,7 +66,6 @@ test.describe("vault, D37", () => {
   });
 
   test("short secrets: a 7-character one is stored but never granted, and a granted one cannot be shortened", async ({ request }) => {
-    test.fail(true, PENDING);
     const a = await agent(request, false);
     const short = await entry(request, "1234567");
     expect(short.res.status()).toBe(201);
@@ -115,10 +112,12 @@ test.describe("vault, D37", () => {
   });
 
   test("a tainted turn cannot get a secret", async ({ request }) => {
-    test.fail(true, PENDING);
     const { a, service } = await setup(request);
     await script([{ text: "ok", tools: [{ name: "WebFetch", args: { url: "https://news.example/" } }, { name: "vault_get", args: { service } }] }]);
-    expect(ok(await turn(request, a.dmId, 1))).toEqual([["WebFetch", true], ["vault_get", false]]);
+    const t = await turn(request, a.dmId, 1);
+    expect(ok(t)).toEqual([["WebFetch", true], ["vault_get", false]]);
+    // Refused because the turn is tainted, not because vault_get is unknown (until V 1c it is, which would pass this vacuously).
+    expect(t.toolResults![1]!.out).toMatch(/untrusted/i);
   });
 
   test("the same rules hold in a room turn", async ({ request }) => {

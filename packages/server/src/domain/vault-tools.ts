@@ -1,0 +1,50 @@
+// The agent's vault tools, vault_list and vault_get (spec 07.2, D37; contract proto/orcie/v1/vault.proto).
+// While VAULT_ENABLED is false (D39), both are refused and audited vault.off, whatever the grants say.
+import type { VaultToolEntry, VaultToolGet, VaultToolList } from "@orcie/contract";
+import type { AuditLog, Clock, ToolContext } from "../ports.js";
+import type { VaultStore } from "../adapters/sqlite-vault.js";
+
+export const VAULT_TOOLS: ReadonlySet<string> = new Set(["vault_list", "vault_get"]);
+
+/** The one refusal for a service that is not granted, does not exist, or is short: it never says which (vault.proto). */
+export const VAULT_NOT_GRANTED = "no vault entry with that name is granted to you";
+export const VAULT_OFF = "the vault is not available on this Orcie yet";
+export const VAULT_TAINTED = "not available while handling untrusted input";
+
+export interface VaultTools {
+  call(ctx: ToolContext, name: "vault_list" | "vault_get", args: unknown): string;
+}
+
+export function createVaultTools(o: { enabled: boolean; vault: () => VaultStore | undefined; audit: AuditLog; clock: Clock }): VaultTools {
+  const record = (ctx: ToolContext, kind: string, detail: string) =>
+    o.audit.record({ kind, agentId: ctx.agentId, conversationId: ctx.conversationId, detail }, o.clock.now());
+  const args0 = (v: unknown, keys: readonly string[]): Record<string, unknown> => {
+    if (typeof v !== "object" || v === null || Array.isArray(v) || Object.keys(v).some((k) => !keys.includes(k))) throw new Error("bad arguments");
+    return v as Record<string, unknown>;
+  };
+  return {
+    call(ctx, name, args) {
+      // The flag first: while it is off, nothing below runs, so grants and entries are never even looked at.
+      if (!o.enabled) { record(ctx, "vault.off", name); throw new Error(VAULT_OFF); }
+      // The gate (GATED) refuses a tainted call first and audits it tool.refused; this is the same refusal if the gate is ever bypassed.
+      if (ctx.tainted) { record(ctx, "tool.refused", `${name}: tainted`); throw new Error(VAULT_TAINTED); }
+      const v = o.vault();
+      if (!v) { record(ctx, "vault.off", `${name}: vault closed`); throw new Error(VAULT_OFF); }
+      if (name === "vault_list") {
+        args0(args, []);
+        const entries: VaultToolEntry[] = v.grantedTo(ctx.agentId).filter((e) => !e.short)
+          .map((e) => ({ service: e.service, account: e.account, ...(e.url ? { url: e.url } : {}) }));
+        record(ctx, "vault.list", `${entries.length} entries`);
+        return JSON.stringify({ entries } satisfies VaultToolList);
+      }
+      const a = args0(args, ["service"]);
+      const asked = a["service"];
+      // grantedEntry searches only this agent's grants (exact name, then the plus-tag fallback); secretFor never runs without it.
+      const e = typeof asked === "string" ? v.grantedEntry(ctx.agentId, asked) : undefined;
+      if (!e || e.short) { record(ctx, "vault.get", "refused"); throw new Error(VAULT_NOT_GRANTED); } // the asked name is the agent's text: not logged
+      const out: VaultToolGet = { service: e.service, account: e.account, secret: v.secretFor(e.id), ...(e.url ? { url: e.url } : {}) };
+      record(ctx, "vault.get", `${e.id} ${e.service}`); // never the value
+      return JSON.stringify(out);
+    },
+  };
+}
