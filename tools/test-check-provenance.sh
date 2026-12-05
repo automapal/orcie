@@ -41,9 +41,11 @@ fresh; spec one; printf -- '- spec content SHA-256 `%s`\n' "$(shash)" >> "$t/r/d
 expect 0 "the spec matches its recorded hash"
 spec two; commit "edit the spec"
 expect 1 "a spec edit with no new hash line"
-printf -- '- 2026-12-05, x: spec content SHA-256 `%s`, was `%s`\n' "$(shash)" "$(printf 'one\nreadme\n' | hsum | cut -c1-64)" > "$t/r/docs/provenance/2026-12-05-x.md"; commit "record the new hash"
+printf -- '- 2026-12-05, x: Spec content SHA-256 `%s`, was `%s`\n' "$(shash)" "$(printf 'one\nreadme\n' | hsum | cut -c1-64)" > "$t/r/docs/provenance/2026-12-05-x.md"; commit "record the new hash"
 expect 0 "a spec edit with a new hash line (the first hash on the line counts)"
+printf -- '- 2026-12-05, y: pins a tool, its SHA-256 `%064d`\n' 0 > "$t/r/docs/provenance/2026-12-05-y.md"; commit "pin a tool"
+expect 0 "a later SHA-256 that pins a tool is not a spec hash"
 fresh; spec one; commit "a spec, never recorded"
 expect 1 "a spec with no hash on record"
-[ "$fails" = 0 ] && echo "check-provenance tests passed (13)"
+[ "$fails" = 0 ] && echo "check-provenance tests passed (14)"
 exit $fails
