@@ -130,6 +130,30 @@ describe.runIf(!!CODEX && existsSync(CODEX))("createCodexRunner with the real Co
     expect(two.filter((l) => l.type === "text")).toEqual([{ type: "text", text: "second" }]);
     expect(JSON.stringify(mock.requests[1]!.body)).toContain("first"); // the resumed history
   }, 120_000);
+  // D46, OpenAI half: every request the pinned CLI makes must pass the server's allow-lists, so a Codex bump that sends a new
+  // field, tool, item or part fails here (as hook-ci does for Claude), not in an agent's turn.
+  it("every request the pinned CLI makes passes the server's OpenAI allow-lists (search, MCP call, apply_patch, resume)", async () => {
+    dir = mkdtempSync(join(tmpdir(), "codex-runner-"));
+    mock = await startResponsesMock([{ search: "remember" }, { call: { name: "remember", namespace: "mcp__orcie", args: { text: "x" } } },
+      { custom: { name: "apply_patch", input: `*** Begin Patch\n*** Add File: ${join(dir, "p.txt")}\n+hi\n*** End Patch\n` } }, { text: "first" }, { text: "second" }]);
+    const root = mock.url.replace(/\/v1$/, "");
+    const run = createCodexRunner({ bin: CODEX!, codexHome: dir, cwd: dir, env: { PATH: process.env["PATH"] ?? "", HOME: dir } });
+    const input: RunInput = { prompt: "go", model: "gpt-5.5", modelAccess: { root, key: "turnkey" }, system: "profile", tools: { url: "http://127.0.0.1:9/tool", token: "t" } };
+    const one = await collect(run(input, new AbortController().signal));
+    const session = (one.find((l) => l.type === "session") as { id: string }).id;
+    await collect(run({ ...input, prompt: "again", sessionId: session }, new AbortController().signal));
+    const { allowedOpenAI, openaiBodyRefusal } = await import("../../server/src/adapters/openai-rules.js");
+    expect(mock.requests.length).toBeGreaterThanOrEqual(5);
+    const types = new Set<string>();
+    for (const r of mock.requests) {
+      expect(allowedOpenAI("POST", r.path.replace(/^\/openai/, "")), r.path).toBe(true);
+      expect(openaiBodyRefusal("gpt-5.5", new TextEncoder().encode(JSON.stringify(r.body)).buffer as ArrayBuffer), JSON.stringify(r.body).slice(0, 300)).toBeUndefined();
+      for (const it of (r.body?.["input"] as Array<{ type?: string }> | undefined) ?? []) types.add(it.type ?? "");
+    }
+    // The turn really exercised the item types the lists have to cover.
+    expect([...types]).toEqual(expect.arrayContaining(["message", "tool_search_call", "tool_search_output", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output"]));
+    expect(mock.other).toEqual([]);
+  }, 180_000);
   // Entry cases (qa-security on 8072b9e): the agent can write its own workspace and Codex's home (sessions live there), so a
   // config it plants in either must change nothing. Measured with 0.174: --ignore-user-config skips $CODEX_HOME/config.toml,
   // including its trust entries, so a project's .codex/config.toml is never trusted, even in a git repo the home marks trusted.
