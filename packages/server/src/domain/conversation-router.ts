@@ -453,6 +453,9 @@ export function createRouter(d: RouterDeps): Router {
     return true;
   }
 
+  /** Per room: agent asked -> the agent that asked it (with @name or a leading "name,"), until the asked one posts. */
+  const askedBy = new Map<string, Map<string, string>>();
+
   /** Agent-pair chats whose last message was a send_message: who sent it, waiting for an answer. */
   const pairAsker = new Map<string, string>();
   /** `direct`: the agent sent it on purpose with send_message, not as the answer of its turn. */
@@ -462,7 +465,7 @@ export function createRouter(d: RouterDeps): Router {
     if (m.senderRole === "agent") {
       const limit = LOOP_LIMITS[kind];
       if (d.delivery.trailingAgentRun(conversationId) >= limit) {
-        notice(conversationId, `Automatic replies are paused after ${limit} agent messages in a row. They resume when a person posts.`);
+        notice(conversationId, `Automatic replies are paused after ${limit} agent messages in a row. To continue, post a message here (for example "@name carry on"); agents reply again once a person posts.`);
         return;
       }
     }
@@ -477,7 +480,21 @@ export function createRouter(d: RouterDeps): Router {
       for (const x of members) if (x.id !== m.senderId) scheduler.wake(x.id, conversationId, m.direct === true || waiting === x.id);
       return;
     }
-    const { woken, asked } = wakeTargets({ ...m }, members);
+    const t = wakeTargets({ ...m }, members);
+    const woken = [...t.woken], asked = new Set(t.asked);
+    if (kind === "room" && m.senderRole === "agent") {
+      // Reply-to-asker (Test Room bug): an agent's post in a room wakes the agent that last asked it there, @ or not. One hop only:
+      // the asker is not marked as asked back, so replies without @ never chain on their own (LOOP_LIMITS backstops @ chains).
+      const byAsker = askedBy.get(conversationId) ?? new Map<string, string>();
+      const asker = byAsker.get(m.senderId);
+      byAsker.delete(m.senderId);
+      for (const id of t.asked) if (id !== m.senderId) byAsker.set(id, m.senderId);
+      askedBy.set(conversationId, byAsker);
+      if (asker !== undefined && asker !== m.senderId && members.some((x) => x.id === asker)) {
+        if (!woken.includes(asker)) woken.push(asker);
+        asked.add(asker);
+      }
+    }
     const isAsked = (id: string) => asked.has(id) || (kind === "owner-dm" && m.senderRole === "owner");
     // Sequential rooms (U2): a person's message is answered one agent at a time, in member order. Agent messages wake as usual.
     if (kind === "room" && m.senderRole !== "agent" && woken.length > 1 && d.delivery.replyMode(conversationId) === "sequential") {
