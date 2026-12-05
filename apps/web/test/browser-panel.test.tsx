@@ -136,3 +136,27 @@ describe("browser routes in the api client (B3)", () => {
     expect(Api.features({ features: { browser: true } } as never).browser).toBe(true);
   });
 });
+
+describe("BrowserPanel hand-back failure (QA on #64)", () => {
+  it("a failed hand-back leaves the owner in control, input passing again, with the error shown", async () => {
+    const sent: number[] = []; let channel: { send(d: Uint8Array): void } | undefined;
+    const sock = { binaryType: "", protocol: "binary", readyState: 1, onopen: null, onmessage: null, onerror: null, onclose: null, send: (d: Uint8Array) => sent.push(...d), close: () => undefined };
+    const rfb = { viewOnly: true, scaleViewport: false, background: "", focusOnClick: false, disconnect: () => undefined, addEventListener: () => undefined };
+    const live: LiveDeps = { loadRfb: async () => function (_t: HTMLElement, c: { send(d: Uint8Array): void }) { channel = c; return rfb; } as never, openSocket: () => sock as never };
+    const api = {
+      browserView: vi.fn(async () => view({ holder: "owner" })),
+      browserTake: vi.fn(), browserRestart: vi.fn(), browserType: vi.fn(),
+      browserRelease: vi.fn(async () => { throw new ApiError(503, "browser_down"); }),
+    };
+    render(<BrowserPanel api={api as never} agentId="a_1" agentName="Ada" twoFactorOk onClose={() => undefined} onSignedOut={() => undefined} liveDeps={live} />);
+    await waitFor(() => expect(screen.getByTestId("browser-release")).toBeEnabled());
+    await waitFor(() => expect(rfb.viewOnly).toBe(false));
+    channel!.send(Uint8Array.from([..."RFB 003.008\n"].map((c) => c.charCodeAt(0)).concat([1, 1])));
+    fireEvent.click(screen.getByTestId("browser-release"));
+    await waitFor(() => expect(screen.getByTestId("browser-error").textContent).toContain("isn't answering"));
+    expect(screen.getByTestId("browser-holder").textContent).toBe("You have control");
+    sent.length = 0;
+    channel!.send(Uint8Array.of(4, 1, 0, 0, 0, 0, 0, 0x61));
+    expect(sent[0]).toBe(4); // the gate is open again
+  });
+});

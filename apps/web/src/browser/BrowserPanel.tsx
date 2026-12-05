@@ -100,7 +100,10 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
   const release = (e?: FormEvent) => {
     e?.preventDefault();
     handle.current?.setHolding(false); // key-ups first, then no more input, before the hand-back reaches the server
-    return act(() => api.browserRelease(agentId, note), () => setNote(""));
+    return act(async () => {
+      try { return await api.browserRelease(agentId, note); }
+      catch (err) { handle.current?.setHolding(owner); throw err; } // still holding: let input through again (QA on #64)
+    }, () => setNote(""));
   };
   const restart = () => act(() => api.browserRestart(agentId), () => { setConfirmRestart(false); setTimeout(() => setAttempt((n) => n + 1), 2_500); });
   const type = (e: FormEvent) => {
