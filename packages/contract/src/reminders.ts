@@ -98,6 +98,8 @@ export interface ActivityEntry {
   readonly startedAt: string;
   readonly endedAt?: string;
   readonly ok?: boolean;
+  /** Why a failed call failed, when known: a code, never the tool's own output. */
+  readonly reason?: import("./events.js").ActivityEndReason;
   /** The `seq` of the reply the call's turn posted in `conversationId`; absent if the turn posted nothing (yet). */
   readonly replySeq?: number;
 }

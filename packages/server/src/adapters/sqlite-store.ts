@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import type { DatabaseSync as Db } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { previewOf, type ConversationView, type MessageView, type NoticeCode, type ThreadSummary } from "@orcie/contract";
+import { fileUrl, previewOf, type ConversationView, type MessageView, type NoticeCode, type ThreadSummary } from "@orcie/contract";
 import type { AgentRow, AppendResult, Clock, NewMessage, Store } from "../ports.js";
 
 // Loaded through require so test runners that do not know the node:sqlite builtin still work.
@@ -28,6 +28,10 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       sender_id TEXT NOT NULL, sender_name TEXT NOT NULL, sender_role TEXT NOT NULL, text TEXT NOT NULL,
       created_at TEXT NOT NULL, parent_seq INTEGER, client_message_id TEXT, tainted INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (workspace_id, conversation_id, seq));
+    CREATE TABLE IF NOT EXISTS files (
+      workspace_id TEXT NOT NULL, id TEXT NOT NULL, conversation_id TEXT NOT NULL, name TEXT NOT NULL, content_type TEXT NOT NULL,
+      size INTEGER NOT NULL, created_at TEXT NOT NULL, message_seq INTEGER, PRIMARY KEY (workspace_id, id));
+    CREATE INDEX IF NOT EXISTS files_message ON files (workspace_id, conversation_id, message_seq);
     CREATE UNIQUE INDEX IF NOT EXISTS messages_dedupe ON messages (workspace_id, conversation_id, sender_id, client_message_id)
       WHERE client_message_id IS NOT NULL;
     CREATE TABLE IF NOT EXISTS agents (
@@ -80,7 +84,9 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   const view = (r: MsgRow, extra?: { replyCount: number; lastReplyAt: string | null }): MessageView => ({
     conversationId: r.conversation_id, seq: r.seq, senderId: r.sender_id, senderName: r.sender_name,
     senderRole: r.sender_role as MessageView["senderRole"], text: r.text, createdAt: r.created_at,
-    attachments: [],
+    attachments: (q("SELECT id, name, content_type, size FROM files WHERE workspace_id=? AND conversation_id=? AND message_seq=? ORDER BY rowid")
+      .all(workspaceId, r.conversation_id, r.seq) as Array<{ id: string; name: string; content_type: string; size: number }>)
+      .map((f) => ({ url: fileUrl(f.id), contentType: f.content_type, name: f.name, size: Number(f.size) })),
     ...(r.parent_seq !== null ? { parentSeq: r.parent_seq } : {}),
     ...(r.client_message_id !== null ? { clientMessageId: r.client_message_id } : {}),
     ...(r.tainted ? { tainted: true } : {}), // owner views only: the HTTP layer and the stream filter drop it for anyone else
@@ -269,10 +275,18 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
           if (!p) { db.exec("ROLLBACK"); return { status: "no-parent" }; }
           parent = p.parent_seq === null ? m.parentSeq : p.parent_seq;
         }
+        // G5: every attachment is an upload of this conversation not attached yet, checked inside the transaction.
+        const ids = m.attachmentIds ?? [];
+        if (new Set(ids).size !== ids.length) { db.exec("ROLLBACK"); return { status: "bad-attachment" }; }
+        for (const fid of ids) {
+          const f = q("SELECT conversation_id, message_seq FROM files WHERE workspace_id=? AND id=?").get(workspaceId, fid) as { conversation_id: string; message_seq: number | null } | undefined;
+          if (!f || f.conversation_id !== m.conversationId || f.message_seq !== null) { db.exec("ROLLBACK"); return { status: "bad-attachment" }; }
+        }
         const next = (q("SELECT COALESCE(MAX(seq),0)+1 AS n FROM messages WHERE workspace_id=? AND conversation_id=?").get(workspaceId, m.conversationId) as { n: number }).n;
         const createdAt = clock.now().toISOString();
         q("INSERT INTO messages (workspace_id, conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, parent_seq, client_message_id, tainted, notice_code) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
           .run(workspaceId, m.conversationId, next, m.senderId, m.senderName, m.senderRole, m.text, createdAt, parent ?? null, m.clientMessageId ?? null, m.tainted === true || m.senderRole === "member" ? 1 : 0, m.senderRole === "system" ? m.noticeCode ?? null : null);
+        for (const fid of ids) q("UPDATE files SET message_seq=? WHERE workspace_id=? AND id=?").run(next, workspaceId, fid);
         const row = q("SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=?").get(workspaceId, m.conversationId, next) as MsgRow;
         const thread: ThreadSummary | undefined = parent !== undefined ? { parentSeq: parent, ...counts(m.conversationId, parent) } : undefined;
         const message = view(row, counts(m.conversationId, next));
@@ -288,6 +302,20 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
         throw e;
       }
     },
+    addFile(f) {
+      q("INSERT INTO files (workspace_id, id, conversation_id, name, content_type, size, created_at) VALUES (?,?,?,?,?,?,?)")
+        .run(workspaceId, f.id, f.conversationId, f.name, f.contentType, f.size, f.createdAt);
+    },
+    file(id) {
+      const r = q("SELECT id, conversation_id, name, content_type, size, created_at, message_seq FROM files WHERE workspace_id=? AND id=?").get(workspaceId, id) as
+        { id: string; conversation_id: string; name: string; content_type: string; size: number; created_at: string; message_seq: number | null } | undefined;
+      return r && { id: r.id, conversationId: r.conversation_id, name: r.name, contentType: r.content_type, size: Number(r.size), createdAt: r.created_at, messageSeq: r.message_seq };
+    },
+    unattachedFiles(before) {
+      return (q("SELECT id FROM files WHERE workspace_id=? AND message_seq IS NULL AND created_at<?").all(workspaceId, before.toISOString()) as Array<{ id: string }>).map((r) => r.id);
+    },
+    deleteFile(id) { q("DELETE FROM files WHERE workspace_id=? AND id=? AND message_seq IS NULL").run(workspaceId, id); },
+    fileBytes() { return Number((q("SELECT COALESCE(SUM(size),0) AS n FROM files WHERE workspace_id=?").get(workspaceId) as { n: number }).n); },
     markRead(cid) {
       const r = q(`UPDATE conversations SET read_seq=(SELECT COALESCE(MAX(seq),0) FROM messages WHERE workspace_id=? AND conversation_id=?)
                    WHERE workspace_id=? AND id=? AND read_seq < (SELECT COALESCE(MAX(seq),0) FROM messages WHERE workspace_id=? AND conversation_id=?)`)

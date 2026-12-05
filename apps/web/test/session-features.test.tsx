@@ -27,6 +27,7 @@ function fakeApi(features: unknown) {
     providers: vi.fn(async () => []),
     authMethods: vi.fn(async () => ({ google: false })),
     csrfToken: () => "t",
+    version: vi.fn(async () => undefined),
   } as unknown as Api & { requests: ReturnType<typeof vi.fn>; people: ReturnType<typeof vi.fn> };
 }
 

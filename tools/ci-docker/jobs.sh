@@ -75,7 +75,8 @@ fi
 
 step "hook-test (D39, pinned CLI, fake API)"
 node --test --test-reporter=tap packages/agent/hook-ci/run.mjs 2>&1 | tee /tmp/hook.log || true
-grep -q "^# pass 7$" /tmp/hook.log || fail "expected exactly 7 passing hook cases"
+# The exact count (QA), so a deleted or renamed case fails here too. Adding a case means changing this number.
+grep -q "^# pass 9$" /tmp/hook.log || fail "expected exactly 9 passing hook cases"
 grep -q "^# fail 0$" /tmp/hook.log || fail "hook cases failed"
 
 step "codex-gate (P1: pinned Codex CLI, offline Responses mock)"

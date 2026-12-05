@@ -8,15 +8,24 @@ import { INLINE_IMAGE_TYPES } from "./contract";
 import { sizeText } from "./MessageBox";
 import type { MessageView } from "./contract";
 import { ToolCalls } from "./ToolCalls";
+import { attachmentHref, displayFileName } from "./fileName";
 import type { ActivityEntry } from "./contract";
 
 // As the earlier Orcie: agents need no tag (their colour and avatar say who they are); people other than the owner are marked.
 const ROLE_WORD: Readonly<Record<MessageView["senderRole"], string>> = { owner: "", member: "Contributor", agent: "", system: "" };
 const LONG_PRESS_MS = 450;
 
-/** Only files served by this platform are linked; anything else shows as its name. */
-function attachmentHref(url: string): string | undefined {
-  return url.startsWith("/api/") && !url.startsWith("//") ? url : undefined;
+
+/**
+ * A short badge for a download card, from the type the server found in the file's bytes (never the name's extension, so a
+ * "report.pdf" the server stored as octet-stream reads FILE). Anything not listed is "FILE".
+ */
+const KIND_OF_TYPE: ReadonlyMap<string, string> = new Map([
+  ["image/png", "PNG"], ["image/jpeg", "JPEG"], ["image/gif", "GIF"], ["image/webp", "WEBP"],
+  ["application/pdf", "PDF"], ["application/zip", "ZIP"], ["application/gzip", "GZ"], ["text/plain", "TXT"],
+]);
+export function fileKind(contentType: string): string {
+  return KIND_OF_TYPE.get(contentType.split(";")[0]!.trim().toLowerCase()) ?? "FILE";
 }
 
 function replyLabel(n: number): string { return n === 1 ? "1 reply" : `${n} replies`; }
@@ -71,11 +80,23 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
               const href = attachmentHref(a.url);
               // U10: an image is shown inline only when the server says its bytes are one of the inline types.
               const inline = href !== undefined && (INLINE_IMAGE_TYPES as readonly string[]).includes(a.contentType);
+              const name = displayFileName(a.name);
+              const size = typeof a.size === "number" ? sizeText(a.size) : undefined;
+              if (inline) return (
+                <li key={i} className="post-file-image" data-testid="attachment">
+                  <a href={href} target="_blank" rel="noopener noreferrer" title={`Open ${name} full size`}><img src={href} alt={name} loading="lazy" /></a>
+                  <span className="file-cap"><a href={href} target="_blank" rel="noopener noreferrer" className="file-name">{name}</a>{size ? <span className="post-file-size">{size}</span> : null}</span>
+                </li>
+              );
+              // Anything else is a download card: what kind of file, its name, its size, and that clicking downloads it.
+              const body = <>
+                <span className="file-ic" aria-hidden="true">{fileKind(a.contentType)}</span>
+                <span className="file-meta"><span className="file-name">{name}</span>
+                  <span className="post-file-size">{[size, href ? "Download" : "Not available"].filter(Boolean).join(" · ")}</span></span>
+              </>;
               return (
-                <li key={i} className={inline ? "post-file-image" : "post-file"} data-testid="attachment">
-                  {inline ? <a href={href} target="_blank" rel="noopener noreferrer"><img src={href} alt={a.name} loading="lazy" /></a> : null}
-                  {href ? <a href={href} rel="noopener" download={inline ? undefined : ""}>{a.name}</a> : <span>{a.name}</span>}
-                  {typeof a.size === "number" ? <span className="post-file-size">{sizeText(a.size)}</span> : null}
+                <li key={i} className="post-file" data-testid="attachment">
+                  {href ? <a className="file-card" href={href} rel="noopener" download="" title={`Download ${name}`}>{body}</a> : <span className="file-card">{body}</span>}
                 </li>
               );
             })}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { Api, ApiError, SignedOutError } from "./api";
+import { Api, ApiError, SignedOutError, type AppVersion } from "./api";
+import { pageIsStale, WEB_COMMIT } from "./version";
 import { agentRole, formatResources, resourcesOf } from "./agentInfo";
 import { ChatHeader } from "./ChatHeader";
 import { ActivityRow } from "./ActivityRow";
@@ -21,7 +22,7 @@ import { ActivityFeed } from "./ActivityFeed";
 import { groupByReply } from "./ToolCalls";
 import type { ActivityEntry } from "./contract";
 import { SettingsPage } from "./SettingsPage";
-import { SignedOut, type SigninOutcomeCode } from "./SignedOut";
+import { noteSignedIn, noteSignedOutByHand, SignedOut, type SigninOutcomeCode } from "./SignedOut";
 import { RoomControls } from "./RoomControls";
 import { QuickSwitcher, type SwitchItem } from "./QuickSwitcher";
 import { EditProfileForm, type AgentChange } from "./EditProfileForm";
@@ -40,6 +41,8 @@ import type { SigninOutcome, AgentOrg, PersonView, AgentView, ConversationView, 
 export interface AppProps {
   api: Api;
   EventSourceImpl?: new (url: string) => never;
+  /** How often to look up which Orcie runs (GET /api/status), to notice an update. 0: only at start. */
+  versionPollMs?: number;
   /** How often to recheck the session as a fallback to the stream. 0 turns it off. */
   pollMs?: number;
   /** A typing indicator with no "off" is dropped after this long. */
@@ -77,7 +80,7 @@ function reducer(s: StreamState, a: Action): StreamState {
 
 const HIRE_PROMPT = "Please hire an agent named ";
 
-export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor, isOwner = true, signinOutcome }: AppProps) {
+export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor, isOwner = true, signinOutcome }: AppProps) {
   const [signedOut, setSignedOut] = useState(false);
   const [ready, setReady] = useState(false);
   const [conversations, setConversations] = useState<readonly ConversationView[]>([]);
@@ -109,6 +112,24 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const [switchOpen, setSwitchOpen] = useState(false);
   const [externalOpen, setExternalOpen] = useState(false);
   const [switchPeople, setSwitchPeople] = useState<readonly PersonView[]>([]);
+  // Owner's request: the page shows which version is running (Account menu and Settings).
+  // undefined while loading; null when the server didn't say (the call failed, or nothing usable came back).
+  // Read at start and every minute, so an open tab notices an update and offers a reload. A failed re-read keeps what
+  // was known.
+  const [version, setVersion] = useState<AppVersion | null | undefined>(undefined);
+  useEffect(() => {
+    if (!isOwner) return;
+    let live = true;
+    const look = () => {
+      api.version()
+        .then((v) => { if (live) setVersion((old) => (v && old && old.version === v.version && old.build === v.build ? old : v ?? old ?? null)); })
+        .catch(() => { if (live) setVersion((old) => old ?? null); });
+    };
+    look();
+    const t = versionPollMs > 0 ? setInterval(look, versionPollMs) : undefined;
+    return () => { live = false; if (t) clearInterval(t); };
+  }, [api, isOwner, versionPollMs]);
+  const stale = pageIsStale(version ?? undefined, WEB_COMMIT);
   const openSwitcher = useCallback(() => {
     setSwitchOpen(true);
     if (isOwner && ownerPages) api.people().then(setSwitchPeople).catch(() => undefined);
@@ -171,7 +192,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
         setFilesOk(features.files); setRequestsOk(features.requests); setBrowserOk(features.browser);
         if (isOwner) { Promise.resolve().then(() => api.people()).then(() => { if (live) setOwnerPages(true); }).catch(() => undefined); }
         if (isOwner) { Promise.resolve().then(() => api.pauseState()).then((p) => { if (live && !pauseEventSeen.current) setPause(p); }).catch(() => undefined); }
-        setSignedOut(false);
+        setSignedOut(false); noteSignedIn();
         setReady(true);
       } catch (e) {
         if (live && e instanceof SignedOutError) goSignedOut();
@@ -632,9 +653,9 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   }
   return (
     <div className={`app${selected || page !== undefined || panel !== "none" || orgOpen || auditOpen || remindersOpen || needsOpen ? " has-selection" : ""}`}>
-      <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen}
+      <Sidebar version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen}
         onOpenNeeds={isOwner && ownerPages && requestsOk ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount}
-        onQuickSwitch={openSwitcher}
+        onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
         onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
         pauseControl={isOwner && ownerPages ? <PauseButton paused={pause.paused} onPause={pauseAll} /> : undefined} />
       <main className="chat">
@@ -649,6 +670,12 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
           onDone={toHr} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {isOwner ? <PauseBanner state={pause} onResume={resumeAll} /> : null}
+        {stale ? (
+          <p className="notice update-notice" role="status" data-testid="update-available">
+            <span>Orcie was updated{version && version.version !== "dev" ? ` to ${version.version}` : ""}. This page is still the older version: reload to use the new one.</span>
+            <button type="button" className="gs-action primary" data-testid="update-reload" onClick={() => window.location.reload()}>Reload</button>
+          </p>
+        ) : null}
         {flash ? <p className="notice flash" role="status" data-testid="flash">{flash} <button type="button" className="gs-link" onClick={() => setFlash(undefined)}>Dismiss</button></p> : null}
         {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} actions={{ onSetUpTwoFactor, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
         {panel === "none" && location.kind === "reminders" && isOwner ? <RemindersPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} agentId={location.agentId}
@@ -666,7 +693,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
         {panel === "none" && orgOpen ? <OrgChart agents={agentsLive} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined}
           menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }), kind: (a as { kind?: "container" | "external" }).kind, providerId: (a as { providerId?: string }).providerId }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar, (a as { kind?: string }).kind)} compact /> : undefined} /> : null}
         {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} onBack={goHome} /> : null}
-        {panel === "none" && page === "settings" && isOwner ? <SettingsPage api={api} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed} /> : null}
+        {panel === "none" && page === "settings" && isOwner ? <SettingsPage api={api} version={version} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed} /> : null}
         {panel === "none" && unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}
         {panel === "none" && selected ? (
           <>
@@ -694,7 +721,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
               highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}
               newFromSeq={newFromSeq} onLoadOlder={() => loadOlder(selected.id)} onRetry={retryPending} onDiscard={discardPending}
               callsByReply={calls?.id === selected.id ? calls.byReply : undefined}
-              emptyText={selected.kind === "room" ? `This is the start of #${selected.title}. No messages yet.` : `This is the start of your direct message with ${openAgent?.name ?? selected.title}. Say hello to get started.`} />
+              emptyText={selected.kind === "room" ? `This is the start of #${selected.title}. A message that names no agent goes to every agent here; start with @name to ask just one.` : `This is the start of your direct message with ${openAgent?.name ?? selected.title}. Say hello to get started.`} />
             {workingAgents.length > 0 ? <ActivityRow working={workingAgents} /> : <TypingIndicator agentIds={typingNow} names={agentNames} />}
             <MessageBox onSend={(t, ids) => void send(t, undefined, ids)}
               onUpload={filesOk && isOwner ? (f) => api.uploadFile(selected.id, f, f.name) : undefined} mentionables={mentionables} draftKey={selected.id} disabled={(selected as { archived?: boolean }).archived === true} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={(selected as { archived?: boolean }).archived ? "This room is archived" : `Message ${selected.kind === "room" ? "#" : ""}${selected.title}`} />

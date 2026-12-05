@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { ACTIVITY_MAX_ROWS, ACTIVITY_RETENTION_DAYS, type ActivityEntry } from "@orcie/contract";
+import { ACTIVITY_MAX_ROWS, ACTIVITY_RETENTION_DAYS, isActivityEndReason, type ActivityEntry } from "@orcie/contract";
 import type { ActivityLog } from "../ports.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
@@ -22,6 +22,7 @@ export function openSqliteActivity(dataDir: string, workspaceId: string): Activi
   if (!cols.includes("turn_id")) db.exec("ALTER TABLE activity_log ADD COLUMN turn_id TEXT");
   if (!cols.includes("reply_seq")) db.exec("ALTER TABLE activity_log ADD COLUMN reply_seq INTEGER");
   if (!cols.includes("args_hash")) db.exec("ALTER TABLE activity_log ADD COLUMN args_hash TEXT");
+  if (!cols.includes("reason")) db.exec("ALTER TABLE activity_log ADD COLUMN reason TEXT");
   db.exec("CREATE INDEX IF NOT EXISTS activity_log_turn ON activity_log (workspace_id, turn_id)"); // calls() and attachReply
   let inserts = 0;
   const prune = (now: Date) => {
@@ -30,7 +31,7 @@ export function openSqliteActivity(dataDir: string, workspaceId: string): Activi
     db.prepare("DELETE FROM activity_log WHERE workspace_id=? AND id <= (SELECT id FROM activity_log WHERE workspace_id=? ORDER BY id DESC LIMIT 1 OFFSET ?)")
       .run(workspaceId, workspaceId, ACTIVITY_MAX_ROWS);
   };
-  type Row = { id: number; agent_id: string; conversation_id: string; tool: string; summary: string; started_at: string; ended_at: string | null; ok: number | null; reply_seq: number | null };
+  type Row = { id: number; agent_id: string; conversation_id: string; tool: string; summary: string; started_at: string; ended_at: string | null; ok: number | null; reason: string | null; reply_seq: number | null };
   return {
     start(e, at) {
       db.prepare("INSERT INTO activity_log (workspace_id, call_id, turn_id, agent_id, conversation_id, tool, summary, started_at, args_hash) VALUES (?,?,?,?,?,?,?,?,?)")
@@ -41,8 +42,8 @@ export function openSqliteActivity(dataDir: string, workspaceId: string): Activi
       return (db.prepare("SELECT tool, summary, args_hash, ok FROM activity_log WHERE workspace_id=? AND turn_id=? AND agent_id=? AND conversation_id=? ORDER BY id").all(workspaceId, turnId, agentId, conversationId) as Array<{ tool: string; summary: string; args_hash: string | null; ok: number | null }>)
         .map((r) => ({ tool: r.tool, summary: r.summary, argsHash: r.args_hash, ok: r.ok === null ? null : r.ok === 1 }));
     },
-    end(callId, ok, at) {
-      db.prepare("UPDATE activity_log SET ended_at=?, ok=? WHERE workspace_id=? AND call_id=? AND ended_at IS NULL").run(at.toISOString(), ok ? 1 : 0, workspaceId, callId);
+    end(callId, ok, at, reason) {
+      db.prepare("UPDATE activity_log SET ended_at=?, ok=?, reason=? WHERE workspace_id=? AND call_id=? AND ended_at IS NULL").run(at.toISOString(), ok ? 1 : 0, !ok && reason ? reason : null, workspaceId, callId);
     },
     attachReply(turnId, replySeq) {
       db.prepare("UPDATE activity_log SET reply_seq=? WHERE workspace_id=? AND turn_id=?").run(replySeq, workspaceId, turnId);
@@ -54,9 +55,9 @@ export function openSqliteActivity(dataDir: string, workspaceId: string): Activi
       if (conversationId !== undefined) { where.push("conversation_id=?"); args.push(conversationId); }
       if (replySeq !== undefined) { where.push("reply_seq=?"); args.push(replySeq); }
       args.push(Math.min(Math.max(1, limit), 500));
-      return (db.prepare(`SELECT id, agent_id, conversation_id, tool, summary, started_at, ended_at, ok, reply_seq FROM activity_log WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT ?`).all(...args) as Row[])
+      return (db.prepare(`SELECT id, agent_id, conversation_id, tool, summary, started_at, ended_at, ok, reason, reply_seq FROM activity_log WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT ?`).all(...args) as Row[])
         .map((r): ActivityEntry => ({ id: Number(r.id), agentId: r.agent_id, conversationId: r.conversation_id, tool: r.tool, summary: r.summary, startedAt: r.started_at,
-          ...(r.ended_at ? { endedAt: r.ended_at } : {}), ...(r.ok !== null ? { ok: r.ok === 1 } : {}), ...(r.reply_seq !== null ? { replySeq: Number(r.reply_seq) } : {}) }));
+          ...(r.ended_at ? { endedAt: r.ended_at } : {}), ...(r.ok !== null ? { ok: r.ok === 1 } : {}), ...(r.ok === 0 && isActivityEndReason(r.reason) ? { reason: r.reason } : {}), ...(r.reply_seq !== null ? { replySeq: Number(r.reply_seq) } : {}) }));
     },
     close: () => db.close(),
   };

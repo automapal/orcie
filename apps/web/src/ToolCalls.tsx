@@ -2,10 +2,8 @@
 // GET /api/activity?conversationId (each call carries the seq of the reply its turn posted). Only the tool label and the
 // summary are stored, never output, so that is all this shows. Plain JSX: summaries are agent-shaped text.
 import type { ActivityEntry } from "./contract";
-import { callState, duration } from "./ActivityFeed";
+import { callState, duration, stateWords } from "./ActivityFeed";
 import { Icon } from "./Icons";
-
-const WORDS = { ok: "worked", failed: "failed or stopped", running: "running", interrupted: "interrupted" } as const;
 
 /** Calls grouped by the reply they led to, oldest first within a reply. */
 export function groupByReply(entries: readonly ActivityEntry[]): ReadonlyMap<number, readonly ActivityEntry[]> {
@@ -34,7 +32,7 @@ export function ToolCalls({ calls }: { calls: readonly ActivityEntry[] }) {
             <li key={c.id} className={`post-call ${st}`} data-testid="tool-call" data-state={st}>
               <b className="post-call-tool">{c.tool}</b>
               {c.summary && c.summary !== c.tool ? <code className="post-call-summary">{c.summary}</code> : null}
-              <span className="post-call-state">{WORDS[st]}{took ? ` · ${took}` : ""}</span>
+              <span className="post-call-state">{stateWords(st, c.reason)}{took ? ` · ${took}` : ""}</span>
             </li>
           );
         })}

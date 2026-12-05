@@ -12,7 +12,7 @@ export function lastMessageText(prompt: string): string {
  * A scripted call with `hold: true` runs as the provider's own tool (like the CLI's Bash): it shows in the stream as running
  * until POST /api/test/release, then ends ok. It does not reach the platform's tool handler.
  */
-export type ScriptedReply = string | { text?: string; tools: Array<{ name: string; args: Record<string, unknown>; hold?: true }> }
+export type ScriptedReply = string | { text?: string; tools: Array<{ name: string; args: Record<string, unknown>; hold?: true; end?: "ok" | "refused" | "error" }> }
   /** P0b: the turn fails, with the provider's "model not found" code or as an ordinary (transient) failure. */
   | { fail: "model_not_found" | "transient" };
 
@@ -80,6 +80,14 @@ export class FakeProvider implements AiProvider {
             try { const u = new URL(String(c.args["url"] ?? "")); if (u.protocol === "https:" || u.protocol === "http:") host = u.hostname; } catch { /* no host */ }
             yield { type: "tool" as const, name: c.name, summary: "", ...(host ? { host } : {}) };
             toolResults.push({ name: c.name, ok: true, out: "page read" });
+            continue;
+          }
+          // A provider-own call that says how it ended (the agent service's tool_end), e.g. a ToolSearch the CLI refused.
+          if (c.end) {
+            const id = `toolu_fake_${toolResults.length + 1}`;
+            yield { type: "tool" as const, name: c.name, summary: "", id };
+            yield { type: "tool_end" as const, id, ok: c.end === "ok", ...(c.end === "ok" ? {} : { reason: c.end }) };
+            toolResults.push({ name: c.name, ok: c.end === "ok", out: c.end });
             continue;
           }
           if (c.hold) {
