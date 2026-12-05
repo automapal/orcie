@@ -106,6 +106,13 @@ async function startupWith(peerHost: string): Promise<{ code: number | null; err
   return { code, err };
 }
 
+/** Reads a server's test clock without moving it (advanceMs 0). */
+const clockOf = async (port: number, token: string) => {
+  const r = await fetch(`http://127.0.0.1:${port}/api/test/clock`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ advanceMs: 0 }) });
+  expect(r.status).toBe(200);
+  return Date.parse(((await r.json()) as { now: string }).now);
+};
+
 const leaksNothing = (json: unknown, code: string, secret: string) => {
   const s = JSON.stringify(json);
   expect(s).not.toContain(code);
@@ -121,6 +128,12 @@ test.describe("C2: direct peer pairing between two instances", () => {
   test.beforeAll(async () => {
     test.setTimeout(60_000);
     await B.start();
+    // Earlier specs move the shared server's test clock forward (hours, in a full run). Peer frames more than
+    // PEER_LIMITS.clockSkewMs (5 min) off the receiver's clock end the connection, so bring B's clock level with A's first;
+    // otherwise every pairing below would be refused for the skew, not for the reason each test is about.
+    const ahead = (await clockOf(Number(PORT), serviceToken())) - (await clockOf(B.h.port, B.token()));
+    if (ahead > 0) await B.advance(ahead);
+    expect(Math.abs((await clockOf(Number(PORT), serviceToken())) - (await clockOf(B.h.port, B.token())))).toBeLessThan(5_000);
   });
   test.afterAll(async () => {
     // Leave A as found: no waiting code, no listed pairing.
@@ -207,6 +220,9 @@ test.describe("C2: direct peer pairing between two instances", () => {
     const late = await b.accept(created.code);
     expect(late.status, late.text).toBe(403);
     expect(late.json.code).toBe("peer_refused");
+    // And refused for the right reason: A's audit names the cancelled code, not a frame or clock problem.
+    const refusals = ((await a.req("GET", "/api/audit?limit=50")).json.entries as { kind: string; detail: string }[]).filter((e) => e.kind === "peer.refused");
+    expect(refusals[0]?.detail).toBe("a pairing attempt with a code that is cancelled");
     // With the last code cancelled the listener closes (open only while a code waits or a pairing exists), so the same
     // code now gets the one answer for anything unreachable.
     expect((await a.req("DELETE", `/api/peers/codes/${keeper.id}`)).status).toBe(204);
@@ -340,6 +356,9 @@ test.describe("C2: direct peer pairing between two instances", () => {
     const C = instance("QA Peer C", "qa-peer-c");
     await C.start();
     try {
+      // C starts on the real clock; B may already be level with the shared server's (moved) clock. Bring C level with B.
+      const behind = (await clockOf(B.h.port, B.token())) - (await clockOf(C.h.port, C.token()));
+      if (behind > 0) await C.advance(behind);
       const c = await new Client(C.h.port).signIn(C.token());
       const created = await b.createCode("expires");
       await C.advance(PEER_LIMITS.codeTtlMs - 2 * 60_000); // C: T+8 min, the code still looks valid to C
