@@ -898,7 +898,7 @@ describe("restart and lay off (U4, spec 02.4)", () => {
 });
 
 describe("web access over HTTP (agent-browser B1)", () => {
-  it("is off by default for every agent; the owner turns it on with POST or PATCH, HR cannot set it", async () => {
+  it("is on by default for every container agent (D62); the owner switches it with POST or PATCH, HR cannot set it", async () => {
     const d = dir + "-web";
     const s3 = await startServer({ port: 0, dataDir: d, testLogin: true, hrProviderId: "fake" });
     const tok = readFileSync(join(d, "service-token"), "utf8").trim();
@@ -908,13 +908,14 @@ describe("web access over HTTP (agent-browser B1)", () => {
     const csrf = (await j(await fetch(`${s3.url}/api/session`, { headers: { cookie } }))).csrfToken;
     const h = { "content-type": "application/json", cookie, "x-csrf-token": csrf };
     const pia = await j(await fetch(`${s3.url}/api/agents`, { method: "POST", headers: h, body: JSON.stringify({ name: "Pia", providerId: "fake" }) }));
-    expect(pia.web).toBe(false);
-    const on = await j(await fetch(`${s3.url}/api/agents`, { method: "POST", headers: h, body: JSON.stringify({ name: "Scout", providerId: "fake", web: true }) }));
-    expect(on.web).toBe(true);
+    expect(pia.web).toBe(true);
+    const off = await j(await fetch(`${s3.url}/api/agents`, { method: "POST", headers: h, body: JSON.stringify({ name: "Shy", providerId: "fake", web: false }) }));
+    expect([off.web, off.browser]).toEqual([false, false]);
     const list = (await j(await fetch(`${s3.url}/api/agents`, { headers: { cookie } }))).agents;
-    expect(list.filter((a: any) => a.web).map((a: any) => a.id)).toEqual(["scout"]);
-    const p = await fetch(`${s3.url}/api/agents/pia`, { method: "PATCH", headers: h, body: JSON.stringify({ web: true }) });
-    expect((await j(p)).web).toBe(true);
+    expect(list.find((a: any) => a.id === "hr").web, "HR included").toBe(true);
+    expect(list.filter((a: any) => !a.web).map((a: any) => a.id)).toContain("shy");
+    const p = await fetch(`${s3.url}/api/agents/pia`, { method: "PATCH", headers: h, body: JSON.stringify({ web: false }) });
+    expect((await j(p)).web).toBe(false);
     expect((await fetch(`${s3.url}/api/agents/pia`, { method: "PATCH", headers: h, body: JSON.stringify({ web: "yes" }) })).status).toBe(400);
     expect((await fetch(`${s3.url}/api/agents/pia`, { method: "PATCH", headers: h, body: JSON.stringify({}) })).status).toBe(400);
     // HR may not grant web, nor even pass the field.
@@ -925,26 +926,50 @@ describe("web access over HTTP (agent-browser B1)", () => {
     await s3.idle();
     const turns = (await j(await fetch(`${s3.url}/api/test/turns`, { headers: auth }))).turns;
     expect(turns.at(-1).toolResults.map((r: any) => r.ok)).toEqual([false, false, true]);
-    expect(s3.store.agent("plain")!.web).toBe(false);
+    expect(s3.store.agent("plain")!.web, "HR's hire gets the default").toBe(true);
     expect(s3.store.agent("surfer")).toBeUndefined();
+    expect(s3.store.agent("calm")).toBeUndefined();
     await s3.stop();
     rmSync(d, { recursive: true, force: true });
   });
 
-  it("starts with web off for agents of a data folder from the earlier on-by-default build", async () => {
-    const d = dir + "-oldweb";
+  it("D62 migration: switches web and the browser on for existing container agents, keeps the owner's off, runs once", async () => {
+    const d = dir + "-d62";
     const s1 = await startServer({ port: 0, dataDir: d });
-    s1.store.createAgent({ name: "Writer", providerId: "fake", model: "fake" });
+    for (const name of ["Writer", "Quiet", "Keen", "Browsy"]) s1.store.createAgent({ name, providerId: "fake", model: "fake" });
+    s1.store.createAgent({ name: "Ext", providerId: "external", model: "external" });
     await s1.stop();
+    // The data folder as a pre-D62 build left it: everything off, no browser_set_by, and the owner's switches only in the audit.
     const { createRequire } = await import("node:module");
     const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
     const db = new DatabaseSync(join(d, "orcie.db"));
-    try { db.exec("ALTER TABLE agents ADD COLUMN profile_web INTEGER NOT NULL DEFAULT 1"); } catch { /* already there */ }
-    db.exec("UPDATE agents SET profile_web=1");
+    db.exec("UPDATE agents SET web_on=0, browser_on=0");
+    db.exec("UPDATE agents SET web_on=1 WHERE id IN ('keen', 'browsy')");
+    db.exec("ALTER TABLE agents DROP COLUMN browser_set_by");
     db.close();
+    const { openSqliteAudit } = await import("../src/adapters/sqlite-audit.js");
+    const a = openSqliteAudit(d, "default");
+    const at = new Date(1_700_000_000_000);
+    a.record({ kind: "agent.profile_changed", agentId: "quiet", detail: "fields: web=true" }, at);
+    a.record({ kind: "agent.profile_changed", agentId: "quiet", detail: "fields: role, web=false" }, at); // the owner's last word: off
+    a.record({ kind: "agent.profile_changed", agentId: "keen", detail: "fields: web=true" }, at); // web on, the browser never set
+    a.record({ kind: "agent.profile_changed", agentId: "browsy", detail: "fields: web=true, browser=true" }, at);
+    a.record({ kind: "agent.profile_changed", agentId: "browsy", detail: "fields: browser=false" }, at); // the owner's browser off
+    a.record({ kind: "agent.profile_changed", agentId: "writer", detail: "fields: description" }, at); // no switch: never set
+    a.record({ kind: "tool.refused", agentId: "writer", detail: "web=false" }, at); // not the owner's PATCH
+    a.close();
     const s2 = await startServer({ port: 0, dataDir: d });
-    expect(s2.store.agents().map((a) => [a.id, a.web])).toEqual([["echo", false], ["writer", false]]);
+    const state = (s: RunningServer) => Object.fromEntries(s.store.agents().map((x) => [x.id, [x.web, x.browser]]));
+    expect(state(s2)).toEqual({ echo: [true, true], writer: [true, true], quiet: [false, false], keen: [true, true], browsy: [true, false], ext: [false, false] });
+    const setBy = () => { const x = new DatabaseSync(join(d, "orcie.db")); try { return Object.fromEntries((x.prepare("SELECT id, browser_set_by FROM agents").all() as Array<{ id: string; browser_set_by: string | null }>).map((r) => [r.id, r.browser_set_by])); } finally { x.close(); } };
+    expect(setBy()).toEqual({ echo: null, writer: null, quiet: "owner", keen: "owner", browsy: "owner", ext: null });
+    // From now on the owner's switch is recorded; the migration never runs again, so an off set after it stays off.
+    s2.store.updateProfile("writer", {}, false);
     await s2.stop();
+    const s3 = await startServer({ port: 0, dataDir: d });
+    expect(state(s3)["writer"]).toEqual([false, false]);
+    expect(setBy()["writer"]).toBe("owner");
+    await s3.stop();
     rmSync(d, { recursive: true, force: true });
   });
 
@@ -998,14 +1023,18 @@ describe("the agent's browser while it is held (browser-flag.ts)", () => {
     expect(made.status).toBe(409);
     expect((await j(made)).code).toBe("browser_unavailable");
     expect(s3.store.agents().some((a) => a.name === "Bo")).toBe(false);
+    // D62: a hire without the switch stores it on, but while held it gives no sidecar.
     const bo = await j(await fetch(`${s3.url}/api/agents`, { method: "POST", headers: h, body: JSON.stringify({ name: "Bo", providerId: "fake", web: true }) }));
+    expect(s3.store.agent(bo.id)?.browser).toBe(true);
+    expect(browserFor(bo.id)).toBe(false);
+    // Turning it off still works; turning it on is refused.
+    expect((await fetch(`${s3.url}/api/agents/${bo.id}`, { method: "PATCH", headers: h, body: JSON.stringify({ browser: false }) })).status).toBe(200);
+    expect(s3.store.agent(bo.id)?.browser).toBe(false);
     const on = await fetch(`${s3.url}/api/agents/${bo.id}`, { method: "PATCH", headers: h, body: JSON.stringify({ browser: true }) });
     expect(on.status).toBe(409);
     expect((await j(on)).code).toBe("browser_unavailable");
     expect(s3.store.agent(bo.id)?.browser).toBe(false);
-    // Turning it off still works.
-    expect((await fetch(`${s3.url}/api/agents/${bo.id}`, { method: "PATCH", headers: h, body: JSON.stringify({ browser: false }) })).status).toBe(200);
-    // An agent stored with browser:true (from a build where it was allowed) gets no sidecar.
+    // An agent stored with browser:true gets no sidecar.
     s3.store.updateProfile(bo.id, {}, undefined, undefined, true);
     expect(s3.store.agent(bo.id)?.browser).toBe(true);
     expect(browserFor(bo.id)).toBe(false);
@@ -1017,7 +1046,7 @@ describe("the agent's browser while it is held (browser-flag.ts)", () => {
 });
 
 describe("the agent's own browser over HTTP (agent-browser B2)", () => {
-  it("is off by default, needs web, is owner only, goes off with web, and every browser call taints the turn", async () => {
+  it("is on by default (D62), needs web, is owner only, goes off with web, and every browser call taints the turn", async () => {
     const d = dir + "-browser";
     const s3 = await startServer({ port: 0, dataDir: d, testLogin: true, hrProviderId: "fake", browserAvailable: true });
     const tok = readFileSync(join(d, "service-token"), "utf8").trim();
@@ -1028,9 +1057,10 @@ describe("the agent's own browser over HTTP (agent-browser B2)", () => {
     const h = { "content-type": "application/json", cookie, "x-csrf-token": csrf };
     const patch = (id: string, b: unknown) => fetch(`${s3.url}/api/agents/${id}`, { method: "PATCH", headers: h, body: JSON.stringify(b) });
     const pia = await j(await fetch(`${s3.url}/api/agents`, { method: "POST", headers: h, body: JSON.stringify({ name: "Pia", providerId: "fake" }) }));
-    expect(pia.browser).toBe(false);
+    expect([pia.web, pia.browser]).toEqual([true, true]);
+    expect([(await j(await patch("pia", { web: false }))).browser, s3.store.agent("pia")!.browser]).toEqual([false, false]);
     // Needs web: refused on create and on PATCH while web is off, allowed together with web in one body.
-    const bad = await fetch(`${s3.url}/api/agents`, { method: "POST", headers: h, body: JSON.stringify({ name: "Nope", providerId: "fake", browser: true }) });
+    const bad = await fetch(`${s3.url}/api/agents`, { method: "POST", headers: h, body: JSON.stringify({ name: "Nope", providerId: "fake", web: false, browser: true }) });
     expect(bad.status).toBe(400);
     expect((await j(bad)).code).toBe("needs_web");
     const r1 = await patch("pia", { browser: true });

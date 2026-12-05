@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { fileUrl, previewOf, type ConversationView, type MessageView, type NoticeCode, type ThreadSummary } from "@orcie/contract";
 import type { AgentRow, AppendResult, Clock, NewMessage, Store } from "../ports.js";
 
+/** conversation-router EXTERNAL_PROVIDER: an external agent has no container, so no web or browser of its own. */
+const EXTERNAL = "external";
+
 // Loaded through require so test runners that do not know the node:sqlite builtin still work.
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
@@ -63,6 +66,38 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   if (!agentCols.includes("web_on")) db.exec("ALTER TABLE agents ADD COLUMN web_on INTEGER NOT NULL DEFAULT 0");
   // The agent's own browser (agent-browser B2): off until the owner turns it on.
   if (!agentCols.includes("browser_on")) db.exec("ALTER TABLE agents ADD COLUMN browser_on INTEGER NOT NULL DEFAULT 0");
+  // D62 (owner, 2026-12-05): web and the browser are on by default for every container agent, existing ones included, HR too.
+  // `browser_set_by` is 'owner' once the owner has set either switch, NULL while it was never set, so the switch-on below can
+  // tell an owner's explicit off from the old default. Run once, when the column is added: before it, the only record of an
+  // owner's choice is the audit (`agent.profile_changed` with `web=`/`browser=`, written only by the owner's PATCH), so an agent
+  // whose last recorded switch was an off keeps it; every other container agent gets both on. External agents have no container.
+  if (!agentCols.includes("browser_set_by")) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec("ALTER TABLE agents ADD COLUMN browser_set_by TEXT");
+      const last = new Map<string, { web?: boolean; browser?: boolean }>();
+      if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit'").get()) {
+        for (const r of db.prepare("SELECT agent_id, detail FROM audit WHERE workspace_id=? AND kind='agent.profile_changed' AND agent_id IS NOT NULL ORDER BY id").all(workspaceId) as Array<{ agent_id: string; detail: string }>) {
+          const web = /(?:^|[\s,:])web=(true|false)(?=,|$)/.exec(r.detail), browser = /(?:^|[\s,:])browser=(true|false)(?=,|$)/.exec(r.detail);
+          if (!web && !browser) continue;
+          const v = last.get(r.agent_id) ?? {};
+          if (web) v.web = web[1] === "true";
+          if (browser) v.browser = browser[1] === "true";
+          last.set(r.agent_id, v);
+        }
+      }
+      for (const [id, v] of last) {
+        db.prepare("UPDATE agents SET browser_set_by='owner' WHERE workspace_id=? AND id=?").run(workspaceId, id);
+        if (v.web === false || v.browser === false) continue; // the owner's off stays as stored
+        db.prepare("UPDATE agents SET web_on=1, browser_on=1 WHERE workspace_id=? AND id=? AND provider_id<>?").run(workspaceId, id, EXTERNAL);
+      }
+      db.prepare("UPDATE agents SET web_on=1, browser_on=1 WHERE workspace_id=? AND browser_set_by IS NULL AND provider_id<>?").run(workspaceId, EXTERNAL);
+      db.exec("COMMIT");
+    } catch (e) {
+      try { db.exec("ROLLBACK"); } catch { /* already rolled back */ }
+      throw e;
+    }
+  }
   // Rooms made before U2 answer in parallel and are not archived.
   const convCols = (db.prepare("PRAGMA table_info(conversations)").all() as Array<{ name: string }>).map((c) => c.name);
   if (!convCols.includes("reply_mode")) db.exec("ALTER TABLE conversations ADD COLUMN reply_mode TEXT NOT NULL DEFAULT 'parallel'");
@@ -150,7 +185,11 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       const r = q("SELECT * FROM agents WHERE workspace_id=? AND dm_id=?").get(workspaceId, cid);
       return r ? agentRow(r) : undefined;
     },
-    createAgent({ name, providerId, model, role = "worker", cpus = 1, memoryMb = 2048, profile = {}, web = false, browser = false }) {
+    createAgent({ name, providerId, model, role = "worker", cpus = 1, memoryMb = 2048, profile = {}, web: webIn, browser: browserIn }) {
+      // D62: on unless given. Only the owner's hire passes either switch (HR's hire_agent refuses them), so a given one is the owner's.
+      const container = providerId !== EXTERNAL;
+      const web = container && (webIn ?? true), browser = container && web && (browserIn ?? true);
+      const setBy = webIn !== undefined || browserIn !== undefined ? "owner" : null;
       const prof = { role: profile.role ?? "", description: profile.description ?? "", instructions: profile.instructions ?? "" };
       const id = role === "hr" ? "hr" : uniqueId("agents", slug(name));
       const dmId = `dm-${id}`;
@@ -164,8 +203,8 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
         try { db.exec("ROLLBACK"); } catch { /* already rolled back */ }
         throw e;
       }
-      if (browser && web) q("UPDATE agents SET browser_on=1 WHERE workspace_id=? AND id=?").run(workspaceId, id);
-      return { id, name, providerId, model, dmId, role, cpus, memoryMb, profile: prof, web, browser: browser && web, org: { team: "", manager: "", responsibilities: "" } };
+      q("UPDATE agents SET browser_on=?, browser_set_by=? WHERE workspace_id=? AND id=?").run(browser ? 1 : 0, setBy, workspaceId, id);
+      return { id, name, providerId, model, dmId, role, cpus, memoryMb, profile: prof, web, browser, org: { team: "", manager: "", responsibilities: "" } };
     },
     retire(agentId) {
       const r = q("UPDATE agents SET retired=1 WHERE workspace_id=? AND id=? AND retired=0").run(workspaceId, agentId);
@@ -182,6 +221,8 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       if (web !== undefined) cols.push(["web_on", web ? 1 : 0]);
       // The browser needs web: turning web off turns it off too (the caller refuses browser on without web).
       if (browser !== undefined || web === false) cols.push(["browser_on", browser === true && web !== false ? 1 : 0]);
+      // D62: only the owner's PATCH sets the switches (HR has no tool for them), so a set switch is the owner's from now on.
+      if (web !== undefined || browser !== undefined) cols.push(["browser_set_by", "owner"]);
       if (org?.team !== undefined) cols.push(["org_team", org.team]);
       if (org?.manager !== undefined) cols.push(["org_manager", org.manager]);
       if (org?.responsibilities !== undefined) cols.push(["org_responsibilities", org.responsibilities]);

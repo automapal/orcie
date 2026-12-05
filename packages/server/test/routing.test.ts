@@ -795,9 +795,10 @@ describe("web access taints the rest of the turn (agent-browser B1)", () => {
     owner(ada.dmId, "search"); await router.idle();
     expect(seen).toEqual(["Searching the web", "Reading a web page", "Reading a web page"]);
   });
-  it("keeps a turn without web calls untainted, and passes web: false for a new agent (off by default)", async () => {
+  it("keeps a turn without web calls untainted, and passes web: false for an agent with web off", async () => {
     const { ada } = world();
-    expect(store.agent(ada.id)!.web).toBe(false);
+    expect(store.agent(ada.id)!.web, "D62: on by default").toBe(true);
+    store.updateProfile(ada.id, {}, false);
     script = () => ({ text: "x", tools: [], after: [["remember", { text: "fine" }]] });
     owner(ada.dmId, "hi"); await router.idle();
     expect(calls[0]!.web).toBe(false);

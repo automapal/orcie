@@ -28,7 +28,8 @@ describe("browser sidecar lifecycle", () => {
     const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
     const csrf = (await (await fetch(`${srv.url}/api/session`, { headers: { cookie } })).json() as any).csrfToken;
     const call = (method: string, path: string, body: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, body: JSON.stringify(body) });
-    await call("POST", "/api/agents", { name: "Cy", providerId: "claude", model: "sonnet" });
+    // D62: on by default; the owner's hire with the browser off gives no sidecar.
+    await call("POST", "/api/agents", { name: "Cy", providerId: "claude", model: "sonnet", browser: false });
     await srv.idle();
     expect(runtime.specs.get("cy")!.browser).toBeUndefined();
     await call("PATCH", "/api/agents/cy", { web: true, browser: true });
