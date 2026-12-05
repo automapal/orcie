@@ -76,6 +76,7 @@ fi
 
 tools/test-check-pass-lines.sh || fail "the pass-line check's own tests failed"
 tools/test-check-provenance.sh || fail "the provenance check's own tests failed"
+tools/test-check-content.sh || fail "the content check's own tests failed"
 
 decoy_elsewhere=0
 if [ "${ORCIE_CI_E2E:-0}" = "1" ]; then
