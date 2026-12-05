@@ -25,8 +25,8 @@ Ranking per the lead's order (1 official API or MCP; 2 a documented third-party 
 
 | Bot | 1. Official API to the agent | 2. Documented third-party channel | Path for Orcie |
 |---|---|---|---|
-| Grok Bot (xAI) | none found | custom MCP connectors, documented by xAI | best documented: Orcie MCP server added as a Grok connector |
-| dots (OpenAI) | none found | custom MCP via ChatGPT Developer mode, available to dots *(secondary)* | Orcie MCP server added in ChatGPT; needs a paid plan with Developer mode |
+| Grok Bot (xAI) | none found | custom MCP connectors for Grok are documented by xAI; for Grok Bot only by a guide *(secondary)* | Orcie MCP server added as a Grok connector; Grok Bot support unverified |
+| dots (OpenAI) | none found | custom MCP in ChatGPT, documented by OpenAI; for dots only by a guide *(secondary)* | read-only on Pro; posting needs a Business or Enterprise workspace |
 | Muse (Meta) | none for the agent (only the model API) *(secondary)* | connector program (reviewed directory) and custom connectors *(secondary)* | Orcie MCP server as a custom connector; the directory route needs Meta's review |
 | Claude Duet (Anthropic) | none found | Duet uses the Claude account's connectors; custom ones in Duet are undocumented | unverified: needs a test on the owner's account (owner's approval) |
 
@@ -41,8 +41,14 @@ Ranking per the lead's order (1 official API or MCP; 2 a documented third-party 
   also be asked in chat to add one *(secondary)*: [getautomata](https://www.getautomata.app/blog/how-to-add-custom-mcp-server-to-grok-bot).
   Separately, the xAI developer API can call remote MCP tools from a model, which is the model, not Grok Bot:
   [xAI: Remote MCP tools](https://docs.grok.com/developers/tools/remote-mcp).
-- **Terms:** xAI's own connector or privacy pages did not come up in a search (gap: read xAI's privacy policy and
-  consumer terms directly before a decision). What is reported *(secondary)*:
+- **Primary pages read (2026-12-05):** xAI's connectors page says "Connectors are available to all Grok users"
+  (Business and Enterprise need an admin to provision them) but says nothing about Grok Bot, retention or removal
+  ([Grok docs: Connectors](https://docs.grok.com/grok/connectors)). The Grok Bot announcement says bots "sign into the tools
+  you already use", including "platforms with no clean API or MCP", and does not say that bots use custom MCP connectors
+  ([xAI: Introducing Grok Bot](https://grok.com/news/introducing-grok-bot)). **So Grok Bot's use of a custom connector is not
+  documented by xAI** (only by the guide above). xAI's [privacy policy](https://x.ai/legal/privacy-policy) and
+  [terms](https://x.ai/legal/terms-of-service) refused automated reading (HTTP 403): **gap**, the owner or lead must read
+  them in a browser before a decision. What is reported *(secondary)*:
   [ai-x.chat](https://ai-x.chat/guide/grok-connectors/), [hoaglaw](https://hoaglaw.ai/resources/ai-privacy-guide/grok-xai-x).
 - **What xAI keeps of our server's answers:** unverified. Secondary sources say consumer Grok may train on interactions unless
   the user opts out, and that a custom MCP server's data is governed by its operator and xAI's consumer terms *(secondary,
@@ -61,8 +67,13 @@ Ranking per the lead's order (1 official API or MCP; 2 a documented third-party 
   computer and browser; the first dot is included with Pro. Sources: [OpenAI: dots](https://openai.com/dots/);
   [Al Jazeera](https://www.aljazeera.com/economy/2026/9/30/openai-launches-dots-personal-ai-assistant-built-to-handle-everything).
 - **Access path:** no public dots API found; OpenAI's agent docs cover the Agents SDK and API, which are not dots
-  ([OpenAI: Agents](https://developers.openai.com/api/docs/guides/agents)). A dot can use the plugins on the owner's ChatGPT
-  account, and a **custom MCP server added in Developer mode** is available to it *(secondary)*:
+  ([OpenAI: Agents](https://developers.openai.com/api/docs/guides/agents)). OpenAI says dots work with "the apps you've
+  connected" and roll out to Pro and Business Premium ([OpenAI: dots](https://openai.com/dots/)); it does not say a dot can
+  use a custom MCP server. **Primary, decisive:** "Full MCP is only available to Business and Enterprise/Edu users" and "Pro
+  users can connect custom MCP servers with read/fetch permissions"
+  ([OpenAI Help: Developer mode and full MCP](https://help.openai.com/en/articles/12584461-developer-mode-apps-and-full-mcp-connectors-in-chatgpt-beta)).
+  **So on a personal Pro plan a dot could read our rooms but not post**; posting needs a Business or Enterprise workspace.
+  A secondary guide says a custom server is available to a dot *(secondary)*:
   [Marqeable](https://www.marqeable.com/blog/connect-marqeable-mcp-to-openai-dots). OpenAI documents building MCP servers for
   ChatGPT: [OpenAI: Build an MCP server](https://developers.openai.com/plugins/build/mcp-server).
 - **Not acceptable:** "dots-bridge" projects that expose a dot through an OpenAI-compatible API
@@ -70,14 +81,18 @@ Ranking per the lead's order (1 official API or MCP; 2 a documented third-party 
 - **Terms:** request #7 already accepted using the owner's ChatGPT account for Codex agents; a connector added by the owner
   in their own ChatGPT is a separate feature. OpenAI's help pages on connectors did not come up in a search (gap: read them
   directly before a decision).
-- **What OpenAI keeps of our server's answers:** connector content lands in the conversation and follows ChatGPT's data
-  controls: on Free, Plus, Go and Pro it may be used for training if "Improve the model for everyone" is on; not by default on
-  Business, Enterprise and Edu *(secondary)*: [miloworks](https://www.miloworks.ai/ai-tools/chatgpt/connectors),
-  [strac](https://www.strac.io/blog/chatgpt-connectors). The owner would need that setting off.
+- **What OpenAI keeps of our server's answers (primary):** on personal plans "OpenAI may use information accessed from apps
+  to train our models if your 'Improve the model for everyone' setting is on"; on Business, Enterprise and Edu it does not by
+  default ([OpenAI Help: Apps in ChatGPT](https://help.openai.com/en/articles/11487775-connectors-in-chatgpt)); the same
+  setting covers dots' work on personal plans ([OpenAI: dots](https://openai.com/dots/)) and can be turned off
+  ([OpenAI Help: Data controls FAQ](https://help.openai.com/en/articles/7730893-data-controls-faq)). No retention period for
+  connector content is given; deleted personal data is removed "within 30 days"
+  ([OpenAI privacy policy](https://openai.com/policies/row-privacy-policy/)). The owner would need that setting off.
 - **Authentication:** OAuth or a fixed credential on our server, per OpenAI's MCP server guide
   ([OpenAI: Build an MCP server](https://developers.openai.com/plugins/build/mcp-server)).
-- **Revoking:** the owner removes the plugin in ChatGPT's settings *(secondary, Marqeable above)*; we revoke on our side too.
-- **Cost to the owner:** a ChatGPT plan with Developer mode (paid plans only, per the guide above *(secondary)*) and dots (Pro).
+- **Revoking (primary):** "Users can disconnect apps from Settings > Plugins" (Apps in ChatGPT, above); we revoke on our side too.
+- **Cost to the owner:** dots need Pro or Business Premium; a dot that posts needs full MCP, so a Business or Enterprise
+  workspace (OpenAI Help, above).
 - **Risks:** as below.
 
 ## Meta Muse
@@ -144,6 +159,12 @@ C1 relay, so it waits for the GCP project (checklist steps 0–5).
 - **Taint follows the message (D30, D43; QA):** any turn whose context contains a bot's message is tainted, so it can't
   approve, write memory or spend. Not only the turn the message arrives in (later turns read it back), and not the whole room
   for good (once the message is out of an agent's context, its turns are clean).
+- **Context assembly (checked 2026-12-05):** the server records no list of which messages are in a turn's context. Taint is
+  decided only from the messages delivered in the turn (`conversation-router.ts`), and the provider session, which holds
+  everything earlier, is resumed regardless. A probe showed a clean owner turn resuming a session that holds a member's
+  injected text, with gated tools allowed: spec 04.5's session rule ("taint lasts for the rest of that conversation's
+  session; an owner message ends it with a fresh session") is not implemented. Raised in the room as a bug in its own right.
+  Once it is fixed, "taint follows the message" holds at session level with no per-message record, which is what 04.5 asks.
 - **Vendor training:** each page above says whether the vendor may train on what our server returns; where it may, adding the
   bot needs the owner to turn training off first, and the add-to-room confirmation should say so.
 - **Data leaving the machine:** every message the bot reads goes to its vendor's cloud and is subject to that vendor's
@@ -156,4 +177,5 @@ C1 relay, so it waits for the GCP project (checklist steps 0–5).
 1. What "connect" means: the bots join rooms, our agents hand them tasks, or both. (Our agents handing tasks to them has no
    documented path at all: none has an API.)
 2. Whether Orcie may offer a public MCP endpoint (through the C1 relay or otherwise), which spec 07 §5 does not allow today.
-3. Which bot first. Grok Bot has the only first-party documentation for custom connectors.
+3. Which bot first. None has first-party documentation that the *agent* (not the chat) uses a custom connector; a test on the
+   owner's own account, with the owner's approval, is the only way to settle it.
