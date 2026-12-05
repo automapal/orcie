@@ -160,7 +160,7 @@ Spec 04, 08 and 09.3. Each step starts with its spec 10 scenarios as failing tes
 | G | Scope | Scenarios | Lead |
 |---|---|---|---|
 | G1 | Needs you and approvals (05, U6): `/api/requests` routes, approval for hard stops, `features.requests` on; Needs page and bell | 20–22 | backend (server), frontend (UI), qa (tests first, `test.fail` until it lands) |
-| G2 | Vault: V 1b (#33: owner routes, `vault_get`/`vault_list`, plus-tag fallback, `redact()` with hold-back, `vault.redacted_ungranted`), then the Settings and grants UI; the 11 `vault.spec` tests stop being `test.fail` | – | backend, then frontend |
+| G2 | Vault: V 1b (#33: owner routes, `vault_get`/`vault_list`, grant checks, plus-tag fallback; then a separate redaction PR stacked on #33: `redact()` with hold-back, `vault.redacted_ungranted`), then the Settings and grants UI; the 11 `vault.spec` tests stop being `test.fail` | – | backend, then frontend |
 | G3 | Members: L2.3, then L2.4, with an end-to-end test of the taint boundary | 7, 11, 13–15, 19, 34–36 | backend, qa |
 | G4 | Retrying a turn after a restart, with an e2e test that kills the server mid-turn | 5, 38 | backend, qa |
 | G5 | Search (U9, 01.8) and files (U10, 03.5); each feature flag turns on in the PR that adds its route | – | backend, frontend |
