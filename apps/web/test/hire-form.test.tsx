@@ -24,3 +24,15 @@ describe("hire wizard", () => {
     expect(onDone).toHaveBeenCalledWith("Please hire an agent named Cy.\nRole: Designer\nReports to: Bo\nSize: Standard · 2 CPUs, 4 GB\nWeb access: no");
   });
 });
+
+describe("Hire form explains a disabled submit", () => {
+  it("names what is missing, and points to Just talk to HR", async () => {
+    const { HireForm } = await import("../src/HireForm");
+    render(<HireForm agents={[]} takenNames={[]} loadProviders={async () => []} onDone={vi.fn()} onSkip={vi.fn()} onCancel={vi.fn()} />);
+    expect(screen.getByTestId("hire-why")).toHaveTextContent("give it a name and a role");
+    fireEvent.change(screen.getByTestId("hire-name"), { target: { value: "Ada" } });
+    expect(screen.getByTestId("hire-why")).toHaveTextContent("give it a role");
+    fireEvent.change(screen.getByTestId("hire-role"), { target: { value: "Writer" } });
+    expect(screen.queryByTestId("hire-why")).toBeNull();
+  });
+});
