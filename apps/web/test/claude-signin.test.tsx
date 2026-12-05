@@ -160,3 +160,21 @@ describe("recovery codes: leaving asks first (QA)", () => {
     expect(leave()).toBe(false);
   });
 });
+
+describe("Claude sign-out asks first (commander, QA on #115)", () => {
+  it("one tap only asks; Cancel keeps the sign-in; the confirm signs out", async () => {
+    const { ProvidersSection } = await import("../src/Providers");
+    const state = { v: true };
+    const api = appApi(state);
+    render(<ProvidersSection api={api} onSignedOut={() => undefined} />);
+    fireEvent.click(await screen.findByTestId("provider-signout-claude"));
+    expect(screen.getByTestId("provider-signout-ask-claude")).toHaveTextContent("Sign out of Claude? Your agents on Claude stop answering until you sign in again.");
+    fireEvent.click(screen.getByTestId("provider-signout-cancel-claude"));
+    expect(screen.queryByTestId("provider-signout-ask-claude")).toBeNull();
+    expect(api.signOutProvider).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("provider-signout-claude"));
+    fireEvent.click(screen.getByTestId("provider-signout-confirm-claude"));
+    await waitFor(() => expect(api.signOutProvider).toHaveBeenCalledWith("claude"));
+    expect(await screen.findByTestId("provider-state-claude")).toHaveTextContent("Not signed in");
+  });
+});

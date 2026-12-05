@@ -20,10 +20,15 @@ export function SecretInput({ inputRef, onFilled, onEscape, label, testId, disab
 }) {
   const masked = useMemo(canMaskText, []);
   function key(e: KeyboardEvent<HTMLInputElement>) { if (e.key === "Escape" && onEscape) { e.preventDefault(); onEscape(); } }
+  // QA: a text field drawn as discs is still read out by a screen reader; say so (the owner pastes, rarely reads it back).
+  const hintId = `${testId}-hidden-hint`;
   return (
-    <input ref={inputRef} data-testid={testId} aria-label={label} className={masked ? "secret-input masked" : "secret-input"}
+    <>
+    <span id={hintId} className="sr-only">Hidden while you type. A screen reader may still read it out.</span>
+    <input ref={inputRef} aria-describedby={hintId} data-testid={testId} aria-label={label} className={masked ? "secret-input masked" : "secret-input"}
       type={masked ? "text" : "password"} autoComplete="off" spellCheck={false} autoCapitalize="off" autoCorrect="off"
       data-1p-ignore="true" data-lpignore="true" data-form-type="other" disabled={disabled} aria-invalid={invalid}
       autoFocus={autoFocus} onChange={(e) => onFilled(e.target.value.trim() !== "")} onKeyDown={key} />
+    </>
   );
 }
