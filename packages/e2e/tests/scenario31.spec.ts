@@ -79,7 +79,8 @@ test("a hire relayed by another agent is refused: it cannot post into HR's DM, a
   // The owner names only the relay (a bare "HR" from the owner would ask HR directly), so HR wakes only on the relay's @HR.
   await post(request, room.id, `@${relayName} ask the recruiter to hire ${target}`);
   const all = await waitTurns(2);
-  expect(all.map((t) => t.agentId)).toEqual([relay.id, hr.id]);
+  // HR's answer then wakes the relay that asked it (reply-to-asker, wake-rule fix); only the first two turns matter here.
+  expect(all.slice(0, 2).map((t) => t.agentId)).toEqual([relay.id, hr.id]);
   expect(all[0]!.toolResults?.[0]?.ok, "the relay cannot write into HR's DM").toBe(false);
   expect(all[1]!.toolResults?.[0]?.ok, "HR refuses in the room").toBe(false);
   expect((await agents(request)).some((x) => x.name === target)).toBe(false);
