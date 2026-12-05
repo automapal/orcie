@@ -847,13 +847,16 @@ export function safeEndpoint(v: unknown): string | null {
   try { const u = new URL(v); return (u.protocol === "http:" || u.protocol === "https:") && !u.username && !u.password && !u.search && !u.hash ? v : null; } catch { return null; }
 }
 
+/** `version` is a release like 0.0.53, or "dev" for a build from a checkout. */
 export interface AppVersion { readonly version: string; readonly build?: string }
-/** `version` like 0.0.53; `build` from ORCIE_BUILD ("0.0.53+0d41ba1"), the commit part only. */
+/** `version` like 0.0.53 or "dev"; `build` from ORCIE_BUILD ("0.0.53+0d41ba1"), the commit part only. */
 export function parseVersion(s: { version?: unknown; build?: unknown } | undefined): AppVersion | undefined {
   const v = s?.version;
-  if (typeof v !== "string" || !/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(v) || v === "0.0.0") return undefined;
   const b = typeof s?.build === "string" ? s.build.split("+").at(-1) : undefined;
-  return { version: v, ...(b && /^[0-9a-f]{7,40}$/.test(b) ? { build: b.slice(0, 7) } : {}) };
+  const build = b && /^[0-9a-f]{7,40}$/.test(b) ? b.slice(0, 7) : undefined;
+  const release = typeof v === "string" && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(v) && v !== "0.0.0";
+  if (!release && !build) return undefined;
+  return { version: release ? v : "dev", ...(build ? { build } : {}) };
 }
-/** "Orcie 0.0.53 (0d41ba1)". */
-export const versionText = (v: AppVersion): string => `Orcie ${v.version}${v.build ? ` (${v.build})` : ""}`;
+/** "Orcie 0.0.53 (0d41ba1)", or "Orcie development build (ca34a99)". */
+export const versionText = (v: AppVersion): string => `Orcie ${v.version === "dev" ? "development build" : v.version}${v.build ? ` (${v.build})` : ""}`;

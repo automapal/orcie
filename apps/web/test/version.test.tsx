@@ -8,7 +8,9 @@ describe("version", () => {
   it("reads the version and the commit from /api/status, and nothing that doesn't look right", () => {
     expect(parseVersion({ version: "0.0.53", build: "0.0.53+0d41ba1" })).toEqual({ version: "0.0.53", build: "0d41ba1" });
     expect(parseVersion({ version: "0.0.53", build: "dev" })).toEqual({ version: "0.0.53" });
-    for (const s of [{ version: "0.0.0", build: "dev" }, { version: "<b>1</b>" }, { version: 5 }, {}, undefined]) expect(parseVersion(s as never)).toBeUndefined();
+    expect(parseVersion({ version: "dev", build: "dev+ca34a998d5bc9e96699f716f8cc830756b8ebb54" })).toEqual({ version: "dev", build: "ca34a99" });
+    expect(versionText({ version: "dev", build: "ca34a99" })).toBe("Orcie development build (ca34a99)");
+    for (const s of [{ version: "0.0.0", build: "dev" }, { version: "<b>1</b>" }, { version: 5 }, { version: "dev", build: "dev+<x>" }, {}, undefined]) expect(parseVersion(s as never)).toBeUndefined();
     expect(versionText({ version: "0.0.53", build: "0d41ba1" })).toBe("Orcie 0.0.53 (0d41ba1)");
   });
   it("the Account menu shows it at the bottom; with none known it shows nothing", () => {
