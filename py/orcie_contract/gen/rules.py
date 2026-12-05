@@ -565,6 +565,9 @@ RULES = {
     },
     "files": {
       "kind": "bool"
+    },
+    "browser": {
+      "kind": "bool"
     }
   },
   "orcie.v1.TooManyAttempts": {

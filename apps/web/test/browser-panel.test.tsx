@@ -1,0 +1,138 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { BrowserPanel, type BrowserPanelProps } from "../src/browser/BrowserPanel";
+import type { LiveDeps } from "../src/browser/live";
+import { Api, ApiError } from "../src/api";
+import type { BrowserState, BrowserView } from "../src/contract";
+
+// B3: the owner's browser panel. The live view is faked here (browser-live.test.ts covers it); these check what the owner sees
+// and which calls go out, in which order.
+
+const T0 = "2026-12-05T10:00:00.000Z";
+const view = (o: Partial<BrowserView> = {}): BrowserView => ({ agentId: "a_1", running: true, active: true, holder: "agent", since: T0, helpPending: false, session: 1, host: "example.com", title: "Sign in", ...o });
+
+// A live view that never connects: the panel stays on "Connecting".
+const LIVE: LiveDeps = { loadRfb: () => new Promise(() => undefined), openSocket: () => { throw new Error("unused"); } };
+
+function setup(o: Partial<BrowserPanelProps> = {}, first: BrowserView = view()) {
+  const log: string[] = [];
+  const api = {
+    browserView: vi.fn(async () => first),
+    browserTake: vi.fn(async () => { log.push("take"); return view({ holder: "owner", since: "2026-12-05T10:01:00.000Z" }); }),
+    browserRelease: vi.fn(async (_id: string, note?: string) => { log.push(`release:${note ?? ""}`); return view({ since: "2026-12-05T10:02:00.000Z" }); }),
+    browserRestart: vi.fn(async () => { log.push("restart"); return view(); }),
+    browserType: vi.fn(async (_id: string, text: string, submit: boolean) => { log.push(`type:${text}:${submit}`); }),
+  };
+  const onClose = vi.fn();
+  const r = render(<BrowserPanel api={api} agentId="a_1" agentName="Ada" twoFactorOk onClose={onClose} onSignedOut={() => undefined} quietMs={50}
+    liveDeps={LIVE} {...o} />);
+  return { api, log, onClose, r };
+}
+
+describe("BrowserPanel (B3)", () => {
+  it("shows who holds control, the page's title and host as plain text, and Take control", async () => {
+    setup({}, view({ title: "<img src=x onerror=alert(1)>" }));
+    await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Ada has control"));
+    expect(screen.getByTestId("browser-page").textContent).toBe("<img src=x onerror=alert(1)> · example.com");
+    expect(document.querySelector("img[src='x']")).toBeNull();
+    expect(screen.getByTestId("browser-take")).toBeEnabled();
+    expect(screen.queryByTestId("browser-release")).toBeNull();
+    expect(screen.getByTestId("browser-mode").textContent).toBe("Connecting");
+  });
+
+  it("take control, type into the focused field, then hand back with a note", async () => {
+    const { api, log } = setup();
+    await waitFor(() => expect(api.browserView).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId("browser-take"));
+    await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("You have control"));
+    fireEvent.change(screen.getByTestId("browser-type-text"), { target: { value: "hunter" } });
+    fireEvent.click(screen.getByTestId("browser-type-enter"));
+    fireEvent.click(screen.getByTestId("browser-type-send"));
+    await waitFor(() => expect(log).toContain("type:hunter:true"));
+    expect((screen.getByTestId("browser-type-text") as HTMLInputElement).value).toBe("");
+    fireEvent.change(screen.getByTestId("browser-release-note"), { target: { value: "Signed in for you" } });
+    fireEvent.click(screen.getByTestId("browser-release"));
+    await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Ada has control"));
+    expect(log).toEqual(["take", "type:hunter:true", "release:Signed in for you"]);
+  });
+
+  it("the stream's newer state wins: a restart elsewhere hands control back, and the controls follow", async () => {
+    const { r, api } = setup({}, view({ holder: "owner" }));
+    await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("You have control"));
+    const st: BrowserState = { active: true, holder: "agent", since: "2026-12-05T10:05:00.000Z", helpPending: false, session: 1 };
+    r.rerender(<BrowserPanel api={api} agentId="a_1" agentName="Ada" twoFactorOk onClose={() => undefined} onSignedOut={() => undefined} streamState={st} liveDeps={LIVE} />);
+    expect(screen.getByTestId("browser-holder").textContent).toBe("Ada has control");
+    expect(screen.queryByTestId("browser-type")).toBeNull();
+  });
+
+  it("a help request shows the agent's reason as plain text, with Take control", async () => {
+    setup({}, view({ helpPending: true, helpReason: "Two-step code needed <script>" }));
+    await waitFor(() => expect(screen.getByTestId("browser-help-reason").textContent).toBe("Two-step code needed <script>"));
+    expect(screen.getByTestId("browser-holder").textContent).toBe("Ada needs your help");
+    expect(document.querySelector(".browser-panel script")).toBeNull();
+  });
+
+  it("restart asks first", async () => {
+    const { log } = setup();
+    await waitFor(() => expect(screen.getByTestId("browser-restart-ask")).toBeEnabled());
+    expect(screen.queryByTestId("browser-restart-now")).toBeNull();
+    fireEvent.click(screen.getByTestId("browser-restart-ask"));
+    fireEvent.click(screen.getByTestId("browser-restart-now"));
+    await waitFor(() => expect(log).toEqual(["restart"]));
+  });
+
+  it("without two-step sign-in it asks for it and calls nothing", () => {
+    const onSetUp = vi.fn();
+    const { api } = setup({ twoFactorOk: false, onSetUpTwoFactor: onSetUp });
+    expect(screen.getByTestId("browser-error").textContent).toContain("Turn on two-step sign-in");
+    expect(api.browserView).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("browser-live")).toBeNull();
+  });
+
+  it("an error from the server reads as a sentence", async () => {
+    const { api } = setup();
+    api.browserTake.mockRejectedValueOnce(new ApiError(503, "browser_down"));
+    await waitFor(() => expect(screen.getByTestId("browser-take")).toBeEnabled());
+    fireEvent.click(screen.getByTestId("browser-take"));
+    await waitFor(() => expect(screen.getByTestId("browser-error").textContent).toBe("Ada's browser isn't answering. Try again, or restart it."));
+  });
+
+  it("an idle session collapses to Browser session ended, and can be shown again; close closes", async () => {
+    const { onClose } = setup({}, view({ active: false }));
+    await waitFor(() => expect(screen.getByTestId("browser-ended").textContent).toContain("Browser session ended, example.com"));
+    fireEvent.click(screen.getByText("Show again"));
+    expect(screen.getByTestId("browser-holder")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("browser-close"));
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("never collapses while the owner holds control", async () => {
+    setup({}, view({ active: false, holder: "owner" }));
+    await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("You have control"));
+    await act(() => new Promise((r) => setTimeout(r, 120)));
+    expect(screen.queryByTestId("browser-ended")).toBeNull();
+  });
+});
+
+describe("browser routes in the api client (B3)", () => {
+  it("screenshot and live paths are same-origin, with a checked id", () => {
+    expect(Api.browserScreenshotPath("a_1", 3)).toBe("/api/agents/a_1/browser/screenshot?n=3");
+    expect(Api.browserLivePath("a_1")).toBe("/api/agents/a_1/browser/live");
+    expect(() => Api.browserLivePath("../x")).toThrow();
+  });
+  it("release sends a trimmed note only when there is one; features.browser counts only when literally true", async () => {
+    const calls: Array<[string, string | undefined]> = [];
+    const f = vi.fn(async (u: RequestInfo | URL, i?: RequestInit) => {
+      calls.push([String(u), i?.body as string | undefined]);
+      if (String(u) === "/api/session") return new Response(JSON.stringify({ csrfToken: "t" }), { headers: { "Content-Type": "application/json" } });
+      return new Response(JSON.stringify(view()), { headers: { "Content-Type": "application/json" } });
+    });
+    const api = new Api({ fetch: f as unknown as typeof fetch });
+    await api.session();
+    await api.browserRelease("a_1", "  ");
+    await api.browserRelease("a_1", " thanks ");
+    expect(calls.slice(1)).toEqual([["/api/agents/a_1/browser/release", "{}"], ["/api/agents/a_1/browser/release", "{\"note\":\"thanks\"}"]]);
+    expect(Api.features({ features: { browser: "true" } } as never).browser).toBe(false);
+    expect(Api.features({ features: { browser: true } } as never).browser).toBe(true);
+  });
+});

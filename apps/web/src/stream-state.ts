@@ -1,4 +1,6 @@
 import { normalizePauseEvent } from "./pause-state";
+import { normalizeBrowserState } from "./browser/state";
+import type { BrowserState } from "./contract";
 import { assertNever, isValidId, type AgentStatus, type MessageView, type StreamEvent, type ThreadSummary } from "./contract";
 
 export interface StreamState {
@@ -22,6 +24,8 @@ export interface StreamState {
   readonly pause?: { readonly paused: boolean; readonly since?: string } | undefined;
   /** Needs you (U6), from the owner-only `request` event: the bell count, and a counter that pages watch to reload. */
   readonly needs?: { readonly openCount: number; readonly changes: number } | undefined;
+  /** Each agent's browser (B3), from the owner-only `browser` event, sent whenever it changes. */
+  readonly browsers?: Readonly<Record<string, BrowserState>> | undefined;
 }
 
 export interface ActivityCall {
@@ -107,8 +111,11 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
       return { ...base, pause: normalizePauseEvent(ev) };
     case "request":
       return { ...base, needs: { openCount: typeof ev.openCount === "number" && Number.isSafeInteger(ev.openCount) && ev.openCount >= 0 ? ev.openCount : (state.needs?.openCount ?? 0), changes: (state.needs?.changes ?? 0) + 1 } };
-    case "browser":
-      return base; // agent-browser B3: the live-view panel will keep this state (frontend)
+    case "browser": {
+      const b = normalizeBrowserState(ev.state);
+      if (!b || typeof ev.agentId !== "string" || !isValidId(ev.agentId)) return base;
+      return { ...base, browsers: { ...(state.browsers ?? {}), [ev.agentId]: b } };
+    }
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.
       return assertNever(ev);

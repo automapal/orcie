@@ -217,7 +217,7 @@ describe("Needs you end to end (spec 05)", () => {
 
   it("the page's flag says requests are on, and the route answers", async () => {
     const s = await login();
-    expect((await get(s, "/api/session")).features).toEqual({ requests: true, files: false });
+    expect((await get(s, "/api/session")).features).toEqual({ requests: true, files: false, browser: false });
     expect(await get(s, "/api/requests?state=open")).toEqual({ requests: [], openCount: 0 });
   });
 

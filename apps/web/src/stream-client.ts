@@ -1,7 +1,13 @@
 import { normalizeEvent } from "./normalize";
 import type { StreamEvent } from "./contract";
 
-const KNOWN = new Set(["message", "conversation", "agent", "typing", "activity", "session-revoked", "resync"]);
+// Every event type in the contract, checked by the compiler: a type added there and missing here fails the build, so the
+// page never drops a real event (pause, request and browser were dropped this way until B3).
+const KNOWN_TYPES: Readonly<Record<StreamEvent["type"], true>> = {
+  message: true, conversation: true, agent: true, typing: true, activity: true, "session-revoked": true, resync: true,
+  pause: true, request: true, browser: true,
+};
+const KNOWN = new Set<string>(Object.keys(KNOWN_TYPES));
 
 interface ES { onmessage: ((e: { data: string }) => void) | null; onerror: (() => void) | null; onopen?: (() => void) | null; close(): void }
 export interface StreamOptions {

@@ -25,3 +25,5 @@ export type { PeerView, PeerState, PeersView, PendingCodeView, CodeStateView, Pa
 export { PEER_LIMITS, decodePairingCode } from "@orcie/contract";
 export { PROVIDERS } from "@orcie/contract";
 export type { ProviderRefusal, ProviderCredentialRefusal, ProviderModelsView } from "@orcie/contract";
+export type { BrowserState, BrowserView, BrowserHolder, BrowserRefusal } from "@orcie/contract";
+export { BROWSER_LIMITS, BROWSER_LIVE_REPLACED } from "@orcie/contract";
