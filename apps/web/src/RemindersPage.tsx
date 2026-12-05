@@ -68,7 +68,7 @@ export function RemindersPage({ api, agents, agentId, onPickAgent, onSignedOut, 
         {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}
         Reminders and promises
       </h1>
-      <p className="admin-note">What your agents promised to do, and what they asked to be reminded of. Agents set these themselves; you can cancel a reminder.</p>
+      <p className="admin-sub page-lead">What your agents promised to do, and what they asked to be reminded of. Agents set these themselves; you can cancel a reminder.</p>
       <div className="plans-filters">
         <label>Agent
           <select data-testid="plans-agent" value={agentId ?? ""} onChange={(e) => onPickAgent(e.target.value || undefined)}>
