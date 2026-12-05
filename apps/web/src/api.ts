@@ -1,6 +1,7 @@
 // HTTP client for the platform API. Everything goes through one place so that the rules hold
 // everywhere: ids are validated before they reach a path, writes carry the anti-forgery token
 // (from the session body, never a URL), and a 401 anywhere means signed out.
+import { endReason } from "./activity-reason";
 import {
   AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
@@ -201,7 +202,7 @@ export function normalizeActivity(v: unknown): ActivityEntry[] {
     if (typeof tool !== "string" || tool === "" || !ISO(startedAt)) continue;
     const ended = ISO(r["endedAt"]) ? r["endedAt"] as string : undefined;
     out.push({ id, agentId, conversationId, tool: tool.slice(0, 60), summary: typeof r["summary"] === "string" ? r["summary"].slice(0, 300) : "", startedAt,
-      ...(ended ? { endedAt: ended, ok: r["ok"] === true } : {}),
+      ...(ended ? { endedAt: ended, ok: r["ok"] === true, ...endReason(r["ok"], r["reason"]) } : {}),
       ...(typeof r["replySeq"] === "number" && isValidSeq(r["replySeq"]) ? { replySeq: r["replySeq"] } : {}) });
   }
   return out;

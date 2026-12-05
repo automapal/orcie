@@ -1,4 +1,5 @@
 import { StatusDot } from "./Avatar";
+import { failedWords } from "./ActivityFeed";
 import type { ActivityCall } from "./stream-state";
 
 export interface WorkingAgent { readonly agentId: string; readonly name: string; readonly calls: readonly ActivityCall[] }
@@ -26,7 +27,7 @@ export function ActivityRow({ working }: { working: readonly WorkingAgent[] }) {
               <ol className="activity-calls">
                 {w.calls.map((c) => (
                   <li key={c.id} data-testid="activity-call" className={c.done ? (c.ok === false ? "failed" : "done") : "running"}>
-                    <code>{c.tool}</code>{c.summary ? ` ${c.summary}` : ""}{c.done ? (c.ok === false ? " · failed" : " · done") : " · running"}
+                    <code>{c.tool}</code>{c.summary ? ` ${c.summary}` : ""}{c.done ? (c.ok === false ? ` · ${failedWords(c.reason)}` : " · done") : " · running"}
                   </li>
                 ))}
               </ol>
