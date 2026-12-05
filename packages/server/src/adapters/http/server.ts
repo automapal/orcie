@@ -1081,6 +1081,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         // need 2FA set up and passed; a flow belongs to the session that started it (404 for any other). The user code is in the
         // start response only; polls return the status only; the tokens never leave the server.
         case "POST /api/providers/:id/signin":
+        case "DELETE /api/providers/:id/signin":
         case "GET /api/providers/:id/signin/:flow":
         case "DELETE /api/providers/:id/signin/:flow": {
           const pid = hit.params["id"] ?? "";
@@ -1097,6 +1098,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
               code: r.code });
             return send(res, 200, r.value);
           }
+          // A reloaded page lost its flow id: it may cancel its own session's waiting flow without it (frontend), never another's.
+          if (req.method === "DELETE" && hit.params["flow"] === undefined) { if (!signIns.cancelMine(sk)) return send(res, 404, { error: "not_found" }); res.writeHead(204).end(); return; }
           const fid = hit.params["flow"] ?? "";
           if (req.method === "DELETE") { if (!signIns.cancel(fid, sk)) return send(res, 404, { error: "not_found" }); res.writeHead(204).end(); return; }
           const st = signIns.status(fid, sk);

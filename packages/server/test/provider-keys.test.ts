@@ -47,7 +47,7 @@ const issuer = (async (url: string | URL | Request, init?: RequestInit) => {
   return json({}, 404);
 }) as typeof fetch;
 
-let srv: RunningServer; let dir: string; let s: { cookie: string; csrf: string };
+let srv: RunningServer; let dir: string; let s: { cookie: string; csrf: string }; let other: { cookie: string; csrf: string };
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "pk-"));
   const credentials = openFileCredentials(dir, "default");
@@ -97,7 +97,7 @@ describe("OpenAI sign-in from the web: ChatGPT device code only (D49)", () => {
     expect(calls[0]).toBe("/api/accounts/deviceauth/usercode");
     const again = await call("POST", "/api/providers/openai/signin");
     expect(again.status).toBe(409); expect(await again.json()).toMatchObject({ code: "signin_in_progress" });
-    const other = await passedSession(srv.url, dir); // the same owner, another device
+    other = await passedSession(srv.url, dir); // the same owner, another device
     expect(await status(st.id, other)).toBe(404);
     expect((await call("DELETE", `/api/providers/openai/signin/${st.id}`, undefined, other)).status).toBe(404);
     expect(await status(st.id)).toBe("waiting");
@@ -105,6 +105,18 @@ describe("OpenAI sign-in from the web: ChatGPT device code only (D49)", () => {
     expect(poll1).toBe(JSON.stringify({ status: "waiting" })); // the status only: no code, no token
     expect((await call("DELETE", `/api/providers/openai/signin/${st.id}`)).status).toBe(204);
     expect(await status(st.id)).toBe(404);
+  });
+  it("after a reload (flow id lost): DELETE …/signin cancels this session's own flow; never another session's", async () => {
+    poll = 403;
+    const st = await (await call("POST", "/api/providers/openai/signin")).json() as { id: string };
+    expect((await call("DELETE", "/api/providers/openai/signin", undefined, other)).status).toBe(404);
+    expect(await status(st.id)).toBe("waiting");
+    expect((await call("DELETE", "/api/providers/openai/signin")).status).toBe(204);
+    expect(await status(st.id)).toBe(404);
+    expect((await call("DELETE", "/api/providers/openai/signin")).status).toBe(404);
+    const next = await call("POST", "/api/providers/openai/signin"); // not locked out
+    expect(next.status).toBe(200);
+    expect((await call("DELETE", `/api/providers/openai/signin/${(await next.json() as { id: string }).id}`)).status).toBe(204);
   });
   it("done: stored server-side, the provider shows ChatGPT; no code or token in any response, log, audit row or file outside the store", async () => {
     poll = 403;
@@ -150,7 +162,7 @@ describe("the sign-in needs 2FA set up and passed on every step (D49)", () => {
   it("an owner without 2FA, or a session that hasn't passed it: 403 2fa_required on start, poll, cancel and sign-out", async () => {
     calls.length = 0;
     const plain = await ownerSession(srv.url, dir, false);
-    for (const [m, p] of [["POST", "/api/providers/openai/signin"], ["GET", "/api/providers/openai/signin/x"], ["DELETE", "/api/providers/openai/signin/x"], ["DELETE", "/api/providers/openai"]] as const) {
+    for (const [m, p] of [["POST", "/api/providers/openai/signin"], ["GET", "/api/providers/openai/signin/x"], ["DELETE", "/api/providers/openai/signin/x"], ["DELETE", "/api/providers/openai/signin"], ["DELETE", "/api/providers/openai"]] as const) {
       const r = await call(m, p, undefined, plain);
       expect(r.status, `${m} ${p}`).toBe(403);
       const j = await r.json() as { code?: string; error?: string };
