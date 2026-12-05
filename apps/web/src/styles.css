@@ -677,6 +677,12 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .post-files li { display: flex; gap: 6px; align-items: center; }
 .post-files img { display: block; max-width: min(320px, 100%); max-height: 200px; border-radius: 6px; }
 .post-file-size { color: var(--muted); font-size: 12px; }
+/* G5: on a phone an attachment's links are at least 44 px to tap, even for a tiny image or a short name. */
+@media (max-width: 640px) {
+  .post-files li > a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
+  .post-files li.post-file-image > a { justify-content: center; }
+  .post-files img { min-width: 44px; min-height: 44px; object-fit: contain; }
+}
 .qs-snippet mark { background: #ecb22e; color: #1d1c1d; border-radius: 2px; padding: 0 1px; }
 .qs-item.on .qs-snippet { color: rgba(255,255,255,.85); }
 
