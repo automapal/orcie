@@ -43,7 +43,13 @@ if [ -f packages/e2e/live/photo.spec.ts ]; then
       painted=$(docker exec -i "$name" node --input-type=module - < packages/browser/test/paint-photo.mjs 2>/tmp/paint.err) && break
       painted=""; sleep 2
     done
-    [ -n "$painted" ] || { cat /tmp/paint.err >&2; docker logs "$name" 2>&1 | tail -20 >&2; fail "could not draw the photo page in $name"; }
+    if [ -z "$painted" ]; then
+      cut -c1-600 /tmp/paint.err >&2
+      # Why Chromium isn't up: its processes, and one start by hand with its errors (the supervisor discards them).
+      docker exec "$name" node -e 'const fs=require("fs");for(const p of fs.readdirSync("/proc").filter(x=>/^\d+$/.test(x))){try{console.log(p,fs.readFileSync("/proc/"+p+"/cmdline","utf8").split("\0").join(" ").slice(0,160))}catch{}}' >&2 || true
+      docker exec -e DISPLAY=:99 "$name" timeout 20 chromium --no-first-run --user-data-dir=/tmp/diag --headless=new --dump-dom about:blank 2>&1 | tail -25 >&2 || true
+      fail "could not draw the photo page in $name"
+    fi
     echo "$name: $painted"
   }
   sidecar orcie-live-browser
