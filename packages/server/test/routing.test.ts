@@ -209,12 +209,13 @@ describe("rooms", () => {
     expect(who().sort()).toEqual(["ada", "bo", "cy"]);
     expect(calls[0]!.prompt).toContain("nobody asked you directly"); // not asked by name
   });
-  it("an agent's @mention wakes the other agent, which answers; replies that ask nobody end the chain", async () => {
+  it("an agent's @mention wakes the other agent, which answers and wakes the asker (Test Room fix); replies that ask nobody end the chain", async () => {
     const { room } = world();
-    script = ({ agentId }) => (agentId === "ada" ? "@Bo can you check the numbers?" : "numbers look fine");
+    let adaTurns = 0;
+    script = ({ agentId }) => (agentId === "ada" ? (++adaTurns === 1 ? "@Bo can you check the numbers?" : "NO_REPLY") : "numbers look fine");
     owner(room.id, "Ada, find out about the numbers"); await router.idle();
     expect(texts(room.id)).toEqual(["Owner: Ada, find out about the numbers", "Ada: @Bo can you check the numbers?", "Bo: numbers look fine"]);
-    expect(who()).toEqual(["ada", "bo"]);
+    expect(who()).toEqual(["ada", "bo", "ada"]);
   });
   it("an agent that is only mentioned in passing is not woken", async () => {
     const { room } = world();
@@ -382,7 +383,7 @@ describe("loop guard", () => {
 // is exactly NO_REPLY or a bare acknowledgement; (3) the loop guard still ends a chain, with one notice that says how to go on.
 // `it.fails` marks behaviour the fix adds: each passes today because it fails, and the fix must turn it into `it`.
 describe("wake rules (Test Room bug)", () => {
-  it.fails("the turn note tells agents that only @name (or a leading 'name,') wakes another agent", () => {
+  it("the turn note tells agents that only @name (or a leading 'name,') wakes another agent", () => {
     for (const kind of ["room", "agent-pair"] as const) {
       const n = wakeNote({ agentName: "Ada", conversationTitle: "Team", kind, asked: true });
       expect(n).toMatch(/@name/);
@@ -395,7 +396,7 @@ describe("wake rules (Test Room bug)", () => {
     owner(room.id, "Bo, start"); await router.idle();
     expect(who()).toEqual(["bo"]);
   });
-  it.fails("a reply wakes the agent that asked: Ada @-asks Bo, Bo answers 'Hi Ada! ... your turn' without @, and Ada is woken", async () => {
+  it("a reply wakes the agent that asked: Ada @-asks Bo, Bo answers 'Hi Ada! ... your turn' without @, and Ada is woken", async () => {
     const { room } = world();
     let adaTurns = 0;
     script = ({ agentId }) => {
@@ -429,7 +430,7 @@ describe("wake rules (Test Room bug)", () => {
     owner(room.id, "Ada, the number?"); await router.idle();
     expect(texts(room.id)).toContain("Ada: If you have nothing to add, reply NO_REPLY. My answer: 42");
   });
-  it.fails("a two-agent back-and-forth without @ runs until the loop guard (12), with one notice that says how to continue", async () => {
+  it("a two-agent back-and-forth without @ runs until the loop guard (12), with one notice that says how to continue", async () => {
     const { room } = world();
     let first = true;
     script = ({ agentId }) => {
@@ -462,7 +463,7 @@ describe("send_message tool", () => {
     const { ada, bo, room } = world();
     const other = store.createRoom({ title: "Secret", agentIds: [bo.id] });
     if (other === "no-agent") throw new Error("room");
-    script = ({ agentId, prompt }) => agentId === "ada"
+    script = ({ agentId, prompt }) => agentId === "ada" && prompt.includes("send Bo a ping")
       ? { text: "NO_REPLY", tools: [["send_message", { conversationId: room.id, text: "@Bo ping from a tool" }], ["send_message", { conversationId: other.id, text: "leak" }]] }
       : prompt.includes("ping from a tool") ? "pong" : "NO_REPLY";
     owner(ada.dmId, "send Bo a ping"); await router.idle();
