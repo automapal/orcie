@@ -29,7 +29,7 @@ import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
 import { cleanFileName, contentDisposition, detectType, isInlineImage, UNATTACHED_TTL_MS, UPLOAD_DRAIN_BYTES, UPLOAD_DRAIN_MS, uploadBudget } from "../../domain/files.js";
 import { openFileDisk } from "../file-disk.js";
-import { FILE_LIMITS, FILE_NAME_HEADER, fileUrl, type UploadedFile } from "@orcie/contract";
+import { SEARCH_LIMITS, FILE_LIMITS, FILE_NAME_HEADER, fileUrl, type UploadedFile } from "@orcie/contract";
 import { cpus, totalmem } from "node:os";
 import { checkResourceChange, hostView, type HostResources } from "../../domain/resources.js";
 import { openSqliteExternal } from "../sqlite-external.js";
@@ -2068,7 +2068,24 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           body.stream.pipe(res);
           return;
         }
-        default: return send(res, 501, { error: "not_implemented" }); // search comes later
+        // U9 message search. Visibility is the same check as reading a file (owner: everything; a member only what is granted to them,
+        // which is nothing until L2.3), and an unseen conversationId looks exactly like one that does not exist.
+        case "GET /api/search": {
+          const qtext = (url.searchParams.get("q") ?? "").trim();
+          if ([...qtext].length < SEARCH_LIMITS.queryMin || [...qtext].length > SEARCH_LIMITS.queryMax) return send(res, 400, { error: "bad_query" });
+          const limitRaw = url.searchParams.get("limit");
+          const limit = limitRaw === null ? SEARCH_LIMITS.limitDefault : Number(limitRaw);
+          if (!Number.isInteger(limit) || limit < 1 || limit > SEARCH_LIMITS.limitMax) return send(res, 400, { error: "bad_query" });
+          const beforeRaw = url.searchParams.get("before");
+          const before = beforeRaw === null ? undefined : Number(beforeRaw);
+          if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) return send(res, 400, { error: "bad_query" });
+          const only = url.searchParams.get("conversationId") ?? undefined;
+          const v = reqViewer();
+          const canSee = (cid: string) => v.role === "owner" || v.canSeeConversation(cid);
+          if (only !== undefined && !canSee(only)) return send(res, 200, { results: [] });
+          return send(res, 200, store.search(qtext, { limit, ...(before !== undefined ? { before } : {}), ...(only !== undefined ? { conversationId: only } : {}), showTaint: v.role === "owner", canSee }));
+        }
+        default: return send(res, 501, { error: "not_implemented" });
       }
     } catch {
       if (!res.headersSent) send(res, 500, { error: "internal" });
