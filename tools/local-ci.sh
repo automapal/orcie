@@ -10,6 +10,18 @@ cd "$(dirname "$0")/.."
 fail() { echo "local CI FAILED: $*" >&2; exit 1; }
 
 [ -z "$(git status --porcelain)" ] || fail "uncommitted or untracked changes; commit or stash them first"
+# One run per checkout (QA, after two sessions shared one checkout and one reinstalled node_modules mid-run). The lock is a
+# directory in this worktree's own git dir (mkdir is atomic); a lock whose process is gone is taken over. Use one git
+# worktree per session; this only catches the case where two runs meet in the same one.
+lock="$(git rev-parse --absolute-git-dir)/orcie-local-ci.lock"
+if ! mkdir "$lock" 2>/dev/null; then
+  other=$(cat "$lock/pid" 2>/dev/null || true)
+  if [ -n "$other" ] && kill -0 "$other" 2>/dev/null; then fail "another local CI run (pid $other) is using this checkout; use your own git worktree"; fi
+  rm -rf "$lock"; mkdir "$lock" 2>/dev/null || fail "could not take the local CI lock ($lock)"
+fi
+echo $$ > "$lock/pid"
+trap 'rm -rf "$lock"' EXIT
+trap 'exit 130' INT TERM
 # Private deny list skipped for now (owner, request #15): generic checks always run; ORCIE_DENY_PATTERNS is used
 # only if set. Before going public the owner runs one full scan with it (ORCIE_CI_BASE=root, which includes the first commit).
 sha=$(git rev-parse HEAD)
@@ -59,4 +71,5 @@ if [ "${ORCIE_CI_E2E:-0}" = "1" ]; then
 fi
 
 [ -z "$(git status --porcelain)" ] || fail "the run changed tracked files"
+[ "$(git rev-parse HEAD)" = "$sha" ] || fail "HEAD moved during the run (was $sha); nothing is proven for either commit"
 echo "local CI passed ${sha}$([ -z "${ORCIE_DENY_PATTERNS:-}" ] && echo " (no deny list)")$([ -n "${ORCIE_CI_BASE:-}" ] && echo " (from ${base})")$([ "${ORCIE_CI_E2E:-0}" = "1" ] && echo " (with e2e)")"
