@@ -123,7 +123,7 @@ describe("Settings → AI providers (P1)", () => {
     expect(screen.getByTestId("provider-key-error-openai")).toHaveTextContent("doesn't look like an OpenAI API key");
     expect(api.saveProviderKey).not.toHaveBeenCalled();
   });
-  it.each([["bad_key", 400, "didn't accept this key"], ["provider_unreachable", 502, "Nothing was saved"]])("shows %s and still clears the field", async (code, status, text) => {
+  it.each([["2fa_required", 403, "needs two-step sign-in"], ["bad_key", 400, "didn't accept this key"], ["provider_unreachable", 502, "Nothing was saved"]])("shows %s and still clears the field", async (code, status, text) => {
     const api = mk({ saveProviderKey: vi.fn(async () => { throw new ApiError(status, code); }) });
     render(<ProvidersSection api={api} onSignedOut={() => undefined} />);
     const input = await screen.findByTestId("provider-key-openai");

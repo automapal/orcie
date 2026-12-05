@@ -17,7 +17,7 @@ export function providerKeyErrorText(e: unknown, name: string): string {
     if (e.code === "provider_unreachable") return `Couldn't reach ${name}. Nothing was saved. Try again.`;
     if (e.code === "sign_in_not_here") return `${name} signs in on the computer running Orcie, with orcie setup.`;
     if (e.code === "provider_unknown" || e.status === 404) return `This Orcie doesn't offer ${name} yet.`;
-    if (e.code === "2fa_required") return "Confirm with your two-factor code first.";
+    if (e.code === "2fa_required") return `Saving or removing the ${name} key needs two-step sign-in. Turn it on in Settings, then try again.`;
     if (e.status === 403) return "You are not allowed to do that.";
   }
   return "That didn't work. Try again.";
