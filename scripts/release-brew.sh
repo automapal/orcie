@@ -49,6 +49,21 @@ if [ "$run_concl" = "failure" ] && [ -n "$bad" ] && [ -z "$(grep -v -F -x "$ADVI
 if [ -z "$ok" ] || [ "${njobs:-0}" -lt 2 ]; then
   echo "$short: its ci run ($run_id) is $run_concl, not passed in every job; not releasing."; [ -n "$bad" ] && printf '  %s\n' "$bad"; exit 0
 fi
+# Required jobs, by name (QA on 9f7dcbd): each must have succeeded. A job that was skipped, renamed or dropped from ci.yml
+# stops the release rather than passing unseen; when a job is renamed in ci.yml, rename it here in the same change.
+IFS= read -r -d '' REQUIRED_JOBS <<'JOBS' || true
+Build, typecheck, tests, codegen
+D16 identity
+E2E (Playwright, fake provider)
+D34 decoy on real Docker
+P1 Codex gate (checksum-pinned Codex CLI, offline Responses mock)
+P1 Codex agent image (builds; uid 1000 can't change the hook, its script, Codex or PATH)
+Release package check
+JOBS
+REQUIRED_JOBS="${REQUIRED_JOBS%$'\n'}"
+passed="$(gh run view "$run_id" -R "$SRC_REPO" --json jobs --jq '.jobs[] | select(.conclusion == "success") | .name')"
+missing="$(grep -v -x -F -f <(printf '%s\n' "$passed") <<<"$REQUIRED_JOBS" || true)"
+if [ -n "$missing" ]; then echo "$short: its ci run ($run_id) lacks a passed required job; not releasing:"; printf '  %s\n' "$missing"; exit 0; fi
 
 
 # The vault gate (lead's rule). The vault counts as on unless the server source at the release commit defines it exactly
