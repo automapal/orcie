@@ -1,4 +1,6 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 // The sidecar's pure rules (packages/browser/src/main.mjs, agent-browser B2): what the browser may connect to, and what the
@@ -50,5 +52,35 @@ describe("the sidecar's own profile check before anything starts (D58(d), QA on 
     const r = spawnSync(process.execPath, [join(import.meta.dirname, "../../browser/src/main.mjs")], { encoding: "utf8", timeout: 10_000, env: { PATH: process.env["PATH"] ?? "" } });
     expect(r.status).toBe(78);
     expect(r.stderr).toContain("wrong_profile");
+  });
+});
+
+describe("ctl.mjs hands over the whole answer (step-2 run on 54fc8d3: screenshots were cut at 64 KB)", () => {
+  const SOCK = "/tmp/orcie-browser-ctl.sock"; // the fixed path ctl.mjs connects to inside the sidecar
+  it.skipIf(process.platform === "win32" || existsSync(SOCK))("a 1 MB answer arrives whole through a pipe, and the command reached the socket", async () => {
+    const big = JSON.stringify({ png: "A".repeat(1024 * 1024) }) + "\n";
+    let got = "";
+    const srv = createServer((c) => { c.once("data", (d) => { got = d.toString(); c.end(big); }); });
+    await new Promise<void>((ok) => srv.listen(SOCK, ok));
+    try {
+      const child = spawn(process.execPath, [join(import.meta.dirname, "../../browser/src/ctl.mjs")], { stdio: ["pipe", "pipe", "inherit"] });
+      let out = "";
+      child.stdout.on("data", (d: Buffer) => { out += d.toString(); });
+      child.stdin.end(`${JSON.stringify({ cmd: "screenshot" })}\n`);
+      const code = await new Promise<number | null>((ok) => child.on("close", ok));
+      expect(code).toBe(0);
+      expect(got).toBe(`${JSON.stringify({ cmd: "screenshot" })}\n`);
+      expect(out.length).toBe(big.length);
+      expect(JSON.parse(out).png.length).toBe(1024 * 1024);
+    } finally {
+      await new Promise<void>((ok) => srv.close(() => ok()));
+      rmSync(SOCK, { force: true });
+    }
+  });
+
+  it.skipIf(process.platform === "win32" || existsSync(SOCK))("no browser socket: the fixed error line and exit code 1", () => {
+    const r = spawnSync(process.execPath, [join(import.meta.dirname, "../../browser/src/ctl.mjs")], { input: '{"cmd":"state"}\n', encoding: "utf8", timeout: 10_000 });
+    expect(r.status).toBe(1);
+    expect(r.stdout).toBe(`${JSON.stringify({ error: "the browser is not running" })}\n`);
   });
 });
