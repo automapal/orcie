@@ -8,7 +8,7 @@ import { PROVIDERS } from "../../../contract/src/providers.js";
 import { offeredTools, startResponsesMock, toolOutputs, type MockResponses } from "./responses-mock.js";
 
 let mock: MockResponses | undefined; let dir = "";
-afterEach(async () => { await mock?.stop(); mock = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; });
+afterEach(async () => { await mock?.stop(); mock = undefined; if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); // Codex may still be writing its background plugin clone (ENOTEMPTY in CI) dir = ""; });
 
 describe("Responses mock (P1 harness)", () => {
   it("answers scripted steps in order as SSE, fills $SESSION, and logs every request", async () => {
