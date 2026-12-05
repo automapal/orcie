@@ -11,12 +11,14 @@
 # Co-Authored-By rule) is still checked.
 set -eu
 base=$1; head=$2
+# base "root" means the whole history: the empty tree for diffs, every commit reachable from head for the log.
+if [ "$base" = root ]; then range=$head; base=4b825dc642cb6eb9a060e54bf8d69288fbee4904; else range="$base..$head"; fi
 NAME="automapal inc"; EMAIL="automapal.dev@gmail.com"
 fail=0
 EXC="$(dirname "$0")/identity-exceptions"
 excepted() { [ -f "$EXC" ] && grep -Eq "^$1( |\$)" "$EXC"; }
 lc() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
-for c in $(git rev-list "$base..$head"); do
+for c in $(git rev-list $range); do
   an=$(git show -s --format=%an "$c"); ae=$(git show -s --format=%ae "$c")
   cn=$(git show -s --format=%cn "$c"); ce=$(git show -s --format=%ce "$c")
   body=$(git show -s --format=%B "$c")

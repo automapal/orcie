@@ -4,6 +4,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createClaudeProvider } from "./adapters/claude-provider.js";
 import { createOpenAIProvider, openaiProviderKeys } from "./adapters/openai-provider.js";
+import { testOpenAIIssuer } from "./adapters/chatgpt-login.js";
+import { FakeRuntime } from "./adapters/fake-runtime.js";
 import { openFileCredentials } from "./adapters/file-credentials.js";
 import { createDockerRuntime, loadEnvLabelKey } from "./adapters/docker-runtime.js";
 import { createAgentContainers } from "./domain/agent-containers.js";
@@ -27,6 +29,10 @@ const workspaceId = env["ORCIE_WORKSPACE"] ?? "default";
 // ORCIE_AGENT_IMAGE turns on real agents: one container per agent on the Docker CLI, the Claude provider with the
 // owner's subscription token. Without it the server keeps the fake provider (no Docker, no token), as CI does.
 const image = env["ORCIE_AGENT_IMAGE"];
+// e2e only (D49): ORCIE_TEST_OPENAI_ISSUER moves the ChatGPT sign-in's calls and refresh to a local fake issuer; ignored
+// without test login. The link the owner is shown stays OpenAI's own.
+const openaiIssuer = testOpenAIIssuer(env);
+const issuerOpt = openaiIssuer ? { issuer: openaiIssuer } : {};
 let real: { providers: ReturnType<typeof createProviderRegistry>; containers: ReturnType<typeof createAgentContainers>; providerKeys: Record<string, ProviderKeys> } | undefined;
 if (image) {
   const credentials = openFileCredentials(dataDir, workspaceId);
@@ -64,12 +70,18 @@ if (image) {
   providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited }));
   const providerKeys: Record<string, ProviderKeys> = {};
   if (codexImage) {
-    // API keys only: the ChatGPT-login route stays off (allowChatGPT unset) until the owner decides (request #7).
-    providers.register(createOpenAIProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited }));
-    providerKeys["openai"] = openaiProviderKeys(credentials);
+    // ChatGPT sign-in only, no API key (owner, request #7).
+    providers.register(createOpenAIProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited, ...(openaiIssuer ? { modelUpstream: issuerOpt } : {}) }));
+    providerKeys["openai"] = openaiProviderKeys(credentials, issuerOpt);
   }
   real = { providers, containers, providerKeys };
 }
+// Without Docker (the e2e server), the test issuer adds OpenAI next to the fake provider so the Settings sign-in can be run
+// end to end. Its turns never run there (no containers); only sign-in, refresh and sign-out are exercised.
+const testOpenAI = !real && openaiIssuer ? (() => {
+  const credentials = openFileCredentials(dataDir, workspaceId);
+  return { provider: createOpenAIProvider({ runtime: new FakeRuntime(), credentials, agentToken: () => "", modelUpstream: issuerOpt }), keys: openaiProviderKeys(credentials, issuerOpt) };
+})() : undefined;
 // Test-only hiring caps (ORCIE_TEST_MAX_AGENTS, ORCIE_TEST_HIRES_PER_HOUR): honoured only with ORCIE_TEST_LOGIN=1, so the shared e2e
 // server is not capped by the sum of every spec's hires. Set without test login, start-up stops rather than run uncapped.
 const testCap = (k: string) => {
@@ -86,6 +98,7 @@ const server = await startServer({
   workspaceId,
   dataDir,
   ...(real ?? {}),
+  ...(testOpenAI ? { testProviders: [testOpenAI.provider], providerKeys: { openai: testOpenAI.keys } } : {}),
   // ORCIE_HR=1 (set by `orcie up`): the platform starts with its HR agent, on Claude in Docker mode and on the fake provider otherwise (D33).
   // Docker mode starts with HR only (lead's decision); the owner hires everyone else through HR or the form.
   ...(env["ORCIE_HR"] === "1" ? { hrProviderId: real ? "claude" : "fake", ...(real ? { hrModel: env["ORCIE_MODEL"] ?? "sonnet" } : {}) } : {}),

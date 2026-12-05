@@ -76,7 +76,8 @@ export interface ContainerTurnDeps {
   fetch: typeof fetch;
   /** Per agent, across all its turns. */
   limiter: ModelLimiter;
-  credential(): string | undefined;
+  /** The stored credential, per model call; may refresh it first (ChatGPT sign-in). */
+  credential(): string | undefined | Promise<string | undefined>;
   rules: ModelRules;
   modelAudit?(agentId: string, detail: string): void;
 }
