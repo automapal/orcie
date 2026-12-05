@@ -42,6 +42,15 @@ describe("OpenAI allow-lists (D46, lead 2026-12-05)", () => {
     expect(openaiBodyRefusal("gpt-5.5", enc(noStore))).toMatch(/store/);
     expect(openaiBodyRefusal("gpt-5.5", enc({ ...ok(), include: ["file_search_call.results"] }))).toMatch(/include/);
   });
+  it("lets Codex declare its own tool_search, only with execution client, and never inside a namespace or search result", () => {
+    // The owner's 0.0.69 Codex agent never answered: every turn got 403 "tool type tool_search is not allowed through the platform".
+    const search = { type: "tool_search", execution: "client", description: "Search deferred tools", parameters: { type: "object" } };
+    expect(openaiBodyRefusal("gpt-5.5", enc({ ...ok(), tools: [...ok().tools, search] }))).toBeUndefined();
+    for (const execution of ["server", undefined, "Client"]) expect(openaiBodyRefusal("gpt-5.5", enc({ ...ok(), tools: [{ ...search, execution }] })), String(execution)).toMatch(/client/);
+    expect(openaiBodyRefusal("gpt-5.5", enc({ ...ok(), tools: [{ type: "namespace", name: "n", tools: [search] }] }))).toMatch(/not allowed/);
+    const nested = ok(); nested.input[3] = { type: "tool_search_output", call_id: "c1", execution: "client", tools: [search] };
+    expect(openaiBodyRefusal("gpt-5.5", enc(nested))).toMatch(/not allowed/);
+  });
   it("refuses hosted tools, at the top and inside a tool search result", () => {
     for (const type of ["web_search", "web_search_preview", "file_search", "code_interpreter", "mcp", "image_generation", "computer_use_preview", "local_shell", "shell", "apply_patch", undefined]) {
       expect(openaiBodyRefusal("gpt-5.5", enc({ ...ok(), tools: [{ type, name: "x" }] })), String(type)).toMatch(/not allowed/);
