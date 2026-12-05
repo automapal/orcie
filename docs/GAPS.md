@@ -62,11 +62,11 @@ Filled by QA on 2026-12-05 from the test names on main, not by running each scen
 | 4 message during a running turn: next turn, in order, none lost | partial (scheduler only) | `routing.test.ts` scheduler (folds wakes) | QA: end-to-end order test |
 | 5 restart mid-turn: nothing lost, turn retried | done | e2e `retry.spec.ts` S5; `turn-retry.test.ts` | - |
 | 6 fact told in DM recalled in a room | done | `memory.test.ts` (L1 done-when); e2e `restart.spec.ts` | - |
-| 7 member text never in memory, journal or recall | partial (router level; members can't post yet) | `routing.test.ts` (tainted never journaled) | orcie-backend-dev (L2.3), then QA e2e |
+| 7 member text never in memory, journal or recall | done | `members-scenarios.test.ts` (scenario 7), `routing.test.ts` | - |
 | 8 tainted turn gets no memory block | done | `routing.test.ts` (member's message gets no memory block) | - |
-| 9 forged speaker line shown as notice, not owner | partial (prompt side only) | `routing.test.ts` (imitations replaced), `profile.test.ts` | orcie-backend-dev (L2.3): member post path |
-| 10 body setting sender, taint or role rejected | partial | `routing.test.ts` (member always tainted), e2e `external.spec.ts` (spoofed fields) | L2.3: message route takes role from the session |
-| 11 member can't see owner DM, access list, audit, requests, tasks, vault, live view (404) | partial | e2e `people.spec.ts`, `browser-member.spec.ts`; `files.test.ts` | orcie-backend-dev (audit gaps): one sweep over every owner-only route |
+| 9 forged speaker line shown as notice, not owner | done | `members-scenarios.test.ts` (scenario 9), `routing.test.ts` | - |
+| 10 body setting sender, taint or role rejected | done | `members-grants.test.ts` (body cannot name sender, role or taint), e2e `external.spec.ts` | - |
+| 11 member can't see owner DM, access list, audit, requests, tasks, vault, live view (404) | done: every owner route in the contract answers a member like an unknown route | `members-scenarios.test.ts` (scenario 11), `members-grants.test.ts`, e2e `people.spec.ts`, `browser-member.spec.ts` | - |
 | 12 disabling a member ends their stream within seconds | done | e2e `people.spec.ts` scenario 12 | - |
 | 13 tainted agent refused: vault, hire, reminders, promises, memory, rooms, upload, help, approvals; audited | partial: approval redemption fixed and tested; file upload waits on D63; browser help is open by D45 | `requests.test.ts` (scenarios 13, 14), `routing.test.ts`, `vault-tools.test.ts`, `browser-help.test.ts` | backend-dev (D63 upload gate) |
 | 14 forged or missing conversation hint after a member message still refused | done | `requests.test.ts` (scenario 14) | - |
@@ -91,7 +91,7 @@ Filled by QA on 2026-12-05 from the test names on main, not by running each scen
 | 33 markup in message text renders as text | done | e2e `smoke.spec.ts`, `profile-ui.spec.ts` | - |
 | 34 owner message ending taint starts a fresh session | done | `routing.test.ts` (the owner ends it: fresh session) | - |
 | 35 turn in a non-owner-readable conversation: no owner memory block, recall limited | not found | - | orcie-backend-dev (L2.3) + QA |
-| 36 member sees only granted rooms | missing | - | orcie-backend-dev (L2.3) |
+| 36 member sees only granted rooms | done | `members-grants.test.ts` (L2.3), `members-scenarios.test.ts` (room joined later) | - |
 | 37 short unasked acknowledgement dropped | done | `routing.test.ts` (acknowledgements only when not asked) | - |
 | 38 retried at most twice; agent told it is a retry | done | e2e `retry.spec.ts` S38; `turn-retry.test.ts` | - |
 | 39 agent-to-agent chats don't change owner unread total | done | contract `contract.test.ts`; web `components.test.tsx` | - |
