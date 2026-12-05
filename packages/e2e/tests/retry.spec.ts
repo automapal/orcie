@@ -6,8 +6,7 @@ import path from "node:path";
 import { expect, test } from "@playwright/test";
 
 // G4, scenarios 5 and 38 (spec 02 "a turn interrupted by a restart is retried at most twice from stored state ... the agent is
-// told it is a retry", 09 "open turns retried from stored state"). Written test-first: every test is an expected failure until
-// G4 lands; drop the PENDING lines in the G4 PR.
+// told it is a retry", 09 "open turns retried from stored state"). Written test-first (#61); G4 (#63) made them pass.
 //
 // Each test starts its own server on a throwaway data folder (like restart.spec part 2) and kills it with SIGKILL while a turn
 // is held by the fake provider's gate, so the turn is really in flight. Two test-only inputs this needs from G4:
@@ -15,7 +14,6 @@ import { expect, test } from "@playwright/test";
 //   retry that starts during start-up is held (and visible in /api/test/turns) before the test can call /api/test/block.
 // - On giving up after two retries: one audit row turn.abandoned (no message text) and one system notice in the conversation
 //   where the turn ran, matching /interrupted by a restart/ (G4 plan, lead).
-const PENDING = "G4 (retry after restart) is not on main yet";
 const GAVE_UP = "turn.abandoned";
 
 const ROOT = path.resolve(__dirname, "../../..");
@@ -111,7 +109,6 @@ test.describe("G4: a turn cut by a restart is retried (scenarios 5, 38)", () => 
   const replies = (ms: Msg[], agentId: string) => ms.filter((m) => m.senderId === agentId);
 
   test("S5: killed mid-turn, the owner's message is kept and the turn runs again after the restart, with one reply", async () => {
-    test.fail(true, PENDING);
     let c = await s.start();
     const ask = `retry me ${letters()}`;
     const a = await heldTurn(c, ask);
@@ -133,7 +130,6 @@ test.describe("G4: a turn cut by a restart is retried (scenarios 5, 38)", () => 
   });
 
   test("S38: the retried turn tells the agent it is a retry", async () => {
-    test.fail(true, PENDING);
     let c = await s.start();
     const a = await heldTurn(c, `tell me it is a retry ${letters()}`);
     const first = (await s.turns(c)).find((t) => t.agentId === a.id)!;
@@ -148,7 +144,6 @@ test.describe("G4: a turn cut by a restart is retried (scenarios 5, 38)", () => 
   });
 
   test("S38: at most two retries; then the turn is given up, audited without its text, and the next message gets a normal turn", async () => {
-    test.fail(true, PENDING);
     let c = await s.start();
     const ask = `give up after two ${letters()}`;
     const a = await heldTurn(c, ask);
@@ -179,7 +174,6 @@ test.describe("G4: a turn cut by a restart is retried (scenarios 5, 38)", () => 
   });
 
   test("taint: a turn that was tainted when it was cut is still tainted on retry (its reply is stored tainted)", async () => {
-    test.fail(true, PENDING);
     let c = await s.start();
     const a = (await c.req("POST", "/api/agents", { name: `Rt${letters()}`, providerId: "fake", web: true })).json as { id: string; dmId: string };
     // The first attempt reads the web (taints the rest of the turn), then holds on its own tool, as the CLI's Bash would.
@@ -203,7 +197,6 @@ test.describe("G4: a turn cut by a restart is retried (scenarios 5, 38)", () => 
   });
 
   test("no duplicates: a post made by the cut attempt is not posted again by the retry, but a later turn's same text still posts", async () => {
-    test.fail(true, PENDING);
     let c = await s.start();
     const a = (await c.req("POST", "/api/agents", { name: `Rt${letters()}`, providerId: "fake" })).json as { id: string; dmId: string; name: string };
     const room = (await c.req("POST", "/api/rooms", { title: `retry ${letters()}`, agentIds: [a.id] })).json as { id: string };
@@ -233,7 +226,6 @@ test.describe("G4: a turn cut by a restart is retried (scenarios 5, 38)", () => 
   });
 
   test("delivery: a message is not marked handled until a retry finishes, and one sent after the restart is not dropped", async () => {
-    test.fail(true, PENDING);
     let c = await s.start();
     const first = `first ${letters()}`;
     const a = await heldTurn(c, first);
