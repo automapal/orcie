@@ -47,9 +47,11 @@ export function EditProfileForm({ name, profile, web = false, browser = false, b
   }
   return (
     <form className="create-form profile-form" data-testid="profile-form" onSubmit={(e) => void submit(e)} aria-label={`Profile of ${name}`}>
-      <h1>Profile of {name}</h1>
-      <p className="hint">The agent reads this on its next turn. It describes the agent's job; it does not give it any extra authority.</p>
-      <ProfileFields value={draft} onChange={setDraft} errorField={error?.field} />
+      <h1>{name}'s profile</h1>
+      <p className="hint">Everything here is optional. HR fills it in when it hires, so change it only if {name} should be described or work differently. {name} reads it from its next message on.</p>
+      <h2 className="form-section">The job</h2>
+      <ProfileFields value={draft} onChange={setDraft} errorField={error?.field} collapseInstructions />
+      <h2 className="form-section">What it can use</h2>
       <label className="check web-toggle">
         <input type="checkbox" data-testid="profile-web" checked={webOn} onChange={(e) => { setWebOn(e.target.checked); setAck(false); if (!e.target.checked) setBrowserOn(false); }} />
         Web access (search and read web pages)
@@ -76,6 +78,7 @@ export function EditProfileForm({ name, profile, web = false, browser = false, b
         <button type="button" data-testid="profile-save" disabled={!canSave} onClick={() => void submit()}>{busy ? "Saving…" : "Save"}</button>
         <button type="button" data-testid="form-cancel" onClick={onCancel}>Cancel</button>
       </div>
+      {!canSave && !busy ? <p className="hint" data-testid="profile-save-why">{tooLong ? "Shorten the field marked in red to save." : turningOn && !ack ? "Tick the box under Web access to save." : "Nothing changed yet."}</p> : null}
     </form>
   );
 }

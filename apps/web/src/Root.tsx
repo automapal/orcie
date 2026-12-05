@@ -55,6 +55,6 @@ export function Root(props: AppProps) {
     case "enroll": return <EnrollScreen api={api} required={screen.required} onDone={restart} onCancel={() => void check()} onSignedOut={toApp} />;
     case "app":
       return <App key={generation} {...props} isOwner={owner} signinOutcome={outcome} twoFactor={{ enrolled: screen.enrolled, recoveryCodesLeft: screen.recoveryCodesLeft }}
-        onSetUpTwoFactor={screen.enrolled || !screen.canEnroll ? undefined : () => setScreen({ kind: "enroll", required: false })} />;
+        onSetUpTwoFactor={screen.enrolled || !screen.canEnroll ? undefined : () => setScreen({ kind: "enroll", required: false })} onTwoFactorDone={restart} />;
   }
 }

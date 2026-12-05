@@ -71,7 +71,7 @@ describe("setup", () => {
     expect(w.ran).toContain("docker build -f packages/agent/Dockerfile -t orcie-agent:0.0.38-abc1234 --label com.automapal.orcie.version=0.0.38+abc1234 .");
     expect(w.ran).toContain("docker build -f packages/browser/Dockerfile -t orcie-browser:0.0.38-abc1234 --label com.automapal.orcie.version=0.0.38+abc1234 .");
   });
-  it("docker mode: signs in, builds the agent image, starts with the image set; no provider signed in means no finish", async () => {
+  it("docker mode: signs in, builds the agent image, starts with the image set; a failed or skipped Claude sign-in still finishes (D59)", async () => {
     const w = world();
     expect(await setup(w.deps)).toBe(0);
     expect(w.signIns).toBe(1);
@@ -81,10 +81,16 @@ describe("setup", () => {
     w.deps.credentials.remove("provider", "claude");
     rmSync(join(dataDir, "settings.json"));
     const failing = world({}, { signInWorks: false });
-    expect(await setup(failing.deps)).toBe(1);
-    expect(failing.logs.join("\n")).toMatch(/needs Claude signed in \(HR runs on it\)/);
-    expect(failing.spawned).toHaveLength(0);
-    expect(readSettings(failing.deps)).toBeUndefined();
+    expect(await setup(failing.deps)).toBe(0);
+    expect(failing.signIns).toBe(1);
+    expect(failing.logs.join("\n")).toMatch(/Claude is not signed in yet\. Setup carries on/);
+    expect(failing.spawned).toHaveLength(1);
+    expect(failing.spawned[0]!["ORCIE_HR"]).toBe("1");
+    rmSync(join(dataDir, "settings.json")); failing.deps.credentials.remove("provider", "claude");
+    const skipped = world({}, { signInWorks: false });
+    expect(await setup(skipped.deps, { yes: true })).toBe(0);
+    expect(skipped.signIns).toBe(0); // --yes skips the offer
+    expect(skipped.spawned).toHaveLength(1);
   });
   it("stops with the fixes when a required tool is missing, before asking or building anything", async () => {
     const w = world({ run: async (cmd, args) => { w.ran.push([cmd, ...args].join(" ")); return { code: cmd === "docker" ? 1 : 0, stdout: "", stderr: "" }; } });
@@ -177,13 +183,13 @@ describe("up, down, status", () => {
     expect(code).toBe(0);
     expect(w.logs.join("\n")).toMatch(/running/); expect(w.logs.join("\n")).toContain("0.0.1"); expect(w.logs.join("\n")).toContain(`Data:      ${dataDir}`); expect(w.logs.join("\n")).toContain("http://127.0.0.1:8088");
   });
-  it("up refuses when the port is taken by something else, when claude is signed out, and when the server is not built", async () => {
+  it("up refuses when the port is taken by something else and when the server is not built; Claude signed out still starts (D59)", async () => {
     const w = world(); await setup(w.deps, { fake: true }); await down(w.deps);
     w.busyPorts.add(8088); expect(await up(w.deps)).toBe(1); expect(w.logs.at(-1)).toMatch(/in use/); w.busyPorts.clear();
     rmSync(join(root, "packages/server/dist/main.js")); expect(await up(w.deps)).toBe(1); expect(w.logs.at(-1)).toMatch(/not built/);
     writeFileSync(join(root, "packages/server/dist/main.js"), "");
     const d = world(); await setup(d.deps, { fake: false }); await down(d.deps); d.deps.credentials.remove("provider", "claude");
-    expect(await up(d.deps)).toBe(1); expect(d.logs.at(-1)).toMatch(/not signed in/);
+    expect(await up(d.deps)).toBe(0); expect(d.logs.join("\n")).toMatch(/Claude is not signed in: agents on Claude wait/);
   });
   it("a re-run keeps the earlier mode unless told otherwise", async () => {
     const w = world(); await setup(w.deps, { fake: true });

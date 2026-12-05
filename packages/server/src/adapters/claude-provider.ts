@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { safeHost } from "../domain/activity.js";
 import { anthropicRules, createModelLimiter, proxyModelCall, type ModelLimiter, type ModelRules } from "./model-proxy.js";
+import { CLAUDE_TOKEN_HINT, isClaudeToken, normalizeClaudeToken } from "@orcie/contract";
 import { ProviderTurnError, type AiProvider, type ContainerRuntime, type CredentialStore, type LoginState, type SessionRef, type TurnEvent } from "../ports.js";
 
 /** A tool_use id as the CLI makes them; anything else from the container is dropped. */
@@ -10,8 +11,22 @@ export const CLAUDE_PROVIDER_ID = "claude";
 export const MAX_LINE_BYTES = 1024 * 1024;
 /** What a session id looks like; anything else from a container is refused (D32). */
 export const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
-/** A pasted token: visible characters only, so it can never break the environment file it is mounted from. */
-export const PASTED_TOKEN = /^[\x21-\x7e]{20,2000}$/;
+/**
+ * A pasted token, from the terminal or the page (D59): ASCII whitespace removed, then the contract's CLAUDE_TOKEN_PATTERN, the
+ * same check on both. Undefined when it isn't one; the input is never echoed. Its alphabet can't break the environment file.
+ */
+export const cleanPastedToken = (raw: string): string | undefined => { const t = normalizeClaudeToken(raw); return isClaudeToken(t) ? t : undefined; };
+
+/** D59: the page's pasted-token sign-in and sign-out for Claude (PUT / DELETE /api/providers/claude), on the server's store. */
+export function claudeProviderKeys(credentials: CredentialStore) {
+  return {
+    check: cleanPastedToken,
+    /** Stores an already checked token (cleanPastedToken). */
+    paste: (token: string) => credentials.put("provider", CLAUDE_PROVIDER_ID, token),
+    remove: () => credentials.remove("provider", CLAUDE_PROVIDER_ID),
+    kind: () => undefined,
+  };
+}
 const TOKEN_PATTERN = /sk-ant-[A-Za-z0-9_-]{20,}/;
 
 /** Pulls the long-lived subscription token out of the CLI's sign-in output. */
@@ -54,8 +69,9 @@ export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
       // The real tool's output format is not guaranteed: if no token was recognised, the owner can paste it (never echoed or logged).
       let token = found;
       if (!token && opts.askToken) {
-        const pasted = (await opts.askToken())?.trim();
-        if (pasted !== undefined && !PASTED_TOKEN.test(pasted)) throw new Error("that does not look like a token (20 to 2000 visible characters, no spaces)");
+        const raw = await opts.askToken();
+        const pasted = raw === undefined ? undefined : cleanPastedToken(raw);
+        if (raw !== undefined && pasted === undefined) throw new Error(`that is not a Claude token. ${CLAUDE_TOKEN_HINT}`);
         token = pasted;
       }
       if (!token) throw failure instanceof Error ? failure : new Error("sign-in finished but no token was found in its output");

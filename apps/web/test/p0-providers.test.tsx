@@ -17,11 +17,17 @@ const hire = (providers: ProviderModels[], onDone = vi.fn(), onOpenSettings = vi
 };
 
 describe("Hire: provider, then model (P0)", () => {
-  it("skips the provider step when only one provider is signed in, and names it and its default model", async () => {
-    const { onDone } = hire([claude, { ...openai, signedIn: false }]);
+  it("always shows which AI it runs on: a signed-out one is shown greyed, with how to sign it in", async () => {
+    const { onDone, onOpenSettings } = hire([claude, { ...openai, signedIn: false }]);
     await screen.findByTestId("hire-model");
-    expect(screen.queryByTestId("hire-provider")).toBeNull();
+    expect(screen.getByTestId("hire-provider")).toHaveTextContent("Which AI it runs on");
     expect(screen.getByTestId("hire-provider-name")).toHaveTextContent("Claude");
+    expect(screen.getByTestId("hire-ai-claude").querySelector("input")).toBeChecked();
+    expect(screen.getByTestId("hire-ai-openai")).toHaveTextContent("Not signed in");
+    expect(screen.getByTestId("hire-ai-openai").querySelector("input")).toBeDisabled();
+    expect(screen.getByTestId("hire-ai-signin")).toHaveTextContent("To hire on OpenAI, sign in under Settings first");
+    fireEvent.click(screen.getByTestId("hire-settings-link"));
+    expect(onOpenSettings).toHaveBeenCalled();
     expect((screen.getByTestId("hire-model") as HTMLSelectElement).value).toBe("sonnet");
     fireEvent.change(screen.getByTestId("hire-model"), { target: { value: "opus" } });
     fireEvent.click(screen.getByTestId("hire-submit"));
@@ -29,9 +35,11 @@ describe("Hire: provider, then model (P0)", () => {
   });
   it("with two signed in, picking a provider lists only its models and resets to its default", async () => {
     const { onDone } = hire([claude, openai]);
-    const provider = await screen.findByTestId("hire-provider");
+    await screen.findByTestId("hire-provider");
     expect(screen.getByTestId("hire-provider-note")).toHaveTextContent("can't be changed after the hire");
-    fireEvent.change(provider, { target: { value: "openai" } });
+    expect(screen.queryByTestId("hire-ai-signin")).toBeNull();
+    fireEvent.click(screen.getByTestId("hire-ai-openai").querySelector("input")!);
+    expect(screen.getByTestId("hire-provider-name")).toHaveTextContent("OpenAI");
     const options = [...(screen.getByTestId("hire-model") as HTMLSelectElement).options].map((o) => o.value);
     expect(options).toEqual(["gpt-5.5"]);
     fireEvent.click(screen.getByTestId("hire-submit"));

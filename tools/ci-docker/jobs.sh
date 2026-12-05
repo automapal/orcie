@@ -19,6 +19,84 @@ docker pull -q alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be
 (cd packages/e2e && ORCIE_E2E_REUSE=1 ORCIE_E2E_STRICT=1 npx playwright test decoy.spec.ts --project=desktop --reporter=list 2>&1 | tee /tmp/decoy.log; test "${PIPESTATUS[0]}" -eq 0) || fail "decoy run failed"
 grep -q "2 passed" /tmp/decoy.log && ! grep -qE "skipped|failed" /tmp/decoy.log || fail "decoy test did not run and pass"
 
+# B3b (lead's ruling on #64): the real browser sidecar shows a photo-like page and the owner's live view, through the shipped
+# page, CSP, WebSocket and RfbClientFilter, raises no CSP violation. Commits from before the check have no spec, and say so.
+if [ -f packages/e2e/live/photo.spec.ts ]; then
+  step "browser-live (B3b: live view of a photo-like page, no CSP violation)"
+  docker build -q -f packages/browser/Dockerfile -t orcie-browser:ci . >/dev/null || fail "the browser image did not build"
+  # One sidecar with the server's own hardening flags (docker-runtime.ts) and no network at all: the page draws its own picture.
+  # It runs under the orcie-browser AppArmor profile (D58(a)). D60: an engine can drop that flag without a word (this job's
+  # docker-in-docker engine starts the sidecar `unconfined`), so the profile is read inside the sidecar first
+  # (tools/ci-docker/live-attr.sh): exactly `unconfined` makes the step a named unavailable one (live check on the host, by
+  # hand, per release: tools/browser-live-host.sh); any other value but `orcie-browser (enforce)` is red, and so is any
+  # failure once the profile is in force.
+  # shellcheck source=live-attr.sh
+  . tools/ci-docker/live-attr.sh
+  sidecar() { # sidecar <name> [extra docker run args...]
+    local name="$1"; shift
+    docker volume create "$name-sock" >/dev/null
+    docker run -d --name "$name" --network none --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --security-opt apparmor=orcie-browser \
+      --security-opt "seccomp=$PWD/packages/browser/seccomp/chromium.json" --read-only --tmpfs /tmp:rw,nosuid,nodev,size=512m --shm-size 1g \
+      --mount "type=volume,src=$name-sock,dst=/sock" --mount type=tmpfs,dst=/browser,tmpfs-mode=1777 "$@" orcie-browser:ci >/dev/null \
+      || fail "the browser sidecar $name did not start (is the orcie-browser AppArmor profile loaded on the Docker host? see docs/design/agent-browser.md)"
+    local attr
+    attr=$(live_attr_clean "$(docker exec "$name" cat /proc/1/attr/current 2>/dev/null)") || attr="" # empty: red
+    case "$(live_attr_verdict "$attr")" in
+      run) ;;
+      host)
+        echo "browser-live: sidecar is unconfined, not orcie-browser; run on the host per D60"
+        docker rm -f "$name" >/dev/null; docker volume rm "$name-sock" >/dev/null
+        return 2 ;;
+      *) fail "the browser sidecar $name runs as '${attr:-<empty>}', neither orcie-browser (enforce) nor unconfined (D60)" ;;
+    esac
+    echo "$name: $attr"
+    # x11vnc on its own, before anything needs Chromium: running and listening on the sidecar's Unix socket (#71: a flag it
+    # didn't know made it exit, and nothing noticed).
+    local up=""
+    for i in $(seq 20); do
+      up=$(docker exec "$name" node -e 'const fs=require("fs");const x=fs.readdirSync("/proc").filter(p=>/^\d+$/.test(p)).some(p=>{try{return fs.readFileSync("/proc/"+p+"/cmdline","utf8").startsWith("x11vnc\0")}catch{return false}});process.stdout.write(x&&fs.statSync("/tmp/orcie-vnc.sock").isSocket()?"up":"")' 2>/dev/null) && [ "$up" = up ] && break
+      up=""; sleep 1
+    done
+    [ "$up" = up ] || fail "x11vnc is not running and listening in $name"
+    sleep 3
+    up=$(docker exec "$name" node -e 'const fs=require("fs");process.stdout.write(fs.statSync("/tmp/orcie-vnc.sock").isSocket()?"up":"")' 2>/dev/null) || true
+    [ "$up" = up ] || fail "x11vnc in $name exited after starting"
+    local painted=""
+    for i in $(seq 30); do
+      painted=$(docker exec -i "$name" node --input-type=module - < packages/browser/test/paint-photo.mjs 2>/tmp/paint.err) && break
+      painted=""; sleep 2
+    done
+    if [ -z "$painted" ]; then
+      cut -c1-600 /tmp/paint.err >&2
+      # Why Chromium isn't up: its processes, and one start by hand with its errors (the supervisor discards them).
+      docker exec "$name" node -e 'const fs=require("fs");for(const p of fs.readdirSync("/proc").filter(x=>/^\d+$/.test(x))){try{console.log(p,fs.readFileSync("/proc/"+p+"/cmdline","utf8").split("\0").join(" ").slice(0,160))}catch{}}' >&2 || true
+      echo "-- x11vnc started by hand, without -quiet:" >&2
+      docker exec "$name" timeout 8 x11vnc -display :99 -once -nopw -rfbport 0 -rfbportv6 -1 -noipv6 -unixsock /tmp/diag-vnc.sock -nojpeg 2>&1 | grep -iE "usage|unrecognized|nojpeg|listening|exit|deleting|error|Unix socket|PORT" | head -12 >&2 || true
+      echo "-- x11vnc's own help on jpeg and ipv6:" >&2
+      docker exec "$name" sh -c 'x11vnc -opts 2>&1 | grep -iE "jpeg|ipv6|unixsock" | head -10' >&2 || true
+      echo "-- x11vnc without -nojpeg:" >&2
+      docker exec "$name" timeout 6 x11vnc -display :99 -once -nopw -rfbport 0 -rfbportv6 -1 -noipv6 -unixsock /tmp/diag-vnc2.sock 2>&1 | grep -iE "usage|unrecognized|nojpeg|listening|exit|deleting|error|Unix socket|PORT" | head -12 >&2 || true
+      echo "-- chromium started by hand:" >&2
+      docker exec -e DISPLAY=:99 "$name" timeout 20 chromium --no-first-run --user-data-dir=/tmp/diag --headless=new --dump-dom about:blank 2>&1 | tail -25 >&2 || true
+      fail "could not draw the photo page in $name"
+    fi
+    echo "$name: $painted"
+  }
+  rc=0; sidecar orcie-live-browser || rc=$?
+  if [ "$rc" = 2 ]; then
+    : # D60: named unavailable, the pass line says "browser-live: host only"
+  elif [ "$rc" != 0 ]; then
+    fail "the browser sidecar did not come up"
+  else
+  (cd packages/e2e && npx playwright install --with-deps chromium >/dev/null 2>&1) || fail "Playwright's Chromium did not install"
+  (cd packages/e2e && ORCIE_LIVE_SIDECAR=orcie-live-browser npx playwright test -c live/playwright.config.ts --reporter=list 2>&1 | tee /tmp/live.log; test "${PIPESTATUS[0]}" -eq 0) || fail "the live-view photo check failed"
+  grep -q "2 passed" /tmp/live.log && ! grep -qE "skipped|failed" /tmp/live.log || fail "the live-view photo check and its probe did not both run and pass"
+  docker rm -f orcie-live-browser >/dev/null; docker volume rm orcie-live-browser-sock >/dev/null
+  fi
+else
+  step "browser-live: not in this commit (packages/e2e/live/photo.spec.ts is missing)"
+fi
+
 step "hook-test (D39, pinned CLI, fake API)"
 node --test --test-reporter=tap packages/agent/hook-ci/run.mjs 2>&1 | tee /tmp/hook.log || true
 # The exact count (QA), so a deleted or renamed case fails here too. Adding a case means changing this number.
