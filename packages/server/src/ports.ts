@@ -188,7 +188,14 @@ export interface ToolContext {
    * delivered into it was written by the owner. Hiring and room creation need it (spec 02.3, scenario 31).
    */
   ownerOnly?: boolean;
+  /** The running turn's own key (set by the router): a vault get holds its secret against this turn (D37). */
+  turnKey?: string;
 }
+
+/** The server's decision on one tool call (contract ToolDecision; D37 rule 1). */
+export interface ToolDecisionResult { readonly allow: boolean; readonly reason?: string }
+/** Asked before every tool call the provider runs itself (the CLI's hook, or the fake provider's own tools). */
+export type DecideTool = (tool: string, input: unknown) => ToolDecisionResult;
 
 export type LoginState = "ok" | "missing" | "expired";
 
@@ -201,7 +208,7 @@ export interface AiProvider {
   signIn(): Promise<void>;
   checkLogin(): Promise<LoginState>;
   /** `system` is the framed profile, appended to the agent's system instructions on every call, resumed ones included. `signal` is Stop: when it fires, the provider ends the turn at once (closes its request, so the CLI is killed). */
-  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string; web?: boolean; browser?: boolean; webNow?: () => boolean }): AsyncIterable<TurnEvent> & {
+  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string; web?: boolean; browser?: boolean; webNow?: () => boolean; decide?: DecideTool }): AsyncIterable<TurnEvent> & {
     /** Resolves after the stream ends with the session to resume next time. */
     readonly session: Promise<SessionRef>;
   };

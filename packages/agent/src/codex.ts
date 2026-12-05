@@ -2,7 +2,7 @@
 // as the Claude runner. Everything that decides what Codex may do is on this command line or in the image's config, never in
 // anything the model can influence: the prompt goes through stdin, the profile is the owner's text.
 import { spawn } from "node:child_process";
-import { ALLOWED_TOOLS, MCP_SERVER_PATH, withDecide, validModel, validSession, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
+import { ALLOWED_TOOLS, VAULT_TOOL_NAMES, MCP_SERVER_PATH, withDecide, validModel, validSession, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -25,7 +25,9 @@ export const CODEX_DISABLED_FEATURES: readonly string[] = ["shell_tool", "multi_
  * (hosted web search is off in P1), and no `apply_patch` until its entry tests pass. Default deny for everything else.
  */
 export const CODEX_EXEC_TOOL = "mcp__orcie__exec";
-export const CODEX_ALLOWED_TOOLS: readonly string[] = [...ALLOWED_TOOLS.filter((t) => t.startsWith("mcp__orcie__")), CODEX_EXEC_TOOL];
+// No vault tools for Codex: its exec is decided in the container only, so the server's egress rules after a vault get (D37)
+// could not hold. The server refuses them for this provider as well.
+export const CODEX_ALLOWED_TOOLS: readonly string[] = [...ALLOWED_TOOLS.filter((t) => t.startsWith("mcp__orcie__") && !VAULT_TOOL_NAMES.includes(t)), CODEX_EXEC_TOOL];
 export const codexToolAllowed = (tool: string, _web = false, _browser = false) => CODEX_ALLOWED_TOOLS.includes(tool);
 /** P1 starts with this model only: every other current model is code-mode-only, which needs its own review. */
 export const CODEX_MODELS: readonly string[] = ["gpt-5.5"];

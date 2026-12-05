@@ -1,4 +1,4 @@
-import { ProviderTurnError, type AiProvider, type LoginState, type SessionRef, type ToolHandler, type TurnEvent } from "../ports.js";
+import { ProviderTurnError, type AiProvider, type DecideTool, type LoginState, type SessionRef, type ToolHandler, type TurnEvent } from "../ports.js";
 
 /** The text of the last "#<seq> <author>: <text>" line of a turn prompt (indented continuation lines belong to it), else the prompt. */
 export function lastMessageText(prompt: string): string {
@@ -39,7 +39,7 @@ export class FakeProvider implements AiProvider {
   constructor(readonly id = "fake") {}
   async signIn() { this.login = "ok"; }
   async checkLogin() { return this.login; }
-  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string; web?: boolean; browser?: boolean }) {
+  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string; web?: boolean; browser?: boolean; decide?: DecideTool }) {
     const session: SessionRef = input.sessionRef ?? { providerId: this.id, value: `fake-session-${++this.n}` };
     const toolResults: Array<{ name: string; ok: boolean; out: string }> = [];
     this.turns.push({ ...input, sessionOut: session.value, toolResults });
@@ -68,11 +68,19 @@ export class FakeProvider implements AiProvider {
             if (input.web !== true) { toolResults.push({ name: c.name, ok: false, out: "web is off for this agent" }); continue; }
             // A scripted browser call (agent-browser B2): refused like the agent service refuses it without the browser on.
             if (c.name.startsWith("mcp__browser__") && input.browser !== true) { toolResults.push({ name: c.name, ok: false, out: "the browser is off for this agent" }); continue; }
+            // Asked like the CLI's PreToolUse hook asks (D37): the server may refuse a web call after a vault get.
+            const dec = input.decide?.(c.name, c.args);
+            if (dec && !dec.allow) { toolResults.push({ name: c.name, ok: false, out: dec.reason ?? "refused by the platform" }); continue; }
             let host: string | undefined;
             try { const u = new URL(String(c.args["url"] ?? "")); if (u.protocol === "https:" || u.protocol === "http:") host = u.hostname; } catch { /* no host */ }
             yield { type: "tool" as const, name: c.name, summary: "", ...(host ? { host } : {}) };
             toolResults.push({ name: c.name, ok: true, out: "page read" });
             continue;
+          }
+          // The provider's own tools (capitalised, like the CLI's Bash or Write) are decided by the server first, as the hook would.
+          if (/^[A-Z]/.test(c.name)) {
+            const dec = input.decide?.(c.name, c.args);
+            if (dec && !dec.allow) { toolResults.push({ name: c.name, ok: false, out: dec.reason ?? "refused by the platform" }); continue; }
           }
           if (c.hold) {
             yield { type: "tool" as const, name: c.name, summary: "" };
