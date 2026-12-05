@@ -24,10 +24,14 @@ describe("agent browser status", () => {
     expect(browserProblem("no_capacity")).toBe("No room for another browser right now; it will start when one frees up.");
     for (const s of ["off", "stopped", "running", undefined] as const) expect(browserProblem(s)).toBeUndefined();
   });
-  it("the header shows the note for a problem and a Browser tag while it runs", () => {
-    const { rerender } = render(<ChatHeader conversation={conv} agent={agent({ browserStatus: "wrong_profile" })} working={false} />);
+  it("the header shows the note for a problem (owner only) and a Browser tag while it runs", () => {
+    const { rerender } = render(<ChatHeader conversation={conv} agent={agent({ browserStatus: "wrong_profile" })} working={false} isOwner />);
     expect(screen.getByTestId("browser-status-note")).toHaveTextContent("security profile isn't loaded");
     expect(screen.getByTestId("conversation-status")).toHaveTextContent("Idle"); // the agent itself still answers
+    for (const st of ["wrong_profile", "start_failed", "no_capacity"]) {
+      rerender(<ChatHeader conversation={conv} agent={agent({ browserStatus: st })} working={false} />); // a member
+      expect(screen.queryByTestId("browser-status-note"), st).toBeNull();
+    }
     rerender(<ChatHeader conversation={conv} agent={agent({ browserStatus: "running" })} working={false} />);
     expect(screen.queryByTestId("browser-status-note")).toBeNull();
     expect(screen.getByTestId("browser-running-tag")).toHaveTextContent("Browser");

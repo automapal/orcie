@@ -10,8 +10,10 @@ import type { AgentStatus, ConversationView } from "./contract";
 export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string; readonly profile?: { readonly role: string }; readonly web?: boolean }
 
 // Conversation header (design §3): title, then a status line that says what the agents are doing.
-export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onEditMemberProfile, roomControls, agentMenu, onOpenSettings, browserButton }: {
+export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onEditMemberProfile, roomControls, agentMenu, onOpenSettings, browserButton, isOwner = false }: {
   conversation: ConversationView; agent?: HeaderAgent | undefined; working: boolean; workingNames?: readonly string[];
+  /** Only the owner sees why a browser is off (it describes the host's set-up, and only the owner can act on it); members see the Browser tag. */
+  isOwner?: boolean;
   resources?: string | undefined; onBack?: () => void; onStop?: () => void; stopping?: boolean;
   members?: readonly { id?: string; name: string; status: AgentStatus | string; role?: string }[];
   /** Owner only: opens a room member's profile editor. */
@@ -30,7 +32,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   const role = !isRoomKind(conversation) ? agent?.profile?.role ?? "" : "";
   const isRoom = conversation.kind === "room";
   const browserStatus = (agent as { browserStatus?: AgentBrowserStatus } | undefined)?.browserStatus;
-  const browserNote = browserProblem(browserStatus);
+  const browserNote = isOwner ? browserProblem(browserStatus) : undefined;
   let line: string;
   let dot = uiStatus(agent?.status);
   let signedOut = false;
