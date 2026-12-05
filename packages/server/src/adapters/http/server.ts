@@ -254,7 +254,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const cut = () => { clearTimeout(timer); req.socket.destroy(); };
     const timer = setTimeout(cut, UPLOAD_DRAIN_MS); timer.unref();
     req.removeAllListeners("data");
-    req.on("data", (c: Buffer) => { left -= c.length; if (left < 0) cut(); });
+    // Past the drain cap, stop reading rather than reset at once: a reset can make the client's kernel drop the answer it has
+    // not read yet (seen under load). Paused, the client's writes back up and it reads the answer; the timer then ends it.
+    req.on("data", (c: Buffer) => { left -= c.length; if (left < 0) req.pause(); });
     req.on("end", () => clearTimeout(timer));
     req.resume();
     // No "Connection: close" header: with it, Node destroys the socket the moment the answer is sent, while the client's bytes

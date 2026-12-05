@@ -129,6 +129,21 @@ describe("Settings → AI providers (P1, D49: ChatGPT by device code)", () => {
     fireEvent.click(screen.getByTestId("provider-signin-show-openai"));
     expect(code).toHaveTextContent(CODE);
   });
+  it("one button copies the code and opens OpenAI's code page, and the steps say where the code goes", async () => {
+    const writeText = vi.fn(async () => undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    render(<ProvidersSection api={mk()} onSignedOut={() => undefined} />);
+    fireEvent.click(await screen.findByTestId("provider-signin-openai"));
+    const flow = await screen.findByTestId("provider-signin-flow-openai");
+    expect(flow).toHaveTextContent("OpenAI then asks for a code: paste it there");
+    fireEvent.click(screen.getByTestId("provider-signin-go-openai"));
+    expect(open).toHaveBeenCalledWith(START.verificationUrl, "_blank", "noopener,noreferrer");
+    expect(writeText).toHaveBeenCalledWith(CODE);
+    await waitFor(() => expect(screen.getByTestId("provider-signin-copy-openai")).toHaveTextContent("Copied"));
+    expect(screen.getByTestId("provider-signin-code-openai")).not.toHaveTextContent(CODE); // still masked on screen
+    open.mockRestore(); vi.unstubAllGlobals();
+  });
   it("never shows a link off OpenAI's sign-in host", async () => {
     render(<ProvidersSection api={mk({ startProviderSignIn: vi.fn(async () => ({ ...START, verificationUrl: "https://evil.example/" })) })} onSignedOut={() => undefined} />);
     fireEvent.click(await screen.findByTestId("provider-signin-openai"));

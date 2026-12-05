@@ -184,26 +184,24 @@ describe("the live view over WebSocket (B3)", () => {
     const url = `${srv!.url}/api/agents/cy/browser/live`;
     const a = await open(url, { cookie, origin: `http://${host}` });
     expect(a.status).toBe(101);
-    await tick();
-    expect(a.frames.map(String)).toEqual(["RFB 003.008\n"]); // the sidecar's bytes reach the page
-    a.send(HS); a.send(Buffer.concat([KEY, PTR, FUR])); await tick();
-    expect(Buffer.concat(st.received)).toEqual(Buffer.concat([HS, FUR])); // input dropped while the agent holds control
+    await expect.poll(() => a.frames.map(String)).toEqual(["RFB 003.008\n"]); // the sidecar's bytes reach the page
+    a.send(HS); a.send(Buffer.concat([KEY, PTR, FUR]));
+    await expect.poll(() => Buffer.concat(st.received)).toEqual(Buffer.concat([HS, FUR])); // input dropped while the agent holds control
     await call("POST", "/api/agents/cy/browser/take", {});
     st.received.length = 0;
-    a.send(KEY); await tick();
-    expect(Buffer.concat(st.received)).toEqual(KEY);
+    a.send(KEY);
+    await expect.poll(() => Buffer.concat(st.received)).toEqual(KEY);
     await call("POST", "/api/agents/cy/browser/release", {});
     st.received.length = 0;
     a.send(PTR); await tick();
     expect(st.received).toEqual([]);
     const b = await open(url, { cookie, origin: `http://${host}` });
     expect(b.status).toBe(101);
-    await tick();
-    expect(a.closeCode).toBe(4001);
+    await expect.poll(() => a.closeCode).toBe(4001);
     expect(st.closed).toBeGreaterThanOrEqual(1);
     // A message type the filter doesn't know ends the view.
-    b.send(HS); b.send(Buffer.from([9, 9, 9])); await tick();
-    expect(b.closeCode).toBe(1008);
+    b.send(HS); b.send(Buffer.from([9, 9, 9]));
+    await expect.poll(() => b.closeCode).toBe(1008);
   });
 
   it("needs 2FA set up and passed, even when the gate doesn't require it yet (QA on ba5f01c)", async () => {
@@ -217,8 +215,8 @@ describe("the live view over WebSocket (B3)", () => {
     a.send(HS);
     await call("POST", "/api/agents/cy/browser/take", {});
     st.received.length = 0;
-    a.send(KEY); await tick();
-    expect(Buffer.concat(st.received)).toEqual(KEY);
+    a.send(KEY);
+    await expect.poll(() => Buffer.concat(st.received)).toEqual(KEY);
     st.down = true; st.received.length = 0;
     await tick(1700); // the view's 1.5 s check gets no answer
     a.send(PTR); await tick();
@@ -235,8 +233,7 @@ describe("the live view over WebSocket (B3)", () => {
     a.send(Buffer.concat([ctrlDown, btnDown])); await tick();
     st.received.length = 0;
     await call("POST", "/api/agents/cy/browser/release", {}); // over HTTP, not from the view's own code
-    await tick();
-    expect(Buffer.concat(st.received)).toEqual(Buffer.concat([Buffer.from([4, 0, 0, 0, 0, 0, 0xff, 0xe3]), Buffer.from([5, 0, 0, 20, 0, 30])]));
+    await expect.poll(() => Buffer.concat(st.received)).toEqual(Buffer.concat([Buffer.from([4, 0, 0, 0, 0, 0, 0xff, 0xe3]), Buffer.from([5, 0, 0, 20, 0, 30])]));
     // Nothing left to release a second time.
     st.received.length = 0;
     await call("POST", "/api/agents/cy/browser/take", {}); await call("POST", "/api/agents/cy/browser/release", {}); await tick();
@@ -248,10 +245,12 @@ describe("the live view over WebSocket (B3)", () => {
     const a = await open(`${srv!.url}/api/agents/cy/browser/live`, { cookie, origin: `http://${host}` });
     await tick();
     expect((await call("POST", "/api/agents/cy/browser/take", {})).status).toBe(200);
-    a.send(HS); a.send(KEY); await tick(); // the owner holds "a" down
+    a.send(HS); a.send(KEY); // the owner holds "a" down
+    await expect.poll(() => Buffer.concat(st.received).includes(KEY)).toBe(true);
     st.received.length = 0;
-    a.send(Buffer.from([255, 0, 0, 0, 0, 0, 0, 0x61, 0x3c, 0x62, 0x3e])); await tick(); // a QEMU key event, then junk
-    expect(a.closeCode).toBe(1008);
+    a.send(Buffer.from([255, 0, 0, 0, 0, 0, 0, 0x61, 0x3c, 0x62, 0x3e])); // a QEMU key event, then junk
+    await expect.poll(() => a.closeCode).toBe(1008);
+    await expect.poll(() => Buffer.concat(st.received).length).toBeGreaterThanOrEqual(8);
     const sent = Buffer.concat(st.received);
     expect(sent.includes(Buffer.from([255]))).toBe(false); // nothing of the refused message reached the sidecar
     expect(sent).toEqual(Buffer.from([4, 0, 0, 0, 0, 0, 0, 0x61])); // only the key-up for the held key
@@ -264,7 +263,6 @@ describe("the live view over WebSocket (B3)", () => {
     const a = await open(`${srv!.url}/api/agents/cy/browser/live`, { cookie, origin: `http://${host}` });
     expect(a.status).toBe(101);
     await call("POST", "/api/session/logout", {});
-    await tick();
-    expect(a.closeCode).toBe(1008);
+    await expect.poll(() => a.closeCode).toBe(1008);
   });
 });

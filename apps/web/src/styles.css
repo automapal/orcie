@@ -812,6 +812,20 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .browser-panel { margin: 10px 16px 0; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); display: flex; flex-direction: column; overflow: hidden; flex: 0 0 auto; box-shadow: 0 1px 3px color-mix(in srgb, var(--fg) 8%, transparent); }
 .browser-panel.owner { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .browser-panel.max { position: fixed; inset: 12px; margin: 0; z-index: 40; }
+/* Picture in picture (owner's choice): a small floating view, bottom right above the message box, dragged by its top bar. */
+.browser-panel.pip { position: fixed; right: 16px; bottom: 96px; z-index: 30; margin: 0; width: 380px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto;
+  box-shadow: 0 8px 28px color-mix(in srgb, #000 28%, transparent), 0 1px 3px color-mix(in srgb, #000 12%, transparent); }
+.browser-panel.pip.owner { box-shadow: 0 0 0 1px var(--accent), 0 8px 28px color-mix(in srgb, #000 28%, transparent); }
+.browser-panel.pip .bp-screen { width: 100%; }
+.browser-panel.pip .bp-head, .browser-panel.pip .bp-ended { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.browser-panel.pip .bp-head:active, .browser-panel.pip .bp-ended:active { cursor: grabbing; }
+.bp-grip { width: 22px; margin-left: -6px; color: var(--muted); font-size: 16px; cursor: grab; touch-action: none; }
+.browser-panel.pip .bp-row input[type=text] { flex-basis: 100%; }
+.browser-panel.pip .bp-row button { flex: 1 1 0; padding: 0 8px; }
+.browser-panel.pip .bp-head { flex-wrap: nowrap; }
+.browser-panel.pip .bp-page { display: none; } /* the page is in the picture; Expand shows its title */
+.browser-panel.pip .bp-holder { margin-right: auto; }
+.browser-panel.pip .bp-holder { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bp-head { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border-bottom: 1px solid var(--line); min-width: 0; font-size: 13px; }
 .bp-holder { flex: 0 0 auto; padding: 2px 9px; border-radius: 999px; font-weight: 600; font-size: 12px; background: color-mix(in srgb, var(--fg) 8%, var(--bg)); }
 .bp-holder.owner { background: var(--accent); color: #fff; }
@@ -849,6 +863,11 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 @media (max-width: 640px) {
   .browser-panel { margin: 8px 8px 0; }
   .browser-panel.max { inset: 0; border-radius: 0; }
+  .browser-panel.pip { width: min(300px, calc(100vw - 16px)); right: 8px; }
+  /* One row on a phone: the mode is in the note below the picture. */
+  .browser-panel.pip .bp-mode { display: none; }
+  .browser-panel.pip .bp-holder { flex: 0 1 auto; }
+  .bp-grip { width: 36px; }
   .bp-screen { width: min(100%, calc(34vh * 1.6)); }
   .bp-head { flex-wrap: wrap; row-gap: 0; }
   .bp-page { order: 9; flex-basis: 100%; padding-bottom: 4px; }
@@ -1043,3 +1062,8 @@ a.vault-site { color: var(--accent); }
 }
 .vault-new { max-width: 520px; margin-top: 4px; padding: 14px; border: 1px solid var(--line); border-radius: 8px; }
 .vault-off { font-size: 14px; margin: 0 0 14px; max-width: 640px; line-height: 1.45; }
+/* The OpenAI device-code card: the code, one button that copies it and opens OpenAI's code page, then what happens there. */
+.openai-signin .provider-step-lead { margin: 0; }
+.provider-code-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0; }
+.openai-signin .provider-code { font-size: 20px; padding: 4px 10px; }
+.openai-signin ol { color: var(--fg); }
