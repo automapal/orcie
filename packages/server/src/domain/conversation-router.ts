@@ -438,7 +438,7 @@ export function createRouter(d: RouterDeps): Router {
     notice(conversationId, `${agent.name} could not answer. Send the message again or try later.`);
   });
 
-  function post(agentId: string, conversationId: string, text: string, tainted: boolean, agent = d.store.agent(agentId), onSeq?: (seq: number) => void): boolean {
+  function post(agentId: string, conversationId: string, text: string, tainted: boolean, agent = d.store.agent(agentId), onSeq?: (seq: number) => void, direct = false): boolean {
     if (!agent || d.control?.paused() || held.has(agentId) || blocked(agentId) === "paused") return false;
     if (!d.delivery.members(conversationId).some((a) => a.id === agentId)) return false; // laid off, removed, or the room was archived mid-turn
     if (d.containsLiveToken?.(text)) {
@@ -449,11 +449,12 @@ export function createRouter(d: RouterDeps): Router {
     const r = d.store.append({ conversationId, senderId: agent.id, senderName: agent.name, senderRole: "agent", text, tainted: tainted || agentTainted(agentId) });
     if (r.status !== "created") return false;
     onSeq?.(r.message.seq);
-    onMessage(conversationId, { senderId: agent.id, senderRole: "agent", text });
+    onMessage(conversationId, { senderId: agent.id, senderRole: "agent", text, direct });
     return true;
   }
 
-  function onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string }) {
+  /** `direct`: the agent sent it on purpose with send_message, not as the answer of its turn. */
+  function onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; direct?: boolean }) {
     const kind = d.delivery.kind(conversationId);
     if (!kind || m.senderRole === "system" || d.control?.paused()) return;
     if (m.senderRole === "agent") {
@@ -464,9 +465,10 @@ export function createRouter(d: RouterDeps): Router {
       }
     }
     const members = d.delivery.members(conversationId);
-    // An agent-pair chat is a DM between two agents: the other one always answers, @name or not (LOOP_LIMITS stops a ping-pong).
+    // An agent-pair chat is a DM between two agents: the other one is always woken, @name or not. A message sent on purpose with
+    // send_message asks it; a turn's answer only wakes it unasked, so it may end the exchange with NO_REPLY (LOOP_LIMITS backstops).
     if (kind === "agent-pair" && m.senderRole === "agent") {
-      for (const x of members) if (x.id !== m.senderId) scheduler.wake(x.id, conversationId, true);
+      for (const x of members) if (x.id !== m.senderId) scheduler.wake(x.id, conversationId, m.direct === true);
       return;
     }
     const { woken, asked } = wakeTargets({ ...m }, members);
@@ -495,7 +497,7 @@ export function createRouter(d: RouterDeps): Router {
     onMessage,
     post(agentId, conversationId, text, tainted = false) {
       if (!d.delivery.members(conversationId).some((a) => a.id === agentId)) return false;
-      return post(agentId, conversationId, text, tainted);
+      return post(agentId, conversationId, text, tainted, undefined, undefined, true);
     },
     idle: () => scheduler.idle(),
     pauseAll() {
