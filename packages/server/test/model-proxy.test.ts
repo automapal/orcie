@@ -58,12 +58,12 @@ async function agentWith(calls: Array<Call | Call[]>, opts: { onFirstChunk?: (i:
   return { port: svcPort, got };
 }
 
-async function turnThrough(agentPort: number, upstream: string, audit: string[] = [], signal?: AbortSignal, web = false, tainted?: () => boolean) {
+async function turnThrough(agentPort: number, upstream: string, audit: string[] = [], signal?: AbortSignal, web = false) {
   const credentials = openFileCredentials(mkdtempSync(join(tmpdir(), "orcie-d46-")), "default");
   credentials.put("provider", "claude", OAUTH);
   const runtime = { inspect: async () => ({ state: "running", hostPort: agentPort }) } as unknown as ContainerRuntime;
   const provider = createClaudeProvider({ runtime, credentials, agentToken: () => AGENT_TOKEN, modelUpstream: upstream, modelAudit: (a, d) => audit.push(`${a}: ${d}`) });
-  try { for await (const _ of provider.runTurn({ agentId: "alice", prompt: "p", model: "sonnet", web, ...(tainted ? { tainted } : {}), ...(signal ? { signal } : {}) } as never)) { /* drain */ } } catch { /* a stopped turn */ }
+  try { for await (const _ of provider.runTurn({ agentId: "alice", prompt: "p", model: "sonnet", web, ...(signal ? { signal } : {}) } as never)) { /* drain */ } } catch { /* a stopped turn */ }
   return audit;
 }
 
@@ -164,17 +164,6 @@ describe("D46 model tunnel, end to end", () => {
     await turnThrough(agent.port, up.url);
     expect(agent.got.map((g) => g.status)).toEqual([403, 403]);
     expect(up.seen).toHaveLength(0);
-  });
-  it("taint is read per call: web search passes, then is refused on the next call once the turn is tainted", async () => {
-    const up = await fakeAnthropic(() => ({ status: 200, body: "{}" }));
-    const ws = MSG({ tools: [{ type: "web_search_20250305", name: "web_search" }] });
-    let tainted = false;
-    // The first call's answer taints the turn (as a web result does in the router), before the second call is made.
-    const agent = await agentWith([{ path: "/v1/messages", body: ws }, { path: "/v1/messages", body: ws }]);
-    const orig = up.seen.push.bind(up.seen); up.seen.push = (...x) => { tainted = true; return orig(...x); };
-    await turnThrough(agent.port, up.url, [], undefined, true, () => tainted);
-    expect(agent.got.map((g) => g.status)).toEqual([200, 403]);
-    expect(agent.got[1]!.body).toMatch(/web search is off/);
   });
   it("two calls in flight in one turn each get their own answer", async () => {
     const up = await fakeAnthropic((r, res) => { const tag = JSON.parse(r.body).metadata.user_id as string; setTimeout(() => { res.writeHead(200, { "content-type": "text/event-stream" }); res.write(`data: ${tag}-1\n\n`); setTimeout(() => res.end(`data: ${tag}-2\n\n`), 50); }, tag === "a" ? 150 : 10); return "handled"; });

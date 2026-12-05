@@ -152,10 +152,7 @@ export interface ModelProxyDeps {
   agentId: string;
   /** The model the agent was hired with, for the model lock. */
   hiredModel: string;
-  /**
-   * Whether web search may run in this call: read as each call arrives, since a turn can become tainted partway through
-   * (QA and lead on 5c82bfe). False once the turn or the agent is tainted.
-   */
+  /** Whether web search may run: the turn has web on, as for the CLI's WebSearch (lead, 5165349). */
   webAllowed(): boolean;
   credential(): string | undefined;
   upstream?: string;
