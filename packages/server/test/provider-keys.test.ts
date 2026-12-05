@@ -8,6 +8,7 @@ import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import { FakeProvider } from "../src/adapters/fake-provider.js";
 import { createOpenAIProvider, openaiProviderKeys } from "../src/adapters/openai-provider.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
+import { ownerSession } from "./browser-auth.js";
 
 const KEY = "sk-proj-0123456789abcdefghijklmn";
 let srv: RunningServer; let dir: string; let s: { cookie: string; csrf: string };
@@ -84,5 +85,52 @@ describe("PUT/DELETE /api/providers/:id (P1, plan row P)", () => {
     expect(r.status).toBe(204);
     expect(await list()).toContainEqual({ id: "openai", signedIn: false });
     expect(auditText()).not.toContain(KEY.slice(8));
+  });
+});
+
+// Plan row P (a3e33cf): a provider key decides where every Codex agent's conversation goes, so PUT and DELETE need the same check
+// as pairing: 2FA set up and passed. A server of its own, so the cases above keep their order. QA, it.fails until the routes check it.
+describe("PUT/DELETE /api/providers/:id need 2FA set up and passed (plan row P)", () => {
+  let srv2: RunningServer; let dir2: string; const up2: string[] = [];
+  let keys: ReturnType<typeof openaiProviderKeys>;
+  const ok = (async (url: string | URL | Request) => { up2.push(String(url)); return new Response("{}", { status: 200 }); }) as typeof fetch;
+  beforeAll(async () => {
+    dir2 = mkdtempSync(join(tmpdir(), "pk2fa-"));
+    const credentials = openFileCredentials(dir2, "default");
+    const reg = createProviderRegistry();
+    reg.register(createOpenAIProvider({ runtime: new FakeRuntime(), credentials, agentToken: () => undefined }));
+    keys = openaiProviderKeys(credentials, ok, "http://api.fake");
+    srv2 = await startServer({ port: 0, dataDir: dir2, testLogin: true, providers: reg, credentials, providerKeys: { openai: keys } });
+  });
+  afterAll(async () => { await srv2.stop(); rmSync(dir2, { recursive: true, force: true }); });
+  const call2 = (who: { cookie: string; csrf: string }, method: string, body?: unknown) => fetch(`${srv2.url}/api/providers/openai`, {
+    method, headers: { "content-type": "application/json", cookie: who.cookie, "x-csrf-token": who.csrf }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  const state = async (who: { cookie: string; csrf: string }) => ((await (await fetch(`${srv2.url}/api/providers`, { headers: { cookie: who.cookie } })).json()) as { providers: { id: string; signedIn: boolean }[] }).providers.find((p) => p.id === "openai");
+
+  it.fails("an owner without 2FA set up gets 403 2fa_required: nothing stored, nothing removed, no call to OpenAI", async () => {
+    const plain = await ownerSession(srv2.url, dir2, false);
+    const put = await call2(plain, "PUT", { apiKey: KEY });
+    expect(put.status).toBe(403); expect(await put.json()).toMatchObject({ code: "2fa_required" });
+    expect(up2).toEqual([]);
+    expect(await state(plain)).toMatchObject({ signedIn: false });
+    await keys.save(KEY); up2.length = 0; // a key saved by `orcie setup` on the machine
+    const del = await call2(plain, "DELETE");
+    expect(del.status).toBe(403); expect(await del.json()).toMatchObject({ code: "2fa_required" });
+    expect(await state(plain)).toMatchObject({ signedIn: true });
+  });
+  it("with 2FA set up, a session that has not passed it is refused; one that passed may save and remove the key", async () => {
+    await keys.remove(); up2.length = 0;
+    const passed = await ownerSession(srv2.url, dir2, true);
+    const notPassed = await ownerSession(srv2.url, dir2, false);
+    expect((await call2(notPassed, "PUT", { apiKey: KEY })).status).toBe(403);
+    expect(up2).toEqual([]);
+    expect(await state(passed)).toMatchObject({ signedIn: false });
+    const put = await call2(passed, "PUT", { apiKey: KEY });
+    expect(put.status).toBe(200); expect(up2).toEqual(["http://api.fake/v1/models"]);
+    expect((await call2(notPassed, "DELETE")).status).toBe(403);
+    expect(await state(passed)).toMatchObject({ signedIn: true });
+    expect((await call2(passed, "DELETE")).status).toBe(204);
+    expect(await state(passed)).toMatchObject({ signedIn: false });
   });
 });
