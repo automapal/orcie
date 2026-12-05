@@ -97,6 +97,18 @@ describe("App", () => {
     FakeES.last.emit({ id: 9, type: "resync" });
     await waitFor(() => expect((api.messages as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(before));
   });
+  it("an agent HR just hired shows in the sidebar without a reload (event for an unknown id refetches)", async () => {
+    window.history.pushState({}, "", "/");
+    const base = { id: "hr", name: "HR", kind: "container", role: "hr", providerId: "fake", model: "m", status: "idle", dmId: "dm-hr", resources: { cpus: 1, memoryMb: 2048 }, workingIn: [], profile: { role: "", description: "", instructions: "" } };
+    const nova = { ...base, id: "nova", name: "nova", role: "worker", dmId: "dm-nova" };
+    let list: unknown[] = [base];
+    const api = fakeApi({ agents: vi.fn(async () => list as never) });
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await waitFor(() => expect(screen.getByTestId("sidebar-footer")).toHaveTextContent("1 agent"));
+    list = [base, nova];
+    FakeES.last.emit({ id: 3, type: "agent", agentId: "nova", status: "idle" });
+    await waitFor(() => expect(screen.getByTestId("sidebar-footer")).toHaveTextContent("2 agents"));
+  });
   it("signs out when the session poll gets a 401", async () => {
     window.history.pushState({}, "", "/c/dm-echo");
     let n = 0;
