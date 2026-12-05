@@ -757,6 +757,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .provider-state { font-size: 13px; }
 .provider-state.on { color: #1a7f37; }
 .provider-state.todo { color: var(--muted); }
+.provider-row .admin-sub code { white-space: nowrap; }
 @media (prefers-color-scheme: dark) { .provider-state.on { color: #4ac26b; } }
 .provider-signin { display: grid; gap: 8px; max-width: 520px; }
 .provider-signin ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; }

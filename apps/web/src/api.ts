@@ -331,6 +331,12 @@ export class Api {
     return value;
   }
 
+  /** Which optional route groups this server serves (GET /api/session `features`). Missing or not `true` reads as off,
+   * so the page never calls a route that would answer 501 (and log a console error the page can't silence). */
+  static features(s: SessionBody | undefined): { requests: boolean; files: boolean } {
+    const f = (s as { features?: { requests?: unknown; files?: unknown } } | undefined)?.features;
+    return { requests: f?.requests === true, files: f?.files === true };
+  }
   async session(): Promise<SessionBody> {
     const s = await this.call<SessionBody>("GET", "/api/session");
     this.csrf = s.csrfToken;
@@ -396,11 +402,6 @@ export class Api {
     const f = (await res.json()) as UploadedFile;
     if (!isValidId(f.id) || typeof f.url !== "string" || !f.url.startsWith("/api/files/")) throw new Error("bad upload answer");
     return f;
-  }
-  /** Whether this server stores files yet (the route answers 501 until it does). Any other answer counts as yes. */
-  async filesAvailable(): Promise<boolean> {
-    const res = await this.doFetch("/api/files/f_0000000000000000000000", { method: "GET", credentials: "same-origin" });
-    return res.status !== 501;
   }
   /** U9: message search. Plain words; results only from conversations this person can read. */
   async searchMessages(q: string, conversationId?: string): Promise<readonly SearchHit[]> {
