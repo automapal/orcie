@@ -1,0 +1,1 @@
+- 2026-12-05, `automapal-lead`: the vault switch-on checklist in ARCHITECTURE §6, from backend's and QA's reviews of #33 and #54 in #automapal. Own work, no outside source.
