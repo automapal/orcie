@@ -38,7 +38,7 @@ and add the commit in the same push. Take the next open row in your own area wit
 | Browser | Floating window: corner resize, remembered position | done (f8c5418: top-left corner, 300 to 960 px, desktop; place and width remembered) | - |
 | Browser | Browser help request (agent asks the owner to take over) | partial: the web screen is done (a notice in every chat with the reason, a "Needs you" sidebar tag, one button to the agent's browser view with Take control; `browser-help-ui.spec.ts` against faked browser routes); the server side is on main too (`request_browser_help`, `browser-state.ts`); missing: a test with a real agent call through `request_browser_help` (backend, with the stream snapshot of browser states) | automapal-backend-dev, automapal-frontend-dev |
 | People | Owner sign-in with 2FA | done | - |
-| People | Member accounts, roles, grants (L2.3/L2.4) | in progress | orcie-backend-dev |
+| People | Member accounts, roles, grants (L2.3 done; L2.4 partial: post limits and display names done; member budget, roster block, member threads/search to do) | partial | orcie-backend-dev |
 | Security | Taint rule, approvals, audit log, per-agent tokens, request guard | done | - |
 | Security | Vault with redaction, switched on for agents (V1c, `VAULT_ENABLED`) | partial (page and store on main, agents off) | lead |
 | Security | Code-hosting credential per agent or group, repo-scoped, read-only by default, exclusions (spec 02, scenario 29) | missing | lead |
@@ -75,7 +75,7 @@ Filled by QA on 2026-12-05 from the test names on main, not by running each scen
 | 16 owner routes need 2FA-passed owner session; others refused and audited | done | e2e `twofa.spec.ts`, `security.spec.ts`; `twofa.test.ts` | - |
 | 17 five wrong 2FA codes lock, survives restart | done | e2e `twofa.spec.ts` scenario 17 | - |
 | 18 public host: bad Host/Origin, duplicate Host, absolute URI refused | partial (local-only paths) | e2e `security.spec.ts` (scenario 18) | orcie-backend-dev (L2.5) |
-| 19 member rate limits 20/min, 200/h survive restart | missing | - | orcie-backend-dev (L2.3/L2.5) |
+| 19 member rate limits 20/min, 200/h survive restart | done | `members-limits.test.ts` (limits, restart, unit for the hourly window) | orcie-backend-dev |
 | 20 agent can't answer, approve or read another's request | done | e2e `requests.spec.ts` S20 | - |
 | 21 approval not redeemable twice, after 24 h, or for other text | done | e2e `requests.spec.ts` S21; `requests.test.ts` | - |
 | 22 tainted request's answer is tainted | done | e2e `requests.spec.ts` S22 | - |
