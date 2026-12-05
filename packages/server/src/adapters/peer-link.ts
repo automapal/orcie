@@ -202,19 +202,19 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
     const want = createHmac("sha256", code.secret).update(c.socket.exportKeyingMaterial(32, PEER_EXPORTER_LABEL, Buffer.alloc(0))).digest();
     const got = typeof f.proof === "string" ? fromBase64Url(f.proof) : undefined;
     if (!got || got.length !== want.length || !timingSafeEqual(Buffer.from(got), want)) {
-      d.store.endCode(code.id, "spoiled");
+      d.store.endCode(code.id, "spoiled", now());
       audit("peer.code_spoiled", `pairing code ${code.id}: a connection sent a wrong or missing proof; the code is used up`);
       refuse("spoiled"); void syncListener(); return;
     }
     if (typeof f.instanceId !== "string" || f.instanceId !== instanceIdOf(key) || typeof f.name !== "string") {
-      d.store.endCode(code.id, "spoiled");
+      d.store.endCode(code.id, "spoiled", now());
       audit("peer.code_spoiled", `pairing code ${code.id}: the other instance's id did not match its key`); refuse("spoiled"); void syncListener(); return;
     }
-    if (d.store.byKey(key) || d.store.byInstance(f.instanceId)) { d.store.endCode(code.id, "spoiled"); audit("peer.refused", `pairing code ${code.id}: already paired with that instance`); refuse("already_paired"); void syncListener(); return; }
+    if (d.store.byKey(key) || d.store.byInstance(f.instanceId)) { d.store.endCode(code.id, "spoiled", now()); audit("peer.refused", `pairing code ${code.id}: already paired with that instance`); refuse("already_paired"); void syncListener(); return; }
     const p: PeerRow = { id: `peer_${randomUUID().replace(/-/g, "").slice(0, 20)}`, instanceId: f.instanceId, name: cleanPeerName(f.name), key, address: "", state: "pending_confirm",
       confirmedByMe: false, confirmedByPeer: false, createdAt: now().toISOString() };
     d.store.addPeer(p);
-    d.store.endCode(code.id, "accepted", p.id);
+    d.store.endCode(code.id, "accepted", now(), p.id);
     audit("peer.paired", `pairing ${p.id} created from code ${code.id}${code.label ? ` (${code.label})` : ""}; waiting for both owners to confirm`);
     send(c, { t: "bound", peerId: p.id });
     establish(c, p);
