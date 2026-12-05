@@ -49,4 +49,18 @@ while IFS= read -r -d '' f; do
     printf '%s: contains a secret-shaped string (token or private key)\n' "$f" >&2; fail=1
   fi
 done < "$list"
+# The deny list also applies to history (QA): every line added by any commit in the range, and every commit message,
+# so a name added in one commit and removed in a later one is still caught. Only the commit id is printed, never the
+# pattern or the line.
+if [ -n "${ORCIE_DENY_PATTERNS:-}" ]; then
+  for c in $(git rev-list "$base..$head"); do
+    added=$( { git log -1 --format=%B "$c"; git show --format= --unified=0 --no-color --no-ext-diff "$c" | grep '^+' | grep -v '^+++' || true; } )
+    if ! (printf '%s\n' "$ORCIE_DENY_PATTERNS" | while IFS= read -r p; do
+      [ -z "$p" ] && continue
+      if printf '%s\n' "$added" | grep -Eqi -- "$p"; then exit 1; fi
+    done); then
+      printf 'commit %s: an added line or the message matches a denied pattern\n' "$(git rev-parse --short "$c")" >&2; fail=1
+    fi
+  done
+fi
 exit $fail

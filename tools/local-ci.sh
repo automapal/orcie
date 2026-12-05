@@ -10,15 +10,8 @@ cd "$(dirname "$0")/.."
 fail() { echo "local CI FAILED: $*" >&2; exit 1; }
 
 [ -z "$(git status --porcelain)" ] || fail "uncommitted or untracked changes; commit or stash them first"
-printf '%s\n' "${ORCIE_DENY_PATTERNS:-}" | grep -q '[^[:space:]]' || fail "ORCIE_DENY_PATTERNS is not set (or blank), so the content check would run without the deny list"
+printf '%s\n' "${ORCIE_DENY_PATTERNS:-}" | grep -q '[^[:space:]]' || fail "ORCIE_DENY_PATTERNS is not set (or blank): get it from the vault entry orcie-deny-patterns and export it for this run only; never write it to a file, a log or chat"
 sha=$(git rev-parse HEAD)
-
-# The deny list (owner, request #14) lives in the vault entry "orcie-deny-patterns", shared with all agents.
-# Export it for this run only, e.g. ORCIE_DENY_PATTERNS="$(<value from the vault>)" npm run ci. Never write it to a file.
-if [ -z "${ORCIE_DENY_PATTERNS:-}" ] && [ "${ORCIE_CI_NO_DENYLIST:-0}" != "1" ]; then
-  echo "ORCIE_DENY_PATTERNS is not set: get it from the vault entry orcie-deny-patterns (refusing to run without it)" >&2
-  exit 2
-fi
 git fetch -q origin main
 base=$(git merge-base origin/main HEAD)
 # ORCIE_CI_BASE=<sha> checks identity and content from an older commit (catch-up after a run without the deny list).
