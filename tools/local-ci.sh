@@ -10,7 +10,8 @@ cd "$(dirname "$0")/.."
 fail() { echo "local CI FAILED: $*" >&2; exit 1; }
 
 [ -z "$(git status --porcelain)" ] || fail "uncommitted or untracked changes; commit or stash them first"
-printf '%s\n' "${ORCIE_DENY_PATTERNS:-}" | grep -q '[^[:space:]]' || fail "ORCIE_DENY_PATTERNS is not set (or blank): get it from the vault entry orcie-deny-patterns and export it for this run only; never write it to a file, a log or chat"
+# Private deny list skipped for now (owner, request #15): generic checks always run; ORCIE_DENY_PATTERNS is used
+# only if set. Before going public the owner runs one full scan with it (ORCIE_CI_BASE=<first commit>).
 sha=$(git rev-parse HEAD)
 git fetch -q origin main
 base=$(git merge-base origin/main HEAD)
