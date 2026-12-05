@@ -7,5 +7,5 @@
   "secondFactorRequired": false,
   "secondFactorEnrolled": false,
   "personState": "approved",
-  "features": { "requests": false, "files": false, "browser": false }
+  "features": { "requests": false, "files": false, "browser": false, "vault": false }
 }
