@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createClaudeProvider } from "../src/adapters/claude-provider.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { allowedAnthropic, allowedClaudeModel, betaRefusal, bodyRefusal, contentRefusal, createModelLimiter, upstreamHeaders } from "../src/adapters/model-proxy.js";
+import { allowedAnthropic, allowedClaudeModel, betaRefusal, bodyRefusal, contentRefusal, createModelLimiter, proxyModelCall, upstreamHeaders, type ModelProxyDeps } from "../src/adapters/model-proxy.js";
 import type { ContainerRuntime } from "../src/ports.js";
 import type { Runner } from "../../agent/src/claude.js";
 import { createAgentService } from "../../agent/src/service.js";
@@ -234,4 +234,41 @@ describe("D46 model tunnel, end to end", () => {
     expect(agent.got[0]!.body).not.toContain("evil.example");
   });
 
+});
+
+// QA cases for PR #14 (qa-security): the proxy called directly, with a fetch that records every URL it is asked for.
+describe("D46 proxy, QA cases", () => {
+  const ID = "0123456789abcdef01234567";
+  const WS = JSON.stringify({ model: "claude-sonnet-5-5", max_tokens: 100, messages: [{ role: "user", content: "q" }], tools: [{ type: "web_search_20250305", name: "web_search" }] });
+  function deps(webAllowed: () => boolean) {
+    const urls: string[] = []; const audit: string[] = [];
+    const fetchFake = (async (url: string | URL | Request) => {
+      const u = String(url); urls.push(u);
+      if (u.includes("/modelbody/")) return new Response(WS, { status: 200 });
+      if (u.includes("/modelresponse/")) return new Response("{}", { status: 200 });
+      return new Response('{"ok":true}', { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    const d: ModelProxyDeps = { fetch: fetchFake, base: "http://agent", agentToken: AGENT_TOKEN, agentId: "alice", hiredModel: "sonnet", webAllowed, credential: () => OAUTH, upstream: "http://upstream", limiter: createModelLimiter(), audit: (_a, x) => audit.push(x) };
+    return { d, urls, audit };
+  }
+  const line = (id = ID) => ({ id, provider: "anthropic", method: "POST", path: "/v1/messages", headers: { "content-type": "application/json" }, length: WS.length });
+
+  it("a malformed id is audited; nothing is pulled, nothing reaches the provider, nothing is answered", async () => {
+    for (const id of ["", "../x", "0123456789abcdef0123456Z", "0123456789abcdef01234567/../modelbody", `${ID}0`]) {
+      const { d, urls, audit } = deps(() => true);
+      await proxyModelCall(d, line(id), new AbortController().signal);
+      expect(urls, id).toEqual([]);
+      expect(audit.join("\n"), id).toMatch(/malformed id/);
+    }
+  });
+
+  it("web search is read on each call: allowed, then refused on the next call once web is switched off", async () => {
+    let web = true;
+    const { d, urls } = deps(() => web);
+    await proxyModelCall(d, line(), new AbortController().signal);
+    expect(urls.filter((u) => u.startsWith("http://upstream"))).toHaveLength(1);
+    web = false;
+    await proxyModelCall(d, line("0123456789abcdef01234568"), new AbortController().signal);
+    expect(urls.filter((u) => u.startsWith("http://upstream"))).toHaveLength(1); // the second call never reached the provider
+  });
 });
