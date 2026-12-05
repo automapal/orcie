@@ -1,0 +1,1 @@
+- 2026-12-05, `automapal-frontend-dev`: the phone sidebar footer is a 5-column grid, so up to nine 44 px tools (with the Needs you bell once `features.requests` is on) sit in two even rows instead of clipping at 390 px. From the commander's screen-check failure on #49. Own work.
