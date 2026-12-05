@@ -35,6 +35,17 @@ function docker(o: { container?: { running: boolean; id?: string; labels?: Recor
 }
 
 describe("docker runtime", () => {
+  // D46 (qa-security): containers made before D46 carry the provider token in their environment. A running container with the
+  // same image and browser state is reused today without comparing its environment, so the token stays readable from
+  // /proc/1/environ. Fails until ensure() recreates a container whose environment keys changed.
+  it.fails("recreates a running container whose environment keys changed (a pre-D46 container keeps no token)", async () => {
+    const s = docker({ container: { running: true, id: "sha256:aaa" } });
+    const d46 = { ...spec, env: { AGENT_TOKEN: "tok-secret" } };
+    await createDockerRuntime({ workspaceId: "default", exec: s.exec }).ensure(d46);
+    expect(s.calls.some((c) => c[0] === "rm")).toBe(true);
+    expect(s.calls.some((c) => c[0] === "run")).toBe(true);
+    expect(s.envFiles.at(-1)?.body ?? "").not.toMatch(/CLAUDE_CODE_OAUTH_TOKEN|oauth-secret/);
+  });
   it("creates a hardened container, loopback-only, secrets only via a private env file", async () => {
     const s = docker({});
     const info = await createDockerRuntime({ workspaceId: "default", exec: s.exec }).ensure(spec);
