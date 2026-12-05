@@ -180,7 +180,8 @@ test("the live row shows Running `tool` while a call is held, shows no argument 
   await expect(row).toContainText("web_search");
   // The owner could not read this bar when it took the sidebar's dark colour: the name must stand out from the bar (WCAG 4.5:1).
   const contrast = await row.evaluate((el) => {
-    const rgb = (c: string) => (c.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+    // Chrome gives rgb(0-255) for plain colours and color(srgb 0-1) for color-mix() ones.
+    const rgb = (c: string) => { const n = (c.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number); return c.startsWith("color(") ? n.map((v) => v * 255) : n; };
     const lum = (c: string) => { const [r, g, b] = rgb(c).map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!; };
     const fg = lum(getComputedStyle(el.querySelector(".who")!).color), bg = lum(getComputedStyle(el).backgroundColor);
     return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
