@@ -236,6 +236,7 @@ export type ProfileRefusal = { readonly code: "profile_too_long"; readonly field
  *   running        on, with its browser running
  *   wrong_profile  kept off: the browser's security profile (orcie-browser) isn't loaded on this computer; the agent works without it
  *   start_failed   kept off: the browser stopped right after starting; it is tried again on next use
- *   no_capacity    kept off for now: no room for another browser on this computer (D62)
+ *   no_capacity    one call was refused: no room for another browser on this computer (D62). Shown only until the agent's
+ *                  next successful start, then back to stopped (QA): it is not a lasting state.
  */
 export type AgentBrowserStatus = "off" | "stopped" | "running" | "wrong_profile" | "start_failed" | "no_capacity";
