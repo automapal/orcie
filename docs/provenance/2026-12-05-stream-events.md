@@ -1,0 +1,1 @@
+- 2026-12-05, `automapal-frontend-dev`: the web stream client accepts the owner-only `pause`, `request` and `browser` events (`apps/web/src/stream-client.ts`, with its list of known types checked against the contract's `StreamEvent` by the compiler), test in `apps/web/test/stream-client.test.ts`. Split out of #64 at the lead's request. Own work, no outside source.

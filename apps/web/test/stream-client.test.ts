@@ -23,6 +23,16 @@ describe("openStream", () => {
     expect(onEvent).toHaveBeenCalledTimes(1);
     expect(onEvent.mock.calls[0]![0].message.lastReplyAt).toBeNull();
   });
+  it.each([
+    { id: 2, type: "pause", paused: true, since: "2026-12-05T10:00:00.000Z" },
+    { id: 3, type: "request", request: { id: 1 }, openCount: 1 },
+    { id: 4, type: "browser", agentId: "a_1", state: { active: true, holder: "agent", since: "2026-12-05T10:00:00.000Z", helpPending: false, session: 1 } },
+  ])("passes the owner-only $type event on (it was dropped before)", (ev) => {
+    const onEvent = vi.fn();
+    openStream({ EventSourceImpl: FakeES as never, onEvent });
+    FakeES.last.emit(JSON.stringify(ev));
+    expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ type: ev.type }));
+  });
   it.each(["not json", "{}", JSON.stringify({ id: "1", type: "resync" }), JSON.stringify({ id: 1, type: "nope" }), JSON.stringify({ id: 0, type: "resync" }), JSON.stringify(null)])(
     "ignores a malformed or unknown event: %s",
     (data) => {
