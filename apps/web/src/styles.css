@@ -194,7 +194,12 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .mention-list li.picked { background: var(--accent); color: #fff; }
 
 /* F4: live activity, Stop, member stack (design §3, §6) */
-.activity { margin: 0 16px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--side, #f4f5f7); font-size: 13px; }
+/* The working bar (owner's request): a light surface tinted from the page colours, never the sidebar's theme colour (it was
+   var(--side), which the sidebar themes turn dark aubergine under dark text). In dark mode the same mix gives a slightly
+   raised dark surface with the page's light text. Several agents at once: one row each, with space and a hairline between. */
+.activity { margin: 0 16px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--fg) 4%, var(--bg)); color: var(--fg); font-size: 13px; display: flex; flex-direction: column; }
+.activity-agent { padding: 6px 0; }
+.activity-agent + .activity-agent { border-top: 1px solid var(--line); }
 .activity-agent summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; min-width: 0; }
 .activity-agent summary::-webkit-details-marker { display: none; }
 .activity .who { font-weight: 700; }

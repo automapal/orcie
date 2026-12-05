@@ -49,6 +49,21 @@ for (const vp of [{ name: "desktop", width: 1280, height: 800 }, { name: "phone"
     await expect(page.getByTestId("conversation-status")).toContainText(/Working/i, { timeout: 1000 });
     await expect(page.getByTestId("activity-row")).toBeVisible({ timeout: 1000 });
     await expect(page.getByTestId("stop")).toBeVisible({ timeout: 1000 });
+    // Owner: the working bar is readable in light and dark (it used the sidebar's dark theme colour under dark text).
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      const look = await page.getByTestId("activity-row").evaluate((el) => {
+        // rgb(0-255) or color(srgb 0-1), which is how Chromium reports a color-mix() result.
+        const rgb = (c: string) => { const v = (c.replace(/^color\(srgb/, "").match(/[\d.]+/g) ?? []).slice(0, 3).map(Number); return c.startsWith("color(srgb") ? v.map((x) => x * 255) : v; };
+        const lum = (c: string) => { const [r, g, b] = rgb(c).map((v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!; };
+        const who = el.querySelector(".who") ?? el;
+        const bg = lum(getComputedStyle(el).backgroundColor), fg = lum(getComputedStyle(who).color);
+        return { bgLight: bg > 0.5, contrast: (Math.max(bg, fg) + 0.05) / (Math.min(bg, fg) + 0.05) };
+      });
+      expect(look.bgLight, `working bar background in ${scheme} mode`).toBe(scheme === "light");
+      expect(look.contrast, `working bar text contrast in ${scheme} mode`).toBeGreaterThanOrEqual(7);
+    }
+    await page.emulateMedia({ colorScheme: null });
     if (vp.width >= 1280) {
       await expect(page.getByTestId("sidebar-footer")).toContainText(/1 working/i, { timeout: 1000 });
       await expect(page.locator(`[data-testid="conversation-item"][data-id="${ECHO_DM}"] [data-testid="status-dot"]`)).toHaveAttribute("data-status", "working");
