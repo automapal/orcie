@@ -60,7 +60,9 @@ let secret = ""; let recovery: string[] = [];
 
 test("enrol from the sidebar: QR and key, a first code, recovery codes shown once, then the app", async ({ browser }) => {
   const page = await ownerPage(browser, 390);
-  await page.getByTestId("twofa-setup").click();
+  // On a phone, two-factor set-up sits in the footer's More menu (spec 08).
+  await page.getByTestId("tools-more").click();
+  await page.getByTestId("more-twofa").click();
   await page.getByTestId("twofa-start").click();
   await expect(page.getByTestId("qr-code")).toBeVisible();
   await page.locator("details.secret summary").click();
@@ -77,6 +79,9 @@ test("enrol from the sidebar: QR and key, a first code, recovery codes shown onc
   await page.getByTestId("twofa-done").click();
   await expect(page.getByTestId("conversation-list")).toBeVisible();
   await expect(page.getByTestId("twofa-setup")).toHaveCount(0);
+  await page.getByTestId("tools-more").click();
+  await expect(page.getByTestId("more-twofa")).toHaveCount(0);
+  await page.keyboard.press("Escape");
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
   await advance(30_000); // the confirm step is used up
   await page.context().close();

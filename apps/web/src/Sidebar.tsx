@@ -152,12 +152,13 @@ export function Sidebar({ conversations, selectedId, onSelect, onNewAgent, onNew
           ) : null}
           {pauseControl ?? null}
           {onOpenPage ? <IconButton icon="people" label="People and access" testId="open-people" current={page === "people"} onClick={() => onOpenPage("people")} /> : null}
-          {onOpenReminders ? <IconButton icon="clock" label="Reminders and promises" testId="open-reminders" current={!!remindersOpen} onClick={onOpenReminders} /> : null}
-          {onOpenAudit ? <IconButton icon="list" label="Audit log" testId="open-audit" current={!!auditOpen} onClick={onOpenAudit} /> : null}
+          {onOpenReminders ? <IconButton icon="clock" label="Reminders and promises" testId="open-reminders" extra="tool-extra" current={!!remindersOpen} onClick={onOpenReminders} /> : null}
+          {onOpenAudit ? <IconButton icon="list" label="Audit log" testId="open-audit" extra="tool-extra" current={!!auditOpen} onClick={onOpenAudit} /> : null}
           {onOpenPage ? <IconButton icon="gear" label="Settings" testId="open-settings" current={page === "settings"} onClick={() => onOpenPage("settings")} /> : null}
-          {onSetUpTwoFactor ? <IconButton icon="shield" label="Set up two-factor" testId="twofa-setup" extra="twofa-setup attention" onClick={onSetUpTwoFactor} /> : null}
+          {onSetUpTwoFactor ? <IconButton icon="shield" label="Set up two-factor" testId="twofa-setup" extra="twofa-setup attention tool-extra" onClick={onSetUpTwoFactor} /> : null}
           <ThemePicker />
-          {onSignOut ? <IconButton icon="signout" label="Sign out" testId="sign-out" onClick={onSignOut} /> : null}
+          {onSignOut ? <IconButton icon="signout" label="Sign out" testId="sign-out" extra="tool-extra" onClick={onSignOut} /> : null}
+          <MoreTools onOpenReminders={onOpenReminders} onOpenAudit={onOpenAudit} onSetUpTwoFactor={onSetUpTwoFactor} onSignOut={onSignOut} />
       </div>
     </nav>
   );
@@ -186,7 +187,7 @@ function ThemePicker() {
     return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
   }, [open]);
   return (
-    <div className="theme-picker" ref={box}>
+    <div className="theme-picker tool-extra" ref={box}>
       <button type="button" className="icon-tool" data-testid="theme-button" title="Change theme" aria-label="Change theme" aria-expanded={open} onClick={() => setOpen((o) => !o)}><Icon name="palette" /></button>
       {open ? (
         <div className="themes" role="dialog" aria-label="Sidebar theme" data-testid="theme-menu">
@@ -200,6 +201,48 @@ function ThemePicker() {
             ))}
           </div>
           <div className="themes-name">{hovered ?? THEMES.find((t) => t.id === current)?.name}</div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** On a phone (D-phone, QA screen check) the footer keeps the bell and the four most used tools; the rest are here, as 44 px rows
+ * with their names. Hidden on wider screens, where every tool has room in the row. */
+function MoreTools({ onOpenReminders, onOpenAudit, onSetUpTwoFactor, onSignOut }: { onOpenReminders?: (() => void) | undefined; onOpenAudit?: (() => void) | undefined; onSetUpTwoFactor?: (() => void) | undefined; onSignOut?: (() => void) | undefined }) {
+  const [open, setOpen] = useState(false);
+  const [themes, setThemes] = useState(false);
+  const [current, setCurrent] = useState<ThemeId>(savedTheme);
+  const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) { setThemes(false); return; }
+    const close = (e: MouseEvent | TouchEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    // Esc closes the menu and puts focus back on ⋯, so a keyboard user is where they started.
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); button.current?.focus(); } };
+    document.addEventListener("mousedown", close); document.addEventListener("touchstart", close); document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("touchstart", close); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  const pick = (f?: () => void) => () => { setOpen(false); f?.(); };
+  return (
+    <div className="more-wrap" ref={box}>
+      <button ref={button} type="button" className={`icon-tool tool-more${onSetUpTwoFactor ? " attention" : ""}`} data-testid="tools-more" title="More" aria-label="More tools"
+        aria-controls="tools-more-list" aria-expanded={open} onClick={() => setOpen((o) => !o)}><Icon name="more" /></button>
+      {open ? (
+        <div className="more-menu" id="tools-more-list" aria-label="More tools" data-testid="tools-more-menu">
+          {onOpenReminders ? <button type="button" data-testid="more-reminders" onClick={pick(onOpenReminders)}><Icon name="clock" />Reminders and promises</button> : null}
+          {onOpenAudit ? <button type="button" data-testid="more-audit" onClick={pick(onOpenAudit)}><Icon name="list" />Audit log</button> : null}
+          {onSetUpTwoFactor ? <button type="button" className="attention" data-testid="more-twofa" onClick={pick(onSetUpTwoFactor)}><Icon name="shield" />Set up two-factor</button> : null}
+          <button type="button" data-testid="more-theme" aria-expanded={themes} onClick={() => setThemes((t) => !t)}><Icon name="palette" />Sidebar theme</button>
+          {themes ? (
+            <div className="themes-grid" role="group" aria-label="Sidebar theme">
+              {THEMES.map((t) => (
+                <button key={t.id} type="button" className={`sw sw-${t.id}${t.id === current ? " on" : ""}`} title={t.name} aria-label={t.name}
+                  aria-pressed={t.id === current} data-testid="more-theme-option" onClick={() => { applyTheme(t.id, true); setCurrent(t.id); }} />
+              ))}
+            </div>
+          ) : null}
+          {onSignOut ? <button type="button" data-testid="more-sign-out" onClick={pick(onSignOut)}><Icon name="signout" />Sign out</button> : null}
         </div>
       ) : null}
     </div>

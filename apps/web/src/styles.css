@@ -507,6 +507,14 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .sidebar .theme-picker { position: static; }
 .sidebar-tools .themes { left: 8px; }
 @media (pointer: coarse) { .sidebar .icon-tool { width: 40px; height: 40px; } }
+.sidebar-tools .tool-more { display: none; }
+.more-wrap { position: static; }
+.tool-more .ic { stroke-width: 3.2; }
+.more-menu { position: absolute; left: 8px; right: 8px; bottom: calc(100% + 4px); z-index: 30; display: flex; flex-direction: column; padding: 4px; border-radius: 10px; background: var(--side, #fff); border: 1px solid var(--side-soft); box-shadow: 0 8px 28px rgb(0 0 0 / 30%); }
+.more-menu > button { display: flex; align-items: center; justify-content: flex-start; gap: 12px; width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--side-title); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
+.more-menu > button:hover, .more-menu > button:focus-visible { background: var(--side-soft); outline: none; }
+.more-menu > button.attention::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #e01e5a; margin-left: auto; }
+.more-menu .themes-grid { padding: 4px 12px 8px; }
 /* U5 message box, adapted from the earlier Orcie composer (D38): a rounded box, the text on top, a tool bar below. */
 .mbox { flex-direction: column; align-items: stretch; gap: 0; padding: 0; border-color: color-mix(in srgb, var(--fg) 22%, var(--line)); border-radius: 12px; }
 .mbox:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
@@ -783,8 +791,11 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
   .back { display: inline-flex; align-items: center; justify-content: center; margin-left: -10px; padding: 0 0 3px; font-size: 28px; }
   .org-title { display: flex; align-items: center; gap: 2px; }
   .edit-profile { display: inline-flex; align-items: center; justify-content: center; }
-  /* The footer has up to nine 44 px tools (eight, plus the Needs you bell when requests are on): two even rows, never clipped. */
-  .sidebar-tools { display: grid; grid-template-columns: repeat(5, minmax(44px, 1fr)); justify-items: center; row-gap: 2px; }
+  /* Footer on a phone: the bell and the four most used tools stay in the row; the rest move into More (⋯), so the row never
+     clips however many tools are on. */
+  .sidebar-tools .tool-extra { display: none; }
+  .sidebar-tools .tool-more { display: grid; }
+  .sidebar-tools { padding: 0 12px 8px; }
   /* Org chart: the card fits its row, so a long name ends in an ellipsis (the full name is still the button's text for screen
      readers, and opens in full in the DM) and Edit and ⋯ stay on the card's row inside the chart. */
   .onode-card { display: flex; max-width: 100%; min-width: 0; }

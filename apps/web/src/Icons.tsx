@@ -18,6 +18,7 @@ const P: Readonly<Record<string, ReactElement>> = {
   list: <path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />,
   person: <><circle cx="12" cy="8" r="3.5" /><path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7" /></>,
   shield: <path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z" />,
+  more: <path d="M5 12h.01M12 12h.01M19 12h.01" />,
 };
 
 export type IconName = keyof typeof P;
