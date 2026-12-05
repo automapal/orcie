@@ -113,8 +113,9 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
   };
 
   const page = [state?.title, state?.host].filter(Boolean).join(" · ");
-  const holderText = !state ? "Connecting" : owner ? "You have control" : state.helpPending ? `${agentName} needs your help` : `${agentName} has control`;
-  const mode = live.kind === "live" ? "Live" : live.kind === "shots" ? "Screenshots" : live.kind === "replaced" ? "Paused" : "Connecting";
+  // Without two-step sign-in the view never connects: say what's wrong instead of "Connecting" (commander on #116).
+  const holderText = !twoFactorOk ? "Needs two-step sign-in" : !state ? "Connecting" : owner ? "You have control" : state.helpPending ? `${agentName} needs your help` : `${agentName} has control`;
+  const mode = !twoFactorOk ? "Off" : live.kind === "live" ? "Live" : live.kind === "shots" ? "Screenshots" : live.kind === "replaced" ? "Paused" : "Connecting";
 
   if (ended) {
     return (
@@ -132,8 +133,8 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
     <section className={`browser-panel${expanded ? " max" : ""}${owner ? " owner" : ""}`} data-testid="browser-panel" aria-label={`${agentName}'s browser`}>
       <header className="bp-head">
         <span className={`bp-holder${owner ? " owner" : state?.helpPending ? " help" : ""}`} data-testid="browser-holder" role="status">{holderText}</span>
-        <span className="bp-page" data-testid="browser-page" title={page}>{page || (running ? "" : "Starting…")}</span>
-        <span className={`bp-mode ${live.kind}`} data-testid="browser-mode">{mode}</span>
+        <span className="bp-page" data-testid="browser-page" title={page}>{page || (running || !twoFactorOk ? "" : "Starting…")}</span>
+        <span className={`bp-mode ${twoFactorOk ? live.kind : "off"}`} data-testid="browser-mode">{mode}</span>
         <button type="button" className="bp-icon" onClick={() => setExpanded((x) => !x)} aria-pressed={expanded} aria-label={expanded ? "Shrink the browser view" : "Expand the browser view"} title={expanded ? "Shrink" : "Expand"}>
           <Icon name={expanded ? "shrink" : "expand"} /></button>
         <button type="button" className="bp-icon" data-testid="browser-close" onClick={onClose} aria-label="Close the browser view" title={`Close (${agentName} keeps its browser)`}><Icon name="close" /></button>
