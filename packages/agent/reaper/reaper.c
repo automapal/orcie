@@ -29,6 +29,17 @@
 static volatile sig_atomic_t stop_req = 0, alarm_hit = 0;
 static void on_sig(int s) { if (s == SIGALRM) alarm_hit = 1; stop_req = 1; }
 
+// Every non-blocking reap goes through here, so the --wrap program's exit status is kept whoever reaps it. Before this, a
+// sweep's waitpid(-1) could reap the program in the same pass that killed its fresh orphan; its status was lost and wrap()
+// waited forever (CI run 47470439786, the "--wrap: when the wrapped program exits" test hung the codex-gate job).
+static pid_t tracked = -1;
+static int tracked_done = 0, tracked_status = 0;
+static void reap_nohang(void) {
+  int st; pid_t w;
+  while ((w = waitpid(-1, &st, WNOHANG)) > 0)
+    if (w == tracked) { tracked_done = 1; tracked_status = st; }
+}
+
 static int ppid_of(int pid) {
   char path[64], buf[512];
   snprintf(path, sizeof path, "/proc/%d/stat", pid);
@@ -77,12 +88,12 @@ static int sweep(int self) {
   static int ds[MAXP];
   for (int round = 0; round < 1000; round++) {
     int k = descendants(self, ds);
-    if (k <= 0) { while (waitpid(-1, NULL, WNOHANG) > 0) {} if (k == 0) return 0; return -1; }
+    if (k <= 0) { reap_nohang(); if (k == 0) return 0; return -1; }
     for (int i = 0; i < k; i++) kill(ds[i], SIGSTOP);
     for (int i = 0; i < k; i++) kill(ds[i], SIGKILL);
     struct timespec ts = {0, 2000000};
     nanosleep(&ts, NULL);
-    while (waitpid(-1, NULL, WNOHANG) > 0) {}
+    reap_nohang();
   }
   return -1;
 }
@@ -99,7 +110,7 @@ static void sweep_subtree(int root) {
     kill(root, SIGKILL);
     struct timespec ts = {0, 2000000};
     nanosleep(&ts, NULL);
-    while (waitpid(-1, NULL, WNOHANG) > 0) {}
+    reap_nohang();
     if (k <= 0) return;
   }
 }
@@ -128,14 +139,12 @@ static int wrap(char **prog) {
     execvp(prog[0], prog);
     _exit(127);
   }
+  tracked = main_pid;
   static int kids[MAXP];
   int code = -1;
   while (!stop_req) {
-    int status;
-    pid_t w;
-    while ((w = waitpid(-1, &status, WNOHANG)) > 0)
-      if (w == main_pid) code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
-    if (code >= 0) break;
+    reap_nohang();
+    if (tracked_done) { code = WIFEXITED(tracked_status) ? WEXITSTATUS(tracked_status) : 128 + WTERMSIG(tracked_status); break; }
     int k = children(self, kids);
     for (int i = 0; i < k; i++) if (kids[i] != main_pid) sweep_subtree(kids[i]);
     struct timespec ts = {0, 100000000};

@@ -96,7 +96,9 @@ describe.skipIf(!REAPER)("exec under exec-reaper", () => {
   it("--wrap: when the wrapped program exits, what it left behind is swept and its status kept", async () => {
     const { spawnSync } = await import("node:child_process");
     const esc = join(ws, "wrap-esc2");
-    const r = spawnSync(REAPER!, ["--wrap", "sh", "-c", `setsid sh -c "sleep 1; touch ${esc}" & exit 7`]);
+    // A time limit: spawnSync blocks the event loop, so without one a hung reaper held the CI job to its 20-minute cap
+    // (run 47470439786). A hang now fails here, with status null.
+    const r = spawnSync(REAPER!, ["--wrap", "sh", "-c", `setsid sh -c "sleep 1; touch ${esc}" & exit 7`], { timeout: 15_000 });
     expect(r.status).toBe(7);
     await new Promise((res) => setTimeout(res, 1500));
     expect(existsSync(esc)).toBe(false);
