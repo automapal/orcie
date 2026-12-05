@@ -199,6 +199,14 @@ test("the live row shows Running `tool` while a call is held, shows no argument 
   const row = page.getByTestId("activity-row");
   await expect(row).toContainText(/Running/i, { timeout: 3000 });
   await expect(row).toContainText("web_search");
+  // The owner could not read this bar when it took the sidebar's dark colour: the name must stand out from the bar (WCAG 4.5:1).
+  const contrast = await row.evaluate((el) => {
+    const rgb = (c: string) => (c.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+    const lum = (c: string) => { const [r, g, b] = rgb(c).map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!; };
+    const fg = lum(getComputedStyle(el.querySelector(".who")!).color), bg = lum(getComputedStyle(el).backgroundColor);
+    return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+  });
+  expect(contrast, "the working agent's name is readable on the bar").toBeGreaterThanOrEqual(4.5);
   await expect(page.getByTestId("stop")).toBeVisible();
   expect(await row.locator("b").count(), "summaries are text, never markup").toBe(0);
   await expect(row, "web_search arguments are not on the allow-list").not.toContainText(marker.replace(/<\/?b>/g, ""));

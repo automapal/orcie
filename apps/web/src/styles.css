@@ -121,7 +121,7 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .chat-heading { min-width: 0; flex: 1; }
 .chat-header .chat-title { border: 0; padding: 0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-status { margin: 2px 0 0; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; min-height: 16px; }
-.chat-status .agent-resources { margin-left: 6px; }
+.chat-status .agent-resources { margin-left: 0; white-space: nowrap; }
 .back { display: none; border: 0; background: none; color: inherit; font-size: 26px; line-height: 1; padding: 0 6px 0 0; cursor: pointer; }
 
 @media (max-width: 640px) {
@@ -751,7 +751,12 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .chat-heading { min-width: 0; }
 /* On phones the header's Profile becomes an icon so the agent's name has room (commander, X review). */
 .edit-profile .ic { display: none; }
+/* On phones Manage becomes "⋯" too, so the name and its status line are not cut to two letters. */
+.agent-menu-button .manage-dots { display: none; }
 @media (max-width: 640px) {
+  .agent-menu-button .manage-word { display: none; }
+  .agent-menu-button .manage-dots { display: inline; font-size: 18px; line-height: 1; }
+  .chat-header { gap: 8px; }
   .edit-profile .edit-profile-word { display: none; }
   .edit-profile .ic { display: inline-block; }
 }
@@ -1110,3 +1115,5 @@ a.vault-site { color: var(--accent); }
 .hire-preview { font-size: 13px; color: var(--muted); }
 .hire-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; padding: 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; }
 @media (max-width: 900px) { .hire-plan { width: auto; } }
+/* The sidebar's scrollbar takes the sidebar's colours instead of the browser's grey bar. */
+.sidebar, .sidebar * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--side-fg, #fff) 35%, transparent) transparent; }
