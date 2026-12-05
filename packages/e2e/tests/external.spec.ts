@@ -168,13 +168,4 @@ test.describe("X: external agents", () => {
       expect((await x(a.port, "GET", "/x/v1/inbox", a.token)).body.blocked).toBe("pause_all");
     } finally { expect((await request.post("/api/resume", { data: {}, headers: { [CSRF]: csrf } })).status()).toBe(200); }
   });
-
-  test("no vault: a grant to an external agent is refused (grant_not_container)", async ({ request }) => {
-    const a = await one(request);
-    const e = await request.post("/api/vault", { data: { service: `svc${letters()}`, account: "qa@example.com", secret: `Canary${letters()}${letters()}` }, headers: { [CSRF]: csrf } });
-    expect(e.status()).toBe(201);
-    const g = await request.put(`/api/vault/${(await e.json()).id}/grants`, { data: { agentIds: [a.agent.id] }, headers: { [CSRF]: csrf } });
-    expect(g.status()).toBe(400);
-    expect((await g.json()).code).toBe("grant_not_container");
-  });
 });

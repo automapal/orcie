@@ -537,6 +537,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   };
   const browserTwoFactorOk = (s: { passed?: boolean } | undefined) => !!s && s.passed === true && twofa.enrolled();
   const BROWSER_2FA = { error: "turn on two-step sign-in to control the browser", code: "2fa_required" } as const;
+  const VAULT_2FA = { error: "turn on two-step sign-in to add or share passwords", code: "2fa_required" } as const;
   const noteBrowserState = (agentId: string, st: BrowserState & { running: boolean }) => {
     const { running: _running, ...state } = st;
     setHolder(agentId, state.holder);
@@ -1807,6 +1808,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case "GET /api/vault": case "POST /api/vault": case "PATCH /api/vault/:id": case "DELETE /api/vault/:id": case "PUT /api/vault/:id/grants": {
           // Owner only (the route table); no route ever returns a secret or its length. Refusals are {error: code}.
           if (!vault) { req.resume(); return send(res, 503, { error: "vault_unavailable", message: vaultDown ?? "the vault is closed" }); }
+          // D56: adding, changing, removing or sharing a password needs the owner's two-step sign-in (enrolled and passed this
+          // session), the same rule as browser control. Reading the list stays open: it never holds a secret.
+          if (key !== "GET /api/vault" && !browserTwoFactorOk(session)) { req.resume(); return send(res, 403, VAULT_2FA); }
           const v = vault;
           const vid = hit.params["id"] ?? "";
           if (key !== "GET /api/vault" && key !== "POST /api/vault" && !/^v_[A-Za-z0-9_-]{8,32}$/.test(vid)) { req.resume(); return send(res, 404, { error: "not_found" }); }

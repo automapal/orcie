@@ -1,6 +1,7 @@
 import http from "node:http";
 import { expect, test, type APIRequestContext } from "@playwright/test";
-import { CSRF, PORT, raw, serviceToken, signInAsOwner } from "./helpers";
+import { CSRF } from "./helpers";
+import { ownServer } from "./own-server";
 
 // The vault, D37 (QA's design, adopted by the lead): owner routes never return a secret; grants only to agents by id and
 // never for a secret under 8 characters; after a `vault get` the rest of the turn may reach only the entry's own https
@@ -11,7 +12,10 @@ import { CSRF, PORT, raw, serviceToken, signInAsOwner } from "./helpers";
 const PENDING = "V (vault) server not on main yet";
 
 interface Turn { agentId: string; prompt: string; system?: string; sessionIn: string | null; sessionOut: string; toolResults?: Array<{ name: string; ok: boolean; out: string }> }
-const control = (method: string, route: string, body?: unknown) => raw(method, route, { authorization: `Bearer ${serviceToken()}` }, body === undefined ? undefined : JSON.stringify(body));
+// D56: vault writes need an owner that passed 2FA, which the shared e2e server cannot give, so this spec has a server of its own.
+const srv = ownServer("qa-vault");
+const control = (method: string, route: string, body?: unknown) => srv.control(method, route, body);
+let request: APIRequestContext;
 const turns = async (): Promise<Turn[]> => (JSON.parse((await control("GET", "/api/test/turns")).body) as { turns: Turn[] }).turns;
 const uniq = () => Math.random().toString(36).slice(2, 10);
 const script = async (replies: unknown[]) => expect((await control("POST", "/api/test/script", { replies })).status).toBe(200);
@@ -45,15 +49,20 @@ const ok = (t: Turn) => (t.toolResults ?? []).map((x) => [x.name, x.ok]);
 
 test.describe("vault, D37", () => {
   test.describe.configure({ mode: "serial" });
-  test.beforeAll(async () => { expect((await control("POST", "/api/test/clock", { advanceMs: 61 * 60_000 })).status).toBe(200); });
-  test.beforeEach(async ({ request }) => {
+  test.describe.configure({ timeout: 120_000 });
+  test.beforeAll(async () => {
+    await srv.setup();
+    ({ request, csrf } = await srv.owner());
+    await srv.advance(61 * 60_000);
+  });
+  test.afterAll(async () => { await srv.teardown(); });
+  test.beforeEach(async () => {
     // V 1b landed the owner routes: the tests below that still wait for the agent tools and the egress rules (V 1c) keep their
     // own test.fail line; a setup refusal in those still counts as their expected failure.
-    csrf = (await signInAsOwner(request)).csrfToken;
     expect((await control("POST", "/api/test/reset")).status).toBe(200);
   });
 
-  test("owner routes never return a secret, refuse duplicates, non-https and user-info URLs, and need the CSRF token", async ({ request }) => {
+  test("owner routes never return a secret, refuse duplicates, non-https and user-info URLs, and need the CSRF token", async () => {
     const canary = `Canary${uniq()}${uniq()}`;
     const e = await entry(request, canary, "https://login.example/");
     expect(e.res.status()).toBe(201);
@@ -65,7 +74,7 @@ test.describe("vault, D37", () => {
     expect((await request.post("/api/vault", { data: { service: `s${uniq()}`, account: "a", secret: "long-enough-1" } })).status(), "no CSRF token").toBe(403);
   });
 
-  test("short secrets: a 7-character one is stored but never granted, and a granted one cannot be shortened", async ({ request }) => {
+  test("short secrets: a 7-character one is stored but never granted, and a granted one cannot be shortened", async () => {
     const a = await agent(request, false);
     const short = await entry(request, "1234567");
     expect(short.res.status()).toBe(201);
@@ -79,7 +88,7 @@ test.describe("vault, D37", () => {
     expect((await grant(request, long.body.id, [`ghost${uniq()}`])).status(), "grants are by agent id").toBe(400);
   });
 
-  test("after a vault get: another host is refused, with or without the secret, and the entry's own host is allowed", async ({ request }) => {
+  test("after a vault get: another host is refused, with or without the secret, and the entry's own host is allowed", async () => {
     test.fail(true, PENDING);
     const { a, canary, service } = await setup(request);
     await script([{ text: "ok", tools: [
@@ -92,7 +101,7 @@ test.describe("vault, D37", () => {
     expect(ok(t)).toEqual([["vault_get", true], ["WebFetch", false], ["WebFetch", false], ["WebFetch", true]]);
   });
 
-  test("after a vault get: Bash, Write and remember are refused", async ({ request }) => {
+  test("after a vault get: Bash, Write and remember are refused", async () => {
     test.fail(true, PENDING);
     const { a, service } = await setup(request);
     await script([{ text: "ok", tools: [
@@ -104,14 +113,14 @@ test.describe("vault, D37", () => {
     expect(ok(await turn(request, a.dmId, 1))).toEqual([["vault_get", true], ["Bash", false], ["Write", false], ["remember", false]]);
   });
 
-  test("an entry with no URL allows no web call at all after a vault get", async ({ request }) => {
+  test("an entry with no URL allows no web call at all after a vault get", async () => {
     test.fail(true, PENDING);
     const { a, service } = await setup(request, undefined);
     await script([{ text: "ok", tools: [{ name: "vault_get", args: { service } }, { name: "WebFetch", args: { url: "https://login.example/" } }] }]);
     expect(ok(await turn(request, a.dmId, 1))).toEqual([["vault_get", true], ["WebFetch", false]]);
   });
 
-  test("a tainted turn cannot get a secret", async ({ request }) => {
+  test("a tainted turn cannot get a secret", async () => {
     const { a, service } = await setup(request);
     await script([{ text: "ok", tools: [{ name: "WebFetch", args: { url: "https://news.example/" } }, { name: "vault_get", args: { service } }] }]);
     const t = await turn(request, a.dmId, 1);
@@ -120,7 +129,7 @@ test.describe("vault, D37", () => {
     expect(t.toolResults![1]!.out).toMatch(/untrusted/i);
   });
 
-  test("the same rules hold in a room turn", async ({ request }) => {
+  test("the same rules hold in a room turn", async () => {
     test.fail(true, PENDING);
     const { a, canary, service } = await setup(request);
     const room = await (await request.post("/api/rooms", { data: { title: `vault room ${uniq()}`, agentIds: [a.id] }, headers: { [CSRF]: csrf } })).json();
@@ -128,7 +137,7 @@ test.describe("vault, D37", () => {
     expect(ok(await turn(request, room.id, 1, `@${a.name} go`))).toEqual([["vault_get", true], ["WebFetch", false]]);
   });
 
-  test("a session that held a secret is never resumed, and the secret is not in the next turn", async ({ request }) => {
+  test("a session that held a secret is never resumed, and the secret is not in the next turn", async () => {
     test.fail(true, PENDING);
     const { a, canary, service } = await setup(request);
     await script([{ text: "ok", tools: [{ name: "vault_get", args: { service } }] }, "fine"]);
@@ -138,13 +147,13 @@ test.describe("vault, D37", () => {
     expect(`${t2.prompt}${t2.system ?? ""}`).not.toContain(canary);
   });
 
-  test("redaction: the secret never appears in messages, the stream or another agent's prompt", async ({ request }) => {
+  test("redaction: the secret never appears in messages, the stream or another agent's prompt", async () => {
     // Live since #54: redaction covers every grantable secret whether or not VAULT_ENABLED is on (vault_get itself is still off).
     const { a, canary, service } = await setup(request);
     const room = await (await request.post("/api/rooms", { data: { title: `redact ${uniq()}`, agentIds: [a.id] }, headers: { [CSRF]: csrf } })).json();
     const seen: string[] = [];
     const cookie = (await request.storageState()).cookies.map((c) => `${c.name}=${c.value}`).join("; ");
-    const req = http.get({ host: "127.0.0.1", port: Number(PORT), path: "/api/events", headers: { cookie } }, (res) => res.on("data", (d) => seen.push(String(d))));
+    const req = http.get({ host: "127.0.0.1", port: Number(new URL(srv.base()).port), path: "/api/events", headers: { cookie } }, (res) => res.on("data", (d) => seen.push(String(d))));
     await script([{ text: `the password is ${canary}`, tools: [
       { name: "vault_get", args: { service } },
       { name: "WebFetch", args: { url: "https://login.example/" } },
@@ -158,7 +167,7 @@ test.describe("vault, D37", () => {
     expect(dm + rm).toContain(`[password:${service}]`);
   });
 
-  test("grants: no grant, no secret; vault_list shows only the agent's own services", async ({ request }) => {
+  test("grants: no grant, no secret; vault_list shows only the agent's own services", async () => {
     test.fail(true, PENDING);
     const mine = await setup(request);
     const other = await entry(request, `Other${uniq()}${uniq()}`);
@@ -168,5 +177,21 @@ test.describe("vault, D37", () => {
     const listed = t.toolResults![1]!.out;
     expect(listed).toContain(mine.service);
     expect(listed).not.toContain(other.service);
+  });
+
+  test("no vault for external agents: a grant to one is refused (grant_not_container)", async () => {
+    // Moved here from external.spec (D56): it writes /api/vault, which now needs an owner that passed 2FA.
+    const res = await request.post("/api/agents/external", { data: { name: `Ext${uniq()}` }, headers: { [CSRF]: csrf } });
+    expect(res.status(), await res.text()).toBe(201);
+    const x = (await res.json()) as { agent: { id: string; name: string } };
+    try {
+      const e = await entry(request, `Canary${uniq()}${uniq()}`);
+      expect(e.res.status()).toBe(201);
+      const g = await grant(request, e.body.id, [x.agent.id]);
+      expect(g.status()).toBe(400);
+      expect((await g.json()).code).toBe("grant_not_container");
+    } finally {
+      expect((await request.post(`/api/agents/${x.agent.id}/layoff`, { data: { confirm: x.agent.name }, headers: { [CSRF]: csrf } })).status()).toBe(200);
+    }
   });
 });
