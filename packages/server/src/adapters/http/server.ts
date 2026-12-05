@@ -42,6 +42,8 @@ import { createToolHandlers, type BrowserHelp } from "../../domain/agent-tools.j
 import { createHiring, hireCapHit, type HireCaps } from "../../domain/hiring.js";
 import { createRouter, EXTERNAL_PROVIDER } from "../../domain/conversation-router.js";
 import { openSqliteAudit } from "../sqlite-audit.js";
+import { openSqliteVault, VaultRefused, VaultUnavailable, type VaultStore } from "../sqlite-vault.js";
+import { parseVaultCreate, parseVaultGrants, parseVaultUpdate } from "../../domain/vault-routes.js";
 import { openSqliteReminders } from "../sqlite-reminders.js";
 import { openSqliteControl } from "../sqlite-control.js";
 import { openSqliteActivity } from "../sqlite-activity.js";
@@ -270,6 +272,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   }));
   const activity = openSqliteActivity(opts.dataDir, workspaceId);
   const twofaStore = openSqliteTwoFactor(opts.dataDir, workspaceId);
+  // One server key for 2FA and the vault; each derives its own key from it (D36).
+  const serverKey = openServerKey({ dataDir: opts.dataDir, ...(opts.serverKeyPath ? { path: opts.serverKeyPath } : {}), ...(opts.serverKey ? { envKey: opts.serverKey } : {}), ...(opts.repoDir ? { repoDir: opts.repoDir } : {}) });
+  // The vault (V). A missing vault id or a replaced server key leaves it closed with its reason; the rest of the server runs,
+  // and every vault route answers 503 with that reason, never an empty list (local-capabilities.md, V lessons).
+  let vault: VaultStore | undefined; let vaultDown: string | undefined;
+  try { vault = openSqliteVault({ dataDir: opts.dataDir, workspaceId, serverKey, now: () => clock.now() }); }
+  catch (e) {
+    if (!(e instanceof VaultUnavailable)) throw e;
+    vaultDown = e.message;
+    console.error(`vault unavailable: ${e.message}`);
+  }
   const people = openSqlitePeople(opts.dataDir, workspaceId, clock.now());
   const credentials = opts.credentials ?? openFileCredentials(opts.dataDir, workspaceId);
   // Google sign-in (spec 04 section 1). With test login on, and only then, the fake issuer stands in for Google.
@@ -305,7 +318,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   };
   const twofa = createTwoFactor({
     store: twofaStore, clock, audit, alwaysRequired: opts.require2fa === true, // public mode will also require it; it is refused at start until L2.5
-    key: openServerKey({ dataDir: opts.dataDir, ...(opts.serverKeyPath ? { path: opts.serverKeyPath } : {}), ...(opts.serverKey ? { envKey: opts.serverKey } : {}), ...(opts.repoDir ? { repoDir: opts.repoDir } : {}) }),
+    key: serverKey,
   });
   /** P0: a provider the owner has signed in to on this server (fails closed: unknown or not signed in is false). */
   // A provider counts as signed in only if its agents can also start here: with containers, it needs its image (P1). Never a
@@ -1545,6 +1558,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             if (!store.retire(a.id)) return notFound(res);
             if (a.providerId === EXTERNAL_PROVIDER) { external.revoke(a.id); await syncExternal().catch(() => undefined); } // its token stops at once
             else if (opts.containers) { try { await opts.containers.retire(a.id); } catch { /* the container is gone or will not start: it has no token now */ } }
+            // Its vault grants go with it (vault.proto): an agent hired later under the same name has a new id and starts with none.
+            const grantsRemoved = vault?.removeAgentGrants(a.id) ?? 0;
+            if (grantsRemoved > 0) audit.record({ kind: "vault.grants_removed", agentId: a.id, detail: `${grantsRemoved} on lay-off` }, clock.now());
             audit.record({ kind: "agent.laid_off", agentId: a.id, detail: archive ? `archived as ${archive}` : "no archive" }, clock.now());
             store.publishEvent({ type: "agent", agentId: a.id, status: "stopped", workingIn: [] });
             return send(res, 200, { retired: true, ...(archive ? { archive } : {}) });
@@ -1602,6 +1618,64 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           audit.record({ kind: "room.member_removed", agentId, detail: id! }, clock.now());
           roomLine(id!, `${store.agent(agentId)?.name ?? agentId} left the room.`);
           res.writeHead(204).end();
+          return;
+        }
+        case "GET /api/vault": case "POST /api/vault": case "PATCH /api/vault/:id": case "DELETE /api/vault/:id": case "PUT /api/vault/:id/grants": {
+          // Owner only (the route table); no route ever returns a secret or its length. Refusals are {error: code}.
+          if (!vault) { req.resume(); return send(res, 503, { error: "vault_unavailable", message: vaultDown ?? "the vault is closed" }); }
+          const v = vault;
+          const vid = hit.params["id"] ?? "";
+          if (key !== "GET /api/vault" && key !== "POST /api/vault" && !/^v_[A-Za-z0-9_-]{8,32}$/.test(vid)) { req.resume(); return send(res, 404, { error: "not_found" }); }
+          const refused = (e: unknown) => {
+            if (e instanceof VaultRefused) return send(res, e.code === "not_found" ? 404 : e.code === "duplicate_service" ? 409 : 400, { error: e.code });
+            if (e instanceof VaultUnavailable) { console.error(`vault unavailable: ${e.message}`); return send(res, 503, { error: "vault_unavailable", message: e.message }); }
+            throw e;
+          };
+          const bad = () => send(res, 400, { error: "bad_request" });
+          try {
+            switch (key) {
+              case "GET /api/vault": return send(res, 200, { entries: v.list() });
+              case "POST /api/vault": {
+                const body = await readJson(req);
+                if (!body.ok) return send(res, body.status, { error: "bad_request" });
+                const p = parseVaultCreate(body.value);
+                if (!p.ok) return bad();
+                const e = v.create(p.value);
+                audit.record({ kind: "vault.created", detail: `${e.id} ${e.service}${e.short ? " (short: owner's own use)" : ""}` }, clock.now());
+                return send(res, 201, e);
+              }
+              case "PATCH /api/vault/:id": {
+                const body = await readJson(req);
+                if (!body.ok) return send(res, body.status, { error: "bad_request" });
+                const p = parseVaultUpdate(body.value);
+                if (!p.ok) return bad();
+                const e = v.update(vid, p.value);
+                audit.record({ kind: "vault.updated", detail: `${e.id} ${Object.keys(p.value).sort().join(",")}` }, clock.now()); // field names only
+                return send(res, 200, e);
+              }
+              case "DELETE /api/vault/:id": {
+                req.resume();
+                v.remove(vid);
+                audit.record({ kind: "vault.removed", detail: vid }, clock.now());
+                res.writeHead(204).end();
+                return;
+              }
+              case "PUT /api/vault/:id/grants": {
+                const body = await readJson(req);
+                if (!body.ok) return send(res, body.status, { error: "bad_request" });
+                const p = parseVaultGrants(body.value);
+                if (!p.ok) return bad();
+                // Grants are by the id of an agent working here now: never a name, never a laid-off agent.
+                const active = new Map(store.agents().map((a) => [a.id, a]));
+                if (p.value.some((a) => !active.has(a))) return bad();
+                // An external agent runs off this machine, outside every egress rule (D37): it never gets a vault entry.
+                if (p.value.some((a) => active.get(a)!.providerId === EXTERNAL_PROVIDER)) return send(res, 400, { error: "bad_request", code: "grant_not_container" });
+                const e = v.setGrants(vid, p.value);
+                audit.record({ kind: "vault.grants", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}` }, clock.now());
+                return send(res, 200, e);
+              }
+            }
+          } catch (e) { return refused(e); }
           return;
         }
         default: return send(res, 501, { error: "not_implemented" }); // search and files come later
@@ -1708,6 +1782,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       sessionStore.close();
       sessions.close();
       twofaStore.close();
+      vault?.close();
       external.close();
       people.close();
       memory.close();

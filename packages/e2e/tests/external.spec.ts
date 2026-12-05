@@ -170,7 +170,6 @@ test.describe("X: external agents", () => {
   });
 
   test("no vault: a grant to an external agent is refused (grant_not_container)", async ({ request }) => {
-    test.fail(true, "V server not on main yet");
     const a = await one(request);
     const e = await request.post("/api/vault", { data: { service: `svc${letters()}`, account: "qa@example.com", secret: `Canary${letters()}${letters()}` }, headers: { [CSRF]: csrf } });
     expect(e.status()).toBe(201);

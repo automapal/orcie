@@ -56,7 +56,8 @@ export interface VaultStore {
 }
 
 const SERVICE = /^[A-Za-z0-9][A-Za-z0-9 ._@+-]{0,63}$/;
-const URL_RE = /^https:\/\/[^\s/]{1,253}(\/.*)?$/;
+// No "@" before the path: user-info would show one host and reach another (the route checks this too).
+const URL_RE = /^https:\/\/[^\s/@?#]{1,253}(\/.*)?$/;
 const SEAL_VERSION = "v1";
 
 const aad = (vaultId: string, entryId: string) => Buffer.from(`orcie/vault/${SEAL_VERSION}\0${vaultId}\0${entryId}`, "utf8");
