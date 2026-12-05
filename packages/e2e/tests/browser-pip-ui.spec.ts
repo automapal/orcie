@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { CSRF } from "./helpers";
 import { ownServer } from "./own-server";
 
-// The owner's choice: the agent's browser is a floating picture-in-picture view, at the bottom left above the message box,
+// The owner's choice: the agent's browser is a floating picture-in-picture view, at the bottom right above the message box,
 // that can be dragged anywhere on screen and never covers the message box at first. The browser sidecar needs Docker, so the
 // browser routes are answered here by the page's own network layer: this spec is about the layout, not the browser.
 const srv = ownServer("qa-browser-pip");
@@ -32,7 +32,7 @@ test.describe("browser picture in picture", () => {
   test.afterAll(async () => { await srv.teardown(); });
 
   for (const [width, height] of [[1280, 800], [390, 844]] as const) {
-    test(`floats bottom left above the message box, and drags (${width})`, async ({ page }) => {
+    test(`floats bottom right above the message box, and drags (${width})`, async ({ page }) => {
       const { request, csrf, cookies } = await srv.owner();
       const a = await (await request.post("/api/agents", { data: { name: `Pip${Math.random().toString(36).slice(2, 7)}`, providerId: "fake" }, headers: { [CSRF]: csrf } })).json();
       expect((await request.patch(`/api/agents/${a.id}`, { data: { web: true }, headers: { [CSRF]: csrf } })).status()).toBe(200);
@@ -51,8 +51,8 @@ test.describe("browser picture in picture", () => {
       const mbox = (await page.locator("form.mbox").boundingBox())!;
       const chat = (await page.locator("main.chat").boundingBox())!;
       expect(box.y + box.height, "above the message box").toBeLessThanOrEqual(mbox.y);
-      expect(box.x, "at the left of the conversation").toBeLessThanOrEqual(chat.x + 24);
-      expect(box.x).toBeGreaterThanOrEqual(chat.x);
+      expect(chat.x + chat.width - (box.x + box.width), "at the right of the conversation").toBeGreaterThanOrEqual(7);
+      expect(chat.x + chat.width - (box.x + box.width)).toBeLessThanOrEqual(24);
       expect(box.width, "small, not the full width").toBeLessThanOrEqual(Math.min(400, width - 16));
       await page.screenshot({ path: test.info().outputPath(`pip-${width}.png`) });
 
@@ -60,10 +60,10 @@ test.describe("browser picture in picture", () => {
       const hb = (await page.getByTestId("browser-move").boundingBox())!; // the grip in the top bar
       await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
       await page.mouse.down();
-      await page.mouse.move(hb.x + hb.width / 2 + 40, hb.y + hb.height / 2 - 120, { steps: 5 });
+      await page.mouse.move(hb.x + hb.width / 2 - 40, hb.y + hb.height / 2 - 120, { steps: 5 });
       await page.mouse.up();
       const moved = (await panel.boundingBox())!;
-      expect(Math.round(moved.x - box.x)).toBe(width >= 1280 ? 40 : Math.round(Math.min(40, width - 8 - box.width - box.x)));
+      expect(Math.round(box.x - moved.x)).toBe(40);
       expect(Math.round(box.y - moved.y)).toBe(120);
       const grip = (await page.getByTestId("browser-move").boundingBox())!;
       await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);

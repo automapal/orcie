@@ -23,8 +23,8 @@ export interface BrowserPanelProps {
   quietMs?: number;
 }
 
-/** Where the floating view sits: px from the viewport's left and bottom edges. Kept for the page's life, never stored. */
-export interface PipSpot { readonly left: number; readonly bottom: number }
+/** Where the floating view sits: px from the viewport's right and bottom edges. Kept for the page's life, never stored. */
+export interface PipSpot { readonly right: number; readonly bottom: number }
 let lastSpot: PipSpot | undefined;
 export function resetPipSpot(): void { lastSpot = undefined; }
 const EDGE = 8; // never closer than this to a viewport edge
@@ -32,18 +32,18 @@ const STEP = 24; // one arrow-key move
 
 /** Keeps the whole view on screen. */
 export function clampSpot(s: PipSpot, w: number, h: number, vw: number, vh: number): PipSpot {
-  const left = Math.min(Math.max(EDGE, s.left), Math.max(EDGE, vw - w - EDGE));
+  const right = Math.min(Math.max(EDGE, s.right), Math.max(EDGE, vw - w - EDGE));
   const bottom = Math.min(Math.max(EDGE, s.bottom), Math.max(EDGE, vh - h - EDGE));
-  return { left: Math.round(left), bottom: Math.round(bottom) };
+  return { right: Math.round(right), bottom: Math.round(bottom) };
 }
 
-/** First place: the bottom left of the conversation, just above the message box, so typing is never covered. */
+/** First place (the owner's choice): the bottom right of the conversation, just above the message box, so typing is never covered. */
 function firstSpot(el: HTMLElement): PipSpot {
   const main = el.closest("main") ?? document.body;
   const box = main.querySelector(".mbox");
-  const left = main.getBoundingClientRect().left + 16;
+  const right = window.innerWidth - main.getBoundingClientRect().right + 16;
   const above = box ? box.getBoundingClientRect().top : window.innerHeight;
-  return { left, bottom: window.innerHeight - above + 12 };
+  return { right, bottom: window.innerHeight - above + 12 };
 }
 
 function errorText(e: unknown, name: string): string {
@@ -160,7 +160,7 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
   const move = (e: PointerEvent<HTMLElement>) => {
     const d = drag.current;
     if (!d || d.id !== e.pointerId) return;
-    place({ left: d.from.left + (e.clientX - d.x), bottom: d.from.bottom - (e.clientY - d.y) });
+    place({ right: d.from.right - (e.clientX - d.x), bottom: d.from.bottom - (e.clientY - d.y) });
   };
   const drop = (e: PointerEvent<HTMLElement>) => { if (drag.current?.id === e.pointerId) drag.current = undefined; };
   const nudge = (e: KeyboardEvent<HTMLButtonElement>) => {
@@ -168,9 +168,9 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
     const d = { ArrowLeft: [-STEP, 0], ArrowRight: [STEP, 0], ArrowUp: [0, STEP], ArrowDown: [0, -STEP] }[e.key];
     if (!d) return;
     e.preventDefault();
-    place({ left: spot.left + d[0]!, bottom: spot.bottom + d[1]! });
+    place({ right: spot.right - d[0]!, bottom: spot.bottom + d[1]! });
   };
-  const floatStyle = expanded || !spot ? undefined : { left: `${spot.left}px`, bottom: `${spot.bottom}px` };
+  const floatStyle = expanded || !spot ? undefined : { right: `${spot.right}px`, bottom: `${spot.bottom}px` };
   const grip = (
     <button type="button" className="bp-icon bp-grip" data-testid="browser-move" onKeyDown={nudge} aria-label="Move the browser view: arrow keys, or drag its top bar" title="Drag to move">
       <span aria-hidden="true">{"\u283F"}</span></button>

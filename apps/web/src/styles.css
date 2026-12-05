@@ -812,8 +812,8 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .browser-panel { margin: 10px 16px 0; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); display: flex; flex-direction: column; overflow: hidden; flex: 0 0 auto; box-shadow: 0 1px 3px color-mix(in srgb, var(--fg) 8%, transparent); }
 .browser-panel.owner { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .browser-panel.max { position: fixed; inset: 12px; margin: 0; z-index: 40; }
-/* Picture in picture (owner's choice): a small floating view, bottom left above the message box, dragged by its top bar. */
-.browser-panel.pip { position: fixed; left: 16px; bottom: 96px; z-index: 30; margin: 0; width: 380px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto;
+/* Picture in picture (owner's choice): a small floating view, bottom right above the message box, dragged by its top bar. */
+.browser-panel.pip { position: fixed; right: 16px; bottom: 96px; z-index: 30; margin: 0; width: 380px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto;
   box-shadow: 0 8px 28px color-mix(in srgb, #000 28%, transparent), 0 1px 3px color-mix(in srgb, #000 12%, transparent); }
 .browser-panel.pip.owner { box-shadow: 0 0 0 1px var(--accent), 0 8px 28px color-mix(in srgb, #000 28%, transparent); }
 .browser-panel.pip .bp-screen { width: 100%; }
@@ -863,7 +863,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 @media (max-width: 640px) {
   .browser-panel { margin: 8px 8px 0; }
   .browser-panel.max { inset: 0; border-radius: 0; }
-  .browser-panel.pip { width: min(300px, calc(100vw - 16px)); left: 8px; }
+  .browser-panel.pip { width: min(300px, calc(100vw - 16px)); right: 8px; }
   /* One row on a phone: the mode is in the note below the picture. */
   .browser-panel.pip .bp-mode { display: none; }
   .browser-panel.pip .bp-holder { flex: 0 1 auto; }
