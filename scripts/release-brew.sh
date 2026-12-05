@@ -39,15 +39,13 @@ if grep -qi 'do not release' <<<"$marker" && [ "${1:-}" != "--force" ]; then ech
 # commit, by the full local suite. Both must pass, and neither allows a skip; --force does not skip this.
 #   - tools/local-ci.sh of the release commit itself, with e2e (identity, content (with the deny list when set), clean install, build,
 #     typecheck, unit tests, codegen diff, Python conformance, strict Playwright);
-#   - tools/local-ci-docker.sh from this checkout, on that commit (decoy, hook test, Codex gate, Codex image, release package).
+#   - tools/local-ci-docker.sh from this checkout, on that commit (hook test, Codex gate, Codex image, release package).
 # Each must end with its pass line naming this commit. A commit from before D50 has no tools/local-ci.sh: not releasing.
 # ORCIE_DENY_PATTERNS is used when set and skipped otherwise (owner, request #15; D50); without it both pass lines say "(no deny list)".
 git worktree add -q --detach "$work/check" "$sha"
 if [ ! -x "$work/check/tools/local-ci.sh" ]; then git worktree remove --force "$work/check"; echo "$short has no tools/local-ci.sh (from before D50); not releasing."; exit 1; fi
 # Its e2e server stays off the ports a running Orcie uses here (8088 and its listeners), as a busy port fails the run.
-# The decoy spec runs in local-ci-docker.sh's own engine, never beside this machine's other containers; the local line then
-# says "decoy in docker" and counts only with the docker line for the same commit (tools/check-pass-lines.sh).
-( cd "$work/check" && ORCIE_CI_E2E=1 ORCIE_CI_DECOY_IN_DOCKER=1 ORCIE_PORT=18188 ORCIE_EXTERNAL_PORT=17891 ORCIE_PEER_PORT=17893 tools/local-ci.sh ) > "$work/local-ci.log" 2>&1 || true
+( cd "$work/check" && ORCIE_CI_E2E=1 ORCIE_PORT=18188 ORCIE_EXTERNAL_PORT=17891 ORCIE_PEER_PORT=17893 tools/local-ci.sh ) > "$work/local-ci.log" 2>&1 || true
 git worktree remove --force "$work/check"
 # The first check only decides whether to go on: 0, or 3 for a flagged line that still needs the docker line below.
 rc=0; tools/check-pass-lines.sh "$sha" "$work/local-ci.log" >/dev/null || rc=$?

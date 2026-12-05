@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Local CI, Docker and Codex jobs (D50): docker-decoy, browser-live (B3b), hook-test, codex-gate, codex-image and release-package, as ci.yml ran
+# Local CI, Docker and Codex jobs (D50): browser-live (B3b), hook-test, codex-gate, codex-image and release-package, as ci.yml ran
 # them, never skipped. Needs Docker; nothing else on this machine is used or changed.
 # Usage: npm run ci:docker [-- <commit>]   or   tools/local-ci-docker.sh [<commit>]     (default HEAD)
 # ORCIE_DENY_PATTERNS is used when set (release-package content scan) and skipped otherwise (D50); the pass line says which.
 #
 # It tests the commit, not the working folder: the commit's files are copied into a throwaway volume. The jobs run in a Linux
 # runner (tools/ci-docker/Dockerfile) against a Docker engine of their own (docker-in-docker), so they never see or touch any
-# other container on this machine (the decoy test also refuses to run beside unlabelled orcie-* containers). Everything it
+# other container on this machine. Everything it
 # makes carries the label orcie.local-ci=<run> and is removed by that label at the end. The runner image is built inside
 # that engine (QA and lead on ca60c74), so its base images and build cache live in the run's own engine volume and go with
 # it. The only thing this machine's Docker pulls is the engine image (pinned by digest), removed again at the end if it
@@ -87,4 +87,4 @@ arch=$(rx runner uname -m)
 log="${TMPDIR:-/tmp}/orcie-local-ci-docker.log"; live=""; hostonly=""
 if grep -q "^browser-live: sidecar is unconfined, not orcie-browser; run on the host per D60$" "$log"; then hostonly=" (browser-live: host only)"
 elif grep -q "^==== browser-live (B3b" "$log"; then live=", browser-live"; fi
-echo "docker CI passed ${sha}$([ -z "${ORCIE_DENY_PATTERNS:-}" ] && echo " (no deny list)") (${arch}: decoy${live}, hook-test, codex-gate, codex-image, release-package)${hostonly}"
+echo "docker CI passed ${sha}$([ -z "${ORCIE_DENY_PATTERNS:-}" ] && echo " (no deny list)") (${arch}: ${live:+browser-live, }hook-test, codex-gate, codex-image, release-package)${hostonly}"
