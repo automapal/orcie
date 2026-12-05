@@ -77,7 +77,15 @@ test.describe("Claude sign-in on the page (D59)", () => {
     page.on("console", (m) => lines.push(m.text()));
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(`${srv.base()}/settings`);
+    // One tap only asks (it stops every Claude agent); Cancel keeps the sign-in, and only the confirm signs out.
     await page.getByTestId("provider-signout-claude").click();
+    await expect(page.getByTestId("provider-signout-ask-claude")).toContainText("Sign out of Claude?");
+    await page.getByTestId("provider-signout-cancel-claude").click();
+    await expect(page.getByTestId("provider-state-claude")).toHaveText("Signed in");
+    expect(fs.existsSync(credFile())).toBe(true);
+    await page.getByTestId("provider-signout-claude").click();
+    await page.screenshot({ path: test.info().outputPath("claude-signout-ask-1280.png"), fullPage: true });
+    await page.getByTestId("provider-signout-confirm-claude").click();
     await expect(page.getByTestId("provider-state-claude")).toHaveText("Not signed in");
     expect(fs.existsSync(credFile())).toBe(false);
 
