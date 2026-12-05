@@ -1,0 +1,153 @@
+import { openSqliteAudit } from "./adapters/sqlite-audit.js";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { claudeProviderKeys, createClaudeProvider } from "./adapters/claude-provider.js";
+import { createOpenAIProvider, openaiProviderKeys } from "./adapters/openai-provider.js";
+import { testOpenAIIssuer } from "./adapters/chatgpt-login.js";
+import { FakeRuntime } from "./adapters/fake-runtime.js";
+import { openFileCredentials } from "./adapters/file-credentials.js";
+import { createDockerRuntime, loadEnvLabelKey } from "./adapters/docker-runtime.js";
+import { createAgentContainers } from "./domain/agent-containers.js";
+import { createProviderRegistry } from "./domain/provider-registry.js";
+import { startServer } from "./adapters/http/server.js";
+import { HIRE_CAPS } from "./domain/hiring.js";
+const env = process.env;
+// A packaged release (RELEASE at the package root, written by scripts/package-release.sh) never runs with a test switch: test
+// login, the test clock and the test hire caps stay development-only, however the server is started (QA, commander). By prefix,
+// so a switch added later is covered too.
+const releaseRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+const testSwitches = Object.keys(env).filter((k) => k.startsWith("ORCIE_TEST_")).sort();
+if (testSwitches.length > 0 && existsSync(join(releaseRoot, "RELEASE"))) {
+    console.error(`orcie: not starting: ${testSwitches.join(", ")} ${testSwitches.length === 1 ? "is a test-only setting" : "are test-only settings"}, and this is a release build. Unset ${testSwitches.length === 1 ? "it" : "them"} and start again.`);
+    process.exit(1);
+}
+const dataDir = resolve(env["ORCIE_DATA_DIR"] ?? ".data/local");
+const workspaceId = env["ORCIE_WORKSPACE"] ?? "default";
+// ORCIE_AGENT_IMAGE turns on real agents: one container per agent on the Docker CLI, the Claude provider with the
+// owner's subscription token. Without it the server keeps the fake provider (no Docker, no token), as CI does.
+const image = env["ORCIE_AGENT_IMAGE"];
+// e2e only (D49): ORCIE_TEST_OPENAI_ISSUER moves the ChatGPT sign-in's calls and refresh to a local fake issuer; ignored
+// without test login. The link the owner is shown stays OpenAI's own.
+const openaiIssuer = testOpenAIIssuer(env);
+const issuerOpt = openaiIssuer ? { issuer: openaiIssuer } : {};
+let real;
+if (image) {
+    const credentials = openFileCredentials(dataDir, workspaceId);
+    const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+    const gid = typeof process.getgid === "function" ? process.getgid() : undefined;
+    if (uid === 0 || gid === 0) {
+        console.error("orcie: refusing to start agent containers as root. Run the server as a normal user (no sudo): agent containers run as the server's own user.");
+        process.exit(1);
+    }
+    // The env label key stays in the data folder, never in a container: a restart reuses containers whose env is unchanged.
+    // D48: Docker objects are named and labelled by this install's namespace (set by `orcie up`), not by the shared workspace
+    // id, so two installs on one machine never touch each other's containers. Data stays keyed by the workspace id.
+    const dockerNamespace = env["ORCIE_DOCKER_NAMESPACE"] ?? workspaceId;
+    const runtime = createDockerRuntime({ workspaceId: dockerNamespace, envKey: loadEnvLabelKey(dataDir) });
+    if (dockerNamespace !== workspaceId && runtime.removeLegacy) {
+        const { removed, left } = await runtime.removeLegacy(workspaceId, dataDir);
+        if (removed.length)
+            console.log(`orcie: moved to this install's own container names (D48); removed old containers ${removed.join(", ")} (storage kept)`);
+        for (const l of left)
+            console.log(`orcie: left old container ${l.name} in place (D48): ${l.reason}. Check it, and remove it yourself if it is this install's.`);
+    }
+    // P1: OpenAI agents run the Codex image. Without ORCIE_CODEX_IMAGE (set by setup once it has built that image) the OpenAI
+    // provider is not registered at all, so it is never offered.
+    const codexImage = env["ORCIE_CODEX_IMAGE"];
+    const containers = createAgentContainers({
+        runtime, credentials, image, dataDir, ...(codexImage ? { images: { openai: codexImage } } : {}),
+        // The browser sidecar (agent-browser B2): its image is built by setup next to the agent's; the seccomp profile ships here.
+        browser: { image: env["ORCIE_BROWSER_IMAGE"] ?? "orcie-browser:1", seccompProfile: fileURLToPath(new URL("../../browser/seccomp/chromium.json", import.meta.url)) },
+        ...(uid !== undefined && gid !== undefined ? { user: `${uid}:${gid}` } : {}),
+        // Set by `orcie up`: images labelled with another build are refused (an upgrade without setup).
+        ...(env["ORCIE_BUILD"] ? { build: env["ORCIE_BUILD"] } : {}),
+    });
+    const providers = createProviderRegistry();
+    // D46: model calls go through the server, which audits each one (its own handle on the audit log; WAL, so it can share).
+    const modelAudit = openSqliteAudit(dataDir, workspaceId);
+    const audited = (agentId, detail) => modelAudit.record({ kind: "model.call", agentId, detail }, new Date());
+    providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited }));
+    // D59: the page's pasted-token sign-in for Claude (owner, CSRF and two-step gated in the server).
+    const providerKeys = { claude: claudeProviderKeys(credentials) };
+    if (codexImage) {
+        // ChatGPT sign-in only, no API key (owner, request #7).
+        providers.register(createOpenAIProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited, ...(openaiIssuer ? { modelUpstream: issuerOpt } : {}) }));
+        providerKeys["openai"] = openaiProviderKeys(credentials, issuerOpt);
+    }
+    real = { providers, containers, providerKeys };
+}
+// Without Docker (the e2e server), the test issuer adds OpenAI next to the fake provider so the Settings sign-in can be run
+// end to end. Its turns never run there (no containers); only sign-in, refresh and sign-out are exercised.
+const testOpenAI = !real && openaiIssuer ? (() => {
+    const credentials = openFileCredentials(dataDir, workspaceId);
+    return { provider: createOpenAIProvider({ runtime: new FakeRuntime(), credentials, agentToken: () => "", modelUpstream: issuerOpt }), keys: openaiProviderKeys(credentials, issuerOpt) };
+})() : undefined;
+// D59 on the e2e server (test login, no Docker): Claude is registered so the page's pasted-token sign-in and sign-out run end to
+// end, with the token stored in this data folder's credentials like a real setup. No turn can run: the runtime is a fake with
+// no containers and no agent ever has a token here, so a Claude turn fails closed with a notice instead of reaching anything.
+const testClaude = !real && env["ORCIE_TEST_LOGIN"] === "1" ? (() => {
+    const credentials = openFileCredentials(dataDir, workspaceId);
+    return { provider: createClaudeProvider({ runtime: new FakeRuntime(), credentials, agentToken: () => undefined }), keys: claudeProviderKeys(credentials) };
+})() : undefined;
+// Test-only hiring caps (ORCIE_TEST_MAX_AGENTS, ORCIE_TEST_HIRES_PER_HOUR): honoured only with ORCIE_TEST_LOGIN=1, so the shared e2e
+// server is not capped by the sum of every spec's hires. Set without test login, start-up stops rather than run uncapped.
+const testCap = (k) => {
+    const v = env[k];
+    if (v === undefined)
+        return undefined;
+    if (env["ORCIE_TEST_LOGIN"] !== "1")
+        throw new Error(`${k} is a test-only setting and needs ORCIE_TEST_LOGIN=1`);
+    if (!/^[1-9][0-9]{0,4}$/.test(v))
+        throw new Error(`${k} must be a whole number from 1 to 99999`);
+    return Number(v);
+};
+const testMaxAgents = testCap("ORCIE_TEST_MAX_AGENTS"), testPerHour = testCap("ORCIE_TEST_HIRES_PER_HOUR");
+// ORCIE_TEST_BLOCK_FIRST_TURN=1 (G4's retry e2e): the fake provider's first turn after start-up waits for /api/test/release, so a
+// spec can kill the server again during a retry. Test login only, like the caps above.
+if (env["ORCIE_TEST_BLOCK_FIRST_TURN"] !== undefined && (env["ORCIE_TEST_LOGIN"] !== "1" || env["ORCIE_TEST_BLOCK_FIRST_TURN"] !== "1")) {
+    throw new Error("ORCIE_TEST_BLOCK_FIRST_TURN is a test-only setting: it must be 1 and needs ORCIE_TEST_LOGIN=1");
+}
+const server = await startServer({
+    port: Number(env["ORCIE_PORT"] ?? 8088),
+    host: env["ORCIE_HOST"] ?? "127.0.0.1",
+    workspaceId,
+    dataDir,
+    ...(real ?? {}),
+    ...(testOpenAI || testClaude ? {
+        testProviders: [...(testClaude ? [testClaude.provider] : []), ...(testOpenAI ? [testOpenAI.provider] : [])],
+        providerKeys: { ...(testClaude ? { claude: testClaude.keys } : {}), ...(testOpenAI ? { openai: testOpenAI.keys } : {}) },
+    } : {}),
+    // ORCIE_HR=1 (set by `orcie up`): the platform starts with its HR agent, on Claude in Docker mode and on the fake provider otherwise (D33).
+    // Docker mode starts with HR only (lead's decision); the owner hires everyone else through HR or the form.
+    ...(env["ORCIE_HR"] === "1" ? { hrProviderId: real ? "claude" : "fake", ...(real ? { hrModel: env["ORCIE_MODEL"] ?? "sonnet" } : {}) } : {}),
+    ...(env["ORCIE_WEB_DIR"] ? { webDir: resolve(env["ORCIE_WEB_DIR"]) } : {}),
+    testLogin: env["ORCIE_TEST_LOGIN"] === "1",
+    ...(env["ORCIE_TEST_BLOCK_FIRST_TURN"] === "1" ? { fakeBlockFirstTurn: true } : {}),
+    ...(testMaxAgents !== undefined || testPerHour !== undefined ? { hireCaps: { ...HIRE_CAPS, ...(testMaxAgents !== undefined ? { maxAgents: testMaxAgents } : {}), ...(testPerHour !== undefined ? { perHour: testPerHour } : {}) } } : {}),
+    publicMode: env["ORCIE_PUBLIC_MODE"] === "1",
+    // Owner 2FA (spec 04 section 2): required once enrolled, or from the start with ORCIE_REQUIRE_2FA=1.
+    require2fa: env["ORCIE_REQUIRE_2FA"] === "1",
+    // Optional pre-seed for setups without a screen: the first Google sign-in with this verified email becomes the owner (L2.2).
+    ...(env["ORCIE_OWNER_EMAIL"] ? { ownerEmail: env["ORCIE_OWNER_EMAIL"] } : {}),
+    ...(env["ORCIE_SERVER_KEY"] ? { serverKey: env["ORCIE_SERVER_KEY"] } : {}),
+    repoDir: resolve(dirname(fileURLToPath(import.meta.url)), "../../.."),
+    // External agents' listener (spec 07.5): loopback by default; a private-network address to reach it from other machines. "off" disables it.
+    // Peer listener for direct pairing (C2, D44): same rules; "off" disables it. It opens only while a code waits or a pairing exists.
+    ...(env["ORCIE_PEER_HOST"] === "off" ? {} : { peer: { host: env["ORCIE_PEER_HOST"] ?? "127.0.0.1", port: Number(env["ORCIE_PEER_PORT"] ?? 7792) } }),
+    ...(env["ORCIE_INSTANCE_NAME"] ? { instanceName: env["ORCIE_INSTANCE_NAME"] } : {}),
+    ...(env["ORCIE_EXTERNAL_HOST"] === "off" ? {} : { external: { host: env["ORCIE_EXTERNAL_HOST"] ?? "127.0.0.1", port: Number(env["ORCIE_EXTERNAL_PORT"] ?? 7790) } }),
+});
+console.log(`orcie listening on ${server.url}`);
+if (server.externalUrl)
+    console.log(`external agents connect to ${server.externalUrl}`);
+// A usable sign-in link goes only to a terminal that started the server itself. When stdout is a file (`orcie up` writes
+// server.log), anyone who can read that file within 10 minutes could sign in as the owner (QA, 2026-12-05): the log gets the
+// event only, and `orcie up` / `orcie signin` fetch a link of their own with the service token and print it to their terminal.
+if (process.stdout.isTTY)
+    console.log(`Open this one-time sign-in link in your browser (valid for 10 minutes, works once, this machine only):\n${server.newSignInLink()}`);
+else
+    console.log("sign-in: no link written to this log; run `orcie signin` for a one-time link");
+const stop = () => void server.stop().then(() => process.exit(0));
+process.on("SIGINT", stop);
+process.on("SIGTERM", stop);

@@ -1,0 +1,43 @@
+// P1: the OpenAI provider. Its agents run the Codex CLI in the Codex image (packages/agent/Dockerfile.codex); the CLI's model
+// calls come through the server (D46), which checks them with openaiRules and adds the stored credential.
+// Sign-in is the owner's ChatGPT account only, never an API key (owner, request #7, 2026-12-05): see chatgpt-login.ts.
+import { createModelLimiter } from "./model-proxy.js";
+import { runContainerTurn } from "./claude-provider.js";
+import { createDeviceSignIns, freshChatGPTCredential, startChatGPTLogin } from "./chatgpt-login.js";
+import { openaiRules, parseOpenAICredential } from "./openai-rules.js";
+export const OPENAI_PROVIDER_ID = "openai";
+/** How the stored OpenAI sign-in was made, for GET /api/providers. Never the credential. */
+export function openaiKind(credentials) {
+    const s = credentials.get("provider", OPENAI_PROVIDER_ID);
+    return s === undefined ? undefined : parseOpenAICredential(s)?.kind;
+}
+export function createOpenAIProvider(opts) {
+    const doFetch = opts.fetch ?? fetch;
+    const limiter = createModelLimiter();
+    const rules = openaiRules(opts.modelUpstream?.chatgpt ? { chatgpt: opts.modelUpstream.chatgpt } : {});
+    const issuer = opts.modelUpstream?.issuer ? { issuer: opts.modelUpstream.issuer } : {};
+    return {
+        id: OPENAI_PROVIDER_ID,
+        async signIn() {
+            if (!opts.showLink)
+                throw new Error("sign in with ChatGPT in Settings → AI providers, or with `orcie provider signin openai`");
+            const l = await startChatGPTLogin({ credentials: opts.credentials, fetch: doFetch, ...issuer });
+            opts.showLink(l.url);
+            await l.done;
+        },
+        async checkLogin() {
+            return (await freshChatGPTCredential(opts.credentials, { fetch: doFetch, ...issuer })) === undefined ? "missing" : "ok";
+        },
+        runTurn: (input) => runContainerTurn({ providerId: OPENAI_PROVIDER_ID, runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, limiter,
+            // Refreshed before each model call that needs it; the tokens never leave the server.
+            credential: () => freshChatGPTCredential(opts.credentials, { fetch: doFetch, ...issuer }), rules, ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}) }, input),
+    };
+}
+/** The web sign-in for OpenAI (D49): device code (POST/GET/DELETE /api/providers/openai/signin…); DELETE /api/providers/openai signs out. */
+export function openaiProviderKeys(credentials, o = {}) {
+    return {
+        deviceSignIns: (onEvent) => createDeviceSignIns({ credentials, ...o, onEvent }),
+        remove: () => credentials.remove("provider", OPENAI_PROVIDER_ID),
+        kind: () => openaiKind(credentials),
+    };
+}

@@ -91,7 +91,8 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
         if (v.web === false || v.browser === false) continue; // the owner's off stays as stored
         db.prepare("UPDATE agents SET web_on=1, browser_on=1 WHERE workspace_id=? AND id=? AND provider_id<>?").run(workspaceId, id, EXTERNAL);
       }
-      db.prepare("UPDATE agents SET web_on=1, browser_on=1 WHERE workspace_id=? AND browser_set_by IS NULL AND provider_id<>?").run(workspaceId, EXTERNAL);
+      // Switched on by this migration, not by the owner: 'd62-pending' until the server has told the owner (d62Switched).
+      db.prepare("UPDATE agents SET web_on=1, browser_on=1, browser_set_by='d62-pending' WHERE workspace_id=? AND browser_set_by IS NULL AND provider_id<>? AND retired=0").run(workspaceId, EXTERNAL);
       db.exec("COMMIT");
     } catch (e) {
       try { db.exec("ROLLBACK"); } catch { /* already rolled back */ }
@@ -240,6 +241,12 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     },
     agentsCreatedBetween(since, until) {
       return (q("SELECT COUNT(*) AS n FROM agents WHERE workspace_id=? AND created_at >= ? AND created_at <= ?").get(workspaceId, since.toISOString(), until.toISOString()) as { n: number }).n;
+    },
+    d62Switched() {
+      return (q("SELECT * FROM agents WHERE workspace_id=? AND browser_set_by='d62-pending' AND retired=0 ORDER BY rowid").all(workspaceId)).map(agentRow);
+    },
+    d62Told(ids) {
+      for (const id of ids) q("UPDATE agents SET browser_set_by='d62-default' WHERE workspace_id=? AND id=? AND browser_set_by='d62-pending'").run(workspaceId, id);
     },
     ensureHr(providerId, model) {
       const existing = this.agent("hr");

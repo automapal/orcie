@@ -1,0 +1,204 @@
+// `./orcie setup | up | down | status | signin | provider`: the operator entry point. Thin wiring over ops.ts.
+import { createDeviceSignIns, startChatGPTLogin } from "../adapters/chatgpt-login.js";
+import { execFileSync, spawn } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
+import { fileURLToPath } from "node:url";
+import { Writable } from "node:stream";
+import { createClaudeProvider } from "../adapters/claude-provider.js";
+import { createDockerRuntime } from "../adapters/docker-runtime.js";
+import { openFileCredentials } from "../adapters/file-credentials.js";
+import { down, imagesCommand, logFile, namespaceFor, printStatus, providerCommand, setup, uninstall, up, validPort } from "./ops.js";
+import { defaultKeyPath } from "../adapters/server-key.js";
+// The server always starts from this checkout, whatever folder the shell is in (spec 09.1).
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
+const workspaceId = process.env["ORCIE_WORKSPACE"] ?? "default";
+const dataDir = resolve(process.env["ORCIE_DATA_DIR"] ?? join(root, ".data/local"));
+const prefix = process.env["ORCIE_PREFIX"]; // reserved for a second isolated stack (spec 09.1); the workspace id already separates containers
+void prefix;
+const credentials = openFileCredentials(dataDir, workspaceId);
+// D48: this install's Docker namespace, never the shared workspace id, so `down` (stopAll) can't reach another install's
+// containers, not even on the first run after an upgrade (before `up` has written the namespace into the settings).
+const dockerNamespace = (() => {
+    try {
+        const j = JSON.parse(readFileSync(join(dataDir, "settings.json"), "utf8"));
+        if (typeof j.dockerNamespace === "string" && /^[a-z0-9]{1,40}$/.test(j.dockerNamespace))
+            return j.dockerNamespace;
+    }
+    catch { /* none yet */ }
+    return namespaceFor(dataDir);
+})();
+const runtime = createDockerRuntime({ workspaceId: dockerNamespace });
+async function http(method, url, headers = {}) {
+    try {
+        const r = await fetch(url, { method, headers, signal: AbortSignal.timeout(2000) });
+        return { status: r.status, body: await r.json().catch(() => undefined) };
+    }
+    catch {
+        return undefined;
+    }
+}
+/** Reads one line without echoing it (a token is typed or pasted here). */
+async function askHidden(prompt = "Paste the token printed by the Claude tool, then press Enter (it is not shown): ") {
+    if (!process.stdin.isTTY)
+        return undefined; // nothing to ask in a pipe or CI
+    const muted = new Writable({ write(_c, _e, cb) { cb(); } });
+    process.stdout.write(prompt);
+    const rl = createInterface({ input: process.stdin, output: muted, terminal: true });
+    try {
+        return (await rl.question("")).trim() || undefined;
+    }
+    finally {
+        rl.close();
+        process.stdout.write("\n");
+    }
+}
+/** "<version>+<commit>" from a release's RELEASE file, or "dev+<commit>" in a clone; images are labelled with it. */
+function buildIdOf(dir) {
+    const rel = join(dir, "RELEASE");
+    if (existsSync(rel)) {
+        const [v, c] = readFileSync(rel, "utf8").split("\n").map((x) => x.trim());
+        // Both lines must be valid: a missing or bad commit would let two releases share one id (QA on 6c26b10), so none is given
+        // and `up` refuses to start a release without one.
+        return /^[0-9A-Za-z.-]{1,40}$/.test(v ?? "") && /^[0-9a-f]{7,40}$/.test(c ?? "") ? `${v}+${c}` : undefined;
+    }
+    try {
+        const c = execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+        return /^[0-9a-f]{40}$/.test(c) ? `dev+${c}` : undefined;
+    }
+    catch {
+        return undefined;
+    }
+}
+const deps = {
+    buildId: buildIdOf(root),
+    root, prebuilt: existsSync(join(root, "RELEASE")), dataDir, workspaceId, credentials, runtime,
+    log: (l) => console.log(l),
+    interactive: process.stdin.isTTY === true && process.stdout.isTTY === true,
+    ask: async (q, fallback) => { const rl = createInterface({ input: process.stdin, output: process.stdout }); try {
+        return (await rl.question(`${q} [${fallback}]: `)).trim() || fallback;
+    }
+    finally {
+        rl.close();
+    } },
+    confirm: async (q, fallback) => { const rl = createInterface({ input: process.stdin, output: process.stdout }); try {
+        const a = (await rl.question(`${q} [${fallback ? "Y/n" : "y/N"}]: `)).trim().toLowerCase();
+        return a === "" ? fallback : a.startsWith("y");
+    }
+    finally {
+        rl.close();
+    } },
+    run: (cmd, args, opts = {}) => new Promise((res) => {
+        const child = spawn(cmd, [...args], { cwd: opts.cwd, stdio: opts.inherit ? "inherit" : ["ignore", "pipe", "pipe"] });
+        let stdout = "", stderr = "";
+        child.stdout?.on("data", (d) => { stdout = (stdout + d.toString()).slice(-20_000); });
+        child.stderr?.on("data", (d) => { stderr = (stderr + d.toString()).slice(-20_000); });
+        child.on("error", () => res({ code: 127, stdout, stderr }));
+        child.on("close", (code) => res({ code: code ?? 1, stdout, stderr }));
+    }),
+    portFree: (port) => new Promise((res) => { const s = createServer(); s.once("error", () => res(false)); s.listen(port, "127.0.0.1", () => s.close(() => res(true))); }),
+    get: (url, headers) => http("GET", url, headers),
+    post: (url, headers) => http("POST", url, headers),
+    spawnServer: (env) => {
+        mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+        const fd = openSync(logFile(deps), "a", 0o600);
+        const child = spawn(process.execPath, ["--no-warnings", join(root, "packages/server/dist/main.js")], {
+            cwd: root, detached: true, stdio: ["ignore", fd, fd],
+            // Nothing else from this shell is passed on; the 2FA settings, the config folder (where the server key lives) and the
+            // external agents' listener address (07.5: an IP on loopback or a private network, checked by the server) are.
+            env: {
+                PATH: process.env["PATH"] ?? "", HOME: process.env["HOME"] ?? "",
+                ...Object.fromEntries(["XDG_CONFIG_HOME", "ORCIE_REQUIRE_2FA", "ORCIE_SERVER_KEY", "ORCIE_OWNER_EMAIL", "ORCIE_EXTERNAL_HOST", "ORCIE_EXTERNAL_PORT", "ORCIE_PEER_HOST", "ORCIE_PEER_PORT", "ORCIE_INSTANCE_NAME"].flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : []))),
+                ...env,
+            },
+        });
+        child.unref();
+        closeSync(fd);
+        return child.pid ?? -1;
+    },
+    alive: (pid) => {
+        try {
+            process.kill(pid, 0);
+        }
+        catch {
+            return false;
+        }
+        // A process that has exited but was never reaped (no init to collect it) still answers signal 0: count it as gone.
+        try {
+            return !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
+        }
+        catch {
+            return true;
+        }
+    },
+    signal: (pid, sig) => { try {
+        process.kill(pid, sig);
+    }
+    catch { /* already gone */ } },
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    nodeVersion: process.version,
+    // Request #7, D49: the owner's ChatGPT account, by device code (any browser). The code goes only to this terminal.
+    // --browser: the callback flow, in a browser on this machine (for when OpenAI has turned sign-in by code off).
+    signInOpenAI: async (browser) => {
+        if (browser) {
+            const l = await startChatGPTLogin({ credentials });
+            console.log(`Sign in with your ChatGPT account in a browser on this computer (the link works for 10 minutes):\n${l.url}`);
+            if (process.platform === "darwin")
+                spawn("open", [l.url], { stdio: "ignore", detached: true }).on("error", () => undefined).unref();
+            console.log("Waiting for the sign-in to finish (Ctrl-C to stop)...");
+            await l.done;
+            return;
+        }
+        let result;
+        const signIns = createDeviceSignIns({ credentials, onEvent: (k) => { if (k === "provider.signed_in")
+                result = "done";
+            else if (k === "provider.signin_expired")
+                result = "expired";
+            else if (k === "provider.signin_denied")
+                result = "denied"; } });
+        const r = await signIns.start("cli");
+        if (!r.ok)
+            throw new Error(r.code === "device_code_unavailable" ? "OpenAI has turned sign-in by code off; run `orcie provider signin openai --browser` instead" : "OpenAI could not be reached; nothing was saved");
+        console.log(`Sign in with your ChatGPT account, in any browser (a phone works too):\n  1. Open ${r.value.verificationUrl}\n  2. Enter this one-time code: ${r.value.userCode}  (it expires in 15 minutes)`);
+        console.log("Waiting for the sign-in to finish (Ctrl-C to stop)...");
+        while (result === undefined) {
+            await new Promise((res) => setTimeout(res, 1000));
+            if (signIns.status(r.value.id, "cli") === "expired")
+                result = "expired";
+        }
+        signIns.close();
+        if (result !== "done")
+            throw new Error(result === "expired" ? "the code expired; run the sign-in again" : "OpenAI did not complete the sign-in; nothing was saved");
+    },
+    signInClaude: (paste) => createClaudeProvider({
+        runtime, credentials, agentToken: () => undefined,
+        askToken: () => askHidden(),
+        ...(paste ? { runSignIn: async () => "" } : {}), // --paste: do not run the tool, go straight to the prompt
+    }).signIn(),
+};
+const [cmd, ...rest] = process.argv.slice(2);
+const flag = (f) => rest.includes(f);
+const portFlag = rest.find((a) => a.startsWith("--port="));
+const portValue = portFlag ? Number(portFlag.slice(7)) : undefined;
+if (portValue !== undefined && !validPort(portValue)) {
+    console.error("--port must be 1024 to 65535");
+    process.exit(1);
+}
+const run = async () => {
+    switch (cmd) {
+        case "setup": return setup(deps, { ...(flag("--fake") ? { fake: true } : flag("--docker") ? { fake: false } : {}), yes: flag("--yes"), ...(portValue !== undefined ? { port: portValue } : {}) });
+        case "up": return up(deps);
+        case "down": return down(deps);
+        case "status": return printStatus(deps);
+        case "provider": return providerCommand(deps, rest);
+        case "images": return imagesCommand(deps, rest);
+        // ORCIE_SERVER_KEY given: there is no key file of ours to offer.
+        case "uninstall": return uninstall(deps, process.env["ORCIE_SERVER_KEY"] ? {} : { keyPath: defaultKeyPath() });
+        default:
+            console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | down | status | provider list|signin claude [--paste]|signin openai [--browser]|remove claude|openai | images [list|prune] | uninstall");
+            return cmd === undefined || cmd === "help" ? 0 : 1;
+    }
+};
+process.exit(await run());

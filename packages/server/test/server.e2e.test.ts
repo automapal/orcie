@@ -958,18 +958,26 @@ describe("web access over HTTP (agent-browser B1)", () => {
     a.record({ kind: "agent.profile_changed", agentId: "writer", detail: "fields: description" }, at); // no switch: never set
     a.record({ kind: "tool.refused", agentId: "writer", detail: "web=false" }, at); // not the owner's PATCH
     a.close();
-    const s2 = await startServer({ port: 0, dataDir: d });
+    const s2 = await startServer({ port: 0, dataDir: d, hrProviderId: "fake" });
     const state = (s: RunningServer) => Object.fromEntries(s.store.agents().map((x) => [x.id, [x.web, x.browser]]));
-    expect(state(s2)).toEqual({ echo: [true, true], writer: [true, true], quiet: [false, false], keen: [true, true], browsy: [true, false], ext: [false, false] });
+    expect(state(s2)).toEqual({ echo: [true, true], writer: [true, true], quiet: [false, false], keen: [true, true], browsy: [true, false], ext: [false, false], hr: [true, true] });
+    // QA on #113: the owner is told once, in HR's DM, naming only the agents the migration switched on (never the owner's).
+    const notices = (s: RunningServer) => (s.store.messages("dm-hr", {}) ?? []).filter((m) => m.senderRole === "system").map((m) => m.text);
+    expect(notices(s2)).toEqual(["Web access and the browser are now on by default for every agent, so they were switched on for: echo, Writer. To switch either off for an agent, open its Profile."]);
     const setBy = () => { const x = new DatabaseSync(join(d, "orcie.db")); try { return Object.fromEntries((x.prepare("SELECT id, browser_set_by FROM agents").all() as Array<{ id: string; browser_set_by: string | null }>).map((r) => [r.id, r.browser_set_by])); } finally { x.close(); } };
-    expect(setBy()).toEqual({ echo: null, writer: null, quiet: "owner", keen: "owner", browsy: "owner", ext: null });
+    expect(setBy()).toEqual({ echo: "d62-default", writer: "d62-default", quiet: "owner", keen: "owner", browsy: "owner", ext: null, hr: null });
     // From now on the owner's switch is recorded; the migration never runs again, so an off set after it stays off.
     s2.store.updateProfile("writer", {}, false);
     await s2.stop();
-    const s3 = await startServer({ port: 0, dataDir: d });
+    const s3 = await startServer({ port: 0, dataDir: d, hrProviderId: "fake" });
     expect(state(s3)["writer"]).toEqual([false, false]);
     expect(setBy()["writer"]).toBe("owner");
+    expect(notices(s3), "a second start sends no notice").toHaveLength(1);
     await s3.stop();
+    const a2 = openSqliteAudit(d, "default");
+    const rows = a2.recent(100).filter((e) => e.kind === "agent.profile_changed" && e.detail === "web=true, browser=true (D62 default)").map((e) => e.agentId).sort();
+    expect(rows, "one audit row per agent switched on, none for the owner's").toEqual(["echo", "writer"]);
+    a2.close();
     rmSync(d, { recursive: true, force: true });
   });
 

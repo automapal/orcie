@@ -298,6 +298,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   /** Whether the sidecar last reported itself running (from its `state` answer). */
   const browserRunning = new Map<string, boolean>();
   const browserOffNotice = createBrowserOffNotice({ store, audit, clock });
+  // D62 (QA on #113): the one-time migration switched web and the browser on for agents the owner never set. Each gets an audit
+  // row, and the owner one notice naming them, in HR's DM (else the first one's); marked told in the same start, so never again.
+  const d62 = store.d62Switched();
+  if (d62.length > 0) {
+    for (const a of d62) audit.record({ kind: "agent.profile_changed", agentId: a.id, detail: "web=true, browser=true (D62 default)" }, clock.now());
+    const names = d62.slice(0, 20).map((a) => a.name).join(", ") + (d62.length > 20 ? ` and ${d62.length - 20} more` : "");
+    const where = store.agents().find((a) => a.role === "hr")?.dmId ?? d62[0]!.dmId;
+    store.append({ conversationId: where, senderId: "system", senderName: "System", senderRole: "system",
+      text: `Web access and the browser are now on by default for every agent, so they were switched on for: ${names}. To switch either off for an agent, open its Profile.` });
+    store.d62Told(d62.map((a) => a.id));
+  }
   opts.containers?.useBrowserOff?.((agentId, off) => {
     browserOffNotice(agentId, off);
     const before = browserKeptOff.get(agentId);

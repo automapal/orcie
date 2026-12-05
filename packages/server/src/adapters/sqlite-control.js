@@ -1,0 +1,80 @@
+// Pause all and autonomy levels (spec 06.1-06.2, U8). Kept apart from the agent rows, so profile and resource edits can never
+// change them (06.1). The pause flag is stored, so it survives a restart (QA test 3).
+import { createRequire } from "node:module";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { AUTONOMY_LEVELS } from "@orcie/contract";
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
+export function openSqliteControl(dataDir, workspaceId) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    const db = new DatabaseSync(join(dataDir, "orcie.db"));
+    db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA busy_timeout = 5000;
+    CREATE TABLE IF NOT EXISTS pause_state (workspace_id TEXT PRIMARY KEY, since TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS agent_autonomy (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, level TEXT NOT NULL, PRIMARY KEY (workspace_id, agent_id));
+    CREATE TABLE IF NOT EXISTS agent_pause (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, since TEXT NOT NULL, PRIMARY KEY (workspace_id, agent_id));
+    CREATE TABLE IF NOT EXISTS agent_budget (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, daily_tokens INTEGER, daily_actions INTEGER, PRIMARY KEY (workspace_id, agent_id));
+    CREATE TABLE IF NOT EXISTS agent_usage (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, day TEXT NOT NULL, tokens INTEGER NOT NULL DEFAULT 0, actions INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (workspace_id, agent_id, day));
+  `);
+    const q = (sql) => db.prepare(sql);
+    // Read once and kept in memory: every wake checks it.
+    let since = q("SELECT since FROM pause_state WHERE workspace_id=?").get(workspaceId)?.since;
+    const state = () => (since ? { paused: true, since } : { paused: false });
+    return {
+        pauseState: state,
+        paused: () => since !== undefined,
+        setPaused(on, now) {
+            if (on === (since !== undefined))
+                return false;
+            if (on) {
+                since = now.toISOString();
+                q("INSERT OR REPLACE INTO pause_state (workspace_id, since) VALUES (?,?)").run(workspaceId, since);
+            }
+            else {
+                since = undefined;
+                q("DELETE FROM pause_state WHERE workspace_id=?").run(workspaceId);
+            }
+            return true;
+        },
+        autonomy(agentId) {
+            const v = q("SELECT level FROM agent_autonomy WHERE workspace_id=? AND agent_id=?").get(workspaceId, agentId)?.level;
+            return AUTONOMY_LEVELS.includes(v) ? v : "off"; // unknown or corrupt reads as off
+        },
+        setAutonomy(agentId, level) {
+            const before = this.autonomy(agentId);
+            if (before !== level)
+                q("INSERT OR REPLACE INTO agent_autonomy (workspace_id, agent_id, level) VALUES (?,?,?)").run(workspaceId, agentId, level);
+            return before;
+        },
+        agentPausedSince(agentId) {
+            return q("SELECT since FROM agent_pause WHERE workspace_id=? AND agent_id=?").get(workspaceId, agentId)?.since;
+        },
+        setAgentPaused(agentId, on, now) {
+            if (on === (this.agentPausedSince(agentId) !== undefined))
+                return false;
+            if (on)
+                q("INSERT INTO agent_pause (workspace_id, agent_id, since) VALUES (?,?,?)").run(workspaceId, agentId, now.toISOString());
+            else
+                q("DELETE FROM agent_pause WHERE workspace_id=? AND agent_id=?").run(workspaceId, agentId);
+            return true;
+        },
+        agentLimits(agentId) {
+            const r = q("SELECT daily_tokens AS t, daily_actions AS a FROM agent_budget WHERE workspace_id=? AND agent_id=?").get(workspaceId, agentId);
+            const ok = (v) => (typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null); // corrupt reads as default
+            return { dailyTokens: ok(r?.t), dailyActions: ok(r?.a) };
+        },
+        setAgentLimits(agentId, l) {
+            q("INSERT OR REPLACE INTO agent_budget (workspace_id, agent_id, daily_tokens, daily_actions) VALUES (?,?,?,?)").run(workspaceId, agentId, l.dailyTokens, l.dailyActions);
+        },
+        usage(agentId, day) {
+            const r = q("SELECT tokens, actions FROM agent_usage WHERE workspace_id=? AND agent_id=? AND day=?").get(workspaceId, agentId, day);
+            return { tokens: Number(r?.tokens ?? 0), actions: Number(r?.actions ?? 0) };
+        },
+        addUsage(agentId, day, tokens, actions) {
+            q("INSERT INTO agent_usage (workspace_id, agent_id, day, tokens, actions) VALUES (?,?,?,?,?) ON CONFLICT (workspace_id, agent_id, day) DO UPDATE SET tokens = tokens + excluded.tokens, actions = actions + excluded.actions")
+                .run(workspaceId, agentId, day, Math.max(0, Math.round(tokens)), Math.max(0, Math.round(actions)));
+        },
+        close: () => db.close(),
+    };
+}

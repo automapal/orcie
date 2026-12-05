@@ -1,0 +1,96 @@
+// The bytes of uploaded files (G5, D15): <dataDir>/files/<id>, folder 700, files 600. Names never reach the disk: the path is
+// the server's random id. An upload is written to a temporary file while it streams in and counted as it arrives, so an
+// oversized one is refused part way and nothing partial is kept.
+import { createReadStream, createWriteStream, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
+import { FILE_ID_PATTERN } from "@orcie/contract";
+/** How many first bytes are kept for type detection. */
+export const HEAD_BYTES = 4096;
+const TEMP = /^\.up-[0-9a-f]{16}$/;
+export function openFileDisk(dataDir) {
+    const dir = join(dataDir, "files");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    // An upload a crash or kill cut off leaves its temporary file; none can be in progress at start-up.
+    for (const n of readdirSync(dir))
+        if (TEMP.test(n))
+            rmSync(join(dir, n), { force: true });
+    const pathOf = (id) => (FILE_ID_PATTERN.test(id) ? join(dir, id) : undefined);
+    return {
+        receive(body, { maxBytes, take }) {
+            return new Promise((done) => {
+                const tmp = join(dir, `.up-${randomBytes(8).toString("hex")}`);
+                const out = createWriteStream(tmp, { flags: "wx", mode: 0o600 });
+                const head = [];
+                let headLen = 0;
+                let size = 0;
+                let settled = false;
+                const fail = (code) => {
+                    if (settled)
+                        return;
+                    settled = true;
+                    body.unpipe?.(out);
+                    body.removeAllListeners("data");
+                    body.pause(); // the caller answers and closes (#83); nothing more is read here
+                    // The file may still be opening (the stream opens it asynchronously): remove it again once the stream has closed.
+                    out.once("close", () => rmSync(tmp, { force: true }));
+                    out.destroy();
+                    rmSync(tmp, { force: true });
+                    done({ ok: false, code });
+                };
+                body.on("data", (c) => {
+                    if (settled)
+                        return;
+                    size += c.length;
+                    if (size > maxBytes)
+                        return fail("too_large");
+                    if (!take(c.length))
+                        return fail("disk_quota");
+                    if (headLen < HEAD_BYTES) {
+                        const part = c.subarray(0, HEAD_BYTES - headLen);
+                        head.push(part);
+                        headLen += part.length;
+                    }
+                    if (!out.write(c)) {
+                        body.pause();
+                        out.once("drain", () => body.resume());
+                    }
+                });
+                body.on("end", () => {
+                    if (settled)
+                        return;
+                    out.end(() => { if (settled)
+                        return; settled = true; done({ ok: true, tmp, size, head: Buffer.concat(head) }); });
+                });
+                body.on("error", () => fail("aborted"));
+                body.on("close", () => { if (!settled && !body.complete)
+                    fail("aborted"); });
+                out.on("error", () => fail("aborted"));
+            });
+        },
+        commit(tmp, id) {
+            const p = pathOf(id);
+            if (!p)
+                throw new Error("not a file id");
+            renameSync(tmp, p);
+        },
+        discard(tmp) { if (TEMP.test(tmp.slice(dir.length + 1)))
+            rmSync(tmp, { force: true }); },
+        open(id) {
+            const p = pathOf(id);
+            if (!p)
+                return undefined;
+            try {
+                const st = statSync(p);
+                if (!st.isFile())
+                    return undefined;
+                return { stream: createReadStream(p), size: st.size };
+            }
+            catch {
+                return undefined;
+            }
+        },
+        remove(id) { const p = pathOf(id); if (p)
+            rmSync(p, { force: true }); },
+    };
+}

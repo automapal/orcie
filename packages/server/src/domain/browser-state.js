@@ -1,0 +1,96 @@
+import { BROWSER_LIMITS } from "@orcie/contract";
+import { BROWSER_HELP_WAIT_S } from "./tool-gate.js";
+/** D45: requests for help that reach the owner, per agent per day. */
+export const BROWSER_HELP_PER_DAY = 6;
+// The owner's view of an agent's browser (agent-browser B3): built from the sidecar's `state` answer, which comes from a
+// container that renders untrusted pages. Every field is checked and bounded here; nothing else of the answer passes.
+/** Plain text, no control or bidi-override characters, at most `max` characters. */
+export function cleanText(v, max) {
+    if (typeof v !== "string")
+        return undefined;
+    // eslint-disable-next-line no-control-regex
+    const t = v.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, " ").replace(/\s+/g, " ").trim();
+    return t ? [...t].slice(0, max).join("") : undefined;
+}
+const HOST = /^[a-z0-9.-]{1,253}$|^\[[0-9a-f:.]{2,45}\]$/;
+export function browserStateOf(raw) {
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw))
+        return undefined;
+    const r = raw;
+    const c = (typeof r["control"] === "object" && r["control"] !== null ? r["control"] : {});
+    const holder = c["holder"] === "human" ? "owner" : "agent";
+    // Bounded to what a Date can hold (QA on ca26f1b): 1e300 would make toISOString throw.
+    const sinceMs = typeof c["since"] === "number" && Number.isSafeInteger(c["since"]) && c["since"] > 0 && c["since"] <= 8.64e15 ? c["since"] : 0;
+    const pending = c["pending"] === true;
+    const host = typeof r["host"] === "string" && HOST.test(r["host"].toLowerCase()) ? r["host"].toLowerCase() : undefined;
+    const title = cleanText(r["title"], 200);
+    const helpReason = pending ? cleanText(c["reason"], BROWSER_LIMITS.helpReasonMax) : undefined;
+    const session = typeof r["session"] === "number" && Number.isSafeInteger(r["session"]) && r["session"] >= 0 ? r["session"] : 0;
+    return {
+        running: r["running"] === true,
+        active: r["active"] === true || holder === "owner" || pending,
+        holder,
+        since: new Date(sinceMs).toISOString(),
+        helpPending: pending,
+        ...(helpReason ? { helpReason } : {}),
+        ...(host ? { host } : {}),
+        ...(title ? { title } : {}),
+        session,
+    };
+}
+/** A screenshot from the sidecar: base64 PNG, at most 20 MB, checked by its signature. */
+export function screenshotOf(raw) {
+    const b64 = typeof raw === "object" && raw !== null ? raw["png"] : undefined;
+    if (typeof b64 !== "string" || b64.length > 28_000_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64))
+        return undefined;
+    const buf = Buffer.from(b64, "base64");
+    return buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? buf : undefined;
+}
+/**
+ * B4: request_browser_help. Refused in a tainted turn (GATED, before this runs) and for an agent without its browser. The first
+ * call marks help pending in the sidecar and tells the owner in the turn's conversation; every call then waits up to
+ * BROWSER_HELP_WAIT_S for the owner to hand back. If the owner has not, the agent is told to call again; the owner is not told
+ * twice. The result is the owner's note, the owner's own words.
+ */
+export function createBrowserHelp(d) {
+    const sent = new Map();
+    return async (ctx, reason) => {
+        if (!d.hasBrowser(ctx.agentId))
+            throw new Error("you have no browser");
+        // D45: allowed in a tainted turn, but then the agent's words never reach the owner (not in the message, the sidecar, the
+        // browser event or the audit): only a fixed line with the cleaned host. Read at the call, as the router may taint mid-turn.
+        // D30: taint is agent-wide; another turn of the same agent may be browsing the same browser right now (QA on 6eac45c).
+        const tainted = ctx.tainted === true || d.agentTainted(ctx.agentId);
+        const down = () => new Error("your browser isn't answering; try again later");
+        const st = browserStateOf(await d.control(ctx.agentId, { cmd: "state" }, 10_000));
+        if (!st)
+            throw down();
+        if (!st.helpPending && st.holder === "agent") {
+            // One pending request at a time (above), and at most BROWSER_HELP_PER_DAY a day reach the owner.
+            const day = d.today(), c = sent.get(ctx.agentId);
+            const n = c?.day === day ? c.n : 0;
+            if (n >= BROWSER_HELP_PER_DAY)
+                throw new Error(`help_limit: at most ${BROWSER_HELP_PER_DAY} requests for help a day; try again tomorrow`);
+            const why = tainted ? undefined : cleanText(reason, BROWSER_LIMITS.helpReasonMax);
+            if (!(await d.control(ctx.agentId, { cmd: "request", ...(why ? { reason: why } : {}) }, 10_000)))
+                throw down();
+            sent.set(ctx.agentId, { day, n: n + 1 });
+            const name = d.agentName(ctx.agentId);
+            const line = `${name} needs help in its browser${st.host ? ` on ${st.host}` : ""}.`;
+            d.tellOwner(ctx.agentId, ctx.conversationId, `${line}${why ? `\nIts reason: ${why}` : ""}\nOpen its browser and take control, then hand it back when you're done.`);
+            d.audit(ctx.agentId, tainted);
+            const after = browserStateOf(await d.control(ctx.agentId, { cmd: "state" }, 10_000));
+            if (after)
+                d.noteState(ctx.agentId, after);
+        }
+        const w = await d.control(ctx.agentId, { cmd: "wait", timeout: BROWSER_HELP_WAIT_S }, (BROWSER_HELP_WAIT_S + 5) * 1000);
+        const holder = w?.["holder"], pending = w?.["pending"];
+        if (!w || holder !== "agent" || pending === true) {
+            return holder === "human"
+                ? "The owner has taken control of your browser and isn't done yet. Call request_browser_help again to keep waiting, and don't use the browser until then."
+                : "The owner hasn't answered yet. Call request_browser_help again (same reason) to keep waiting; they are not told twice.";
+        }
+        const note = typeof w["note"] === "string" ? [...w["note"]].slice(0, BROWSER_LIMITS.noteMax).join("") : "";
+        return note ? `The owner handed your browser back. Their note:\n${note}` : "The owner handed your browser back. Carry on.";
+    };
+}

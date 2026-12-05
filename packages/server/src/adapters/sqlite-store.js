@@ -1,0 +1,460 @@
+import { createRequire } from "node:module";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { fileUrl, previewOf } from "@orcie/contract";
+/** conversation-router EXTERNAL_PROVIDER: an external agent has no container, so no web or browser of its own. */
+const EXTERNAL = "external";
+// Loaded through require so test runners that do not know the node:sqlite builtin still work.
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
+/** `seedEcho: false` (a real-provider setup, D33): no echo test agent; one left from an earlier fake setup is removed. */
+export function openSqliteStore(dataDir, clock, workspaceId, opts = {}) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    const db = new DatabaseSync(join(dataDir, "orcie.db"));
+    db.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE IF NOT EXISTS conversations (
+      workspace_id TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, read_seq INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (workspace_id, id));
+    CREATE TABLE IF NOT EXISTS messages (
+      workspace_id TEXT NOT NULL, conversation_id TEXT NOT NULL, seq INTEGER NOT NULL,
+      sender_id TEXT NOT NULL, sender_name TEXT NOT NULL, sender_role TEXT NOT NULL, text TEXT NOT NULL,
+      created_at TEXT NOT NULL, parent_seq INTEGER, client_message_id TEXT, tainted INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (workspace_id, conversation_id, seq));
+    CREATE TABLE IF NOT EXISTS files (
+      workspace_id TEXT NOT NULL, id TEXT NOT NULL, conversation_id TEXT NOT NULL, name TEXT NOT NULL, content_type TEXT NOT NULL,
+      size INTEGER NOT NULL, created_at TEXT NOT NULL, message_seq INTEGER, PRIMARY KEY (workspace_id, id));
+    CREATE INDEX IF NOT EXISTS files_message ON files (workspace_id, conversation_id, message_seq);
+    CREATE UNIQUE INDEX IF NOT EXISTS messages_dedupe ON messages (workspace_id, conversation_id, sender_id, client_message_id)
+      WHERE client_message_id IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS agents (
+      workspace_id TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, provider_id TEXT NOT NULL, model TEXT NOT NULL, dm_id TEXT NOT NULL,
+      PRIMARY KEY (workspace_id, id));
+    CREATE TABLE IF NOT EXISTS room_members (
+      workspace_id TEXT NOT NULL, room_id TEXT NOT NULL, agent_id TEXT NOT NULL,
+      PRIMARY KEY (workspace_id, room_id, agent_id));
+    CREATE TABLE IF NOT EXISTS events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT NOT NULL, json TEXT NOT NULL);
+  `);
+    // Databases made before the taint flag existed get the column; rows already stored count as untainted (no member input existed).
+    if (!db.prepare("PRAGMA table_info(messages)").all().some((c) => c.name === "tainted"))
+        db.exec("ALTER TABLE messages ADD COLUMN tainted INTEGER NOT NULL DEFAULT 0");
+    // P0: platform notices carry a code (MessageView.noticeCode); older rows have none.
+    if (!db.prepare("PRAGMA table_info(messages)").all().some((c) => c.name === "notice_code"))
+        db.exec("ALTER TABLE messages ADD COLUMN notice_code TEXT");
+    // Databases made before roles and resource limits existed: every agent is a worker with the default 1 CPU and 2 GB.
+    const agentCols = db.prepare("PRAGMA table_info(agents)").all().map((c) => c.name);
+    if (!agentCols.includes("role"))
+        db.exec("ALTER TABLE agents ADD COLUMN role TEXT NOT NULL DEFAULT 'worker'");
+    if (!agentCols.includes("cpus"))
+        db.exec("ALTER TABLE agents ADD COLUMN cpus REAL NOT NULL DEFAULT 1");
+    if (!agentCols.includes("memory_mb"))
+        db.exec("ALTER TABLE agents ADD COLUMN memory_mb INTEGER NOT NULL DEFAULT 2048");
+    // When an agent was created, for the hourly hiring cap (spec 02.3). Older rows have none and never count as recent.
+    if (!agentCols.includes("created_at"))
+        db.exec("ALTER TABLE agents ADD COLUMN created_at TEXT NOT NULL DEFAULT ''");
+    // Retired agents keep their rows and history but take part in nothing (spec 02.4).
+    if (!agentCols.includes("retired"))
+        db.exec("ALTER TABLE agents ADD COLUMN retired INTEGER NOT NULL DEFAULT 0");
+    // Profiles (spec 02.3): plain text, "" when unset.
+    for (const c of ["profile_role", "profile_description", "profile_instructions", "org_team", "org_manager", "org_responsibilities"])
+        if (!agentCols.includes(c))
+            db.exec(`ALTER TABLE agents ADD COLUMN ${c} TEXT NOT NULL DEFAULT ''`);
+    // Web access (agent-browser B1): off for every agent until the owner turns it on (fail closed, spec 00.4.3). A new column, so a
+    // data folder that ran the short-lived on-by-default build (its profile_web column) starts with web off for everyone too.
+    if (!agentCols.includes("web_on"))
+        db.exec("ALTER TABLE agents ADD COLUMN web_on INTEGER NOT NULL DEFAULT 0");
+    // The agent's own browser (agent-browser B2): off until the owner turns it on.
+    if (!agentCols.includes("browser_on"))
+        db.exec("ALTER TABLE agents ADD COLUMN browser_on INTEGER NOT NULL DEFAULT 0");
+    // D62 (owner, 2026-12-05): web and the browser are on by default for every container agent, existing ones included, HR too.
+    // `browser_set_by` is 'owner' once the owner has set either switch, NULL while it was never set, so the switch-on below can
+    // tell an owner's explicit off from the old default. Run once, when the column is added: before it, the only record of an
+    // owner's choice is the audit (`agent.profile_changed` with `web=`/`browser=`, written only by the owner's PATCH), so an agent
+    // whose last recorded switch was an off keeps it; every other container agent gets both on. External agents have no container.
+    if (!agentCols.includes("browser_set_by")) {
+        db.exec("BEGIN IMMEDIATE");
+        try {
+            db.exec("ALTER TABLE agents ADD COLUMN browser_set_by TEXT");
+            const last = new Map();
+            if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit'").get()) {
+                for (const r of db.prepare("SELECT agent_id, detail FROM audit WHERE workspace_id=? AND kind='agent.profile_changed' AND agent_id IS NOT NULL ORDER BY id").all(workspaceId)) {
+                    const web = /(?:^|[\s,:])web=(true|false)(?=,|$)/.exec(r.detail), browser = /(?:^|[\s,:])browser=(true|false)(?=,|$)/.exec(r.detail);
+                    if (!web && !browser)
+                        continue;
+                    const v = last.get(r.agent_id) ?? {};
+                    if (web)
+                        v.web = web[1] === "true";
+                    if (browser)
+                        v.browser = browser[1] === "true";
+                    last.set(r.agent_id, v);
+                }
+            }
+            for (const [id, v] of last) {
+                db.prepare("UPDATE agents SET browser_set_by='owner' WHERE workspace_id=? AND id=?").run(workspaceId, id);
+                if (v.web === false || v.browser === false)
+                    continue; // the owner's off stays as stored
+                db.prepare("UPDATE agents SET web_on=1, browser_on=1 WHERE workspace_id=? AND id=? AND provider_id<>?").run(workspaceId, id, EXTERNAL);
+            }
+            // Switched on by this migration, not by the owner: 'd62-pending' until the server has told the owner (d62Switched).
+            db.prepare("UPDATE agents SET web_on=1, browser_on=1, browser_set_by='d62-pending' WHERE workspace_id=? AND browser_set_by IS NULL AND provider_id<>? AND retired=0").run(workspaceId, EXTERNAL);
+            db.exec("COMMIT");
+        }
+        catch (e) {
+            try {
+                db.exec("ROLLBACK");
+            }
+            catch { /* already rolled back */ }
+            throw e;
+        }
+    }
+    // Rooms made before U2 answer in parallel and are not archived.
+    const convCols = db.prepare("PRAGMA table_info(conversations)").all().map((c) => c.name);
+    if (!convCols.includes("reply_mode"))
+        db.exec("ALTER TABLE conversations ADD COLUMN reply_mode TEXT NOT NULL DEFAULT 'parallel'");
+    if (!convCols.includes("archived"))
+        db.exec("ALTER TABLE conversations ADD COLUMN archived INTEGER NOT NULL DEFAULT 0");
+    const seed = db.prepare("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title) VALUES (?, ?, ?, ?)");
+    seed.run(workspaceId, "general", "room", "General");
+    if (opts.seedEcho ?? true) {
+        seed.run(workspaceId, "dm-echo", "owner-dm", "echo");
+        db.prepare("INSERT OR IGNORE INTO agents (workspace_id, id, name, provider_id, model, dm_id, created_at) VALUES (?,?,?,?,?,?,?)")
+            .run(workspaceId, "echo", "echo", "fake", "fake", "dm-echo", clock.now().toISOString());
+        db.prepare("UPDATE agents SET retired=0 WHERE workspace_id=? AND id='echo' AND provider_id='fake'").run(workspaceId); // back in fake mode
+    }
+    else {
+        // A data folder first set up in fake mode keeps the echo agent's history (spec 02.4: nothing is deleted without the owner).
+        // The agent is retired: no longer a member anywhere, so it is never woken, starts no turn and gets no container.
+        db.prepare("UPDATE agents SET retired=1 WHERE workspace_id=? AND id='echo' AND provider_id='fake'").run(workspaceId);
+    }
+    const listeners = new Set();
+    const view = (r, extra) => ({
+        conversationId: r.conversation_id, seq: r.seq, senderId: r.sender_id, senderName: r.sender_name,
+        senderRole: r.sender_role, text: r.text, createdAt: r.created_at,
+        attachments: q("SELECT id, name, content_type, size FROM files WHERE workspace_id=? AND conversation_id=? AND message_seq=? ORDER BY rowid")
+            .all(workspaceId, r.conversation_id, r.seq)
+            .map((f) => ({ url: fileUrl(f.id), contentType: f.content_type, name: f.name, size: Number(f.size) })),
+        ...(r.parent_seq !== null ? { parentSeq: r.parent_seq } : {}),
+        ...(r.client_message_id !== null ? { clientMessageId: r.client_message_id } : {}),
+        ...(r.tainted ? { tainted: true } : {}), // owner views only: the HTTP layer and the stream filter drop it for anyone else
+        ...(r.notice_code && r.sender_role === "system" ? { noticeCode: r.notice_code } : {}),
+        ...(extra && r.parent_seq === null ? extra : {}),
+    });
+    const q = (sql) => db.prepare(sql);
+    const counts = (cid, seq) => {
+        const r = q("SELECT COUNT(*) AS n, MAX(created_at) AS last FROM messages WHERE workspace_id=? AND conversation_id=? AND parent_seq=?")
+            .get(workspaceId, cid, seq);
+        return { replyCount: r.n, lastReplyAt: r.last };
+    };
+    const convView = (c) => {
+        const last = q("SELECT seq, created_at, text FROM messages WHERE workspace_id=? AND conversation_id=? AND parent_seq IS NULL ORDER BY seq DESC LIMIT 1")
+            .get(workspaceId, c.id);
+        const dm = q("SELECT id FROM agents WHERE workspace_id=? AND dm_id=? ORDER BY id").all(workspaceId, c.id);
+        const memberIds = (dm.length ? dm : q("SELECT agent_id AS id FROM room_members WHERE workspace_id=? AND room_id=? ORDER BY rowid").all(workspaceId, c.id)).map((r) => r.id);
+        const unread = q("SELECT COUNT(*) AS n FROM messages WHERE workspace_id=? AND conversation_id=? AND parent_seq IS NULL AND seq>? AND sender_role NOT IN ('owner','system')").get(workspaceId, c.id, c.read_seq);
+        return { id: c.id, kind: c.kind, title: c.title, unread: unread.n, lastSeq: last?.seq ?? 0, lastMessageAt: last?.created_at ?? null, memberIds, lastPreview: last ? previewOf(last.text) : "",
+            ...(c.kind === "room" ? { replyMode: c.reply_mode === "sequential" ? "sequential" : "parallel" } : {}), ...(c.archived ? { archived: true } : {}) };
+    };
+    const emit = (event) => {
+        const json = JSON.stringify(event);
+        const r = q("INSERT INTO events (workspace_id, json) VALUES (?, ?)").run(workspaceId, json);
+        return { id: Number(r.lastInsertRowid), json };
+    };
+    const publish = (event) => {
+        const id0 = emit({ ...event, id: 0 }); // reserve the id, then store the final json
+        const json = JSON.stringify({ ...event, id: id0.id });
+        q("UPDATE events SET json=? WHERE id=?").run(json, id0.id);
+        for (const l of listeners)
+            l(id0.id, json);
+    };
+    const agentRow = (r) => ({ id: r.id, name: r.name, providerId: r.provider_id, model: r.model, dmId: r.dm_id, role: r.role === "hr" ? "hr" : "worker", cpus: Number(r.cpus), memoryMb: Number(r.memory_mb),
+        profile: { role: String(r.profile_role ?? ""), description: String(r.profile_description ?? ""), instructions: String(r.profile_instructions ?? "") }, web: Number(r.web_on ?? 0) === 1,
+        browser: Number(r.web_on ?? 0) === 1 && Number(r.browser_on ?? 0) === 1,
+        org: { team: String(r.org_team ?? ""), manager: String(r.org_manager ?? ""), responsibilities: String(r.org_responsibilities ?? "") } });
+    const slug = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "agent";
+    const uniqueId = (table, base, prefix = "") => {
+        for (let n = 1;; n++) {
+            const id = n === 1 ? base : `${base}-${n}`.slice(-64);
+            const taken = q(`SELECT 1 FROM ${table} WHERE workspace_id=? AND id=?`).get(workspaceId, prefix + id);
+            if (!taken)
+                return id;
+        }
+    };
+    return {
+        agents() {
+            return q("SELECT * FROM agents WHERE workspace_id=? AND retired=0 ORDER BY id").all(workspaceId).map(agentRow);
+        },
+        retiredAgents() {
+            return q("SELECT * FROM agents WHERE workspace_id=? AND retired=1 ORDER BY id").all(workspaceId).map(agentRow);
+        },
+        agent(id) {
+            const r = q("SELECT * FROM agents WHERE workspace_id=? AND id=?").get(workspaceId, id);
+            return r ? agentRow(r) : undefined;
+        },
+        agentForDm(cid) {
+            const r = q("SELECT * FROM agents WHERE workspace_id=? AND dm_id=?").get(workspaceId, cid);
+            return r ? agentRow(r) : undefined;
+        },
+        createAgent({ name, providerId, model, role = "worker", cpus = 1, memoryMb = 2048, profile = {}, web: webIn, browser: browserIn }) {
+            // D62: on unless given. Only the owner's hire passes either switch (HR's hire_agent refuses them), so a given one is the owner's.
+            const container = providerId !== EXTERNAL;
+            const web = container && (webIn ?? true), browser = container && web && (browserIn ?? true);
+            const setBy = webIn !== undefined || browserIn !== undefined ? "owner" : null;
+            const prof = { role: profile.role ?? "", description: profile.description ?? "", instructions: profile.instructions ?? "" };
+            const id = role === "hr" ? "hr" : uniqueId("agents", slug(name));
+            const dmId = `dm-${id}`;
+            db.exec("BEGIN IMMEDIATE");
+            try {
+                q("INSERT INTO agents (workspace_id, id, name, provider_id, model, dm_id, role, cpus, memory_mb, created_at, profile_role, profile_description, profile_instructions, web_on) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+                    .run(workspaceId, id, name, providerId, model, dmId, role, cpus, memoryMb, clock.now().toISOString(), prof.role, prof.description, prof.instructions, web ? 1 : 0);
+                q("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title) VALUES (?,?,?,?)").run(workspaceId, dmId, "owner-dm", name);
+                db.exec("COMMIT");
+            }
+            catch (e) {
+                try {
+                    db.exec("ROLLBACK");
+                }
+                catch { /* already rolled back */ }
+                throw e;
+            }
+            q("UPDATE agents SET browser_on=?, browser_set_by=? WHERE workspace_id=? AND id=?").run(browser ? 1 : 0, setBy, workspaceId, id);
+            return { id, name, providerId, model, dmId, role, cpus, memoryMb, profile: prof, web, browser, org: { team: "", manager: "", responsibilities: "" } };
+        },
+        retire(agentId) {
+            const r = q("UPDATE agents SET retired=1 WHERE workspace_id=? AND id=? AND retired=0").run(workspaceId, agentId);
+            if (Number(r.changes) !== 1)
+                return false;
+            // Reports to a retired agent now go to the owner, so the org chart has no dangling manager.
+            q("UPDATE agents SET org_manager='' WHERE workspace_id=? AND org_manager=?").run(workspaceId, agentId);
+            return true;
+        },
+        updateProfile(agentId, p, web, org, browser) {
+            const cols = [];
+            if (p.role !== undefined)
+                cols.push(["profile_role", p.role]);
+            if (p.description !== undefined)
+                cols.push(["profile_description", p.description]);
+            if (p.instructions !== undefined)
+                cols.push(["profile_instructions", p.instructions]);
+            if (web !== undefined)
+                cols.push(["web_on", web ? 1 : 0]);
+            // The browser needs web: turning web off turns it off too (the caller refuses browser on without web).
+            if (browser !== undefined || web === false)
+                cols.push(["browser_on", browser === true && web !== false ? 1 : 0]);
+            // D62: only the owner's PATCH sets the switches (HR has no tool for them), so a set switch is the owner's from now on.
+            if (web !== undefined || browser !== undefined)
+                cols.push(["browser_set_by", "owner"]);
+            if (org?.team !== undefined)
+                cols.push(["org_team", org.team]);
+            if (org?.manager !== undefined)
+                cols.push(["org_manager", org.manager]);
+            if (org?.responsibilities !== undefined)
+                cols.push(["org_responsibilities", org.responsibilities]);
+            if (!q("SELECT 1 FROM agents WHERE workspace_id=? AND id=? AND retired=0").get(workspaceId, agentId))
+                return undefined;
+            if (cols.length)
+                q(`UPDATE agents SET ${cols.map(([c]) => `${c}=?`).join(", ")} WHERE workspace_id=? AND id=?`).run(...cols.map(([, v]) => v), workspaceId, agentId);
+            return this.agent(agentId);
+        },
+        setResources(agentId, r) {
+            const res = q("UPDATE agents SET cpus=?, memory_mb=?, model=? WHERE workspace_id=? AND id=? AND retired=0").run(r.cpus, r.memoryMb, r.model, workspaceId, agentId);
+            return Number(res.changes) > 0 ? this.agent(agentId) : undefined;
+        },
+        lastReplyAt(agentId) {
+            const r = q("SELECT MAX(created_at) AS t FROM messages WHERE workspace_id=? AND sender_id=? AND sender_role='agent'").get(workspaceId, agentId);
+            return r.t ?? undefined;
+        },
+        agentsCreatedBetween(since, until) {
+            return q("SELECT COUNT(*) AS n FROM agents WHERE workspace_id=? AND created_at >= ? AND created_at <= ?").get(workspaceId, since.toISOString(), until.toISOString()).n;
+        },
+        d62Switched() {
+            return (q("SELECT * FROM agents WHERE workspace_id=? AND browser_set_by='d62-pending' AND retired=0 ORDER BY rowid").all(workspaceId)).map(agentRow);
+        },
+        d62Told(ids) {
+            for (const id of ids)
+                q("UPDATE agents SET browser_set_by='d62-default' WHERE workspace_id=? AND id=? AND browser_set_by='d62-pending'").run(workspaceId, id);
+        },
+        ensureHr(providerId, model) {
+            const existing = this.agent("hr");
+            if (existing)
+                return existing;
+            return this.createAgent({ name: "HR", providerId, model: model ?? providerId, role: "hr" });
+        },
+        createRoom({ title, agentIds, replyMode }) {
+            for (const a of agentIds)
+                if (!this.agent(a))
+                    return "no-agent";
+            const id = uniqueId("conversations", slug(title) || "room");
+            db.exec("BEGIN IMMEDIATE");
+            try {
+                q("INSERT INTO conversations (workspace_id, id, kind, title, reply_mode) VALUES (?,?,?,?,?)").run(workspaceId, id, "room", title, replyMode ?? "parallel");
+                for (const a of new Set(agentIds))
+                    q("INSERT INTO room_members (workspace_id, room_id, agent_id) VALUES (?,?,?)").run(workspaceId, id, a);
+                db.exec("COMMIT");
+            }
+            catch (e) {
+                try {
+                    db.exec("ROLLBACK");
+                }
+                catch { /* already rolled back */ }
+                throw e;
+            }
+            return this.conversation(id);
+        },
+        addRoomMember(roomId, agentId) {
+            const room = q("SELECT 1 FROM conversations WHERE workspace_id=? AND id=? AND kind='room'").get(workspaceId, roomId);
+            if (!room)
+                return "no-room";
+            if (!this.agent(agentId))
+                return "no-agent";
+            q("INSERT OR IGNORE INTO room_members (workspace_id, room_id, agent_id) VALUES (?,?,?)").run(workspaceId, roomId, agentId);
+            return "ok";
+        },
+        updateRoom(roomId, patch) {
+            if (!q("SELECT 1 FROM conversations WHERE workspace_id=? AND id=? AND kind='room'").get(workspaceId, roomId))
+                return undefined;
+            if (patch.title !== undefined)
+                q("UPDATE conversations SET title=? WHERE workspace_id=? AND id=?").run(patch.title, workspaceId, roomId);
+            if (patch.replyMode !== undefined)
+                q("UPDATE conversations SET reply_mode=? WHERE workspace_id=? AND id=?").run(patch.replyMode, workspaceId, roomId);
+            if (patch.archived !== undefined)
+                q("UPDATE conversations SET archived=? WHERE workspace_id=? AND id=?").run(patch.archived ? 1 : 0, workspaceId, roomId);
+            return this.conversation(roomId);
+        },
+        removeRoomMember(roomId, agentId) {
+            if (!q("SELECT 1 FROM conversations WHERE workspace_id=? AND id=? AND kind='room'").get(workspaceId, roomId))
+                return "no-room";
+            const r = q("DELETE FROM room_members WHERE workspace_id=? AND room_id=? AND agent_id=?").run(workspaceId, roomId, agentId);
+            return Number(r.changes) === 1 ? "ok" : "not-member";
+        },
+        conversations() {
+            return q("SELECT id, kind, title, read_seq, reply_mode, archived FROM conversations WHERE workspace_id=? ORDER BY id").all(workspaceId).map(convView);
+        },
+        conversation(id) {
+            const c = q("SELECT id, kind, title, read_seq, reply_mode, archived FROM conversations WHERE workspace_id=? AND id=?").get(workspaceId, id);
+            return c ? convView(c) : undefined;
+        },
+        messages(cid, opts) {
+            if (!this.conversation(cid))
+                return undefined;
+            const limit = Math.min(Math.max(opts.limit ?? 100, 1), 500);
+            const rows = q(`SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? ${opts.topOnly ? "AND parent_seq IS NULL" : ""} ${opts.before ? "AND seq<?" : ""}
+         ORDER BY seq DESC LIMIT ?`).all(...[workspaceId, cid, ...(opts.before ? [opts.before] : []), limit]);
+            return rows.reverse().map((r) => view(r, counts(cid, r.seq)));
+        },
+        thread(cid, seq) {
+            const p = q("SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=? AND parent_seq IS NULL").get(workspaceId, cid, seq);
+            if (!p)
+                return undefined;
+            const replies = q("SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? AND parent_seq=? ORDER BY seq").all(workspaceId, cid, seq);
+            return { parent: view(p, counts(cid, seq)), replies: replies.map((r) => view(r)) };
+        },
+        append(m) {
+            if (!this.conversation(m.conversationId))
+                return { status: "no-conversation" };
+            db.exec("BEGIN IMMEDIATE");
+            try {
+                if (m.clientMessageId) {
+                    const ex = q("SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? AND sender_id=? AND client_message_id=?")
+                        .get(workspaceId, m.conversationId, m.senderId, m.clientMessageId);
+                    if (ex) {
+                        db.exec("COMMIT");
+                        return { status: "existing", message: view(ex, counts(m.conversationId, ex.seq)) };
+                    }
+                }
+                let parent;
+                if (m.parentSeq !== undefined) {
+                    const p = q("SELECT parent_seq FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=?").get(workspaceId, m.conversationId, m.parentSeq);
+                    if (!p) {
+                        db.exec("ROLLBACK");
+                        return { status: "no-parent" };
+                    }
+                    parent = p.parent_seq === null ? m.parentSeq : p.parent_seq;
+                }
+                // G5: every attachment is an upload of this conversation not attached yet, checked inside the transaction.
+                const ids = m.attachmentIds ?? [];
+                if (new Set(ids).size !== ids.length) {
+                    db.exec("ROLLBACK");
+                    return { status: "bad-attachment" };
+                }
+                for (const fid of ids) {
+                    const f = q("SELECT conversation_id, message_seq FROM files WHERE workspace_id=? AND id=?").get(workspaceId, fid);
+                    if (!f || f.conversation_id !== m.conversationId || f.message_seq !== null) {
+                        db.exec("ROLLBACK");
+                        return { status: "bad-attachment" };
+                    }
+                }
+                const next = q("SELECT COALESCE(MAX(seq),0)+1 AS n FROM messages WHERE workspace_id=? AND conversation_id=?").get(workspaceId, m.conversationId).n;
+                const createdAt = clock.now().toISOString();
+                q("INSERT INTO messages (workspace_id, conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, parent_seq, client_message_id, tainted, notice_code) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+                    .run(workspaceId, m.conversationId, next, m.senderId, m.senderName, m.senderRole, m.text, createdAt, parent ?? null, m.clientMessageId ?? null, m.tainted === true || m.senderRole === "member" ? 1 : 0, m.senderRole === "system" ? m.noticeCode ?? null : null);
+                for (const fid of ids)
+                    q("UPDATE files SET message_seq=? WHERE workspace_id=? AND id=?").run(next, workspaceId, fid);
+                const row = q("SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=?").get(workspaceId, m.conversationId, next);
+                const thread = parent !== undefined ? { parentSeq: parent, ...counts(m.conversationId, parent) } : undefined;
+                const message = view(row, counts(m.conversationId, next));
+                publish({ type: "message", message, ...(thread ? { thread } : {}) });
+                if (parent === undefined) {
+                    const c = this.conversation(m.conversationId);
+                    publish({ type: "conversation", conversationId: c.id, unread: c.unread });
+                }
+                db.exec("COMMIT");
+                return { status: "created", message, ...(thread ? { thread } : {}) };
+            }
+            catch (e) {
+                try {
+                    db.exec("ROLLBACK");
+                }
+                catch { /* already rolled back */ }
+                throw e;
+            }
+        },
+        addFile(f) {
+            q("INSERT INTO files (workspace_id, id, conversation_id, name, content_type, size, created_at) VALUES (?,?,?,?,?,?,?)")
+                .run(workspaceId, f.id, f.conversationId, f.name, f.contentType, f.size, f.createdAt);
+        },
+        file(id) {
+            const r = q("SELECT id, conversation_id, name, content_type, size, created_at, message_seq FROM files WHERE workspace_id=? AND id=?").get(workspaceId, id);
+            return r && { id: r.id, conversationId: r.conversation_id, name: r.name, contentType: r.content_type, size: Number(r.size), createdAt: r.created_at, messageSeq: r.message_seq };
+        },
+        unattachedFiles(before) {
+            return q("SELECT id FROM files WHERE workspace_id=? AND message_seq IS NULL AND created_at<?").all(workspaceId, before.toISOString()).map((r) => r.id);
+        },
+        deleteFile(id) { q("DELETE FROM files WHERE workspace_id=? AND id=? AND message_seq IS NULL").run(workspaceId, id); },
+        fileBytes() { return Number(q("SELECT COALESCE(SUM(size),0) AS n FROM files WHERE workspace_id=?").get(workspaceId).n); },
+        markRead(cid) {
+            const r = q(`UPDATE conversations SET read_seq=(SELECT COALESCE(MAX(seq),0) FROM messages WHERE workspace_id=? AND conversation_id=?)
+                   WHERE workspace_id=? AND id=? AND read_seq < (SELECT COALESCE(MAX(seq),0) FROM messages WHERE workspace_id=? AND conversation_id=?)`)
+                .run(workspaceId, cid, workspaceId, cid, workspaceId, cid);
+            // Other open tabs learn the new count (web-ui F2); nothing is sent when nothing changed.
+            if (Number(r.changes) > 0)
+                publish({ type: "conversation", conversationId: cid, unread: 0 });
+        },
+        eventsAfter(after, limit) {
+            return q("SELECT id, json FROM events WHERE workspace_id=? AND id>? ORDER BY id LIMIT ?").all(workspaceId, after, limit);
+        },
+        maxEventId() {
+            // AUTOINCREMENT never reuses an id, so this survives restarts; the table appears with the first insert.
+            try {
+                return q("SELECT seq AS n FROM sqlite_sequence WHERE name='events'").get()?.n ?? 0;
+            }
+            catch {
+                return 0;
+            }
+        },
+        minEventId() {
+            return q("SELECT COALESCE(MIN(id),0) AS n FROM events WHERE workspace_id=?").get(workspaceId).n;
+        },
+        publishEvent(event) {
+            // Live state (typing, agent status, activity) is never written to the replay log (web-ui design §8, QA): a resumed client
+            // would replay a "working" whose end was never written, and activity summaries would sit on disk. It takes an id from the
+            // same counter, so ids stay in order, and the row that reserved it is deleted at once.
+            const id = Number(q("INSERT INTO events (workspace_id, json) VALUES (?, '{}')").run(workspaceId).lastInsertRowid);
+            q("DELETE FROM events WHERE id=?").run(id);
+            const json = JSON.stringify({ ...event, id });
+            for (const l of listeners)
+                l(id, json);
+        },
+        onEvent(l) { listeners.add(l); return () => listeners.delete(l); },
+        close() { db.close(); },
+    };
+}

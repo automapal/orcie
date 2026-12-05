@@ -1,0 +1,2644 @@
+import { createBrowserOffNotice } from "../../domain/browser-off.js";
+import { BROWSER_AVAILABLE } from "../../browser-flag.js";
+import { browserStateOf, createBrowserHelp, screenshotOf } from "../../domain/browser-state.js";
+import { execFile } from "node:child_process";
+import { createServer } from "node:http";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { extname, join, resolve, sep } from "node:path";
+import { AUTONOMY_LEVELS, M1_ROUTES, isValidId, isValidSeq } from "@orcie/contract";
+import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
+import { openSqliteStore } from "../sqlite-store.js";
+import { FakeProvider } from "../fake-provider.js";
+import { openSqliteSessions } from "../sqlite-sessions.js";
+import { openSqliteTurns } from "../sqlite-turns.js";
+import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
+import { openSqliteTwoFactor } from "../sqlite-twofa.js";
+import { openServerKey } from "../server-key.js";
+import { createTwoFactor } from "../../domain/twofa.js";
+import { openSqlitePeople, OWNER_ID } from "../sqlite-people.js";
+import { openFileCredentials } from "../file-credentials.js";
+import { createFakeIdp, createGoogleIdp, pkceChallenge, verifyIdToken } from "../google-idp.js";
+import { preSigninCookie, preSigninCookieName, readCookie, sessionCookieAttrs, sessionCookieName } from "./cookies.js";
+import { eventForViewer, messageForViewer, OWNER_VIEWER } from "../../domain/stream-filter.js";
+import { createProviderRegistry } from "../../domain/provider-registry.js";
+import { parsePostBody } from "../../domain/messages.js";
+import { cleanFileName, contentDisposition, detectType, isInlineImage, UNATTACHED_TTL_MS, UPLOAD_DRAIN_BYTES, UPLOAD_DRAIN_MS, uploadBudget } from "../../domain/files.js";
+import { openFileDisk } from "../file-disk.js";
+import { FILE_LIMITS, FILE_NAME_HEADER, fileUrl } from "@orcie/contract";
+import { cpus, totalmem } from "node:os";
+import { checkResourceChange, hostView } from "../../domain/resources.js";
+import { openSqliteExternal } from "../sqlite-external.js";
+import { openSqlitePeers } from "../sqlite-peers.js";
+import { loadPeerIdentity } from "../peer-identity.js";
+import { createPeerLink } from "../peer-link.js";
+import { allowedExternalHost, startExternalApi } from "./external-api.js";
+import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
+import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, defaultModel } from "@orcie/contract";
+import { PROVIDER_FIXED, checkModelFor, crossProviderModels, providerNotSignedIn, touchesProvider } from "../../domain/provider-models.js";
+import { BROWSER_LIMITS, BROWSER_LIVE_REPLACED } from "@orcie/contract";
+import { acceptUpgrade, refuseUpgrade } from "./ws.js";
+import { RfbClientFilter, RfbRefused } from "../../domain/rfb-filter.js";
+import { AGENT_MODELS, WEB_MEMORY_MB, AGENT_NAME_PATTERN, PROFILE_LIMITS, EXTERNAL_BASE, EXTERNAL_LIMITS, PEER_LIMITS } from "@orcie/contract";
+import { agentNameKey, isReservedAgentName, parseAddMember, parseCreateAgent, parseCreateRoom, parseUpdateAgent, parseUpdateRoom } from "../../domain/agents.js";
+import { createToolHandlers } from "../../domain/agent-tools.js";
+import { createHiring, hireCapHit } from "../../domain/hiring.js";
+import { createRouter, EXTERNAL_PROVIDER } from "../../domain/conversation-router.js";
+import { openSqliteAudit } from "../sqlite-audit.js";
+import { openSqliteVault, VaultRefused, VaultUnavailable } from "../sqlite-vault.js";
+import { parseVaultCreate, parseVaultGrants, parseVaultUpdate } from "../../domain/vault-routes.js";
+import { createVaultTools } from "../../domain/vault-tools.js";
+import { VAULT_ENABLED } from "../../vault-flag.js";
+import { openSqliteReminders } from "../sqlite-reminders.js";
+import { openSqliteRequests } from "../sqlite-requests.js";
+import { answerMessage, parseAnswer, parseAsk, parseSnooze } from "../../domain/requests.js";
+import { openSqliteControl } from "../sqlite-control.js";
+import { openSqliteActivity } from "../sqlite-activity.js";
+import { openSqliteDelivery } from "../sqlite-delivery.js";
+import { openSqliteMemory } from "../sqlite-memory.js";
+const BROWSER_HELD = { error: "the browser isn't available in this version yet", code: "browser_unavailable" };
+const LOOPBACK_BIND = new Set(["127.0.0.1", "::1", "localhost"]);
+const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
+    "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
+const MIME = {
+    ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+    ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".webmanifest": "application/manifest+json",
+};
+const BODY_LIMIT = 64 * 1024;
+const REPLAY_WINDOW = 1000;
+// `browser` shows what the agent really has: false while the browser is held (browser-flag.ts), whatever is stored.
+const agentViewOf = (a, browserOn, status, lastReplyAt, workingIn = []) => ({ id: a.id, name: a.name, kind: a.providerId === EXTERNAL_PROVIDER ? "external" : "container", providerId: a.providerId, model: a.model, status, workingIn, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile, web: a.web, browser: a.browser && browserOn, org: a.org });
+/** Packs a folder into a .tar.gz with tar (argument list, no shell) and checks it lists back. */
+function packArchive(dir, out) {
+    return new Promise((resolve) => {
+        execFile("tar", ["-czf", out, "--exclude=./.cache", "--exclude=.cache", "--exclude=*/.cache", "-C", dir, "."], { timeout: 120_000 }, (err) => {
+            if (err) {
+                resolve(false);
+                return;
+            }
+            execFile("tar", ["-tzf", out], { timeout: 60_000, maxBuffer: 64 * 1024 * 1024 }, (e2) => resolve(!e2));
+        });
+    });
+}
+/** A 400 body: the text, plus a stable code and field when the parser gave them. */
+const refusal = (p) => ({ error: p.error, ...(p.code ? { code: p.code } : {}), ...(p.field ? { field: p.field } : {}) });
+const LOCAL_SIGNIN = { method: "GET", pattern: "/api/local-signin", access: "local" };
+const MINT_LINK = { method: "POST", pattern: "/api/local-signin/new", access: "local" };
+const SIGNIN_TTL_MS = 10 * 60_000;
+const MAX_PENDING_LINKS = 20;
+const MAX_SESSIONS = 10; // spec 04 section 1: the oldest end first
+const DEFAULT_SESSION_IDLE_MS = 14 * 24 * 3600_000; // D33 (lead): configurable defaults, 00.4.9
+const DEFAULT_SESSION_MAX_MS = 30 * 24 * 3600_000;
+const TEST_LOGIN = { method: "POST", pattern: "/api/test/login", access: "local" };
+/** Test-only control surface for the fake provider (QA's L1 done test). Same guard as test login: local plus the service token. */
+const TEST_CONTROLS = [
+    { method: "GET", pattern: "/api/test/google/authorize", access: "local" },
+    { method: "GET", pattern: "/api/test/turns", access: "local" },
+    { method: "POST", pattern: "/api/test/script", access: "local" },
+    { method: "POST", pattern: "/api/test/block", access: "local" },
+    { method: "POST", pattern: "/api/test/release", access: "local" },
+    { method: "POST", pattern: "/api/test/reset", access: "local" },
+    { method: "POST", pattern: "/api/test/clock", access: "local" },
+    { method: "POST", pattern: "/api/test/provider-login", access: "local" },
+    { method: "POST", pattern: "/api/test/seed-agent", access: "local" },
+    { method: "POST", pattern: "/api/test/peers/reconnect", access: "local" },
+];
+export async function startServer(opts) {
+    const host = opts.host ?? "127.0.0.1";
+    if (!LOOPBACK_BIND.has(host))
+        throw new Error(`refusing to bind ${host}: only a loopback address is allowed until auth lands (M3)`);
+    if (opts.publicMode) {
+        if (opts.testLogin)
+            throw new Error("refusing to start: test login must be off in public mode");
+        throw new Error("refusing to start: public mode is not available before M3");
+    }
+    // With the test flag and no clock given, the server's clock can be moved from outside (POST /api/test/clock).
+    let clockOffsetMs = 0;
+    const clock = opts.clock ?? (opts.testLogin ? { now: () => new Date(Date.now() + clockOffsetMs) } : { now: () => new Date() });
+    // Public mode is refused at start until L2.5; the cookie settings already follow it (see cookies.ts and its test).
+    const publicMode = Boolean(opts.publicMode);
+    const sessionIdleMs = opts.sessionIdleMs ?? DEFAULT_SESSION_IDLE_MS;
+    const sessionMaxMs = opts.sessionMaxMs ?? DEFAULT_SESSION_MAX_MS;
+    // The cookie lasts as long as the absolute limit, so closing the browser does not sign out either; the server still ends it when idle.
+    const cookieAttrs = sessionCookieAttrs({ publicMode: publicMode, maxAgeSec: Math.floor(sessionMaxMs / 1000) });
+    const workspaceId = opts.workspaceId ?? "default";
+    const defaultFake = opts.providers ? undefined : new FakeProvider();
+    const providers = opts.providers ?? (() => {
+        const r = createProviderRegistry();
+        r.register(defaultFake);
+        if (opts.testLogin)
+            for (const p of opts.testProviders ?? [])
+                r.register(p);
+        return r;
+    })();
+    if (opts.testLogin && opts.fakeScript)
+        defaultFake?.script(opts.fakeScript);
+    if (opts.testLogin && opts.fakeBlockFirstTurn)
+        defaultFake?.blockNext();
+    // The echo test agent exists only where the fake provider does; a real setup starts with HR alone (D33).
+    const store = openSqliteStore(opts.dataDir, clock, workspaceId, { seedEcho: providers.ids().includes("fake") });
+    // G5 files (spec 03.5, D15): bytes under the data folder by random id; uploads never attached go after 24 hours.
+    const fileDisk = openFileDisk(opts.dataDir);
+    const uploads = uploadBudget(FILE_LIMITS.instanceBytes, () => store.fileBytes());
+    /**
+     * #83: a refused upload is answered, and only a little more of its body is read (UPLOAD_DRAIN_BYTES, at most UPLOAD_DRAIN_MS)
+     * so the client can see the answer before the socket goes; then the socket is destroyed. A refused 2 GB upload is never read
+     * in full. (Node 26 also ends such a connection itself once the answer is sent; this bound does not depend on that.)
+     */
+    const refuseUpload = (req, res, status, body) => {
+        let left = UPLOAD_DRAIN_BYTES;
+        const cut = () => { clearTimeout(timer); req.socket.destroy(); };
+        const timer = setTimeout(cut, UPLOAD_DRAIN_MS);
+        timer.unref();
+        req.removeAllListeners("data");
+        req.on("data", (c) => { left -= c.length; if (left < 0)
+            cut(); });
+        req.on("end", () => clearTimeout(timer));
+        req.resume();
+        // No "Connection: close" header: with it, Node destroys the socket the moment the answer is sent, while the client's bytes
+        // are still unread, and the client gets a reset instead of the answer. The cut above ends the connection instead.
+        send(res, status, body);
+    };
+    const sweepFiles = () => {
+        for (const fid of store.unattachedFiles(new Date(clock.now().getTime() - UNATTACHED_TTL_MS))) {
+            fileDisk.remove(fid);
+            store.deleteFile(fid);
+        }
+    };
+    sweepFiles();
+    const fileSweep = setInterval(() => { try {
+        sweepFiles();
+    }
+    catch (e) {
+        console.error("file sweep failed:", e instanceof Error ? e.message : "unknown error");
+    } }, 60 * 60 * 1000);
+    fileSweep.unref();
+    const pending = new Set();
+    // The engine's size for R (Docker Desktop's VM on a Mac), read once and kept; the machine's own size until it answers.
+    let engineCache;
+    const engineSize = async () => {
+        if (opts.hostResources)
+            return opts.hostResources;
+        if (!engineCache && opts.containers)
+            engineCache = await opts.containers.engine();
+        return engineCache ?? hostSize;
+    };
+    const hostSize = opts.hostResources ?? { cpus: cpus().length, memoryMb: Math.floor(totalmem() / (1024 * 1024)) };
+    opts.containers?.useLimits((id) => { const a = store.agent(id); return a ? { cpus: a.cpus, memoryMb: a.memoryMb } : undefined; });
+    const browserAvailable = opts.browserAvailable ?? BROWSER_AVAILABLE;
+    // While the browser is held (browser-flag.ts) no sidecar starts, whatever an agent's stored switch says.
+    opts.containers?.useProvider((id) => store.agent(id)?.providerId);
+    opts.containers?.useBrowser((id) => browserAvailable && store.agent(id)?.browser === true);
+    // D58(d), lead's decision on #96: an agent whose browser can't start safely still runs, with the browser off. The owner is told
+    // once in the agent's DM (again only after a clean start), and every refusal is audited with fixed words, never sidecar output.
+    if (opts.hrProviderId !== undefined) {
+        if (!providers.ids().includes(opts.hrProviderId)) {
+            store.close();
+            throw new Error(`refusing to start: the HR agent's provider "${opts.hrProviderId}" is not registered`);
+        }
+        const hr = store.ensureHr(opts.hrProviderId, opts.hrModel);
+        if (opts.containers) {
+            const p = opts.containers.ensure(hr.id).then(() => undefined, (e) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
+            pending.add(p);
+        }
+    }
+    if (opts.defaultAgent && !store.agents().some((a) => a.providerId === opts.defaultAgent.providerId)) {
+        const created = store.createAgent(opts.defaultAgent);
+        if (opts.containers) {
+            const p = opts.containers.ensure(created.id).then(() => undefined, (e) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
+            pending.add(p);
+        }
+    }
+    const sessionStore = openSqliteSessions(opts.dataDir, workspaceId);
+    const memory = openSqliteMemory(opts.dataDir, workspaceId);
+    const delivery = openSqliteDelivery(opts.dataDir, workspaceId);
+    const audit = openSqliteAudit(opts.dataDir, workspaceId);
+    // D58(d): why the browser was kept off at the agent's last start, for browserStatus (cleared by a clean start).
+    const browserKeptOff = new Map();
+    /** Whether the sidecar last reported itself running (from its `state` answer). */
+    const browserRunning = new Map();
+    const browserOffNotice = createBrowserOffNotice({ store, audit, clock });
+    // D62 (QA on #113): the one-time migration switched web and the browser on for agents the owner never set. Each gets an audit
+    // row, and the owner one notice naming them, in HR's DM (else the first one's); marked told in the same start, so never again.
+    const d62 = store.d62Switched();
+    if (d62.length > 0) {
+        for (const a of d62)
+            audit.record({ kind: "agent.profile_changed", agentId: a.id, detail: "web=true, browser=true (D62 default)" }, clock.now());
+        const names = d62.slice(0, 20).map((a) => a.name).join(", ") + (d62.length > 20 ? ` and ${d62.length - 20} more` : "");
+        const where = store.agents().find((a) => a.role === "hr")?.dmId ?? d62[0].dmId;
+        store.append({ conversationId: where, senderId: "system", senderName: "System", senderRole: "system",
+            text: `Web access and the browser are now on by default for every agent, so they were switched on for: ${names}. To switch either off for an agent, open its Profile.` });
+        store.d62Told(d62.map((a) => a.id));
+    }
+    opts.containers?.useBrowserOff?.((agentId, off) => {
+        browserOffNotice(agentId, off);
+        const before = browserKeptOff.get(agentId);
+        if (off)
+            browserKeptOff.set(agentId, off.code === "wrong_profile" ? "wrong_profile" : "start_failed");
+        else
+            browserKeptOff.delete(agentId);
+        if (before !== browserKeptOff.get(agentId))
+            publishBrowserStatus(agentId);
+    });
+    // D49: one device-code sign-in manager per provider that offers it; audited without the code or any token.
+    const deviceSignIns = new Map();
+    for (const [pid, keys] of Object.entries(opts.providerKeys ?? {})) {
+        const d = keys.deviceSignIns?.((kind) => audit.record({ kind, detail: `${pid} chatgpt` }, clock.now()));
+        if (d)
+            deviceSignIns.set(pid, d);
+    }
+    const reminders = openSqliteReminders(opts.dataDir, workspaceId);
+    const requests = openSqliteRequests(opts.dataDir, workspaceId);
+    const control = openSqliteControl(opts.dataDir, workspaceId);
+    const external = openSqliteExternal(opts.dataDir, workspaceId);
+    if (opts.external && !allowedExternalHost(opts.external.host))
+        throw new Error(`external agents' listener: refusing to bind ${opts.external.host}; use loopback or a private-network address`);
+    if (opts.external && opts.external.port !== 0 && opts.external.port === opts.port)
+        throw new Error("external agents' listener: its port must differ from the UI's");
+    if (opts.peer && !allowedExternalHost(opts.peer.host))
+        throw new Error(`peer listener: refusing to bind ${opts.peer.host}; use loopback or a private-network address`);
+    if (opts.peer && opts.peer.port !== 0 && (opts.peer.port === opts.port || opts.peer.port === opts.external?.port))
+        throw new Error("peer listener: its port must differ from the UI's and the external listener's");
+    const peerStore = openSqlitePeers(opts.dataDir, workspaceId);
+    let peers;
+    let externalApi;
+    let uiPort = 0;
+    let externalSync = Promise.resolve();
+    const externalUrlOf = () => (externalApi ? `http://${externalApi.host.includes(":") ? `[${externalApi.host}]` : externalApi.host}:${externalApi.port}${EXTERNAL_BASE}` : null);
+    /**
+     * The listener is open only while at least one external agent exists (QA on 06a21da): opened when the first is added, closed when
+     * the last is laid off. A busy port leaves the platform running without it; a refused address stops start-up (07.5).
+     */
+    const syncExternal = () => (externalSync = externalSync.then(async () => {
+        if (!opts.external)
+            return;
+        const want = store.agents().some((a) => a.providerId === EXTERNAL_PROVIDER);
+        if (want && !externalApi) {
+            try {
+                externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery, router, control, external, audit, clock });
+            }
+            catch (e) {
+                if (e.code === "EADDRINUSE")
+                    console.error(`external agents' listener: port ${opts.external.port} is in use; external agents cannot connect until it is free`);
+                else
+                    throw e;
+            }
+        }
+        else if (!want && externalApi) {
+            const a = externalApi;
+            externalApi = undefined;
+            await a.stop();
+        }
+    }));
+    const activity = openSqliteActivity(opts.dataDir, workspaceId);
+    const turns = openSqliteTurns(opts.dataDir, workspaceId);
+    const twofaStore = openSqliteTwoFactor(opts.dataDir, workspaceId);
+    // One server key for 2FA and the vault; each derives its own key from it (D36).
+    const serverKey = openServerKey({ dataDir: opts.dataDir, ...(opts.serverKeyPath ? { path: opts.serverKeyPath } : {}), ...(opts.serverKey ? { envKey: opts.serverKey } : {}), ...(opts.repoDir ? { repoDir: opts.repoDir } : {}) });
+    // The vault (V). A missing vault id or a replaced server key leaves it closed with its reason; the rest of the server runs,
+    // and every vault route answers 503 with that reason, never an empty list (local-capabilities.md, V lessons).
+    let vault;
+    let vaultDown;
+    try {
+        vault = openSqliteVault({ dataDir: opts.dataDir, workspaceId, serverKey, now: () => clock.now() });
+    }
+    catch (e) {
+        if (!(e instanceof VaultUnavailable))
+            throw e;
+        vaultDown = e.message;
+        console.error(`vault unavailable: ${e.message}`);
+    }
+    const people = openSqlitePeople(opts.dataDir, workspaceId, clock.now());
+    const credentials = opts.credentials ?? openFileCredentials(opts.dataDir, workspaceId);
+    // Google sign-in (spec 04 section 1). With test login on, and only then, the fake issuer stands in for Google.
+    const fakeIdp = opts.testLogin ? createFakeIdp(clock) : undefined;
+    const idp = fakeIdp ?? opts.googleIdp ?? createGoogleIdp();
+    const googleClient = () => {
+        const clientId = credentials.get("signin", "google-client-id"), clientSecret = credentials.get("signin", "google-client-secret");
+        if (clientId && clientSecret)
+            return { clientId, clientSecret };
+        return fakeIdp ? { clientId: "test-client", clientSecret: "test-secret" } : undefined;
+    };
+    const googleConfigured = () => !!(credentials.get("signin", "google-client-id") && credentials.get("signin", "google-client-secret"));
+    const FLOW_MS = 10 * 60_000;
+    const flows = new Map(); // keyed by the state value
+    const newFlow = (f) => {
+        const now = clock.now().getTime();
+        for (const [k, v] of flows)
+            if (now - v.created > FLOW_MS)
+                flows.delete(k);
+        while (flows.size >= 1000)
+            flows.delete(flows.keys().next().value);
+        const state = randomBytes(24).toString("base64url");
+        const flow = { ...f, created: now, used: false, nonce: randomBytes(24).toString("base64url"), verifier: randomBytes(48).toString("base64url") };
+        flows.set(state, flow);
+        return { state, flow };
+    };
+    // Rate limits for sign-in (spec 04 section 1), in memory as the spec allows.
+    const hits = new Map();
+    /** With `count`, records one more and says whether that one is over `max`; without, says whether `max` is already used up. */
+    const limited = (key, max, windowMs, count) => {
+        const now = clock.now().getTime();
+        const list = (hits.get(key) ?? []).filter((t) => now - t < windowMs);
+        if (count)
+            list.push(now);
+        hits.set(key, list);
+        return count ? list.length > max : list.length >= max;
+    };
+    const twofa = createTwoFactor({
+        store: twofaStore, clock, audit, alwaysRequired: opts.require2fa === true, // public mode will also require it; it is refused at start until L2.5
+        key: serverKey,
+    });
+    /** P0: a provider the owner has signed in to on this server (fails closed: unknown or not signed in is false). */
+    // A provider counts as signed in only if its agents can also start here: with containers, it needs its image (P1). Never a
+    // fallback to another provider's image (lead, before OpenAI joined PROVIDERS).
+    const providerSignedIn = async (providerId) => providerId === EXTERNAL_PROVIDER
+        || ((opts.containers?.canRun?.(providerId) ?? true) && (await providers.resolve(providerId).catch(() => ({ ok: false }))).ok);
+    /** Ids a hire may name: every shipped provider (set up or not: the sign-in check refuses it) and every registered one. */
+    const hireableProviderIds = () => [...new Set([...Object.keys(PROVIDERS), ...providers.ids()])];
+    const hiring = createHiring({
+        store, providerIds: hireableProviderIds, signedIn: providerSignedIn, host: hostSize, audit, clock, ...(opts.hireCaps ? { caps: opts.hireCaps } : {}),
+        started: (id) => {
+            if (!opts.containers)
+                return;
+            const p = opts.containers.ensure(id).then(() => undefined, (e) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
+            pending.add(p);
+        },
+    });
+    // B4: request_browser_help. Refused in a tainted turn (GATED) and for an agent without its browser. The first call marks help
+    // pending in the sidecar and tells the owner in the turn's conversation; every call then waits up to BROWSER_HELP_WAIT_S for
+    // the owner to hand back. If the owner has not, the agent is told to call again (the owner is not told twice).
+    const browserHelp = createBrowserHelp({
+        hasBrowser: (agentId) => browserAvailable && !!opts.containers && store.agent(agentId)?.browser === true,
+        agentName: (agentId) => store.agent(agentId)?.name ?? agentId,
+        agentTainted: (agentId) => router.agentTainted(agentId),
+        today: () => clock.now().toISOString().slice(0, 10),
+        control: (agentId, cmd, ms) => opts.containers.browserControl(agentId, cmd, ms).catch(() => undefined),
+        tellOwner: (agentId, conversationId, text) => { router.post(agentId, conversationId, text, false); },
+        audit: (agentId, tainted) => audit.record({ kind: "browser.help", agentId, detail: tainted ? "tainted" : "" }, clock.now()),
+        noteState: (agentId, st) => noteBrowserState(agentId, st),
+    });
+    // The agent's vault tools. `enabled` is the literal VAULT_ENABLED and nothing else (vault-wiring test): off, both are refused.
+    const vaultTools = createVaultTools({ enabled: VAULT_ENABLED, vault: () => vault, audit, clock });
+    // Requests for input and approvals (spec 05, G1). Every change is an owner-only `request` event with the open count; audit rows
+    // carry ids, kind and agent, never title or body (05.6). Expiry and snooze wake-up run on the 5 s tick and before every read
+    // or change, so a late timer never lets an expired approval be answered (05.7).
+    const publishRequest = (r) => store.publishEvent({ type: "request", request: r, openCount: requests.openCount() });
+    const agentNotice = (agentId, text) => {
+        const a = store.agent(agentId);
+        if (a)
+            store.append({ conversationId: a.dmId, senderId: "system", senderName: "System", senderRole: "system", text });
+    };
+    const refreshRequests = () => {
+        const { expired, woken } = requests.sweep(clock.now());
+        for (const r of expired) {
+            audit.record({ kind: "request.expired", agentId: r.agentId, detail: `#${r.id} ${r.kind}` }, clock.now());
+            agentNotice(r.agentId, `Request #${r.id} expired without an answer.`);
+            publishRequest(r);
+        }
+        for (const r of woken)
+            publishRequest(r);
+    };
+    const toolArgs = (v, keys) => {
+        if (typeof v !== "object" || v === null || Array.isArray(v))
+            throw new Error("arguments must be an object");
+        for (const k of Object.keys(v))
+            if (!keys.includes(k))
+                throw new Error(`unexpected argument: ${k.slice(0, 40)}`);
+        return v;
+    };
+    const requestId = (v) => {
+        if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 1)
+            throw new Error("id must be a request number");
+        return v;
+    };
+    const REDEEM_REFUSALS = {
+        not_yours: "no request of yours with that id", not_an_approval: "that request is not an approval", not_answered: "the owner has not answered it yet",
+        not_approved: "it was not approved (dismissed or expired)", denied: "the owner denied it", already_used: "this approval was already used",
+        grant_expired: "this approval expired; ask again", action_differs: "the action text differs from the one approved; ask again for the new action",
+    };
+    const requestTools = {
+        call(ctx, name, args) {
+            refreshRequests();
+            const now = clock.now();
+            if (name === "ask_owner") {
+                const a = parseAsk(args);
+                if (typeof a === "string")
+                    throw new Error(a);
+                const agent = store.agent(ctx.agentId);
+                if (!agent)
+                    throw new Error("unknown agent");
+                // The answer goes where the agent asks for it, if it takes part there; else its owner DM (contract).
+                const conversationId = a.conversationId ?? agent.dmId;
+                if (a.conversationId !== undefined && !delivery.members(a.conversationId).some((m) => m.id === ctx.agentId))
+                    throw new Error("you are not part of that conversation");
+                const r = requests.ask(ctx.agentId, conversationId, a, ctx.tainted, now);
+                if ("refused" in r) {
+                    audit.record({ kind: "request.refused", agentId: ctx.agentId, detail: `${a.kind} ${r.refused}` }, now);
+                    throw new Error(r.error);
+                }
+                if (!r.existing) {
+                    audit.record({ kind: "request.asked", agentId: ctx.agentId, detail: `#${r.request.id} ${r.request.kind}${r.request.tainted ? " tainted" : ""}` }, now);
+                    publishRequest(r.request);
+                }
+                else if (r.marked) {
+                    audit.record({ kind: "request.tainted", agentId: ctx.agentId, detail: `#${r.request.id} asked again from a tainted turn` }, now);
+                    publishRequest(r.request);
+                }
+                return JSON.stringify(r.request);
+            }
+            if (name === "check_request") {
+                const id = requestId(toolArgs(args, ["id"])["id"]);
+                const r = requests.get(id);
+                // An agent reads its own requests only (05.7): another agent's id reads exactly like a missing one.
+                if (!r || r.agentId !== ctx.agentId)
+                    throw new Error("no request of yours with that id");
+                return JSON.stringify(r);
+            }
+            const a = toolArgs(args, ["id", "action"]);
+            const id = requestId(a["id"]);
+            if (typeof a["action"] !== "string" || a["action"].length > 500)
+                throw new Error("action must be the exact action text of the approved request");
+            const res = requests.redeem(ctx.agentId, id, a["action"], now);
+            if (res !== "used") {
+                audit.record({ kind: "approval.refused", agentId: ctx.agentId, detail: `#${id} ${res}` }, now);
+                throw new Error(REDEEM_REFUSALS[res] ?? "refused");
+            }
+            audit.record({ kind: "approval.used", agentId: ctx.agentId, detail: `#${id}` }, now);
+            const r = requests.get(id);
+            if (r)
+                publishRequest(r);
+            return JSON.stringify({ used: true });
+        },
+    };
+    const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring, reminders, browserHelp, requestTools, vaultTools);
+    // An agent as the API shows it: its live status from the router and the time of its last reply.
+    /** D58(d), D62: the agent's browser as the page shows it (contract AgentBrowserStatus). */
+    const browserStatusOf = (a) => {
+        if (a.providerId === EXTERNAL_PROVIDER)
+            return undefined;
+        if (!browserAvailable || !a.browser)
+            return "off";
+        return browserKeptOff.get(a.id) ?? (browserRunning.get(a.id) ? "running" : "stopped");
+    };
+    const publishBrowserStatus = (agentId) => {
+        const a = store.agent(agentId);
+        const bs = a ? browserStatusOf(a) : undefined;
+        if (bs)
+            store.publishEvent({ type: "agent", agentId, status: router.status(agentId), workingIn: router.workingIn(agentId), browserStatus: bs });
+    };
+    const agentView = (a) => {
+        const level = control.autonomy(a.id);
+        const stop = router.blocked(a.id);
+        const bs = browserStatusOf(a);
+        return { ...agentViewOf(a, browserAvailable, router.status(a.id), store.lastReplyAt(a.id), router.workingIn(a.id)), ...(bs ? { browserStatus: bs } : {}), ...(level !== "off" ? { autonomy: level } : {}),
+            ...(stop === "paused" ? { paused: true } : stop ? { overLimit: stop } : {}),
+            ...(a.providerId === EXTERNAL_PROVIDER && external.lastSeen(a.id) ? { lastSeenAt: external.lastSeen(a.id) } : {}) };
+    };
+    // Per-agent pause and daily limits (spec 06.2).
+    const limitsView = (a) => {
+        const now = clock.now();
+        const own = control.agentLimits(a.id), lim = effectiveLimits(own), used = control.usage(a.id, utcDay(now));
+        const level = control.autonomy(a.id), since = control.agentPausedSince(a.id);
+        const over = overLimit(used, lim);
+        return { agentId: a.id, autonomy: level, paused: since !== undefined, ...(since ? { pausedSince: since } : {}),
+            dailyTokens: own.dailyTokens, dailyActions: own.dailyActions, effectiveDailyTokens: lim.tokens, effectiveDailyActions: lim.actions,
+            usedTokens: used.tokens, usedActions: used.actions, resetsAt: nextReset(now), ...(over ? { overLimit: over } : {}) };
+    };
+    /** A system line in a room (member joined or left): stored and streamed, wakes nobody, not unread. */
+    const roomLine = (roomId, text) => { store.append({ conversationId: roomId, senderId: "system", senderName: "System", senderRole: "system", text }); };
+    // P0 (lead's ruling): providers that aren't signed in on this server, kept current by checkProviders. Each change publishes
+    // the status of every agent on that provider, so the owner sees provider_signed_out appear and clear without a reload.
+    const signedOut = new Set();
+    const providerSignedOut = (agentId) => { const a = store.agent(agentId); return !!a && a.providerId !== EXTERNAL_PROVIDER && signedOut.has(a.providerId); };
+    let checking;
+    const checkProviders = () => (checking ??= (async () => {
+        const ids = [...new Set(store.agents().map((a) => a.providerId).filter((p) => p !== EXTERNAL_PROVIDER))];
+        for (const pid of ids) {
+            const out = !(await providerSignedIn(pid));
+            if (out === signedOut.has(pid))
+                continue;
+            if (out)
+                signedOut.add(pid);
+            else
+                signedOut.delete(pid);
+            for (const a of store.agents())
+                if (a.providerId === pid)
+                    router.publishStatus(a.id);
+        }
+    })().catch((e) => { console.error("provider sign-in check failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => { checking = undefined; }));
+    const providerPoll = setInterval(() => { void checkProviders(); }, 3000);
+    providerPoll.unref();
+    const router = createRouter({ store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, reminders, control, activity, turns, providerSignedOut,
+        // V 1b (07.3): every grantable secret, opened as each turn starts; a vault error fails the turn rather than skip redaction.
+        redactionFor: (id) => vault?.redactionSecrets(id) ?? [],
+        containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
+    // Due reminders (spec 03.4): checked every 5 s against the server clock, and at once when a test moves the clock.
+    const fireDue = () => { if (control.paused())
+        return; try {
+        for (const r of reminders.due(clock.now()))
+            router.remind(r);
+    }
+    catch (e) {
+        console.error("reminders failed:", e instanceof Error ? e.message : "unknown error");
+    } };
+    const reminderTimer = setInterval(() => { fireDue(); try {
+        refreshRequests();
+    }
+    catch (e) {
+        console.error("requests check failed:", e instanceof Error ? e.message : "unknown error");
+    } try {
+        router.tick();
+    }
+    catch (e) {
+        console.error("limits check failed:", e instanceof Error ? e.message : "unknown error");
+    } }, 5000);
+    reminderTimer.unref();
+    fireDue(); // reminders that fell due while the server was down
+    router.recover(); // G4: turns a restart interrupted are retried (at most twice) or given up with a notice
+    const registry = createRouteRegistry();
+    for (const p of M1_ROUTES)
+        registry.register(p);
+    registry.register(LOCAL_SIGNIN);
+    registry.register(MINT_LINK);
+    if (opts.testLogin)
+        registry.register(TEST_LOGIN);
+    if (opts.testLogin && defaultFake)
+        for (const c of TEST_CONTROLS)
+            registry.register(c);
+    // Browser sign-ins, kept in the database by the sha256 of the cookie token, so a restart does not sign the owner out.
+    const sessions = openSqliteWebSessions(opts.dataDir, workspaceId);
+    sessions.purge(clock.now().getTime(), sessionIdleMs, sessionMaxMs);
+    const touchEvery = Math.min(60_000, Math.floor(sessionIdleMs / 100)); // "last used" is written at most this often
+    const hash = (t) => createHash("sha256").update(t).digest("hex");
+    // The operator's CLI token (spec 04 section 4): a file in the data folder, mode 600, new at every start.
+    mkdirSync(opts.dataDir, { recursive: true, mode: 0o700 });
+    const serviceToken = randomBytes(32).toString("base64url");
+    writeFileSync(join(opts.dataDir, "service-token"), serviceToken + "\n", { mode: 0o600 });
+    chmodSync(join(opts.dataDir, "service-token"), 0o600); // writeFileSync keeps the mode of an existing file
+    const signInTokens = new Map(); // sha256 of the token -> expiry (ms since epoch)
+    const streams = new Set();
+    const streamsByKey = new Map();
+    // A second guard for the 5-second bound: every open stream re-checks its sign-in every 2 seconds.
+    const streamCheck = setInterval(() => {
+        for (const [k, set] of streamsByKey) {
+            const s = sessions.get(k);
+            const p = s ? people.get(s.personId) : undefined;
+            if (!s || !p || p.state === "disabled")
+                for (const r of set) {
+                    r.end();
+                    r.destroy();
+                }
+        }
+    }, 2000);
+    streamCheck.unref();
+    // Owner stream `browser` events (B3): each browser's state, polled about every 2 s while any stream is open, sent on change.
+    const lastBrowser = new Map();
+    /** Who holds each browser, as last read from its sidecar; the live view lets input through only for "owner". */
+    const browserHolder = new Map();
+    /**
+     * Controlling or watching a browser (take, release, type, restart, screenshot, live) needs 2FA set up and passed, whether or not
+     * the gate requires it yet (QA on ca26f1b): the browser is signed in to the owner's sites. The one check for routes and upgrade.
+     */
+    /** Records the holder; when control leaves the owner, every open view lets go of the keys and buttons it let through. */
+    const setHolder = (agentId, holder) => {
+        const was = browserHolder.get(agentId);
+        browserHolder.set(agentId, holder);
+        if (was === "owner" && holder !== "owner")
+            for (const v of liveViews.values())
+                if (v.agentId === agentId)
+                    v.releaseKeys();
+    };
+    const browserTwoFactorOk = (s) => !!s && s.passed === true && twofa.enrolled();
+    const BROWSER_2FA = { error: "turn on two-step sign-in to control the browser", code: "2fa_required" };
+    const VAULT_2FA = { error: "turn on two-step sign-in to add or share passwords", code: "2fa_required" };
+    const noteBrowserState = (agentId, st) => {
+        const { running, ...state } = st;
+        if ((browserRunning.get(agentId) ?? false) !== running) {
+            browserRunning.set(agentId, running);
+            publishBrowserStatus(agentId);
+        }
+        setHolder(agentId, state.holder);
+        const j = JSON.stringify(state);
+        if (lastBrowser.get(agentId) === j)
+            return;
+        lastBrowser.set(agentId, j);
+        store.publishEvent({ type: "browser", agentId, state });
+    };
+    let browserPolling = false;
+    const browserPoll = setInterval(() => {
+        if (!browserAvailable || !opts.containers || streams.size === 0 || browserPolling)
+            return;
+        browserPolling = true;
+        void (async () => {
+            for (const a of store.agents()) {
+                if (!a.browser) {
+                    lastBrowser.delete(a.id);
+                    continue;
+                }
+                try {
+                    const st = browserStateOf(await opts.containers.browserControl(a.id, { cmd: "state" }, 5000).catch(() => undefined));
+                    if (st)
+                        noteBrowserState(a.id, st);
+                }
+                catch { /* a bad answer from one sidecar skips that agent only */ }
+            }
+        })().catch((e) => { console.error("browser state check failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => { browserPolling = false; });
+    }, 2000);
+    browserPoll.unref();
+    const webRoot = opts.webDir && existsSync(opts.webDir) ? realpathSync(opts.webDir) : undefined;
+    const baseHeaders = (res) => {
+        res.setHeader("Content-Security-Policy", CSP);
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader("Referrer-Policy", "no-referrer");
+        res.setHeader("X-Frame-Options", "DENY");
+        res.setHeader("Cache-Control", "no-store");
+    };
+    const send = (res, status, body) => {
+        if (body === undefined) {
+            res.writeHead(status, { "Content-Length": 0 });
+            res.end();
+            return;
+        }
+        const data = JSON.stringify(body);
+        res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Content-Length": Buffer.byteLength(data) });
+        res.end(data);
+    };
+    const SID = sessionCookieName(publicMode);
+    const cookieToken = (req) => readCookie(req.headers.cookie, SID);
+    const sessionOf = (req) => {
+        const t = cookieToken(req);
+        if (!t)
+            return undefined;
+        const key = hash(t);
+        const s = sessions.get(key);
+        if (!s)
+            return undefined;
+        const now = clock.now().getTime();
+        // Ends after the idle limit without use, or the absolute limit after sign-in, whichever comes first.
+        if (now - s.last > sessionIdleMs || now - s.created > sessionMaxMs) {
+            sessions.delete(key);
+            return undefined;
+        }
+        // A disabled or removed person has no session (spec 04 section 1).
+        const person = people.get(s.personId);
+        if (!person || person.state === "disabled") {
+            sessions.delete(key);
+            return undefined;
+        }
+        if (now - s.last >= touchEvery) {
+            sessions.touch(key, now);
+            people.seen(person.id, clock.now());
+        }
+        return { ...s, key, person };
+    };
+    /** The client address for the 2FA lockout: the socket's, or the trusted tunnel's header when one is configured. */
+    const clientAddress = (req) => {
+        const h = opts.clientAddressHeader ? req.headers[opts.clientAddressHeader.toLowerCase()] : undefined;
+        const v = typeof h === "string" ? h.split(",")[0].trim() : "";
+        return /^[0-9A-Fa-f:.]{2,45}$/.test(v) ? v : (req.socket.remoteAddress ?? "unknown");
+    };
+    // 2FA refusals are the contract's TwoFactorRefusal / TooManyAttempts shapes: the code alone, no text (spec 04 section 2).
+    const TWOFA_STATUS = { bad_code: 400, too_many_attempts: 429, not_enrolled: 409, already_enrolled: 409, "2fa_key_unavailable": 503 };
+    const twofaRefuse = (res, r) => {
+        if (r === "2fa_key_unavailable")
+            console.error("owner 2FA: the server key is missing or does not match the stored secret; run `orcie 2fa-reset` on this machine");
+        return send(res, TWOFA_STATUS[r], r === "too_many_attempts" ? { error: r, retryAfter: 900 } : { error: r });
+    };
+    /** A new cookie and CSRF token for this browser; the old cookie stops working (spec 04 section 2). */
+    const rotate = (res, oldKey, passed) => {
+        sessions.delete(oldKey);
+        const sid = randomBytes(32).toString("base64url");
+        addSession(sid, randomBytes(24).toString("base64url"), passed);
+        res.setHeader("Set-Cookie", `${SID}=${sid}; ${cookieAttrs}`);
+        const newKey = hash(sid);
+        for (const f of flows.values())
+            if (f.sessionKey === oldKey)
+                f.sessionKey = newKey; // an open Google link goes with the browser
+        return newKey;
+    };
+    /** A small body read whole, refused past `max` bytes without reading the rest (D59: a pasted token). */
+    const readCapped = (req, max) => new Promise((done) => {
+        if (!/^application\/json(\s*;|$)/i.test(req.headers["content-type"] ?? "")) {
+            req.resume();
+            return done({ ok: false, tooLarge: false });
+        }
+        const declared = Number(req.headers["content-length"] ?? "0");
+        if (declared > max) {
+            req.pause();
+            return done({ ok: false, tooLarge: true });
+        }
+        const chunks = [];
+        let size = 0;
+        let settled = false;
+        req.on("data", (c) => {
+            if (settled)
+                return;
+            size += c.length;
+            if (size > max) {
+                settled = true;
+                req.pause();
+                done({ ok: false, tooLarge: true });
+            }
+            else
+                chunks.push(c);
+        });
+        req.on("end", () => { if (!settled) {
+            settled = true;
+            done({ ok: true, text: Buffer.concat(chunks).toString("utf8") });
+        } });
+        req.on("error", () => { if (!settled) {
+            settled = true;
+            done({ ok: false, tooLarge: false });
+        } });
+    });
+    const sameToken = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+    const readJson = (req) => new Promise((done) => {
+        if (!/^application\/json(\s*;|$)/i.test(req.headers["content-type"] ?? "")) {
+            req.resume();
+            return done({ ok: false, status: 415 });
+        }
+        const chunks = [];
+        let size = 0;
+        req.on("data", (c) => {
+            size += c.length;
+            if (size > BODY_LIMIT) {
+                req.destroy();
+                done({ ok: false, status: 413 });
+            }
+            else
+                chunks.push(c);
+        });
+        req.on("end", () => {
+            try {
+                done({ ok: true, value: JSON.parse(Buffer.concat(chunks).toString("utf8")) });
+            }
+            catch {
+                done({ ok: false, status: 400 });
+            }
+        });
+        req.on("error", () => done({ ok: false, status: 400 }));
+    });
+    const notFound = (res) => send(res, 404, { error: "not_found" });
+    function serveStatic(req, res, path) {
+        if (!webRoot || (req.method !== "GET" && req.method !== "HEAD"))
+            return notFound(res);
+        let file;
+        if (isSafeStaticPath(path)) {
+            const candidate = resolve(join(webRoot, decodeURIComponent(path)));
+            if (candidate.startsWith(webRoot + sep) && existsSync(candidate) && statSync(candidate).isFile()) {
+                const real = realpathSync(candidate);
+                if (real.startsWith(webRoot + sep))
+                    file = real;
+            }
+        }
+        // Unknown non-API paths get the same shell for every id, so ids are not revealed.
+        file ??= join(webRoot, "index.html");
+        if (!existsSync(file))
+            return notFound(res);
+        const data = readFileSync(file);
+        res.writeHead(200, { "Content-Type": MIME[extname(file)] ?? "application/octet-stream", "Content-Length": data.length });
+        res.end(req.method === "HEAD" ? undefined : data);
+    }
+    function sse(req, res, sessionKey, person) {
+        res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
+        res.write(": ok\n\n");
+        // A member sees only what is granted to them; grants come in L2.3, so for now a member is granted nothing.
+        const viewer = person.role === "owner" ? OWNER_VIEWER : { role: "member", canSeeConversation: () => false, sharesAgent: () => false };
+        if (!streamsByKey.has(sessionKey))
+            streamsByKey.set(sessionKey, new Set());
+        streamsByKey.get(sessionKey).add(res);
+        // Every event passes canSend, on the live path and on replay, before it is written to this stream.
+        const send1 = (id, json) => {
+            let ev;
+            try {
+                ev = JSON.parse(json);
+            }
+            catch {
+                return;
+            }
+            if (typeof ev !== "object" || ev === null)
+                return;
+            const out = eventForViewer(viewer, ev);
+            if (out)
+                res.write(frame(id, out === ev ? json : JSON.stringify(out)));
+        };
+        const frame = (id, json) => `id: ${id}\ndata: ${json}\n\n`;
+        const lastRaw = req.headers["last-event-id"];
+        const last = typeof lastRaw === "string" && /^\d{1,15}$/.test(lastRaw) ? Number(lastRaw) : undefined;
+        let live = true;
+        const queue = [];
+        const off = store.onEvent((id, json) => { if (live)
+            send1(id, json);
+        else
+            queue.push([id, json]); });
+        live = false;
+        const max = store.maxEventId();
+        if (last !== undefined) {
+            const tooNew = last > max;
+            const tooOld = max > 0 && last < store.minEventId() - 1 && max - last > REPLAY_WINDOW;
+            if (tooNew || tooOld) {
+                res.write(frame(max, JSON.stringify({ id: max, type: "resync" })));
+            }
+            else {
+                let cursor = last;
+                for (;;) {
+                    const batch = store.eventsAfter(cursor, 200);
+                    if (batch.length === 0)
+                        break;
+                    for (const e of batch) {
+                        send1(e.id, e.json);
+                        cursor = e.id;
+                    }
+                }
+                for (const [id, json] of queue)
+                    if (id > cursor)
+                        send1(id, json);
+            }
+        }
+        queue.length = 0;
+        live = true;
+        streams.add(res);
+        // The response's close is the connection going away; the request's close fires as soon as its (empty) body is read.
+        res.on("close", () => { off(); streams.delete(res); streamsByKey.get(sessionKey)?.delete(res); if (streamsByKey.get(sessionKey)?.size === 0)
+            streamsByKey.delete(sessionKey); });
+    }
+    const addSession = (sid, csrf, passed = false, personId = OWNER_ID) => {
+        const now = clock.now().getTime();
+        sessions.add(hash(sid), { csrf, created: now, last: now, passed, personId, publicId: randomBytes(16).toString("base64url") }, MAX_SESSIONS);
+    };
+    /** The owner's open live browser views (B3), by session key and agent id. */
+    const liveViews = new Map();
+    /** Ends sign-ins and cuts their live streams at once (spec 04 section 1: within 5 seconds; this is immediate). */
+    const cutStreams = (keys) => {
+        for (const k of keys)
+            for (const r of streamsByKey.get(k) ?? []) {
+                r.end();
+                r.destroy();
+            }
+        // ...and the live browser views of those sign-ins (B3).
+        for (const [vk, v] of liveViews)
+            if (keys.includes(vk.slice(0, vk.indexOf("\u0000"))))
+                v.ws.close(1008);
+    };
+    const mintSignInLink = () => {
+        const now = clock.now().getTime();
+        for (const [k, exp] of signInTokens)
+            if (exp < now)
+                signInTokens.delete(k);
+        while (signInTokens.size >= MAX_PENDING_LINKS)
+            signInTokens.delete(signInTokens.keys().next().value);
+        const token = randomBytes(32).toString("base64url");
+        signInTokens.set(hash(token), clock.now().getTime() + SIGNIN_TTL_MS);
+        return `http://${linkHost()}/api/local-signin?token=${token}`;
+    };
+    let linkHost = () => "127.0.0.1";
+    const server = createServer(async (req, res) => {
+        baseHeaders(res);
+        try {
+            const target = req.url ?? "";
+            const hostHeader = req.headers.host ?? "";
+            if (!target.startsWith("/") || target.startsWith("//") || !LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, "")))
+                return send(res, 421, { error: "bad_host" });
+            // The path used for the policy lookup is the exact path used for dispatch. URL.pathname would
+            // normalise dot segments and route a request differently from how its access was decided.
+            const q = target.indexOf("?");
+            const path = q === -1 ? target : target.slice(0, q);
+            const url = { searchParams: new URLSearchParams(q === -1 ? "" : target.slice(q + 1)) };
+            const method = (req.method ?? "GET");
+            if (!path.startsWith("/api/") && path !== "/api")
+                return serveStatic(req, res, path);
+            const origin = req.headers.origin;
+            if (origin !== undefined && origin !== `http://${hostHeader}`)
+                return send(res, 403, { error: "bad_origin" });
+            const hit = registry.lookup(method, path);
+            const session = sessionOf(req);
+            // Who reads a response: `tainted` and other owner-only fields are dropped for anyone else (spec 04 section 5).
+            const reqViewer = () => (session?.person.role === "owner" ? OWNER_VIEWER : { role: "member", canSeeConversation: () => false, sharesAgent: () => false });
+            // The 2FA gate (spec 04 section 2): a session that must pass the second factor and has not gets only the refusal, on
+            // every owner or viewer route and on unknown ones, before anything else is looked at. Session, sign-out and the 2FA
+            // routes stay open; routes that never use a session (health, local sign-in, test controls) are not affected.
+            // People who are not the owner (spec 04 sections 1 and 3, L2.2). Pending: only their session, sign-out and the public
+            // routes. Approved members: no grants exist before L2.3, so the event stream (filtered to nothing) and an empty
+            // conversation list; every other route looks like it does not exist.
+            if (session && session.person.role !== "owner") {
+                const open = !!hit && (hit.policy.access === "public" || hit.policy.access === "health" || (hit.policy.access === "session"
+                    && !hit.policy.pattern.startsWith("/api/2fa")));
+                if (!open) {
+                    if (session.person.state === "pending") {
+                        req.resume();
+                        return send(res, 403, { error: "pending" });
+                    }
+                    const memberOk = hit && method === "GET" && (hit.policy.pattern === "/api/events" || hit.policy.pattern === "/api/conversations");
+                    if (!memberOk) {
+                        req.resume();
+                        return send(res, 404, { error: "not_found" });
+                    }
+                    if (hit.policy.pattern === "/api/conversations")
+                        return send(res, 200, { conversations: [] });
+                    return sse(req, res, session.key, session.person);
+                }
+            }
+            if (session && session.person.role === "owner" && !session.passed && twofa.required() && (!hit || hit.policy.access === "owner" || hit.policy.access === "viewer")) {
+                req.resume();
+                return send(res, 403, { error: "2fa_required" });
+            }
+            if (!hit)
+                return session ? notFound(res) : send(res, 401);
+            const local = isLocalRequest({
+                remoteAddress: req.socket.remoteAddress, host: hostHeader, headers: req.headers,
+                rawHeaders: req.rawHeaders, requestTarget: target,
+            });
+            const { access } = hit.policy;
+            if (access !== "health" && access !== "public") {
+                const allowed = access === "local" ? local || (!!session && session.person.role === "owner") : !!session;
+                if (!allowed)
+                    return send(res, 401);
+            }
+            if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy !== MINT_LINK && !TEST_CONTROLS.includes(hit.policy) && !(method === "POST" && hit.policy.pattern === "/api/2fa/reset")) {
+                const tok = req.headers["x-csrf-token"];
+                if (!session || typeof tok !== "string" || !sameToken(tok, session.csrf))
+                    return send(res, 403, { error: "csrf" });
+            }
+            const key = `${method} ${hit.policy.pattern}`;
+            const id = hit.params["id"];
+            if (id !== undefined && !isValidId(id))
+                return notFound(res);
+            switch (key) {
+                case "GET /api/health": return send(res, 200, { ok: true });
+                case "GET /api/status": return send(res, 200, { version: process.env["ORCIE_VERSION"] ?? "0.0.0", build: process.env["ORCIE_BUILD"] ?? "dev" });
+                case "GET /api/local-signin": {
+                    // Local requests only; a session cookie alone is not enough. Wrong, expired and reused tokens look the same.
+                    if (!local)
+                        return send(res, 401);
+                    const token = url.searchParams.get("token") ?? "";
+                    const key = hash(token);
+                    const expiry = signInTokens.get(key);
+                    if (token === "" || expiry === undefined || expiry < clock.now().getTime())
+                        return send(res, 401);
+                    signInTokens.delete(key);
+                    const sid = randomBytes(32).toString("base64url");
+                    addSession(sid, randomBytes(24).toString("base64url"));
+                    res.writeHead(303, { Location: "/", "Set-Cookie": `${SID}=${sid}; ${cookieAttrs}`, "Content-Length": 0 });
+                    return res.end();
+                }
+                case "POST /api/local-signin/new": {
+                    // Service token plus a local request. A session cookie alone is not enough.
+                    const auth = req.headers.authorization ?? "";
+                    const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+                    if (!local || !given || !sameToken(given, serviceToken))
+                        return send(res, 401);
+                    req.resume();
+                    return send(res, 200, { link: mintSignInLink() });
+                }
+                case "POST /api/test/peers/reconnect": {
+                    // Test-only (ORCIE_TEST_LOGIN=1): run the 30-second peer redial now, since moving the test clock does not.
+                    const auth = req.headers.authorization ?? "";
+                    const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+                    req.resume();
+                    if (!local || !given || !sameToken(given, serviceToken) || !opts.testLogin)
+                        return send(res, 401);
+                    await peers.reconnectNow();
+                    return send(res, 200, { ok: true });
+                }
+                case "GET /api/test/turns":
+                case "POST /api/test/script":
+                case "POST /api/test/block":
+                case "POST /api/test/release":
+                case "POST /api/test/reset":
+                case "POST /api/test/clock":
+                case "POST /api/test/provider-login":
+                case "POST /api/test/seed-agent": {
+                    const auth = req.headers.authorization ?? "";
+                    const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+                    if (!local || !given || !sameToken(given, serviceToken) || !defaultFake) {
+                        req.resume();
+                        return send(res, 401);
+                    }
+                    if (key === "GET /api/test/turns") {
+                        return send(res, 200, { turns: defaultFake.turns.map((t) => ({
+                                agentId: t.agentId, model: t.model, prompt: t.prompt, system: t.system ?? "", sessionIn: t.sessionRef?.value ?? null, sessionOut: t.sessionOut, toolResults: t.toolResults,
+                            })) });
+                    }
+                    if (key === "POST /api/test/script") {
+                        const body = await readJson(req);
+                        if (!body.ok)
+                            return send(res, body.status, { error: "bad_body" });
+                        const b = body.value;
+                        const r = b && typeof b === "object" ? b["replies"] : undefined;
+                        const okText = (x) => typeof x === "string" && x.length >= 1 && x.length <= 8000;
+                        const okCall = (c) => typeof c === "object" && c !== null && !Array.isArray(c) && ["args,name", "args,hold,name"].includes(Object.keys(c).sort().join()) && (c.hold ?? true) === true
+                            && typeof c.name === "string" && /^(?:[a-z_]{1,40}|WebSearch|WebFetch)$/.test(c.name)
+                            && typeof c.args === "object" && c.args !== null && !Array.isArray(c.args);
+                        const okFail = (x) => typeof x === "object" && x !== null && !Array.isArray(x) && Object.keys(x).join() === "fail" && ["model_not_found", "transient"].includes(x.fail);
+                        const okReply = (x) => okText(x) || okFail(x) || (typeof x === "object" && x !== null && !Array.isArray(x)
+                            && Object.keys(x).every((k) => k === "text" || k === "tools") && (x.text === undefined || okText(x.text))
+                            && Array.isArray(x.tools) && x.tools.length >= 1 && x.tools.length <= 5 && x.tools.every(okCall));
+                        if (!b || Object.keys(b).join() !== "replies" || !Array.isArray(r) || r.length > 20 || !r.every(okReply)) {
+                            return send(res, 400, { error: "replies must be up to 20 entries: a string, { fail: model_not_found | transient }, or { text?, tools: [{ name, args, hold? }] } with 1 to 5 calls" });
+                        }
+                        defaultFake.script(r);
+                        return send(res, 200, { queued: r.length });
+                    }
+                    // P0: signs the default fake provider out or in, so e2e can see provider_signed_out appear and clear.
+                    if (key === "POST /api/test/provider-login") {
+                        const body = await readJson(req);
+                        if (!body.ok)
+                            return send(res, body.status, { error: "bad_body" });
+                        const b = body.value;
+                        if (!b || typeof b !== "object" || Object.keys(b).join() !== "signedIn" || typeof b["signedIn"] !== "boolean")
+                            return send(res, 400, { error: "send {signedIn: boolean}" });
+                        defaultFake.login = b["signedIn"] ? "ok" : "missing";
+                        await checkProviders();
+                        return send(res, 200, { signedIn: b["signedIn"] });
+                    }
+                    // Test-only: an agent on a shipped provider that isn't signed in on this test server (lead: seed a Claude agent rather
+                    // than fake a Claude sign-in). Its turns are refused as provider_signed_out; e2e uses it for screens that only store.
+                    if (key === "POST /api/test/seed-agent") {
+                        const body = await readJson(req);
+                        if (!body.ok)
+                            return send(res, body.status, { error: "bad_body" });
+                        const b = body.value;
+                        const name = b?.["name"], providerId = b?.["providerId"], model = b?.["model"];
+                        if (!b || Object.keys(b).sort().join() !== "model,name,providerId" || typeof name !== "string" || !AGENT_NAME_PATTERN.test(name)
+                            || typeof providerId !== "string" || !PROVIDERS[providerId] || typeof model !== "string" || !PROVIDERS[providerId].models.includes(model)) {
+                            return send(res, 400, { error: "send {name, providerId, model}: a shipped provider and one of its models" });
+                        }
+                        if (store.agents().some((a) => a.name.toLowerCase() === name.toLowerCase()))
+                            return send(res, 409, { error: "name_taken", code: "name_taken" });
+                        const created = store.createAgent({ name, providerId, model });
+                        return send(res, 201, agentView(created));
+                    }
+                    if (key === "POST /api/test/clock") {
+                        const body = await readJson(req);
+                        if (!body.ok)
+                            return send(res, body.status, { error: "bad_body" });
+                        const b = body.value;
+                        const ms = b && typeof b === "object" ? b["advanceMs"] : undefined;
+                        if (!b || Object.keys(b).join() !== "advanceMs" || typeof ms !== "number" || !Number.isInteger(ms) || ms < 0 || ms > 366 * 24 * 3600_000) {
+                            return send(res, 400, { error: "advanceMs must be an integer from 0 to 366 days" });
+                        }
+                        clockOffsetMs += ms;
+                        fireDue();
+                        return send(res, 200, { now: clock.now().toISOString() });
+                    }
+                    req.resume();
+                    if (key === "POST /api/test/block")
+                        defaultFake.blockNext();
+                    else if (key === "POST /api/test/release")
+                        defaultFake.release();
+                    else {
+                        defaultFake.reset();
+                        await checkProviders();
+                    }
+                    return send(res, 200, { ok: true });
+                }
+                case "POST /api/test/login": {
+                    // A local request is not enough (a container could forge the Host header): the caller must also hold the one-time
+                    // secret the server wrote at start, in a mode-600 file only the owner's own tools read (D31).
+                    const auth = req.headers.authorization ?? "";
+                    const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+                    if (!local || !given || !sameToken(given, serviceToken)) {
+                        req.resume();
+                        return send(res, 401);
+                    }
+                    const body = await readJson(req);
+                    if (!body.ok)
+                        return send(res, body.status, { error: "bad_body" });
+                    const b = body.value;
+                    const asOwner = !!b && typeof b === "object" && Object.keys(b).join() === "as" && b["as"] === "owner";
+                    const asPerson = !!b && typeof b === "object" && Object.keys(b).sort().join() === "as,email" && b["as"] === "person" && typeof b["email"] === "string" && /^[^\s@]{1,64}@[^\s@]{1,190}$/.test(b["email"]);
+                    if (!asOwner && !asPerson)
+                        return send(res, 400, { error: "only {\"as\":\"owner\"} or {\"as\":\"person\",\"email\"} is supported" });
+                    let personId = OWNER_ID;
+                    if (asPerson) {
+                        // Stands in for a Google sign-in by someone who is not the owner: the same person on every call with that email.
+                        const email = b["email"].toLowerCase();
+                        const found = people.list().find((p) => p.role !== "owner" && p.email === email) ?? people.create({ displayName: email.split("@")[0], email, googleSub: null }, clock.now());
+                        if (found.state === "disabled")
+                            return send(res, 403, { error: "disabled" });
+                        personId = found.id;
+                    }
+                    const token = randomBytes(32).toString("base64url");
+                    addSession(token, randomBytes(24).toString("base64url"), false, personId);
+                    res.setHeader("Set-Cookie", `${SID}=${token}; ${cookieAttrs}`);
+                    return send(res, 200, { ok: true });
+                }
+                case "GET /api/auth/methods": return send(res, 200, { google: googleConfigured() });
+                case "GET /api/auth/google/start":
+                case "GET /api/auth/google/link": {
+                    req.resume();
+                    const client = googleClient();
+                    const redirect = (where) => { res.writeHead(302, { Location: where, "Content-Length": 0 }); return res.end(); };
+                    const linking = key === "GET /api/auth/google/link";
+                    const client0 = clientAddress(req);
+                    if (!linking && limited(`start:${client0}`, 10, 5 * 60_000, true))
+                        return redirect("/?signin=rate_limited");
+                    if (!client)
+                        return redirect(linking ? "/settings?link=failed" : "/?signin=failed");
+                    const redirectUri = `http://${linkHost()}/api/auth/google/callback`;
+                    if (linking) {
+                        // Tied to this owner session, which must complete the link itself after the callback (QA, lead).
+                        const { state, flow } = newFlow({ kind: "link", sessionKey: session.key, redirectUri });
+                        audit.record({ kind: "google.link_started", detail: "" }, clock.now());
+                        return redirect(idp.authorizeUrl({ clientId: client.clientId, redirectUri, state, nonce: flow.nonce, codeChallenge: pkceChallenge(flow.verifier) }));
+                    }
+                    const pre = randomBytes(24).toString("base64url");
+                    const { state, flow } = newFlow({ kind: "signin", preHash: hash(pre), redirectUri });
+                    res.setHeader("Set-Cookie", preSigninCookie({ publicMode: publicMode, value: pre, maxAgeSec: FLOW_MS / 1000 }));
+                    return redirect(idp.authorizeUrl({ clientId: client.clientId, redirectUri, state, nonce: flow.nonce, codeChallenge: pkceChallenge(flow.verifier) }));
+                }
+                case "GET /api/auth/google/callback": {
+                    req.resume();
+                    const client0 = clientAddress(req);
+                    const clearPre = `${preSigninCookieName(publicMode)}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${publicMode ? "; Secure" : ""}`;
+                    // Always "/" (or the settings page for a link), with a code from a fixed list: nothing from the request goes in.
+                    const land = (where, extra = []) => { res.writeHead(302, { Location: where, "Set-Cookie": [clearPre, ...extra], "Content-Length": 0 }); return res.end(); };
+                    // A failure counts toward the client limit only once the callback has shown it belongs to this browser's own flow
+                    // (its state, and for a sign-in its pre-sign-in cookie). Junk callbacks cost nothing (no call to Google) and must not
+                    // let anyone lock everyone out: locally, and behind a tunnel, all browsers share one client address (QA).
+                    let owned = false;
+                    const fail = (why, email) => {
+                        audit.record({ kind: "google.signin_failed", detail: why }, clock.now());
+                        if (owned)
+                            limited(`fail:${client0}`, 5, 15 * 60_000, true);
+                        if (email)
+                            limited(`failmail:${email}`, 5, 15 * 60_000, true);
+                        return land("/?signin=failed");
+                    };
+                    if (limited(`fail:${client0}`, 5, 15 * 60_000, false))
+                        return land("/?signin=rate_limited");
+                    const state = url.searchParams.get("state") ?? "", code = url.searchParams.get("code") ?? "";
+                    const flow = flows.get(state);
+                    if (!flow || flow.used || clock.now().getTime() - flow.created > FLOW_MS || !code)
+                        return fail("unknown, used or expired state");
+                    flow.used = true;
+                    if (flow.kind === "signin") {
+                        const pre = readCookie(req.headers.cookie, preSigninCookieName(publicMode));
+                        if (!pre || !flow.preHash || !sameToken(hash(pre), flow.preHash))
+                            return fail("the sign-in was started in another browser");
+                    }
+                    owned = true;
+                    const client = googleClient();
+                    if (!client)
+                        return fail("sign-in is not configured");
+                    let claims;
+                    try {
+                        const token = await idp.exchange({ code, codeVerifier: flow.verifier, clientId: client.clientId, clientSecret: client.clientSecret, redirectUri: flow.redirectUri });
+                        claims = await verifyIdToken(idp, token, { clientId: client.clientId, nonce: flow.nonce, now: clock.now() });
+                    }
+                    catch {
+                        claims = undefined;
+                    }
+                    if (!claims)
+                        return fail("the code or the ID token did not check out");
+                    if (!claims.emailVerified)
+                        return fail("the email is not verified", claims.email);
+                    if (limited(`failmail:${claims.email}`, 5, 15 * 60_000, false))
+                        return land("/?signin=rate_limited");
+                    if (flow.kind === "link") {
+                        // Recorded only; the owner's own tab completes it with a same-site POST from the session that started it.
+                        flow.result = { sub: claims.sub, email: claims.email };
+                        res.writeHead(302, { Location: "/settings?link=pending", "Content-Length": 0 });
+                        return res.end();
+                    }
+                    let person = people.bySub(claims.sub);
+                    if (!person) {
+                        const owner = people.get(OWNER_ID);
+                        const ownerEmail = opts.ownerEmail?.trim().toLowerCase();
+                        if (ownerEmail && claims.email === ownerEmail) {
+                            // One owner record: the pre-seeded email binds once; another account with that email is refused.
+                            if (owner.googleSub)
+                                return fail("another Google account with the owner's email", claims.email);
+                            people.setSub(OWNER_ID, claims.sub, claims.email);
+                            audit.record({ kind: "google.owner_bound", detail: "by the configured owner email" }, clock.now());
+                            person = people.get(OWNER_ID);
+                        }
+                        else {
+                            person = people.create({ displayName: claims.name, email: claims.email, googleSub: claims.sub }, clock.now());
+                            audit.record({ kind: "person.signed_up", detail: person.id }, clock.now());
+                        }
+                    }
+                    if (person.state === "disabled") {
+                        audit.record({ kind: "google.signin_refused", detail: `${person.id} is disabled` }, clock.now());
+                        return land("/?signin=disabled");
+                    }
+                    const sid = randomBytes(32).toString("base64url");
+                    addSession(sid, randomBytes(24).toString("base64url"), false, person.id);
+                    audit.record({ kind: "person.signed_in", detail: `${person.id} with Google` }, clock.now());
+                    return land("/", [`${SID}=${sid}; ${cookieAttrs}`]);
+                }
+                case "POST /api/auth/google/link/complete": {
+                    req.resume();
+                    let match;
+                    for (const f of flows.values())
+                        if (f.kind === "link" && f.sessionKey === session.key && f.result && !f.done && clock.now().getTime() - f.created <= FLOW_MS)
+                            match = f;
+                    if (!match) {
+                        audit.record({ kind: "google.link_refused", detail: "no finished link flow for this session" }, clock.now());
+                        return send(res, 404, { error: "not_found" });
+                    }
+                    match.done = true;
+                    const other = people.bySub(match.result.sub);
+                    if (other && other.id !== OWNER_ID) {
+                        audit.record({ kind: "google.link_refused", detail: "that Google account belongs to another person" }, clock.now());
+                        return send(res, 400, { error: "bad_request" });
+                    }
+                    people.setSub(OWNER_ID, match.result.sub, match.result.email);
+                    audit.record({ kind: "google.linked", detail: "owner" }, clock.now());
+                    return send(res, 204);
+                }
+                case "POST /api/auth/google/unlink": {
+                    req.resume();
+                    people.setSub(OWNER_ID, null);
+                    audit.record({ kind: "google.unlinked", detail: "owner" }, clock.now());
+                    return send(res, 204);
+                }
+                case "GET /api/settings/google": {
+                    const id = credentials.get("signin", "google-client-id");
+                    return send(res, 200, { configured: googleConfigured(), ...(id ? { clientId: id } : {}), redirectUri: `http://${linkHost()}/api/auth/google/callback` });
+                }
+                case "PUT /api/settings/google": {
+                    const body = await readJson(req);
+                    const b = body.ok ? body.value : undefined;
+                    const ok = b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).sort().join() === "clientId,clientSecret"
+                        && typeof b["clientId"] === "string" && /^[A-Za-z0-9._-]{8,200}$/.test(b["clientId"])
+                        && typeof b["clientSecret"] === "string" && /^[A-Za-z0-9._~-]{8,200}$/.test(b["clientSecret"]);
+                    if (!ok)
+                        return send(res, 400, { error: "bad_request" });
+                    credentials.put("signin", "google-client-id", b["clientId"]);
+                    credentials.put("signin", "google-client-secret", b["clientSecret"]);
+                    audit.record({ kind: "settings.google_client", detail: "set" }, clock.now());
+                    return send(res, 200, { configured: true, clientId: b["clientId"], redirectUri: `http://${linkHost()}/api/auth/google/callback` });
+                }
+                case "GET /api/people": {
+                    const list = people.list().map((p) => ({
+                        id: p.id, displayName: p.displayName, email: p.email, state: p.state, role: p.role, createdAt: p.createdAt,
+                        ...(p.lastSeenAt ? { lastSeenAt: p.lastSeenAt } : {}), googleLinked: p.googleSub !== null,
+                    }));
+                    return send(res, 200, { people: list });
+                }
+                case "PATCH /api/people/:id": {
+                    const body = await readJson(req);
+                    const b = body.ok ? body.value : undefined;
+                    if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "state" || (b["state"] !== "approved" && b["state"] !== "disabled"))
+                        return send(res, 400, { error: "bad_request" });
+                    const person = people.get(id);
+                    if (!person)
+                        return send(res, 404, { error: "not_found" });
+                    if (person.role === "owner")
+                        return send(res, 409, { error: "owner_record" });
+                    people.setState(person.id, b["state"]);
+                    audit.record({ kind: "person.state", detail: `${person.id}: ${person.state} -> ${b["state"]}` }, clock.now());
+                    if (b["state"] === "disabled")
+                        cutStreams(sessions.deletePerson(person.id));
+                    const p = people.get(person.id);
+                    return send(res, 200, { id: p.id, displayName: p.displayName, email: p.email, state: p.state, role: p.role, createdAt: p.createdAt, ...(p.lastSeenAt ? { lastSeenAt: p.lastSeenAt } : {}), googleLinked: p.googleSub !== null });
+                }
+                case "GET /api/sessions":
+                    return send(res, 200, { sessions: sessions.list().map((r) => ({
+                            id: r.publicId, personId: r.personId, createdAt: new Date(r.created).toISOString(), lastUsedAt: new Date(r.last).toISOString(),
+                            current: r.keyHash === session.key, secondFactorPassed: r.passed,
+                        })) });
+                case "POST /api/sessions/:id/revoke": {
+                    req.resume();
+                    const r = /^[A-Za-z0-9_-]{16,64}$/.test(id) ? sessions.byPublicId(id) : undefined;
+                    if (!r)
+                        return send(res, 404, { error: "not_found" });
+                    sessions.delete(r.keyHash);
+                    cutStreams([r.keyHash]);
+                    audit.record({ kind: "session.revoked", detail: r.personId }, clock.now());
+                    if (r.keyHash === session.key)
+                        res.setHeader("Set-Cookie", `${SID}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
+                    return send(res, 204);
+                }
+                case "GET /api/test/google/authorize": {
+                    // The test stand-in for the user at Google (ORCIE_TEST_LOGIN=1 only, local, service token). The real checks run after it.
+                    const auth = req.headers.authorization ?? "";
+                    const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+                    if (!fakeIdp || !local || !given || !sameToken(given, serviceToken))
+                        return send(res, 401);
+                    const state = url.searchParams.get("state") ?? "", sub = url.searchParams.get("sub") ?? "", email = (url.searchParams.get("email") ?? "").toLowerCase();
+                    const flow = flows.get(state);
+                    if (!flow || !/^[A-Za-z0-9_-]{1,255}$/.test(sub) || !email.includes("@"))
+                        return send(res, 400, { error: "bad_request" });
+                    const code = fakeIdp.issue({ clientId: googleClient().clientId, redirectUri: flow.redirectUri, challenge: pkceChallenge(flow.verifier), nonce: flow.nonce, sub, email, verified: url.searchParams.get("verified") !== "false", ...(url.searchParams.get("name") ? { name: url.searchParams.get("name") } : {}) });
+                    return send(res, 200, { callback: `/api/auth/google/callback?${new URLSearchParams({ code, state })}` });
+                }
+                case "GET /api/session": {
+                    const me = session.person;
+                    const isOwner = me.role === "owner";
+                    const required = isOwner && twofa.required(); // 2FA is the owner's (spec 04 section 2)
+                    const body = {
+                        personId: me.id, displayName: me.displayName, role: me.role, csrfToken: session.csrf,
+                        secondFactorPassed: !isOwner || session.passed || !required, secondFactorRequired: required, secondFactorEnrolled: isOwner && twofa.enrolled(),
+                        personState: me.state,
+                        // Route groups served here. The page calls one only when its flag is on (no 501s at start-up).
+                        features: { requests: true, files: true, browser: browserAvailable && !!opts.containers }, // the same pair the browser routes check
+                    };
+                    return send(res, 200, body);
+                }
+                case "GET /api/2fa": return send(res, 200, { recoveryCodesLeft: twofa.recoveryCodesLeft() });
+                case "POST /api/2fa/enroll": {
+                    const body = await readJson(req);
+                    if (!body.ok || typeof body.value !== "object" || body.value === null || Array.isArray(body.value) || Object.keys(body.value).length > 0)
+                        return twofaRefuse(res, "bad_code");
+                    const r = twofa.enroll();
+                    return r.ok ? send(res, 200, { secret: r.secret, otpauthUri: r.otpauthUri }) : twofaRefuse(res, r.refusal);
+                }
+                case "POST /api/2fa/confirm":
+                case "POST /api/2fa/verify": {
+                    const body = await readJson(req);
+                    const scopes = { session: session.key, client: clientAddress(req) };
+                    const value = body.ok ? body.value : undefined;
+                    if (key === "POST /api/2fa/confirm") {
+                        const b = value;
+                        const code = b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).join() === "code" ? b["code"] : undefined;
+                        const r = twofa.confirm(code, scopes);
+                        if (!r.ok)
+                            return twofaRefuse(res, r.refusal);
+                        const kept = rotate(res, session.key, true);
+                        sessions.deleteOthers(kept, false); // enrolling signs out every other session
+                        return send(res, 200, { recoveryCodes: r.recoveryCodes });
+                    }
+                    const r = twofa.verify(value, scopes);
+                    if (!r.ok)
+                        return twofaRefuse(res, r.refusal);
+                    const kept = rotate(res, session.key, true);
+                    sessions.deleteOthers(kept, true); // other devices that already passed stay signed in
+                    return send(res, 204);
+                }
+                case "POST /api/2fa/reset": {
+                    // `orcie 2fa-reset` (lost phone): a local request with the service token. Signs the owner out everywhere.
+                    const auth = req.headers.authorization ?? "";
+                    const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+                    req.resume();
+                    if (!local || !given || !sameToken(given, serviceToken))
+                        return send(res, 401);
+                    twofa.reset();
+                    sessions.deleteOthers("", false);
+                    return send(res, 204);
+                }
+                case "POST /api/session/logout": {
+                    const t = cookieToken(req);
+                    if (t) {
+                        sessions.delete(hash(t));
+                        cutStreams([hash(t)]);
+                    } // its streams and live views end now, not at the next check
+                    res.setHeader("Set-Cookie", `${SID}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
+                    return send(res, 204);
+                }
+                case "GET /api/events": return sse(req, res, session.key, session.person);
+                case "GET /api/conversations": return send(res, 200, { conversations: store.conversations() });
+                case "GET /api/conversations/:id": {
+                    const c = store.conversation(id);
+                    return c ? send(res, 200, c) : notFound(res);
+                }
+                case "GET /api/conversations/:id/messages": {
+                    const before = url.searchParams.get("before");
+                    const limit = url.searchParams.get("limit");
+                    const msgs = store.messages(id, {
+                        topOnly: url.searchParams.get("topOnly") === "1",
+                        ...(before && isValidSeq(Number(before)) ? { before: Number(before) } : {}),
+                        ...(limit && /^\d{1,3}$/.test(limit) ? { limit: Number(limit) } : {}),
+                    });
+                    if (!msgs)
+                        return notFound(res);
+                    store.markRead(id);
+                    return send(res, 200, { messages: msgs.map((m) => messageForViewer(reqViewer(), m)) });
+                }
+                case "POST /api/conversations/:id/messages": {
+                    const body = await readJson(req);
+                    if (!body.ok)
+                        return send(res, body.status, { error: "bad_body" });
+                    const parsed = parsePostBody(body.value);
+                    if (!parsed.ok)
+                        return send(res, 400, { error: parsed.error, ...(parsed.code ? { code: parsed.code } : {}) });
+                    if (store.conversation(id)?.archived)
+                        return send(res, 409, { error: "this room is archived", code: "archived" });
+                    const r = store.append({
+                        conversationId: id, senderId: "owner", senderName: "Owner", senderRole: "owner",
+                        text: parsed.value.text, clientMessageId: parsed.value.clientMessageId,
+                        ...(parsed.value.parentSeq !== undefined ? { parentSeq: parsed.value.parentSeq } : {}),
+                        ...(parsed.value.attachmentIds ? { attachmentIds: parsed.value.attachmentIds } : {}),
+                    });
+                    if (r.status === "no-conversation" || r.status === "no-parent")
+                        return notFound(res);
+                    // G5: an id that is unknown, of another conversation or already attached; nothing was posted.
+                    if (r.status === "bad-attachment")
+                        return send(res, 400, { error: "an attachment is not an unused upload of this conversation", code: "bad_attachment" });
+                    if (r.status === "created" && r.message.parentSeq === undefined)
+                        router.onMessage(id, { senderId: r.message.senderId, senderRole: "owner", text: parsed.value.text });
+                    return send(res, r.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), r.message), ...(r.thread ? { thread: r.thread } : {}) });
+                }
+                case "GET /api/conversations/:id/threads/:seq": {
+                    const seq = Number(hit.params["seq"]);
+                    if (!isValidSeq(seq))
+                        return notFound(res);
+                    const t = store.thread(id, seq);
+                    const v = reqViewer();
+                    return t ? send(res, 200, { parent: messageForViewer(v, t.parent), replies: t.replies.map((m) => messageForViewer(v, m)) }) : notFound(res);
+                }
+                case "GET /api/providers": {
+                    // Only the id, whether it can run a turn, and how it is signed in; never why a login failed, never the credential.
+                    const list = await Promise.all(providers.ids().map(async (pid) => {
+                        const ok = (await providers.resolve(pid)).ok;
+                        const kind = ok ? opts.providerKeys?.[pid]?.kind() : undefined;
+                        return { id: pid, signedIn: ok, ...(kind ? { kind } : {}) };
+                    }));
+                    return send(res, 200, { providers: list });
+                }
+                // D49 (request #7): OpenAI signs in only with a ChatGPT account, by device code, from any browser. Start, poll and cancel
+                // need 2FA set up and passed; a flow belongs to the session that started it (404 for any other). The user code is in the
+                // start response only; polls return the status only; the tokens never leave the server.
+                case "POST /api/providers/:id/signin":
+                case "DELETE /api/providers/:id/signin":
+                case "GET /api/providers/:id/signin/:flow":
+                case "DELETE /api/providers/:id/signin/:flow": {
+                    const pid = hit.params["id"] ?? "";
+                    if (!providers.ids().includes(pid))
+                        return send(res, 404, { error: "provider_unknown", code: "provider_unknown" });
+                    const signIns = deviceSignIns.get(pid);
+                    if (!signIns)
+                        return send(res, 400, { error: "this provider signs in with orcie setup on the server's machine", code: "sign_in_not_here" });
+                    // Whose account receives every agent's conversation: the same check as pairing and browser control (2FA set up and passed).
+                    if (!browserTwoFactorOk(session))
+                        return send(res, 403, { error: "turn on two-step sign-in in Settings before changing a provider's sign-in", code: "2fa_required" });
+                    const sk = hash(cookieToken(req) ?? "");
+                    if (req.method === "POST") {
+                        const r = await signIns.start(sk);
+                        if (!r.ok)
+                            return send(res, r.code === "signin_in_progress" ? 409 : r.code === "device_code_unavailable" ? 503 : 502, {
+                                error: r.code === "signin_in_progress" ? "a sign-in is already running; cancel it first" : r.code === "device_code_unavailable" ? "OpenAI has turned off sign-in by code; run `orcie provider signin openai --browser` on the computer running Orcie" : "OpenAI could not be reached; try again",
+                                code: r.code
+                            });
+                        return send(res, 200, r.value);
+                    }
+                    // A reloaded page lost its flow id: it may cancel its own session's waiting flow without it (frontend), never another's.
+                    if (req.method === "DELETE" && hit.params["flow"] === undefined) {
+                        if (!signIns.cancelMine(sk))
+                            return send(res, 404, { error: "not_found" });
+                        res.writeHead(204).end();
+                        return;
+                    }
+                    const fid = hit.params["flow"] ?? "";
+                    if (req.method === "DELETE") {
+                        if (!signIns.cancel(fid, sk))
+                            return send(res, 404, { error: "not_found" });
+                        res.writeHead(204).end();
+                        return;
+                    }
+                    const st = signIns.status(fid, sk);
+                    return st ? send(res, 200, { status: st }) : send(res, 404, { error: "not_found" });
+                }
+                case "PUT /api/providers/:id":
+                case "DELETE /api/providers/:id": {
+                    const pid = hit.params["id"] ?? "";
+                    if (!providers.ids().includes(pid))
+                        return send(res, 404, { error: "provider_unknown", code: "provider_unknown" });
+                    const keys = opts.providerKeys?.[pid];
+                    if (!keys)
+                        return send(res, 400, { error: "this provider signs in with orcie setup on the server's machine", code: "sign_in_not_here" });
+                    if (req.method === "PUT" && !keys.paste)
+                        return send(res, 400, { error: "OpenAI signs in with a ChatGPT account, not an API key", code: "sign_in_with_chatgpt" });
+                    // The key decides whose account receives every agent's conversation: the same check as pairing and browser control,
+                    // 2FA set up and passed (QA, lead a3e33cf). Nothing is stored or removed without it; `orcie setup` on the machine stays open.
+                    if (!browserTwoFactorOk(session)) {
+                        if (req.method === "PUT")
+                            req.resume();
+                        return send(res, 403, { error: "turn on two-step sign-in in Settings before changing a provider's key", code: "2fa_required" });
+                    }
+                    if (req.method === "PUT") {
+                        // D59 step 1: a token the owner pasted (Claude, from `claude setup-token`). Exactly {token}; the raw body is capped
+                        // before anything is parsed or cleaned; the token is never returned, logged or audited, and is used on the next turn.
+                        const body = await readCapped(req, CLAUDE_TOKEN_BODY_MAX);
+                        const bad = () => send(res, 400, { error: "send exactly {\"token\": \"...\"}", code: "bad_request" });
+                        if (!body.ok) {
+                            if (body.tooLarge)
+                                res.setHeader("Connection", "close");
+                            return bad();
+                        }
+                        let v;
+                        try {
+                            v = JSON.parse(body.text);
+                        }
+                        catch {
+                            return bad();
+                        }
+                        if (!v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).join() !== "token" || typeof v.token !== "string")
+                            return bad();
+                        const token = keys.check?.(v.token);
+                        if (!token) {
+                            audit.record({ kind: "provider.signin_failed", detail: pid }, clock.now());
+                            return send(res, 400, { error: CLAUDE_TOKEN_HINT, code: "token_invalid" });
+                        }
+                        keys.paste(token);
+                        audit.record({ kind: "provider.signed_in", detail: pid }, clock.now());
+                        // Agents waiting as provider_signed_out clear now, with their status event; a failed check never fails a sign-in
+                        // that worked (the 3-second check catches up).
+                        try {
+                            await checkProviders();
+                        }
+                        catch {
+                            console.error(`provider check after sign-in failed: ${pid}`);
+                        }
+                        res.writeHead(204).end();
+                        return;
+                    }
+                    if (req.method === "DELETE") {
+                        const had = keys.remove();
+                        if (had)
+                            audit.record({ kind: "provider.signed_out", detail: pid }, clock.now());
+                        try {
+                            await checkProviders();
+                        }
+                        catch {
+                            console.error(`provider check after sign-out failed: ${pid}`);
+                        } // agents show signed out now
+                        res.writeHead(204).end();
+                        return;
+                    }
+                    return send(res, 405, { error: "method_not_allowed" });
+                }
+                case "GET /api/agents": {
+                    const inc = url.searchParams.get("include");
+                    if (inc !== null && inc !== "retired")
+                        return send(res, 400, { error: 'include must be "retired"' });
+                    // Laid-off agents only on request (the audit log names them); shown as retired and stopped, never as working.
+                    const retired = inc === "retired" ? store.retiredAgents().map((a) => ({ ...agentViewOf(a, browserAvailable, "stopped", store.lastReplyAt(a.id)), retired: true })) : [];
+                    return send(res, 200, { agents: [...store.agents().map(agentView), ...retired] });
+                }
+                case "GET /api/reminders":
+                case "GET /api/promises": {
+                    const p = url.searchParams;
+                    const agentId = p.get("agentId") ?? undefined;
+                    if (agentId !== undefined && !isValidId(agentId))
+                        return send(res, 400, { error: "agentId is not a valid id" });
+                    const state = p.get("state") ?? (key === "GET /api/reminders" ? "pending" : "open");
+                    if (![key === "GET /api/reminders" ? "pending" : "open", "all"].includes(state))
+                        return send(res, 400, { error: "state is not valid" });
+                    const q = { agentId, all: state === "all" };
+                    return key === "GET /api/reminders" ? send(res, 200, { reminders: reminders.reminders(q) }) : send(res, 200, { promises: reminders.promises(q, clock.now()) });
+                }
+                case "DELETE /api/reminders/:id": {
+                    const r = reminders.reminder(id);
+                    if (!r || !reminders.endReminder(id, "cancelled", clock.now()))
+                        return notFound(res);
+                    audit.record({ kind: "reminder.cancelled", agentId: r.agentId, detail: `${id} by the owner` }, clock.now());
+                    res.writeHead(204).end();
+                    return;
+                }
+                case "GET /api/requests": {
+                    refreshRequests();
+                    const p = url.searchParams;
+                    const state = p.get("state") ?? "open";
+                    if (!["open", "snoozed", "history", "fyi", "all"].includes(state))
+                        return send(res, 400, { error: "state must be open, snoozed, history, fyi or all" });
+                    const agentId = p.get("agentId") ?? undefined;
+                    if (agentId !== undefined && !isValidId(agentId))
+                        return send(res, 400, { error: "agentId is not a valid id" });
+                    return send(res, 200, { requests: requests.list(state, agentId), openCount: requests.openCount() });
+                }
+                case "POST /api/requests/:id/answer":
+                case "POST /api/requests/:id/snooze":
+                case "POST /api/requests/:id/dismiss": {
+                    if (!/^[1-9]\d{0,14}$/.test(id))
+                        return notFound(res);
+                    const rid = Number(id);
+                    refreshRequests();
+                    const body = await readJson(req);
+                    if (!body.ok)
+                        return send(res, body.status, { error: "bad_body" });
+                    const r = requests.get(rid);
+                    if (!r)
+                        return notFound(res);
+                    const now = clock.now();
+                    if (key === "POST /api/requests/:id/answer") {
+                        const a = parseAnswer(body.value, r);
+                        if (typeof a === "string")
+                            return send(res, 400, { error: "bad_answer", detail: a });
+                        const done = requests.answer(rid, a, now);
+                        if (done === "not_found")
+                            return notFound(res);
+                        if (done === "already_answered")
+                            return send(res, 409, { error: "already_answered" });
+                        // One message from the owner into the request's conversation (its agent's DM if that is gone or archived), tagged by
+                        // the server; a tainted request's answer is tainted too (05.3). Only the asking agent is woken, whatever the text says.
+                        const agent = store.agent(r.agentId);
+                        const conv = store.conversation(r.conversationId);
+                        const target = conv && !conv.archived && delivery.members(r.conversationId).some((m) => m.id === r.agentId) ? r.conversationId : agent?.dmId;
+                        if (target) {
+                            store.append({ conversationId: target, senderId: "owner", senderName: "Owner", senderRole: "owner", text: answerMessage(r, a), ...(r.tainted ? { tainted: true } : {}) });
+                            router.wakeAgent(r.agentId);
+                        }
+                        audit.record({ kind: "request.answered", agentId: r.agentId, detail: `#${rid} ${r.kind}${r.kind === "approval" && "option" in a ? (a.option === 0 ? " approved" : " denied") : ""}` }, now);
+                        publishRequest(done);
+                        return send(res, 200, done);
+                    }
+                    if (key === "POST /api/requests/:id/snooze") {
+                        const minutes = parseSnooze(body.value);
+                        if (minutes === undefined)
+                            return send(res, 400, { error: "bad_snooze", detail: "send {minutes}: 5 to 10080" });
+                        const done = requests.snooze(rid, minutes, now);
+                        if (done === "not_found")
+                            return notFound(res);
+                        if (done === "not_open")
+                            return send(res, 409, { error: "not_open" });
+                        audit.record({ kind: "request.snoozed", agentId: r.agentId, detail: `#${rid} ${minutes}m` }, now);
+                        publishRequest(done);
+                        return send(res, 200, done);
+                    }
+                    const b = body.value;
+                    if (typeof b !== "object" || b === null || Array.isArray(b) || Object.keys(b).length > 0)
+                        return send(res, 400, { error: "bad_body", detail: "send {}" });
+                    const done = requests.dismiss(rid);
+                    if (done === "not_found")
+                        return notFound(res);
+                    if (done === "answered")
+                        return send(res, 409, { error: "already_answered" });
+                    if (done.changed) {
+                        audit.record({ kind: "request.dismissed", agentId: r.agentId, detail: `#${rid} ${r.kind}` }, now);
+                        if (r.kind !== "fyi")
+                            agentNotice(r.agentId, `The owner dismissed request #${rid}.`);
+                        publishRequest(done.request);
+                    }
+                    return send(res, 200, done.request);
+                }
+                case "GET /api/pause": return send(res, 200, control.pauseState());
+                case "POST /api/pause":
+                case "POST /api/resume": {
+                    const body = await readJson(req);
+                    if (!body.ok)
+                        return send(res, body.status, { error: "bad_body" });
+                    const b = body.value;
+                    if (typeof b !== "object" || b === null || Array.isArray(b) || Object.keys(b).length > 0)
+                        return send(res, 400, { error: "the body must be {}" });
+                    const on = key === "POST /api/pause";
+                    if (control.setPaused(on, clock.now())) {
+                        if (on) {
+                            const n = router.pauseAll(); // flag first, so nothing new starts while the running turns are cancelled
+                            audit.record({ kind: "pause.on", detail: `cancelled ${n} running turn(s)` }, clock.now());
+                            // Browsers stop while paused (backend on 6709669); the next turn after resuming starts them again.
+                            for (const x of store.agents())
+                                if (x.browser && opts.containers)
+                                    void opts.containers.stopBrowser(x.id);
+                        }
+                        else {
+                            audit.record({ kind: "pause.off", detail: "resumed" }, clock.now());
+                            router.resumeAll();
+                            fireDue();
+                        }
+                        store.publishEvent({ type: "pause", ...control.pauseState() });
+                    }
+                    return send(res, 200, control.pauseState());
+                }
+                case "PUT /api/agents/:id/autonomy": {
+                    const body = await readJson(req);
+                    if (!body.ok)
+                        return send(res, body.status, { error: "bad_body" });
+                    const b = body.value;
+                    if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "level" || !AUTONOMY_LEVELS.includes(b["level"])) {
+                        return send(res, 400, { error: 'send {level: "off" | "supervised"}' });
+                    }
+                    const level = b["level"];
+                    if (level === "autonomous")
+                        return send(res, 400, { error: "autonomous is not available yet", code: "not_available" });
+                    const a = store.agents().find((x) => x.id === id);
+                    if (!a)
+                        return notFound(res);
+                    const before = control.setAutonomy(a.id, level);
+                    if (before !== level)
+                        audit.record({ kind: "agent.autonomy", agentId: a.id, detail: `${before} -> ${level}` }, clock.now());
+                    return send(res, 200, agentView(a));
+                }
+                case "GET /api/agents/:id/limits": {
+                    const a = store.agents().find((x) => x.id === id);
+                    return a ? send(res, 200, limitsView(a)) : notFound(res);
+                }
+                case "PUT /api/agents/:id/limits": {
+                    const body = await readJson(req);
+                    if (!body.ok)
+                        return send(res, body.status, { error: "bad_body", code: "bad_limits" });
+                    const a = store.agents().find((x) => x.id === id);
+                    if (!a)
+                        return notFound(res);
+                    const checked = checkLimitsBody(body.value);
+                    if (!checked.ok)
+                        return send(res, 400, { error: checked.error, code: "bad_limits" });
+                    const before = control.agentLimits(a.id);
+                    const next = { dailyTokens: checked.value.dailyTokens !== undefined ? checked.value.dailyTokens : before.dailyTokens, dailyActions: checked.value.dailyActions !== undefined ? checked.value.dailyActions : before.dailyActions };
+                    if (next.dailyTokens !== before.dailyTokens || next.dailyActions !== before.dailyActions) {
+                        control.setAgentLimits(a.id, next);
+                        const w = (l) => `tokens ${l.dailyTokens ?? "default"}, actions ${l.dailyActions ?? "default"}`;
+                        audit.record({ kind: "agent.limits", agentId: a.id, detail: `${w(before)} -> ${w(next)}` }, clock.now());
+                        router.tick(); // a raised limit releases the agent
+                    }
+                    return send(res, 200, limitsView(a));
+                }
+                case "POST /api/agents/:id/pause":
+                case "POST /api/agents/:id/resume": {
+                    const body = await readJson(req);
+                    if (!body.ok)
+                        return send(res, body.status, { error: "bad_body" });
+                    const b = body.value;
+                    if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).length > 0)
+                        return send(res, 400, { error: "send {}" });
+                    const a = store.agents().find((x) => x.id === id);
+                    if (!a)
+                        return notFound(res);
+                    const on = key.endsWith("/pause");
+                    if (control.setAgentPaused(a.id, on, clock.now())) {
+                        if (on) {
+                            const n = router.pauseAgent(a.id);
+                            audit.record({ kind: "agent.pause", agentId: a.id, detail: `cancelled ${n} running turn(s)` }, clock.now());
+                            if (a.browser && opts.containers)
+                                void opts.containers.stopBrowser(a.id);
+                        }
+                        else {
+                            audit.record({ kind: "agent.resume", agentId: a.id, detail: "resumed" }, clock.now());
+                            router.wakeAgent(a.id);
+                        }
+                    }
+                    return send(res, 200, limitsView(a));
+                }
+                // Direct peer pairing (C2, D44).
+                case "GET /api/peers": {
+                    const list = await Promise.all(peerStore.peers().filter((p) => p.state !== "cut").map((p) => peers.view(p))); // a cut stays in the audit log only
+                    return send(res, 200, { peers: list, codes: peerStore.codes(clock.now()).map((c) => ({ id: c.id, label: c.label, expiresAt: c.expiresAt })) });
+                }
+                case "GET /api/peers/listener": return send(res, 200, { listener: peers.listener() });
+                case "POST /api/peers/codes": {
+                    const body = await readJson(req);
+                    const b = body.ok ? body.value : null;
+                    if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => k !== "label") || (b["label"] !== undefined && (typeof b["label"] !== "string" || b["label"].length > PEER_LIMITS.labelMax))) {
+                        return send(res, 400, { error: "send {label?}, at most 60 characters", code: "bad_body" });
+                    }
+                    const r = await peers.createCode(typeof b["label"] === "string" ? b["label"].trim() : "");
+                    return r.ok ? send(res, 201, r.value) : send(res, r.status, { error: r.error, code: r.code });
+                }
+                case "GET /api/peers/codes/:id": {
+                    const st = peers.codeState(id);
+                    return st ? send(res, 200, st) : send(res, 404, { error: "no such code", code: "not_found" });
+                }
+                case "DELETE /api/peers/codes/:id": {
+                    req.resume();
+                    return (await peers.cancelCode(id)) ? send(res, 204) : send(res, 404, { error: "no such code waiting", code: "not_found" });
+                }
+                case "POST /api/peers/accept": {
+                    const body = await readJson(req);
+                    const b = body.ok ? body.value : null;
+                    if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "code" || typeof b["code"] !== "string")
+                        return send(res, 400, { error: "send {code}", code: "bad_body" });
+                    const r = await peers.accept(b["code"]);
+                    return r.ok ? send(res, 200, { peer: await peers.view(r.value) }) : send(res, r.status, { error: r.error, code: r.code });
+                }
+                case "POST /api/peers/:id/confirm":
+                case "POST /api/peers/:id/reject": {
+                    const body = await readJson(req);
+                    const b = body.ok ? body.value : null;
+                    const isConfirm = key.endsWith("/confirm");
+                    if (!b || typeof b !== "object" || Array.isArray(b) || (isConfirm ? Object.keys(b).join() !== "fingerprint" || typeof b["fingerprint"] !== "string" : Object.keys(b).length > 0)) {
+                        return send(res, 400, { error: isConfirm ? "send {fingerprint}" : "send {}", code: "bad_body" });
+                    }
+                    const r = isConfirm ? await peers.confirm(id, b["fingerprint"]) : await peers.reject(id);
+                    return r.ok ? send(res, 200, { peer: await peers.view(r.value) }) : send(res, r.status, { error: r.error, code: r.code });
+                }
+                case "DELETE /api/peers/:id": {
+                    req.resume();
+                    return (await peers.cut(id)) ? send(res, 204) : send(res, 404, { error: "no such pairing", code: "not_found" });
+                }
+                // External agents (spec 07.5, milestone X).
+                case "GET /api/external": return send(res, 200, { listener: externalApi ? { host: externalApi.host, port: externalApi.port } : null });
+                case "POST /api/agents/external": {
+                    const body = await readJson(req);
+                    if (!body.ok)
+                        return send(res, body.status, { error: "bad_body" });
+                    const b = body.value;
+                    if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !["name", "profile", "deny"].includes(k)))
+                        return send(res, 400, { error: "send {name, profile?, deny?}" });
+                    const name = b["name"];
+                    if (typeof name !== "string" || !AGENT_NAME_PATTERN.test(name) || name.trim() === "" || isReservedAgentName(name))
+                        return send(res, 400, { error: "name must be 1 to 40 letters, digits, spaces, _ or -, and not a reserved name" });
+                    if (store.agents().some((a) => agentNameKey(a.name) === agentNameKey(name.trim())))
+                        return send(res, 409, { error: "an agent with that name exists", code: "name_taken" });
+                    let profile;
+                    if (b["profile"] !== undefined) {
+                        const p = b["profile"];
+                        if (!p || typeof p !== "object" || Array.isArray(p) || Object.keys(p).some((k) => k !== "role" && k !== "description"))
+                            return send(res, 400, { error: "profile is {role?, description?}" });
+                        if ((p["role"] !== undefined && (typeof p["role"] !== "string" || p["role"].length > PROFILE_LIMITS.role)) || (p["description"] !== undefined && (typeof p["description"] !== "string" || p["description"].length > PROFILE_LIMITS.description)))
+                            return send(res, 400, { error: "profile text is too long" });
+                        profile = { ...(typeof p["role"] === "string" ? { role: p["role"] } : {}), ...(typeof p["description"] === "string" ? { description: p["description"] } : {}) };
+                    }
+                    const deny = b["deny"];
+                    if (deny !== undefined && (!Array.isArray(deny) || deny.length > EXTERNAL_LIMITS.denyMax || !deny.every((x) => typeof x === "string" && isValidId(x))))
+                        return send(res, 400, { error: "deny is a list of agent ids" });
+                    const created = store.createAgent({ name: name.trim(), providerId: EXTERNAL_PROVIDER, model: EXTERNAL_PROVIDER, cpus: 1, memoryMb: 1024, ...(profile ? { profile } : {}) });
+                    const token = external.issue(created.id, clock.now());
+                    if (deny)
+                        external.setDeny(created.id, deny);
+                    audit.record({ kind: "external.created", agentId: created.id, detail: `external agent created; token issued${deny?.length ? `; ${deny.length} denied` : ""}` }, clock.now());
+                    await syncExternal().catch(() => undefined);
+                    return send(res, 201, { agent: agentView(created), token, endpoint: externalUrlOf() });
+                }
+                case "POST /api/agents/:id/token":
+                case "DELETE /api/agents/:id/token": {
+                    const body = key.startsWith("POST") ? await readJson(req) : { ok: true, value: {} };
+                    if (!body.ok || !body.value || typeof body.value !== "object" || Array.isArray(body.value) || Object.keys(body.value).length > 0)
+                        return send(res, 400, { error: "the body must be {}" });
+                    const a = store.agents().find((x) => x.id === id);
+                    if (!a)
+                        return notFound(res);
+                    if (a.providerId !== EXTERNAL_PROVIDER)
+                        return send(res, 409, { error: "only external agents have a token", code: "not_external" });
+                    if (key.startsWith("POST")) {
+                        const token = external.issue(a.id, clock.now());
+                        audit.record({ kind: "external.token_issued", agentId: a.id, detail: "new token; the old one stopped" }, clock.now());
+                        return send(res, 200, { token });
+                    }
+                    if (external.revoke(a.id))
+                        audit.record({ kind: "external.token_revoked", agentId: a.id, detail: "token revoked" }, clock.now());
+                    return send(res, 204);
+                }
+                case "GET /api/agents/:id/deny": {
+                    const a = store.agents().find((x) => x.id === id);
+                    if (!a)
+                        return notFound(res);
+                    if (a.providerId !== EXTERNAL_PROVIDER)
+                        return send(res, 409, { error: "only external agents have a deny list", code: "not_external" });
+                    return send(res, 200, { agentIds: external.deny(a.id) });
+                }
+                case "PUT /api/agents/:id/deny": {
+                    const body = await readJson(req);
+                    if (!body.ok)
+                        return send(res, body.status, { error: "bad_body" });
+                    const b = body.value;
+                    const ids = b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).join() === "agentIds" ? b["agentIds"] : undefined;
+                    if (!Array.isArray(ids) || ids.length > EXTERNAL_LIMITS.denyMax || !ids.every((x) => typeof x === "string" && isValidId(x)))
+                        return send(res, 400, { error: "send {agentIds: [...]}, at most 100" });
+                    const a = store.agents().find((x) => x.id === id);
+                    if (!a)
+                        return notFound(res);
+                    if (a.providerId !== EXTERNAL_PROVIDER)
+                        return send(res, 409, { error: "only external agents have a deny list", code: "not_external" });
+                    const before = external.deny(a.id).sort().join(",");
+                    external.setDeny(a.id, ids);
+                    if (before !== [...new Set(ids)].sort().join(","))
+                        audit.record({ kind: "external.deny", agentId: a.id, detail: `${ids.length} agent(s) denied` }, clock.now());
+                    return send(res, 200, { agentIds: external.deny(a.id) });
+                }
+                case "GET /api/resources": return send(res, 200, hostView(await engineSize()));
+                case "GET /api/models": {
+                    const groups = await Promise.all(Object.entries(PROVIDERS).map(async ([pid, p]) => ({ id: pid, name: p.name, signedIn: providers.ids().includes(pid) && await providerSignedIn(pid), models: p.models, defaultModel: p.models[0] })));
+                    return send(res, 200, { providers: groups, models: AGENT_MODELS });
+                }
+                case "PUT /api/agents/:id/resources": {
+                    const body = await readJson(req);
+                    if (!body.ok)
+                        return send(res, body.status, { error: "bad_body", code: "bad_resources" });
+                    const a = store.agents().find((x) => x.id === id);
+                    if (!a)
+                        return notFound(res);
+                    if (a.providerId === EXTERNAL_PROVIDER)
+                        return send(res, 409, { error: "an external agent has no container", code: "no_container" });
+                    if (touchesProvider(body.value))
+                        return send(res, 400, PROVIDER_FIXED);
+                    // P0: the model must be one of the agent's own provider's (a test provider without a built-in list keeps Claude's).
+                    const bodyModel = typeof body.value === "object" && body.value !== null ? body.value["model"] : undefined;
+                    if (typeof bodyModel === "string") {
+                        const wrong = checkModelFor(a.providerId, bodyModel);
+                        if (wrong)
+                            return send(res, 400, wrong);
+                    }
+                    const checked = checkResourceChange(body.value, await engineSize(), PROVIDERS[a.providerId]?.models ?? AGENT_MODELS);
+                    if (!checked.ok)
+                        return send(res, 400, { error: checked.error, code: "bad_resources" });
+                    const next = { cpus: checked.value.cpus ?? a.cpus, memoryMb: checked.value.memoryMb ?? a.memoryMb, model: checked.value.model ?? a.model };
+                    const limitsChanged = next.cpus !== a.cpus || next.memoryMb !== a.memoryMb;
+                    let current = a;
+                    if (limitsChanged || next.model !== a.model) {
+                        // The container first (QA's R case 10): if docker update refuses, nothing is stored or audited.
+                        if (limitsChanged && opts.containers) {
+                            try {
+                                await opts.containers.setLimits(a.id, { cpus: next.cpus, memoryMb: next.memoryMb });
+                            }
+                            catch (e) {
+                                console.error("container limits failed:", e instanceof Error ? e.message : "unknown error");
+                                return send(res, 503, { error: "the agent's container refused the new limits (it may be using more memory than that); nothing was changed", code: "limits_failed" });
+                            }
+                        }
+                        const updated = store.setResources(a.id, next);
+                        if (!updated)
+                            return notFound(res);
+                        current = updated;
+                        audit.record({ kind: "agent.resources", agentId: a.id, detail: `${a.cpus} CPU, ${a.memoryMb} MB, ${a.model} -> ${next.cpus} CPU, ${next.memoryMb} MB, ${next.model}` }, clock.now());
+                    }
+                    const warning = current.web && current.memoryMb < WEB_MEMORY_MB ? `Web access is on and ${current.name} has under ${WEB_MEMORY_MB / 1024} GB, so the browser may run out of memory.` : undefined;
+                    return send(res, 200, { agent: agentView(current), ...(warning ? { warning } : {}) });
+                }
+                case "GET /api/audit": {
+                    const p = url.searchParams;
+                    const num = (k) => (p.has(k) ? (/^[0-9]{1,15}$/.test(p.get(k)) ? Number(p.get(k)) : NaN) : undefined);
+                    const limit = num("limit"), before = num("before"), kind = p.get("kind") ?? undefined;
+                    if (Number.isNaN(limit) || (limit !== undefined && (limit < 1 || limit > 500)))
+                        return send(res, 400, { error: "limit must be 1 to 500" });
+                    if (Number.isNaN(before))
+                        return send(res, 400, { error: "before must be an entry id" });
+                    if (kind !== undefined && !/^[a-z0-9_]+(\.[a-z0-9_]+)*\.?$/.test(kind))
+                        return send(res, 400, { error: "kind is not a valid kind" });
+                    return send(res, 200, { entries: audit.page({ limit: limit ?? 100, ...(before !== undefined ? { before } : {}), ...(kind !== undefined ? { kind } : {}) }) });
+                }
+                case "GET /api/activity": {
+                    const p = url.searchParams;
+                    const num = (k) => (p.has(k) ? (/^[0-9]{1,15}$/.test(p.get(k)) ? Number(p.get(k)) : NaN) : undefined);
+                    const limit = num("limit"), before = num("before"), replySeq = num("replySeq");
+                    const agentId = p.get("agentId") ?? undefined, conversationId = p.get("conversationId") ?? undefined;
+                    if (Number.isNaN(limit) || (limit !== undefined && (limit < 1 || limit > 500)))
+                        return send(res, 400, { error: "limit must be 1 to 500" });
+                    if (Number.isNaN(before))
+                        return send(res, 400, { error: "before must be an entry id" });
+                    const idOk = (v) => v === undefined || /^[A-Za-z0-9_-]{1,64}$/.test(v);
+                    if (!idOk(agentId) || !idOk(conversationId))
+                        return send(res, 400, { error: "agentId and conversationId must be ids" });
+                    if (Number.isNaN(replySeq) || (replySeq !== undefined && !conversationId))
+                        return send(res, 400, { error: "replySeq must be a message seq, with conversationId" });
+                    return send(res, 200, { entries: activity.page({ limit: limit ?? 100, ...(before !== undefined ? { before } : {}), ...(agentId ? { agentId } : {}), ...(conversationId ? { conversationId } : {}), ...(replySeq !== undefined ? { replySeq } : {}) }) });
+                }
+                case "POST /api/agents": {
+                    const body = await readJson(req);
+                    if (!body.ok)
+                        return send(res, body.status, { error: "bad_body" });
+                    const parsed = parseCreateAgent(body.value, hireableProviderIds(), hostSize);
+                    if (!parsed.ok)
+                        return send(res, 400, refusal(parsed));
+                    if (parsed.value.browser === true && !browserAvailable)
+                        return send(res, 409, BROWSER_HELD);
+                    // P0: a model of the chosen provider's, and a provider the owner has signed in to.
+                    const hireModel = parsed.value.model ?? defaultModel(parsed.value.providerId) ?? parsed.value.providerId;
+                    const wrongModel = checkModelFor(parsed.value.providerId, hireModel);
+                    if (wrongModel)
+                        return send(res, 400, wrongModel);
+                    if (!(await providerSignedIn(parsed.value.providerId)))
+                        return send(res, 400, providerNotSignedIn(parsed.value.providerId));
+                    if (store.agents().some((a) => agentNameKey(a.name) === agentNameKey(parsed.value.name)))
+                        return send(res, 409, { error: "an agent with that name exists", code: "name_taken" });
+                    // Its own status per cap, so a client can tell "limit reached" from a bad body: 409 full, 429 too many this hour.
+                    const capped = hireCapHit(store, clock.now(), opts.hireCaps);
+                    if (capped) {
+                        audit.record({ kind: "hire.refused", detail: capped.reason }, clock.now());
+                        return send(res, capped.cap === "total" ? 409 : 429, { error: capped.reason, code: capped.cap === "total" ? "agent_limit" : "hire_rate" });
+                    }
+                    const created = store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: hireModel, ...(parsed.value.resources ? parsed.value.resources : {}), ...(parsed.value.profile ? { profile: parsed.value.profile } : {}), ...(parsed.value.web !== undefined ? { web: parsed.value.web } : {}), ...(parsed.value.browser !== undefined && parsed.value.providerId !== EXTERNAL_PROVIDER ? { browser: parsed.value.browser } : {}) });
+                    // Start the container now so the first turn is quick; a failure is retried by the first turn.
+                    if (opts.containers) {
+                        const p = opts.containers.ensure(created.id).then(() => undefined, (e) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
+                        pending.add(p);
+                    }
+                    return send(res, 201, agentView(created));
+                }
+                case "PATCH /api/agents/:id": {
+                    const body = await readJson(req);
+                    if (!body.ok)
+                        return send(res, body.status, { error: "bad_body" });
+                    if (touchesProvider(body.value))
+                        return send(res, 400, PROVIDER_FIXED); // P0: fixed at the hire, never ignored
+                    const parsed = parseUpdateAgent(body.value);
+                    if (!parsed.ok)
+                        return send(res, 400, refusal(parsed));
+                    const org = parsed.value.org;
+                    if (org?.manager) {
+                        // The manager must be another active agent, and the chain upwards must never come back to this one.
+                        const known = new Map(store.agents().map((a) => [a.id, a]));
+                        if (!known.has(id))
+                            return notFound(res);
+                        let at = org.manager, steps = 0;
+                        while (at) {
+                            if (at === id || !known.has(at) || ++steps > known.size)
+                                return send(res, 400, { error: "the manager must be another agent, without a loop", code: "bad_manager" });
+                            at = known.get(at).org.manager || undefined;
+                        }
+                    }
+                    const before = store.agent(id);
+                    if (!before)
+                        return notFound(res);
+                    if (parsed.value.browser === true) {
+                        if (!browserAvailable)
+                            return send(res, 409, BROWSER_HELD);
+                        if (before.providerId === EXTERNAL_PROVIDER)
+                            return send(res, 409, { error: "an external agent has no container for a browser", code: "no_container" });
+                        if (!(parsed.value.web ?? before.web))
+                            return send(res, 400, { error: "the browser needs web access on", code: "needs_web" });
+                    }
+                    const updated = store.updateProfile(id, parsed.value.profile ?? {}, parsed.value.web, org, parsed.value.browser);
+                    if (!updated)
+                        return notFound(res);
+                    const changed = [...Object.keys(parsed.value.profile ?? {}), ...Object.keys(org ?? {}).map((k) => `org.${k}`), ...(parsed.value.web !== undefined ? [`web=${parsed.value.web}`] : []), ...(updated.browser !== before.browser ? [`browser=${updated.browser}`] : [])];
+                    audit.record({ kind: "agent.profile_changed", agentId: id, detail: `fields: ${changed.join(", ") || "none"}` }, clock.now());
+                    // The browser sidecar starts or goes with the switch; the agent's container is recreated with or without its socket.
+                    if (updated.browser !== before.browser && opts.containers) {
+                        router.stop(updated.id);
+                        const p = opts.containers.ensure(updated.id).then(() => undefined, (e) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
+                        pending.add(p);
+                    }
+                    return send(res, 200, agentView(updated));
+                }
+                // The owner's view of an agent's browser (agent-browser B3). Owner only (route policy), behind the 2FA gate when 2FA is on,
+                // writes with CSRF; every write is audited. The sidecar's answers are untrusted and pass browserStateOf / screenshotOf.
+                case "GET /api/agents/:id/browser/live": return send(res, 426, { error: "the live view is a WebSocket" });
+                case "GET /api/agents/:id/browser":
+                case "POST /api/agents/:id/browser/take":
+                case "POST /api/agents/:id/browser/release":
+                case "POST /api/agents/:id/browser/type":
+                case "POST /api/agents/:id/browser/restart":
+                case "GET /api/agents/:id/browser/screenshot": {
+                    let body = {};
+                    if (method === "POST") {
+                        const b = await readJson(req);
+                        if (!b.ok)
+                            return send(res, b.status, { error: "bad_body", code: "bad_body" });
+                        if (typeof b.value !== "object" || b.value === null || Array.isArray(b.value))
+                            return send(res, 400, { error: "the body must be an object", code: "bad_body" });
+                        body = b.value;
+                    }
+                    const a = store.agent(id ?? "");
+                    if (!a || a.providerId === EXTERNAL_PROVIDER)
+                        return notFound(res);
+                    if (!browserAvailable || !a.browser || !opts.containers)
+                        return send(res, 409, { error: "this agent has no browser on", code: "browser_off" });
+                    if (key !== "GET /api/agents/:id/browser" && !browserTwoFactorOk(session))
+                        return send(res, 403, BROWSER_2FA);
+                    const ctl = (cmd, ms) => opts.containers.browserControl(a.id, cmd, ms).catch(() => undefined);
+                    const down = () => send(res, 503, { error: "the agent's browser isn't answering", code: "browser_down" });
+                    const viewNow = async () => {
+                        const st = browserStateOf(await ctl({ cmd: "state" }));
+                        if (!st)
+                            return undefined;
+                        noteBrowserState(a.id, st);
+                        return { agentId: a.id, ...st };
+                    };
+                    const only = (keys) => Object.keys(body).every((k) => keys.includes(k));
+                    switch (key) {
+                        case "GET /api/agents/:id/browser": {
+                            const v = await viewNow();
+                            return v ? send(res, 200, v) : down();
+                        }
+                        case "GET /api/agents/:id/browser/screenshot": {
+                            const png = screenshotOf(await ctl({ cmd: "screenshot" }));
+                            if (!png)
+                                return down();
+                            res.writeHead(200, { "Content-Type": "image/png", "Content-Length": png.length, "Cache-Control": "no-store" });
+                            return res.end(png);
+                        }
+                        case "POST /api/agents/:id/browser/take":
+                        case "POST /api/agents/:id/browser/restart": {
+                            if (!only([]))
+                                return send(res, 400, { error: "the body must be {}", code: "bad_body" });
+                            const take = key.endsWith("/take");
+                            if (!(await ctl({ cmd: take ? "take" : "restart" })))
+                                return down();
+                            audit.record({ kind: take ? "browser.take" : "browser.restart", agentId: a.id, detail: "" }, clock.now());
+                            const v = await viewNow();
+                            return v ? send(res, 200, v) : down();
+                        }
+                        case "POST /api/agents/:id/browser/release": {
+                            const note = body["note"];
+                            if (!only(["note"]) || (note !== undefined && (typeof note !== "string" || [...note].length > BROWSER_LIMITS.noteMax)))
+                                return send(res, 400, { error: `note: plain text, at most ${BROWSER_LIMITS.noteMax} characters`, code: "bad_body" });
+                            if (!(await ctl({ cmd: "release", ...(note ? { note } : {}) })))
+                                return down();
+                            audit.record({ kind: "browser.release", agentId: a.id, detail: note ? "with a note" : "" }, clock.now());
+                            const v = await viewNow();
+                            return v ? send(res, 200, v) : down();
+                        }
+                        case "POST /api/agents/:id/browser/type": {
+                            const text = body["text"], submit = body["submit"];
+                            if (!only(["text", "submit"]) || typeof text !== "string" || text.length === 0 || [...text].length > BROWSER_LIMITS.typeMax || (submit !== undefined && typeof submit !== "boolean")) {
+                                return send(res, 400, { error: `text: 1 to ${BROWSER_LIMITS.typeMax} characters; submit: true or false`, code: "bad_body" });
+                            }
+                            const st = browserStateOf(await ctl({ cmd: "state" }));
+                            if (!st)
+                                return down();
+                            if (st.holder !== "owner")
+                                return send(res, 409, { error: "take control first", code: "not_holding" });
+                            const r = await ctl({ cmd: "type", text, ...(submit ? { submit: true } : {}) });
+                            if (!r)
+                                return down();
+                            if (r["ok"] !== true)
+                                return send(res, 409, { error: "take control first", code: "not_holding" });
+                            audit.record({ kind: "browser.type", agentId: a.id, detail: `${[...text].length} characters${submit ? ", submitted" : ""}` }, clock.now());
+                            return send(res, 200, { ok: true });
+                        }
+                    }
+                    return notFound(res);
+                }
+                case "POST /api/agents/:id/restart": {
+                    const body = await readJson(req);
+                    if (!body.ok || typeof body.value !== "object" || body.value === null || Array.isArray(body.value) || Object.keys(body.value).length > 0)
+                        return send(res, 400, { error: "the body must be {}" });
+                    const a = store.agents().find((x) => x.id === id);
+                    if (!a)
+                        return notFound(res);
+                    if (a.providerId === EXTERNAL_PROVIDER)
+                        return send(res, 409, { error: "an external agent has no container to restart", code: "no_container" });
+                    router.stop(a.id); // running turns end and the queue is cleared first
+                    if (opts.containers) {
+                        try {
+                            await opts.containers.recreate(a.id);
+                        }
+                        catch {
+                            return send(res, 503, { error: "the agent's container could not be restarted" });
+                        }
+                    }
+                    audit.record({ kind: "agent.restarted", agentId: a.id, detail: "" }, clock.now());
+                    return send(res, 200, { restarted: true });
+                }
+                case "POST /api/agents/:id/layoff": {
+                    const body = await readJson(req);
+                    const b = body.ok ? body.value : undefined;
+                    const keys = b && typeof b === "object" && !Array.isArray(b) ? Object.keys(b) : ["?"];
+                    if (!b || keys.some((k) => k !== "confirm" && k !== "archive") || typeof b["confirm"] !== "string" || (b["archive"] !== undefined && typeof b["archive"] !== "boolean")) {
+                        return send(res, 400, { error: "send {confirm, archive?}" });
+                    }
+                    const a = store.agents().find((x) => x.id === id);
+                    if (!a)
+                        return notFound(res);
+                    if (a.role === "hr")
+                        return send(res, 409, { error: "the HR agent cannot be laid off", code: "hr" });
+                    if (b["confirm"] !== a.name)
+                        return send(res, 400, { error: "type the agent's name exactly to confirm", code: "confirm_mismatch" });
+                    // Held for the whole lay-off (QA review of 6a841b5): no message, room post or reminder can wake the agent, and so start
+                    // its container again, while it is stopped and packed. A second lay-off of the same agent meanwhile gets 409.
+                    if (!router.hold(a.id))
+                        return send(res, 409, { error: "this agent is already being laid off", code: "laying_off" });
+                    try {
+                        router.stop(a.id);
+                        for (let i = 0; i < 100 && router.status(a.id) !== "idle"; i++)
+                            await new Promise((r) => setTimeout(r, 50));
+                        let archive;
+                        if (b["archive"] === true && a.providerId !== EXTERNAL_PROVIDER) { // an external agent has nothing to archive
+                            // Packed on the host from the agent's own storage: no container, no root, no network. tar gets an argument list,
+                            // never a shell string, and the archive is listed back before the agent is retired, so a broken archive stops it.
+                            const dir = opts.containers?.storageDir(a.id) ?? join(opts.dataDir, "agents", a.id);
+                            const outDir = join(opts.dataDir, "archives");
+                            mkdirSync(outDir, { recursive: true, mode: 0o700 });
+                            mkdirSync(dir, { recursive: true, mode: 0o700 });
+                            const name = `${a.id}-${clock.now().toISOString().replace(/[:.]/g, "-")}.tar.gz`;
+                            // The container must be confirmed stopped, so the agent cannot change its files while tar reads them.
+                            if (opts.containers && a.providerId !== EXTERNAL_PROVIDER) {
+                                try {
+                                    await opts.containers.halt(a.id);
+                                }
+                                catch {
+                                    return send(res, 503, { error: "the agent's container could not be stopped; nothing was changed", code: "halt_failed" });
+                                }
+                            }
+                            const ok = await packArchive(dir, join(outDir, name));
+                            if (!ok) {
+                                rmSync(join(outDir, name), { force: true });
+                                if (opts.containers && a.providerId !== EXTERNAL_PROVIDER) {
+                                    try {
+                                        await opts.containers.ensure(a.id);
+                                    }
+                                    catch { /* it starts again before its next turn */ }
+                                }
+                                return send(res, 500, { error: "the archive could not be made; nothing was changed" });
+                            }
+                            archive = name;
+                        }
+                        if (!store.retire(a.id))
+                            return notFound(res);
+                        if (a.providerId === EXTERNAL_PROVIDER) {
+                            external.revoke(a.id);
+                            await syncExternal().catch(() => undefined);
+                        } // its token stops at once
+                        else if (opts.containers) {
+                            try {
+                                await opts.containers.retire(a.id);
+                            }
+                            catch { /* the container is gone or will not start: it has no token now */ }
+                        }
+                        // Its vault grants go with it (vault.proto): an agent hired later under the same name has a new id and starts with none.
+                        const grantsRemoved = vault?.removeAgentGrants(a.id) ?? 0;
+                        if (grantsRemoved > 0)
+                            audit.record({ kind: "vault.grants_removed", agentId: a.id, detail: `${grantsRemoved} on lay-off` }, clock.now());
+                        audit.record({ kind: "agent.laid_off", agentId: a.id, detail: archive ? `archived as ${archive}` : "no archive" }, clock.now());
+                        store.publishEvent({ type: "agent", agentId: a.id, status: "stopped", workingIn: [] });
+                        return send(res, 200, { retired: true, ...(archive ? { archive } : {}) });
+                    }
+                    finally {
+                        router.release(a.id); // after a roll-back the agent answers what arrived meanwhile; a retired agent is in no conversation
+                    }
+                }
+                case "POST /api/agents/:id/stop": {
+                    const body = await readJson(req);
+                    if (!body.ok)
+                        return send(res, body.status, { error: "bad_body" });
+                    const b = body.value;
+                    if (typeof b !== "object" || b === null || Array.isArray(b) || Object.keys(b).length > 0)
+                        return send(res, 400, { error: "the body must be {}" });
+                    if (!store.agent(id))
+                        return notFound(res);
+                    return send(res, 200, { stopped: router.stop(id) });
+                }
+                case "POST /api/rooms": {
+                    const body = await readJson(req);
+                    if (!body.ok)
+                        return send(res, body.status, { error: "bad_body" });
+                    const parsed = parseCreateRoom(body.value);
+                    if (!parsed.ok)
+                        return send(res, 400, { error: parsed.error });
+                    const room = store.createRoom(parsed.value);
+                    return room === "no-agent" ? notFound(res) : send(res, 201, room);
+                }
+                case "POST /api/rooms/:id/members": {
+                    const body = await readJson(req);
+                    if (!body.ok)
+                        return send(res, body.status, { error: "bad_body" });
+                    const parsed = parseAddMember(body.value);
+                    if (!parsed.ok)
+                        return send(res, 400, { error: parsed.error });
+                    const wasMember = store.conversation(id)?.memberIds.includes(parsed.value.agentId) ?? false;
+                    const r = store.addRoomMember(id, parsed.value.agentId);
+                    if (r !== "ok")
+                        return notFound(res);
+                    if (!wasMember) {
+                        audit.record({ kind: "room.member_added", agentId: parsed.value.agentId, detail: id }, clock.now());
+                        roomLine(id, `${store.agent(parsed.value.agentId)?.name ?? parsed.value.agentId} joined the room.`);
+                    }
+                    return send(res, 200, store.conversation(id));
+                }
+                case "PATCH /api/rooms/:id": {
+                    const body = await readJson(req);
+                    if (!body.ok)
+                        return send(res, body.status, { error: "bad_body" });
+                    const parsed = parseUpdateRoom(body.value);
+                    if (!parsed.ok)
+                        return send(res, 400, { error: parsed.error });
+                    const room = store.updateRoom(id, parsed.value);
+                    if (!room)
+                        return notFound(res);
+                    audit.record({ kind: "room.updated", detail: `${id}: ${Object.keys(parsed.value).sort().join(", ")}` }, clock.now());
+                    return send(res, 200, room);
+                }
+                case "DELETE /api/rooms/:id/members/:agentId": {
+                    const agentId = hit.params["agentId"] ?? "";
+                    if (!isValidId(agentId))
+                        return notFound(res);
+                    const r = store.removeRoomMember(id, agentId);
+                    if (r === "no-room")
+                        return notFound(res);
+                    if (r === "not-member")
+                        return send(res, 404, { error: "not a member of this room", code: "not_a_member" });
+                    sessionStore.end(agentId, id); // it loses that room's session; a turn still running there cannot post (router checks membership)
+                    audit.record({ kind: "room.member_removed", agentId, detail: id }, clock.now());
+                    roomLine(id, `${store.agent(agentId)?.name ?? agentId} left the room.`);
+                    res.writeHead(204).end();
+                    return;
+                }
+                case "GET /api/vault":
+                case "POST /api/vault":
+                case "PATCH /api/vault/:id":
+                case "DELETE /api/vault/:id":
+                case "PUT /api/vault/:id/grants": {
+                    // Owner only (the route table); no route ever returns a secret or its length. Refusals are {error: code}.
+                    if (!vault) {
+                        req.resume();
+                        return send(res, 503, { error: "vault_unavailable", message: vaultDown ?? "the vault is closed" });
+                    }
+                    // D56: adding, changing, removing or sharing a password needs the owner's two-step sign-in (enrolled and passed this
+                    // session), the same rule as browser control. Reading the list stays open: it never holds a secret.
+                    if (key !== "GET /api/vault" && !browserTwoFactorOk(session)) {
+                        req.resume();
+                        return send(res, 403, VAULT_2FA);
+                    }
+                    const v = vault;
+                    const vid = hit.params["id"] ?? "";
+                    if (key !== "GET /api/vault" && key !== "POST /api/vault" && !/^v_[A-Za-z0-9_-]{8,32}$/.test(vid)) {
+                        req.resume();
+                        return send(res, 404, { error: "not_found" });
+                    }
+                    const refused = (e) => {
+                        if (e instanceof VaultRefused)
+                            return send(res, e.code === "not_found" ? 404 : e.code === "duplicate_service" ? 409 : 400, { error: e.code });
+                        if (e instanceof VaultUnavailable) {
+                            console.error(`vault unavailable: ${e.message}`);
+                            return send(res, 503, { error: "vault_unavailable", message: e.message });
+                        }
+                        throw e;
+                    };
+                    const bad = () => send(res, 400, { error: "bad_request" });
+                    try {
+                        switch (key) {
+                            case "GET /api/vault": return send(res, 200, { entries: v.list() });
+                            case "POST /api/vault": {
+                                const body = await readJson(req);
+                                if (!body.ok)
+                                    return send(res, body.status, { error: "bad_request" });
+                                const p = parseVaultCreate(body.value);
+                                if (!p.ok)
+                                    return bad();
+                                const e = v.create(p.value);
+                                audit.record({ kind: "vault.created", detail: `${e.id} ${e.service}${e.short ? " (short: owner's own use)" : ""}` }, clock.now());
+                                return send(res, 201, e);
+                            }
+                            case "PATCH /api/vault/:id": {
+                                const body = await readJson(req);
+                                if (!body.ok)
+                                    return send(res, body.status, { error: "bad_request" });
+                                const p = parseVaultUpdate(body.value);
+                                if (!p.ok)
+                                    return bad();
+                                const e = v.update(vid, p.value);
+                                audit.record({ kind: "vault.updated", detail: `${e.id} ${Object.keys(p.value).sort().join(",")}` }, clock.now()); // field names only
+                                return send(res, 200, e);
+                            }
+                            case "DELETE /api/vault/:id": {
+                                req.resume();
+                                v.remove(vid);
+                                audit.record({ kind: "vault.removed", detail: vid }, clock.now());
+                                res.writeHead(204).end();
+                                return;
+                            }
+                            case "PUT /api/vault/:id/grants": {
+                                const body = await readJson(req);
+                                if (!body.ok)
+                                    return send(res, body.status, { error: "bad_request" });
+                                const p = parseVaultGrants(body.value);
+                                if (!p.ok)
+                                    return bad();
+                                // Grants are by the id of an agent working here now: never a name, never a laid-off agent.
+                                const active = new Map(store.agents().map((a) => [a.id, a]));
+                                if (p.value.some((a) => !active.has(a)))
+                                    return bad();
+                                // An external agent runs off this machine, outside every egress rule (D37): it never gets a vault entry.
+                                if (p.value.some((a) => active.get(a).providerId === EXTERNAL_PROVIDER))
+                                    return send(res, 400, { error: "bad_request", code: "grant_not_container" });
+                                const e = v.setGrants(vid, p.value);
+                                audit.record({ kind: "vault.grants", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}` }, clock.now());
+                                return send(res, 200, e);
+                            }
+                        }
+                    }
+                    catch (e) {
+                        return refused(e);
+                    }
+                    return;
+                }
+                // G5 (spec 03.5, D15, contract files.ts). Owner only (the route table): the raw bytes, the name in X-Orcie-File-Name.
+                // Counted as they arrive: over 25 MB or the instance total, the upload is refused part way and nothing is kept. The type
+                // is read from the bytes; the request's Content-Type and the name are never used for it.
+                case "POST /api/files": {
+                    const cid = url.searchParams.get("conversationId") ?? "";
+                    const conv = isValidId(cid) ? store.conversation(cid) : undefined;
+                    if (!conv) {
+                        return refuseUpload(req, res, 404, { error: "not_found" });
+                    }
+                    if (conv.archived) {
+                        return refuseUpload(req, res, 409, { error: "this room is archived", code: "archived" });
+                    }
+                    const declared = Number(req.headers["content-length"]);
+                    if (Number.isFinite(declared) && declared > FILE_LIMITS.maxBytes) {
+                        return refuseUpload(req, res, 413, { error: "the file is over 25 MB", code: "too_large" });
+                    }
+                    const claim = uploads.start();
+                    let got;
+                    try {
+                        got = await fileDisk.receive(req, { maxBytes: FILE_LIMITS.maxBytes, take: claim.take });
+                    }
+                    catch (e) {
+                        claim.release();
+                        throw e;
+                    }
+                    if (!got.ok) {
+                        claim.release();
+                        if (got.code === "aborted")
+                            return;
+                        if (got.code === "disk_quota") {
+                            audit.record({ kind: "file.refused", detail: "instanceBytes" }, clock.now());
+                            return refuseUpload(req, res, 507, { error: "the file store is full", code: "disk_quota" });
+                        }
+                        return refuseUpload(req, res, 413, { error: "the file is over 25 MB", code: "too_large" });
+                    }
+                    const fid = `f_${randomBytes(16).toString("base64url")}`;
+                    const name = cleanFileName(typeof req.headers[FILE_NAME_HEADER.toLowerCase()] === "string" ? req.headers[FILE_NAME_HEADER.toLowerCase()] : undefined);
+                    const contentType = detectType(got.head);
+                    try {
+                        fileDisk.commit(got.tmp, fid);
+                    }
+                    catch {
+                        claim.release();
+                        fileDisk.discard(got.tmp);
+                        return send(res, 500, { error: "internal" });
+                    }
+                    try {
+                        store.addFile({ id: fid, conversationId: cid, name, contentType, size: got.size, createdAt: clock.now().toISOString() });
+                    }
+                    finally {
+                        claim.release();
+                    } // its bytes are counted as stored now
+                    const uploaded = { id: fid, conversationId: cid, url: fileUrl(fid), contentType, name, size: got.size };
+                    return send(res, 201, uploaded);
+                }
+                // Served to whoever can read the file's conversation (the owner; members see nothing before L2.3), the same 404 for
+                // a file that is missing or not theirs. Never rendered as the app: its own CSP is a sandbox with nothing allowed, the
+                // type is the detected one with nosniff, and only INLINE_IMAGE_TYPES are inline; everything else downloads.
+                case "GET /api/files/:id": {
+                    const f = store.file(id);
+                    const v = reqViewer();
+                    if (!f || (v.role !== "owner" && !v.canSeeConversation(f.conversationId)))
+                        return notFound(res);
+                    const body = fileDisk.open(f.id);
+                    if (!body)
+                        return notFound(res);
+                    res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
+                    res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+                    res.setHeader("Cache-Control", "private, no-store"); // behind the session: no copy left on disk after sign-out (QA)
+                    res.writeHead(200, { "Content-Type": f.contentType, "Content-Length": body.size,
+                        "Content-Disposition": contentDisposition(isInlineImage(f.contentType) ? "inline" : "attachment", f.name) });
+                    body.stream.on("error", () => res.destroy());
+                    body.stream.pipe(res);
+                    return;
+                }
+                default: return send(res, 501, { error: "not_implemented" }); // search comes later
+            }
+        }
+        catch {
+            if (!res.headersSent)
+                send(res, 500, { error: "internal" });
+        }
+    });
+    // P0 start-up reset (a): an agent whose stored model is another provider's built-in model moves to its own provider's default,
+    // with one audit row and one note in its direct message. A model in no built-in list stays: the owner chose it.
+    for (const r of crossProviderModels(store.agents())) {
+        const a = store.agent(r.agentId);
+        if (!a)
+            continue;
+        store.setResources(a.id, { cpus: a.cpus, memoryMb: a.memoryMb, model: r.to });
+        audit.record({ kind: "agent.model_reset", agentId: a.id, detail: `${r.from} -> ${r.to}: not a ${PROVIDERS[a.providerId]?.name ?? a.providerId} model` }, clock.now());
+        store.append({ conversationId: a.dmId, senderId: "system", senderName: "System", senderRole: "system", text: `${a.name}'s model "${r.from}" belongs to another provider, so it now uses ${PROVIDERS[a.providerId]?.name ?? a.providerId}'s default model, ${r.to}. You can pick another of its models in Resources.` });
+    }
+    // The owner's live view of an agent's browser (B3): a WebSocket relaying raw RFB to the sidecar's VNC socket over
+    // `docker exec`. The server is the only access control (VNC has no password): same host and exact Origin, the owner's
+    // session past the 2FA gate, the browser available and on. The page's bytes pass RfbClientFilter, which drops key, pointer
+    // and clipboard messages unless the owner holds control. One view per agent per session; a newer one closes the older
+    // (BROWSER_LIVE_REPLACED). The view ends when the session ends, the browser goes off or the sidecar's stream ends.
+    server.on("upgrade", (req, sock, head) => {
+        void (async () => {
+            const target = req.url ?? "";
+            const hostHeader = req.headers.host ?? "";
+            if (!LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, "")))
+                return refuseUpgrade(sock, 421);
+            const m = /^\/api\/agents\/([^/?#]+)\/browser\/live$/.exec(target);
+            if (!m || !isValidId(m[1]))
+                return refuseUpgrade(sock, 404);
+            if (req.headers.origin !== `http://${hostHeader}`)
+                return refuseUpgrade(sock, 403);
+            const session = sessionOf(req);
+            if (!session)
+                return refuseUpgrade(sock, 401);
+            if (session.person.role !== "owner")
+                return refuseUpgrade(sock, 404);
+            if (!session.passed && twofa.required())
+                return refuseUpgrade(sock, 403);
+            const a = store.agent(m[1]);
+            if (!a || a.providerId === EXTERNAL_PROVIDER)
+                return refuseUpgrade(sock, 404);
+            if (!browserAvailable || !a.browser || !opts.containers)
+                return refuseUpgrade(sock, 409);
+            if (!browserTwoFactorOk(session))
+                return refuseUpgrade(sock, 403);
+            const st = browserStateOf(await opts.containers.browserControl(a.id, { cmd: "state" }, 5000).catch(() => undefined));
+            if (st)
+                noteBrowserState(a.id, st);
+            const pipe = await opts.containers.browserLive(a.id).catch(() => undefined);
+            if (!pipe)
+                return refuseUpgrade(sock, 503);
+            const ws = acceptUpgrade(req.headers, sock, head, "binary");
+            if (!ws)
+                return pipe.close();
+            const viewKey = `${session.key}\u0000${a.id}`;
+            liveViews.get(viewKey)?.ws.close(BROWSER_LIVE_REPLACED);
+            const filter = new RfbClientFilter(() => browserHolder.get(a.id) === "owner");
+            let checking = false;
+            const check = setInterval(() => {
+                if (checking)
+                    return;
+                checking = true;
+                void (async () => {
+                    const s = sessions.get(session.key), p = s ? people.get(s.personId) : undefined, now = store.agent(a.id);
+                    if (!s || !p || p.state === "disabled" || !now?.browser)
+                        return ws.close(1008);
+                    const fresh = browserStateOf(await opts.containers.browserControl(a.id, { cmd: "state" }, 5000).catch(() => undefined));
+                    if (fresh)
+                        noteBrowserState(a.id, fresh);
+                    else
+                        setHolder(a.id, "agent"); // no answer: fail closed, input is dropped until the sidecar says otherwise
+                })().catch(() => { setHolder(a.id, "agent"); }).finally(() => { checking = false; });
+            }, 1500);
+            check.unref();
+            const releaseKeys = () => { const r = filter.releaseAll(); if (r.length)
+                pipe.write(r); };
+            // A view closing mid-press (tab closed, crash) lets go too.
+            const stop = () => { clearInterval(check); releaseKeys(); pipe.close(); if (liveViews.get(viewKey)?.ws === ws)
+                liveViews.delete(viewKey); };
+            liveViews.set(viewKey, { ws, stop, agentId: a.id, releaseKeys });
+            ws.onClose = stop;
+            pipe.onEnd(() => ws.close(1011));
+            pipe.onData((d) => ws.send(d));
+            ws.onMessage = (d) => {
+                try {
+                    const out = filter.push(d);
+                    if (out.length)
+                        pipe.write(out);
+                }
+                catch (e) {
+                    // Never resynced (lead on #71): the view ends, held keys are let go (stop), and the reason is audited. RfbRefused texts
+                    // are the filter's own fixed strings; nothing from the page's bytes but a message type number.
+                    audit.record({ kind: "browser.live_refused", agentId: a.id, detail: e instanceof RfbRefused ? e.message.slice(0, 60) : "error" }, clock.now());
+                    ws.close(1008);
+                }
+            };
+        })().catch(() => refuseUpgrade(sock, 500));
+    });
+    await checkProviders(); // the first agent view already shows provider_signed_out
+    await new Promise((ok, bad) => { server.once("error", bad); server.listen(opts.port, host, ok); });
+    const addr = server.address();
+    const urlHost = host === "::1" ? "[::1]" : host;
+    linkHost = () => `${urlHost}:${addr.port}`;
+    uiPort = addr.port;
+    peers = createPeerLink({ identity: loadPeerIdentity(opts.dataDir), name: (opts.instanceName ?? "Orcie").slice(0, PEER_LIMITS.nameMax), store: peerStore, audit, clock,
+        ...(opts.peer ? { listen: opts.peer } : {}), uiPort, ...(opts.peerTimers === false ? { timers: false } : {}) });
+    try {
+        await syncExternal();
+    }
+    catch (e) {
+        server.closeAllConnections();
+        await new Promise((ok) => server.close(() => ok()));
+        throw e;
+    }
+    return {
+        url: `http://${urlHost}:${addr.port}`,
+        get externalUrl() { return externalUrlOf(); },
+        get peers() { return peers; },
+        store,
+        newSignInLink: () => mintSignInLink(),
+        pendingSignInLinks: () => signInTokens.size,
+        async idle() { do {
+            while (pending.size > 0)
+                await Promise.allSettled([...pending]);
+            await router.idle();
+        } while (pending.size > 0); },
+        async stop() {
+            for (const d of deviceSignIns.values())
+                d.close();
+            clearInterval(streamCheck);
+            clearInterval(browserPoll);
+            clearInterval(providerPoll);
+            for (const v of liveViews.values()) {
+                v.ws.close(1001);
+                v.stop();
+            }
+            ;
+            clearInterval(reminderTimer);
+            clearInterval(fileSweep);
+            await peers?.stop();
+            peerStore.close();
+            await externalSync.catch(() => undefined);
+            await externalApi?.stop();
+            for (const s of streams)
+                s.end();
+            server.closeAllConnections();
+            await new Promise((ok) => server.close(() => ok()));
+            store.close();
+            sessionStore.close();
+            sessions.close();
+            twofaStore.close();
+            vault?.close();
+            external.close();
+            people.close();
+            memory.close();
+            delivery.close();
+            audit.close();
+            reminders.close();
+            requests.close();
+            control.close();
+            activity.close();
+            turns.close();
+        },
+    };
+}
+function isSafeStaticPath(path) {
+    if (path === "/" || path === "")
+        return false;
+    return !path.split("/").slice(1).some((s) => {
+        let d;
+        try {
+            d = decodeURIComponent(s);
+        }
+        catch {
+            return true;
+        }
+        return d === ".." || d === "." || d.includes("\\") || d.includes("\0") || d.includes("/") || d.startsWith(".");
+    });
+}

@@ -1,0 +1,63 @@
+/**
+ * Live activity lines for the owner (web-ui design §6 and §8.3). The summary is built here, from the tool name and an explicit
+ * allow-list of argument fields per platform tool. Tool output, message text, notes and anything from the vault are never used,
+ * and a tool that is not listed shows its name only.
+ */
+export const ACTIVITY_SUMMARY_MAX = 120;
+/** The one argument field shown for each platform tool; the rest of the arguments are never read. */
+const SHOWN_ARG = {
+    recall: "query",
+    read_room: "conversationId",
+    send_message: "conversationId",
+    hire_agent: "name",
+    create_room: "title",
+};
+const PLATFORM_PREFIX = "mcp__orcie__";
+const SAFE_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
+/** A tool name fit to show: platform tools lose their MCP prefix; anything odd becomes "tool". */
+export function toolLabel(name) {
+    const n = name.startsWith(PLATFORM_PREFIX) ? name.slice(PLATFORM_PREFIX.length) : name;
+    return SAFE_NAME.test(n) ? n : "tool";
+}
+/** True for a provider stream event that reports a platform tool call; those are shown from the call itself, not twice. */
+export const isPlatformToolEvent = (name) => name.startsWith(PLATFORM_PREFIX);
+const clean = (s) => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
+function cut(s, max) {
+    const chars = [...s];
+    return chars.length <= max ? s : chars.slice(0, Math.max(0, max - 1)).join("").trimEnd() + "…";
+}
+/** The CLI's own web tools (agent-browser B1). Any call to one taints the rest of the turn. */
+export const WEB_TOOLS = new Set(["WebSearch", "WebFetch"]);
+/** The agent's browser tools (agent-browser B2): the browser MCP server's, all tainting like a web call. */
+export const BROWSER_TOOL_PREFIX = "mcp__browser__";
+export const isBrowserTool = (name) => name.startsWith(BROWSER_TOOL_PREFIX);
+export const isWebTool = (name) => WEB_TOOLS.has(name) || isBrowserTool(name);
+/** A bare host name (letters, digits, dots, hyphens), at most 253 characters; anything else is not shown. */
+const HOST = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
+export const safeHost = (h) => (typeof h === "string" && HOST.test(h) ? h.toLowerCase() : undefined);
+/** "Searching the web", or "Reading <host>" (host only: a URL's path and query can hold tokens). */
+export function webSummary(name, host) {
+    if (name === "WebSearch")
+        return "Searching the web";
+    if (isBrowserTool(name)) {
+        const h = safeHost(host);
+        return h ? cut(`Browsing ${h}`, ACTIVITY_SUMMARY_MAX) : "Using the browser";
+    }
+    const h = safeHost(host);
+    return h ? cut(`Reading ${h}`, ACTIVITY_SUMMARY_MAX) : "Reading a web page";
+}
+/** "tool" or "tool "argument"", at most ACTIVITY_SUMMARY_MAX characters. */
+export function activitySummary(name, args) {
+    const label = toolLabel(name);
+    const field = Object.prototype.hasOwnProperty.call(SHOWN_ARG, label) ? SHOWN_ARG[label] : undefined;
+    let shown = "";
+    if (field && typeof args === "object" && args !== null && !Array.isArray(args)) {
+        const v = args[field];
+        if (typeof v === "string")
+            shown = clean(v.slice(0, 1000));
+    }
+    if (!shown)
+        return cut(label, ACTIVITY_SUMMARY_MAX);
+    const room = ACTIVITY_SUMMARY_MAX - [...label].length - 3; // space and two quotes
+    return room < 2 ? cut(label, ACTIVITY_SUMMARY_MAX) : `${label} "${cut(shown, room)}"`;
+}

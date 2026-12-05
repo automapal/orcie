@@ -68,6 +68,10 @@ export interface Store {
   createAgent(input: { name: string; providerId: string; model: string; role?: "hr" | "worker"; cpus?: number; memoryMb?: number; profile?: Partial<AgentProfile>; web?: boolean; browser?: boolean }): AgentRow;
   /** Sets the given profile fields, web and browser; the others stay. Undefined for an unknown or retired agent. */
   updateProfile(agentId: string, profile: Partial<AgentProfile>, web?: boolean, org?: Partial<AgentOrg>, browser?: boolean): AgentRow | undefined;
+  /** D62: the active agents the one-time migration switched on whose owner hasn't been told yet (none once d62Told). */
+  d62Switched(): AgentRow[];
+  /** D62: the owner has been told about these; they are never listed again. */
+  d62Told(agentIds: readonly string[]): void;
   /** Sets CPU and memory (checked by the caller). Undefined for an unknown or retired agent. */
   setResources(agentId: string, r: { cpus: number; memoryMb: number; model: string }): AgentRow | undefined;
   /** Lay-off (spec 02.4): the agent is a member of nothing and is woken nowhere; its rows and history stay. False if unknown or already retired. */

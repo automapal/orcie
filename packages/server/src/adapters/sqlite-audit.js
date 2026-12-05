@@ -1,0 +1,45 @@
+import { createRequire } from "node:module";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
+export function openSqliteAudit(dataDir, workspaceId) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    const db = new DatabaseSync(join(dataDir, "orcie.db"));
+    db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA busy_timeout = 5000;
+    CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL, agent_id TEXT, conversation_id TEXT, detail TEXT NOT NULL);
+  `);
+    return {
+        record(e, at) {
+            db.prepare("INSERT INTO audit (workspace_id, at, kind, agent_id, conversation_id, detail) VALUES (?,?,?,?,?,?)")
+                .run(workspaceId, at.toISOString(), e.kind.slice(0, 80), e.agentId ?? null, e.conversationId ?? null, e.detail.slice(0, 300));
+        },
+        recent(limit) {
+            return db.prepare("SELECT at, kind, agent_id, conversation_id, detail FROM audit WHERE workspace_id=? ORDER BY id DESC LIMIT ?").all(workspaceId, Math.max(1, limit))
+                .map((r) => ({ at: r.at, kind: r.kind, detail: r.detail, ...(r.agent_id ? { agentId: r.agent_id } : {}), ...(r.conversation_id ? { conversationId: r.conversation_id } : {}) }));
+        },
+        page({ limit, before, kind }) {
+            const where = ["workspace_id=?"];
+            const args = [workspaceId];
+            if (before !== undefined) {
+                where.push("id<?");
+                args.push(before);
+            }
+            if (kind !== undefined) {
+                if (kind.endsWith(".")) {
+                    where.push("substr(kind, 1, ?)=?");
+                    args.push(kind.length, kind);
+                }
+                else {
+                    where.push("kind=?");
+                    args.push(kind);
+                }
+            }
+            args.push(Math.min(Math.max(1, limit), 500));
+            return db.prepare(`SELECT id, at, kind, agent_id, conversation_id, detail FROM audit WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT ?`).all(...args)
+                .map((r) => ({ id: Number(r.id), at: r.at, kind: r.kind, detail: r.detail, ...(r.agent_id ? { agentId: r.agent_id } : {}), ...(r.conversation_id ? { conversationId: r.conversation_id } : {}) }));
+        },
+        close: () => db.close(),
+    };
+}

@@ -8,3 +8,4 @@
   - Tests: `server.e2e.test.ts` (D62 migration: owner's off kept, never-set turned on, runs once; defaults; HR still refused), updated off-by-default tests in `browser-lifecycle`, `browser-routes`, `provider-models` and `routing`.
   - `BROWSER_AVAILABLE` is not changed here. This PR merges only together with D62 part 2 (sidecar started on demand, idle stop, `no_capacity`), as the lead asked.
 - 2026-12-05, `automapal-backend-dev`: removed the duplicate #96 record line from `2026-12-05-sandbox-apparmor.md`; #105's `2026-12-05-correction-96-merge.md` carries it.
+- 2026-12-05, `automapal-backend-dev`: QA on #113. Agents the migration switches on are marked `d62-pending`; at the next start the server writes one `agent.profile_changed` row each (`web=true, browser=true (D62 default)`), posts one notice in HR's DM naming them and saying where to switch off (Profile), and marks them `d62-default`, so it never repeats. Test in `server.e2e.test.ts`.

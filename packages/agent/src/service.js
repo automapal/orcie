@@ -1,0 +1,235 @@
+import { createServer } from "node:http";
+import { timingSafeEqual, createHash, randomBytes } from "node:crypto";
+import { validModel, validSession, validSystem } from "./claude.js";
+import { createModelTunnel } from "./model-tunnel.js";
+const MAX_BODY = 1024 * 1024;
+const MAX_TURNS = 4;
+const MAX_QUEUED = 64; // turns waiting for a free slot; beyond this the service says busy
+const MAX_TOOL_BYTES = 64 * 1024;
+const TOOL_TIMEOUT_MS = 120_000;
+/** D61: a turn's stream sends this every PING_MS, so a long quiet stretch (a test run, a CI wait) never looks like a dead turn. */
+export const PING_MS = 30_000;
+const PING_LINE = `${JSON.stringify({ type: "ping" })}\n`;
+const digest = (s) => createHash("sha256").update(s).digest();
+/** Constant-time token check (ARCHITECTURE section 7). */
+export function tokenMatches(header, token) {
+    const m = /^Bearer (.+)$/.exec(header ?? "");
+    return timingSafeEqual(digest(m?.[1] ?? ""), digest(token)) && m !== null;
+}
+function readBody(req, max = MAX_BODY) {
+    return new Promise((resolve) => {
+        let size = 0;
+        const parts = [];
+        req.on("data", (d) => { size += d.length; if (size > max) {
+            resolve(undefined);
+            req.destroy();
+        }
+        else
+            parts.push(d); });
+        req.on("end", () => resolve(Buffer.concat(parts).toString("utf8")));
+        req.on("error", () => resolve(undefined));
+    });
+}
+/** The agent service: health without a token, everything else needs the agent token. */
+/**
+ * `port` turns on the hook endpoints (/decide, /posttool) and passes the hook its per-turn token. `sweep` runs at the end of every
+ * turn with the pids of the CLIs still running (D39 rule 4); main.ts gives it only inside the container.
+ */
+/** The hook's tool rule is the runner's own (`runner.decide`); there is no default. */
+export function createAgentService(opts) {
+    if (opts.token.length < 16)
+        throw new Error("agent token too short");
+    if (typeof opts.runner.decide !== "function")
+        throw new Error("the runner has no tool rule");
+    let active = 0;
+    const maxTurns = opts.maxTurns ?? MAX_TURNS, maxQueued = opts.maxQueued ?? MAX_QUEUED;
+    // Turns beyond the running limit wait their turn in arrival order instead of being refused (F6); a caller that goes away leaves the queue.
+    const queue = [];
+    const release = () => { active--; const next = queue.shift(); if (next) {
+        active++;
+        next();
+    } };
+    // Tool calls: the MCP process in this container posts a call here with its per-turn token; the call goes out on that turn's
+    // stream, the server runs it and posts the answer back to /toolresult (agent token). No listener on the host is needed.
+    const turns = new Map();
+    const pending = new Map();
+    // Hook calls (D39): per-turn hook token -> the turn's web switch and the tool calls the hook allowed that have not finished.
+    // A call finishes at the first of its PostToolUse, its tool_result in the stream, or the end of the turn's CLI.
+    const hookTurns = new Map();
+    const cliPids = new Map(); // hook token -> the turn's CLI pid, spared by the sweep while the turn runs
+    const tunnel = createModelTunnel(); // D46: model calls go out over the turn's stream; the container holds no credential
+    return createServer(async (req, res) => {
+        const json = (code, body) => { res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }); res.end(JSON.stringify(body)); };
+        const path = (req.url ?? "").split("?")[0];
+        if (req.method === "GET" && path === "/health")
+            return json(200, { ok: true });
+        // D46: the CLI's model calls, with the turn's model key (checked inside); /modelbody and /modelresponse need the agent token.
+        const mm = /^\/model\/([a-z]+)(\/.*)$/.exec(path ?? "");
+        if (mm && opts.port !== undefined)
+            return tunnel.request(req, res, mm[1], (req.url ?? "").slice(`/model/${mm[1]}`.length));
+        if (req.method === "POST" && path === "/tool") {
+            const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? "");
+            const turn = m ? turns.get(m[1]) : undefined;
+            if (!turn)
+                return json(401, { error: "unauthorized" });
+            const raw = await readBody(req, MAX_TOOL_BYTES);
+            let b = {};
+            try {
+                b = JSON.parse(raw ?? "");
+            }
+            catch {
+                return json(400, { error: "bad json" });
+            }
+            if (typeof b["name"] !== "string" || !/^[a-z_]{1,40}$/.test(b["name"]))
+                return json(400, { error: "bad request" });
+            const id = randomBytes(12).toString("hex");
+            const answer = new Promise((resolve) => {
+                const timer = setTimeout(() => resolve({ ok: false, error: "tool timed out" }), opts.toolTimeoutMs ?? TOOL_TIMEOUT_MS);
+                pending.set(id, { resolve: (r) => { clearTimeout(timer); resolve(r); } });
+            });
+            turn.pending.add(id);
+            turn.emit({ type: "toolcall", id, name: b["name"], args: b["args"] ?? {} });
+            const r = await answer;
+            pending.delete(id);
+            turn.pending.delete(id);
+            return json(200, r);
+        }
+        if (req.method === "POST" && (path === "/decide" || path === "/posttool")) {
+            const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? "");
+            const ht = m ? hookTurns.get(m[1]) : undefined;
+            if (!ht)
+                return json(401, { error: "unauthorized" });
+            const raw = await readBody(req, MAX_BODY);
+            let b = {};
+            try {
+                b = JSON.parse(raw ?? "");
+            }
+            catch {
+                return json(400, { error: "bad json" });
+            }
+            const id = typeof b["id"] === "string" && b["id"].length <= 200 ? b["id"] : undefined;
+            if (path === "/posttool") {
+                if (id)
+                    ht.inFlight.delete(id);
+                return json(200, { ok: true });
+            }
+            if (typeof b["tool"] !== "string")
+                return json(400, { error: "bad request" });
+            if (!opts.runner.decide(b["tool"], ht.web, ht.browser))
+                return json(200, { allow: false, reason: `${b["tool"].slice(0, 80)} is not allowed for this agent` });
+            if (id)
+                ht.inFlight.add(id);
+            return json(200, { allow: true });
+        }
+        if (!tokenMatches(req.headers.authorization, opts.token))
+            return json(401, { error: "unauthorized" });
+        const mb = /^\/model(body|response)\/([0-9a-f]{24})$/.exec(path ?? "");
+        if (mb && req.method === "GET" && mb[1] === "body")
+            return tunnel.body(mb[2], res);
+        if (mb && req.method === "POST" && mb[1] === "response")
+            return tunnel.answer(mb[2], req, res);
+        if (req.method === "POST" && path === "/toolresult") {
+            const raw = await readBody(req, MAX_TOOL_BYTES);
+            let b = {};
+            try {
+                b = JSON.parse(raw ?? "");
+            }
+            catch {
+                return json(400, { error: "bad json" });
+            }
+            const p = typeof b["id"] === "string" ? pending.get(b["id"]) : undefined;
+            if (!p)
+                return json(404, { error: "no such call" });
+            const result = typeof b["result"] === "string" ? b["result"].slice(0, MAX_TOOL_BYTES) : b["result"];
+            p.resolve(b["ok"] === true ? { ok: true, result } : { ok: false, error: typeof b["error"] === "string" ? b["error"].slice(0, 500) : "tool failed" });
+            return json(200, { ok: true });
+        }
+        if (!(req.method === "POST" && path === "/turn"))
+            return json(404, { error: "not found" });
+        if (!/^application\/json(;|$)/i.test(req.headers["content-type"] ?? ""))
+            return json(415, { error: "json only" });
+        const raw = await readBody(req);
+        if (raw === undefined)
+            return json(413, { error: "too large" });
+        let body;
+        try {
+            body = JSON.parse(raw);
+        }
+        catch {
+            return json(400, { error: "bad json" });
+        }
+        const b = (typeof body === "object" && body !== null ? body : {});
+        if (typeof b["prompt"] !== "string" || b["prompt"] === "" || !validModel(b["model"]) || (b["sessionId"] !== undefined && !validSession(b["sessionId"])) || (b["system"] !== undefined && !validSystem(b["system"])) || (b["web"] !== undefined && typeof b["web"] !== "boolean") || (b["browser"] !== undefined && typeof b["browser"] !== "boolean"))
+            return json(400, { error: "bad request" });
+        const ac = new AbortController();
+        let gone = false;
+        res.on("close", () => { gone = true; if (!res.writableEnded)
+            ac.abort(); }); // the caller went away or pressed stop
+        if (active >= maxTurns && queue.length >= maxQueued)
+            return json(429, { error: "busy" });
+        // D61: the answer starts at once and a ping line goes out every PING_MS until it ends, also while the turn waits for a
+        // slot, so the server's idle limit only ever ends a stream that has really stopped.
+        res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+        const ping = setInterval(() => { if (!res.writableEnded)
+            res.write(PING_LINE); }, opts.pingMs ?? PING_MS);
+        res.on("close", () => clearInterval(ping));
+        if (active >= maxTurns) {
+            let handedOver = false; // release() gave this turn a slot
+            await new Promise((go) => {
+                const slot = () => { handedOver = true; go(); };
+                queue.push(slot);
+                res.on("close", () => { const i = queue.indexOf(slot); if (i >= 0) {
+                    queue.splice(i, 1);
+                    go();
+                } });
+            });
+            if (gone) {
+                clearInterval(ping);
+                if (handedOver)
+                    release();
+                res.end();
+                return;
+            } // left while waiting: give a handed-over slot straight back
+        }
+        else
+            active++;
+        const turnToken = randomBytes(24).toString("hex");
+        const mine = { emit: (line) => { if (!res.writableEnded)
+                res.write(`${JSON.stringify(line)}\n`); }, pending: new Set() };
+        turns.set(turnToken, mine);
+        const hookToken = randomBytes(24).toString("hex"); // separate from the tool token: the hook can ask for decisions, not run tools
+        const ht = { web: b["web"] === true, browser: b["web"] === true && b["browser"] === true, inFlight: new Set() };
+        hookTurns.set(hookToken, ht);
+        const modelKey = opts.port !== undefined ? tunnel.open(mine.emit) : undefined;
+        const modelAccess = modelKey ? { root: `http://127.0.0.1:${opts.port}/model`, key: modelKey } : undefined;
+        const hook = opts.port !== undefined ? { port: opts.port, token: hookToken, onPid: (pid) => { cliPids.set(hookToken, pid); }, onToolResult: (id) => { ht.inFlight.delete(id); } } : undefined;
+        try {
+            const tools = opts.toolUrl ? { url: opts.toolUrl, token: turnToken } : undefined;
+            for await (const line of opts.runner({ prompt: b["prompt"], model: b["model"], sessionId: b["sessionId"], tools, ...(b["system"] !== undefined ? { system: b["system"] } : {}), web: b["web"] === true, browser: ht.browser, ...(hook ? { hook } : {}), ...(modelAccess ? { modelAccess } : {}) }, ac.signal))
+                res.write(`${JSON.stringify(line)}\n`);
+        }
+        catch (e) {
+            res.write(`${JSON.stringify({ type: "error", message: e instanceof Error ? e.message.slice(0, 300) : "turn failed" })}\n`);
+        }
+        finally {
+            turns.delete(turnToken);
+            if (modelKey)
+                tunnel.close(modelKey);
+            hookTurns.delete(hookToken);
+            cliPids.delete(hookToken); // the CLI has exited: its calls count as finished
+            if (opts.sweep) {
+                try {
+                    opts.sweep([...cliPids.values()]);
+                }
+                catch { /* a failed sweep must not break the reply */ }
+            }
+            for (const id of mine.pending) {
+                pending.get(id)?.resolve({ ok: false, error: "turn ended" });
+                pending.delete(id);
+            }
+            clearInterval(ping);
+            release();
+            res.end();
+        }
+    });
+}

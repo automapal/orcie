@@ -1,0 +1,665 @@
+// The operator commands (spec 09.1): setup, up, down, status, provider. All side effects go through `Deps`, so the flows are
+// tested with fakes and the real wiring in orcie.ts stays thin. Nothing here uses sudo. Only `uninstall` and `images prune`
+// delete anything, and only after the owner says yes to each step.
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join, relative, isAbsolute, resolve } from "node:path";
+export const DEFAULT_PORT = 8088;
+export const DEFAULT_IMAGE = "orcie-agent:1"; // the default agent image as settings record it (D48: the tag is by build)
+/** The browser sidecar's image (agent-browser B2), built next to the agent's; used only for agents with their browser on. */
+export const BROWSER_IMAGE = "orcie-browser:1";
+export const CODEX_IMAGE = "orcie-agent-codex:1";
+/**
+ * D48: images are tagged by build, not by install (`orcie-agent:<tag>`), so installs on one build share them and installs on
+ * different builds never relabel each other's. The tag is the build id with `+` as `-` (a Docker tag can't hold `+`); the
+ * full id stays in the D47 label. Without a build id, the old `:1` tags.
+ */
+export function imageTag(buildId) {
+    if (!buildId)
+        return "1";
+    const t = buildId.replace(/\+/g, "-").replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 128);
+    return /^[A-Za-z0-9_]/.test(t) ? t : `b${t.slice(0, 127)}`;
+}
+export const imagesFor = (buildId) => {
+    const t = imageTag(buildId);
+    return { agent: `orcie-agent:${t}`, browser: `orcie-browser:${t}`, codex: `orcie-agent-codex:${t}` };
+};
+/** A settings image of ours (any `orcie-agent:` tag) means "this build's"; anything else is the owner's own image, used as is. */
+const agentImageOf = (s, img) => (s.image.startsWith("orcie-agent:") ? img.agent : s.image);
+/** D48: a short id for this install's Docker objects, from its data folder's real path. */
+export function namespaceFor(dataDir) {
+    let p = dataDir;
+    try {
+        p = realpathSync(dataDir);
+    }
+    catch { /* not made yet: the path as given */ }
+    return createHash("sha256").update(p).digest("hex").slice(0, 12);
+}
+/** The label every image setup builds carries: the build it came from. `up` and the server refuse an image from another build. */
+export { IMAGE_BUILD_LABEL } from "../domain/agent-containers.js";
+import { IMAGE_BUILD_LABEL } from "../domain/agent-containers.js";
+/** The build label of a local image, or undefined (no such image, no label, Docker unreachable). */
+export async function imageBuild(d, image) {
+    const r = await d.run("docker", ["image", "inspect", "--format", `{{ index .Config.Labels "${IMAGE_BUILD_LABEL}" }}`, image]);
+    const v = r.code === 0 ? r.stdout.trim() : "";
+    return v && v !== "<no value>" ? v : undefined;
+}
+/**
+ * Builds the agent, browser and Codex images, each labelled with this build. The agent image must build; the browser and
+ * Codex images may fail (agents work without them). Shared by setup and by `up` when the images are from another build.
+ */
+async function buildImages(d, hadCodex) {
+    const label = d.buildId ? ["--label", `${IMAGE_BUILD_LABEL}=${d.buildId}`] : [];
+    const img = imagesFor(d.buildId);
+    const r = await d.run("docker", ["build", "-f", "packages/agent/Dockerfile", "-t", img.agent, ...label, "."], { cwd: d.root, inherit: true });
+    if (r.code !== 0) {
+        d.log("Building the agent image failed (see above).");
+        return { agent: false, codex: false };
+    }
+    // A failed browser image does not stop setup: agents work without it, and only turning a browser on needs it.
+    const b = await d.run("docker", ["build", "-f", "packages/browser/Dockerfile", "-t", img.browser, ...label, "."], { cwd: d.root, inherit: true });
+    if (b.code !== 0)
+        d.log("Building the browser image failed (see above). Agents work; an agent's browser will not start until setup builds it.");
+    // P1: the Codex image. A failure does not stop setup: Claude agents work, and OpenAI is simply not offered.
+    const c = await d.run("docker", ["build", "-f", "packages/agent/Dockerfile.codex", "-t", img.codex, ...label, "."], { cwd: d.root, inherit: true });
+    // Fails closed (lead on aa2d987): a failed rebuild drops the recorded image, so Codex agents never keep running on an older
+    // image (same tag) without the hardening added since. OpenAI is offered again once a build succeeds.
+    if (c.code !== 0)
+        d.log(`Building the Codex (OpenAI) agent image failed (see above). Claude agents work; OpenAI agents are ${hadCodex ? "no longer" : "not"} offered until setup builds it.`);
+    return { agent: true, codex: c.code === 0 };
+}
+const settingsFile = (d) => join(d.dataDir, "settings.json");
+const pidFile = (d) => join(d.dataDir, "server.pid");
+export const logFile = (d) => join(d.dataDir, "server.log");
+const url = (port) => `http://127.0.0.1:${port}`;
+export function readSettings(d) {
+    try {
+        const j = JSON.parse(readFileSync(settingsFile(d), "utf8"));
+        if (j.version === 1 && Number.isInteger(j.port) && (j.mode === "docker" || j.mode === "fake") && typeof j.image === "string" && typeof j.model === "string")
+            return j;
+    }
+    catch { /* none yet, or unreadable: treat as not set up */ }
+    return undefined;
+}
+function writeSettings(d, s) {
+    mkdirSync(d.dataDir, { recursive: true, mode: 0o700 });
+    writeFileSync(settingsFile(d), JSON.stringify(s, null, 2) + "\n", { mode: 0o600 });
+}
+const readPid = (d) => {
+    try {
+        const n = Number(readFileSync(pidFile(d), "utf8").trim());
+        return Number.isInteger(n) && n > 0 ? n : undefined;
+    }
+    catch {
+        return undefined;
+    }
+};
+export const validPort = (n) => Number.isInteger(n) && n >= 1024 && n <= 65535;
+export async function checkPrerequisites(d, mode) {
+    const major = Number(d.nodeVersion.replace(/^v/, "").split(".")[0]);
+    const out = [{ name: "Node.js 22 or newer", ok: major >= 22, detail: d.nodeVersion, fix: "Install Node.js 22 or newer from nodejs.org (or your version manager) and open a new terminal.", required: true }];
+    const probe = async (name, cmd, args, fix, required) => {
+        const r = await d.run(cmd, args).catch(() => ({ code: 127, stdout: "", stderr: "" }));
+        out.push({ name, ok: r.code === 0, detail: r.code === 0 ? r.stdout.trim().split("\n")[0] ?? "" : "not found or not running", fix, required });
+    };
+    await probe("git", "git", ["--version"], "Install git (macOS: `xcode-select --install`; Linux: your package manager).", false);
+    if (mode === "docker") {
+        await probe("container runtime (Docker, running)", "docker", ["version", "--format", "{{.Server.Version}}"], "Install Docker (Docker Desktop, or Docker Engine on Linux) and start it, then run setup again. Setup does not install it for you.", true);
+        // D59: only the terminal sign-in uses it; the page takes a pasted token instead, so its absence never stops setup.
+        await probe("Claude command-line tool", "claude", ["--version"], "Optional: install it with `npm install -g @anthropic-ai/claude-code` to sign in to Claude from this terminal, or sign in later on the page.", false);
+    }
+    return out;
+}
+export async function status(d) {
+    const s = readSettings(d);
+    const providers = d.credentials.list("provider");
+    if (!s)
+        return { setUp: false, running: false, providers };
+    const pid = readPid(d);
+    const health = await d.get(`${url(s.port)}/api/health`);
+    const running = health?.status === 200 && pid !== undefined && d.alive(pid);
+    let version, build;
+    if (running) {
+        const token = (() => { try {
+            return readFileSync(join(d.dataDir, "service-token"), "utf8").trim();
+        }
+        catch {
+            return "";
+        } })();
+        const st = await d.get(`${url(s.port)}/api/status`, token ? { authorization: `Bearer ${token}` } : {});
+        const b = st?.status === 200 ? st.body : undefined;
+        version = b?.version;
+        build = b?.build;
+    }
+    return { setUp: true, running, ...(running && pid !== undefined ? { pid } : {}), port: s.port, ...(running ? { url: url(s.port) } : {}), mode: s.mode, ...(version ? { version } : {}), ...(build ? { build } : {}), providers };
+}
+export async function printStatus(d) {
+    const st = await status(d);
+    if (!st.setUp) {
+        d.log(`Not set up yet in ${d.dataDir}. Run \`./orcie setup\`.`);
+        return 1;
+    }
+    d.log(`Data:      ${d.dataDir}`);
+    d.log(`Stack:     ${st.running ? "running" : "stopped"}${st.pid ? ` (pid ${st.pid})` : ""}`);
+    d.log(`Address:   ${st.url ?? `http://127.0.0.1:${st.port} (not running)`}`);
+    d.log(`Mode:      ${st.mode === "fake" ? "fake provider (no Docker, no AI account)" : "real agents in containers"}`);
+    if (st.version)
+        d.log(`Release:   ${st.version}${st.build ? ` (${st.build})` : ""}`);
+    d.log(`Providers: ${st.providers.length ? st.providers.join(", ") : "none signed in"}`);
+    return st.running ? 0 : 1;
+}
+// ---------------------------------------------------------------- up and down
+/** Starts the server in the background from this checkout and waits until it answers. Idempotent. */
+export async function up(d) {
+    const s0 = readSettings(d);
+    if (!s0) {
+        d.log("Not set up yet. Run `./orcie setup` first.");
+        return 1;
+    }
+    // Without a build id the image checks can't run (QA on 6c26b10): a release then refuses to start; a clone only warns.
+    if (s0.mode === "docker" && !d.buildId) {
+        if (d.prebuilt) {
+            d.log("This Orcie install is damaged: its RELEASE file doesn't name a valid version and commit, so the agent images can't be checked. Reinstall Orcie (brew reinstall --cask automapal/tap/orcie).");
+            return 1;
+        }
+        d.log("Warning: can't tell which build this checkout is (no git?), so the agent images aren't checked against it.");
+    }
+    const st = await status(d);
+    if (st.running) {
+        // After an upgrade the old server keeps running on its own build. `brew upgrade` then `orcie up` must be enough (lead on
+        // f40d6cb): restart it, saying why, and go on to the image check and start below.
+        // A missing build (a failed status call, or a server too old to report one) counts as another build: fails closed.
+        if (!d.buildId || st.build === d.buildId) {
+            d.log(`Already running at ${url(s0.port)}`);
+            return 0;
+        }
+        d.log(`Restarting Orcie because this is a new build (${d.buildId}; running ${st.build ?? "an unknown build"}). Any agent turn running now is stopped; the agents and their storage are kept.`);
+        const stopped = await down(d);
+        if (stopped !== 0)
+            return stopped;
+    }
+    // D59: Orcie starts without Claude; agents on it show "not signed in" and the owner's page asks for the sign-in.
+    if (s0.mode === "docker" && (await d.credentials.get("provider", "claude")) === undefined)
+        d.log("Claude is not signed in: agents on Claude wait until you sign in (on the page under Settings → AI providers, or `./orcie provider signin claude`).");
+    if (!(await d.portFree(s0.port))) {
+        d.log(`Port ${s0.port} is in use by something else. Run \`./orcie setup\` to choose another port.`);
+        return 1;
+    }
+    if (!existsSync(join(d.root, "packages/server/dist/main.js"))) {
+        d.log("The server is not built. Run `./orcie setup`.");
+        return 1;
+    }
+    let s = s0;
+    // D48: an install from before keeps its settings and gets its namespace now (its old containers are moved by the server).
+    if (s.mode === "docker" && !s.dockerNamespace) {
+        s = { ...s, dockerNamespace: namespaceFor(d.dataDir) };
+        writeSettings(d, s);
+    }
+    const img = imagesFor(d.buildId);
+    // Images from another build (an upgrade without setup, lead on 0.0.37) lack the fixes since: rebuild them, as setup does.
+    // The agent image must rebuild or nothing starts; a failed Codex rebuild drops OpenAI (fails closed, as in bdbee23).
+    if (s.mode === "docker" && d.buildId) {
+        const stale = [...(s.image.startsWith("orcie-agent:") ? [img.agent] : []), img.browser, ...(s.codexImage ? [img.codex] : [])];
+        const old = [];
+        for (const i of stale)
+            if ((await imageBuild(d, i)) !== d.buildId)
+                old.push(i);
+        if (old.length) {
+            d.log(`The agent images are not from this Orcie (${d.buildId}): ${old.join(", ")}. Rebuilding them (this can take a few minutes)...`);
+            const built = await buildImages(d, s.codexImage !== undefined);
+            if (!built.agent) {
+                d.log("Agents can't start on an image from another build. Run `./orcie setup`.");
+                return 1;
+            }
+            if (s.codexImage && !built.codex) {
+                const { codexImage: _dropped, ...rest } = s;
+                s = rest;
+                writeSettings(d, s);
+            }
+        }
+    }
+    mkdirSync(d.dataDir, { recursive: true, mode: 0o700 });
+    // Only these settings reach the server (an allow-list, spec 09.1).
+    const env = {
+        ORCIE_PORT: String(s.port), ORCIE_HOST: "127.0.0.1", ORCIE_DATA_DIR: d.dataDir, ORCIE_WORKSPACE: d.workspaceId,
+        ORCIE_WEB_DIR: join(d.root, "apps/web/dist"), ORCIE_MODEL: s.model, ORCIE_HR: "1", ...(s.mode === "docker" ? {
+            ORCIE_AGENT_IMAGE: agentImageOf(s, img), ORCIE_BROWSER_IMAGE: img.browser, ...(s.codexImage ? { ORCIE_CODEX_IMAGE: img.codex } : {}),
+            ...(s.dockerNamespace ? { ORCIE_DOCKER_NAMESPACE: s.dockerNamespace } : {}),
+        } : {}),
+        // The server reports these in /api/status and refuses to start an agent from an image labelled with another build.
+        ...(d.buildId ? { ORCIE_BUILD: d.buildId, ORCIE_VERSION: d.buildId.split("+")[0] } : {}),
+    };
+    const pid = d.spawnServer(env);
+    writeFileSync(pidFile(d), `${pid}\n`, { mode: 0o600 });
+    for (let i = 0; i < 100; i++) {
+        if ((await d.get(`${url(s.port)}/api/health`))?.status === 200) {
+            d.log(`Running at ${url(s.port)}`);
+            return 0;
+        }
+        if (!d.alive(pid)) {
+            d.log(`The server stopped right after starting. See ${logFile(d)}`);
+            rmSync(pidFile(d), { force: true });
+            return 1;
+        }
+        await d.sleep(300);
+    }
+    d.log(`The server did not answer in time. See ${logFile(d)}`);
+    return 1;
+}
+/**
+ * Stops the server (letting it finish: SIGTERM, then SIGKILL after the grace period) and this workspace's agent containers.
+ * Says which data folder and port it acted on, and exits 1 when nothing was running there (D34), so a `down`
+ * aimed at the wrong folder never looks like success.
+ */
+export async function down(d, graceMs = 15_000) {
+    const s = readSettings(d);
+    const where = `${d.dataDir}${s ? `, port ${s.port}` : ""}`;
+    const pid = readPid(d);
+    const serverRan = pid !== undefined && d.alive(pid);
+    if (serverRan) {
+        d.signal(pid, "SIGTERM");
+        let waited = 0;
+        while (d.alive(pid) && waited < graceMs) {
+            await d.sleep(200);
+            waited += 200;
+        }
+        if (d.alive(pid)) {
+            d.signal(pid, "SIGKILL");
+            d.log("The server did not stop in time and was killed.");
+        }
+    }
+    rmSync(pidFile(d), { force: true });
+    let stopped = 0;
+    if (s?.mode === "docker")
+        stopped = await d.runtime.stopAll().catch(() => 0);
+    if (!serverRan && stopped === 0) {
+        d.log(`Nothing was running for ${where}.`);
+        return 1;
+    }
+    d.log(`Stopped (${where}).${stopped ? ` ${stopped} agent container${stopped === 1 ? "" : "s"} stopped; their storage is kept.` : ""}`);
+    return 0;
+}
+// ---------------------------------------------------------------- setup
+/** Idempotent and safe to re-run: checks prerequisites, signs in, asks for the port, builds, starts, prints the address. */
+export async function setup(d, flags = {}) {
+    const prior = readSettings(d);
+    const mode = flags.fake === true ? "fake" : flags.fake === false ? "docker" : (prior?.mode ?? "docker"); // a re-run keeps the earlier choice unless told otherwise
+    d.log(mode === "fake" ? "Setup (fake mode: no Docker, no AI account; for trying things out and CI)." : "Setup: this checks your machine, signs you in to your AI provider, builds the agent image and starts Orcie.");
+    d.log("Nothing is installed with sudo and nothing is deleted.\n");
+    const checks = await checkPrerequisites(d, mode);
+    for (const c of checks)
+        d.log(`${c.ok ? "ok     " : c.required ? "MISSING" : "missing"} ${c.name}${c.ok && c.detail ? ` (${c.detail})` : ""}`);
+    const blocked = checks.filter((c) => !c.ok && c.required);
+    if (blocked.length) {
+        d.log("");
+        for (const c of blocked)
+            d.log(`${c.name}: ${c.fix}`);
+        return 1;
+    }
+    // Port: a default is offered, a busy port is refused. Always loopback; there is no way to pick another address.
+    const before = prior ? await status(d) : undefined;
+    const current = before?.running ?? false;
+    let port = flags.port ?? prior?.port ?? DEFAULT_PORT;
+    for (let tries = 0;; tries++) {
+        // --yes takes the earlier (or default) port without asking; asking again after a refusal would loop in a pipe, so it stops.
+        if (flags.yes && tries > 0) {
+            d.log("Run setup with --port=N to choose a free port.");
+            return 1;
+        }
+        if (!flags.yes && (!flags.port || tries > 0))
+            port = Number(await d.ask("Local web port (the interface is only reachable from this machine)", String(port)));
+        if (!validPort(port)) {
+            d.log("Choose a port from 1024 to 65535.");
+        }
+        else if (!(current && port === prior?.port) && !(await d.portFree(port))) {
+            d.log(`Port ${port} is already in use. Choose another.`);
+        }
+        else
+            break;
+        if (tries >= 4) {
+            d.log("No usable port chosen.");
+            return 1;
+        }
+    }
+    if (mode === "docker" && d.prebuilt && !d.buildId) {
+        d.log("This Orcie install is damaged: its RELEASE file doesn't name a valid version and commit. Reinstall Orcie (brew reinstall --cask automapal/tap/orcie).");
+        return 1;
+    }
+    if (mode === "docker") {
+        // D59 (owner, 2026-12-05): setup offers the Claude sign-in but never needs it. Without it Orcie still starts; HR and the
+        // other Claude agents show "not signed in" and the page asks for the sign-in. `--yes` skips the offer when not signed in.
+        const have = d.credentials.get("provider", "claude") !== undefined;
+        const offer = have ? !flags.yes && await d.confirm("Claude is already signed in. Sign in again?", false)
+            : !flags.yes && await d.confirm("Sign in to Claude now? (You can also do it later on the page.)", true);
+        if (offer) {
+            d.log("\nSigning in to Claude. Follow the instructions of the Claude tool below (it uses your own subscription).");
+            try {
+                await d.signInClaude();
+            }
+            catch (e) {
+                d.log(`Sign-in failed: ${e instanceof Error ? e.message : "unknown error"}`);
+            }
+        }
+        if (d.credentials.get("provider", "claude") === undefined)
+            d.log("Claude is not signed in yet. Setup carries on: HR waits until you sign in on the page (Settings → AI providers) or with `./orcie provider signin claude`.");
+    }
+    d.log("\nBuilding (this can take a few minutes the first time)...");
+    let codexBuilt = false;
+    for (const w of d.prebuilt ? [] : ["@orcie/contract", "@orcie/web", "@orcie/server", ...(mode === "docker" ? ["@orcie/agent"] : [])]) {
+        const r = await d.run("npm", ["run", "build", "-w", w], { cwd: d.root });
+        if (r.code !== 0) {
+            d.log(`Build failed for ${w}:\n${r.stderr.trim().split("\n").slice(-8).join("\n")}`);
+            return 1;
+        }
+    }
+    if (mode === "docker") {
+        const built = await buildImages(d, prior?.codexImage !== undefined);
+        if (!built.agent)
+            return 1;
+        codexBuilt = built.codex;
+        // OpenAI signs in with the owner's ChatGPT account only (request #7), in a browser on this machine. It can also be done
+        // later in Settings → AI providers (needs two-step sign-in there); here, on the machine, it doesn't.
+        if (codexBuilt && d.signInOpenAI) {
+            const signedIn = d.credentials.get("provider", "openai") !== undefined;
+            const want = signedIn ? !flags.yes && await d.confirm("OpenAI is already signed in. Sign in with a different ChatGPT account?", false)
+                : !flags.yes && await d.confirm("Also use OpenAI (Codex) agents? You sign in with your ChatGPT account and a one-time code, in any browser; you can also do it later in Settings.", false);
+            if (want) {
+                try {
+                    await d.signInOpenAI();
+                    d.log("OpenAI is signed in with your ChatGPT account.");
+                }
+                catch (e) {
+                    d.log(`OpenAI sign-in failed: ${e instanceof Error ? e.message : "unknown error"}. Claude agents work; sign in later in Settings → AI providers.`);
+                }
+            }
+        }
+    }
+    const next = {
+        version: 1, port, mode, image: prior?.image ?? DEFAULT_IMAGE, model: prior?.model ?? "sonnet", ...(codexBuilt ? { codexImage: CODEX_IMAGE } : {}),
+        ...(mode === "docker" ? { dockerNamespace: prior?.dockerNamespace ?? namespaceFor(d.dataDir) } : {}),
+    };
+    // A running server keeps the settings it started with: when they change (the Codex image gained or dropped, the port, the
+    // mode), restart it, or a re-run of setup would report success while the server still runs on the old ones.
+    const otherBuild = d.buildId !== undefined && before?.build !== d.buildId; // a missing build counts as another (fails closed)
+    if (current && (JSON.stringify(next) !== JSON.stringify(prior) || otherBuild)) {
+        const why = [
+            otherBuild ? `this is a new build (${d.buildId}; running ${before?.build ?? "an unknown build"})` : "",
+            next.codexImage !== prior?.codexImage ? (next.codexImage ? "OpenAI (Codex) agents are now available" : "OpenAI (Codex) agents are no longer available") : "",
+            next.port !== prior?.port ? `the port changes to ${next.port}` : "",
+            next.mode !== prior?.mode ? `the mode changes to ${next.mode}` : "",
+        ].filter(Boolean).join("; ") || "the settings changed";
+        d.log(`\nRestarting Orcie because ${why}. Any agent turn running now is stopped; the agents and their storage are kept.`);
+        const stopped = await down(d);
+        if (stopped !== 0)
+            return stopped;
+    }
+    writeSettings(d, next);
+    const code = await up(d);
+    if (code !== 0)
+        return code;
+    const link = await signInLink(d);
+    d.log(`\nOrcie is running: ${url(port)}`);
+    if (link)
+        d.log(`Sign in with this one-time link (works once, within 10 minutes, on this machine only):\n${link}`);
+    d.log("Later: `./orcie status`, `./orcie down`, `./orcie up`, `./orcie signin`.");
+    return 0;
+}
+/** A fresh one-time sign-in link from the running server (the service token never leaves this machine). */
+export async function signInLink(d) {
+    const s = readSettings(d);
+    if (!s)
+        return undefined;
+    let token = "";
+    try {
+        token = readFileSync(join(d.dataDir, "service-token"), "utf8").trim();
+    }
+    catch {
+        return undefined;
+    }
+    const r = await d.post(`${url(s.port)}/api/local-signin/new`, { authorization: `Bearer ${token}` });
+    const link = r?.status === 200 ? r.body.link : undefined;
+    return typeof link === "string" ? link : undefined;
+}
+// ---------------------------------------------------------------- images
+/**
+ * D48: `images prune` removes Orcie image tags of other builds (orcie-agent, orcie-agent-codex, orcie-browser), and keeps this
+ * build's. It never forces: Docker refuses to remove an image a container (of any install) still uses, and that is reported.
+ * Only the owner runs it; nothing else in Orcie removes images.
+ */
+export async function imagesCommand(d, args) {
+    const sub = args.find((a) => !a.startsWith("--"));
+    const keep = new Set(Object.values(imagesFor(d.buildId)));
+    const ls = await d.run("docker", ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"]);
+    if (ls.code !== 0) {
+        d.log("Docker isn't reachable.");
+        return 1;
+    }
+    const ours = ls.stdout.split("\n").map((x) => x.trim()).filter((x) => /^orcie-(agent|agent-codex|browser):[A-Za-z0-9_.-]+$/.test(x));
+    if (sub === "list" || sub === undefined) {
+        for (const i of ours)
+            d.log(`${keep.has(i) ? "this build " : "other      "} ${i}`);
+        if (!ours.length)
+            d.log("No Orcie images.");
+        return 0;
+    }
+    if (sub !== "prune") {
+        d.log("Usage: images [list] | images prune");
+        return 1;
+    }
+    const others = ours.filter((i) => !keep.has(i));
+    if (!others.length) {
+        d.log("Nothing to remove: only this build's images are here.");
+        return 0;
+    }
+    if (!(await d.confirm(`Remove ${others.length} Orcie image tag(s) of other builds? Images a container still uses are kept.`, false))) {
+        d.log("Nothing changed.");
+        return 0;
+    }
+    let removed = 0;
+    for (const i of others) {
+        const r = await d.run("docker", ["image", "rm", i]); // never --force
+        if (r.code === 0) {
+            removed++;
+            d.log(`removed  ${i}`);
+        }
+        else
+            d.log(`kept     ${i} (in use by a container, or Docker refused)`);
+    }
+    d.log(`${removed} removed, ${others.length - removed} kept.`);
+    return 0;
+}
+// ---------------------------------------------------------------- uninstall
+/**
+ * `orcie uninstall` (owner's request, 2026-12-05): removes this install from the machine, one step at a time, each asked
+ * first with "no" as the default, and only in a terminal. Deleting the data folder needs its name typed. The server key is
+ * shared by every Orcie on the machine and we can't see every data folder that uses it, so it is never deleted here: the last
+ * step only says where it is and what deleting it would break (lead's ruling). The command itself is left for the
+ * package manager (or the clone folder) to remove, as its last line says: removing it from inside would delete what is
+ * running, and Homebrew may remove other formulae with it.
+ */
+/** Files only an Orcie data folder has; uninstall deletes a folder only when it holds one of them (QA, backend). */
+// Not settings.json alone: many apps keep one (backend). A folder Orcie never started in has neither, and is left to the owner.
+const DATA_MARKERS = ["orcie.db", "service-token"];
+const within = (child, parent) => { const r = relative(parent, child); return r === "" || (!r.startsWith("..") && !isAbsolute(r)); };
+const real = (p) => { try {
+    return realpathSync(p);
+}
+catch {
+    return resolve(p);
+} };
+/**
+ * Why a data folder must not be deleted, or undefined when it may be: never `/`, the home folder or anything above it, the
+ * install folder or anything holding it, and only a folder with an Orcie marker file. Judged on the real path (a symlink's
+ * target), which is also what gets deleted.
+ */
+export function dataFolderRefusal(dataDir, o) {
+    const p = real(dataDir), home = real(o.home), root = real(o.root);
+    if (p === "/" || p === resolve("/"))
+        return "it is the root of the disk";
+    if (within(home, p))
+        return p === home ? "it is your home folder" : "it holds your home folder";
+    if (within(root, p))
+        return "it holds this Orcie install";
+    if (!DATA_MARKERS.some((f) => existsSync(join(p, f))))
+        return `it has none of Orcie's files (${DATA_MARKERS.join(", ")})`;
+    return undefined;
+}
+export async function uninstall(d, o = {}) {
+    if (!d.interactive) {
+        d.log("orcie uninstall asks before every step, so it only runs in a terminal. Nothing changed.");
+        return 1;
+    }
+    const s = readSettings(d);
+    const done = [];
+    const kept = [];
+    d.log("This removes Orcie from this machine, one step at a time. Each step asks first; answer no to keep that part.");
+    d.log(`  install: ${d.root}`);
+    d.log(`  data folder: ${d.dataDir}${s ? ` (port ${s.port})` : ""}`);
+    // 1. The server and this install's containers (their files stay in the data folder until step 3).
+    if (await d.confirm("1/4 Stop Orcie and remove this install's agent containers, with their networks and volumes? Other Orcie installs and other containers are not touched.", false)) {
+        await down(d).catch(() => 1);
+        const r = await d.runtime.removeWorkspace?.().catch(() => undefined);
+        // Containers from before D48, under the workspace id: only those whose every mount is in this data folder (backend).
+        const legacy = await d.runtime.removeLegacy?.(d.workspaceId, d.dataDir).catch(() => undefined);
+        for (const l of legacy?.left ?? [])
+            d.log(`  left ${l.name} in place: ${l.reason}`);
+        done.push(`${r ? `server stopped; ${r.containers} container(s), ${r.networks} network(s), ${r.volumes} volume(s) removed` : "server stopped"}${legacy?.removed.length ? `; ${legacy.removed.length} older container(s) removed` : ""}`);
+    }
+    else
+        kept.push("the server and its containers");
+    const pid = readPid(d);
+    // A server started by hand has no pid file: anything answering on the saved port counts as running (backend).
+    const running = (pid !== undefined && d.alive(pid)) || (s !== undefined && (await d.get(`http://127.0.0.1:${s.port}/api/health`))?.status === 200);
+    // 2. Images: every Orcie image, whatever build; Docker keeps any a container still uses (never --force).
+    const ls = await d.run("docker", ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}\t{{.Size}}"]);
+    const images = ls.code === 0 ? ls.stdout.split("\n").map((x) => x.trim().split("\t")).filter(([n]) => /^orcie-(agent|agent-codex|browser):[A-Za-z0-9_.-]+$/.test(n ?? "")) : [];
+    if (images.length) {
+        // Each image's build (D47 label), so the owner sees when they remove more than this install's: another install's images
+        // that no container uses right now go too, and that install rebuilds them on its next `up`.
+        d.log("2/4 Orcie images on this machine:");
+        for (const [n, size] of images) {
+            const b = await imageBuild(d, n);
+            d.log(`  ${n}  ${size ?? ""}  ${b === undefined ? "build unknown" : b === d.buildId ? `this install (${b})` : `other build (${b})`}`);
+        }
+        if (await d.confirm(`2/4 Remove all ${images.length} Orcie image(s) above, other builds' included? Docker keeps any image a container still uses; another install rebuilds what it needs on its next up.`, false)) {
+            let removed = 0;
+            for (const [n] of images)
+                if ((await d.run("docker", ["image", "rm", n])).code === 0)
+                    removed++;
+                else
+                    d.log(`  kept ${n} (in use, or Docker refused)`);
+            done.push(`${removed} image(s) removed`);
+            if (removed < images.length)
+                kept.push(`${images.length - removed} image(s) still in use`);
+        }
+        else
+            kept.push("the images");
+    }
+    else
+        d.log(ls.code === 0 ? "2/4 No Orcie images here." : "2/4 Docker isn't reachable, so images are left as they are.");
+    // 3. The data folder: conversations, agents' files and memory, sign-ins, 2FA. Gone for good, so its name must be typed.
+    if (existsSync(d.dataDir)) {
+        const refusal = dataFolderRefusal(d.dataDir, { home: d.home ?? homedir(), root: d.root });
+        const target = real(d.dataDir);
+        const link = lstatSync(d.dataDir).isSymbolicLink();
+        if (refusal) {
+            d.log(`3/4 Not offered: ${d.dataDir} won't be deleted, because ${refusal}. Delete Orcie's files there yourself if you mean to.`);
+            kept.push(`the data folder (${d.dataDir})`);
+        }
+        else if (running) {
+            d.log(`3/4 Skipped: Orcie is still running${s ? ` (something answers on port ${s.port})` : ""}, so its data folder stays. Stop it (step 1) first.`);
+            kept.push("the data folder");
+        }
+        else {
+            d.log(`3/4 The data folder ${target}${link ? ` (linked from ${d.dataDir})` : ""} holds every conversation, the agents' files and memory, your AI sign-ins and two-step sign-in. Deleting it can't be undone.`);
+            const name = basename(target);
+            const typed = (await d.ask(`    To delete it, type its name (${name}); anything else keeps it`, "")).trim();
+            if (typed === name) {
+                // The real folder, not just a link to it: otherwise the secrets would stay on disk (QA).
+                rmSync(target, { recursive: true, force: true });
+                if (link)
+                    rmSync(d.dataDir, { force: true });
+                done.push(`data folder deleted (${target}${link ? `, and the link ${d.dataDir}` : ""})`);
+            }
+            else {
+                kept.push(`the data folder (${target})`);
+                d.log("    Kept.");
+            }
+        }
+    }
+    // 4. The server key: shared by every Orcie on this machine. Never deleted here (we can't see every data folder that uses it).
+    if (o.keyPath && existsSync(o.keyPath)) {
+        d.log(`4/4 Kept the server key: ${o.keyPath}. Every Orcie on this machine shares it (a clone, a second install, a test stack),`);
+        d.log("    and deleting it would sign each of them out of two-step sign-in (orcie 2fa-reset). If no other Orcie is left here,");
+        d.log("    you can delete that file yourself.");
+        kept.push(`the server key (${o.keyPath})`);
+    }
+    d.log("");
+    d.log(done.length ? `Removed: ${done.join("; ")}.` : "Nothing was removed.");
+    if (kept.length)
+        d.log(`Kept: ${kept.join("; ")}.`);
+    d.log(d.prebuilt ? "To remove the orcie command itself: brew uninstall --cask automapal/tap/orcie" : `To remove the orcie command itself, delete this folder: ${d.root}`);
+    return 0;
+}
+// ---------------------------------------------------------------- providers
+export async function providerCommand(d, args) {
+    const [sub, name] = args.filter((a) => !a.startsWith("--"));
+    if (sub === "list" || sub === undefined) {
+        const have = d.credentials.list("provider");
+        d.log(have.length ? `Signed in: ${have.join(", ")}` : "No provider is signed in.");
+        return 0;
+    }
+    if (name === "openai") {
+        if (sub === "signin") {
+            if (!d.signInOpenAI) {
+                d.log("OpenAI sign-in is not available here.");
+                return 1;
+            }
+            try {
+                await d.signInOpenAI(args.includes("--browser"));
+            }
+            catch (e) {
+                d.log(`Sign-in failed: ${e instanceof Error ? e.message : "unknown error"}`);
+                return 1;
+            }
+            d.log("OpenAI is signed in. Agents can use it once setup has built the Codex image.");
+            return 0;
+        }
+        if (sub === "remove") {
+            if (!(await d.confirm("Sign out of ChatGPT? Agents on OpenAI will stop answering until you sign in again.", false))) {
+                d.log("Nothing changed.");
+                return 0;
+            }
+            d.credentials.remove("provider", "openai");
+            d.log("Removed.");
+            return 0;
+        }
+    }
+    if (name !== "claude" && name !== "openai") {
+        d.log("Known providers: claude, openai.");
+        return 1;
+    }
+    if (sub === "signin") {
+        try {
+            await d.signInClaude(args.includes("--paste"));
+        }
+        catch (e) {
+            d.log(`Sign-in failed: ${e instanceof Error ? e.message : "unknown error"}`);
+            return 1;
+        }
+        d.log("Claude is signed in.");
+        return 0;
+    }
+    if (sub === "remove") {
+        if (!(await d.confirm("Remove the Claude login? Agents on Claude will stop answering until you sign in again.", false))) {
+            d.log("Nothing changed.");
+            return 0;
+        }
+        d.credentials.remove("provider", "claude");
+        d.log("Removed.");
+        return 0;
+    }
+    d.log("Usage: provider list | provider signin claude [--paste] | provider signin openai | provider remove claude|openai");
+    return 1;
+}
