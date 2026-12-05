@@ -130,9 +130,12 @@ export interface ReminderStore {
 export type RequestListState = "open" | "snoozed" | "history" | "fyi" | "all";
 export type RedeemResult = "used" | "not_yours" | "not_an_approval" | "not_answered" | "not_approved" | "denied" | "already_used" | "grant_expired" | "action_differs";
 export interface RequestStore {
-  /** Stores a request, or returns the open one with the same title (existing), or refuses over a limit. */
+  /**
+   * Stores a request, or returns the open one with the same title (existing; marked when a tainted repeat made it tainted),
+   * or refuses over a limit, or when the open one with that title has another kind or action (conflict).
+   */
   ask(agentId: string, conversationId: string, a: Ask, tainted: boolean, now: Date):
-    { request: RequestView; existing: boolean } | { refused: "limit" | "rate"; error: string };
+    { request: RequestView; existing: boolean; marked?: boolean } | { refused: "limit" | "rate" | "conflict"; error: string };
   get(id: number): RequestView | undefined;
   list(state: RequestListState, agentId?: string): RequestView[];
   /** Open requests only, never snoozed or fyi: the Needs you bell. */
