@@ -177,7 +177,7 @@ Alongside: browser B3 (frontend, behind `BROWSER_AVAILABLE=false`); the containe
 - the D39 egress lock after a `vault_get` is in place, as `vault.proto` (`VaultToolGet`) describes it, with an e2e test for each part (web and browser reach only the entry's host; Bash, file writes and `remember` refused as `vault.egress_refused`; the session never resumed);
 - the wiring test that pins `export const VAULT_ENABLED = false;` in `vault-tools.test.ts` changes in that PR on purpose, and no other PR touches it;
 - vault writes require 2FA (D56), route tests in place;
-- a refused vault write (2FA missing, vault unavailable, unknown id) writes one `vault.refused` audit row holding only the route and the reason, never the request body or any secret, with a test per reason (QA's note on #68);
+- a refused vault write (2FA missing, vault unavailable, unknown id) writes one `vault.refused` audit row holding only the route and the reason, never the request body, the entry id from the path or any secret, with a test per reason (QA's note on #68);
 - QA reviews the PR, and it ships with both the e2e and the docker pass lines.
 
 ## 7. Rules that hold from M0
