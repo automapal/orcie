@@ -225,3 +225,12 @@ describe("provider sign-in (P1)", () => {
     expect(await new Api({ fetch: f }).modelsByProvider()).toEqual([{ id: "claude", name: "Claude", signedIn: true, models: ["sonnet", "opus"], defaultModel: "sonnet" }]);
   });
 });
+
+describe("modelsView (P0)", () => {
+  it("keeps the flat list beside the providers, for a provider this release doesn't ship", async () => {
+    const { f } = fake([{ body: { models: ["sonnet", "opus"], providers: [{ id: "claude", name: "Claude", signedIn: true, models: ["sonnet", "opus"], defaultModel: "sonnet" }] } }]);
+    const v = await new Api({ fetch: f }).modelsView();
+    expect(v.models).toEqual(["sonnet", "opus"]);
+    expect(v.providers.map((p) => p.id)).toEqual(["claude"]);
+  });
+});

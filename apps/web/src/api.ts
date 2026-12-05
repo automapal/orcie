@@ -617,11 +617,13 @@ export class Api {
     return modelList(r?.models);
   }
   /** Owner only (P0): every provider with its own models. An older server without `providers` gives Claude's flat list. */
-  async modelsByProvider(): Promise<ProviderModels[]> {
+  async modelsByProvider(): Promise<ProviderModels[]> { return (await this.modelsView()).providers; }
+  /** GET /api/models: the providers, plus the flat `models` list (Claude's) the server still sends for one release. */
+  async modelsView(): Promise<{ providers: ProviderModels[]; models: string[] }> {
     const r = await this.call<{ providers?: unknown; models?: unknown }>("GET", "/api/models");
+    const flat = modelList(r?.models);
     if (!Array.isArray(r?.providers)) {
-      const models = modelList(r?.models);
-      return models.length > 0 ? [{ id: "claude", name: "Claude", signedIn: true, models, defaultModel: models[0]! }] : [];
+      return { providers: flat.length > 0 ? [{ id: "claude", name: "Claude", signedIn: true, models: flat, defaultModel: flat[0]! }] : [], models: flat };
     }
     const out: ProviderModels[] = [];
     for (const p of r.providers as Array<{ id?: unknown; name?: unknown; signedIn?: unknown; models?: unknown; defaultModel?: unknown }>) {
@@ -631,7 +633,7 @@ export class Api {
       const def = typeof p.defaultModel === "string" && models.includes(p.defaultModel) ? p.defaultModel : models[0]!;
       out.push({ id: p.id, name: typeof p.name === "string" && p.name.trim() ? p.name.trim().slice(0, 40) : p.id, signedIn: p.signedIn === true, models, defaultModel: def });
     }
-    return out;
+    return { providers: out, models: flat };
   }
   /** Owner only (R): changes CPU, memory or model; CPU and memory apply to the container at once. */
   async setResources(agentId: string, r: { cpus?: number; memoryMb?: number; model?: string }): Promise<{ agent: AgentView; warning?: string }> {

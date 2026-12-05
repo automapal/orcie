@@ -541,11 +541,12 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
     try { const r = await api.setResources(agentId, change); await loadAgents(); return r.warning ? { warning: r.warning } : {}; }
     catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
-  // P0: only the agent's own provider's models; an agent with no provider set is Claude.
+  // P0: only the agent's own provider's models; an agent with no provider set is Claude. A provider this release doesn't
+  // ship (the test provider) has no list and the server doesn't check its model, so the flat list is offered, as before P0.
   const loadResources = async (providerId: string | undefined) => {
-    const [host, providers] = await Promise.all([api.resourceHost(), api.modelsByProvider()]);
-    const p = providers.find((x) => x.id === (providerId ?? "claude"));
-    return { host, models: p ? [...p.models] : [], providerName: p?.name };
+    const [host, view] = await Promise.all([api.resourceHost(), api.modelsView()]);
+    const p = view.providers.find((x) => x.id === (providerId ?? "claude"));
+    return { host, models: p ? [...p.models] : view.models, providerName: p?.name };
   };
   const sizeOf = (a: { resources?: { cpus: number; memoryMb: number }; model?: string }) => (a.resources && a.model ? { cpus: a.resources.cpus, memoryMb: a.resources.memoryMb, model: a.model } : undefined);
   const menuActions = { onRestart: restartAgent, onLayoff: layoffAgent, onReminders: (id: string) => openReminders(id), onAutonomy: setAutonomy, onResources: setResources, loadResources,
