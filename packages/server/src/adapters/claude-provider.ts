@@ -2,7 +2,8 @@ import { spawn } from "node:child_process";
 import { safeHost } from "../domain/activity.js";
 import { anthropicRules, createModelLimiter, proxyModelCall, type ModelLimiter, type ModelRules } from "./model-proxy.js";
 import { CLAUDE_TOKEN_HINT, isClaudeToken, normalizeClaudeToken } from "@orcie/contract";
-import { ProviderTurnError, type AiProvider, type ContainerRuntime, type CredentialStore, type LoginState, type SessionRef, type TurnEvent } from "../ports.js";
+import { ProviderTurnError, type AiProvider, type ContainerRuntime, type CredentialStore, type LoginState, type SessionRef, type SignInProcess, type TurnEvent } from "../ports.js";
+import { createClaudeSignIns, type ClaudeSignInEvent } from "./claude-signin.js";
 
 /** A tool_use id as the CLI makes them; anything else from the container is dropped. */
 const TOOL_USE_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -18,8 +19,11 @@ export const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
 export const cleanPastedToken = (raw: string): string | undefined => { const t = normalizeClaudeToken(raw); return isClaudeToken(t) ? t : undefined; };
 
 /** D59: the page's pasted-token sign-in and sign-out for Claude (PUT / DELETE /api/providers/claude), on the server's store. */
-export function claudeProviderKeys(credentials: CredentialStore) {
+export function claudeProviderKeys(credentials: CredentialStore, relay?: { launch: () => Promise<SignInProcess> }) {
   return {
+    /** D59 step 2: the page's sign-in through `claude setup-token` in a container; without Docker the routes answer sign_in_not_here. */
+    claudeSignIns: (onEvent: (kind: ClaudeSignInEvent) => void, afterSignIn: () => Promise<void>) =>
+      createClaudeSignIns({ credentials, onEvent, afterSignIn, ...(relay ? { launch: relay.launch } : {}) }),
     check: cleanPastedToken,
     /** Stores an already checked token (cleanPastedToken). */
     paste: (token: string) => credentials.put("provider", CLAUDE_PROVIDER_ID, token),

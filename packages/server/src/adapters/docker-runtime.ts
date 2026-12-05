@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isValidId } from "@orcie/contract";
-import type { BrowserLiveStream, ContainerInfo, ContainerRuntime, ContainerSpec } from "../ports.js";
+import type { BrowserLiveStream, ContainerInfo, ContainerRuntime, ContainerSpec, SignInProcess } from "../ports.js";
 
 // Every container we start gets a capped json-file log (QA, 2026-12-05): Docker keeps all output by default, so
 // an agent stuck in a noisy loop would fill the host disk. 3 files of 10 MB at most per container.
@@ -69,6 +69,13 @@ export function envLabel(key: Buffer, imageId: string, env: Readonly<Record<stri
   return h.digest("hex");
 }
 const BROWSER_PIDS_LIMIT = 512; // Chromium runs a process per tab and per helper
+/** Set on the D59 step 2 sign-in container. */
+export const SIGNIN_LABEL = "com.automapal.orcie.signin";
+/**
+ * D59 step 2: the sign-in container's command. `claude setup-token` prints nothing without a terminal (measured on 2.1.337), so
+ * it runs under `script` for a pty, made wide so nothing it prints is wrapped. Fixed text: nothing from a request is in it.
+ */
+export const SIGNIN_COMMAND = ["script", "-qfec", "stty cols 4000 rows 50; exec claude setup-token", "/dev/null"] as const;
 /** The egress proxy's name on each sidecar's network. */
 const EGRESS_ALIAS = "orcie-egress";
 
@@ -346,6 +353,39 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       if (l.kind === "foreign") throw new Error("container runtime refused: a container with this name is not ours (D34)");
       if (l.kind === "ours") await exec(["rm", "--force", nameOf(agentId)]);
       await removeBrowser(agentId);
+    },
+    async claudeSignIn(image): Promise<SignInProcess> {
+      if (!IMAGE_REF.test(image)) throw new Error("invalid image reference");
+      const name = `automapal-orcie-${opts.workspaceId}-claude-signin`.toLowerCase();
+      // A container left by a server that died mid-flow is ours to remove; one with our name that isn't ours is refused (D34).
+      const l = await lookupName(name);
+      if (l.kind === "foreign") throw new Error("container runtime refused: a container with this name is not ours (D34)");
+      if (l.kind === "ours") await must(["rm", "--force", name]);
+      if ((await exec(["image", "inspect", "--format", "{{.Id}}", image])).code !== 0) throw new Error("agent image not found; run setup again to build it");
+      // D59: no capabilities, no new privileges, read-only, uid 1000, a small tmpfs as its home, no host mounts, removed on exit.
+      // The server removes it at the latest after CLAUDE_SIGNIN_TTL_MS (claude-signin.ts), and on cancel.
+      const p = (opts.spawn ?? cliSpawn)([
+        "run", "--rm", "-i", "--init", "--name", name, "--label", label, "--label", `${SIGNIN_LABEL}=claude`,
+        "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only",
+        "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=16m", "--env", "HOME=/tmp",
+        "--cpus", "1", "--memory", "256m", "--memory-swap", "256m", "--pids-limit", "64",
+        "--entrypoint", SIGNIN_COMMAND[0], "--", image, ...SIGNIN_COMMAND.slice(1),
+      ]);
+      let exited = false;
+      const exits: Array<() => void> = [];
+      const gone = () => { if (exited) return; exited = true; for (const f of exits) f(); };
+      p.on("exit", gone);
+      p.stdin.on("error", () => undefined);
+      return {
+        write: (t) => { if (!exited) p.stdin.write(t); },
+        onData: (fn) => { p.stdout.on("data", (d: Buffer) => fn(d)); },
+        onExit: (fn) => { if (exited) fn(); else exits.push(fn); },
+        // Killing the client alone can leave the container running: it is removed by name, after its label is checked again.
+        remove: async () => {
+          try { p.stdin.end(); p.kill(); } catch { /* gone */ }
+          if ((await lookupName(name)).kind === "ours") await exec(["rm", "--force", name]);
+        },
+      };
     },
     async stopBrowser(agentId) {
       if ((await lookup(agentId, "-browser")).kind === "ours") await exec(["stop", `${nameOf(agentId)}-browser`]);

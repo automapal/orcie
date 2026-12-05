@@ -69,7 +69,8 @@ if (image) {
   const audited = (agentId: string, detail: string) => modelAudit.record({ kind: "model.call", agentId, detail }, new Date());
   providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited }));
   // D59: the page's pasted-token sign-in for Claude (owner, CSRF and two-step gated in the server).
-  const providerKeys: Record<string, ProviderKeys> = { claude: claudeProviderKeys(credentials) };
+  // D59 step 2: and the page's sign-in through `claude setup-token` in a short-lived container of the agent image.
+  const providerKeys: Record<string, ProviderKeys> = { claude: claudeProviderKeys(credentials, { launch: () => runtime.claudeSignIn!(image) }) };
   if (codexImage) {
     // ChatGPT sign-in only, no API key (owner, request #7).
     providers.register(createOpenAIProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited, ...(openaiIssuer ? { modelUpstream: issuerOpt } : {}) }));

@@ -1,4 +1,5 @@
 import type { DeviceSignIns } from "../chatgpt-login.js";
+import type { ClaudeSignInEvent, ClaudeSignIns } from "../claude-signin.js";
 import { BROWSER_AVAILABLE } from "../../browser-flag.js";
 import type { Duplex } from "node:stream";
 import { browserStateOf, createBrowserHelp, screenshotOf } from "../../domain/browser-state.js";
@@ -69,6 +70,8 @@ export interface ProviderKeys {
   /** Deletes the stored credential; whether there was one. */
   remove(): boolean;
   kind(): "chatgpt" | undefined;
+  /** D59 step 2: Claude's sign-in through `claude setup-token` in a container, made once by the server with its audit. */
+  claudeSignIns?(onEvent: (kind: ClaudeSignInEvent) => void, afterSignIn: () => Promise<void>): ClaudeSignIns;
   /** D59: stores a pasted token that already passed the provider's check (Claude). Absent: PUT is refused. */
   paste?(token: string): void;
   /** D59: the provider's own check of a pasted token; the cleaned token, or undefined. Required with `paste`. */
@@ -277,6 +280,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   for (const [pid, keys] of Object.entries(opts.providerKeys ?? {})) {
     const d = keys.deviceSignIns?.((kind) => audit.record({ kind, detail: `${pid} chatgpt` }, clock.now()));
     if (d) deviceSignIns.set(pid, d);
+  }
+  // D59 step 2: Claude's relayed sign-in; audited with the provider id only. The check runs after a saved token, as for a paste.
+  const claudeSignIns = new Map<string, ClaudeSignIns>();
+  for (const [pid, keys] of Object.entries(opts.providerKeys ?? {})) {
+    const c = keys.claudeSignIns?.((kind) => audit.record({ kind, detail: pid }, clock.now()), () => checkProviders());
+    if (c) claudeSignIns.set(pid, c);
   }
   const reminders = openSqliteReminders(opts.dataDir, workspaceId);
   const requests = openSqliteRequests(opts.dataDir, workspaceId);
@@ -654,6 +663,39 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       req.on("end", () => { if (!settled) { settled = true; done({ ok: true, text: Buffer.concat(chunks).toString("utf8") }); } });
       req.on("error", () => { if (!settled) { settled = true; done({ ok: false, tooLarge: false }); } });
     });
+  /**
+   * D59 step 2: Claude's sign-in through `claude setup-token` in a container (contract providers.ts). Owner, CSRF and two-step
+   * are checked by the caller. Nothing the tool prints reaches the page except the checked link; no answer repeats the code.
+   */
+  const claudeSignInRoute = async (relay: ClaudeSignIns, req: IncomingMessage, res: ServerResponse, sk: string, flow: string | undefined, isCode: boolean) => {
+    if (isCode) {
+      const body = await readCapped(req, 2048);
+      const invalid = () => send(res, 400, { error: "send exactly {\"code\": \"...\"} with the code Anthropic's page showed", code: "code_invalid" });
+      if (!body.ok) { if (body.tooLarge) res.setHeader("Connection", "close"); return invalid(); }
+      let v: unknown; try { v = JSON.parse(body.text); } catch { return invalid(); }
+      if (!v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).join() !== "code") return invalid();
+      const r = await relay.code(flow ?? "", sk, (v as { code: unknown }).code);
+      if (r.ok) { res.writeHead(204).end(); return; }
+      if (r.code === "not_found") return send(res, 404, { error: "not_found" });
+      if (r.code === "code_invalid") return invalid();
+      if (r.code === "code_already_sent") return send(res, 409, { error: "this sign-in already took its code; start again if it failed", code: "code_already_sent" });
+      return send(res, 400, { error: "Claude gave no token for that code. Start the sign-in again, or paste a token instead.", code: "code_rejected" });
+    }
+    if (req.method === "POST") {
+      const r = await relay.start(sk);
+      if (r.ok) return send(res, 200, r.value);
+      if (r.code === "signin_in_progress") return send(res, 409, { error: "a sign-in is already running; cancel it first", code: r.code });
+      if (r.code === "sign_in_not_here") return send(res, 400, { error: "this install can't run the Claude sign-in here; paste a token instead", code: r.code });
+      return send(res, 502, { error: "the Claude sign-in didn't start; try again, or paste a token instead", code: "signin_failed" });
+    }
+    if (req.method === "DELETE") {
+      const ok = flow === undefined ? relay.cancelMine(sk) : relay.cancel(flow, sk);
+      if (!ok) return send(res, 404, { error: "not_found" });
+      res.writeHead(204).end(); return;
+    }
+    const st = relay.status(flow ?? "", sk);
+    return st ? send(res, 200, { status: st }) : send(res, 404, { error: "not_found" });
+  };
   const sameToken = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
   const readJson = (req: IncomingMessage): Promise<{ ok: true; value: unknown } | { ok: false; status: number }> =>
     new Promise((done) => {
@@ -1233,14 +1275,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case "POST /api/providers/:id/signin":
         case "DELETE /api/providers/:id/signin":
         case "GET /api/providers/:id/signin/:flow":
+        case "POST /api/providers/:id/signin/:flow/code":
         case "DELETE /api/providers/:id/signin/:flow": {
           const pid = hit.params["id"] ?? "";
           if (!providers.ids().includes(pid)) return send(res, 404, { error: "provider_unknown", code: "provider_unknown" });
+          const relay = claudeSignIns.get(pid);
           const signIns = deviceSignIns.get(pid);
-          if (!signIns) return send(res, 400, { error: "this provider signs in with orcie setup on the server's machine", code: "sign_in_not_here" });
+          if (!signIns && !relay) return send(res, 400, { error: "this provider signs in with orcie setup on the server's machine", code: "sign_in_not_here" });
           // Whose account receives every agent's conversation: the same check as pairing and browser control (2FA set up and passed).
           if (!browserTwoFactorOk(session)) return send(res, 403, { error: "turn on two-step sign-in in Settings before changing a provider's sign-in", code: "2fa_required" });
           const sk = hash(cookieToken(req) ?? "");
+          if (relay) return claudeSignInRoute(relay, req, res, sk, hit.params["flow"], key === "POST /api/providers/:id/signin/:flow/code");
+          if (!signIns || key === "POST /api/providers/:id/signin/:flow/code") return send(res, 404, { error: "not_found" });
           if (req.method === "POST") {
             const r = await signIns.start(sk);
             if (!r.ok) return send(res, r.code === "signin_in_progress" ? 409 : r.code === "device_code_unavailable" ? 503 : 502, {
@@ -2073,6 +2119,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     async idle() { do { while (pending.size > 0) await Promise.allSettled([...pending]); await router.idle(); } while (pending.size > 0); },
     async stop() {
       for (const d of deviceSignIns.values()) d.close();
+      for (const c of claudeSignIns.values()) c.close();
       clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(providerPoll); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
       clearInterval(reminderTimer); clearInterval(fileSweep);
       await peers?.stop();
