@@ -1,0 +1,1 @@
+- 2026-12-05, `automapal-backend-dev`: "Current state" section at the top of `docs/ops/google-cloud-setup.md`, recording the owner's switch to option A (keep project `automapal-orcie` without an organization, DNS later) and what the console holds now. Written from the Google Cloud console and the owner's decision; no outside source.

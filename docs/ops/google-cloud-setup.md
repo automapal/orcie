@@ -1,5 +1,20 @@
 # Google Cloud setup for Orcie Cloud sign-in (C0)
 
+## Current state (2026-12-05): option A, organization and DNS later
+
+The owner chose **option A**: keep the project the team already made, and move to the automapal.com organization and Cloudflare
+DNS later. What exists now:
+
+- Project `automapal-orcie` (name `orcie`), owned by the Automapal Google account, **no organization, no billing account**.
+- Google Auth Platform: app name `Orcie`, audience **External**, publishing status **Testing**, no test users yet, scopes only
+  `openid`, `.../auth/userinfo.email` and `.../auth/userinfo.profile`. No home page, privacy link or authorized domain yet:
+  they wait for the domain.
+- No OAuth client yet. Creating `orcie-cloud` (step 7.4) waits on the owner's approval; its secret is handled as in step 7.5.
+
+Still to do, later: the DNS steps 0 to 2, the organization (step 3), Search Console (step 4), then **move**
+`automapal-orcie` into the organization instead of creating it (step 5), and add the branding links and authorized domain
+(step 7.1). The checklist below is the original plan and still describes those later steps.
+
 > For the owner. Decided: **Cloud Identity Free** (not paid Workspace) on **automapal.com**. The domain is registered at Namecheap (checked with WHOIS, 2026-12-05), and its DNS is Namecheap's.
 > Steps marked **[owner]** need the owner's own sign-in, consent or payment; the team can't do them. Agents never sign in to
 > Google or type passwords, so the owner does every step on Google's and Cloudflare's sites; the team helps from chat. Basis: `docs/design/cloud-connect.md` C0 and D40 (Automapal owns the one Google OAuth client; installs

@@ -345,6 +345,14 @@ export class Api {
     const f = (s as { features?: { requests?: unknown; files?: unknown; browser?: unknown } } | undefined)?.features;
     return { requests: f?.requests === true, files: f?.files === true, browser: f?.browser === true };
   }
+  /**
+   * Which Orcie this is (owner's request: the UI shows the version). GET /api/status, which an owner session may read.
+   * Only a version and a short build id that look right come back; anything else reads as unknown.
+   */
+  async version(): Promise<AppVersion | undefined> {
+    const s = await this.call<{ version?: unknown; build?: unknown }>("GET", "/api/status");
+    return parseVersion(s);
+  }
   async session(): Promise<SessionBody> {
     const s = await this.call<SessionBody>("GET", "/api/session");
     this.csrf = s.csrfToken;
@@ -838,3 +846,17 @@ export function safeEndpoint(v: unknown): string | null {
   if (typeof v !== "string" || v.length > 200) return null;
   try { const u = new URL(v); return (u.protocol === "http:" || u.protocol === "https:") && !u.username && !u.password && !u.search && !u.hash ? v : null; } catch { return null; }
 }
+
+/** `version` is a release like 0.0.53, or "dev" for a build from a checkout. */
+export interface AppVersion { readonly version: string; readonly build?: string }
+/** `version` like 0.0.53 or "dev"; `build` from ORCIE_BUILD ("0.0.53+0d41ba1"), the commit part only. */
+export function parseVersion(s: { version?: unknown; build?: unknown } | undefined): AppVersion | undefined {
+  const v = s?.version;
+  const b = typeof s?.build === "string" ? s.build.split("+").at(-1) : undefined;
+  const build = b && /^[0-9a-f]{7,40}$/.test(b) ? b.slice(0, 7) : undefined;
+  const release = typeof v === "string" && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(v) && v !== "0.0.0";
+  if (!release && !build) return undefined;
+  return { version: release ? v : "dev", ...(build ? { build } : {}) };
+}
+/** "Orcie 0.0.53 (0d41ba1)", or "Orcie development build (ca34a99)". */
+export const versionText = (v: AppVersion): string => `Orcie ${v.version === "dev" ? "development build" : v.version}${v.build ? ` (${v.build})` : ""}`;
