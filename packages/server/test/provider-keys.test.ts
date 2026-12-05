@@ -26,10 +26,7 @@ beforeAll(async () => {
   reg.register(new FakeProvider());
   reg.register(createOpenAIProvider({ runtime: new FakeRuntime(), credentials, agentToken: () => undefined }));
   srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers: reg, credentials, providerKeys: { openai: openaiProviderKeys(credentials, fakeFetch, "http://api.fake") } });
-  const tok = readFileSync(join(dir, "service-token"), "utf8").trim();
-  const l = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tok}` }, body: JSON.stringify({ as: "owner" }) });
-  const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
-  s = { cookie, csrf: ((await (await fetch(`${srv.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken };
+  s = await ownerSession(srv.url, dir, true); // 2FA set up and passed: the routes need it (a3e33cf)
 });
 afterAll(async () => { await srv.stop(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -108,7 +105,7 @@ describe("PUT/DELETE /api/providers/:id need 2FA set up and passed (plan row P)"
   });
   const state = async (who: { cookie: string; csrf: string }) => ((await (await fetch(`${srv2.url}/api/providers`, { headers: { cookie: who.cookie } })).json()) as { providers: { id: string; signedIn: boolean }[] }).providers.find((p) => p.id === "openai");
 
-  it.fails("an owner without 2FA set up gets 403 2fa_required: nothing stored, nothing removed, no call to OpenAI", async () => {
+  it("an owner without 2FA set up gets 403 2fa_required: nothing stored, nothing removed, no call to OpenAI", async () => {
     const plain = await ownerSession(srv2.url, dir2, false);
     const put = await call2(plain, "PUT", { apiKey: KEY });
     expect(put.status).toBe(403); expect(await put.json()).toMatchObject({ code: "2fa_required" });

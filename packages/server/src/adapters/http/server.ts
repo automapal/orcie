@@ -1056,6 +1056,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!providers.ids().includes(pid)) return send(res, 404, { error: "provider_unknown", code: "provider_unknown" });
           const keys = opts.providerKeys?.[pid];
           if (!keys) return send(res, 400, { error: "this provider signs in with orcie setup on the server's machine", code: "sign_in_not_here" });
+          // The key decides whose account receives every agent's conversation: the same check as pairing and browser control,
+          // 2FA set up and passed (QA, lead a3e33cf). Nothing is stored or removed without it; `orcie setup` on the machine stays open.
+          if (!browserTwoFactorOk(session)) return send(res, 403, { error: "turn on two-step sign-in in Settings before changing a provider's key", code: "2fa_required" });
           if (req.method === "DELETE") {
             const had = keys.remove();
             if (had) audit.record({ kind: "provider.signed_out", detail: pid }, clock.now());
