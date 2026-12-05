@@ -14,7 +14,7 @@ afterEach(async () => { await srv?.stop(); srv = undefined; if (dir) rmSync(dir,
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("rest")]);
 function sidecar() {
   const s = { holder: "agent", pending: false, reason: null as string | null, note: null as string | null, typed: [] as unknown[], up: true, calls: [] as string[],
-    title: "Bank ‮evil\u0007 login", host: "Example.COM" };
+    title: "Bank \u202eevil\u0007 login", host: "Example.COM" };
   const answer = (c: Record<string, unknown>): Record<string, unknown> | undefined => {
     s.calls.push(String(c["cmd"]));
     if (!s.up) return undefined;
