@@ -22,6 +22,7 @@ import { ActivityFeed } from "./ActivityFeed";
 import { groupByReply } from "./ToolCalls";
 import type { ActivityEntry } from "./contract";
 import { SettingsPage } from "./SettingsPage";
+import { PasswordsPage } from "./PasswordsPage";
 import { EnrollScreen } from "./TwoFactor";
 import { noteSignedIn, noteSignedOutByHand, SignedOut, type SigninOutcomeCode } from "./SignedOut";
 import { RoomControls } from "./RoomControls";
@@ -30,7 +31,7 @@ import { EditProfileForm, type AgentChange } from "./EditProfileForm";
 import { CreateRoomForm } from "./CreateRoomForm";
 import { MessagePane } from "./MessagePane";
 import { Outbox } from "./outbox";
-import { parseLocation, formatLocation } from "./routes";
+import { parseLocation, formatLocation, afterTwoFactor } from "./routes";
 import { resend, sendMessage } from "./send";
 import { Sidebar } from "./Sidebar";
 import { ThreadPanel } from "./ThreadPanel";
@@ -127,6 +128,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   const [filesOk, setFilesOk] = useState(false);
   const [requestsOk, setRequestsOk] = useState(false); // GET /api/session features.requests
   const [browserOk, setBrowserOk] = useState(false); // GET /api/session features.browser (B3)
+  const [vaultOn, setVaultOn] = useState(false); // GET /api/session features.vault: whether agents can use the vault yet (D57)
   // B3: the agent whose browser panel is open, and the sessions the owner closed (they don't open again by themselves).
   const [browserFor, setBrowserFor] = useState<string | undefined>();
   const browserClosed = useRef<Record<string, number>>({});
@@ -211,7 +213,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
         // Agent details (HR pin, resources) are nice to have; the app works without them.
         void loadAgents();
         // Optional route groups: called only when the server says it serves them (no 501s, so no console errors).
-        setFilesOk(features.files); setRequestsOk(features.requests); setBrowserOk(features.browser);
+        setFilesOk(features.files); setRequestsOk(features.requests); setBrowserOk(features.browser); setVaultOn(features.vault);
         if (isOwner) { Promise.resolve().then(() => api.people()).then(() => { if (live) setOwnerPages(true); }).catch(() => undefined); }
         if (isOwner) { Promise.resolve().then(() => api.providers()).then((ps) => { if (live) setClaudeSignedIn(ps.find((p) => p.id === "claude")?.signedIn); }).catch(() => undefined); }
         if (isOwner) { Promise.resolve().then(() => api.pauseState()).then((p) => { if (live && !pauseEventSeen.current) setPause(p); }).catch(() => undefined); }
@@ -557,6 +559,18 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   const linkPending = linkParam === "pending";
   const linkFailed = linkParam === "failed";
   const orgOpen = location.kind === "org";
+  const passwordsOpen = location.kind === "passwords";
+  function openPasswords() {
+    setPanel("none");
+    window.history.pushState({}, "", formatLocation({ kind: "passwords" }));
+    setLocation({ kind: "passwords" });
+  }
+  // A vault write needs two-step sign-in: set it up in the app, then come back to the Passwords page.
+  const vaultNeedsTwoFactor = onTwoFactorDone && twoFactor && !twoFactor.enrolled ? () => {
+    setPanel("none");
+    window.history.pushState({}, "", `${formatLocation({ kind: "twofa" })}?then=passwords`);
+    setLocation({ kind: "twofa" });
+  } : undefined;
   const auditOpen = location.kind === "audit";
   const needsOpen = location.kind === "needs";
   function openNeeds() {
@@ -692,7 +706,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
     setLocation({ kind: "twofa" });
   } : undefined;
   return (
-    <div className={`app${selected || page !== undefined || panel !== "none" || location.kind === "twofa" || orgOpen || auditOpen || remindersOpen || needsOpen ? " has-selection" : ""}`}>
+    <div className={`app${selected || page !== undefined || panel !== "none" || location.kind === "twofa" || passwordsOpen || orgOpen || auditOpen || remindersOpen || needsOpen ? " has-selection" : ""}`}>
       <Sidebar agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen}
         onOpenNeeds={isOwner && ownerPages && requestsOk ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount}
         onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
@@ -709,7 +723,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
           twoFactor?.enrolled && !codesUp
             ? <p className="notice">Two-factor is already on for your account.</p>
             : onTwoFactorDone
-              ? <EnrollScreen api={api} required={false} embedded onDone={() => { window.history.replaceState({}, "", new URLSearchParams(window.location.search).get("then") === "claude" ? `${formatLocation({ kind: "settings" })}?open=claude` : formatLocation({ kind: "home" })); onTwoFactorDone(); }} onCodes={() => setCodesUp(true)} onCancel={goHome} onSignedOut={goSignedOut} />
+              ? <EnrollScreen api={api} required={false} embedded onDone={() => { window.history.replaceState({}, "", afterTwoFactor(new URLSearchParams(window.location.search).get("then"))); onTwoFactorDone(); }} onCodes={() => setCodesUp(true)} onCancel={goHome} onSignedOut={goSignedOut} />
               : null
         ) : null}
         {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} web={profileAgent.web} browser={profileAgent.browser} browserAllowed={profileAgent.kind !== "external" && agentRole(profileAgent) !== "hr"} onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
@@ -743,7 +757,9 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
           menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }), kind: (a as { kind?: "container" | "external" }).kind, providerId: (a as { providerId?: string }).providerId }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar, (a as { kind?: string }).kind)} compact /> : undefined} /> : null}
         {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {panel === "none" && page === "settings" && isOwner ? <SettingsPage api={api} version={version} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed}
-          onNeedTwoFactor={claudeNeedsTwoFactor} onProvidersChanged={reloadClaude} claudeOpen={claudeOpen} onClaudeOpened={() => setClaudeOpen(false)} /> : null}
+          onNeedTwoFactor={claudeNeedsTwoFactor} onProvidersChanged={reloadClaude} claudeOpen={claudeOpen} onClaudeOpened={() => setClaudeOpen(false)} onOpenPasswords={openPasswords} /> : null}
+        {panel === "none" && passwordsOpen && isOwner ? <PasswordsPage api={api} agentsUse={vaultOn} onSignedOut={goSignedOut} onBack={() => openPage("settings")} onNeedTwoFactor={vaultNeedsTwoFactor}
+          agents={allAgents.map((a) => ({ id: a.id, name: a.name, external: (a as { kind?: string }).kind === "external" }))} /> : null}
         {panel === "none" && unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}
         {panel === "none" && selected ? (
           <>

@@ -158,6 +158,10 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .post-role { font-size: 11px; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, var(--fg) 10%, transparent); color: var(--muted); }
 .post-head time { font-size: 12px; color: var(--muted); }
 .post-body p { margin: 2px 0; }
+.post-table { overflow-x: auto; margin: 6px 0; max-width: 100%; }
+.post-table table { border-collapse: collapse; font-size: 14px; }
+.post-table th, .post-table td { border: 1px solid color-mix(in srgb, var(--fg) 18%, var(--bg)); padding: 4px 8px; text-align: left; vertical-align: top; }
+.post-table th { background: color-mix(in srgb, var(--fg) 6%, var(--bg)); font-weight: 600; }
 .post-plain { white-space: pre-wrap; }
 .post-notice { margin: 2px 0; color: var(--muted); font-style: italic; }
 .from-system { grid-template-columns: 44px 1fr; }
@@ -1009,3 +1013,30 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .chat-title .web-tag { line-height: 1.4; }
 .chat-title-name { min-width: 5ch; }
 @media (max-width: 640px) { .chat-title .browser-tag { display: none; } }
+
+/* Passwords (vault, D57). */
+.vault-list { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 12px; }
+.vault-row { border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: grid; gap: 8px; min-width: 0; }
+.vault-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.vault-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 200px; }
+.vault-service { font-weight: 600; overflow-wrap: anywhere; }
+.vault-account, .vault-site { overflow-wrap: anywhere; }
+a.vault-site { color: var(--accent); }
+.vault-who { margin: 0; }
+.vault-actions button { min-height: 32px; }
+.vault-form, .vault-share { padding-top: 4px; }
+.vault-field { display: grid; gap: 4px; font-size: 13px; font-weight: 500; }
+.vault-field input { font: inherit; font-weight: 400; font-size: 15px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); min-width: 0; width: 100%; box-sizing: border-box; }
+.vault-field input[aria-invalid="true"] { border-color: var(--bad, #c0392b); }
+.vault-agents { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 6px 12px; }
+.vault-agent { display: flex; align-items: center; gap: 8px; min-height: 32px; overflow-wrap: anywhere; }
+.vault-agent input { width: 18px; height: 18px; flex: none; }
+.vault-form .row, .vault-share .row { display: flex; flex-wrap: wrap; gap: 8px; }
+.passwords-page > .row { margin-top: 4px; }
+@media (max-width: 640px) {
+  .vault-actions { width: 100%; }
+  .vault-actions button { flex: 1 1 0; min-height: 40px; }
+  .vault-field input { font-size: 16px; } /* iOS zooms into smaller fields */
+}
+.vault-new { max-width: 520px; margin-top: 4px; padding: 14px; border: 1px solid var(--line); border-radius: 8px; }
+.vault-off { font-size: 14px; margin: 0 0 14px; max-width: 640px; line-height: 1.45; }

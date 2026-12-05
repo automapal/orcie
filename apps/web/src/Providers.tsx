@@ -156,8 +156,6 @@ export function ClaudeTokenSignIn({ api, onSignedIn, onSignedOut, onNeedTwoFacto
   const [needs2fa, setNeeds2fa] = useState(false);
   const wipe = useCallback(() => { clearSecret(field); setFilled(false); }, []);
   const close = useCallback(() => { wipe(); setOpen(false); setError(undefined); }, [wipe]);
-  // Leaving the page empties the field too (it is the only place the token is held).
-  useEffect(() => () => clearSecret(field), []);
 
   async function send() {
     const pasted = field.current?.value ?? "";

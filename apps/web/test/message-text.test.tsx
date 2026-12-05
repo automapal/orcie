@@ -15,6 +15,14 @@ describe("message text rendering (spec 08: never raw HTML)", () => {
     expect(screen.getByText("bold").tagName).toBe("STRONG");
     expect(screen.getByText("code").tagName).toBe("CODE");
   });
+  it("renders a markdown table as a table, with raw HTML in a cell still shown as text", () => {
+    const { container } = render(<MessageText text={"| a | b |\n|---|---|\n| 1 | <img src=x onerror=alert(1)> |"} />);
+    expect(container.querySelectorAll("table")).toHaveLength(1);
+    expect(container.querySelectorAll("th")).toHaveLength(2);
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector(".post-table")).not.toBeNull();
+    expect(container.textContent).toContain("<img src=x onerror=alert(1)>");
+  });
   it("does not turn javascript: links into live links", () => {
     const { container } = render(<MessageText text={"[x](javascript:alert(1))"} />);
     const a = container.querySelector("a");

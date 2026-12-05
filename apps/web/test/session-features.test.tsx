@@ -33,9 +33,9 @@ function fakeApi(features: unknown) {
 
 describe("session features", () => {
   it("reads only a literal true as on", () => {
-    expect(Api.features(undefined as never)).toEqual({ requests: false, files: false, browser: false });
-    expect(Api.features({ ...base, features: { requests: "true", files: 1, browser: "yes" } } as never)).toEqual({ requests: false, files: false, browser: false });
-    expect(Api.features({ ...base, features: { requests: true, files: true, browser: true } } as never)).toEqual({ requests: true, files: true, browser: true });
+    expect(Api.features(undefined as never)).toEqual({ requests: false, files: false, browser: false, vault: false });
+    expect(Api.features({ ...base, features: { requests: "true", files: 1, browser: "yes", vault: "on" } } as never)).toEqual({ requests: false, files: false, browser: false, vault: false });
+    expect(Api.features({ ...base, features: { requests: true, files: true, browser: true, vault: true } } as never)).toEqual({ requests: true, files: true, browser: true, vault: true });
   });
   it.each([["missing", undefined], ["off", { requests: false, files: false }]])("never calls /api/requests when the field is %s, and shows no bell", async (_n, f) => {
     const api = fakeApi(f);
