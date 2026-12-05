@@ -179,6 +179,7 @@ const TEST_CONTROLS: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/test/reset", access: "local" },
   { method: "POST", pattern: "/api/test/clock", access: "local" },
   { method: "POST", pattern: "/api/test/provider-login", access: "local" },
+  { method: "POST", pattern: "/api/test/seed-agent", access: "local" },
   { method: "POST", pattern: "/api/test/peers/reconnect", access: "local" },
 ];
 
@@ -704,7 +705,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case "POST /api/test/release":
         case "POST /api/test/reset":
         case "POST /api/test/clock":
-        case "POST /api/test/provider-login": {
+        case "POST /api/test/provider-login":
+        case "POST /api/test/seed-agent": {
           const auth = req.headers.authorization ?? "";
           const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
           if (!local || !given || !sameToken(given, serviceToken) || !defaultFake) { req.resume(); return send(res, 401); }
@@ -741,6 +743,21 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             defaultFake.login = b["signedIn"] ? "ok" : "missing";
             await checkProviders();
             return send(res, 200, { signedIn: b["signedIn"] });
+          }
+          // Test-only: an agent on a shipped provider that isn't signed in on this test server (lead: seed a Claude agent rather
+          // than fake a Claude sign-in). Its turns are refused as provider_signed_out; e2e uses it for screens that only store.
+          if (key === "POST /api/test/seed-agent") {
+            const body = await readJson(req);
+            if (!body.ok) return send(res, body.status, { error: "bad_body" });
+            const b = body.value as Record<string, unknown> | null;
+            const name = b?.["name"], providerId = b?.["providerId"], model = b?.["model"];
+            if (!b || Object.keys(b).sort().join() !== "model,name,providerId" || typeof name !== "string" || !AGENT_NAME_PATTERN.test(name)
+              || typeof providerId !== "string" || !PROVIDERS[providerId] || typeof model !== "string" || !PROVIDERS[providerId]!.models.includes(model)) {
+              return send(res, 400, { error: "send {name, providerId, model}: a shipped provider and one of its models" });
+            }
+            if (store.agents().some((a) => a.name.toLowerCase() === name.toLowerCase())) return send(res, 409, { error: "name_taken", code: "name_taken" });
+            const created = store.createAgent({ name, providerId, model });
+            return send(res, 201, agentView(created));
           }
           if (key === "POST /api/test/clock") {
             const body = await readJson(req);

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { signInAsOwner } from "./helpers";
+import { serviceToken, signInAsOwner } from "./helpers";
 
 // R: the owner changes an agent's CPU, memory and model after hire, from Manage in its DM header.
 // P0: the model list is the agent's own provider's. The seeded echo agent is on the test-only `fake` provider, which isn't in
@@ -29,4 +29,28 @@ test("Manage, Resources and model: a preset is saved, shown and audited; a test-
   expect(await echo()).toMatchObject({ resources: want, model });
   const audit = (await (await page.request.get("/api/audit?kind=agent.resources")).json()).entries;
   expect(audit[0].detail).toContain(`-> ${want.cpus} CPU, ${want.memoryMb} MB, ${model}`);
+});
+
+// P0: a Claude agent switches model within Claude's models. Seeded through the test route, since the e2e server has no Claude
+// sign-in (lead: seed, don't fake a sign-in); a model change only stores, so no container is needed.
+test("Resources: a Claude agent offers only Claude's models and switches between them", async ({ page }) => {
+  await signInAsOwner(page.request);
+  const name = `Claude ${Date.now().toString(36)}`;
+  const seeded = await page.request.post("/api/test/seed-agent", { data: { name, providerId: "claude", model: "sonnet" }, headers: { authorization: `Bearer ${serviceToken()}` } });
+  expect(seeded.status()).toBe(201);
+  const agent = await seeded.json() as { id: string; dmId: string };
+  await page.goto(`/c/${agent.dmId}`);
+  await page.getByTestId("agent-menu").click();
+  await page.getByTestId("menu-resources").click();
+  const dlg = page.getByTestId("resources-dialog");
+  await expect(dlg.getByTestId("resources-provider")).toContainText("AI provider: Claude");
+  const options = dlg.getByTestId("resources-model").locator("option");
+  await expect(options).toHaveCount(3);
+  expect(await options.evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value))).toEqual(["sonnet", "opus", "haiku"]);
+  await dlg.getByTestId("resources-model").selectOption("opus");
+  await dlg.getByTestId("resources-save").click();
+  await expect(dlg).toBeHidden();
+  await expect(page.getByTestId("agent-menu-note")).toContainText("and opus.");
+  const after = (await (await page.request.get("/api/agents")).json()).agents.find((a: { id: string }) => a.id === agent.id);
+  expect(after).toMatchObject({ providerId: "claude", model: "opus" });
 });
