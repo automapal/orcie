@@ -168,6 +168,15 @@ Spec 04, 08 and 09.3. Each step starts with its spec 10 scenarios as failing tes
 
 Alongside: browser B3 (frontend, behind `BROWSER_AVAILABLE=false`); the containers spec runs in each release's `ci:docker` run on main; qa-security writes the e2e tests for built but uncovered items (C2 pairing, U2 rooms, X limits, S2, S28, S37, reminders, token budget). Spec 01.4 (rooms always parallel) wins over U2's `sequential` mode, which is hidden, not deleted, until the owner decides.
 
+### Vault switch-on checklist (G2)
+
+`VAULT_ENABLED` turns on in one PR, after the vault UI, and only when all of these hold (lead, 2026-12-05, from backend's and QA's reviews of #33 and #54):
+- `vault_list` and `vault_get` are in the agent image's tool list, and an e2e run drives `vault_get` through a real agent container (not the fake adapter);
+- the G4 turn row carries `held_secret` next to `tainted`, and a session that held a secret is never resumed, on retry or otherwise;
+- every `vault.spec` and `external.spec` `test.fail` for the vault is lifted in that PR and passes;
+- the D39 egress lock after a `vault_get` is in place;
+- QA reviews the PR, and it ships with both the e2e and the docker pass lines.
+
 ## 7. Rules that hold from M0
 
 - Until M3 lands, the server refuses any non-loopback bind and refuses public mode.
