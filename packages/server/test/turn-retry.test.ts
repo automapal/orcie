@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { openSqliteTurns } from "../src/adapters/sqlite-turns.js";
 import { retryLine } from "../src/domain/conversation-router.js";
+import { FakeProvider } from "../src/adapters/fake-provider.js";
 
 const j = (r: Response) => r.json() as Promise<any>;
 let dir: string;
@@ -190,3 +191,20 @@ function USAGE(d: string) {
     return { actions: r.a as number };
   } finally { db.close(); }
 }
+
+describe("the fake provider's gate (G4's e2e hook)", () => {
+  const drain = async (t: AsyncIterable<any>) => { const out: any[] = []; for await (const e of t) out.push(e); return out; };
+  it("a held turn takes the script added while it waited; an ungated turn takes its script at once", async () => {
+    const f = new FakeProvider();
+    f.blockNext();
+    const held = f.runTurn({ agentId: "a", sessionRef: undefined, prompt: "New messages:\nhi", model: "m" });
+    const done = drain(held);
+    f.script(["scripted after the turn started"]);
+    f.release();
+    expect((await done).find((e) => e.type === "text").text).toBe("scripted after the turn started");
+    f.script(["first", "second"]);
+    const plain = f.runTurn({ agentId: "a", sessionRef: undefined, prompt: "New messages:\nhi", model: "m" });
+    f.script(["third"]);
+    expect((await drain(plain)).find((e) => e.type === "text").text).toBe("first");
+  });
+});

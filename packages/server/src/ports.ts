@@ -397,7 +397,7 @@ export interface ActivityLog {
   /** `argsHash` (a hash of the redacted arguments) lets a retried turn recognise a platform call an earlier attempt made (G4). */
   start(e: { callId: string; turnId: string; agentId: string; conversationId: string; tool: string; summary: string; argsHash?: string }, at: Date): void;
   /** Every call logged under a turn, oldest first: what a retried turn's earlier attempts did (G4). */
-  calls(turnId: string): Array<{ tool: string; summary: string; argsHash: string | null; ok: boolean | null }>;
+  calls(turnId: string, agentId: string, conversationId: string): Array<{ tool: string; summary: string; argsHash: string | null; ok: boolean | null }>;
   end(callId: string, ok: boolean, at: Date): void;
   /** Ties every call of a turn to the reply that turn posted (its seq in the conversation). */
   attachReply(turnId: string, replySeq: number): void;

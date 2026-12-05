@@ -229,9 +229,10 @@ export function createRouter(d: RouterDeps): Router {
       const prior = saved?.ref && saved.profileHash === hash && !freshAfterTaint ? saved : undefined;
       const block = tainted ? "" : buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew: prior === undefined, ...(d.reminders ? { promises: d.reminders.promises({ agentId }, d.clock.now()) } : {}) });
       // G4: one turn key for every attempt, so the activity log tells a retry what its earlier attempts did.
-      const turnKey = retry?.turnKey ?? globalThis.crypto.randomUUID().slice(0, 8);
+      // The full UUID (QA on #63): the key now scopes a retry's look-back, so it must not collide with another turn's.
+      const turnKey = retry?.turnKey ?? globalThis.crypto.randomUUID().replace(/-/g, "");
       const attempt = (retry?.attempt ?? 0) + 1;
-      const earlier = retry ? (d.activity?.calls(turnKey) ?? []) : [];
+      const earlier = retry ? (d.activity?.calls(turnKey, agentId, conversationId) ?? []) : [];
       const prompt = (retry ? retryLine(attempt, earlier) + "\n\n" : "") + buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked }), memoryBlock: block, messages: unseen });
       let usedTools = false;
       const ownerOnly = kind === "owner-dm" && !tainted && unseen.length > 0 && unseen.every((m) => m.senderRole === "owner" && !m.tainted);
@@ -567,7 +568,10 @@ export function createRouter(d: RouterDeps): Router {
 
 /** 02.7: a turn interrupted by a restart is retried at most twice, so three attempts in all. */
 const MAX_ATTEMPTS = 3;
-/** Platform tools whose effect a retry must not repeat (posts, reminders, promises, notes, hires, rooms). */
+/**
+ * Platform tools whose effect a retry must not repeat (posts, reminders, promises, notes, hires, rooms). A call the kill cut
+ * mid-run (no end logged) counts as done: repeating a post is worse than missing one, and the retry line tells the agent to check.
+ */
 const REPEATABLE_ONCE = new Set(["send_message", "remind_me", "promise_add", "remember", "hire_agent", "create_room"]);
 
 /** A short, stable key for a call's redacted arguments (53-bit string hash plus length; collisions only merge two retries' calls). */
