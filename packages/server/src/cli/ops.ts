@@ -11,6 +11,8 @@ export interface Settings {
   readonly mode: "docker" | "fake";
   readonly image: string;
   readonly model: string;
+  /** P1: the Codex agent image, once setup has built it. Only then does the server offer OpenAI (ORCIE_CODEX_IMAGE). */
+  readonly codexImage?: string;
 }
 
 export interface Deps {
@@ -36,12 +38,15 @@ export interface Deps {
   readonly runtime: ContainerRuntime;
   /** `paste`: skip the Claude tool and ask for the token directly. */
   readonly signInClaude: (paste?: boolean) => Promise<void>;
+  /** P1: asks for an OpenAI API key (hidden), checks it with OpenAI and stores it. API keys only (request #7). */
+  readonly signInOpenAI?: () => Promise<void>;
 }
 
 export const DEFAULT_PORT = 8088;
 export const DEFAULT_IMAGE = "orcie-agent:1";
 /** The browser sidecar's image (agent-browser B2), built next to the agent's; used only for agents with their browser on. */
 export const BROWSER_IMAGE = "orcie-browser:1";
+export const CODEX_IMAGE = "orcie-agent-codex:1";
 const settingsFile = (d: Deps) => join(d.dataDir, "settings.json");
 const pidFile = (d: Deps) => join(d.dataDir, "server.pid");
 export const logFile = (d: Deps) => join(d.dataDir, "server.log");
@@ -140,7 +145,7 @@ export async function up(d: Deps): Promise<number> {
   // Only these settings reach the server (an allow-list, spec 09.1).
   const env: Record<string, string> = {
     ORCIE_PORT: String(s.port), ORCIE_HOST: "127.0.0.1", ORCIE_DATA_DIR: d.dataDir, ORCIE_WORKSPACE: d.workspaceId,
-    ORCIE_WEB_DIR: join(d.root, "apps/web/dist"), ORCIE_MODEL: s.model, ORCIE_HR: "1", ...(s.mode === "docker" ? { ORCIE_AGENT_IMAGE: s.image } : {}),
+    ORCIE_WEB_DIR: join(d.root, "apps/web/dist"), ORCIE_MODEL: s.model, ORCIE_HR: "1", ...(s.mode === "docker" ? { ORCIE_AGENT_IMAGE: s.image, ...(s.codexImage ? { ORCIE_CODEX_IMAGE: s.codexImage } : {}) } : {}),
   };
   const pid = d.spawnServer(env);
   writeFileSync(pidFile(d), `${pid}\n`, { mode: 0o600 });
@@ -208,10 +213,12 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
       d.log("\nSigning in to Claude. Follow the instructions of the Claude tool below (it uses your own subscription).");
       try { await d.signInClaude(); } catch (e) { d.log(`Sign-in failed: ${e instanceof Error ? e.message : "unknown error"}`); }
     }
-    if (d.credentials.get("provider", "claude") === undefined) { d.log("Setup needs at least one AI provider signed in. Run setup again when you are ready."); return 1; }
+    // Claude stays required: HR runs on it. OpenAI is optional, for Codex agents (P1).
+    if (d.credentials.get("provider", "claude") === undefined) { d.log("Setup needs Claude signed in (HR runs on it). Run setup again when you are ready."); return 1; }
   }
 
   d.log("\nBuilding (this can take a few minutes the first time)...");
+  let codexBuilt = false;
   for (const w of d.prebuilt ? [] : ["@orcie/contract", "@orcie/web", "@orcie/server", ...(mode === "docker" ? ["@orcie/agent"] : [])]) {
     const r = await d.run("npm", ["run", "build", "-w", w], { cwd: d.root });
     if (r.code !== 0) { d.log(`Build failed for ${w}:\n${r.stderr.trim().split("\n").slice(-8).join("\n")}`); return 1; }
@@ -222,9 +229,20 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
     // A failed browser image does not stop setup: agents work without it, and only turning a browser on needs it.
     const b = await d.run("docker", ["build", "-f", "packages/browser/Dockerfile", "-t", BROWSER_IMAGE, "."], { cwd: d.root, inherit: true });
     if (b.code !== 0) d.log("Building the browser image failed (see above). Agents work; an agent's browser will not start until setup builds it.");
+    // P1: the Codex image. A failure does not stop setup: Claude agents work, and OpenAI is simply not offered.
+    const c = await d.run("docker", ["build", "-f", "packages/agent/Dockerfile.codex", "-t", CODEX_IMAGE, "."], { cwd: d.root, inherit: true });
+    if (c.code !== 0) d.log("Building the Codex (OpenAI) agent image failed (see above). Claude agents work; OpenAI agents are not offered until setup builds it.");
+    codexBuilt = c.code === 0;
+    // The key may also be saved later in Settings → AI providers (needs two-step sign-in there); here, on the machine, it doesn't.
+    if (codexBuilt && d.signInOpenAI) {
+      const haveKey = d.credentials.get("provider", "openai") !== undefined;
+      const want = haveKey ? !flags.yes && await d.confirm("OpenAI is already signed in. Replace its API key?", false)
+        : !flags.yes && await d.confirm("Also use OpenAI (Codex) agents? You need an OpenAI API key (platform.openai.com); you can also add it later in Settings.", false);
+      if (want) { try { await d.signInOpenAI(); d.log("OpenAI is signed in."); } catch (e) { d.log(`OpenAI sign-in failed: ${e instanceof Error ? e.message : "unknown error"}. Claude agents work; add the key later in Settings → AI providers.`); } }
+    }
   }
 
-  writeSettings(d, { version: 1, port, mode, image: prior?.image ?? DEFAULT_IMAGE, model: prior?.model ?? "sonnet" });
+  writeSettings(d, { version: 1, port, mode, image: prior?.image ?? DEFAULT_IMAGE, model: prior?.model ?? "sonnet", ...(codexBuilt ? { codexImage: CODEX_IMAGE } : prior?.codexImage && mode === "docker" ? { codexImage: prior.codexImage } : {}) });
   const code = await up(d);
   if (code !== 0) return code;
   const link = await signInLink(d);
@@ -254,7 +272,18 @@ export async function providerCommand(d: Deps, args: readonly string[]): Promise
     d.log(have.length ? `Signed in: ${have.join(", ")}` : "No provider is signed in.");
     return 0;
   }
-  if (name !== "claude") { d.log("Known provider: claude."); return 1; }
+  if (name === "openai") {
+    if (sub === "signin") {
+      if (!d.signInOpenAI) { d.log("OpenAI sign-in is not available here."); return 1; }
+      try { await d.signInOpenAI(); } catch (e) { d.log(`Sign-in failed: ${e instanceof Error ? e.message : "unknown error"}`); return 1; }
+      d.log("OpenAI is signed in. Agents can use it once setup has built the Codex image."); return 0;
+    }
+    if (sub === "remove") {
+      if (!(await d.confirm("Remove the OpenAI API key? Agents on OpenAI will stop answering until you sign in again.", false))) { d.log("Nothing changed."); return 0; }
+      d.credentials.remove("provider", "openai"); d.log("Removed."); return 0;
+    }
+  }
+  if (name !== "claude" && name !== "openai") { d.log("Known providers: claude, openai."); return 1; }
   if (sub === "signin") {
     try { await d.signInClaude(args.includes("--paste")); } catch (e) { d.log(`Sign-in failed: ${e instanceof Error ? e.message : "unknown error"}`); return 1; }
     d.log("Claude is signed in."); return 0;
@@ -263,6 +292,6 @@ export async function providerCommand(d: Deps, args: readonly string[]): Promise
     if (!(await d.confirm("Remove the Claude login? Agents on Claude will stop answering until you sign in again.", false))) { d.log("Nothing changed."); return 0; }
     d.credentials.remove("provider", "claude"); d.log("Removed."); return 0;
   }
-  d.log("Usage: provider list | provider signin claude [--paste] | provider remove claude");
+  d.log("Usage: provider list | provider signin claude [--paste] | provider signin openai | provider remove claude|openai");
   return 1;
 }

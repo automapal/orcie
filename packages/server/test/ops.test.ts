@@ -82,7 +82,7 @@ describe("setup", () => {
     rmSync(join(dataDir, "settings.json"));
     const failing = world({}, { signInWorks: false });
     expect(await setup(failing.deps)).toBe(1);
-    expect(failing.logs.join("\n")).toMatch(/at least one AI provider/);
+    expect(failing.logs.join("\n")).toMatch(/needs Claude signed in \(HR runs on it\)/);
     expect(failing.spawned).toHaveLength(0);
     expect(readSettings(failing.deps)).toBeUndefined();
   });
@@ -200,5 +200,51 @@ describe("provider command", () => {
     expect(await providerCommand(w.deps, ["signin", "claude", "--paste"])).toBe(0);
     expect(w.pasted).toBe(true);
     expect(await providerCommand(w.deps, ["--paste", "signin", "claude"])).toBe(0);
+  });
+});
+
+describe("setup and OpenAI (P1)", () => {
+  const KEY = JSON.stringify({ kind: "api_key", key: "sk-proj-0123456789abcdefghijklmn" });
+  it("builds the Codex image; asks for an OpenAI key only when wanted; starts with ORCIE_CODEX_IMAGE", async () => {
+    let asked = 0;
+    const w = world({ confirm: async (q, f) => (q.startsWith("Also use OpenAI") ? true : f), signInOpenAI: async () => { asked++; w.deps.credentials.put("provider", "openai", KEY); } });
+    expect(await setup(w.deps)).toBe(0);
+    expect(w.ran).toContain("docker build -f packages/agent/Dockerfile.codex -t orcie-agent-codex:1 .");
+    expect(asked).toBe(1);
+    expect(readSettings(w.deps)).toMatchObject({ codexImage: "orcie-agent-codex:1" });
+    expect(w.spawned[0]!["ORCIE_CODEX_IMAGE"]).toBe("orcie-agent-codex:1");
+  });
+  it("--yes never asks for a key; a declined offer stores none; a failed key doesn't stop setup", async () => {
+    let asked = 0;
+    const yes = world({ confirm: async () => true, signInOpenAI: async () => { asked++; } });
+    expect(await setup(yes.deps, { yes: true })).toBe(0);
+    expect(asked).toBe(0);
+    const failing = world({ confirm: async (q, f) => (q.startsWith("Also use OpenAI") ? true : f), signInOpenAI: async () => { throw new Error("OpenAI did not accept that API key"); } });
+    expect(await setup(failing.deps)).toBe(0);
+    expect(failing.logs.join("\n")).toMatch(/OpenAI sign-in failed: OpenAI did not accept that API key\. Claude agents work/);
+    expect(failing.deps.credentials.get("provider", "openai")).toBeUndefined();
+  });
+  it("a failed Codex image build: setup still finishes, OpenAI isn't offered, no ORCIE_CODEX_IMAGE, no key asked", async () => {
+    let asked = 0;
+    const w = world({ run: async (cmd, args) => ({ code: cmd === "docker" && args.includes("packages/agent/Dockerfile.codex") ? 1 : 0, stdout: "1.0.0\n", stderr: "" }), confirm: async () => true, signInOpenAI: async () => { asked++; } });
+    expect(await setup(w.deps)).toBe(0);
+    expect(w.logs.join("\n")).toMatch(/Codex \(OpenAI\) agent image failed/);
+    expect(asked).toBe(0);
+    expect(readSettings(w.deps)?.codexImage).toBeUndefined();
+    expect(w.spawned[0]!["ORCIE_CODEX_IMAGE"]).toBeUndefined();
+  });
+  it("fake mode builds no Codex image and sets nothing for it", async () => {
+    const w = world({ signInOpenAI: async () => { throw new Error("not asked"); } });
+    expect(await setup(w.deps, { fake: true })).toBe(0);
+    expect(w.ran.some((c) => c.includes("Dockerfile.codex"))).toBe(false);
+    expect(w.spawned[0]!["ORCIE_CODEX_IMAGE"]).toBeUndefined();
+  });
+  it("provider signin/remove openai", async () => {
+    const w = world({ signInOpenAI: async () => { w.deps.credentials.put("provider", "openai", KEY); }, confirm: async () => true });
+    expect(await providerCommand(w.deps, ["signin", "openai"])).toBe(0);
+    expect(w.deps.credentials.get("provider", "openai")).toBe(KEY);
+    expect(await providerCommand(w.deps, ["remove", "openai"])).toBe(0);
+    expect(w.deps.credentials.get("provider", "openai")).toBeUndefined();
+    expect(await providerCommand(w.deps, ["signin", "grok"])).toBe(1);
   });
 });

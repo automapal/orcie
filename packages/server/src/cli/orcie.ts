@@ -1,4 +1,5 @@
 // `./orcie setup | up | down | status | signin | provider`: the operator entry point. Thin wiring over ops.ts.
+import { saveOpenAIKey } from "../adapters/openai-provider.js";
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -29,10 +30,10 @@ async function http(method: "GET" | "POST", url: string, headers: Record<string,
 }
 
 /** Reads one line without echoing it (a token is typed or pasted here). */
-async function askHidden(): Promise<string | undefined> {
+async function askHidden(prompt = "Paste the token printed by the Claude tool, then press Enter (it is not shown): "): Promise<string | undefined> {
   if (!process.stdin.isTTY) return undefined; // nothing to ask in a pipe or CI
   const muted = new Writable({ write(_c, _e, cb) { cb(); } });
-  process.stdout.write("Paste the token printed by the Claude tool, then press Enter (it is not shown): ");
+  process.stdout.write(prompt);
   const rl = createInterface({ input: process.stdin, output: muted, terminal: true });
   try { return (await rl.question("")).trim() || undefined; } finally { rl.close(); process.stdout.write("\n"); }
 }
@@ -77,9 +78,13 @@ const deps: Deps = {
   signal: (pid, sig) => { try { process.kill(pid, sig); } catch { /* already gone */ } },
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   nodeVersion: process.version,
+  signInOpenAI: async () => {
+    const r = await saveOpenAIKey(credentials, (await askHidden("Paste your OpenAI API key (sk-...), then press Enter (it is not shown): "))?.trim());
+    if (!r.ok) throw new Error(r.code === "bad_key" ? "OpenAI did not accept that API key (it starts with sk-)" : "OpenAI could not be reached; nothing was saved");
+  },
   signInClaude: (paste) => createClaudeProvider({
     runtime, credentials, agentToken: () => undefined,
-    askToken: askHidden,
+    askToken: () => askHidden(),
     ...(paste ? { runSignIn: async () => "" } : {}), // --paste: do not run the tool, go straight to the prompt
   }).signIn(),
 };
@@ -98,7 +103,7 @@ const run = async (): Promise<number> => {
     case "status": return printStatus(deps);
     case "provider": return providerCommand(deps, rest);
     default:
-      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | down | status | provider list|signin claude [--paste]|remove claude");
+      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | down | status | provider list|signin claude [--paste]|signin openai|remove claude|openai");
       return cmd === undefined || cmd === "help" ? 0 : 1;
   }
 };
