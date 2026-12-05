@@ -5,6 +5,8 @@ import type { ReactElement } from "react";
 const P: Readonly<Record<string, ReactElement>> = {
   org: <><rect x="9" y="3" width="6" height="5" rx="1" /><rect x="2.5" y="16" width="6" height="5" rx="1" /><rect x="15.5" y="16" width="6" height="5" rx="1" /><path d="M12 8v4M5.5 16v-4h13v4" /></>,
   plus: <path d="M12 5v14M5 12h14" />,
+  home: <path d="M4 11l8-6.5 8 6.5M6.5 9.5V19.5h4v-5h3v5h4V9.5" />,
+  caret: <path d="M7 14l5-5 5 5" />,
   tool: <><rect x="3.5" y="5" width="17" height="14" rx="2.5" /><path d="M8 10l2.5 2L8 14M13 14.5h3.5" /></>,
   bell: <path d="M6 9a6 6 0 0112 0c0 5 2 6 2 6H4s2-1 2-6M10 19a2 2 0 004 0" />,
   key: <><circle cx="8" cy="15" r="4" /><path d="M11 12l9-9M17 6l3 3M14 9l2 2" /></>,

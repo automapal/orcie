@@ -27,7 +27,8 @@ describe("room controls", () => {
   it("Agents (N) ticks add and unticks remove, at once", async () => {
     const onAdd = vi.fn(async () => undefined); const onRemove = vi.fn(async () => undefined);
     render(<RoomControls {...base} memberIds={["ada"]} onAdd={onAdd} onRemove={onRemove} onUpdate={vi.fn()} />);
-    expect(screen.getByTestId("room-agents")).toHaveTextContent("Agents (1)");
+    expect(screen.getByTestId("room-agents")).toHaveTextContent("Add agents");
+    expect(screen.getByTestId("room-agents")).toHaveAccessibleName("Add agents");
     fireEvent.click(screen.getByTestId("room-agents"));
     fireEvent.click(screen.getByLabelText("bo"));
     await waitFor(() => expect(onAdd).toHaveBeenCalledWith("bo"));
@@ -99,28 +100,60 @@ describe("agent checklists (U2 follow-up)", () => {
   });
 });
 
-describe("phone footer More menu", () => {
-  it("lists the tools moved out of the row as named 44 px items, and each runs its action", async () => {
+describe("sidebar pages and Account menu", () => {
+  it("names every page as a row, with no hover needed, and each runs its action", async () => {
     const { Sidebar } = await import("../src/Sidebar");
-    const onOpenReminders = vi.fn(); const onOpenAudit = vi.fn(); const onSignOut = vi.fn(); const onSetUpTwoFactor = vi.fn();
-    render(<Sidebar conversations={[]} selectedId={undefined} onSelect={() => undefined} onOpenReminders={onOpenReminders} onOpenAudit={onOpenAudit} onSignOut={onSignOut} onSetUpTwoFactor={onSetUpTwoFactor} />);
+    const onOpenReminders = vi.fn(); const onOpenAudit = vi.fn(); const onSetUpTwoFactor = vi.fn(); const onOpenHome = vi.fn(); const onOpenNeeds = vi.fn();
+    const onOpenPage = vi.fn(); const onOpenOrg = vi.fn();
+    render(<Sidebar conversations={[]} selectedId={undefined} onSelect={() => undefined} onOpenHome={onOpenHome} onOpenNeeds={onOpenNeeds} needsCount={3}
+      onOpenReminders={onOpenReminders} onOpenAudit={onOpenAudit} onOpenPage={onOpenPage} onOpenOrg={onOpenOrg} onSetUpTwoFactor={onSetUpTwoFactor} />);
+    const pages = screen.getByRole("list", { name: "Pages" });
+    expect(pages).toHaveTextContent(/Home.*Needs you.*3.*Reminders.*Org chart.*People.*Audit log.*Settings.*Set up two-factor/);
+    expect(screen.getByTestId("open-needs")).toHaveAccessibleName("Needs you, 3 waiting");
+    expect(screen.getByTestId("needs-count")).toHaveTextContent("3");
+    for (const [id, fn] of [["open-home", onOpenHome], ["open-needs", onOpenNeeds], ["open-reminders", onOpenReminders], ["open-audit", onOpenAudit], ["open-org", onOpenOrg], ["twofa-setup", onSetUpTwoFactor]] as const) {
+      fireEvent.click(screen.getByTestId(id)); expect(fn).toHaveBeenCalled();
+    }
+    fireEvent.click(screen.getByTestId("open-people")); expect(onOpenPage).toHaveBeenLastCalledWith("people");
+    fireEvent.click(screen.getByTestId("open-settings")); expect(onOpenPage).toHaveBeenLastCalledWith("settings");
+  });
+  it("says what goes in an empty section", async () => {
+    const { Sidebar } = await import("../src/Sidebar");
+    render(<Sidebar conversations={[]} selectedId={undefined} onSelect={() => undefined} />);
+    expect(screen.getByTestId("section-rooms-empty")).toHaveTextContent("Rooms are group chats");
+    expect(screen.getByTestId("section-agent-chats-empty")).toHaveTextContent("When agents message each other");
+  });
+  it("Account holds the sidebar colours and Sign out; Esc closes it and returns focus", async () => {
+    const { Sidebar } = await import("../src/Sidebar");
+    const onSignOut = vi.fn();
+    render(<Sidebar conversations={[]} selectedId={undefined} onSelect={() => undefined} onSignOut={onSignOut} />);
+    const more = screen.getByTestId("tools-more");
+    expect(more).toHaveTextContent("Account");
     expect(screen.queryByTestId("tools-more-menu")).toBeNull();
-    fireEvent.click(screen.getByTestId("tools-more"));
-    expect(screen.getByTestId("tools-more-menu")).toHaveTextContent("Reminders and promises");
-    fireEvent.click(screen.getByTestId("more-audit"));
-    expect(onOpenAudit).toHaveBeenCalled();
-    expect(screen.queryByTestId("tools-more-menu")).toBeNull();
-    fireEvent.click(screen.getByTestId("tools-more"));
-    fireEvent.click(screen.getByTestId("more-theme"));
-    expect(screen.getAllByTestId("more-theme-option").length).toBeGreaterThan(1);
+    fireEvent.click(more);
+    expect(screen.getAllByTestId("more-theme-option")).toHaveLength(8);
+    fireEvent.click(screen.getByLabelText("Ocean"));
+    expect(document.documentElement.dataset.theme).toBe("ocean");
+    fireEvent.click(screen.getByLabelText("Aubergine"));
     fireEvent.click(screen.getByTestId("more-sign-out"));
     expect(onSignOut).toHaveBeenCalled();
-    const more = screen.getByTestId("tools-more");
-    expect(more).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("tools-more-menu")).toBeNull();
     fireEvent.click(more);
     expect(more).toHaveAttribute("aria-expanded", "true");
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByTestId("tools-more-menu")).toBeNull();
     expect(document.activeElement).toBe(more);
+  });
+});
+
+describe("Create a room explains itself", () => {
+  it("says why Create is off, and how messages reach agents", () => {
+    render(<CreateRoomForm agents={[]} onCreate={vi.fn(async () => undefined)} onCancel={vi.fn()} />);
+    expect(screen.getByTestId("room-create")).toBeDisabled();
+    expect(screen.getByTestId("room-create-why")).toHaveTextContent("Give the room a name");
+    expect(screen.getByRole("form", { name: "Create a room" })).toHaveTextContent("a message that names no agent goes to all of them");
+    fireEvent.change(screen.getByTestId("room-title"), { target: { value: "design" } });
+    expect(screen.getByTestId("room-create")).toBeEnabled();
+    expect(screen.queryByTestId("room-create-why")).toBeNull();
   });
 });
