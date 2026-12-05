@@ -98,6 +98,9 @@ jobs:
           exit 1
       - name: Playwright (desktop and phone)
         working-directory: packages/e2e
+        # A missing environment fails a spec instead of skipping it (851400e), except the specs CI can't run yet: containers
+        # (until QA's two-container job) and browser (until the B2 hold lifts). Named here so the gap is written down.
+        env: { ORCIE_E2E_STRICT: "1", ORCIE_E2E_ALLOW_SKIP: "containers,browser" }
         run: npx playwright test
 
   docker-decoy:
@@ -114,7 +117,7 @@ jobs:
       - run: docker pull alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
       - name: Decoy test must run, not skip
         working-directory: packages/e2e
-        env: { ORCIE_E2E_REUSE: "1" }
+        env: { ORCIE_E2E_REUSE: "1", ORCIE_E2E_STRICT: "1" }
         run: |
           npx playwright test decoy.spec.ts --project=desktop --reporter=list 2>&1 | tee /tmp/decoy.log
           grep -q "1 passed" /tmp/decoy.log || { echo "decoy test did not pass (skipped?)" >&2; exit 1; }
