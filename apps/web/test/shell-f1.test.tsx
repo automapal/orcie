@@ -15,7 +15,7 @@ describe("status helpers", () => {
   it("maps server statuses to the design's dots", () => {
     expect(uiStatus("idle")).toBe("idle");
     expect(uiStatus("working")).toBe("working");
-    expect(uiStatus("browsing")).toBe("working");
+    expect(uiStatus("browsing")).toBe("browsing");
     expect(uiStatus("stopped")).toBe("stopped");
     expect(uiStatus("unhealthy")).toBe("unhealthy");
     expect(uiStatus("queued" as never)).toBe("queued");

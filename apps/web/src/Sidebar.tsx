@@ -35,7 +35,7 @@ function Row({ c, selected, pinned, working, agent, onSelect }: RowProps) {
         data-unread={c.unread > 0 ? "true" : undefined} data-working={working ? "true" : undefined}
         title={[agent?.profile?.role, typeof preview === "string" ? preview : undefined].filter(Boolean).join(" · ") || undefined} onClick={() => onSelect(c)}>
         {c.kind === "room" ? <span className="room-mark" aria-hidden="true">#</span>
-          : <Avatar name={agent?.name ?? c.title} size="sm" status={agent ? (working ? "working" : agent.kind === "external" ? externalPresence(agent.lastSeenAt, Date.now(), () => "").dot : uiStatus(agent.status)) : undefined} />}
+          : <Avatar name={agent?.name ?? c.title} size="sm" status={agent ? (working ? (uiStatus(agent.status) === "browsing" ? "browsing" : "working") : agent.kind === "external" ? externalPresence(agent.lastSeenAt, Date.now(), () => "").dot : uiStatus(agent.status)) : undefined} />}
         <span className="title">{c.title}</span>
         {pinned ? <span className="tag">HR</span> : null}
         {agent?.kind === "external" ? <span className="tag external-tag" data-testid="external-tag" title="Runs on another machine and connects with a token">External</span> : null}

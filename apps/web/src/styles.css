@@ -105,11 +105,13 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--off); }
 .dot-idle { background: var(--ok); }
 .dot-working { background: var(--ok); animation: pulse 1.4s ease-in-out infinite; }
+/* D62: browsing is working out on the web: the same pulse, in the accent colour, so it reads apart from plain working. */
+.dot-browsing { background: var(--accent, #1164a3); animation: pulse 1.4s ease-in-out infinite; }
 .dot-queued { background: var(--warn); }
 .dot-stopped { background: var(--off); }
 .dot-unhealthy { background: var(--bad); }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { .dot-working, .live { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .dot-working, .dot-browsing, .live { animation: none; } }
 .hue-0 { background: #c0392b; } .hue-1 { background: #d35400; } .hue-2 { background: #b7950b; } .hue-3 { background: #27ae60; }
 .hue-4 { background: #16a085; } .hue-5 { background: #2980b9; } .hue-6 { background: #3b5bdb; } .hue-7 { background: #8e44ad; }
 .hue-8 { background: #c2185b; } .hue-9 { background: #6d4c41; } .hue-10 { background: #546e7a; } .hue-11 { background: #00897b; }
