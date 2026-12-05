@@ -62,6 +62,7 @@ test("enrol from the sidebar: QR and key, a first code, recovery codes shown onc
   const page = await ownerPage(browser, 390);
   // Two-factor set-up is a named row in the sidebar's page list until it is on (spec 08), on a phone too.
   await page.getByTestId("twofa-setup").click();
+  await expect(page).toHaveURL(/\/settings\/two-factor$/); // its own address
   await page.getByTestId("twofa-start").click();
   await expect(page.getByTestId("qr-code")).toBeVisible();
   await page.locator("details.secret summary").click();
@@ -72,6 +73,10 @@ test("enrol from the sidebar: QR and key, a first code, recovery codes shown onc
   await expect(page.getByTestId("recovery-codes")).toBeVisible();
   recovery = await page.locator("[data-testid=recovery-codes] code").allTextContents();
   expect(recovery).toHaveLength(10);
+  // QA #89: the codes cover the whole window, so nothing else on the page can be clicked until Continue.
+  await expect(page.getByTestId("twofa-enroll")).toHaveClass(/\bcover\b/);
+  const box = await page.getByTestId("twofa-enroll").boundingBox();
+  expect(box).toMatchObject({ x: 0, y: 0, width: 390 });
   await expect(page.getByTestId("twofa-secret")).toHaveCount(0);
   await expect(page.getByTestId("twofa-done")).toBeDisabled();
   await page.getByTestId("recovery-saved").check();

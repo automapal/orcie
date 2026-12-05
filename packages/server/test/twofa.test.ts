@@ -100,6 +100,17 @@ describe("owner 2FA over HTTP (spec 04 section 2, scenarios 16 and 17)", () => {
     expect((await c.req("POST", "/api/2fa/confirm", { code: "000000" })).json).toEqual({ error: "bad_code" });
   });
 
+  it("QA #89: a second Start before confirming replaces the first secret; only the new one confirms", async () => {
+    const c = await login();
+    const first = await c.req("POST", "/api/2fa/enroll", {});
+    const second = await c.req("POST", "/api/2fa/enroll", {});
+    expect(second.status).toBe(200);
+    expect(second.json.secret).not.toBe(first.json.secret);
+    expect((await c.req("POST", "/api/2fa/confirm", { code: code(first.json.secret) })).json).toMatchObject({ error: "bad_code" });
+    const ok = await c.req("POST", "/api/2fa/confirm", { code: code(second.json.secret) });
+    expect(ok.status).toBe(200);
+    now += 30_000;
+  });
   it("confirm returns 10 recovery codes, rotates the cookie and signs out every other session", async () => {
     const other = await login();
     const c = await login();

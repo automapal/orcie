@@ -7,6 +7,7 @@ export type Location =
   | { kind: "conversation"; id: string; seq: number | undefined }
   | { kind: "people" }
   | { kind: "settings" }
+  | { kind: "twofa" }
   | { kind: "org" }
   | { kind: "audit" }
   | { kind: "needs" }
@@ -28,6 +29,7 @@ export function parseLocation(pathname: string): Location {
   if (parts.some((p) => p.length === 0)) return UNKNOWN;
   if (parts.length === 1 && parts[0] === "people") return { kind: "people" };
   if (parts.length === 1 && parts[0] === "settings") return { kind: "settings" };
+  if (parts.length === 2 && parts[0] === "settings" && parts[1] === "two-factor") return { kind: "twofa" };
   if (parts.length === 1 && parts[0] === "org") return { kind: "org" };
   if (parts.length === 1 && parts[0] === "audit") return { kind: "audit" };
   if (parts.length === 1 && parts[0] === "needs") return { kind: "needs" };
@@ -57,6 +59,7 @@ export function parseLocation(pathname: string): Location {
 export function formatLocation(loc: Location): string {
   if (loc.kind === "people") return "/people";
   if (loc.kind === "settings") return "/settings";
+  if (loc.kind === "twofa") return "/settings/two-factor";
   if (loc.kind === "org") return "/org";
   if (loc.kind === "audit") return "/audit";
   if (loc.kind === "needs") return "/needs";

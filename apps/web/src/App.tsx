@@ -22,6 +22,7 @@ import { ActivityFeed } from "./ActivityFeed";
 import { groupByReply } from "./ToolCalls";
 import type { ActivityEntry } from "./contract";
 import { SettingsPage } from "./SettingsPage";
+import { EnrollScreen } from "./TwoFactor";
 import { noteSignedIn, noteSignedOutByHand, SignedOut, type SigninOutcomeCode } from "./SignedOut";
 import { RoomControls } from "./RoomControls";
 import { QuickSwitcher, type SwitchItem } from "./QuickSwitcher";
@@ -53,6 +54,8 @@ export interface AppProps {
   twoFactor?: { enrolled: boolean; recoveryCodesLeft?: number | undefined };
   /** Opens enrolment; given only while the owner has not enrolled. */
   onSetUpTwoFactor?: (() => void) | undefined;
+  /** With this, choosing to set up two-factor opens inside the app (the sidebar stays); called when it is on. */
+  onTwoFactorDone?: (() => void) | undefined;
   /** The signed-in person is the owner: shows People and Settings. */
   isOwner?: boolean;
   /** A fixed `?signin=` outcome from a failed Google callback, shown on the signed-out screen. */
@@ -80,7 +83,7 @@ function reducer(s: StreamState, a: Action): StreamState {
 
 const HIRE_PROMPT = "Please hire an agent named ";
 
-export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor, isOwner = true, signinOutcome }: AppProps) {
+export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor: setUpOutside, onTwoFactorDone, isOwner = true, signinOutcome }: AppProps) {
   const [signedOut, setSignedOut] = useState(false);
   const [ready, setReady] = useState(false);
   const [conversations, setConversations] = useState<readonly ConversationView[]>([]);
@@ -88,6 +91,15 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   const [location, setLocation] = useState(() => parseLocation(window.location.pathname));
   const [, bump] = useState(0);
   const [panel, setPanel] = useState<"none" | "room" | "profile" | "hire">("none");
+  // Two-factor set-up the owner chose opens as a page in the app, sidebar and all; only a required one takes the whole screen.
+  // Two-factor set-up is a page with its own address (/settings/two-factor). Once the recovery codes are on screen, `codesUp`
+  // keeps that page mounted (covering the window) whatever the address does next, until the owner presses Continue.
+  const [codesUp, setCodesUp] = useState(false);
+  const onSetUpTwoFactor = setUpOutside && onTwoFactorDone ? () => {
+    setPanel("none");
+    window.history.pushState({}, "", formatLocation({ kind: "twofa" }));
+    setLocation({ kind: "twofa" });
+  } : setUpOutside;
   const [profileAgentId, setProfileAgentId] = useState<string | undefined>(undefined);
   const [typingSeen, setTypingSeen] = useState<Readonly<Record<string, number>>>({});
   const [now, setNow] = useState(() => Date.now());
@@ -652,7 +664,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
     setLocation({ kind: p });
   }
   return (
-    <div className={`app${selected || page !== undefined || panel !== "none" || orgOpen || auditOpen || remindersOpen || needsOpen ? " has-selection" : ""}`}>
+    <div className={`app${selected || page !== undefined || panel !== "none" || location.kind === "twofa" || orgOpen || auditOpen || remindersOpen || needsOpen ? " has-selection" : ""}`}>
       <Sidebar version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen}
         onOpenNeeds={isOwner && ownerPages && requestsOk ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount}
         onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
@@ -663,6 +675,13 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
           <p className="notice warn" role="status" data-testid="recovery-low">
             {twoFactor.recoveryCodesLeft === 0 ? "You have no recovery codes left." : `Only ${twoFactor.recoveryCodesLeft} recovery ${twoFactor.recoveryCodesLeft === 1 ? "code" : "codes"} left.`} If you lose your phone, run <code>orcie 2fa-reset</code> on the computer running Orcie and set up two-factor again for new codes.
           </p>
+        ) : null}
+        {(location.kind === "twofa" && panel === "none") || codesUp ? (
+          twoFactor?.enrolled && !codesUp
+            ? <p className="notice">Two-factor is already on for your account.</p>
+            : onTwoFactorDone
+              ? <EnrollScreen api={api} required={false} embedded onDone={() => { window.history.replaceState({}, "", formatLocation({ kind: "home" })); onTwoFactorDone(); }} onCodes={() => setCodesUp(true)} onCancel={goHome} onSignedOut={goSignedOut} />
+              : null
         ) : null}
         {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} web={profileAgent.web} browser={profileAgent.browser} browserAllowed={profileAgent.kind !== "external" && agentRole(profileAgent) !== "hr"} onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
         {panel === "hire" ? <HireForm agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name }))} takenNames={allAgents.map((a) => a.name)}
