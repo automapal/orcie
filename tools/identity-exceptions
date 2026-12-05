@@ -1,0 +1,3 @@
+# Commits on main that carry another identity and can't be rewritten (main's history stays). One line each:
+# <full 40-hex commit> <reason>. Only the author, committer and Signed-off-by checks are waived, for that exact commit.
+3474eca8a56c4ecc86036ca3bb8e4d2a0b5cefe3 the lead's D47 doc commit, made from a review clone set up with the agent's own name (lead, 2026-12-05); docs only
