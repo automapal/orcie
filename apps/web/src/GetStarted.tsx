@@ -42,17 +42,25 @@ export function stepsFor(s: GetStartedState, a: GetStartedActions): Step[] {
   steps.push({ id: "room", title: "Create a room and add agents", detail: "A room is a group chat with several agents. Everyone in it hears every message.",
     done: s.roomsWithAgents > 0, action: a.onNewRoom ? { label: "Create a room", run: a.onNewRoom } : undefined });
   steps.push({ id: "message", title: "Send your first message in a room", detail: "Try \"what can each of you do?\" for all of them, or \"@name, ...\" to ask one.",
-    done: s.roomsWithMessages > 0, action: s.roomsWithAgents > 0 && a.onOpenRoom ? { label: "Open the room", run: a.onOpenRoom } : undefined });
+    // Every step has a button (commander on #75): with no room yet, the way there is to make one.
+    done: s.roomsWithMessages > 0, action: s.roomsWithAgents > 0 && a.onOpenRoom ? { label: "Open the room", run: a.onOpenRoom }
+      : a.onNewRoom ? { label: "Create a room", run: a.onNewRoom } : undefined });
   return steps;
 }
 
-export function GetStarted({ state, actions }: { state: GetStartedState; actions: GetStartedActions }) {
+/** How far the checklist is, for the phone's "Get started (1/5)" row in the sidebar (Home itself is the sidebar there). */
+export function getStartedProgress(s: GetStartedState): { done: number; total: number } {
+  const steps = stepsFor(s, {});
+  return { done: steps.filter((x) => x.done).length, total: steps.length };
+}
+
+export function GetStarted({ state, actions, onBack }: { state: GetStartedState; actions: GetStartedActions; onBack?: (() => void) | undefined }) {
   const steps = stepsFor(state, actions);
   const done = steps.filter((s) => s.done).length;
   const next = steps.find((s) => !s.done);
   return (
     <section className="get-started" data-testid="get-started" aria-label="Get started">
-      <h1>{next ? "Welcome to Orcie" : "You're all set"}</h1>
+      <h1>{onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}{next ? "Welcome to Orcie" : "You're all set"}</h1>
       <p className="gs-lead" data-testid="gs-progress">
         {next ? `${done} of ${steps.length} steps done. Your agents run on this computer and keep their own memory.` : "Everything's in place. Here are a few more things to try."}
       </p>
