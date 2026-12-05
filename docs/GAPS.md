@@ -66,8 +66,8 @@ Filled by QA on 2026-12-05 from the test names on main, not by running each scen
 | 10 body setting sender, taint or role rejected | partial | `routing.test.ts` (member always tainted), e2e `external.spec.ts` (spoofed fields) | L2.3: message route takes role from the session |
 | 11 member can't see owner DM, access list, audit, requests, tasks, vault, live view (404) | partial | e2e `people.spec.ts`, `browser-member.spec.ts`; `files.test.ts` | orcie-backend-dev (audit gaps): one sweep over every owner-only route |
 | 12 disabling a member ends their stream within seconds | done | e2e `people.spec.ts` scenario 12 | - |
-| 13 tainted agent refused: vault, hire, reminders, promises, memory, rooms, upload, help, approvals; audited | partial (gate tested; not every tool listed) | `routing.test.ts`, `vault-tools.test.ts`, `browser-help.test.ts`, `turn-retry.test.ts` | QA: one table test over the full list |
-| 14 forged or missing conversation hint after a member message still refused | not found | - | QA |
+| 13 tainted agent refused: vault, hire, reminders, promises, memory, rooms, upload, help, approvals; audited | partial: approval redemption fixed and tested; file upload waits on D63; browser help is open by D45 | `requests.test.ts` (scenarios 13, 14), `routing.test.ts`, `vault-tools.test.ts`, `browser-help.test.ts` | backend-dev (D63 upload gate) |
+| 14 forged or missing conversation hint after a member message still refused | done | `requests.test.ts` (scenario 14) | - |
 | 15 taint ends only after a newer owner message is handled | done | `routing.test.ts` (QA probe, batch cases, nothing else clears it), e2e `retry.spec.ts` taint | - |
 | 16 owner routes need 2FA-passed owner session; others refused and audited | done | e2e `twofa.spec.ts`, `security.spec.ts`; `twofa.test.ts` | - |
 | 17 five wrong 2FA codes lock, survives restart | done | e2e `twofa.spec.ts` scenario 17 | - |

@@ -9,7 +9,9 @@ export const GATED: ReadonlySet<string> = new Set(["remember", "recall", "read_r
   // Reminders and promises (spec 03.3-03.4): refused while handling untrusted input.
   "remind_me", "list_reminders", "cancel_reminder", "promise_add", "promise_list", "promise_done", "promise_cancel",
   // The vault (D37): never in a tainted turn. vault-tools.ts refuses it again on its own.
-  "vault_list", "vault_get"]);
+  "vault_list", "vault_get",
+  // Spec 04 (taint) and scenario 13: no approval is redeemed while handling untrusted input. Asking and checking stay open.
+  "use_approval"]);
 // request_browser_help is not gated (D45): in a tainted turn it reaches the owner without the agent's words; see browser-state.ts.
 
 /** B4: asks the owner to take over the agent's browser and waits for the hand-back; see server.ts. */
@@ -36,7 +38,7 @@ export function reminderDue(a: Record<string, unknown>, now: Date): Date {
 }
 const oneLine = (s: string) => flatten(s).slice(0, 600);
 
-/** Requests for input and approvals (spec 05.2, G1): ask_owner, check_request, use_approval. Never gated by taint. */
+/** Requests for input and approvals (spec 05.2, G1): ask_owner, check_request, use_approval. Only use_approval is gated by taint (GATED). */
 export interface RequestTools {
   call(ctx: ToolContext, name: "ask_owner" | "check_request" | "use_approval", args: unknown): string;
 }
