@@ -1,3 +1,5 @@
+import { browserProblem } from "./browser-status";
+import type { AgentBrowserStatus } from "./contract";
 import type { ReactNode } from "react";
 import { Avatar, StatusDot } from "./Avatar";
 import { Icon } from "./Icons";
@@ -8,8 +10,10 @@ import type { AgentStatus, ConversationView } from "./contract";
 export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string; readonly profile?: { readonly role: string }; readonly web?: boolean }
 
 // Conversation header (design §3): title, then a status line that says what the agents are doing.
-export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onEditMemberProfile, roomControls, agentMenu, onOpenSettings, browserButton }: {
+export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onEditMemberProfile, roomControls, agentMenu, onOpenSettings, browserButton, isOwner = false }: {
   conversation: ConversationView; agent?: HeaderAgent | undefined; working: boolean; workingNames?: readonly string[];
+  /** Only the owner sees why a browser is off (it describes the host's set-up, and only the owner can act on it); members see the Browser tag. */
+  isOwner?: boolean;
   resources?: string | undefined; onBack?: () => void; onStop?: () => void; stopping?: boolean;
   members?: readonly { id?: string; name: string; status: AgentStatus | string; role?: string }[];
   /** Owner only: opens a room member's profile editor. */
@@ -27,6 +31,8 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
 }) {
   const role = !isRoomKind(conversation) ? agent?.profile?.role ?? "" : "";
   const isRoom = conversation.kind === "room";
+  const browserStatus = (agent as { browserStatus?: AgentBrowserStatus } | undefined)?.browserStatus;
+  const browserNote = isOwner ? browserProblem(browserStatus) : undefined;
   let line: string;
   let dot = uiStatus(agent?.status);
   let signedOut = false;
@@ -58,6 +64,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
           {isRoom && (conversation as { archived?: boolean }).archived ? <span className="tag archived-tag" data-testid="room-archived">Archived</span> : null}
           {!isRoom && (agent as { kind?: string } | undefined)?.kind === "external" ? <span className="tag external-tag" data-testid="external-tag" title="Runs on another machine and connects with a token. Everything it posts is treated as untrusted.">External</span> : null}
           {!isRoom && agent?.web ? <span className="tag web-tag" data-testid="web-tag" title="Web access is on">Web</span> : null}
+          {!isRoom && browserStatus === "running" ? <span className="tag browser-tag" data-testid="browser-running-tag" title="Its browser is running">Browser</span> : null}
           {!isRoom && (agent as { paused?: boolean } | undefined)?.paused ? <span className="tag paused-agent-tag" data-testid="agent-paused-tag" title="You paused this agent: nothing wakes it until you resume it">Paused</span> : null}
           {!isRoom && !(agent as { paused?: boolean } | undefined)?.paused && (agent as { overLimit?: string } | undefined)?.overLimit ? <span className="tag paused-agent-tag" data-testid="agent-limit-tag" title="It reached a daily limit: it continues at 00:00 UTC or when you raise the limit">Daily limit reached</span> : null}</h1>
         <p className="chat-status" data-testid="conversation-status">
@@ -67,6 +74,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
           {model ? <><span className="sep" aria-hidden="true"> · </span><span className="agent-model" data-testid="agent-model">{model}</span></> : null}
           {resources ? <span className="agent-resources" data-testid="agent-resources">{resources}</span> : null}
         </p>
+        {!isRoom && browserNote ? <p className="chat-status browser-note" role="status" data-testid="browser-status-note">{browserNote}</p> : null}
       </div>
       {isRoom && members && members.length > 0 ? (
         <details className="members" data-testid="member-menu">

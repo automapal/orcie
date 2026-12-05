@@ -105,8 +105,12 @@ function Node({ node, onOpen, onEdit, menuFor }: { node: OrgNode<OrgChartAgent>;
             {a.role === "hr" ? <span className="onode-tag" data-testid="org-tag">HR</span> : null}
           </span>
         </button>
-        {onEdit ? <button type="button" className="onode-edit" data-testid="org-edit" aria-label={`Edit ${a.name}'s team and manager`} onClick={() => onEdit(a.id)}>Edit</button> : null}
-        {menuFor ? menuFor(a) : null}
+        {onEdit || menuFor ? (
+          <span className="onode-actions">
+            {onEdit ? <button type="button" className="onode-edit" data-testid="org-edit" aria-label={`Edit ${a.name}'s team and manager`} onClick={() => onEdit(a.id)}>Edit</button> : null}
+            {menuFor ? menuFor(a) : null}
+          </span>
+        ) : null}
       </span>
       {node.children.length > 0 ? (
         <ul>{node.children.map((c) => <Node key={c.agent.id} node={c} onOpen={onOpen} onEdit={onEdit} menuFor={menuFor} />)}</ul>
