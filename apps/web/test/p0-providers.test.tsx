@@ -195,6 +195,11 @@ describe("Settings → AI providers (P1, D49: ChatGPT by device code)", () => {
     fireEvent.click(await screen.findByTestId("provider-signin-openai"));
     expect(await screen.findByTestId("provider-signin-error-openai")).toHaveTextContent(text);
   });
+  it("shows a neutral Not signed in and tells the owner how to change Claude's sign-in", async () => {
+    render(<ProvidersSection api={mk({ providers: vi.fn(async () => [{ id: "claude", label: "claude", signedIn: true, kind: "oauth" }, { id: "openai", label: "openai", signedIn: false }]) })} onSignedOut={() => undefined} />);
+    expect(await screen.findByTestId("provider-state-openai")).toHaveTextContent("Not signed in");
+    expect(screen.getByTestId("provider-hint-claude")).toHaveTextContent("orcie provider remove claude");
+  });
   it("shows a ChatGPT sign-in and signs out", async () => {
     const api = mk({ providers: vi.fn(async () => [{ id: "openai", label: "openai", signedIn: true, kind: "chatgpt" }]) });
     render(<ProvidersSection api={api} onSignedOut={() => undefined} />);

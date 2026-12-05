@@ -107,7 +107,7 @@ test.afterAll(async () => { await stop(); fake.server?.close(); for (const d of 
 test("sign in with ChatGPT from Settings: masked code, OpenAI's link, signed in when OpenAI says so, no secret on the page", async ({ browser }) => {
   fake.release = false;
   const page = await ownerOnSettings(browser);
-  await expect(page.getByTestId("provider-state-openai")).toContainText("Signed out");
+  await expect(page.getByTestId("provider-state-openai")).toContainText("Not signed in");
   await page.getByTestId("provider-signin-openai").click();
 
   await expect(page.getByTestId("provider-signin-flow-openai")).toBeVisible();
@@ -135,10 +135,10 @@ test("sign in with ChatGPT from Settings: masked code, OpenAI's link, signed in 
   // Every outbound call went to the fake issuer, never further (the server has no other OpenAI address in test).
   expect(new Set(fake.calls)).toEqual(new Set(["/api/accounts/deviceauth/usercode", "/api/accounts/deviceauth/token", "/oauth/token"]));
 
-  // Sign out again, so the next case starts from "Signed out".
+  // Sign out again, so the next case starts from "Not signed in".
   page.once("dialog", (d) => void d.accept());
   await page.getByTestId("provider-signout-openai").click();
-  await expect(page.getByTestId("provider-state-openai")).toContainText("Signed out");
+  await expect(page.getByTestId("provider-state-openai")).toContainText("Not signed in");
   await page.context().close();
 });
 
