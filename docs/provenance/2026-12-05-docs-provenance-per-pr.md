@@ -1,0 +1,1 @@
+- 2026-12-05, `automapal-lead`: provenance entries move to one file per PR under `docs/provenance/`, so PRs no longer conflict on the end of `docs/PROVENANCE.md`. Own work, no outside source.
