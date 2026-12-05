@@ -45,13 +45,17 @@ if grep -qi 'do not release' <<<"$marker" && [ "${1:-}" != "--force" ]; then ech
 git worktree add -q --detach "$work/check" "$sha"
 if [ ! -x "$work/check/tools/local-ci.sh" ]; then git worktree remove --force "$work/check"; echo "$short has no tools/local-ci.sh (from before D50); not releasing."; exit 1; fi
 # Its e2e server stays off the ports a running Orcie uses here (8088 and its listeners), as a busy port fails the run.
-( cd "$work/check" && ORCIE_CI_E2E=1 ORCIE_PORT=18188 ORCIE_EXTERNAL_PORT=17891 ORCIE_PEER_PORT=17893 tools/local-ci.sh ) > "$work/local-ci.log" 2>&1 || true
+# The decoy spec runs in local-ci-docker.sh's own engine, never beside this machine's other containers; the local line then
+# says "decoy in docker" and counts only with the docker line for the same commit (tools/check-pass-lines.sh).
+( cd "$work/check" && ORCIE_CI_E2E=1 ORCIE_CI_DECOY_IN_DOCKER=1 ORCIE_PORT=18188 ORCIE_EXTERNAL_PORT=17891 ORCIE_PEER_PORT=17893 tools/local-ci.sh ) > "$work/local-ci.log" 2>&1 || true
 git worktree remove --force "$work/check"
-if ! tail -1 "$work/local-ci.log" | grep -qxE "local CI passed $sha( \(no deny list\))? \(with e2e\)"; then
+# The first check only decides whether to go on: 0, or 3 for a flagged line that still needs the docker line below.
+rc=0; tools/check-pass-lines.sh "$sha" "$work/local-ci.log" >/dev/null || rc=$?
+if [ "$rc" != 0 ] && [ "$rc" != 3 ]; then
   echo "$short: local CI did not pass; not releasing. Last lines:"; tail -15 "$work/local-ci.log" | sed 's/^/  /'; exit 1
 fi
 tools/local-ci-docker.sh "$sha" > "$work/docker-ci.log" 2>&1 || true
-if ! tail -1 "$work/docker-ci.log" | grep -qE "^docker CI passed $sha( \(no deny list\))? \("; then
+if ! tools/check-pass-lines.sh "$sha" "$work/local-ci.log" "$work/docker-ci.log" >/dev/null; then
   echo "$short: the Docker and Codex jobs did not pass; not releasing. Last lines:"; tail -15 "$work/docker-ci.log" | sed 's/^/  /'; exit 1
 fi
 echo "$short: $(tail -1 "$work/local-ci.log"); $(tail -1 "$work/docker-ci.log")"
