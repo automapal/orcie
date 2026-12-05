@@ -21,11 +21,12 @@ function start(extra: Record<string, string>): Promise<{ code: number | null; er
   });
 }
 
-it.each([
-  [{ ORCIE_TEST_BLOCK_FIRST_TURN: "1" }, "without test login"],
-  [{ ORCIE_TEST_BLOCK_FIRST_TURN: "yes", ORCIE_TEST_LOGIN: "1" }, "with a value other than 1"],
-])("ORCIE_TEST_BLOCK_FIRST_TURN stops start-up %#: %s", async (env) => {
-  const r = await start(env as Record<string, string>);
+const CASES: Array<{ why: string; env: Record<string, string> }> = [
+  { why: "without test login", env: { ORCIE_TEST_BLOCK_FIRST_TURN: "1" } },
+  { why: "with a value other than 1", env: { ORCIE_TEST_BLOCK_FIRST_TURN: "yes", ORCIE_TEST_LOGIN: "1" } },
+];
+it.each(CASES)("ORCIE_TEST_BLOCK_FIRST_TURN stops start-up $why", async ({ env }) => {
+  const r = await start(env);
   expect(r.code).not.toBe(0);
   expect(r.code).not.toBe(null); // it exited by itself, before serving
   expect(r.err).toContain("ORCIE_TEST_BLOCK_FIRST_TURN is a test-only setting");
