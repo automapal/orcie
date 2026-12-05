@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -98,6 +98,29 @@ describe("mcp server process", () => {
     expect(seen[0]).toEqual({ auth: "Bearer turn-1", body: { name: "remember", args: { text: "hi" } } });
     expect((await ask({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "rm_rf", arguments: {} } }, 4)).error.message).toBe("unknown tool");
     child.kill(); svc.close();
+  }, 30_000);
+
+  // Lead's ruling on 9f58cc3 (qa-security case): mcp.ts asks /decide itself before it runs exec, and refuses on any error
+  // or missing answer, so exec fails closed even with Codex's hook config gone. Here nothing answers /decide (no hook, no
+  // reachable service): exec must be refused and its command must never run. it.fails until mcp.ts makes that check.
+  it.fails("exec fails closed: with no /decide answer it is refused and the command never runs", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "orcie-exec-closed-"));
+    const marker = join(dir, "ran");
+    // A stand-in for exec-reaper (`<timeout> <command>`), so the case doesn't depend on the compiled helper.
+    const reaper = join(dir, "reaper"); writeFileSync(reaper, '#!/bin/sh\nexec /bin/sh -c "$2"\n'); chmodSync(reaper, 0o755);
+    const env: Record<string, string> = { PATH: process.env["PATH"]!, ORCIE_LOCAL_EXEC: "1", ORCIE_EXEC_REAPER: reaper, ORCIE_EXEC_CWD: dir,
+      ORCIE_TOOL_URL: "http://127.0.0.1:9/tool", ORCIE_TURN_TOKEN: "turn-1", AGENT_PORT: "9", ORCIE_HOOK_TOKEN: "hook-1" }; // port 9: nothing listens
+    const child = spawn("node", [join(out, "mcp.js")], { env });
+    const lines: any[] = []; let buf = "";
+    child.stdout.on("data", (d) => { buf += d; let i; while ((i = buf.indexOf("\n")) >= 0) { lines.push(JSON.parse(buf.slice(0, i))); buf = buf.slice(i + 1); } });
+    const ask = async (m: object, n: number) => { child.stdin.write(JSON.stringify(m) + "\n"); while (lines.length < n) await new Promise((r) => setTimeout(r, 10)); return lines[n - 1]; };
+    try {
+      await ask({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } }, 1);
+      const r = await ask({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "exec", arguments: { command: `touch ${marker}` } } }, 2);
+      await new Promise((res) => setTimeout(res, 300));
+      expect(existsSync(marker)).toBe(false);
+      expect(r.result?.isError ?? true).toBe(true);
+    } finally { child.kill(); rmSync(dir, { recursive: true, force: true }); }
   }, 30_000);
 });
 
