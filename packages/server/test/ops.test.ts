@@ -101,6 +101,18 @@ describe("setup", () => {
     expect(w.logs.join("\n")).toMatch(/1024 to 65535/);
     expect([0, 80, 70000, 1.5, NaN].map(validPort)).toEqual([false, false, false, false, false]);
   });
+  it("--yes takes the earlier or default port without asking, and stops (instead of asking) when that port is busy", async () => {
+    let asked = 0;
+    const w = world({ ask: async (_q, f) => { asked++; return f; } });
+    expect(await setup(w.deps, { fake: true, yes: true })).toBe(0);
+    expect(asked).toBe(0);
+    expect(readSettings(w.deps)?.port).toBe(8088);
+    const busy = world({ ask: async (_q, f) => { asked++; return f; } });
+    rmSync(join(dataDir, "settings.json")); busy.busyPorts.add(8088);
+    expect(await setup(busy.deps, { fake: true, yes: true })).toBe(1);
+    expect(asked).toBe(0);
+    expect(busy.logs.join("\n")).toMatch(/--port=N/);
+  });
   it("gives up after repeated bad ports", async () => {
     const w = world(); w.answers.push("1", "2", "3", "4", "5", "6");
     expect(await setup(w.deps, { fake: true })).toBe(1);

@@ -200,7 +200,9 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   const current = prior ? (await status(d)).running : false;
   let port = flags.port ?? prior?.port ?? DEFAULT_PORT;
   for (let tries = 0; ; tries++) {
-    if (!flags.port || tries > 0) port = Number(await d.ask("Local web port (the interface is only reachable from this machine)", String(port)));
+    // --yes takes the earlier (or default) port without asking; asking again after a refusal would loop in a pipe, so it stops.
+    if (flags.yes && tries > 0) { d.log("Run setup with --port=N to choose a free port."); return 1; }
+    if (!flags.yes && (!flags.port || tries > 0)) port = Number(await d.ask("Local web port (the interface is only reachable from this machine)", String(port)));
     if (!validPort(port)) { d.log("Choose a port from 1024 to 65535."); }
     else if (!(current && port === prior?.port) && !(await d.portFree(port))) { d.log(`Port ${port} is already in use. Choose another.`); }
     else break;
