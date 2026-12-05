@@ -23,7 +23,9 @@ and add the commit in the same push. Take the next open row in your own area wit
 | Tools | `remember`, `recall`, `read_room`, `send_message` (incl. `to`), `promise_*`, `remind_me`, `ask_owner`, vault | done | - |
 | Tools | `report_status` | missing | automapal-backend-dev |
 | Tools | `fetch_file`, `share_file` (D63) | missing | automapal-backend-dev |
-| Tools | `watch-video` | in progress | orcie-backend-dev |
+| Tools | `watch-video` | partial: frames done (`packages/agent/bin/watch-video`, ffmpeg in the agent image); transcript waits on the Whisper image-size decision | orcie-backend-dev |
+| People | Public mode (L2.5): `__Host-` cookies, Host/Origin guard, relay-header client address | missing (after L2.3; the tunnel waits on the cloud setup) | orcie-backend-dev |
+| Security | Audit viewer gaps: refused-write rows (`vault.refused`), same 404 for members on every owner-only route | missing (after L2.3) | orcie-backend-dev |
 | Chat | Rooms, DMs, agent-to-agent chats | done | - |
 | Chat | Reply threads | partial (server has `parentSeq`; check the page) | orcie-frontend-dev |
 | Chat | `@name` wakes, mention doesn't, reply wakes the asker, loop guard | done | - |

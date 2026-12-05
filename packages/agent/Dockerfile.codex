@@ -29,6 +29,9 @@ COPY --from=build /src/packages/agent/package.json ./package.json
 COPY --from=build /src/packages/agent/dist ./dist
 COPY --from=reaper /exec-reaper /app/bin/exec-reaper
 COPY --from=codex /codex /usr/local/bin/codex
+# ffmpeg and the watch-video script (frames from a video); root-owned like the rest of PATH.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+COPY packages/agent/bin/watch-video /usr/local/bin/watch-video
 # Codex's enforced system layer: the PreToolUse hook, root-owned 0644 (the runner's --ignore-user-config skips user config,
 # not this; system hooks need no trust entry). The agent (uid 1000) can't change it, the hook script, or anything on PATH.
 COPY packages/agent/codex-requirements.toml /etc/codex/requirements.toml
