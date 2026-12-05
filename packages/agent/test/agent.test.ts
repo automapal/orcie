@@ -181,7 +181,10 @@ describe("ToolSearch and how stream calls end (owner's HR report, 0.0.52)", () =
     const res = (content: unknown, is_error?: boolean) => parseClaudeLine(JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_01AB", content, ...(is_error === undefined ? {} : { is_error }) }] } }));
     expect(res("found 1 tool")).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: true }]);
     expect(res("Claude requested permissions to use ToolSearch, but you haven't granted it yet.", true)).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "refused" }]);
-    expect(res([{ type: "text", text: "PreToolUse:ToolSearch hook error: blocked" }], true)).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "refused" }]);
+    expect(res([{ type: "text", text: "PreToolUse:WebFetch hook error: WebFetch is not allowed for this agent" }], true)).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "refused" }]);
+    expect(res("<tool_use_error>Claude requested permissions to use WebFetch, but you haven't granted it yet.</tool_use_error>", true)).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "refused" }]);
+    // QA: a tool whose own output says "not allowed" is an error, not a refusal.
+    for (const t of ["Operation not allowed", "bash: PreToolUse: command not found", "blocked by the hook", "x requested permissions to use y"]) expect(res(t, true), t).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "error" }]);
     expect(res("ENOENT: no such file", true)).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "error" }]);
     // A malformed id is dropped, both ways.
     expect(parseClaudeLine(JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "bad id!", content: "x", is_error: true }] } }))).toEqual([]);

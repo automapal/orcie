@@ -1,4 +1,4 @@
-import type { NoticeCode, ReminderView } from "@orcie/contract";
+import type { ActivityEndReason, NoticeCode, ReminderView } from "@orcie/contract";
 import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js";
 import { ProviderTurnError } from "../ports.js";
 import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, MemoryStore, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
@@ -312,7 +312,7 @@ export function createRouter(d: RouterDeps): Router {
         taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 0) + 1);
         d.turns?.update(turnKey, { tainted: true }); // stored before the next tool call runs, so a kill now keeps it
       };
-      const endItem = (id: string | undefined, ok: boolean, reason?: string) => {
+      const endItem = (id: string | undefined, ok: boolean, reason?: ActivityEndReason) => {
         if (id === undefined || !openItems.delete(id)) return;
         d.store.publishEvent({ type: "activity", conversationId, agentId, update: { id, ok, ...(!ok && reason ? { reason } : {}), endedAt: d.clock.now().toISOString() } });
         d.activity?.end(id, ok, d.clock.now(), reason);
@@ -355,7 +355,7 @@ export function createRouter(d: RouterDeps): Router {
           // The provider's own tools (files, shell) with no id end when the next event comes; with an id, on their tool_end.
           if (ev.type === "tool_end") {
             const item = streamItems.get(ev.id);
-            if (item !== undefined) { streamItems.delete(ev.id); endItem(item, ev.ok, ev.ok ? undefined : FAIL_REASON[ev.reason ?? "error"]); }
+            if (item !== undefined) { streamItems.delete(ev.id); endItem(item, ev.ok, ev.ok ? undefined : ev.reason ?? "error"); }
             continue;
           }
           if (ev.type !== "usage") { endItem(streamItem, true); streamItem = undefined; }
@@ -581,12 +581,6 @@ export function createRouter(d: RouterDeps): Router {
 
 /** 02.7: a turn interrupted by a restart is retried at most twice, so three attempts in all. */
 const MAX_ATTEMPTS = 3;
-/** The activity log's reason for a failed provider call (owner's HR report): fixed sentences, never the tool's own output. */
-const FAIL_REASON: Record<"refused" | "error", string> = {
-  refused: "refused: this agent's tool permissions don't allow it",
-  error: "the tool reported an error",
-};
-
 /**
  * Platform tools whose effect a retry must not repeat (posts, reminders, promises, notes, hires, rooms). A call the kill cut
  * mid-run (no end logged) counts as done: repeating a post is worse than missing one, and the retry line tells the agent to check.

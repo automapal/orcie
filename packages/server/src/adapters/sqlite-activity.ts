@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { ACTIVITY_MAX_ROWS, ACTIVITY_RETENTION_DAYS, type ActivityEntry } from "@orcie/contract";
+import { ACTIVITY_MAX_ROWS, ACTIVITY_RETENTION_DAYS, isActivityEndReason, type ActivityEntry } from "@orcie/contract";
 import type { ActivityLog } from "../ports.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
@@ -57,7 +57,7 @@ export function openSqliteActivity(dataDir: string, workspaceId: string): Activi
       args.push(Math.min(Math.max(1, limit), 500));
       return (db.prepare(`SELECT id, agent_id, conversation_id, tool, summary, started_at, ended_at, ok, reason, reply_seq FROM activity_log WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT ?`).all(...args) as Row[])
         .map((r): ActivityEntry => ({ id: Number(r.id), agentId: r.agent_id, conversationId: r.conversation_id, tool: r.tool, summary: r.summary, startedAt: r.started_at,
-          ...(r.ended_at ? { endedAt: r.ended_at } : {}), ...(r.ok !== null ? { ok: r.ok === 1 } : {}), ...(r.reason ? { reason: r.reason } : {}), ...(r.reply_seq !== null ? { replySeq: Number(r.reply_seq) } : {}) }));
+          ...(r.ended_at ? { endedAt: r.ended_at } : {}), ...(r.ok !== null ? { ok: r.ok === 1 } : {}), ...(r.ok === 0 && isActivityEndReason(r.reason) ? { reason: r.reason } : {}), ...(r.reply_seq !== null ? { replySeq: Number(r.reply_seq) } : {}) }));
     },
     close: () => db.close(),
   };

@@ -36,12 +36,13 @@ export function hostOf(url: unknown): string | undefined {
 
 const TOOL_USE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 /**
- * How the CLI words a refused call: its own permission check ("…requested permissions to use X, but you haven't granted it
- * yet"), and a PreToolUse hook's block. Only used to pick the word "refused"; the text itself goes nowhere.
+ * The two known texts of a refused call (QA): the CLI's own permission check, and our hook's reason (service.ts). Nothing
+ * else counts, so a tool whose output merely says "not allowed" stays an error. Only picks the code; the text goes nowhere.
  */
-const REFUSED = /requested permissions to use|haven't granted it|PreToolUse|blocked by (a |the )?hook|not allowed/i;
+const REFUSED = /^Claude requested permissions to use |\S is not allowed for this agent\b/;
 const resultText = (c: unknown): string =>
   typeof c === "string" ? c.slice(0, 2000) : Array.isArray(c) ? c.map((x) => (isObj(x) && typeof x["text"] === "string" ? x["text"] : "")).join("\n").slice(0, 2000) : "";
+const isRefusal = (t: string): boolean => REFUSED.test(t.replace(/^\s*<tool_use_error>\s*/, "").replace(/^PreToolUse:\S+ hook (?:error|blocking error)[^:\n]*:\s*/, ""));
 
 /** Maps one line of the Claude CLI's stream-json output to turn lines. Unknown shapes give nothing. */
 export function parseClaudeLine(line: string): TurnLine[] {
@@ -69,7 +70,7 @@ export function parseClaudeLine(line: string): TurnLine[] {
     for (const b of j["message"]["content"] as unknown[]) {
       if (!isObj(b) || b["type"] !== "tool_result" || typeof b["tool_use_id"] !== "string" || !TOOL_USE_ID.test(b["tool_use_id"])) continue;
       if (b["is_error"] !== true) { out.push({ type: "tool_end", id: b["tool_use_id"], ok: true }); continue; }
-      out.push({ type: "tool_end", id: b["tool_use_id"], ok: false, reason: REFUSED.test(resultText(b["content"])) ? "refused" : "error" });
+      out.push({ type: "tool_end", id: b["tool_use_id"], ok: false, reason: isRefusal(resultText(b["content"])) ? "refused" : "error" });
     }
   } else if (j["type"] === "result") {
     if (validSession(j["session_id"])) out.push({ type: "session", id: j["session_id"] });

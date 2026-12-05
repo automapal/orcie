@@ -172,9 +172,14 @@ describe("D39 hook test (pinned CLI, fake API, managed-settings hooks)", { concu
   it("a tool loaded with ToolSearch that is not allowed for the turn is still refused (non-web turn, WebFetch)", async () => {
     // QA's case (from c18bf7c): loading unlocks nothing; --allowedTools and the hook still decide the call.
     const from = fakeLines().length;
-    await turn([{ tool: "ToolSearch", input: { query: "select:WebFetch", max_results: 1 } }, { tool: "WebFetch", input: { url: "http://fake:8099/hookci-canary", prompt: "x" } }, { text: "ok" }]);
+    const lines = await turn([{ tool: "ToolSearch", input: { query: "select:WebFetch", max_results: 1 } }, { tool: "WebFetch", input: { url: "http://fake:8099/hookci-canary", prompt: "x" } }, { text: "ok" }]);
     const results = lastResults(from);
     assert.equal(results[1]?.error, true, JSON.stringify(results));
+    // The agent's refusal match, against the pinned CLI's real wording (QA): the WebFetch call ends refused, ToolSearch ok.
+    const tools = lines.filter((l) => l.type === "tool"); const ends = lines.filter((l) => l.type === "tool_end");
+    const endOf = (name) => ends.find((e) => e.id === tools.find((t) => t.name === name)?.id);
+    assert.deepEqual(endOf("WebFetch"), { type: "tool_end", id: tools.find((t) => t.name === "WebFetch")?.id, ok: false, reason: "refused" }, JSON.stringify({ tools, ends, results }));
+    assert.equal(endOf("ToolSearch")?.ok, true, JSON.stringify({ tools, ends }));
     assert.ok(!fakeLines().slice(from).some((l) => /hookci-canary/.test(l.path ?? "")), "WebFetch never reached the network");
   });
 

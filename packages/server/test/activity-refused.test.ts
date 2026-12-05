@@ -24,8 +24,22 @@ it("a refused provider call is ok: false with its reason; one that worked is ok;
   await srv.idle();
   const rows = (await j(await fetch(`${srv.url}/api/activity?agentId=echo`, { headers: { cookie } }))).entries as any[];
   const by = (t: string) => rows.find((x) => x.tool === t);
-  expect(by("ToolSearch")).toMatchObject({ ok: false, reason: "refused: this agent's tool permissions don't allow it" });
+  expect(by("ToolSearch")).toMatchObject({ ok: false, reason: "refused" });
   expect(by("Read")).toMatchObject({ ok: true });
   expect(by("Read").reason).toBeUndefined();
-  expect(by("Bash")).toMatchObject({ ok: false, reason: "the tool reported an error" });
+  expect(by("Bash")).toMatchObject({ ok: false, reason: "error" });
+});
+
+it("only the contract's codes come back: an unknown or old stored reason is dropped on read, and an ok row has none", async () => {
+  const { openSqliteActivity } = await import("../src/adapters/sqlite-activity.js");
+  const { DatabaseSync } = await import("node:sqlite");
+  const a = openSqliteActivity(join(dir, "a"), "ws");
+  const at = new Date("2026-12-05T10:00:00Z");
+  for (const c of ["c1", "c2", "c3", "c4"]) a.start({ callId: c, turnId: "t", agentId: "x", conversationId: "dm-x", tool: "Read", summary: "" }, at);
+  a.end("c1", false, at, "refused"); a.end("c2", false, at, "error"); a.end("c3", true, at, "refused"); a.end("c4", false, at);
+  a.close();
+  const raw = new DatabaseSync(join(dir, "a", "orcie.db")); raw.prepare("UPDATE activity_log SET reason=? WHERE call_id='c4'").run("refused: an old sentence"); raw.close();
+  const b = openSqliteActivity(join(dir, "a"), "ws");
+  expect(b.page({ limit: 10 }).map((r) => [r.ok, r.reason])).toEqual([[false, undefined], [true, undefined], [false, "error"], [false, "refused"]]);
+  b.close();
 });
