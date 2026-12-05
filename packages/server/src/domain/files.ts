@@ -7,10 +7,10 @@ export const isFileId = (s: unknown): s is string => typeof s === "string" && FI
 
 /**
  * Characters never kept in a shown name: C0 and C1 controls, DEL, bidi embeddings, overrides and isolates (U+202A-202E,
- * U+2066-2069), the LRM, RLM and ALM marks, zero-width characters and the BOM. A name built to display in a misleading order
+ * U+2066-2069), the LRM, RLM and ALM marks, zero-width characters, the soft hyphen, U+180E and the BOM. A name built to display in a misleading order
  * cannot survive this (QA's G5 list).
  */
-const STRIP = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\u061c\ufeff]/g;
+const STRIP = /[\u0000-\u001f\u007f-\u009f\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2069\u061c\ufeff]/g;
 
 /**
  * The name the owner sent (`X-Orcie-File-Name`, percent-encoded UTF-8) as it is shown: its base name only (no directory, no

@@ -28,7 +28,7 @@ const stored = () => readdirSync(join(dir, "files"));
 describe("G5 files: upload", () => {
   it("stores the bytes under a random id, reads the type from the bytes, keeps a cleaned name, and answers the contract's shape", async () => {
     const s = await login();
-    const r = await upload(s, PNG, "../../etc/pass‮wd.png", "dm-echo", { "content-type": "text/html" });
+    const r = await upload(s, PNG, "../../etc/pass\u202ewd.png", "dm-echo", { "content-type": "text/html" });
     expect(r.status).toBe(201);
     const f = await r.json() as Record<string, unknown>;
     expect(Object.keys(f).sort()).toEqual(["contentType", "conversationId", "id", "name", "size", "url"]);
@@ -131,7 +131,7 @@ describe("G5 files: serving", () => {
 
   it("an HTML file and an SVG are stored as application/octet-stream and always download", async () => {
     const s = await login();
-    for (const [body, name] of [["<!doctype html><script>alert(1)</script>", "page.html"], ["<svg xmlns='http://www.w3.org/2000/svg' onload='alert(1)'/>", "pic.svg"], ["﻿  <?xml version='1.0'?><a/>", "x.xml"]] as const) {
+    for (const [body, name] of [["<!doctype html><script>alert(1)</script>", "page.html"], ["<svg xmlns='http://www.w3.org/2000/svg' onload='alert(1)'/>", "pic.svg"], ["\ufeff  <?xml version='1.0'?><a/>", "x.xml"]] as const) {
       const f = await (await upload(s, Buffer.from(body), name)).json() as { url: string; contentType: string };
       expect(f.contentType, name).toBe("application/octet-stream");
       const r = await fetch(`${srv.url}${f.url}`, { headers: { cookie: s.cookie } });
@@ -164,8 +164,8 @@ describe("G5 files: serving", () => {
 describe("G5 files: pure rules", () => {
   it("cleanFileName: base name only, no controls, bidi or zero-width characters, at most 120 code points, never empty", () => {
     expect(cleanFileName(encodeURIComponent("../../a/b\\c.txt"))).toBe("c.txt");
-    expect(cleanFileName(encodeURIComponent("invoice‮txt.exe"))).toBe("invoicetxt.exe");
-    expect(cleanFileName(encodeURIComponent("a​b⁦c﻿\u0000d"))).toBe("abcd");
+    expect(cleanFileName(encodeURIComponent("invoice\u202etxt.exe"))).toBe("invoicetxt.exe");
+    expect(cleanFileName(encodeURIComponent("a\u200bb\u2066c\ufeff\u0000d\u00ade\u061cf\u180eg\u2060h"))).toBe("abcdefgh");
     for (const x of ["..", ".", "", "%E0%A4%A", "/", undefined]) expect(cleanFileName(x as string | undefined)).toBe("file");
     expect([...cleanFileName(encodeURIComponent("😀".repeat(200)))].length).toBe(120);
   });
