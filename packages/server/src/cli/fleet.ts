@@ -1,0 +1,133 @@
+// Fleet commands from the old Orcie (docs/GAPS.md, Setup rows): `logs`, `restart` that waits for working agents, and `doctor`.
+// Like ops.ts, every side effect goes through `Deps`, so the flows are tested with fakes.
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { checkPrerequisites, down, imageBuild, imagesFor, logFile, readSettings, status, up, type Deps } from "./ops.js";
+
+const url = (port: number) => `http://127.0.0.1:${port}`;
+const serviceToken = (d: Deps): string => { try { return readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { return ""; } };
+
+/** Agent statuses that mean a turn is running or about to: a restart waits for these to end. */
+export const BUSY_STATUSES: readonly string[] = ["working", "browsing", "queued"];
+
+/** `orcie logs [-n N] [-f]`: the server log's last lines, or follows it. */
+export async function logs(d: Deps, o: { lines?: number; follow?: boolean } = {}): Promise<number> {
+  const f = logFile(d);
+  if (!existsSync(f)) { d.log(`No server log yet in ${d.dataDir}. Start Orcie with \`orcie up\`.`); return 1; }
+  const n = String(Math.max(1, Math.min(10_000, Math.floor(o.lines ?? 100))));
+  const r = await d.run("tail", [...(o.follow ? ["-F"] : []), "-n", n, f], { inherit: true });
+  return r.code === 0 ? 0 : 1;
+}
+
+/** Each agent's live status, from the running server; undefined when it can't be asked. */
+export async function fleet(d: Deps, port: number): Promise<Array<{ id: string; name: string; status: string }> | undefined> {
+  const token = serviceToken(d);
+  if (!token) return undefined;
+  const r = await d.get(`${url(port)}/api/fleet`, { authorization: `Bearer ${token}` });
+  if (r?.status !== 200) return undefined;
+  const agents = (r.body as { agents?: unknown }).agents;
+  return Array.isArray(agents) ? agents as Array<{ id: string; name: string; status: string }> : undefined;
+}
+
+/**
+ * `orcie restart [--now] [--wait=SECONDS]`: waits until no agent is working (default up to 10 minutes), then `down` and `up`.
+ * If agents are still working when the wait ends, it does nothing and says who, unless --now.
+ */
+export async function restart(d: Deps, o: { now?: boolean; waitMs?: number; pollMs?: number } = {}): Promise<number> {
+  const s = readSettings(d);
+  if (!s) { d.log("Not set up yet. Run `orcie setup` first."); return 1; }
+  const st = await status(d);
+  if (st.running && !o.now) {
+    const waitMs = o.waitMs ?? 10 * 60_000, pollMs = o.pollMs ?? 2_000;
+    let waited = 0, said = -1;
+    for (;;) {
+      const agents = await fleet(d, s.port);
+      if (!agents) { d.log("Couldn't ask the server which agents are working; restarting anyway."); break; }
+      const busy = agents.filter((a) => BUSY_STATUSES.includes(a.status));
+      if (busy.length === 0) break;
+      const names = busy.map((a) => a.name).join(", ");
+      if (waited >= waitMs) { d.log(`Still working after ${Math.round(waitMs / 1000)} s: ${names}. Nothing was restarted. Run \`orcie restart --now\` to stop their turns.`); return 1; }
+      if (said < 0 || waited - said >= 15_000) { d.log(`Waiting for ${names} to finish (up to ${Math.round((waitMs - waited) / 1000)} s more)...`); said = waited; }
+      await d.sleep(pollMs); waited += pollMs;
+    }
+  }
+  if (st.running) { const r = await down(d); if (r !== 0) return r; }
+  return up(d);
+}
+
+export interface DoctorCheck { readonly name: string; readonly level: "ok" | "warn" | "fail"; readonly detail: string; readonly fix?: string }
+
+/** `orcie doctor`: checks the install and the running stack, and says how to fix each problem. Exit 1 when anything failed. */
+export async function doctor(d: Deps): Promise<number> {
+  const out: DoctorCheck[] = [];
+  const add = (c: DoctorCheck) => out.push(c);
+  const s = readSettings(d);
+  if (!s) {
+    add({ name: "Set up", level: "fail", detail: `no settings in ${d.dataDir}`, fix: "Run `orcie setup`." });
+  } else {
+    add({ name: "Set up", level: "ok", detail: `${s.mode === "fake" ? "fake provider" : "real agents in containers"}, port ${s.port}` });
+    for (const c of await checkPrerequisites(d, s.mode)) {
+      add({ name: c.name, level: c.ok ? "ok" : c.required ? "fail" : "warn", detail: c.detail, ...(c.ok ? {} : { fix: c.fix }) });
+    }
+    const st = await status(d);
+    if (!st.running) add({ name: "Server", level: "fail", detail: `not running on port ${s.port}`, fix: "Run `orcie up`." });
+    else {
+      add({ name: "Server", level: "ok", detail: `running at ${url(s.port)}${st.pid ? ` (pid ${st.pid})` : ""}` });
+      if (d.buildId && st.build !== d.buildId) {
+        add({ name: "Server build", level: "fail", detail: `running ${st.build ?? "an unknown build"}, installed ${d.buildId}`, fix: "Run `orcie up` (it restarts on the new build)." });
+      }
+      const agents = await fleet(d, s.port);
+      if (agents) {
+        const bad = agents.filter((a) => a.status === "unhealthy" || a.status === "provider_signed_out");
+        add(bad.length
+          ? { name: "Agents", level: "warn", detail: bad.map((a) => `${a.name}: ${a.status === "unhealthy" ? "not starting" : "its AI provider is not signed in"}`).join("; "), fix: "See `orcie logs` for why an agent doesn't start; sign in under Settings → AI providers." }
+          : { name: "Agents", level: "ok", detail: `${agents.length} agent${agents.length === 1 ? "" : "s"}, none stuck` });
+      }
+    }
+    if (s.mode === "docker") {
+      const providers = d.credentials.list("provider");
+      add(providers.length
+        ? { name: "AI providers", level: "ok", detail: providers.join(", ") }
+        : { name: "AI providers", level: "fail", detail: "none signed in, so no agent can answer", fix: "Sign in on the page under Settings → AI providers, or run `orcie provider signin claude`." });
+      if (d.buildId) {
+        const img = imagesFor(d.buildId);
+        let browserBuilt = false;
+        for (const [name, image, required] of [["Agent image", img.agent, true], ["Browser image", img.browser, false], ...(s.codexImage ? [["Codex (OpenAI) image", img.codex, false] as const] : [])] as const) {
+          const b = await imageBuild(d, image);
+          if (image === img.browser) browserBuilt = b !== undefined;
+          if (b === d.buildId) add({ name, level: "ok", detail: image });
+          else add({ name, level: required ? "fail" : "warn", detail: b ? `${image} is from ${b}` : `${image} is missing`, fix: "Run `orcie up` or `orcie setup`; both rebuild images from another build." });
+        }
+        // D58: the browser runs only under the orcie-browser AppArmor profile; elsewhere agents answer without it. The probe
+        // needs the browser image: without it there is nothing to say about the profile (the image row already warns).
+        if (browserBuilt) {
+        const probe = await d.run("docker", ["run", "--rm", "--security-opt", "apparmor=orcie-browser", "--entrypoint", "cat", img.browser, "/proc/self/attr/current"]).catch(() => ({ code: 1, stdout: "", stderr: "" }));
+        const attr = probe.stdout.trim();
+        add(probe.code === 0 && attr === "orcie-browser (enforce)"
+          ? { name: "Browser sandbox", level: "ok", detail: "orcie-browser AppArmor profile in enforce" }
+          : { name: "Browser sandbox", level: "warn", detail: probe.code === 0 ? `runs as ${attr || "unknown"}, not orcie-browser (enforce)` : "the orcie-browser AppArmor profile is not loaded on the Docker host", fix: "Agents still answer, with their browser off. Load packages/browser/apparmor/orcie-browser on the Docker host (docs/design/agent-browser.md, D58)." });
+        }
+      }
+    }
+    try {
+      const df = await d.run("df", ["-Pk", d.dataDir]);
+      const free = Number(df.stdout.trim().split("\n").pop()?.split(/\s+/)[3]);
+      if (Number.isFinite(free)) {
+        const gb = free / 1024 / 1024;
+        add({ name: "Disk", level: gb < 2 ? "fail" : gb < 10 ? "warn" : "ok", detail: `${gb.toFixed(1)} GB free for ${d.dataDir}`, ...(gb < 10 ? { fix: "Free some disk space; agents and their browsers write under the data folder." } : {}) });
+      }
+    } catch { /* df missing: say nothing */ }
+    try {
+      const size = statSync(logFile(d)).size;
+      if (size > 200 * 1024 * 1024) add({ name: "Server log", level: "warn", detail: `${Math.round(size / 1024 / 1024)} MB`, fix: `It is safe to empty ${logFile(d)} while Orcie is stopped.` });
+    } catch { /* no log yet */ }
+  }
+  const mark = { ok: "ok  ", warn: "warn", fail: "FAIL" } as const;
+  for (const c of out) {
+    d.log(`${mark[c.level]}  ${c.name}: ${c.detail}`);
+    if (c.fix) d.log(`      → ${c.fix}`);
+  }
+  const fails = out.filter((c) => c.level === "fail").length, warns = out.filter((c) => c.level === "warn").length;
+  d.log(fails ? `${fails} problem${fails === 1 ? "" : "s"} to fix${warns ? `, ${warns} warning${warns === 1 ? "" : "s"}` : ""}.` : warns ? `No problems; ${warns} warning${warns === 1 ? "" : "s"}.` : "Everything looks fine.");
+  return fails ? 1 : 0;
+}

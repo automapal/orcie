@@ -12,6 +12,7 @@ import { createDockerRuntime } from "../adapters/docker-runtime.js";
 import { openFileCredentials } from "../adapters/file-credentials.js";
 import { down, imagesCommand, logFile, namespaceFor, printStatus, providerCommand, setup, uninstall, up, validPort, type Deps } from "./ops.js";
 import { defaultKeyPath } from "../adapters/server-key.js";
+import { doctor, logs, restart } from "./fleet.js";
 
 // The server always starts from this checkout, whatever folder the shell is in (spec 09.1).
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
@@ -142,12 +143,25 @@ const run = async (): Promise<number> => {
     case "up": return up(deps);
     case "down": return down(deps);
     case "status": return printStatus(deps);
+    case "restart": {
+      const w = rest.find((a) => a.startsWith("--wait="));
+      const secs = w ? Number(w.slice(7)) : undefined;
+      if (secs !== undefined && !(Number.isInteger(secs) && secs >= 0 && secs <= 86_400)) { console.error("--wait must be 0 to 86400 seconds"); return 1; }
+      return restart(deps, { now: flag("--now"), ...(secs !== undefined ? { waitMs: secs * 1000 } : {}) });
+    }
+    case "logs": {
+      const i = rest.indexOf("-n");
+      const n = i >= 0 ? Number(rest[i + 1]) : undefined;
+      if (n !== undefined && !(Number.isInteger(n) && n > 0)) { console.error("-n needs a number of lines"); return 1; }
+      return logs(deps, { ...(n !== undefined ? { lines: n } : {}), follow: flag("-f") || flag("--follow") });
+    }
+    case "doctor": return doctor(deps);
     case "provider": return providerCommand(deps, rest);
     case "images": return imagesCommand(deps, rest);
     // ORCIE_SERVER_KEY given: there is no key file of ours to offer.
     case "uninstall": return uninstall(deps, process.env["ORCIE_SERVER_KEY"] ? {} : { keyPath: defaultKeyPath() });
     default:
-      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | down | status | provider list|signin claude [--paste]|signin openai [--browser]|remove claude|openai | images [list|prune] | uninstall");
+      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | down | restart [--now] [--wait=SECONDS] | status | logs [-n N] [-f] | doctor | provider list|signin claude [--paste]|signin openai [--browser]|remove claude|openai | images [list|prune] | uninstall");
       return cmd === undefined || cmd === "help" ? 0 : 1;
   }
 };

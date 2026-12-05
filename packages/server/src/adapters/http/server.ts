@@ -196,6 +196,8 @@ function packArchive(dir: string, out: string): Promise<boolean> {
 const refusal = (p: { error: string; code?: string; field?: string }) => ({ error: p.error, ...(p.code ? { code: p.code } : {}), ...(p.field ? { field: p.field } : {}) });
 const LOCAL_SIGNIN: RoutePolicy = { method: "GET", pattern: "/api/local-signin", access: "local" };
 const MINT_LINK: RoutePolicy = { method: "POST", pattern: "/api/local-signin/new", access: "local" };
+/** `orcie restart` and `orcie doctor`: each agent's id and live status. Local plus the service token, like MINT_LINK. */
+const FLEET: RoutePolicy = { method: "GET", pattern: "/api/fleet", access: "local" };
 const SIGNIN_TTL_MS = 10 * 60_000;
 const MAX_PENDING_LINKS = 20;
 const MAX_SESSIONS = 10; // spec 04 section 1: the oldest end first
@@ -608,6 +610,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   for (const p of M1_ROUTES) registry.register(p);
   registry.register(LOCAL_SIGNIN);
   registry.register(MINT_LINK);
+  registry.register(FLEET);
   if (opts.testLogin) registry.register(TEST_LOGIN);
   if (opts.testLogin && defaultFake) for (const c of TEST_CONTROLS) registry.register(c);
 
@@ -924,6 +927,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           addSession(sid, randomBytes(24).toString("base64url"));
           res.writeHead(303, { Location: "/", "Set-Cookie": `${SID}=${sid}; ${cookieAttrs}`, "Content-Length": 0 });
           return res.end();
+        }
+        case "GET /api/fleet": {
+          const auth = req.headers.authorization ?? "";
+          const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+          if (!local || !given || !sameToken(given, serviceToken)) return send(res, 401);
+          return send(res, 200, { agents: store.agents().map((a) => ({ id: a.id, name: a.name, status: router.status(a.id) })) });
         }
         case "POST /api/local-signin/new": {
           // Service token plus a local request. A session cookie alone is not enough.
