@@ -73,7 +73,9 @@ async function advance(ms: number) {
 let secret = "";
 /** A new browser context signed in as the owner with 2FA passed (enrolled on the first call), on the Settings page. */
 async function ownerOnSettings(browser: Browser): Promise<Page> {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 844 } });
+  // The project's own viewport: desktop (1280) and phone (390), where the masked code has to stay on one line.
+  const viewport = test.info().project.use.viewport ?? { width: 1280, height: 844 };
+  const ctx = await browser.newContext({ viewport });
   expect((await ctx.request.post(`${base()}/api/test/login`, { data: { as: "owner" }, headers: { authorization: `Bearer ${token()}` } })).status()).toBe(200);
   const csrf = async () => ((await (await ctx.request.get(`${base()}/api/session`)).json()) as { csrfToken: string }).csrfToken;
   const h = { "x-csrf-token": await csrf() };
@@ -111,6 +113,9 @@ test("sign in with ChatGPT from Settings: masked code, OpenAI's link, signed in 
   await expect(page.getByTestId("provider-signin-flow-openai")).toBeVisible();
   const code = fake.codes.at(-1)!;
   await expect(page.getByTestId("provider-signin-code-openai")).not.toContainText(code); // masked until Show
+  // Phone and desktop: the masked code sits on one line and the page doesn't scroll sideways.
+  expect(await page.getByTestId("provider-signin-code-openai").evaluate((el) => el.getClientRects().length)).toBe(1); // an inline box that wraps has 2+
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
   expect(await page.getByTestId("provider-signin-link-openai").getAttribute("href")).toBe(LINK); // never the test issuer
   expect(await page.getByTestId("provider-signin-link-openai").getAttribute("rel")).toContain("noreferrer");
   await page.getByTestId("provider-signin-show-openai").click();

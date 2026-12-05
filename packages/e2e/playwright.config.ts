@@ -25,6 +25,6 @@ export default defineConfig({
   },
   projects: [
     { name: "desktop", use: { viewport: { width: 1280, height: 800 } } },
-    { name: "phone", testMatch: /smoke\.spec\.ts/, use: { viewport: { width: 390, height: 844 } } },
+    { name: "phone", testMatch: /(smoke|provider-signin-ui)\.spec\.ts/, use: { viewport: { width: 390, height: 844 } } },
   ],
 });
