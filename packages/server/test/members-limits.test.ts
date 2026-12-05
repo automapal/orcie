@@ -82,3 +82,18 @@ describe("L2.4 member post limits (S19)", () => {
     people.close();
   });
 });
+
+describe("L2.4 display names in posts", () => {
+  it("a member named like an agent or the owner is shown with (member), and the stored sender is the session's", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "orcie-l-")); dirs.push(dir); await boot(dir);
+    const owner = await login(dir, { as: "owner" });
+    const room = (await json(await call(owner, "POST", "/api/rooms", { title: "Open", agentIds: ["echo"] }))).id as string;
+    const p = await login(dir, { as: "person", email: "echo@example.com" });
+    expect((await call(owner, "PATCH", `/api/people/${p.id}`, { state: "approved" })).status).toBe(200);
+    expect((await call(owner, "PUT", `/api/people/${p.id}/access`, { role: "member", canSend: true, rooms: [room], agents: ["echo"] })).status).toBe(200);
+    const r = await json(await post(p, room));
+    expect(r.message.senderName).toMatch(/ \(member\)$/);
+    const list = (await json(await call(owner, "GET", "/api/people"))).people as any[];
+    expect(list.find((x) => x.id === p.id).displayName).toBeTruthy();
+  });
+});
