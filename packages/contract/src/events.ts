@@ -156,6 +156,8 @@ export interface ActivityUpdate {
   readonly id: string;
   /** False when the call failed, or the turn was stopped or failed before it ended. */
   readonly ok: boolean;
+  /** Why a failed call failed, when known: one of the server's fixed sentences, never the tool's own output. */
+  readonly reason?: string;
   readonly endedAt: string;
 }
 

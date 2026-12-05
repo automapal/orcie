@@ -21,9 +21,9 @@ grep -q "2 passed" /tmp/decoy.log && ! grep -qE "skipped|failed" /tmp/decoy.log 
 
 step "hook-test (D39, pinned CLI, fake API)"
 node --test --test-reporter=tap packages/agent/hook-ci/run.mjs 2>&1 | tee /tmp/hook.log || true
-# Every case that isn't a todo passes (7 before the ToolSearch case, 8 with it): no case may be skipped.
-tests=$(sed -n 's/^# tests \([0-9]*\)$/\1/p' /tmp/hook.log); todo=$(sed -n 's/^# todo \([0-9]*\)$/\1/p' /tmp/hook.log)
-grep -q "^# pass $((tests - todo))$" /tmp/hook.log && [ "$((tests - todo))" -ge 7 ] || fail "expected every non-todo hook case to pass (at least 7)"
+# The exact count (QA), so a deleted case fails here too: 9 since the ToolSearch cases (owner's HR report), 7 before them.
+want=7; grep -q 'ToolSearch (the CLI' packages/agent/hook-ci/run.mjs && want=9
+grep -q "^# pass ${want}$" /tmp/hook.log || fail "expected exactly ${want} passing hook cases"
 grep -q "^# fail 0$" /tmp/hook.log || fail "hook cases failed"
 
 step "codex-gate (P1: pinned Codex CLI, offline Responses mock)"

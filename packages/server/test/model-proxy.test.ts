@@ -283,3 +283,19 @@ describe("D46 proxy, QA cases", () => {
     expect(urls.filter((u) => u.startsWith("http://upstream"))).toHaveLength(1); // the second call never reached the provider
   });
 });
+
+describe("tool_reference (owner's HR report; QA's narrow form)", () => {
+  const body = (content: unknown, tools: unknown[] = [{ name: "mcp__orcie__hire_agent", description: "d", input_schema: { type: "object" } }]) =>
+    new TextEncoder().encode(JSON.stringify({ model: "claude-sonnet-4-5", max_tokens: 100, tools, messages: [{ role: "user", content }] })).buffer as ArrayBuffer;
+  const inResult = (ref: object) => [{ type: "tool_result", tool_use_id: "toolu_1", content: [ref] }];
+  it("is accepted inside a tool_result, naming a tool in the same request", () => {
+    expect(bodyRefusal("sonnet", body(inResult({ type: "tool_reference", tool_name: "mcp__orcie__hire_agent" })))).toBeUndefined();
+  });
+  it("is refused outside a tool_result, with an unknown name, and with an extra field", () => {
+    expect(bodyRefusal("sonnet", body([{ type: "tool_reference", tool_name: "mcp__orcie__hire_agent" }]))).toMatch(/only inside a tool_result/);
+    expect(bodyRefusal("sonnet", body(inResult({ type: "tool_reference", tool_name: "mcp__orcie__vault_get" })))).toMatch(/must name a tool in this request/);
+    expect(bodyRefusal("sonnet", body(inResult({ type: "tool_reference", tool_name: "mcp__orcie__hire_agent" }), []))).toMatch(/must name a tool in this request/);
+    expect(bodyRefusal("sonnet", body(inResult({ type: "tool_reference", tool_name: "mcp__orcie__hire_agent", source: { type: "url", url: "https://x" } })))).toMatch(/only type and tool_name/);
+    expect(contentRefusal([{ type: "tool_reference", tool_name: "x" }])).toMatch(/only inside a tool_result/); // in system, too
+  });
+});

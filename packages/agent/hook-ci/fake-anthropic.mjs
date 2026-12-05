@@ -76,7 +76,7 @@ createServer((req, res) => {
       const auth = { authorization: req.headers.authorization?.split(" ")[0] ?? null, xApiKey: req.headers["x-api-key"] ?? null, beta: req.headers["anthropic-beta"] ?? null };
       // The shape of what the CLI sends (D46 allow-lists): top-level keys, tool types, betas.
       const shape = { keys: Object.keys(body).sort(), toolTypes: [...new Set((body.tools ?? []).map((t) => t.type ?? "(none)"))].sort(), ...blockShape(body) };
-      if (log) appendFileSync(log, JSON.stringify({ path, scripted: p.scripted, step: p.step, results: p.results, auth, shape, tools: (body.tools ?? []).map((t) => t.name).slice(0, 80) }) + "\n");
+      if (log) appendFileSync(log, JSON.stringify({ path, scripted: p.scripted, step: p.step, results: p.results, auth, shape, tools: (body.tools ?? []).map((t) => t.name).slice(0, 80), toolFields: [...new Set((body.tools ?? []).flatMap((t) => (t && typeof t === "object" ? Object.keys(t) : [])))].sort() }) + "\n");
       const r = reply(body, p);
       const model = typeof body.model === "string" ? body.model : "fake";
       if (body.stream) return sse(res, model, r);
