@@ -1,34 +1,14 @@
 // P1: the OpenAI provider. Its agents run the Codex CLI in the Codex image (packages/agent/Dockerfile.codex); the CLI's model
 // calls come through the server (D46), which checks them with openaiRules and adds the stored credential.
-// Launch is API keys only: a ChatGPT login is accepted only with allowChatGPT, which is off until the owner decides (request #7).
+// Sign-in is the owner's ChatGPT account only, never an API key (owner, request #7, 2026-12-05): see chatgpt-login.ts.
 
-import { OPENAI_API_KEY_PATTERN } from "@orcie/contract";
 import { createModelLimiter } from "./model-proxy.js";
 import { runContainerTurn } from "./claude-provider.js";
-import { OPENAI_API, openaiRules, parseOpenAICredential, type OpenAICredential } from "./openai-rules.js";
+import { freshChatGPTCredential, startChatGPTLogin, type ChatGPTLogin } from "./chatgpt-login.js";
+import { openaiRules, parseOpenAICredential, type OpenAICredential } from "./openai-rules.js";
 import type { AiProvider, ContainerRuntime, CredentialStore, LoginState } from "../ports.js";
 
 export const OPENAI_PROVIDER_ID = "openai";
-
-export type SaveKeyResult = { ok: true } | { ok: false; code: "bad_key" | "provider_unreachable" };
-
-/**
- * Checks an API key with one free call (GET /v1/models) and stores it only if OpenAI accepts it. The key is never logged,
- * returned or put in an error; redirects are not followed.
- */
-export async function saveOpenAIKey(credentials: CredentialStore, key: unknown, doFetch: typeof fetch = fetch, base = OPENAI_API): Promise<SaveKeyResult> {
-  if (typeof key !== "string" || !OPENAI_API_KEY_PATTERN.test(key)) return { ok: false, code: "bad_key" };
-  let r: Response;
-  try {
-    r = await doFetch(`${base}/v1/models`, { headers: { authorization: `Bearer ${key}` }, redirect: "manual", signal: AbortSignal.timeout(15_000) });
-  } catch { return { ok: false, code: "provider_unreachable" }; }
-  await r.body?.cancel().catch(() => undefined);
-  if (r.status === 401 || r.status === 403) return { ok: false, code: "bad_key" };
-  if (!r.ok) return { ok: false, code: "provider_unreachable" };
-  const stored: OpenAICredential = { kind: "api_key", key };
-  credentials.put("provider", OPENAI_PROVIDER_ID, JSON.stringify(stored));
-  return { ok: true };
-}
 
 /** How the stored OpenAI sign-in was made, for GET /api/providers. Never the credential. */
 export function openaiKind(credentials: CredentialStore): OpenAICredential["kind"] | undefined {
@@ -41,42 +21,39 @@ export interface OpenAIProviderOptions {
   credentials: CredentialStore;
   agentToken(agentId: string): string | undefined;
   fetch?: typeof fetch;
-  /** Setup's sign-in: asks the owner to paste an API key (never echoed or logged). */
-  askKey?(): Promise<string | undefined>;
+  /** Setup's sign-in on this machine: shows the owner the ChatGPT sign-in link and waits for it. */
+  showLink?(url: string): void;
   modelAudit?(agentId: string, detail: string): void;
   /** Only for tests: fake hosts. */
-  modelUpstream?: { api?: string; chatgpt?: string };
-  /** The ChatGPT-login route. Off by default (lead, 2026-12-05; request #7). */
-  allowChatGPT?: boolean;
+  modelUpstream?: { chatgpt?: string; issuer?: string };
 }
 
 export function createOpenAIProvider(opts: OpenAIProviderOptions): AiProvider {
   const doFetch = opts.fetch ?? fetch;
   const limiter = createModelLimiter();
-  const rules = openaiRules({ ...opts.modelUpstream, ...(opts.allowChatGPT ? { allowChatGPT: true } : {}) });
+  const rules = openaiRules(opts.modelUpstream?.chatgpt ? { chatgpt: opts.modelUpstream.chatgpt } : {});
+  const issuer = opts.modelUpstream?.issuer ? { issuer: opts.modelUpstream.issuer } : {};
   return {
     id: OPENAI_PROVIDER_ID,
     async signIn() {
-      if (!opts.askKey) throw new Error("signing in to OpenAI needs an API key: paste one in Settings → Providers");
-      const r = await saveOpenAIKey(opts.credentials, (await opts.askKey())?.trim(), doFetch, opts.modelUpstream?.api);
-      if (!r.ok) throw new Error(r.code === "bad_key" ? "OpenAI did not accept that API key" : "OpenAI could not be reached; nothing was saved");
+      if (!opts.showLink) throw new Error("sign in with ChatGPT in Settings → AI providers, or with `orcie provider signin openai`");
+      const l = await startChatGPTLogin({ credentials: opts.credentials, fetch: doFetch, ...issuer });
+      opts.showLink(l.url);
+      await l.done;
     },
     async checkLogin(): Promise<LoginState> {
-      const s = opts.credentials.get("provider", OPENAI_PROVIDER_ID);
-      if (s === undefined) return "missing";
-      const c = parseOpenAICredential(s);
-      if (!c || (c.kind === "chatgpt" && opts.allowChatGPT !== true)) return "missing";
-      return "ok";
+      return (await freshChatGPTCredential(opts.credentials, { fetch: doFetch, ...issuer })) === undefined ? "missing" : "ok";
     },
     runTurn: (input) => runContainerTurn({ providerId: OPENAI_PROVIDER_ID, runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, limiter,
-      credential: () => opts.credentials.get("provider", OPENAI_PROVIDER_ID), rules, ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}) }, input),
+      // Refreshed before each model call that needs it; the tokens never leave the server.
+      credential: () => freshChatGPTCredential(opts.credentials, { fetch: doFetch, ...issuer }), rules, ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}) }, input),
   };
 }
 
-/** The web sign-in for OpenAI (PUT/DELETE /api/providers/openai): API keys only. */
-export function openaiProviderKeys(credentials: CredentialStore, doFetch: typeof fetch = fetch, base = OPENAI_API) {
+/** The web sign-in for OpenAI: POST /api/providers/openai/chatgpt starts it, DELETE /api/providers/openai signs out. */
+export function openaiProviderKeys(credentials: CredentialStore, o: { fetch?: typeof fetch; issuer?: string; port?: number } = {}) {
   return {
-    save: (apiKey: unknown) => saveOpenAIKey(credentials, apiKey, doFetch, base),
+    startSignIn: (): Promise<ChatGPTLogin> => startChatGPTLogin({ credentials, ...o }),
     remove: () => credentials.remove("provider", OPENAI_PROVIDER_ID),
     kind: () => openaiKind(credentials),
   };

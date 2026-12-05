@@ -13,7 +13,7 @@ import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { createAgentContainers } from "../src/domain/agent-containers.js";
 import { ownerSession } from "./browser-auth.js";
 
-const KEY = JSON.stringify({ kind: "api_key", key: "sk-proj-0123456789abcdefghijklmn" });
+const KEY = JSON.stringify({ kind: "chatgpt", accessToken: "eyJchatgpt-access-0123456789", accountId: "acct_1" });
 const open: Array<{ srv: RunningServer; dir: string }> = [];
 afterEach(async () => { for (const o of open.splice(0)) { await o.srv.stop(); rmSync(o.dir, { recursive: true, force: true }); } });
 
