@@ -1,0 +1,1 @@
+- 2026-12-05, `automapal-qa-security`: `tools/check-provenance.sh` counts only "content SHA-256" lines as spec hashes (lead's and commander's nit on #58), one new case in `tools/test-check-provenance.sh`. Written from this repo only.

@@ -8,7 +8,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import type { AddressInfo } from "node:net";
-import { AUTONOMY_LEVELS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type AgentLimitsView, type RoutePolicy, type SessionBody } from "@orcie/contract";
+import { AUTONOMY_LEVELS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
 import { FakeProvider, type ScriptedReply } from "../fake-provider.js";
@@ -44,6 +44,9 @@ import { createHiring, hireCapHit, type HireCaps } from "../../domain/hiring.js"
 import { createRouter, EXTERNAL_PROVIDER } from "../../domain/conversation-router.js";
 import { openSqliteAudit } from "../sqlite-audit.js";
 import { openSqliteReminders } from "../sqlite-reminders.js";
+import { openSqliteRequests } from "../sqlite-requests.js";
+import { answerMessage, parseAnswer, parseAsk, parseSnooze } from "../../domain/requests.js";
+import type { RequestTools } from "../../domain/agent-tools.js";
 import { openSqliteControl } from "../sqlite-control.js";
 import { openSqliteActivity } from "../sqlite-activity.js";
 import { openSqliteDelivery } from "../sqlite-delivery.js";
@@ -250,6 +253,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (d) deviceSignIns.set(pid, d);
   }
   const reminders = openSqliteReminders(opts.dataDir, workspaceId);
+  const requests = openSqliteRequests(opts.dataDir, workspaceId);
   const control = openSqliteControl(opts.dataDir, workspaceId);
   const external = openSqliteExternal(opts.dataDir, workspaceId);
   if (opts.external && !allowedExternalHost(opts.external.host)) throw new Error(`external agents' listener: refusing to bind ${opts.external.host}; use loopback or a private-network address`);
@@ -347,7 +351,85 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     audit: (agentId, tainted) => audit.record({ kind: "browser.help", agentId, detail: tainted ? "tainted" : "" }, clock.now()),
     noteState: (agentId, st) => noteBrowserState(agentId, st),
   });
-  const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring, reminders, browserHelp);
+  // Requests for input and approvals (spec 05, G1). Every change is an owner-only `request` event with the open count; audit rows
+  // carry ids, kind and agent, never title or body (05.6). Expiry and snooze wake-up run on the 5 s tick and before every read
+  // or change, so a late timer never lets an expired approval be answered (05.7).
+  const publishRequest = (r: RequestView) => store.publishEvent({ type: "request", request: r, openCount: requests.openCount() });
+  const agentNotice = (agentId: string, text: string) => {
+    const a = store.agent(agentId);
+    if (a) store.append({ conversationId: a.dmId, senderId: "system", senderName: "System", senderRole: "system", text });
+  };
+  const refreshRequests = () => {
+    const { expired, woken } = requests.sweep(clock.now());
+    for (const r of expired) {
+      audit.record({ kind: "request.expired", agentId: r.agentId, detail: `#${r.id} ${r.kind}` }, clock.now());
+      agentNotice(r.agentId, `Request #${r.id} expired without an answer.`);
+      publishRequest(r);
+    }
+    for (const r of woken) publishRequest(r);
+  };
+  const toolArgs = (v: unknown, keys: readonly string[]): Record<string, unknown> => {
+    if (typeof v !== "object" || v === null || Array.isArray(v)) throw new Error("arguments must be an object");
+    for (const k of Object.keys(v)) if (!keys.includes(k)) throw new Error(`unexpected argument: ${k.slice(0, 40)}`);
+    return v as Record<string, unknown>;
+  };
+  const requestId = (v: unknown): number => {
+    if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 1) throw new Error("id must be a request number");
+    return v;
+  };
+  const REDEEM_REFUSALS: Record<string, string> = {
+    not_yours: "no request of yours with that id", not_an_approval: "that request is not an approval", not_answered: "the owner has not answered it yet",
+    not_approved: "it was not approved (dismissed or expired)", denied: "the owner denied it", already_used: "this approval was already used",
+    grant_expired: "this approval expired; ask again", action_differs: "the action text differs from the one approved; ask again for the new action",
+  };
+  const requestTools: RequestTools = {
+    call(ctx, name, args) {
+      refreshRequests();
+      const now = clock.now();
+      if (name === "ask_owner") {
+        const a = parseAsk(args);
+        if (typeof a === "string") throw new Error(a);
+        const agent = store.agent(ctx.agentId);
+        if (!agent) throw new Error("unknown agent");
+        // The answer goes where the agent asks for it, if it takes part there; else its owner DM (contract).
+        const conversationId = a.conversationId ?? agent.dmId;
+        if (a.conversationId !== undefined && !delivery.members(a.conversationId).some((m) => m.id === ctx.agentId)) throw new Error("you are not part of that conversation");
+        const r = requests.ask(ctx.agentId, conversationId, a, ctx.tainted, now);
+        if ("refused" in r) {
+          audit.record({ kind: "request.refused", agentId: ctx.agentId, detail: `${a.kind} ${r.refused}` }, now);
+          throw new Error(r.error);
+        }
+        if (!r.existing) {
+          audit.record({ kind: "request.asked", agentId: ctx.agentId, detail: `#${r.request.id} ${r.request.kind}${r.request.tainted ? " tainted" : ""}` }, now);
+          publishRequest(r.request);
+        } else if (r.marked) {
+          audit.record({ kind: "request.tainted", agentId: ctx.agentId, detail: `#${r.request.id} asked again from a tainted turn` }, now);
+          publishRequest(r.request);
+        }
+        return JSON.stringify(r.request);
+      }
+      if (name === "check_request") {
+        const id = requestId(toolArgs(args, ["id"])["id"]);
+        const r = requests.get(id);
+        // An agent reads its own requests only (05.7): another agent's id reads exactly like a missing one.
+        if (!r || r.agentId !== ctx.agentId) throw new Error("no request of yours with that id");
+        return JSON.stringify(r);
+      }
+      const a = toolArgs(args, ["id", "action"]);
+      const id = requestId(a["id"]);
+      if (typeof a["action"] !== "string" || a["action"].length > 500) throw new Error("action must be the exact action text of the approved request");
+      const res = requests.redeem(ctx.agentId, id, a["action"], now);
+      if (res !== "used") {
+        audit.record({ kind: "approval.refused", agentId: ctx.agentId, detail: `#${id} ${res}` }, now);
+        throw new Error(REDEEM_REFUSALS[res] ?? "refused");
+      }
+      audit.record({ kind: "approval.used", agentId: ctx.agentId, detail: `#${id}` }, now);
+      const r = requests.get(id);
+      if (r) publishRequest(r);
+      return JSON.stringify({ used: true });
+    },
+  };
+  const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring, reminders, browserHelp, requestTools);
   // An agent as the API shows it: its live status from the router and the time of its last reply.
   const agentView = (a: AgentRow): AgentView => {
     const level = control.autonomy(a.id);
@@ -388,7 +470,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
   // Due reminders (spec 03.4): checked every 5 s against the server clock, and at once when a test moves the clock.
   const fireDue = () => { if (control.paused()) return; try { for (const r of reminders.due(clock.now())) router.remind(r); } catch (e) { console.error("reminders failed:", e instanceof Error ? e.message : "unknown error"); } };
-  const reminderTimer = setInterval(() => { fireDue(); try { router.tick(); } catch (e) { console.error("limits check failed:", e instanceof Error ? e.message : "unknown error"); } }, 5000);
+  const reminderTimer = setInterval(() => { fireDue(); try { refreshRequests(); } catch (e) { console.error("requests check failed:", e instanceof Error ? e.message : "unknown error"); } try { router.tick(); } catch (e) { console.error("limits check failed:", e instanceof Error ? e.message : "unknown error"); } }, 5000);
   reminderTimer.unref();
   fireDue(); // reminders that fell due while the server was down
   const registry = createRouteRegistry();
@@ -988,7 +1070,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             secondFactorPassed: !isOwner || session!.passed || !required, secondFactorRequired: required, secondFactorEnrolled: isOwner && twofa.enrolled(),
             personState: me.state,
             // Route groups served here. The page calls one only when its flag is on (no 501s at start-up).
-            features: { requests: false, files: false },
+            features: { requests: true, files: false },
           };
           return send(res, 200, body);
         }
@@ -1151,6 +1233,67 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           audit.record({ kind: "reminder.cancelled", agentId: r.agentId, detail: `${id} by the owner` }, clock.now());
           res.writeHead(204).end();
           return;
+        }
+        case "GET /api/requests": {
+          refreshRequests();
+          const p = url.searchParams;
+          const state = p.get("state") ?? "open";
+          if (!["open", "snoozed", "history", "fyi", "all"].includes(state)) return send(res, 400, { error: "state must be open, snoozed, history, fyi or all" });
+          const agentId = p.get("agentId") ?? undefined;
+          if (agentId !== undefined && !isValidId(agentId)) return send(res, 400, { error: "agentId is not a valid id" });
+          return send(res, 200, { requests: requests.list(state as "open", agentId), openCount: requests.openCount() });
+        }
+        case "POST /api/requests/:id/answer":
+        case "POST /api/requests/:id/snooze":
+        case "POST /api/requests/:id/dismiss": {
+          if (!/^[1-9]\d{0,14}$/.test(id!)) return notFound(res);
+          const rid = Number(id);
+          refreshRequests();
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const r = requests.get(rid);
+          if (!r) return notFound(res);
+          const now = clock.now();
+          if (key === "POST /api/requests/:id/answer") {
+            const a = parseAnswer(body.value, r);
+            if (typeof a === "string") return send(res, 400, { error: "bad_answer", detail: a });
+            const done = requests.answer(rid, a, now);
+            if (done === "not_found") return notFound(res);
+            if (done === "already_answered") return send(res, 409, { error: "already_answered" });
+            // One message from the owner into the request's conversation (its agent's DM if that is gone or archived), tagged by
+            // the server; a tainted request's answer is tainted too (05.3). Only the asking agent is woken, whatever the text says.
+            const agent = store.agent(r.agentId);
+            const conv = store.conversation(r.conversationId);
+            const target = conv && !conv.archived && delivery.members(r.conversationId).some((m) => m.id === r.agentId) ? r.conversationId : agent?.dmId;
+            if (target) {
+              store.append({ conversationId: target, senderId: "owner", senderName: "Owner", senderRole: "owner", text: answerMessage(r, a), ...(r.tainted ? { tainted: true } : {}) });
+              router.wakeAgent(r.agentId);
+            }
+            audit.record({ kind: "request.answered", agentId: r.agentId, detail: `#${rid} ${r.kind}${r.kind === "approval" && "option" in a ? (a.option === 0 ? " approved" : " denied") : ""}` }, now);
+            publishRequest(done);
+            return send(res, 200, done);
+          }
+          if (key === "POST /api/requests/:id/snooze") {
+            const minutes = parseSnooze(body.value);
+            if (minutes === undefined) return send(res, 400, { error: "bad_snooze", detail: "send {minutes}: 5 to 10080" });
+            const done = requests.snooze(rid, minutes, now);
+            if (done === "not_found") return notFound(res);
+            if (done === "not_open") return send(res, 409, { error: "not_open" });
+            audit.record({ kind: "request.snoozed", agentId: r.agentId, detail: `#${rid} ${minutes}m` }, now);
+            publishRequest(done);
+            return send(res, 200, done);
+          }
+          const b = body.value;
+          if (typeof b !== "object" || b === null || Array.isArray(b) || Object.keys(b).length > 0) return send(res, 400, { error: "bad_body", detail: "send {}" });
+          const done = requests.dismiss(rid);
+          if (done === "not_found") return notFound(res);
+          if (done === "answered") return send(res, 409, { error: "already_answered" });
+          if (done.changed) {
+            audit.record({ kind: "request.dismissed", agentId: r.agentId, detail: `#${rid} ${r.kind}` }, now);
+            if (r.kind !== "fyi") agentNotice(r.agentId, `The owner dismissed request #${rid}.`);
+            publishRequest(done.request);
+          }
+          return send(res, 200, done.request);
         }
         case "GET /api/pause": return send(res, 200, control.pauseState());
         case "POST /api/pause":
@@ -1750,6 +1893,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       delivery.close();
       audit.close();
       reminders.close();
+      requests.close();
       control.close();
       activity.close();
     },

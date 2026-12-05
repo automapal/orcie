@@ -365,9 +365,19 @@ test.describe("C2: direct peer pairing between two instances", () => {
       await B.advance(PEER_LIMITS.codeTtlMs + 60_000);     // B: T+11 min, past its expiry
       expect((await b.req("GET", `/api/peers/codes/${created.id}`)).json).toMatchObject({ state: "expired", expiresAt: created.expiresAt });
       expect((await b.peers()).codes).toEqual([]);
+      // B re-checks its listener every 30 s (syncListener). With no live code left it may close the port just before C dials:
+      // then C cannot reach B (502) rather than being told the code expired (410). Both are a refusal; when B answered, its
+      // audit must say the code was expired, so a 410 cannot come from anywhere else.
       const r = await c.accept(created.code);
-      expect(r.status, r.text).toBe(410);
-      expect(r.json.code).toBe("code_expired");
+      expect([410, 502], r.text).toContain(r.status);
+      if (r.status === 410) {
+        expect(r.json.code).toBe("code_expired");
+        const refusals = ((await b.req("GET", "/api/audit?limit=50")).json.entries as { kind: string; detail: string }[]).filter((e) => e.kind === "peer.refused");
+        expect(refusals.map((e) => e.detail)).toContain("a pairing attempt with a code that is expired");
+      } else {
+        expect(r.json.code).toBe("peer_unreachable");
+        expect(await b.listener()).toBeNull();
+      }
       await C.advance(3 * 60_000); // C: T+11 min, its own check refuses without dialing
       const r2 = await c.accept(created.code);
       expect(r2.status, r2.text).toBe(410);

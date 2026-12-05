@@ -1,0 +1,1 @@
+- 2026-12-05, `automapal-qa-security`: `packages/e2e/tests/requests.spec.ts`, S20–S22 written test-first against spec 05 and `packages/contract/src/requests.ts` (requests and approvals, expected to fail until the G1 server sets `features.requests`). Own work, no outside source.

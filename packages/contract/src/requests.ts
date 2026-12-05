@@ -4,7 +4,8 @@
 //   ask_owner {kind, title, body?, options?, urgency?, action?, conversationId?}  -> RequestView
 //     decision: 2 to 6 unique options, each at most 40 characters. input: options optional. approval: `action` required, options
 //     not allowed (they are always approve/deny). fyi: no options, no action. Unknown keys: refused. Asking the same title again
-//     while that request is open returns the open one. Limits: 10 open per agent, 20 asks per hour.
+//     while that request is open returns the open one, if it is the same kind with the same action (else refused); a
+//     repeat from a tainted turn marks the open one tainted (never the reverse). Limits: 10 open per agent, 20 asks per hour.
 //   check_request {id}           -> RequestView, the agent's own requests only
 //   use_approval {id, action}    -> {used: true}; own approved request, unused, unexpired, and `action` byte-equal to the one
 //     approved. Single use; any other case is refused with a reason.
@@ -68,8 +69,8 @@ export interface RequestListBody { readonly requests: readonly RequestView[]; re
  * POST /api/requests/:id/answer: exactly one of {option} or {text}. Approvals take {option} only (0 approve, 1 deny). Refusals:
  * 400 bad_answer (unknown keys, both or neither, option out of range, text on an approval, text over 2000), 404 not_found,
  * 409 already_answered (also dismissed or expired). Returns the updated RequestView. The answer is posted once into the
- * request's conversation as the owner, tagged by the server with the request id, title and the chosen option; free text goes in
- * as written. If the request was tainted, so is the answer message.
+ * request's conversation as the owner, tagged by the server with the request id and the chosen option only (never the agent's
+ * title or labels: lead's G1 ruling); free text goes in as written. If the request was tainted, so is the answer message.
  */
 export type AnswerRequestBody = RequestAnswer;
 /** POST /api/requests/:id/snooze {minutes}: 5 to 10080. Returns the RequestView. 409 if not open. */
