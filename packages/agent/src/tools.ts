@@ -48,4 +48,8 @@ export const TOOLS: readonly ToolDef[] = [
       title: str("Room title, up to 60 characters.", 60),
       agentIds: { type: "array", items: str("Agent id.", 64), maxItems: 50 },
     }, required: ["title", "agentIds"], additionalProperties: false } },
+  { name: "vault_list", description: "List the logins the owner has granted you (service, account and login address; never a password).",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+  { name: "vault_get", description: "Get the account and password for one granted service, right before you use it. Type it straight into the login form; never write it into a message, file, note or log. For the rest of this turn you can only reach that login's own website, and shell commands, file writes and remember are refused.",
+    inputSchema: { type: "object", properties: { service: str("The service name as listed by vault_list, or the login email.", 254) }, required: ["service"], additionalProperties: false } },
 ];

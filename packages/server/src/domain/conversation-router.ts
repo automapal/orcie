@@ -7,6 +7,7 @@ import { wakeTargets } from "./addressing.js";
 import { buildMemoryBlock } from "./memory-block.js";
 import { createToolGate, type ToolLimits } from "./tool-gate.js";
 import { BROWSER_NOTE, frameHash, profileFrame } from "./profile.js";
+import { redact, type VaultEgress } from "./vault-egress.js";
 import { activitySummary, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
 import { buildTurnPrompt, replyToPost, wakeNote } from "./turns.js";
@@ -20,6 +21,10 @@ const BATCH = 50;
 
 export interface RouterDeps {
   store: Store; delivery: DeliveryStore; memory: MemoryStore; sessions: SessionStore; providers: ProviderRegistry; clock: Clock;
+  /** D37: the egress rules after a vault get, asked before every tool call. Absent: no vault, nothing to decide. */
+  egress?: VaultEgress | undefined;
+  /** Every secret granted to the agent (V redaction), as well as those its turns fetched; never logged. */
+  grantedSecrets?: ((agentId: string) => ReadonlyArray<{ service: string; secret: string }>) | undefined;
   containers?: AgentContainers | undefined;
   /** Builds the tool handler for one turn; its caller (agent and conversation) is fixed by the turn. */
   toolsFor?: ((ctx: ToolContext) => ToolHandler) | undefined;
@@ -91,6 +96,11 @@ export interface Router {
 }
 
 export function createRouter(d: RouterDeps): Router {
+  /** Redaction (V): a net for anything an agent writes, not the wall (D37 egress rules are). */
+  const scrub = (agentId: string, text: string): string => {
+    const held = [...(d.egress?.secrets(agentId) ?? []), ...(d.grantedSecrets?.(agentId) ?? [])];
+    return held.length ? redact(text, held) : text;
+  };
   // Tainted turns in flight per agent (D30): while any is running, that agent's gated tools are refused in every turn.
   const taintedInFlight = new Map<string, number>();
   const running = new Map<string, Map<string, number>>(); // agent -> conversation -> turns running there now
@@ -184,7 +194,14 @@ export function createRouter(d: RouterDeps): Router {
       const prompt = buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked }), memoryBlock: block, messages: unseen });
       let usedTools = false;
       const ownerOnly = kind === "owner-dm" && !tainted && unseen.length > 0 && unseen.every((m) => m.senderRole === "owner" && !m.tainted);
-      const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly };
+      const turnKey = globalThis.crypto.randomUUID().slice(0, 8);
+      const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly, turnKey };
+      /** D37 rule 1: the server's decision for one call; a refusal is audited with the tool name only, never the input. */
+      const decide = (tool: string, input: unknown) => {
+        const r = d.egress?.decide(agentId, tool, input) ?? { allow: true };
+        if (!r.allow) d.audit.record({ kind: "vault.egress_refused", agentId, conversationId, detail: toolLabel(tool) }, d.clock.now());
+        return r;
+      };
       const turnGate = gate.begin(ctx);
       const inner = d.toolsFor?.(ctx);
       const handler = inner ? turnGate.wrap(inner) : undefined;
@@ -207,13 +224,12 @@ export function createRouter(d: RouterDeps): Router {
         if (blocked(agentId) === "actions") cancelForActions();
       };
       // Live activity for the owner (web-ui design §8.3): one item per tool call, started and ended; the summary never holds output.
-      const turnKey = globalThis.crypto.randomUUID().slice(0, 8);
       let itemN = 0; let completed = false; let streamItem: string | undefined;
       const openItems = new Set<string>();
       const startItem = (name: string, args?: unknown, summary?: string) => {
         const id = `${turnKey}-${++itemN}`;
         openItems.add(id);
-        const item = { id, tool: toolLabel(name), summary: summary ?? activitySummary(name, args), startedAt: d.clock.now().toISOString() };
+        const item = { id, tool: toolLabel(name), summary: scrub(agentId, summary ?? activitySummary(name, args)), startedAt: d.clock.now().toISOString() };
         d.store.publishEvent({ type: "activity", conversationId, agentId, item });
         d.activity?.start({ callId: id, turnId: turnKey, agentId, conversationId, tool: item.tool, summary: item.summary }, d.clock.now());
         return id;
@@ -236,9 +252,12 @@ export function createRouter(d: RouterDeps): Router {
           agentId, sessionRef: prior?.ref, prompt, model: agent.model, signal: abort.signal, ...(system ? { system } : {}), web: agent.web, browser: browserOn,
           // D46: the agent's web setting as it is now, read on each model call, so switching web off mid-turn applies at once.
           webNow: () => d.store.agent(agentId)?.web === true,
+          decide,
           ...(handler ? {
             onToolCall: async (n: string, a: unknown) => {
               usedTools = true;
+              const dec = decide(n, a);
+              if (!dec.allow) throw new Error(dec.reason ?? "refused by the platform");
               if (!takeAction()) throw new Error("the daily action limit was reached; this turn is cancelled");
               const id = startItem(n, a);
               try { const r = await handler(n, a); endItem(id, true); return r; } catch (e) { endItem(id, false); throw e; }
@@ -264,11 +283,19 @@ export function createRouter(d: RouterDeps): Router {
             else if (!isPlatformToolEvent(ev.name)) streamItem = startItem(ev.name);
           }
         }
-        if (!abort.signal.aborted) { d.sessions.put(agentId, conversationId, await turn.session, false, hash); completed = true; }
+        if (!abort.signal.aborted) {
+          const ref = await turn.session;
+          // D37: a provider session that has held a secret is never resumed; the next turn starts a new one.
+          if (d.egress?.heldBy(turnKey)) d.sessions.end(agentId, conversationId);
+          else d.sessions.put(agentId, conversationId, ref, false, hash);
+          completed = true;
+        }
       } finally {
         if (!sawUsage) d.control?.addUsage(agentId, day, estimateTokens(prompt.length + text.length), 0);
         if (lateTaint) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
         turnGate.end();
+        if (d.egress?.heldBy(turnKey)) d.sessions.end(agentId, conversationId); // also when the turn failed or was stopped
+        d.egress?.end(agentId, turnKey);
         for (const id of [...openItems]) endItem(id, completed); // stopped or failed: whatever is still open ends, not ok
       }
       if (abort.signal.aborted) return; // cancelled: post nothing, keep the messages unseen
@@ -315,6 +342,8 @@ export function createRouter(d: RouterDeps): Router {
       d.audit.record({ kind: "agent.contains_token", agentId, conversationId, detail: "a post holding a live agent token was refused; nothing was stored" }, d.clock.now());
       return false;
     }
+    // V redaction: every secret the agent holds or was granted becomes [password:<service>] before anything is stored or sent.
+    text = scrub(agentId, text);
     // A message written while handling tainted input is itself tainted, in this turn or any other turn of the agent (spec 04.5).
     const r = d.store.append({ conversationId, senderId: agent.id, senderName: agent.name, senderRole: "agent", text, tainted: tainted || agentTainted(agentId) });
     if (r.status !== "created") return false;

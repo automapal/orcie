@@ -43,6 +43,9 @@ import { createHiring, hireCapHit, type HireCaps } from "../../domain/hiring.js"
 import { createRouter, EXTERNAL_PROVIDER } from "../../domain/conversation-router.js";
 import { openSqliteAudit } from "../sqlite-audit.js";
 import { openSqliteVault, VaultRefused, VaultUnavailable, type VaultStore } from "../sqlite-vault.js";
+import { createVaultEgress } from "../../domain/vault-egress.js";
+import { createVaultTools } from "../../domain/vault-tools.js";
+import { VAULT_ENABLED } from "../../vault-flag.js";
 import { parseVaultCreate, parseVaultGrants, parseVaultUpdate } from "../../domain/vault-routes.js";
 import { openSqliteReminders } from "../sqlite-reminders.js";
 import { openSqliteControl } from "../sqlite-control.js";
@@ -348,7 +351,23 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     audit: (agentId, tainted) => audit.record({ kind: "browser.help", agentId, detail: tainted ? "tainted" : "" }, clock.now()),
     noteState: (agentId, st) => noteBrowserState(agentId, st),
   });
-  const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring, reminders, browserHelp);
+  // V (spec 07.2, D37): the agent's vault tools, off until VAULT_ENABLED; the egress rules after a get; redaction of granted secrets.
+  const egress = createVaultEgress();
+  const vaultTools = createVaultTools({
+    enabled: VAULT_ENABLED, vault: () => vault, audit, clock,
+    serverDecides: (agentId) => { const p = store.agent(agentId)?.providerId; return p === "claude" || p === "fake"; },
+    onGet: (ctx, held) => { if (ctx.turnKey) egress.hold(ctx.agentId, ctx.turnKey, held); },
+  });
+  const grantedSecrets = (agentId: string): Array<{ service: string; secret: string }> => {
+    if (!vault) return [];
+    const out: Array<{ service: string; secret: string }> = [];
+    for (const e of vault.grantedTo(agentId)) {
+      if (e.short) continue;
+      try { out.push({ service: e.service, secret: vault.secretFor(e.id) }); } catch { /* unreadable: nothing to redact with, and nothing to leak */ }
+    }
+    return out;
+  };
+  const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring, reminders, browserHelp, vaultTools);
   // An agent as the API shows it: its live status from the router and the time of its last reply.
   const agentView = (a: AgentRow): AgentView => {
     const level = control.autonomy(a.id);
@@ -385,7 +404,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   })().catch((e: unknown) => { console.error("provider sign-in check failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => { checking = undefined; }));
   const providerPoll = setInterval(() => { void checkProviders(); }, 3000);
   providerPoll.unref();
-  const router = createRouter({ store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, reminders, control, activity, providerSignedOut,
+  const router = createRouter({ store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, egress, grantedSecrets, browserAvailable, reminders, control, activity, providerSignedOut,
     containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
   // Due reminders (spec 03.4): checked every 5 s against the server clock, and at once when a test moves the clock.
   const fireDue = () => { if (control.paused()) return; try { for (const r of reminders.due(clock.now())) router.remind(r); } catch (e) { console.error("reminders failed:", e instanceof Error ? e.message : "unknown error"); } };

@@ -1,0 +1,107 @@
+// D37 egress after a `vault get`, and redaction (spec 07.2; docs/design/local-capabilities.md, V).
+//
+// One decision point for every tool call: the server, asked by the agent's PreToolUse hook (through the agent service and the
+// turn's own stream), by the fake provider before its own tools, and by the router before a platform tool runs. Once a turn has
+// fetched a secret, and for as long as that turn is in flight, the agent may:
+// - reach the web or the browser only at the https host of the entry it fetched (an entry without a URL allows none, and with
+//   several entries held, a host must be every entry's host);
+// - not use Bash, file writes or edits, its exec tool, web search, or `remember`;
+// - use only tools known to be harmless (reading files, its own memory and rooms, sending messages, which are redacted).
+// The rule is agent-wide while a holding turn runs: every turn of an agent shares one container and one user, so another turn's
+// shell could read the holding turn's process. Refusals are audited as vault.egress_refused, with the tool name only.
+import { isBrowserTool } from "./activity.js";
+
+export const REDACT_MIN = 8; // D37: no secret shorter than this is ever granted, so every one an agent holds can be redacted
+
+/** Provider-native tools allowed after a get (anything else native is refused: default deny). */
+const NATIVE_SAFE: ReadonlySet<string> = new Set(["Read", "Glob", "Grep", "LS", "TodoWrite"]);
+/** Platform tools refused after a get. Every other platform tool is allowed (they never write outside the platform). */
+const PLATFORM_REFUSED: ReadonlySet<string> = new Set(["remember", "exec"]);
+const PLATFORM_PREFIX = "mcp__orcie__";
+
+export interface Held { readonly service: string; readonly secret: string; readonly host: string | undefined }
+export interface Decision { readonly allow: boolean; readonly reason?: string }
+
+/** The host of an https URL, lower case, or undefined. Anything else (http, user-info, garbage) has none. */
+export function httpsHost(v: unknown): string | undefined {
+  if (typeof v !== "string") return undefined;
+  try {
+    const u = new URL(v);
+    return u.protocol === "https:" && u.username === "" && u.password === "" && u.hostname ? u.hostname.toLowerCase() : undefined;
+  } catch { return undefined; }
+}
+
+/** The URL a web or browser call would reach, if it names one. */
+function callUrl(input: unknown): unknown {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return undefined;
+  const o = input as Record<string, unknown>;
+  return o["url"] ?? o["uri"] ?? o["href"];
+}
+
+export interface VaultEgress {
+  /** A turn fetched a secret: from now until `end(turnKey)`, the rules apply to every turn of this agent. */
+  hold(agentId: string, turnKey: string, h: Held): void;
+  /** The turn is over (finished, failed or stopped). */
+  end(agentId: string, turnKey: string): void;
+  /** Whether this turn fetched a secret (its provider session must then never be resumed). */
+  heldBy(turnKey: string): boolean;
+  /** Whether any in-flight turn of the agent holds a secret. */
+  holding(agentId: string): boolean;
+  /** The decision for one call of `tool` with `input`, for this agent now. */
+  decide(agentId: string, tool: string, input: unknown): Decision;
+  /** The secrets held by the agent's in-flight turns, for redaction. */
+  secrets(agentId: string): Held[];
+}
+
+export function createVaultEgress(): VaultEgress {
+  const byAgent = new Map<string, Map<string, Held[]>>();
+  const turnsHolding = new Set<string>();
+  const all = (agentId: string): Held[] => [...(byAgent.get(agentId)?.values() ?? [])].flat();
+  return {
+    hold(agentId, turnKey, h) {
+      if (!byAgent.has(agentId)) byAgent.set(agentId, new Map());
+      const m = byAgent.get(agentId)!;
+      m.set(turnKey, [...(m.get(turnKey) ?? []), h]);
+      turnsHolding.add(turnKey);
+    },
+    end(agentId, turnKey) {
+      const m = byAgent.get(agentId);
+      m?.delete(turnKey);
+      if (m && m.size === 0) byAgent.delete(agentId);
+      turnsHolding.delete(turnKey);
+    },
+    heldBy: (turnKey) => turnsHolding.has(turnKey),
+    holding: (agentId) => all(agentId).length > 0,
+    secrets: all,
+    decide(agentId, tool, input) {
+      const held = all(agentId);
+      if (held.length === 0) return { allow: true };
+      const refuse = (why: string): Decision => ({ allow: false, reason: `${why} (a password is in use in this turn)` });
+      if (tool === "WebSearch") return refuse("web search is not allowed after vault_get");
+      if (tool === "WebFetch" || isBrowserTool(tool)) {
+        // From the agent service: {host} (the https host only, null for anything else); from the fake provider: the call's own
+        // arguments with their URL. A browser step that names neither works on the page already open, reached under this rule.
+        const o = typeof input === "object" && input !== null && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
+        const url = callUrl(input);
+        if (url === undefined && !("host" in o) && isBrowserTool(tool)) return { allow: true };
+        const host = "host" in o ? (typeof o["host"] === "string" ? o["host"].toLowerCase() : undefined) : httpsHost(url);
+        const ok = host !== undefined && held.every((h) => h.host !== undefined && h.host === host);
+        return ok ? { allow: true } : refuse("only the login's own https host can be reached after vault_get");
+      }
+      if (tool.startsWith(PLATFORM_PREFIX) || /^[a-z_]+$/.test(tool)) {
+        const name = tool.startsWith(PLATFORM_PREFIX) ? tool.slice(PLATFORM_PREFIX.length) : tool;
+        return PLATFORM_REFUSED.has(name) ? refuse(`${name} is not allowed after vault_get`) : { allow: true };
+      }
+      return NATIVE_SAFE.has(tool) ? { allow: true } : refuse(`${tool.slice(0, 60)} is not allowed after vault_get`);
+    },
+  };
+}
+
+/** Replaces every secret with [password:<service>], longest first (local-capabilities.md, V). A net, not the wall. */
+export function redact(text: string, held: readonly { service: string; secret: string }[]): string {
+  let out = text;
+  for (const h of [...held].sort((a, b) => b.secret.length - a.secret.length)) {
+    if (h.secret.length >= REDACT_MIN && out.includes(h.secret)) out = out.split(h.secret).join(`[password:${h.service}]`);
+  }
+  return out;
+}
