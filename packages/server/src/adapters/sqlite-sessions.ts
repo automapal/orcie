@@ -24,8 +24,11 @@ export function openSqliteSessions(dataDir: string, workspaceId: string): Sessio
   if (!(db.prepare("PRAGMA table_info(sessions)").all() as Array<{ name: string }>).some((c) => c.name === "taint_tracked")) {
     db.exec("BEGIN IMMEDIATE");
     try {
-      db.exec("ALTER TABLE sessions ADD COLUMN taint_tracked INTEGER NOT NULL DEFAULT 1");
-      db.exec("UPDATE sessions SET taint_fresh=1");
+      // Checked again under the write lock: the server and the CLI may open the database at the same moment (backend).
+      if (!(db.prepare("PRAGMA table_info(sessions)").all() as Array<{ name: string }>).some((c) => c.name === "taint_tracked")) {
+        db.exec("ALTER TABLE sessions ADD COLUMN taint_tracked INTEGER NOT NULL DEFAULT 1");
+        db.exec("UPDATE sessions SET taint_fresh=1");
+      }
       db.exec("COMMIT");
     } catch (e) { db.exec("ROLLBACK"); throw e; }
   }

@@ -530,6 +530,10 @@ describe("session taint (spec 04.5, D30; P0)", () => {
     owner(room.id, "Ada, status?"); await router.idle();
     expect(adaTurns()[1]!.session).toBeUndefined();
     expect(adaTurns()[1]!.prompt).not.toContain("zebra-marker");
+    // Runs once (QA): after a restart, the next clean owner turn resumes that new session instead of starting yet another.
+    buildRouter();
+    owner(room.id, "Ada, and now?"); await router.idle();
+    expect(adaTurns()[2]!.session).toBeDefined();
   });
   it("survives a restart: the flag is read from the sessions table, not from memory", async () => {
     const { room } = world();
@@ -539,6 +543,48 @@ describe("session taint (spec 04.5, D30; P0)", () => {
     script = recallScript;
     cleanAgent(room.id); await router.idle();
     expect(deniedCount()).toBe(1);
+  });
+  it("an agent's message from a turn tainted only through its session is stored tainted (QA)", async () => {
+    const { ada, bo, room } = world();
+    script = () => "ok then sure";
+    member(room.id, INJECT); await router.idle();                     // Ada's session is tainted
+    script = ({ agentId }) => (agentId === "ada" ? "session-only reply" : "NO_REPLY");
+    cleanAgent(room.id); await router.idle();                          // a clean wake: tainted only through the session
+    const d = openSqliteDelivery(dir, "w"); handles.push(d);
+    const reply = d.unseen(bo.id, room.id, 50).find((m) => m.text === "session-only reply");
+    expect(reply?.tainted).toBe(true);
+    expect(ada.id).toBe("ada");
+  });
+  it("a batch with an owner message and an agent's tainted message stays tainted; with only clean ones it clears (backend's two-agent case)", async () => {
+    const { ada, bo, room } = world();
+    const side = store.createRoom({ title: "Side", agentIds: [bo.id] }); if (side === "no-agent") throw new Error("room");
+    script = () => "ok then sure";
+    member(room.id, INJECT); await router.idle();                     // Ada's session is tainted
+    let release!: () => void; const hold = new Promise<void>((r) => (release = r));
+    let adaN = 0;
+    script = async (c) => {
+      if (c.agentId === "ada" && ++adaN === 1) { await hold; return "NO_REPLY"; }
+      if (c.agentId === "bo" && c.prompt.includes("Pat:")) return { text: "NO_REPLY", tools: [["send_message", { conversationId: room.id, text: "@Ada from bo, tainted" }]] };
+      return recallScript(c);
+    };
+    cleanAgent(room.id);                                                // Ada's turn 2 starts and waits
+    await new Promise((r) => setTimeout(r, 20));
+    member(side.id, "Bo, tell Ada something"); await new Promise((r) => setTimeout(r, 30)); // Bo, tainted, posts to the room
+    owner(room.id, "Ada, status?");
+    release(); await router.idle();
+    const t = adaTurns();
+    const batch = t.find((c) => c.prompt.includes("Ada, status?"))!;
+    expect(batch.prompt).toContain("from bo, tainted");                // one batch: the owner's message and Bo's tainted one
+    expect(batch.session).toBeDefined();                                // not cleared: no fresh session
+    expect(deniedCount()).toBeGreaterThanOrEqual(1);                    // and the turn ran tainted
+    // The looser rule itself: an owner message with a clean agent message clears it.
+    const before = t.length;
+    script = recallScript;
+    store.append({ conversationId: room.id, senderId: "cy", senderName: "Cy", senderRole: "agent", text: "clean cy note", tainted: false });
+    owner(room.id, "Ada, go on"); await router.idle();
+    const cleared = adaTurns().slice(before).find((c) => c.prompt.includes("Ada, go on"))!;
+    expect(cleared.prompt).toContain("clean cy note");
+    expect(cleared.session).toBeUndefined();
   });
   it("a batch with the owner's and a member's messages together stays tainted and resumes", async () => {
     const { room } = world();

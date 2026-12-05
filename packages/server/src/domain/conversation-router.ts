@@ -148,11 +148,13 @@ export function createRouter(d: RouterDeps): Router {
     if (unseen.length === 0) return;
     // Taint is decided here (D30, spec 04.5), from what is delivered: a message from a member, or one written while working on
     // tainted input. It also lasts for the rest of the conversation's session: a session that has held tainted text (stored, so
-    // it survives a restart) keeps every later turn tainted, until a batch of the owner's own messages with nothing tainted in
-    // it is handled. That batch starts a fresh session (the earlier context, which holds the tainted text, is dropped).
+    // it survives a restart) keeps every later turn tainted, until a batch with an owner message and nothing tainted in it is
+    // handled (lead's ruling). That batch starts a fresh session (the earlier context, which holds the tainted text, is
+    // dropped). Safe because whatever an agent posts while any of its turns is tainted, session taint included, is stored
+    // tainted (post() below), so a clean agent message in the batch can't carry tainted text.
     const batchTainted = unseen.some((m) => m.tainted);
     const sessionTainted = d.sessions.get(agentId, conversationId)?.taintFresh === true;
-    const ownerClears = sessionTainted && !batchTainted && unseen.every((m) => m.senderRole === "owner");
+    const ownerClears = sessionTainted && !batchTainted && unseen.some((m) => m.senderRole === "owner");
     const tainted = batchTainted || (sessionTainted && !ownerClears);
     if (tainted) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 0) + 1);
     try {
