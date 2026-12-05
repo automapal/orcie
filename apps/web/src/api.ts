@@ -3,6 +3,7 @@
 // (from the session body, never a URL), and a 401 anywhere means signed out.
 import { isAgentBrowserStatus } from "./browser-status";
 import { isClaudeToken, normalizeClaudeToken } from "./contract";
+import { VAULT_SECRET_MAX, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentBrowserStatus } from "./contract";
 import { endReason } from "./activity-reason";
 import {
@@ -61,7 +62,9 @@ export class ApiError extends Error {
 /** The 2FA refusals, which the proto puts in `error` rather than `code`. */
 const TWO_FACTOR_CODES = ["bad_code", "not_enrolled", "already_enrolled", "2fa_key_unavailable", "2fa_required", "too_many_attempts",
   // People and sessions (L2.2) use the same {error: code} shape.
-  "pending", "not_found", "owner_record", "bad_request"] as const satisfies readonly (TwoFactorRefusal | PeopleRefusal)[];
+  "pending", "not_found", "owner_record", "bad_request",
+  // The vault's refusals (contract vault.ts) are {error: code} too.
+  "secret_too_short", "duplicate_service", "vault_unavailable"] as const satisfies readonly (TwoFactorRefusal | PeopleRefusal | VaultRefusal)[];
 
 const PROFILE_FIELDS: readonly (keyof AgentProfile)[] = ["role", "description", "instructions"];
 
@@ -282,6 +285,25 @@ export function cleanRecoveryCode(s: string): string { return s.replace(/\s+/g, 
 
 /** A ChatGPT sign-in waiting for the owner (D49). Lives in page memory only. */
 export interface DeviceSignIn { readonly id: string; readonly verificationUrl: string; readonly userCode: string; readonly expiresAt: number }
+const VAULT_ID = /^v_[A-Za-z0-9_-]{8,32}$/;
+const VAULT_SERVICE = /^[A-Za-z0-9][A-Za-z0-9 ._@+-]{0,63}$/;
+const VAULT_URL = /^https:\/\/[^\s/]{1,253}(\/.*)?$/;
+/** A service name the vault accepts (contract vault.proto): a letter or digit, then up to 63 of letters, digits, space . _ @ + -. */
+export function isVaultService(s: string): boolean { return VAULT_SERVICE.test(s); }
+/** A site the vault accepts: https only, with a host. */
+export function isVaultUrl(s: string): boolean { return s.length <= 2048 && VAULT_URL.test(s) && !/^https:\/\/[^/]*@/.test(s); } // no user-info: it hides the real host
+/** A vault entry from the server, or undefined if it isn't one. Anything extra (never a secret, but still) is dropped. */
+export function normalizeVaultEntry(raw: unknown): VaultEntryView | undefined {
+  const e = raw as { id?: unknown; service?: unknown; account?: unknown; url?: unknown; grantedTo?: unknown; short?: unknown; createdAt?: unknown; updatedAt?: unknown } | null;
+  if (!e || typeof e !== "object") return undefined;
+  if (typeof e.id !== "string" || !VAULT_ID.test(e.id) || typeof e.service !== "string" || !VAULT_SERVICE.test(e.service)) return undefined;
+  if (typeof e.account !== "string") return undefined;
+  const grantedTo = Array.isArray(e.grantedTo) ? e.grantedTo.filter((a): a is string => typeof a === "string" && isValidId(a)) : [];
+  const url = typeof e.url === "string" && isVaultUrl(e.url) ? e.url : undefined;
+  return { id: e.id, service: e.service, account: e.account, ...(url ? { url } : {}), grantedTo, short: e.short === true,
+    createdAt: typeof e.createdAt === "string" ? e.createdAt : "", updatedAt: typeof e.updatedAt === "string" ? e.updatedAt : "" } as VaultEntryView;
+}
+
 export type DeviceSignInStatus = "waiting" | "done" | "expired" | "denied";
 /** D49: the sign-in link is shown only if it is https on OpenAI's own sign-in host, whatever the server says. */
 export function isOpenAISignInUrl(u: unknown): u is string {
@@ -346,9 +368,9 @@ export class Api {
 
   /** Which optional route groups this server serves (GET /api/session `features`). Missing or not `true` reads as off,
    * so the page never calls a route that would answer 501 (and log a console error the page can't silence). */
-  static features(s: SessionBody | undefined): { requests: boolean; files: boolean; browser: boolean } {
-    const f = (s as { features?: { requests?: unknown; files?: unknown; browser?: unknown } } | undefined)?.features;
-    return { requests: f?.requests === true, files: f?.files === true, browser: f?.browser === true };
+  static features(s: SessionBody | undefined): { requests: boolean; files: boolean; browser: boolean; vault: boolean } {
+    const f = (s as { features?: { requests?: unknown; files?: unknown; browser?: unknown; vault?: unknown } } | undefined)?.features;
+    return { requests: f?.requests === true, files: f?.files === true, browser: f?.browser === true, vault: f?.vault === true };
   }
   /**
    * Which Orcie this is (owner's request: the UI shows the version). GET /api/status, which an owner session may read.
@@ -505,6 +527,38 @@ export class Api {
     const token = normalizeClaudeToken(pasted);
     if (!isClaudeToken(token)) throw new ApiError(400, "token_invalid");
     await this.call("PUT", "/api/providers/claude", { token });
+  }
+  // The owner's password vault (spec 07.2, D37, contract vault.ts). No route ever returns a secret; the page sends one
+  // only when adding an entry or replacing its secret.
+  async vaultList(): Promise<readonly VaultEntryView[]> {
+    const body = await this.call<{ entries?: unknown }>("GET", "/api/vault");
+    const raw = Array.isArray(body?.entries) ? body.entries : [];
+    return raw.map(normalizeVaultEntry).filter((e): e is VaultEntryView => e !== undefined);
+  }
+  async vaultCreate(entry: { service: string; account: string; secret: string; url?: string | undefined }): Promise<VaultEntryView> {
+    if (!isVaultService(entry.service)) throw new ApiError(400, "bad_request");
+    if (entry.secret.length < 1 || entry.secret.length > VAULT_SECRET_MAX) throw new ApiError(400, "bad_request");
+    if (entry.url !== undefined && entry.url !== "" && !isVaultUrl(entry.url)) throw new ApiError(400, "bad_request");
+    return this.vaultEntry(await this.call("POST", "/api/vault", { service: entry.service, account: entry.account, secret: entry.secret, ...(entry.url ? { url: entry.url } : {}) }));
+  }
+  /** Changes only the fields given; an empty `url` clears it. */
+  async vaultUpdate(id: string, change: { account?: string; secret?: string; url?: string }): Promise<VaultEntryView> {
+    if (change.secret !== undefined && (change.secret.length < 1 || change.secret.length > VAULT_SECRET_MAX)) throw new ApiError(400, "bad_request");
+    if (change.url !== undefined && change.url !== "" && !isVaultUrl(change.url)) throw new ApiError(400, "bad_request");
+    return this.vaultEntry(await this.call("PATCH", `/api/vault/${Api.vaultId(id)}`, change));
+  }
+  async vaultRemove(id: string): Promise<void> { await this.call("DELETE", `/api/vault/${Api.vaultId(id)}`); }
+  async vaultSetGrants(id: string, agentIds: readonly string[]): Promise<VaultEntryView> {
+    return this.vaultEntry(await this.call("PUT", `/api/vault/${Api.vaultId(id)}/grants`, { agentIds: agentIds.map((a) => Api.id(a)) }));
+  }
+  private vaultEntry(raw: unknown): VaultEntryView {
+    const e = normalizeVaultEntry(raw);
+    if (!e) throw new Error("bad response");
+    return e;
+  }
+  private static vaultId(value: string): string {
+    if (!VAULT_ID.test(value)) throw new Error("invalid vault id");
+    return value;
   }
   /** Owner only: sign out of a provider. Its agents then show provider_signed_out. */
   async signOutProvider(providerId: string): Promise<void> {
