@@ -6,7 +6,7 @@ const isIso = (v: unknown): v is string => typeof v === "string" && v.length <= 
 /** Drops control and bidi characters, then cuts to `max` code points. */
 export const cleanUntrusted = (v: unknown, max: number): string | undefined => {
   if (typeof v !== "string") return undefined;
-  const t = [...v.replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, " ").trim()].slice(0, max).join("");
+  const t = [...v.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, " ").trim()].slice(0, max).join("");
   return t === "" ? undefined : t;
 };
 
