@@ -8,16 +8,13 @@ import { INLINE_IMAGE_TYPES } from "./contract";
 import { sizeText } from "./MessageBox";
 import type { MessageView } from "./contract";
 import { ToolCalls } from "./ToolCalls";
+import { attachmentHref, displayFileName } from "./fileName";
 import type { ActivityEntry } from "./contract";
 
 // As the earlier Orcie: agents need no tag (their colour and avatar say who they are); people other than the owner are marked.
 const ROLE_WORD: Readonly<Record<MessageView["senderRole"], string>> = { owner: "", member: "Contributor", agent: "", system: "" };
 const LONG_PRESS_MS = 450;
 
-/** Only files served by this platform are linked; anything else shows as its name. */
-function attachmentHref(url: string): string | undefined {
-  return url.startsWith("/api/") && !url.startsWith("//") ? url : undefined;
-}
 
 function replyLabel(n: number): string { return n === 1 ? "1 reply" : `${n} replies`; }
 
@@ -73,8 +70,8 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
               const inline = href !== undefined && (INLINE_IMAGE_TYPES as readonly string[]).includes(a.contentType);
               return (
                 <li key={i} className={inline ? "post-file-image" : "post-file"} data-testid="attachment">
-                  {inline ? <a href={href} target="_blank" rel="noopener noreferrer"><img src={href} alt={a.name} loading="lazy" /></a> : null}
-                  {href ? <a href={href} rel="noopener" download={inline ? undefined : ""}>{a.name}</a> : <span>{a.name}</span>}
+                  {inline ? <a href={href} target="_blank" rel="noopener noreferrer"><img src={href} alt={displayFileName(a.name)} loading="lazy" /></a> : null}
+                  {href ? <a href={href} rel="noopener" download={inline ? undefined : ""}>{displayFileName(a.name)}</a> : <span>{displayFileName(a.name)}</span>}
                   {typeof a.size === "number" ? <span className="post-file-size">{sizeText(a.size)}</span> : null}
                 </li>
               );
