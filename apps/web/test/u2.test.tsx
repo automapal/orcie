@@ -98,3 +98,29 @@ describe("agent checklists (U2 follow-up)", () => {
     expect(screen.queryByTestId("room-agents-filter")).toBeNull();
   });
 });
+
+describe("phone footer More menu", () => {
+  it("lists the tools moved out of the row as named 44 px items, and each runs its action", async () => {
+    const { Sidebar } = await import("../src/Sidebar");
+    const onOpenReminders = vi.fn(); const onOpenAudit = vi.fn(); const onSignOut = vi.fn(); const onSetUpTwoFactor = vi.fn();
+    render(<Sidebar conversations={[]} selectedId={undefined} onSelect={() => undefined} onOpenReminders={onOpenReminders} onOpenAudit={onOpenAudit} onSignOut={onSignOut} onSetUpTwoFactor={onSetUpTwoFactor} />);
+    expect(screen.queryByTestId("tools-more-menu")).toBeNull();
+    fireEvent.click(screen.getByTestId("tools-more"));
+    expect(screen.getByTestId("tools-more-menu")).toHaveTextContent("Reminders and promises");
+    fireEvent.click(screen.getByTestId("more-audit"));
+    expect(onOpenAudit).toHaveBeenCalled();
+    expect(screen.queryByTestId("tools-more-menu")).toBeNull();
+    fireEvent.click(screen.getByTestId("tools-more"));
+    fireEvent.click(screen.getByTestId("more-theme"));
+    expect(screen.getAllByTestId("more-theme-option").length).toBeGreaterThan(1);
+    fireEvent.click(screen.getByTestId("more-sign-out"));
+    expect(onSignOut).toHaveBeenCalled();
+    const more = screen.getByTestId("tools-more");
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByTestId("tools-more-menu")).toBeNull();
+    expect(document.activeElement).toBe(more);
+  });
+});

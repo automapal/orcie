@@ -33,5 +33,19 @@ expect 0 "the whole history (root) skips commits before the rule" root
 fresh; printf -- '- oops\n' >> "$t/r/docs/PROVENANCE.md"; commit "append by mistake"; mkdir -p "$t/r/docs/provenance"
 printf -- '- oops\n' > "$t/r/docs/provenance/2026-12-05-x.md"; printf -- '- old entry\n' > "$t/r/docs/PROVENANCE.md"; commit "move it to its own file"
 expect 0 "a line appended and later moved to its own file"
-[ "$fails" = 0 ] && echo "check-provenance tests passed (9)"
+# Spec hash rule: the newest recorded spec hash (first hash on the newest SHA-256 line) must match docs/spec at HEAD.
+hsum() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; }
+spec() { mkdir -p "$t/r/docs/spec"; printf '%s\n' "$1" > "$t/r/docs/spec/01-a.md"; printf 'readme\n' > "$t/r/docs/spec/README.md"; }
+shash() { (cd "$t/r/docs/spec" && cat $(ls | LC_ALL=C sort) | hsum | cut -c1-64); }
+fresh; spec one; printf -- '- spec content SHA-256 `%s`\n' "$(shash)" >> "$t/r/docs/PROVENANCE.md"; commit "provenance: correct; record the spec"
+expect 0 "the spec matches its recorded hash"
+spec two; commit "edit the spec"
+expect 1 "a spec edit with no new hash line"
+printf -- '- 2026-12-05, x: Spec content SHA-256 `%s`, was `%s`\n' "$(shash)" "$(printf 'one\nreadme\n' | hsum | cut -c1-64)" > "$t/r/docs/provenance/2026-12-05-x.md"; commit "record the new hash"
+expect 0 "a spec edit with a new hash line (the first hash on the line counts)"
+printf -- '- 2026-12-05, y: pins a tool, its SHA-256 `%064d`\n' 0 > "$t/r/docs/provenance/2026-12-05-y.md"; commit "pin a tool"
+expect 0 "a later SHA-256 that pins a tool is not a spec hash"
+fresh; spec one; commit "a spec, never recorded"
+expect 1 "a spec with no hash on record"
+[ "$fails" = 0 ] && echo "check-provenance tests passed (14)"
 exit $fails
