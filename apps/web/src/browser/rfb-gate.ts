@@ -1,8 +1,9 @@
 // The page's half of the live view's input rule (agent-browser B3), adapted from the server's RfbClientFilter
 // (packages/server/src/domain/rfb-filter.ts). The server already drops key, pointer and clipboard messages (RFB client types
 // 4, 5 and 6) while the agent holds control; the page drops them too, so nothing typed during a handover is sent, and it keeps
-// the keys and buttons the owner still holds so it can let them go before handing back. Unknown messages pass unchanged: the
-// server is the one that ends the view for them.
+// the keys and buttons the owner still holds so it can let them go before handing back. Message types it doesn't know, and
+// the extended clipboard (a negative length), pass unchanged even while the agent holds control: the server refuses them and
+// ends the view, so they never reach the sidecar.
 
 const u32 = (b: Uint8Array, at: number) => ((b[at]! << 24) >>> 0) + (b[at + 1]! << 16) + (b[at + 2]! << 8) + b[at + 3]!;
 
