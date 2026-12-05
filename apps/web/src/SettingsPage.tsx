@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { versionText, type AppVersion } from "./api";
-import { ApiError, SignedOutError, type Api } from "./api";
+import { ApiError, SignedOutError, versionText, type Api, type AppVersion } from "./api";
 import { PairingSection } from "./Pairing";
 import { ProvidersSection } from "./Providers";
 
@@ -16,7 +15,7 @@ function errorText(e: unknown): string {
  * Owner only (spec 04 section 1, D40): link the owner's Google account. Sign-in with Google goes through the Automapal
  * cloud, so there is nothing to configure here; the button shows only when this instance offers Google sign-in.
  */
-export function SettingsPage({ api, version, onSignedOut, onBack, linkPending, linkFailed = false }: { api: Api; version?: AppVersion | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean }) {
+export function SettingsPage({ api, version, onSignedOut, onBack, linkPending, linkFailed = false }: { api: Api; version?: AppVersion | null | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean }) {
   const [google, setGoogle] = useState<boolean | undefined>(undefined);
   const [linked, setLinked] = useState<boolean | undefined>(undefined);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
@@ -68,7 +67,7 @@ export function SettingsPage({ api, version, onSignedOut, onBack, linkPending, l
       <ProvidersSection api={api} onSignedOut={onSignedOut} />
       <PairingSection api={api} onSignedOut={onSignedOut} />
       <h2>About</h2>
-      <p data-testid="settings-version">{version ? `${versionText(version)}.` : "Version unknown (a development build)."}</p>
+      <p data-testid="settings-version">{version ? `${versionText(version)}.` : version === null ? "Version unknown." : null}</p>
     </section>
   );
 }

@@ -76,8 +76,10 @@ export function VerifyScreen({ api, onPassed, onSignedOut }: { api: Api; onPasse
 }
 
 /** Enrolment: start, scan the QR code (or type the secret), confirm with a first code, then save the recovery codes. */
-export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, embedded = false }: {
+export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onCodes, embedded = false }: {
   api: Api; required: boolean; onDone: () => void; onCancel?: () => void; onSignedOut: () => void;
+  /** Told when the recovery codes come on screen, so the app keeps this screen mounted until Continue. */
+  onCodes?: (() => void) | undefined;
   /** A page inside the app (the owner chose it from the sidebar): Back in the header, no full-screen frame. */
   embedded?: boolean;
 }) {
@@ -105,7 +107,7 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, emb
     e?.preventDefault();
     if (code.length !== 6 || busy) return;
     const body = await run(() => api.twoFactorConfirm(code));
-    if (body) { setCodes(body.recoveryCodes.filter((c) => typeof c === "string")); setSecret(undefined); setStep("codes"); }
+    if (body) { setCodes(body.recoveryCodes.filter((c) => typeof c === "string")); setSecret(undefined); setStep("codes"); onCodes?.(); }
     else setCode("");
   }
   const codesText = codes.join("\n");
@@ -121,7 +123,7 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, emb
   }
 
   return (
-    <Frame embedded={embedded}>
+    <Frame embedded={embedded} cover={embedded && step === "codes"}>
       <div className="twofa-card">
         <h1>{embedded && onCancel && step !== "codes" ? <button type="button" className="back" data-testid="back" onClick={onCancel} aria-label="Back">‹</button> : null}Set up two-factor</h1>
         <ol className="twofa-steps" aria-label="Steps" data-testid="twofa-steps">
@@ -172,8 +174,11 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, emb
 }
 
 /** Full screen when Orcie requires two-factor before anything else; a page in the app when the owner chose it. */
-function Frame({ embedded, children }: { embedded: boolean; children: ReactNode }) {
+function Frame({ embedded, cover, children }: { embedded: boolean; cover: boolean; children: ReactNode }) {
+  // The recovery codes are shown once: from that step on, an in-app page covers the whole window (sidebar included), so a
+  // stray click can't take the owner away before they are saved.
   return embedded
-    ? <section className="twofa embedded" data-testid="twofa-enroll" aria-label="Set up two-factor">{children}</section>
+    ? <section className={cover ? "twofa embedded cover" : "twofa embedded"} data-testid="twofa-enroll" aria-label="Set up two-factor"
+        {...(cover ? { role: "dialog", "aria-modal": true } : {})}>{children}</section>
     : <main className="twofa" data-testid="twofa-enroll">{children}</main>;
 }

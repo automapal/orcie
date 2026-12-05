@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Api, ApiError, SignedOutError, type AppVersion } from "./api";
+import { pageIsStale, WEB_COMMIT } from "./version";
 import { agentRole, formatResources, resourcesOf } from "./agentInfo";
 import { ChatHeader } from "./ChatHeader";
 import { ActivityRow } from "./ActivityRow";
@@ -41,6 +42,8 @@ import type { SigninOutcome, AgentOrg, PersonView, AgentView, ConversationView, 
 export interface AppProps {
   api: Api;
   EventSourceImpl?: new (url: string) => never;
+  /** How often to look up which Orcie runs (GET /api/status), to notice an update. 0: only at start. */
+  versionPollMs?: number;
   /** How often to recheck the session as a fallback to the stream. 0 turns it off. */
   pollMs?: number;
   /** A typing indicator with no "off" is dropped after this long. */
@@ -80,16 +83,23 @@ function reducer(s: StreamState, a: Action): StreamState {
 
 const HIRE_PROMPT = "Please hire an agent named ";
 
-export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor: setUpOutside, onTwoFactorDone, isOwner = true, signinOutcome }: AppProps) {
+export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor: setUpOutside, onTwoFactorDone, isOwner = true, signinOutcome }: AppProps) {
   const [signedOut, setSignedOut] = useState(false);
   const [ready, setReady] = useState(false);
   const [conversations, setConversations] = useState<readonly ConversationView[]>([]);
   const [state, dispatch] = useReducer(reducer, undefined, initialState);
   const [location, setLocation] = useState(() => parseLocation(window.location.pathname));
   const [, bump] = useState(0);
-  const [panel, setPanel] = useState<"none" | "room" | "profile" | "hire" | "twofa">("none");
+  const [panel, setPanel] = useState<"none" | "room" | "profile" | "hire">("none");
   // Two-factor set-up the owner chose opens as a page in the app, sidebar and all; only a required one takes the whole screen.
-  const onSetUpTwoFactor = setUpOutside && onTwoFactorDone ? () => setPanel("twofa") : setUpOutside;
+  // Two-factor set-up is a page with its own address (/settings/two-factor). Once the recovery codes are on screen, `codesUp`
+  // keeps that page mounted (covering the window) whatever the address does next, until the owner presses Continue.
+  const [codesUp, setCodesUp] = useState(false);
+  const onSetUpTwoFactor = setUpOutside && onTwoFactorDone ? () => {
+    setPanel("none");
+    window.history.pushState({}, "", formatLocation({ kind: "twofa" }));
+    setLocation({ kind: "twofa" });
+  } : setUpOutside;
   const [profileAgentId, setProfileAgentId] = useState<string | undefined>(undefined);
   const [typingSeen, setTypingSeen] = useState<Readonly<Record<string, number>>>({});
   const [now, setNow] = useState(() => Date.now());
@@ -115,11 +125,23 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const [externalOpen, setExternalOpen] = useState(false);
   const [switchPeople, setSwitchPeople] = useState<readonly PersonView[]>([]);
   // Owner's request: the page shows which version is running (Account menu and Settings).
-  const [version, setVersion] = useState<AppVersion | undefined>(undefined);
+  // undefined while loading; null when the server didn't say (the call failed, or nothing usable came back).
+  // Read at start and every minute, so an open tab notices an update and offers a reload. A failed re-read keeps what
+  // was known.
+  const [version, setVersion] = useState<AppVersion | null | undefined>(undefined);
   useEffect(() => {
-    if (!isOwner || typeof (api as Partial<Api>).version !== "function") return; // test doubles may not have it
-    api.version().then(setVersion).catch(() => undefined);
-  }, [api, isOwner]);
+    if (!isOwner) return;
+    let live = true;
+    const look = () => {
+      api.version()
+        .then((v) => { if (live) setVersion((old) => (v && old && old.version === v.version && old.build === v.build ? old : v ?? old ?? null)); })
+        .catch(() => { if (live) setVersion((old) => old ?? null); });
+    };
+    look();
+    const t = versionPollMs > 0 ? setInterval(look, versionPollMs) : undefined;
+    return () => { live = false; if (t) clearInterval(t); };
+  }, [api, isOwner, versionPollMs]);
+  const stale = pageIsStale(version ?? undefined, WEB_COMMIT);
   const openSwitcher = useCallback(() => {
     setSwitchOpen(true);
     if (isOwner && ownerPages) api.people().then(setSwitchPeople).catch(() => undefined);
@@ -642,8 +664,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
     setLocation({ kind: p });
   }
   return (
-    <div className={`app${selected || page !== undefined || panel !== "none" || orgOpen || auditOpen || remindersOpen || needsOpen ? " has-selection" : ""}`}>
-      <Sidebar version={version} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen}
+    <div className={`app${selected || page !== undefined || panel !== "none" || location.kind === "twofa" || orgOpen || auditOpen || remindersOpen || needsOpen ? " has-selection" : ""}`}>
+      <Sidebar version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen}
         onOpenNeeds={isOwner && ownerPages && requestsOk ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount}
         onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
         onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
@@ -654,13 +676,25 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
             {twoFactor.recoveryCodesLeft === 0 ? "You have no recovery codes left." : `Only ${twoFactor.recoveryCodesLeft} recovery ${twoFactor.recoveryCodesLeft === 1 ? "code" : "codes"} left.`} If you lose your phone, run <code>orcie 2fa-reset</code> on the computer running Orcie and set up two-factor again for new codes.
           </p>
         ) : null}
-        {panel === "twofa" && onTwoFactorDone ? <EnrollScreen api={api} required={false} embedded onDone={onTwoFactorDone} onCancel={() => setPanel("none")} onSignedOut={goSignedOut} /> : null}
+        {(location.kind === "twofa" && panel === "none") || codesUp ? (
+          twoFactor?.enrolled && !codesUp
+            ? <p className="notice">Two-factor is already on for your account.</p>
+            : onTwoFactorDone
+              ? <EnrollScreen api={api} required={false} embedded onDone={onTwoFactorDone} onCodes={() => setCodesUp(true)} onCancel={goHome} onSignedOut={goSignedOut} />
+              : null
+        ) : null}
         {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} web={profileAgent.web} browser={profileAgent.browser} browserAllowed={profileAgent.kind !== "external" && agentRole(profileAgent) !== "hr"} onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
         {panel === "hire" ? <HireForm agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name }))} takenNames={allAgents.map((a) => a.name)}
           loadProviders={() => api.modelsByProvider()} onOpenSettings={() => openPage("settings")}
           onDone={toHr} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {isOwner ? <PauseBanner state={pause} onResume={resumeAll} /> : null}
+        {stale ? (
+          <p className="notice update-notice" role="status" data-testid="update-available">
+            <span>Orcie was updated{version && version.version !== "dev" ? ` to ${version.version}` : ""}. This page is still the older version: reload to use the new one.</span>
+            <button type="button" className="gs-action primary" data-testid="update-reload" onClick={() => window.location.reload()}>Reload</button>
+          </p>
+        ) : null}
         {flash ? <p className="notice flash" role="status" data-testid="flash">{flash} <button type="button" className="gs-link" onClick={() => setFlash(undefined)}>Dismiss</button></p> : null}
         {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} actions={{ onSetUpTwoFactor, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
         {panel === "none" && location.kind === "reminders" && isOwner ? <RemindersPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} agentId={location.agentId}
