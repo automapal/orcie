@@ -429,6 +429,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     return { state, flow };
   };
   // Rate limits for sign-in (spec 04 section 1), in memory as the spec allows.
+  const MEMBER_POST_LIMITS = [{ max: 20, windowMs: 60_000 }, { max: 200, windowMs: 3_600_000 }] as const;
   const hits = new Map<string, number[]>();
   /** With `count`, records one more and says whether that one is over `max`; without, says whether `max` is already used up. */
   const limited = (key: string, max: number, windowMs: number, count: boolean) => {
@@ -1380,6 +1381,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!parsed.ok) return send(res, 400, { error: parsed.error, ...(parsed.code ? { code: parsed.code } : {}) });
           // A member's post is text only: no thread parent, no attachments.
           if (!isOwner && (parsed.value.parentSeq !== undefined || parsed.value.attachmentIds)) return send(res, 400, { error: "members post text only" });
+          // L2.4 (spec 04 section 5): 20 posts a minute and 200 an hour per member, counted in the database so a restart does not reset them.
+          // Checked after the body is valid, so a malformed post costs nothing, and only a post that goes on is counted.
+          if (!isOwner) {
+            const wait = people.takePost(me.id, clock.now(), MEMBER_POST_LIMITS);
+            if (wait !== undefined) { audit.record({ kind: "member.rate_limited", detail: me.id }, clock.now()); res.setHeader("retry-after", String(wait)); return send(res, 429, { error: "too many messages; try again later", code: "rate_limited" }); }
+          }
           if (store.conversation(id!)?.archived) return send(res, 409, { error: "this room is archived", code: "archived" });
           const r = store.append({
             // The sender comes from the session, never from the body; a member's message is stored tainted (the store forces it).
