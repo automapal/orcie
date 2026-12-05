@@ -71,13 +71,12 @@ export interface PostMessageBody {
   readonly clientMessageId: string;
   /** Top-level message number to reply to; a reply to a reply uses the same parent. */
   readonly parentSeq?: number;
-  /** Owner only: up to 10 uploads of this same conversation, each attached once (see files.ts). Accepted (and added to
-   * POST_MESSAGE_FIELDS) when the files server lands; until then a body with it is a 400. */
+  /** Owner only: up to 10 uploads of this same conversation, each attached once (see files.ts); otherwise 400 bad_attachment. */
   readonly attachmentIds?: readonly string[];
 }
 
 /** Fields a post body may carry. Anything else is a 400. */
-export const POST_MESSAGE_FIELDS: readonly string[] = ["text", "clientMessageId", "parentSeq"];
+export const POST_MESSAGE_FIELDS: readonly string[] = ["text", "clientMessageId", "parentSeq", "attachmentIds"];
 
 /** Names that must never appear in a post body, kept for clear error messages and tests. */
 export const FORBIDDEN_POST_FIELDS: readonly string[] = [
