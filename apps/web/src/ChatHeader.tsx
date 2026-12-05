@@ -10,7 +10,7 @@ import type { AgentStatus, ConversationView } from "./contract";
 export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string; readonly profile?: { readonly role: string }; readonly web?: boolean }
 
 // Conversation header (design §3): title, then a status line that says what the agents are doing.
-export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onEditMemberProfile, roomControls, agentMenu, onOpenSettings, browserButton, isOwner = false, providerOff }: {
+export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onEditMemberProfile, roomControls, agentMenu, onOpenSettings, browserButton, isOwner = false, providerOff, pairNames }: {
   conversation: ConversationView; agent?: HeaderAgent | undefined; working: boolean; workingNames?: readonly string[];
   /** Only the owner sees why a browser is off (it describes the host's set-up, and only the owner can act on it); members see the Browser tag. */
   isOwner?: boolean;
@@ -23,6 +23,8 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   /** Owner only: the name of the DM agent's AI provider when it isn't signed in here ("OpenAI"), from the providers list,
    * so the header says so before a turn is refused (owner's report: an OpenAI agent that never answered). */
   providerOff?: string | undefined;
+  /** Agent chats: the two agents' names, for both pictures and "Private chat between A and B" (commander's report). */
+  pairNames?: readonly string[] | undefined;
   /** Owner only (P0): opens Settings, where a signed-out provider is signed in again. */
   onOpenSettings?: (() => void) | undefined;
   /** Owner controls for a room (U2): the Agents checklist and the room menu. */
@@ -39,10 +41,13 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   let line: string;
   let dot = uiStatus(agent?.status);
   let signedOut = false;
+  const isPair = conversation.kind === "agent-pair";
+  const pair = isPair ? (pairNames && pairNames.length >= 2 ? pairNames : conversation.title.split(" & ")) : [];
   if (isRoom || !agent) {
     const n = members?.length ?? 0;
     line = working && workingNames.length > 0 ? `${workingNames.join(", ")} working` : working ? "Working…"
-      : isRoom ? `${n} ${n === 1 ? "member" : "members"}` : "";
+      : isRoom ? `${n} ${n === 1 ? "member" : "members"}`
+      : isPair && pair.length >= 2 ? `Private chat between ${pair.slice(0, -1).join(", ")} and ${pair[pair.length - 1]}` : "";
     dot = working ? "working" : "idle";
   } else if (dot === "browsing") {
     line = "Browsing…"; // D62: working, out on the web in its browser
@@ -63,7 +68,9 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   return (
     <header className="chat-header">
       {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}
-      {isRoom ? null : <Avatar name={agent?.name ?? conversation.title} />}
+      {isRoom ? null : isPair && pair.length >= 2
+        ? <span className="pair-avatars" data-testid="pair-avatars" aria-hidden="true"><Avatar name={pair[0]!} /><Avatar name={pair[1]!} /></span>
+        : <Avatar name={agent?.name ?? conversation.title} />}
       <div className="chat-heading">
         <h1 className="chat-title" data-testid="chat-title"><span className="chat-title-name">{isRoom ? `#${conversation.title}` : conversation.title}</span>
           {isRoom && (conversation as { archived?: boolean }).archived ? <span className="tag archived-tag" data-testid="room-archived">Archived</span> : null}
@@ -73,7 +80,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
           {!isRoom && (agent as { paused?: boolean } | undefined)?.paused ? <span className="tag paused-agent-tag" data-testid="agent-paused-tag" title="You paused this agent: nothing wakes it until you resume it">Paused</span> : null}
           {!isRoom && !(agent as { paused?: boolean } | undefined)?.paused && (agent as { overLimit?: string } | undefined)?.overLimit ? <span className="tag paused-agent-tag" data-testid="agent-limit-tag" title="It reached a daily limit: it continues at 00:00 UTC or when you raise the limit">Daily limit reached</span> : null}</h1>
         <p className="chat-status" data-testid="conversation-status">
-          {line ? <><StatusDot status={dot} /> <span data-testid={signedOut ? "provider-signed-out" : undefined}>{line}</span></> : null}
+          {line ? <>{isPair && !working ? null : <><StatusDot status={dot} /> </>}<span data-testid={signedOut ? "provider-signed-out" : isPair ? "pair-subtitle" : undefined}>{line}</span></> : null}
           {signedOut && onOpenSettings ? <> <button type="button" className="link" data-testid="provider-signed-out-settings" onClick={onOpenSettings}>{providerOff ? `Sign in to ${providerOff} in Settings` : "Sign in again in Settings"}</button></> : null}
           {role ? <><span className="sep" aria-hidden="true"> · </span><span className="agent-role" data-testid="agent-role">{role}</span></> : null}
           {model ? <><span className="sep" aria-hidden="true"> · </span><span className="agent-model" data-testid="agent-model">{model}</span></> : null}

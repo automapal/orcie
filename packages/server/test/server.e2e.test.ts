@@ -1225,7 +1225,7 @@ describe("conversation members and preview (web-ui design §8.5)", () => {
     await srv.idle();
     const before = await convOf(s, room.id);
     expect([...before.memberIds].sort()).toEqual(["echo", "pia"]);
-    expect(before.lastPreview).toBe((await lastTop(s, room.id)).text);
+    expect(before.lastPreview).toBe(previewOf((await lastTop(s, room.id)).text));
     await post(`/api/conversations/${room.id}/messages`, { text: "a reply only", clientMessageId: "pv3", parentSeq: p.message.seq }, s);
     await srv.idle();
     expect((await convOf(s, room.id)).lastPreview).toBe(before.lastPreview); // a reply never becomes the preview

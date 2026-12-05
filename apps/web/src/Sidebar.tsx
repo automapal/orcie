@@ -137,12 +137,15 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
   // loaded, a DM with no agent behind it moves to "Former agents", collapsed until opened (commander: the footer said 1 agent
   // while Agents listed 3).
   // An empty list moves nothing: there is always HR once there are agents, so an empty one means not known yet.
-  const isFormer = (c: ConversationView) => agentsLoaded && agents.length > 0 && c.kind === "owner-dm" && !byDm.has(c.id);
+  // An agent chat goes there too once either of its agents is gone (commander: "Asker & Teller" stayed under Agent chats).
+  const agentIds = new Set(agents.map((a) => a.id));
+  const isFormer = (c: ConversationView) => agentsLoaded && agents.length > 0 && (
+    (c.kind === "owner-dm" && !byDm.has(c.id)) || (c.kind === "agent-pair" && (c.memberIds ?? []).some((id) => !agentIds.has(id))));
   const former = shown.filter(isFormer);
   const sections: [string, string, readonly ConversationView[], { label: string; testId: string; onClick: () => void } | undefined][] = [
     ["section-rooms", "Rooms", shown.filter((c) => c.kind === "room"), onNewRoom ? { label: "Create a room", testId: "new-room", onClick: onNewRoom } : undefined],
     ["section-direct", "Agents", pinFirst(shown.filter((c) => c.kind === "owner-dm" && !isFormer(c)), hrDmId), onNewAgent ? { label: "Hire an agent", testId: "new-agent", onClick: onNewAgent } : undefined],
-    ["section-agent-chats", "Agent chats", shown.filter((c) => c.kind === "agent-pair"), undefined],
+    ["section-agent-chats", "Agent chats", shown.filter((c) => c.kind === "agent-pair" && !isFormer(c)), undefined],
     ...(former.length > 0 ? [["section-former", "Former agents", former, undefined] as [string, string, readonly ConversationView[], undefined]] : []),
   ];
   return (

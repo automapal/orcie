@@ -70,7 +70,7 @@ describe("images from another build are refused (lead on 0.0.37)", () => {
     expect(runtime.specs.get("ada")!.image).toBe("orcie-agent:1");
     expect(asked()).toBe(1);
   });
-  it("an older or unlabelled image starts nothing and says to run orcie setup; so does an older Codex or browser image", async () => {
+  it("an older or unlabelled agent image starts nothing and says to run orcie setup; so does an older Codex image", async () => {
     const old = withBuild({ "orcie-agent:1": "0.0.37+55f1450" });
     await expect(old.c.ensure("ada")).rejects.toThrow(/not from this Orcie; run `orcie setup`/);
     expect(old.runtime.specs.has("ada")).toBe(false);
@@ -79,9 +79,14 @@ describe("images from another build are refused (lead on 0.0.37)", () => {
     const codex = withBuild({ "orcie-agent:1": "0.0.38+abc1234", "orcie-agent-codex:1": "0.0.37+55f1450" });
     await codex.c.ensure("ada");
     await expect(codex.c.ensure("cody")).rejects.toThrow(/orcie-agent-codex:1 is not from this Orcie/);
+  });
+  it("an older browser image leaves only the browser off: the agent starts without it, and the browser's own start refuses", async () => {
     const browser = withBuild({ "orcie-agent:1": "0.0.38+abc1234", "orcie-browser:1": "0.0.37+55f1450" });
     browser.browserOn(true);
-    await expect(browser.c.ensure("ada")).rejects.toThrow(/orcie-browser:1 is not from this Orcie/);
-    expect(browser.runtime.specs.has("ada")).toBe(false);
+    await browser.c.ensure("ada");
+    expect(browser.runtime.specs.get("ada")!.image).toBe("orcie-agent:1");
+    expect(browser.runtime.specs.get("ada")!.browser).toBeUndefined();
+    (browser.runtime as unknown as { startBrowser: () => Promise<void> }).startBrowser = async () => {};
+    await expect(browser.c.startBrowser("ada")).rejects.toThrow(/orcie-browser:1 is not from this Orcie; run `orcie setup`/);
   });
 });
