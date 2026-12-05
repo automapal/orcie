@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Local CI, Docker and Codex jobs (D50): docker-decoy, hook-test, codex-gate, codex-image and release-package, as ci.yml ran
+# them, never skipped. Needs Docker; nothing else on this machine is used or changed.
+# Usage: ORCIE_DENY_PATTERNS=... tools/local-ci-docker.sh [<commit>]     (default HEAD)
+#
+# It tests the commit, not the working folder: the commit's files are copied into a throwaway volume. The jobs run in a Linux
+# runner (tools/ci-docker/Dockerfile) against a Docker engine of their own (docker-in-docker), so they never see or touch any
+# other container on this machine (the decoy test also refuses to run beside unlabelled orcie-* containers). Everything it
+# makes carries the label orcie.local-ci=<run> and is removed by that label at the end; nothing is kept between runs, and a
+# run stops at the start when the Docker disk has less than 12 GB free (ORCIE_LOCAL_CI_NEED_GB).
+# Nothing from this machine's home folder is mounted: the jobs get the commit's files (git archive into a fresh volume) and
+# the throwaway engine, never this machine's Docker socket.
+# The last line names the commit and the architecture the jobs ran on.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+fail() { echo "docker CI FAILED: $*" >&2; exit 1; }
+command -v docker >/dev/null && docker version --format '{{.Server.Version}}' >/dev/null 2>&1 || fail "Docker is not reachable"
+printf '%s\n' "${ORCIE_DENY_PATTERNS:-}" | grep -q '[^[:space:]]' || fail "ORCIE_DENY_PATTERNS is not set (or blank); release-package needs it"
+sha=$(git rev-parse --verify "${1:-HEAD}^{commit}") || fail "no such commit: ${1:-HEAD}"
+
+run="lci$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+label="orcie.local-ci=$run"
+dind="orcie-localci-dind-$run" runner="orcie-localci-runner-$run" vol="orcie-localci-work-$run" net="orcie-localci-net-$run"
+engvol="orcie-localci-engine-$run"
+# The run needs room on the Docker disk (installs, the Codex image, base images); it stops before filling an owner's disk.
+NEED_GB="${ORCIE_LOCAL_CI_NEED_GB:-12}"
+# Clean-up by this run's label only (lead's rule): no prune, nothing matched by name. If the label filter itself fails, stop.
+cleanup() {
+  local ids
+  ids=$(docker ps -aq --filter "label=$label") || { echo "docker CI: could not list containers by label; cleaning nothing" >&2; return; }
+  [ -z "$ids" ] || docker rm -f $ids >/dev/null 2>&1 || true
+  ids=$(docker network ls -q --filter "label=$label") && { [ -z "$ids" ] || docker network rm $ids >/dev/null 2>&1 || true; }
+  ids=$(docker volume ls -q --filter "label=$label") && { [ -z "$ids" ] || docker volume rm $ids >/dev/null 2>&1 || true; }
+  ids=$(docker image ls -q --filter "label=$label") && { [ -z "$ids" ] || docker image rm -f $ids >/dev/null 2>&1 || true; }
+}
+trap cleanup EXIT
+
+echo "docker CI: $sha (run $run)"
+docker build -q --label "$label" -t "orcie-localci-runner:$run" -f tools/ci-docker/Dockerfile tools/ci-docker >/dev/null
+docker network create --label "$label" "$net" >/dev/null
+docker volume create --label "$label" "$vol" >/dev/null
+# The jobs' engine keeps nothing between runs: its images and containers live in this run's own volume, removed at the end.
+docker volume create --label "$label" "$engvol" >/dev/null
+# The jobs' engine: its own containers, images and networks. /work is shared at the same path, so the jobs' bind mounts
+# (temp folders, the checkout) resolve the same in the engine as in the runner. Its image cache outlives the run.
+docker run -d --privileged --label "$label" --name "$dind" --network "$net" \
+  -v "$vol:/work" -v "$engvol:/var/lib/docker" -e DOCKER_TLS_CERTDIR= \
+  docker:29.5.2-dind --host=tcp://0.0.0.0:2375 >/dev/null
+# The runner shares the engine's network namespace: ports the jobs publish on 127.0.0.1 are reachable from the tests.
+docker run -d --label "$label" --name "$runner" --network "container:$dind" --cap-add SYS_PTRACE --security-opt seccomp=unconfined \
+  -v "$vol:/work" -e DOCKER_HOST=tcp://127.0.0.1:2375 -e ORCIE_DENY_PATTERNS \
+  "orcie-localci-runner:$run" sleep infinity >/dev/null
+for i in $(seq 60); do docker exec "$runner" docker version >/dev/null 2>&1 && break; [ "$i" = 60 ] && fail "the jobs' Docker engine did not start"; sleep 1; done
+# Free space on the disk that backs Docker's volumes (the same disk as this machine's own containers and images).
+free_kb=$(docker exec "$dind" df -Pk /var/lib/docker | awk 'NR==2 {print $4}')
+[ "${free_kb:-0}" -ge $((NEED_GB * 1024 * 1024)) ] || fail "only $((free_kb / 1024 / 1024)) GB free on the Docker disk; the run needs ${NEED_GB} GB. Nothing was cleaned: freeing space is the owner's call"
+docker exec -u 0 "$runner" sh -c 'mkdir -p /work/src /work/tmp && chown runner:runner /work /work/src /work/tmp'
+git archive "$sha" | docker exec -i "$runner" tar -x -C /work/src
+docker exec "$runner" orcie-ci-jobs 2>&1 | tee "${TMPDIR:-/tmp}/orcie-local-ci-docker.log"
+[ "${PIPESTATUS[0]}" -eq 0 ] || fail "a job failed (log: ${TMPDIR:-/tmp}/orcie-local-ci-docker.log)"
+arch=$(docker exec "$runner" uname -m)
+echo "docker CI passed ${sha} (${arch}: decoy, hook-test, codex-gate, codex-image, release-package)"
