@@ -115,5 +115,12 @@ describe("phone footer More menu", () => {
     expect(screen.getAllByTestId("more-theme-option").length).toBeGreaterThan(1);
     fireEvent.click(screen.getByTestId("more-sign-out"));
     expect(onSignOut).toHaveBeenCalled();
+    const more = screen.getByTestId("tools-more");
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByTestId("tools-more-menu")).toBeNull();
+    expect(document.activeElement).toBe(more);
   });
 });

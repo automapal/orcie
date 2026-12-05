@@ -214,17 +214,19 @@ function MoreTools({ onOpenReminders, onOpenAudit, onSetUpTwoFactor, onSignOut }
   const [themes, setThemes] = useState(false);
   const [current, setCurrent] = useState<ThemeId>(savedTheme);
   const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) { setThemes(false); return; }
     const close = (e: MouseEvent | TouchEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    // Esc closes the menu and puts focus back on ⋯, so a keyboard user is where they started.
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); button.current?.focus(); } };
     document.addEventListener("mousedown", close); document.addEventListener("touchstart", close); document.addEventListener("keydown", esc);
     return () => { document.removeEventListener("mousedown", close); document.removeEventListener("touchstart", close); document.removeEventListener("keydown", esc); };
   }, [open]);
   const pick = (f?: () => void) => () => { setOpen(false); f?.(); };
   return (
     <div className="more-wrap" ref={box}>
-      <button type="button" className={`icon-tool tool-more${onSetUpTwoFactor ? " attention" : ""}`} data-testid="tools-more" title="More" aria-label="More tools"
+      <button ref={button} type="button" className={`icon-tool tool-more${onSetUpTwoFactor ? " attention" : ""}`} data-testid="tools-more" title="More" aria-label="More tools"
         aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}><Icon name="more" /></button>
       {open ? (
         <div className="more-menu" role="menu" aria-label="More tools" data-testid="tools-more-menu">
