@@ -58,7 +58,7 @@ export interface Router {
    */
   recover(): void;
   /** Call for every stored message: decides who is woken, applies the loop guard. */
-  onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string }): void;
+  onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; addressable?: readonly string[] }): void;
   /** An agent posts into a conversation it takes part in (the send tool). */
   post(agentId: string, conversationId: string, text: string, tainted?: boolean): boolean;
   idle(): Promise<void>;
@@ -405,6 +405,12 @@ export function createRouter(d: RouterDeps): Router {
       const out = replyToPost(text, { asked, usedTools });
       // The turn's tool calls are tied to the reply it posted, so a client can show them under that message (L3).
       if (out) post(agentId, conversationId, out, ctx.tainted, agent, (seq) => { if (itemN > 0) d.activity?.attachReply(turnKey, seq); });
+      // Silent turn (owner's OpenAI agent): asked, no text, no tool work and no error. Say so instead of ending in silence.
+      // An exact NO_REPLY is the agent's choice and stays silent; a turn that did tool work may have answered elsewhere.
+      else if (asked && !usedTools && text.trim() === "") {
+        d.audit.record({ kind: "agent.empty_turn", agentId, conversationId, detail: "the turn ended with no answer and no error" }, d.clock.now());
+        notice(conversationId, `${agent.name} gave no answer. Send the message again or try later.`);
+      }
     } finally {
       browserRelease?.();
       if (rowKey) d.turns?.end(rowKey); // ended in this process: done, stopped, failed or cancelled; only a kill leaves the row
@@ -459,7 +465,7 @@ export function createRouter(d: RouterDeps): Router {
   /** Agent-pair chats whose last message was a send_message: who sent it, waiting for an answer. */
   const pairAsker = new Map<string, string>();
   /** `direct`: the agent sent it on purpose with send_message, not as the answer of its turn. */
-  function onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; direct?: boolean }) {
+  function onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; direct?: boolean; addressable?: readonly string[] }) {
     const kind = d.delivery.kind(conversationId);
     if (!kind || m.senderRole === "system" || d.control?.paused()) return;
     if (m.senderRole === "agent") {
@@ -480,8 +486,8 @@ export function createRouter(d: RouterDeps): Router {
       for (const x of members) if (x.id !== m.senderId) scheduler.wake(x.id, conversationId, m.direct === true || waiting === x.id);
       return;
     }
-    const t = wakeTargets({ ...m }, members);
-    const woken = [...t.woken], asked = new Set(t.asked);
+    const t = wakeTargets({ senderId: m.senderId, senderRole: m.senderRole, text: m.text }, members);
+    let woken = [...t.woken], asked = new Set(t.asked);
     if (kind === "room" && m.senderRole === "agent") {
       // Reply-to-asker (Test Room bug): an agent's post in a room wakes the agent that last asked it there, @ or not. One hop only:
       // the asker is not marked as asked back, so replies without @ never chain on their own (LOOP_LIMITS backstops @ chains).
@@ -495,6 +501,8 @@ export function createRouter(d: RouterDeps): Router {
         asked.add(asker);
       }
     }
+    // L2.3: a member may address only the agents the owner granted them. A message naming nobody wakes only those, never the whole room.
+    if (m.addressable) { const may = new Set(m.addressable); woken = woken.filter((id) => may.has(id)); asked = new Set([...asked].filter((id) => may.has(id))); }
     const isAsked = (id: string) => asked.has(id) || (kind === "owner-dm" && m.senderRole === "owner");
     // Sequential rooms (U2): a person's message is answered one agent at a time, in member order. Agent messages wake as usual.
     if (kind === "room" && m.senderRole !== "agent" && woken.length > 1 && d.delivery.replyMode(conversationId) === "sequential") {

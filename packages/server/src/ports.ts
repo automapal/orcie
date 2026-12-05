@@ -1,5 +1,5 @@
 import type { Ask } from "./domain/requests.js";
-import type { NoticeCode, ActivityEndReason, ActivityEntry, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent } from "@orcie/contract";
+import type { NoticeCode, ActivityEndReason, ActivityEntry, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent, SearchHit } from "@orcie/contract";
 
 export interface NewMessage {
   readonly conversationId: string;
@@ -94,6 +94,8 @@ export interface Store {
   conversations(): ConversationView[];
   conversation(id: string): ConversationView | undefined;
   messages(conversationId: string, q: { topOnly?: boolean; before?: number; limit?: number }): MessageView[] | undefined;
+  /** Message search (U9). `canSee` is the viewer's visibility check, applied to every candidate; `before` is the opaque cursor of the previous page. */
+  search(query: string, opts: { limit: number; before?: number; conversationId?: string; showTaint: boolean; canSee: (conversationId: string) => boolean }): { results: SearchHit[]; nextBefore?: string };
   thread(conversationId: string, seq: number): { parent: MessageView; replies: MessageView[] } | undefined;
   append(m: NewMessage): AppendResult;
   /** G5 files: the row only; the caller has already written the bytes. */

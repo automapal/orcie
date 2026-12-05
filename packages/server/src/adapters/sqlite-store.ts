@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import type { DatabaseSync as Db } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { fileUrl, previewOf, type ConversationView, type MessageView, type NoticeCode, type ThreadSummary } from "@orcie/contract";
+import { SEARCH_LIMITS, fileUrl, previewOf, type SearchHit, type ConversationView, type MessageView, type NoticeCode, type ThreadSummary } from "@orcie/contract";
 import type { AgentRow, AppendResult, Clock, NewMessage, Store } from "../ports.js";
 
 /** conversation-router EXTERNAL_PROVIDER: an external agent has no container, so no web or browser of its own. */
@@ -16,6 +16,27 @@ type MsgRow = {
   conversation_id: string; seq: number; sender_id: string; sender_name: string; sender_role: string;
   text: string; created_at: string; parent_seq: number | null; client_message_id: string | null; tainted?: number; notice_code?: string | null;
 };
+
+/** A plain-text window of at most SEARCH_LIMITS.snippetMax characters around the first matching word, and [start, end) offsets of
+ *  every matching word in it. The text is cut from the stored message and never turned into markup; the client shows it as text. */
+function snippetOf(text: string, words: readonly string[]): { snippet: string; marks: Array<[number, number]> } {
+  const lower = text.toLowerCase();
+  const wordRe = /[\p{L}\p{N}_]+/gu;
+  const hits: Array<[number, number]> = [];
+  for (let m = wordRe.exec(lower); m; m = wordRe.exec(lower)) {
+    const w = m[0], at = m.index;
+    words.forEach((q, i) => {
+      const lq = q.toLowerCase();
+      if (i === words.length - 1 ? w.startsWith(lq) : w === lq) hits.push([at, at + lq.length]);
+    });
+  }
+  const max = SEARCH_LIMITS.snippetMax;
+  const first = hits.length > 0 ? hits[0]![0] : 0;
+  const start = Math.max(0, Math.min(first - 60, text.length - max));
+  const snippet = text.slice(start, start + max);
+  const marks = hits.map(([a, b]) => [a - start, b - start] as [number, number]).filter(([a, b]) => a >= 0 && b <= snippet.length);
+  return { snippet, marks };
+}
 
 /** `seedEcho: false` (a real-provider setup, D33): no echo test agent; one left from an earlier fake setup is removed. */
 export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: string, opts: { seedEcho?: boolean } = {}): Store {
@@ -98,6 +119,15 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       try { db.exec("ROLLBACK"); } catch { /* already rolled back */ }
       throw e;
     }
+  }
+  // Message search (U9): an FTS5 index of every message text, kept in step by a trigger in the very transaction that writes the
+  // message, and filled once from the messages that already exist. Messages are never edited or deleted.
+  db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(text, workspace_id UNINDEXED, conversation_id UNINDEXED, seq UNINDEXED, tokenize='unicode61 remove_diacritics 2');
+    CREATE TRIGGER IF NOT EXISTS messages_fts_insert AFTER INSERT ON messages BEGIN
+      INSERT INTO messages_fts (rowid, text, workspace_id, conversation_id, seq) VALUES (new.rowid, new.text, new.workspace_id, new.conversation_id, new.seq);
+    END;`);
+  if ((db.prepare("SELECT COUNT(*) AS n FROM messages_fts").get() as { n: number }).n === 0) {
+    db.exec("INSERT INTO messages_fts (rowid, text, workspace_id, conversation_id, seq) SELECT rowid, text, workspace_id, conversation_id, seq FROM messages");
   }
   // Rooms made before U2 answer in parallel and are not archived.
   const convCols = (db.prepare("PRAGMA table_info(conversations)").all() as Array<{ name: string }>).map((c) => c.name);
@@ -322,6 +352,35 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
          ORDER BY seq DESC LIMIT ?`,
       ).all(...([workspaceId, cid, ...(opts.before ? [opts.before] : []), limit] as any[])) as MsgRow[];
       return rows.reverse().map((r) => view(r, counts(cid, r.seq)));
+    },
+    search(query, opts) {
+      // Words only: whatever the user typed is cut into letters and digits, each word is quoted, and the last one matches as a
+      // prefix. FTS operators, quotes and wildcards in the text have no meaning, so no query can widen what is searched.
+      const words = query.match(/[\p{L}\p{N}_]+/gu) ?? [];
+      if (words.length === 0) return { results: [] };
+      const match = words.map((w, i) => `"${w}"${i === words.length - 1 ? "*" : ""}`).join(" ");
+      const out: SearchHit[] = [], rids: number[] = [];
+      let cursor = opts.before ?? Number.MAX_SAFE_INTEGER, scanned = 0, more = false;
+      const sql = opts.conversationId
+        ? "SELECT m.rowid AS rid, m.* FROM messages_fts f JOIN messages m ON m.rowid = f.rowid WHERE messages_fts MATCH ? AND f.workspace_id=? AND f.conversation_id=? AND f.rowid < ? ORDER BY f.rowid DESC LIMIT 200"
+        : "SELECT m.rowid AS rid, m.* FROM messages_fts f JOIN messages m ON m.rowid = f.rowid WHERE messages_fts MATCH ? AND f.workspace_id=? AND f.rowid < ? ORDER BY f.rowid DESC LIMIT 200";
+      outer: while (scanned < 5000) {
+        const rows = (opts.conversationId ? q(sql).all(match, workspaceId, opts.conversationId, cursor) : q(sql).all(match, workspaceId, cursor)) as Array<MsgRow & { rid: number }>;
+        if (rows.length === 0) break;
+        for (const r of rows) {
+          scanned++; cursor = r.rid;
+          if (!opts.canSee(r.conversation_id)) continue;
+          if (out.length === opts.limit) { more = true; break outer; }
+          const { snippet, marks } = snippetOf(r.text, words);
+          out.push({
+            conversationId: r.conversation_id, seq: r.seq, ...(r.parent_seq !== null ? { parentSeq: r.parent_seq } : {}),
+            senderId: r.sender_id, senderName: r.sender_name, senderRole: r.sender_role as SearchHit["senderRole"], createdAt: r.created_at,
+            snippet, marks, ...(opts.showTaint && r.tainted ? { tainted: true as const } : {}),
+          }); rids.push(r.rid);
+        }
+      }
+      const last = rids[rids.length - 1];
+      return { results: out, ...(more && last !== undefined ? { nextBefore: String(last) } : {}) };
     },
     thread(cid, seq) {
       const p = q("SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=? AND parent_seq IS NULL").get(workspaceId, cid, seq) as MsgRow | undefined;

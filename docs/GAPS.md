@@ -12,10 +12,10 @@ and add the commit in the same push. Take the next open row in your own area wit
 |---|---|---|---|
 | Setup | One-command install, first-run setup, HR agent at start | done | commander |
 | Setup | Fleet: `status`, `up`, `down` | done | commander |
-| Setup | Fleet: `restart` that waits for idle agents, `logs`, `doctor`, `recreate` | missing | commander |
+| Setup | Fleet: `restart` that waits for idle agents, `logs`, `doctor`, `recreate` | partial (`restart [--now] [--wait=S]`, `logs [-n N] [-f]`, `doctor` in `cli/fleet.ts`, `fleet-cli.test.ts`; `recreate` still missing) | commander |
 | Setup | Autostart at login, watchdog | missing | commander |
 | Setup | A second isolated stack for trials and tests | partial (acceptance stack, by hand) | commander |
-| Agents | HR onboarding window: chat left, editable plan right, Hire | missing | automapal-frontend-dev |
+| Agents | HR onboarding window: chat left, editable plan right, Hire | partial (bd0ced0: HR's chat beside the editable plan, Send posts it to HR, which hires. Missing: HR filling the plan in itself, needs a server-side plan tool) | automapal-frontend-dev, automapal-backend-dev |
 | Agents | Profile: role, instructions, model, browser, resource limits, manager | done | - |
 | Agents | Profile: skills, starting memory, team | missing | automapal-frontend-dev, automapal-backend-dev |
 | Agents | Stop, restart, live model change, lay-off with confirm, archive | done | - |
@@ -23,12 +23,14 @@ and add the commit in the same push. Take the next open row in your own area wit
 | Tools | `remember`, `recall`, `read_room`, `send_message` (incl. `to`), `promise_*`, `remind_me`, `ask_owner`, vault | done | - |
 | Tools | `report_status` | missing | automapal-backend-dev |
 | Tools | `fetch_file`, `share_file` (D63) | missing | automapal-backend-dev |
-| Tools | `watch-video` | in progress | orcie-backend-dev |
+| Tools | `watch-video` | partial: script and tests done (`packages/agent/bin/watch-video`); no ffmpeg in the agent image yet (apt was +158 MB; a pinned static build is next), transcript waits on the Whisper size decision | orcie-backend-dev |
+| People | Public mode (L2.5): `__Host-` cookies, Host/Origin guard, relay-header client address | missing (after L2.3; the tunnel waits on the cloud setup) | orcie-backend-dev |
+| Security | Audit viewer gaps: refused-write rows (`vault.refused`), same 404 for members on every owner-only route | missing (after L2.3) | orcie-backend-dev |
 | Chat | Rooms, DMs, agent-to-agent chats | done | - |
 | Chat | Reply threads | done (ThreadPanel; `thread-panel.test.tsx`, `threads.spec.ts`) | - |
 | Chat | `@name` wakes, mention doesn't, reply wakes the asker, loop guard | done | - |
 | Chat | Per-conversation URLs | done (`/c/:id`, `routes.test.ts`, used by `ui-live.spec.ts`) | - |
-| Chat | Cmd/Ctrl+K search | done (quick switcher with message search, a hit opens at its message and thread; `quick-switch.test.tsx`, `u10.test.tsx`; no e2e yet) | - |
+| Chat | Cmd/Ctrl+K search | done (FTS5 index with an insert trigger, filled from existing messages; `GET /api/search`; `search.test.ts`, `search-ui.spec.ts` at 1280 and 390) | orcie-frontend-dev |
 | Chat | Typing indicators, live tool-activity bar | done | - |
 | Memory | Journal, long-term memory, private chat knows what was said elsewhere | done | - |
 | Browser | Live view, take control and hand back, floating window, screenshot fallback, browsing status | done | - |

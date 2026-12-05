@@ -22,10 +22,12 @@ RUN gcc -O2 -Wall -Wextra -Werror -o /exec-reaper /src/reaper.c
 FROM ${NODE_IMAGE}
 ARG CLAUDE_CODE_VERSION=2.1.335
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} && npm cache clean --force
+# ffmpeg is NOT in the image yet: Debian's package is +158 MB. watch-video says so and exits 1 until a small static build is added.
 WORKDIR /app
 COPY --from=build /src/packages/agent/package.json ./package.json
 COPY --from=build /src/packages/agent/dist ./dist
 COPY --from=reaper /exec-reaper /app/bin/exec-reaper
+COPY packages/agent/bin/watch-video /usr/local/bin/watch-video
 # The tool hooks (D37, D39) as managed settings: root-owned, so the agent cannot change them, and they apply even though the
 # CLI runs with --setting-sources "" (no user or project settings, which the agent could write).
 COPY packages/agent/managed-settings.json /etc/claude-code/managed-settings.json

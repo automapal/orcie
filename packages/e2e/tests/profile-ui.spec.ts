@@ -18,34 +18,39 @@ test.beforeAll(async () => { expect((await control("POST", "/api/test/clock", { 
 // Standing instructions are folded away in the editor (rarely needed); open the section before typing in it.
 const openInstructions = (page: Page) => page.getByTestId("profile-instructions-section").evaluate((d) => { (d as HTMLDetailsElement).open = true; });
 
-test("Hire: the wizard writes the request into HR's message box; nothing is hired until it is sent; 'Just talk to HR' pre-fills", async ({ page }) => {
+test("Hire opens the onboarding window: HR's chat beside the agent plan; Send posts the plan to HR, which does the hiring", async ({ page }) => {
   await signInAsOwner(page.request);
   await page.goto("/");
   const hr = (await agents(page)).find((x) => x.role === "hr")!;
   const before = (await agents(page)).length;
   await page.getByTestId("hire-top").click();
+  await expect(page).toHaveURL(new RegExp(`/c/${hr.dmId}$`));
+  await expect(page.getByTestId("hire-plan")).toBeVisible();
   await expect(page.getByTestId("hire-form")).toBeVisible();
   await expect(page.getByTestId("hire-submit")).toBeDisabled();
   await page.getByTestId("hire-name").fill("echo");
   await expect(page.getByTestId("hire-name-error")).toContainText("already has that name");
-  await page.getByTestId("hire-name").fill("Wizard Ada");
+  const name = `Wizard ${Math.random().toString(36).slice(2, 6)}`;
+  await page.getByTestId("hire-name").fill(name);
   await page.getByTestId("hire-role").fill("Backend engineer");
   await page.getByTestId("hire-purpose").fill("Keep the nightly build green.");
   await expect(page.getByTestId("hire-web-note")).toContainText("in its Profile after the hire");
-  await page.screenshot({ path: test.info().outputPath("hire-1280.png") });
+  await page.getByTestId("hire-preview").locator("summary").click();
+  await expect(page.getByTestId("hire-preview")).toContainText(`Please hire an agent named ${name}.`);
+  const vp = page.viewportSize()!;
+  if (vp.width >= 1000) {
+    // Side by side: HR's chat and its message box stay usable next to the plan.
+    const plan = (await page.getByTestId("hire-plan").boundingBox())!;
+    const chat = (await page.locator("main.chat").boundingBox())!;
+    expect(plan.x).toBeGreaterThanOrEqual(chat.x + chat.width - 1);
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+  }
+  await page.screenshot({ path: test.info().outputPath(`hire-plan-${vp.width}.png`) });
   await page.getByTestId("hire-submit").click();
-  await expect(page).toHaveURL(new RegExp(`/c/${hr.dmId}$`));
-  await expect(page.getByTestId("composer-input")).toHaveValue(/^Please hire an agent named Wizard Ada\.\nRole: Backend engineer\nWhat it is for: Keep the nightly build green\.\nSize: Standard · 2 CPUs, 4 GB$/);
-  expect((await agents(page)).length, "the wizard hires nothing itself").toBe(before);
-
-  await page.goto("/");
-  await page.getByTestId("new-agent").click();
-  await page.getByTestId("hire-skip").click();
-  await expect(page).toHaveURL(new RegExp(`/c/${hr.dmId}$`));
-  const box = page.getByTestId("composer-input");
-  await expect(box).toHaveValue("Please hire an agent named ");
-  await expect(box).toBeFocused();
-  await expect(page.getByTestId("agent-name")).toHaveCount(0);
+  await expect(page.getByTestId("hire-plan")).toHaveCount(0);
+  await expect(page.locator(".post", { hasText: `Please hire an agent named ${name}.` }).first()).toBeVisible();
+  expect((await agents(page)).filter((a) => a.name === name), "the form hires nothing itself").toHaveLength(0);
+  expect((await agents(page)).length).toBeGreaterThanOrEqual(before);
 });
 
 test("profile editor: counters count characters, over the limit blocks Save, and markup stays text", async ({ page }) => {

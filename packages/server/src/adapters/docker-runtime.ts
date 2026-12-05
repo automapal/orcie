@@ -124,12 +124,23 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
   /** Readiness waits in progress, by agent: removing or stopping the agent ends its wait at once. */
   const waits = new Map<string, AbortController>();
   const endWait = (agentId: string) => { waits.get(agentId)?.abort(); waits.delete(agentId); };
+  /** Agents with a stop or remove queued behind a start: a readiness wait that begins after it ends at once too. */
+  const stopping = new Map<string, number>();
+  const stopFor = async <T>(agentId: string, fn: () => Promise<T>): Promise<T> => {
+    stopping.set(agentId, (stopping.get(agentId) ?? 0) + 1);
+    endWait(agentId); // before the lock: a start waiting for readiness holds it
+    try { return await serial(`a:${agentId}`, fn); } finally {
+      const n = (stopping.get(agentId) ?? 1) - 1;
+      if (n > 0) stopping.set(agentId, n); else stopping.delete(agentId);
+    }
+  };
   /** Polls the new container's /health on its loopback port until it answers 200 with this run's id; one agent's wait only. */
   async function waitReady(agentId: string, port: number, runId: string) {
     const w = opts.waitReady!;
     const f = w.fetch ?? fetch;
     const ctrl = new AbortController();
     endWait(agentId);
+    if (stopping.has(agentId)) ctrl.abort();
     waits.set(agentId, ctrl);
     const until = Date.now() + (w.timeoutMs ?? AGENT_READY_MS);
     try {
@@ -149,6 +160,16 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     } finally { if (waits.get(agentId) === ctrl) waits.delete(agentId); }
   }
   const egressName = `automapal-orcie-${opts.workspaceId}-browser-egress`.toLowerCase();
+  // One Docker change at a time per key (commander, 14:44 restart: two calls raced on the egress `rm` and an agent `run` name).
+  // Keys nest in one order only, agent -> browser -> egress, so no two calls can wait on each other.
+  const chains = new Map<string, Promise<unknown>>();
+  function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const run = (chains.get(key) ?? Promise.resolve()).catch(() => undefined).then(fn);
+    const tail = run.catch(() => undefined);
+    chains.set(key, tail);
+    void tail.then(() => { if (chains.get(key) === tail) chains.delete(key); });
+    return run;
+  }
   const must = async (argv: string[]) => {
     const r = await exec(argv);
     if (r.code !== 0) throw new Error(`container runtime failed: ${argv[0]} (${r.stderr.trim().split("\n")[0] ?? ""})`);
@@ -247,7 +268,10 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     if (r.code === 0 && r.stdout.trim() !== opts.workspaceId) throw new Error("container runtime refused: a volume with this name is not ours (D34)");
     if (r.code !== 0) await must(["volume", "create", "--label", label, vol]);
   }
-  async function ensureBrowser(spec: Pick<ContainerSpec, "agentId" | "browser">, user: string, cpus: string) {
+  function ensureBrowser(spec: Pick<ContainerSpec, "agentId" | "browser">, user: string, cpus: string) {
+    return serial(`b:${spec.agentId}`, () => ensureBrowserNow(spec, user, cpus));
+  }
+  async function ensureBrowserNow(spec: Pick<ContainerSpec, "agentId" | "browser">, user: string, cpus: string) {
     const b = spec.browser!;
     if (!IMAGE_REF.test(b.image)) throw new Error("invalid browser image reference");
     if (!STORAGE_DIR.test(b.storageDir) || b.storageDir.split("/").includes("..")) throw new Error("invalid browser storage folder");
@@ -266,7 +290,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     const ni = await exec(["network", "inspect", "--format", `{{.Internal}} {{index .Labels "${WORKSPACE_LABEL}"}}`, net]);
     if (ni.code === 0 && ni.stdout.trim() !== `true ${opts.workspaceId}`) {
       if (!ni.stdout.trim().endsWith(` ${opts.workspaceId}`)) throw new Error("container runtime refused: a network with this name is not ours (D34)");
-      await exec(["network", "disconnect", "--force", net, egressName]);
+      await serial("egress", () => exec(["network", "disconnect", "--force", net, egressName]));
       await must(["network", "rm", net]);
     }
     if (ni.code !== 0 || ni.stdout.trim() !== `true ${opts.workspaceId}`) await must(["network", "create", "--internal", "--label", label, net]);
@@ -308,7 +332,10 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
    * network under the alias EGRESS_ALIAS. It runs the same image with `node /app/src/egress.mjs` and lets through only the
    * public internet. It holds nothing: no mount, no env, no storage.
    */
-  async function ensureEgress(image: string, user: string, net: string) {
+  function ensureEgress(image: string, user: string, net: string) {
+    return serial("egress", () => ensureEgressNow(image, user, net));
+  }
+  async function ensureEgressNow(image: string, user: string, net: string) {
     const l = await lookupName(egressName);
     if (l.kind === "foreign") throw new Error("container runtime refused: a container with this name is not ours (D34)");
     const want = (await exec(["image", "inspect", "--format", "{{.Id}}", image])).stdout.trim();
@@ -335,16 +362,18 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     return j.Config?.Labels?.[WORKSPACE_LABEL] === opts.workspaceId ? { kind: "ours", j } : { kind: "foreign" };
   }
   /** D62: the sidecar container only (removed, never paused); its socket volume, network and profile folder stay. */
-  async function removeSidecarOnly(agentId: string) {
+  function removeSidecarOnly(agentId: string) { return serial(`b:${agentId}`, () => removeSidecarOnlyNow(agentId)); }
+  async function removeSidecarOnlyNow(agentId: string) {
     const l = await lookup(agentId, "-browser");
     if (l.kind === "ours") await removeSidecar(l.j.Id ?? `${nameOf(agentId)}-browser`, l.j.Id);
   }
   /** Removes the sidecar, its network and its socket volume; the browser storage stays on disk. */
-  async function removeBrowserAll(agentId: string) {
+  function removeBrowserAll(agentId: string) { return serial(`b:${agentId}`, () => removeBrowserAllNow(agentId)); }
+  async function removeBrowserAllNow(agentId: string) {
     const base = nameOf(agentId);
     const l = await lookup(agentId, "-browser");
     if (l.kind === "ours") { forget(l.j.Id); await exec(["rm", "--force", `${base}-browser`]); }
-    if ((await lookupName(egressName)).kind === "ours") await exec(["network", "disconnect", "--force", `${base}-browser-net`, egressName]);
+    await serial("egress", async () => { if ((await lookupName(egressName)).kind === "ours") await exec(["network", "disconnect", "--force", `${base}-browser-net`, egressName]); });
     for (const [kind, n] of [["network", `${base}-browser-net`], ["volume", `${base}-browser-sock`]] as const) {
       const r = await exec([kind, "inspect", "--format", `{{index .Labels "${WORKSPACE_LABEL}"}}`, n]);
       if (r.code === 0 && r.stdout.trim() === opts.workspaceId) await exec([kind, "rm", n]);
@@ -393,7 +422,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       const v = r.code === 0 ? r.stdout.trim() : "";
       return v && v !== "<no value>" ? v : undefined;
     },
-    async ensure(spec: ContainerSpec) {
+    ensure(spec: ContainerSpec) { return serial(`a:${spec.agentId}`, async () => {
       const name = nameOf(spec.agentId);
       for (const k of Object.keys(spec.env)) if (!ENV_NAME.test(k)) throw new Error("invalid environment name");
       for (const v of Object.values(spec.env)) if (/[\r\n\0]/.test(v)) throw new Error("invalid environment value");
@@ -458,13 +487,14 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
         info = await inspect(spec.agentId);
       }
       return browserOff ? { ...info, browserOff } : info;
-    },
+    }); },
     async stop(agentId) {
-      endWait(agentId);
+      return stopFor(agentId, async () => {
       // The browser goes with its agent (paused, halted, laid off): no live Chromium with logged-in sites left running
       // (backend on 6709669). D62: removed, never paused; the next turn starts it again, and its profile stays on disk.
       await removeSidecarOnly(agentId);
       await must(["stop", await owned(agentId)]);
+      });
     },
     async stopAll() {
       // Selected by our label only (D34). Each is acted on by id, and the label is checked again on the id.
@@ -494,11 +524,12 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       return out;
     },
     async remove(agentId) {
-      endWait(agentId);
+      return stopFor(agentId, async () => {
       const l = await lookup(agentId);
       if (l.kind === "foreign") throw new Error("container runtime refused: a container with this name is not ours (D34)");
       if (l.kind === "ours") await exec(["rm", "--force", nameOf(agentId)]);
       await removeBrowserAll(agentId);
+      });
     },
     async stopBrowser(agentId) { await removeSidecarOnly(agentId); },
     async startBrowser(b) {
