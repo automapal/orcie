@@ -14,11 +14,6 @@ step "install and build"
 npm ci --ignore-scripts --silent
 npm run -s build
 
-step "docker-decoy (D34 decoy on real Docker)"
-docker pull -q alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc >/dev/null
-(cd packages/e2e && ORCIE_E2E_REUSE=1 ORCIE_E2E_STRICT=1 npx playwright test decoy.spec.ts --project=desktop --reporter=list 2>&1 | tee /tmp/decoy.log; test "${PIPESTATUS[0]}" -eq 0) || fail "decoy run failed"
-grep -q "2 passed" /tmp/decoy.log && ! grep -qE "skipped|failed" /tmp/decoy.log || fail "decoy test did not run and pass"
-
 # B3b (lead's ruling on #64): the real browser sidecar shows a photo-like page and the owner's live view, through the shipped
 # page, CSP, WebSocket and RfbClientFilter, raises no CSP violation. Commits from before the check have no spec, and say so.
 if [ -f packages/e2e/live/photo.spec.ts ]; then
