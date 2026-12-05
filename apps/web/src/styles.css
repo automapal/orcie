@@ -973,3 +973,16 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 
 /* D58(d)/D62: why an agent's browser can't be used right now, under the header's status line. */
 .chat-status.browser-note { color: var(--warn-fg, #8a5a00); font-size: 12px; margin-top: 2px; }
+
+/* D59: a pasted secret is drawn as discs (SecretInput); the field is never readable over a shoulder or in a screen share. */
+.secret-input.masked { -webkit-text-security: disc; }
+.secret-input { font: inherit; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; width: 100%; box-sizing: border-box; min-height: 44px; }
+.claude-signin { margin-top: 8px; }
+.claude-signin .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.notice.claude-banner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 8px 16px; padding: 8px 12px; border: 1px solid var(--warn, #e0a800); border-radius: 8px; background: color-mix(in srgb, var(--warn, #e0a800) 10%, transparent); font-size: 13px; font-style: normal; }
+.notice.claude-banner span { flex: 1 1 240px; }
+.phone-notice { display: none; }
+.phone-notice .notice.claude-banner { margin: 0 0 8px; color: var(--side-title, #fff); background: color-mix(in srgb, var(--warn, #e0a800) 18%, transparent); flex-wrap: nowrap; }
+.phone-notice .notice.claude-banner span { flex: 1 1 auto; line-height: 1.35; }
+.phone-notice .notice.claude-banner .gs-action { flex: none; width: auto; min-height: 44px; padding: 6px 14px; display: inline-flex; align-items: center; justify-content: center; }
+@media (max-width: 640px) { .phone-notice { display: block; } }

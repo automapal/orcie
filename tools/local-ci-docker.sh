@@ -2,7 +2,6 @@
 # Local CI, Docker and Codex jobs (D50): docker-decoy, browser-live (B3b), hook-test, codex-gate, codex-image and release-package, as ci.yml ran
 # them, never skipped. Needs Docker; nothing else on this machine is used or changed.
 # Usage: npm run ci:docker [-- <commit>]   or   tools/local-ci-docker.sh [<commit>]     (default HEAD)
-# ORCIE_DENY_PATTERNS is used when set (release-package content scan) and skipped otherwise (D50); the pass line says which.
 #
 # It tests the commit, not the working folder: the commit's files are copied into a throwaway volume. The jobs run in a Linux
 # runner (tools/ci-docker/Dockerfile) against a Docker engine of their own (docker-in-docker), so they never see or touch any
@@ -71,10 +70,8 @@ for i in $(seq 60); do docker exec "$dind" docker version >/dev/null 2>&1 && bre
 free_kb=$(docker exec "$dind" df -Pk /var/lib/docker | awk 'NR==2 {print $4}')
 [ "${free_kb:-0}" -ge $((NEED_GB * 1024 * 1024)) ] || fail "only $((free_kb / 1024 / 1024)) GB free on the Docker disk; the run needs ${NEED_GB} GB. Nothing was cleaned: freeing space is the owner's call"
 tar -C tools/ci-docker -c . | docker exec -i "$dind" docker build -q -t orcie-localci-runner - >/dev/null || fail "the runner image did not build"
-# The deny list goes by name only at both steps, never as a value on a command line, where `ps` would show it (QA on b3b3a6d).
-# Unset here, it's unset in the runner too.
-docker exec -e ORCIE_DENY_PATTERNS "$dind" docker run -d --name runner --network host --cap-add SYS_PTRACE --security-opt seccomp=unconfined \
-  -v /work:/work -e DOCKER_HOST=tcp://127.0.0.1:2375 -e ORCIE_DENY_PATTERNS orcie-localci-runner sleep infinity >/dev/null
+docker exec "$dind" docker run -d --name runner --network host --cap-add SYS_PTRACE --security-opt seccomp=unconfined \
+  -v /work:/work -e DOCKER_HOST=tcp://127.0.0.1:2375 orcie-localci-runner sleep infinity >/dev/null
 rx() { docker exec -i "$dind" docker exec "$@"; }   # a command in the runner, through the engine
 rx -u 0 runner sh -c 'mkdir -p /work/src /work/tmp && chown runner:runner /work /work/src /work/tmp'
 git archive "$sha" | rx -i runner tar -x -C /work/src
@@ -87,4 +84,4 @@ arch=$(rx runner uname -m)
 log="${TMPDIR:-/tmp}/orcie-local-ci-docker.log"; live=""; hostonly=""
 if grep -q "^browser-live: sidecar is unconfined, not orcie-browser; run on the host per D60$" "$log"; then hostonly=" (browser-live: host only)"
 elif grep -q "^==== browser-live (B3b" "$log"; then live=", browser-live"; fi
-echo "docker CI passed ${sha}$([ -z "${ORCIE_DENY_PATTERNS:-}" ] && echo " (no deny list)") (${arch}: decoy${live}, hook-test, codex-gate, codex-image, release-package)${hostonly}"
+echo "docker CI passed ${sha} (${arch}: decoy${live}, hook-test, codex-gate, codex-image, release-package)${hostonly}"

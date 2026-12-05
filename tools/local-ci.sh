@@ -1,6 +1,7 @@
 #!/bin/sh
 # Local CI (D50): the checks GitHub Actions used to run, on this machine, before a push.
-# Usage: npm run ci                  identity and content checks from origin/main to HEAD, clean install, build, typecheck,
+# Usage: npm run ci                  safety scan (secrets, invisible characters, personal paths, licenses) from origin/main
+#                                    to HEAD, clean install, build, typecheck,
 #                                    unit tests, codegen diff, Python conformance
 #        ORCIE_CI_E2E=1 npm run ci   also runs the Playwright suite, strict as the CI job was
 #        ORCIE_CI_DECOY_IN_DOCKER=1  with e2e: leaves out decoy.spec.ts only, for a machine where the decoy refuses to run
@@ -27,16 +28,20 @@ if ! ln -s "$$" "$lock" 2>/dev/null; then
 fi
 trap 'rm -f "$lock"' EXIT
 trap 'exit 130' INT TERM
-# No identity, deny-list or provenance gates (owner, 2026-12-05, D63): nothing clean-room holds a merge back.
-# One quick guard stays: no secret-shaped strings (API keys, tokens, private keys) in the commits since origin/main.
+# The clean-room gates (identity, provenance, deny list) are gone (owner, 2026-12-05, D64). The safety scan stays.
 sha=$(git rev-parse HEAD)
 git fetch -q origin main
 base=$(git merge-base origin/main HEAD)
+# ORCIE_CI_BASE=<sha> runs the safety scan from an older commit; ORCIE_CI_BASE=root scans the whole history.
+if [ "${ORCIE_CI_BASE:-}" = root ]; then
+  base=root   # the whole history, first commit included (the owner's pre-launch scan)
+elif [ -n "${ORCIE_CI_BASE:-}" ]; then
+  git merge-base --is-ancestor "$ORCIE_CI_BASE" HEAD 2>/dev/null || fail "ORCIE_CI_BASE is not an ancestor of HEAD"
+  base=$(git rev-parse "$ORCIE_CI_BASE")
+fi
 if [ "$base" != "$sha" ]; then
-  if git diff "$base" HEAD -- . ':(exclude)**/test/**' ':(exclude)**/tests/**' ':(exclude)**/*.test.*' ':(exclude)package-lock.json' \
-     | grep -E '^\+' | grep -nE 'sk-ant-[A-Za-z0-9_-]{20,}|sk-(proj-|svcacct-)?[A-Za-z0-9_-]{32,}|gh[pousr]_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----' >/dev/null; then
-    fail "a secret-shaped string (API key, token or private key) is in the commits since origin/main; remove it"
-  fi
+  [ "$base" = root ] || sh tools/check-identity.sh "$base" HEAD
+  bash tools/check-content.sh "$base" HEAD
 fi
 
 npm ci --ignore-scripts --silent
@@ -69,6 +74,7 @@ else
 fi
 
 tools/test-check-pass-lines.sh || fail "the pass-line check's own tests failed"
+tools/test-check-content.sh || fail "the content check's own tests failed"
 
 decoy_elsewhere=0
 if [ "${ORCIE_CI_E2E:-0}" = "1" ]; then
@@ -92,4 +98,4 @@ fi
 
 [ -z "$(git status --porcelain)" ] || fail "the run changed tracked files"
 [ "$(git rev-parse HEAD)" = "$sha" ] || fail "HEAD moved during the run (was $sha); nothing is proven for either commit"
-echo "local CI passed ${sha}$([ "${ORCIE_CI_E2E:-0}" = "1" ] && { [ "$decoy_elsewhere" = 1 ] && echo " (with e2e, decoy in docker)" || echo " (with e2e)"; })"
+echo "local CI passed ${sha}$([ -n "${ORCIE_CI_BASE:-}" ] && echo " (from ${base})")$([ "${ORCIE_CI_E2E:-0}" = "1" ] && { [ "$decoy_elsewhere" = 1 ] && echo " (with e2e, decoy in docker)" || echo " (with e2e)"; })"

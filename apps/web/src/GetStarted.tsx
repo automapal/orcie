@@ -5,6 +5,8 @@
 export interface GetStartedState {
   /** Undefined when the server did not say (two-factor not offered on this setup). */
   readonly twoFactorEnrolled: boolean | undefined;
+  /** Claude's sign-in (D59); undefined while unknown or when this Orcie doesn't offer Claude. */
+  readonly claudeSignedIn?: boolean | undefined;
   /** Agents other than HR. */
   readonly workers: number;
   readonly hasHr: boolean;
@@ -16,6 +18,7 @@ export interface GetStartedState {
 
 export interface GetStartedActions {
   readonly onSetUpTwoFactor?: (() => void) | undefined;
+  readonly onSignInClaude?: (() => void) | undefined;
   readonly onHire?: (() => void) | undefined;
   readonly onNewRoom?: (() => void) | undefined;
   readonly onOpenRoom?: (() => void) | undefined;
@@ -29,6 +32,10 @@ export function stepsFor(s: GetStartedState, a: GetStartedActions): Step[] {
   if (s.twoFactorEnrolled !== undefined) {
     steps.push({ id: "twofa", title: "Protect your account with two-factor", detail: "An authenticator app code on top of your sign-in link.",
       done: s.twoFactorEnrolled, action: a.onSetUpTwoFactor ? { label: "Set up two-factor", run: a.onSetUpTwoFactor } : undefined });
+  }
+  if (s.claudeSignedIn !== undefined) {
+    steps.push({ id: "claude", title: "Sign in to Claude", detail: "Your agents answer with your Claude plan. Until Claude is signed in, they can't reply.",
+      done: s.claudeSignedIn, action: a.onSignInClaude ? { label: "Sign in to Claude", run: a.onSignInClaude } : undefined });
   }
   steps.push({ id: "hire", title: "Hire your first agent", detail: s.hasHr ? "Tell HR what you need, for example \"a writer who drafts our blog posts\". HR picks a name and sets it up." : "Add an agent from the sidebar.",
     done: s.workers > 0, action: a.onHire ? { label: "Ask HR to hire", run: a.onHire } : undefined });

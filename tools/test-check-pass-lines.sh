@@ -46,7 +46,13 @@ if [ -n "$H" ] && git cat-file -e "$H:packages/e2e/live/photo.spec.ts" 2>/dev/nu
   expect 1 "commit with the live-view spec + docker line without browser-live" "$H" "$t/liveflag" "$t/livewithout"
   expect 0 "commit with the live-view spec + docker line ending (browser-live: host only) (D60)" "$H" "$t/liveflag" "$t/livehost"
   expect 1 "commit with the live-view spec + host-only tag not at the end" "$H" "$t/liveflag" "$t/livehostmid"
-  n=17
+  # New-form lines (D64): no "(no deny list)" (QA on #114).
+  put newlocal "local CI passed $H (with e2e, decoy in docker)"
+  put newhost "docker CI passed $H (aarch64: decoy, hook-test, codex-gate, codex-image, release-package) (browser-live: host only)"
+  put newlive "docker CI passed $H (aarch64: decoy, browser-live, hook-test, codex-gate, codex-image, release-package)"
+  expect 0 "new-form local + new-form docker line ending (browser-live: host only)" "$H" "$t/newlocal" "$t/newhost"
+  expect 0 "new-form local + new-form docker line with browser-live" "$H" "$t/newlocal" "$t/newlive"
+  n=19
 fi
 [ "$fails" = 0 ] && echo "check-pass-lines: $n cases passed"
 exit "$fails"

@@ -1012,16 +1012,20 @@ describe("web access over HTTP (agent-browser B1)", () => {
   });
 });
 
-describe("the agent's browser while it is held (browser-flag.ts)", () => {
-  it("is off in this build, refuses browser:true with 409 browser_unavailable, and gives a stored browser:true agent no browser", async () => {
-    expect(BROWSER_AVAILABLE).toBe(false);
-    expect(readFileSync(join(__dirname, "..", "src", "browser-flag.ts"), "utf8")).toContain("export const BROWSER_AVAILABLE = false;");
+describe("the agent's browser switch (browser-flag.ts)", () => {
+  it("is on in this build (step 2 on 54fc8d3 passed); main.ts never overrides it", () => {
+    // Turning it back off is its own reviewed one-line commit, like turning it on was.
+    expect(BROWSER_AVAILABLE).toBe(true);
+    expect(readFileSync(join(__dirname, "..", "src", "browser-flag.ts"), "utf8")).toContain("export const BROWSER_AVAILABLE = true;");
     expect(readFileSync(join(__dirname, "..", "src", "main.ts"), "utf8")).not.toContain("browserAvailable");
+  });
+
+  it("when held, refuses browser:true with 409 browser_unavailable, and gives a stored browser:true agent no browser", async () => {
     const d = dir + "-browser-held";
     const ensured: string[] = [];
     let browserFor: (id: string) => boolean = () => false;
     const containers = { useBrowser: (fn: (id: string) => boolean) => { browserFor = fn; }, useLimits: () => undefined, useProvider: () => undefined, ensure: async (id: string) => { ensured.push(id); } } as unknown as AgentContainers;
-    const s3 = await startServer({ port: 0, dataDir: d, testLogin: true, containers });
+    const s3 = await startServer({ port: 0, dataDir: d, testLogin: true, containers, browserAvailable: false });
     const tok = readFileSync(join(d, "service-token"), "utf8").trim();
     const l = await fetch(`${s3.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tok}` }, body: JSON.stringify({ as: "owner" }) });
     const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
