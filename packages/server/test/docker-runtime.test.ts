@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { BROWSER_LABEL, containerName, createDockerRuntime, ENV_LABEL, envLabel, loadEnvLabelKey, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
+import { BROWSER_LABEL, containerName, createDockerRuntime, ENV_LABEL, envLabel, loadEnvLabelKey, LOG_LIMIT, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import type { ContainerSpec } from "../src/ports.js";
 
@@ -76,6 +76,7 @@ describe("docker runtime", () => {
     expect(run.slice(-2)).toEqual(["--", "orcie-agent:1"]);
     expect(run).toEqual(expect.arrayContaining(["--pids-limit", "256", "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m"]));
     expect(run).not.toContain("--privileged");
+    expect(run.join(" ")).toContain(LOG_LIMIT.join(" ")); // capped log, so a noisy agent can't fill the host disk
     expect(run.join(" ")).not.toMatch(/tok-secret|oauth-secret/);
     expect(s.envFiles[0]!.mode).toBe(0o600);
     expect(s.envFiles[0]!.body).toContain("AGENT_TOKEN=tok-secret");
@@ -108,6 +109,7 @@ describe("docker runtime", () => {
     expect(eg).not.toContain("--publish");
     expect(calls).toContainEqual(["network", "connect", "--alias", "orcie-egress", `${base}-browser-net`, "automapal-orcie-default-browser-egress"]);
     const sc = runs.find((c) => c.includes("orcie-browser:1") && !c.includes("/app/src/egress.mjs"))!, agent = runs.find((c) => c.includes("orcie-agent:1"))!;
+    for (const r of [eg, sc, agent]) expect(r.join(" ")).toContain(LOG_LIMIT.join(" ")); // every container we start has a capped log
     expect(sc.filter((x, i) => sc[i - 1] === "--env")).toEqual(["ORCIE_EGRESS=orcie-egress:3128"]); // and nothing of the agent's
     expect(sc).toEqual(expect.arrayContaining(["--cap-drop", "ALL", "no-new-privileges", "seccomp=/opt/orcie/packages/browser/seccomp/chromium.json", "--read-only", "--network", `${base}-browser-net`, "--memory-swap", "2048m"]));
     expect(sc).not.toContain("--env-file");
@@ -289,6 +291,20 @@ describe("docker runtime: containers are ours only by label (D34)", () => {
     expect(ps).toEqual(["ps", "--filter", `label=${WORKSPACE_LABEL}=default`, "--format", "{{.ID}}"]);
     expect(ps.join(" ")).not.toMatch(/name=/);
     expect(s.calls.filter((c) => c[0] === "stop")).toEqual([["stop", "aaaaaaaaaaaa"]]);
+  });
+  it("removeWorkspace (uninstall) lists by our label only, rechecks each object's label, and removes only ours", async () => {
+    const labelOf: Record<string, string> = { aaaaaaaaaaaa: "default", bbbbbbbbbbbb: "other", netours: "default", netother: "other", volours: "default", volother: "" };
+    const s = script([(a) => {
+      if (a[0] === "ps") return { code: 0, stdout: "aaaaaaaaaaaa\nbbbbbbbbbbbb\n" };
+      if (a[0] === "network" && a[1] === "ls") return { code: 0, stdout: "netours\nnetother\n" };
+      if (a[0] === "volume" && a[1] === "ls") return { code: 0, stdout: "volours\nvolother\n" };
+      if (a[1] === "inspect") return { code: 0, stdout: `${labelOf[a.at(-1)!] ?? ""}\n` };
+      return { code: 0 };
+    }]);
+    const r = await createDockerRuntime({ workspaceId: "default", exec: s.exec }).removeWorkspace!();
+    expect(r).toEqual({ containers: 1, networks: 1, volumes: 1 });
+    expect(s.calls.filter((c) => c[0] === "rm" || c[1] === "rm")).toEqual([["rm", "--force", "aaaaaaaaaaaa"], ["network", "rm", "netours"], ["volume", "rm", "volours"]]);
+    for (const c of s.calls.filter((c) => c.includes("--filter"))) expect(c.join(" ")).toContain(`label=${WORKSPACE_LABEL}=default`);
   });
   it("no docker call in the runtime selects containers by name prefix", () => {
     const src = readFileSync(new URL("../src/adapters/docker-runtime.ts", import.meta.url), "utf8");

@@ -1,5 +1,5 @@
 // `./orcie setup | up | down | status | signin | provider`: the operator entry point. Thin wiring over ops.ts.
-import { saveOpenAIKey } from "../adapters/openai-provider.js";
+import { createDeviceSignIns, startChatGPTLogin } from "../adapters/chatgpt-login.js";
 import { execFileSync, spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -10,7 +10,8 @@ import { Writable } from "node:stream";
 import { createClaudeProvider } from "../adapters/claude-provider.js";
 import { createDockerRuntime } from "../adapters/docker-runtime.js";
 import { openFileCredentials } from "../adapters/file-credentials.js";
-import { down, imagesCommand, logFile, namespaceFor, printStatus, providerCommand, setup, up, validPort, type Deps } from "./ops.js";
+import { down, imagesCommand, logFile, namespaceFor, printStatus, providerCommand, setup, uninstall, up, validPort, type Deps } from "./ops.js";
+import { defaultKeyPath } from "../adapters/server-key.js";
 
 // The server always starts from this checkout, whatever folder the shell is in (spec 09.1).
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
@@ -63,6 +64,7 @@ const deps: Deps = {
   buildId: buildIdOf(root),
   root, prebuilt: existsSync(join(root, "RELEASE")), dataDir, workspaceId, credentials, runtime,
   log: (l) => console.log(l),
+  interactive: process.stdin.isTTY === true && process.stdout.isTTY === true,
   ask: async (q, fallback) => { const rl = createInterface({ input: process.stdin, output: process.stdout }); try { return (await rl.question(`${q} [${fallback}]: `)).trim() || fallback; } finally { rl.close(); } },
   confirm: async (q, fallback) => { const rl = createInterface({ input: process.stdin, output: process.stdout }); try { const a = (await rl.question(`${q} [${fallback ? "Y/n" : "y/N"}]: `)).trim().toLowerCase(); return a === "" ? fallback : a.startsWith("y"); } finally { rl.close(); } },
   run: (cmd, args, opts = {}) => new Promise((res) => {
@@ -100,9 +102,26 @@ const deps: Deps = {
   signal: (pid, sig) => { try { process.kill(pid, sig); } catch { /* already gone */ } },
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   nodeVersion: process.version,
-  signInOpenAI: async () => {
-    const r = await saveOpenAIKey(credentials, (await askHidden("Paste your OpenAI API key (sk-...), then press Enter (it is not shown): "))?.trim());
-    if (!r.ok) throw new Error(r.code === "bad_key" ? "OpenAI did not accept that API key (it starts with sk-)" : "OpenAI could not be reached; nothing was saved");
+  // Request #7, D49: the owner's ChatGPT account, by device code (any browser). The code goes only to this terminal.
+  // --browser: the callback flow, in a browser on this machine (for when OpenAI has turned sign-in by code off).
+  signInOpenAI: async (browser) => {
+    if (browser) {
+      const l = await startChatGPTLogin({ credentials });
+      console.log(`Sign in with your ChatGPT account in a browser on this computer (the link works for 10 minutes):\n${l.url}`);
+      if (process.platform === "darwin") spawn("open", [l.url], { stdio: "ignore", detached: true }).on("error", () => undefined).unref();
+      console.log("Waiting for the sign-in to finish (Ctrl-C to stop)...");
+      await l.done;
+      return;
+    }
+    let result: "done" | "expired" | "denied" | undefined;
+    const signIns = createDeviceSignIns({ credentials, onEvent: (k) => { if (k === "provider.signed_in") result = "done"; else if (k === "provider.signin_expired") result = "expired"; else if (k === "provider.signin_denied") result = "denied"; } });
+    const r = await signIns.start("cli");
+    if (!r.ok) throw new Error(r.code === "device_code_unavailable" ? "OpenAI has turned sign-in by code off; run `orcie provider signin openai --browser` instead" : "OpenAI could not be reached; nothing was saved");
+    console.log(`Sign in with your ChatGPT account, in any browser (a phone works too):\n  1. Open ${r.value.verificationUrl}\n  2. Enter this one-time code: ${r.value.userCode}  (it expires in 15 minutes)`);
+    console.log("Waiting for the sign-in to finish (Ctrl-C to stop)...");
+    while (result === undefined) { await new Promise((res) => setTimeout(res, 1000)); if (signIns.status(r.value.id, "cli") === "expired") result = "expired"; }
+    signIns.close();
+    if (result !== "done") throw new Error(result === "expired" ? "the code expired; run the sign-in again" : "OpenAI did not complete the sign-in; nothing was saved");
   },
   signInClaude: (paste) => createClaudeProvider({
     runtime, credentials, agentToken: () => undefined,
@@ -125,8 +144,10 @@ const run = async (): Promise<number> => {
     case "status": return printStatus(deps);
     case "provider": return providerCommand(deps, rest);
     case "images": return imagesCommand(deps, rest);
+    // ORCIE_SERVER_KEY given: there is no key file of ours to offer.
+    case "uninstall": return uninstall(deps, process.env["ORCIE_SERVER_KEY"] ? {} : { keyPath: defaultKeyPath() });
     default:
-      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | down | status | provider list|signin claude [--paste]|signin openai|remove claude|openai | images [list|prune]");
+      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | down | status | provider list|signin claude [--paste]|signin openai [--browser]|remove claude|openai | images [list|prune] | uninstall");
       return cmd === undefined || cmd === "help" ? 0 : 1;
   }
 };

@@ -552,6 +552,18 @@ export const RULES = {
         "disabled"
       ],
       "required": true
+    },
+    "features": {
+      "kind": "message",
+      "message": "orcie.v1.SessionFeatures"
+    }
+  },
+  "orcie.v1.SessionFeatures": {
+    "requests": {
+      "kind": "bool"
+    },
+    "files": {
+      "kind": "bool"
     }
   },
   "orcie.v1.TooManyAttempts": {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { ApiError, SignedOutError, type Api } from "./api";
+import { Api, ApiError, SignedOutError } from "./api";
 import { agentRole, formatResources, resourcesOf } from "./agentInfo";
 import { ChatHeader } from "./ChatHeader";
 import { ActivityRow } from "./ActivityRow";
@@ -98,6 +98,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   const [ownerPages, setOwnerPages] = useState(false);
   // U10: Attach shows once this server stores files (the route answers 501 until then).
   const [filesOk, setFilesOk] = useState(false);
+  const [requestsOk, setRequestsOk] = useState(false); // GET /api/session features.requests
   // U9: the Ctrl+K quick switcher. People are read when it opens (owner pages only).
   const [switchOpen, setSwitchOpen] = useState(false);
   const [externalOpen, setExternalOpen] = useState(false);
@@ -117,11 +118,11 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
     return () => window.clearInterval(t);
   }, [hasExternal]);
   useEffect(() => {
-    if (!isOwner || !ownerPages) return;
+    if (!isOwner || !ownerPages || !requestsOk) return;
     let live = true;
     Promise.resolve().then(() => api.requests({ state: "open" })).then((r) => { if (live) setNeedsCount(r.openCount); }).catch(() => undefined);
     return () => { live = false; };
-  }, [api, isOwner, ownerPages, state.needsResync]);
+  }, [api, isOwner, ownerPages, requestsOk, state.needsResync]);
 
   // U8: Pause all. Read once at load and after a resync; the owner-only `pause` event keeps it current.
   const [pause, setPause] = useState<{ paused: boolean; since?: string }>({ paused: false });
@@ -153,14 +154,15 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
     let live = true;
     (async () => {
       try {
-        await api.session();
+        const features = Api.features(await api.session());
         const list = await api.conversations();
         if (!live) return;
         outbox.current = new Outbox();
         setConversations(list);
         // Agent details (HR pin, resources) are nice to have; the app works without them.
         void loadAgents();
-        if (isOwner) { Promise.resolve().then(() => api.filesAvailable()).then((ok) => { if (live) setFilesOk(ok); }).catch(() => undefined); }
+        // Optional route groups: called only when the server says it serves them (no 501s, so no console errors).
+        setFilesOk(features.files); setRequestsOk(features.requests);
         if (isOwner) { Promise.resolve().then(() => api.people()).then(() => { if (live) setOwnerPages(true); }).catch(() => undefined); }
         if (isOwner) { Promise.resolve().then(() => api.pauseState()).then((p) => { if (live && !pauseEventSeen.current) setPause(p); }).catch(() => undefined); }
         setSignedOut(false);
@@ -594,7 +596,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
   return (
     <div className={`app${selected || page !== undefined || panel !== "none" || orgOpen || auditOpen || remindersOpen || needsOpen ? " has-selection" : ""}`}>
       <Sidebar conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen}
-        onOpenNeeds={isOwner && ownerPages ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount}
+        onOpenNeeds={isOwner && ownerPages && requestsOk ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount}
         onQuickSwitch={openSwitcher}
         onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
         pauseControl={isOwner && ownerPages ? <PauseButton paused={pause.paused} onPause={pauseAll} /> : undefined} />
@@ -614,8 +616,11 @@ export function App({ api, EventSourceImpl, pollMs = 5000, typingTimeoutMs = 100
         {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} actions={{ onSetUpTwoFactor, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
         {panel === "none" && location.kind === "reminders" && isOwner ? <RemindersPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} agentId={location.agentId}
           onPickAgent={(id) => { const loc = { kind: "reminders" as const, agentId: id }; window.history.replaceState({}, "", formatLocation(loc)); setLocation(loc); }} onSignedOut={goSignedOut} onBack={goHome} /> : null}
-        {panel === "none" && needsOpen && isOwner ? <NeedsPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} changes={state.needs?.changes ?? 0}
+        {panel === "none" && needsOpen && isOwner && requestsOk ? <NeedsPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} changes={state.needs?.changes ?? 0}
           onOpenConversation={openById} onSignedOut={goSignedOut} onBack={goHome} onCount={setNeedsCount} /> : null}
+        {panel === "none" && needsOpen && isOwner && ready && !requestsOk ? <section className="admin needs-page" aria-label="Needs you">
+          <h1 className="org-title"><button type="button" className="back" data-testid="back" onClick={goHome} aria-label="Back to conversations">‹</button>Needs you</h1>
+          <p className="admin-sub" data-testid="needs-off">Requests aren't on this Orcie yet.</p></section> : null}
         {panel === "none" && auditOpen && isOwner ? <AuditPage api={api} onSignedOut={goSignedOut} onOpenConversation={openById} onBack={goHome}
           agentName={(id) => allAgents.find((a) => a.id === id)?.name} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title}
           toolCalls={<ActivityFeed api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title}

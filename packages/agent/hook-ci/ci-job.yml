@@ -1,4 +1,4 @@
-# The D39 hook test job, now live in .github/workflows/ci.yml (hook-test). Kept here as the reference copy.
+# The D39 hook test job as GitHub ran it, kept as the reference copy. It now runs locally as hook-test in tools/ci-docker/jobs.sh (npm run ci:docker, D54).
   hook-test:
     name: D39 hook test (pinned CLI, fake API)
     runs-on: ubuntu-24.04

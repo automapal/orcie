@@ -9,16 +9,16 @@ const agent = (id: string): AgentView => ({ id, name: id, kind: "container", rol
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
 
 describe("create a room", () => {
-  it("adds none by default, sends the ticked agents, and sends a reply mode only when it isn't the default", async () => {
+  it("adds none by default, sends the ticked agents, and offers no reply mode (spec 01.4: rooms are parallel)", async () => {
     const onCreate = vi.fn(async () => undefined);
     render(<CreateRoomForm agents={[agent("ada"), agent("bo")]} onCreate={onCreate} onCancel={() => undefined} />);
+    expect(screen.queryByTestId("room-reply-mode")).toBeNull();
     fireEvent.change(screen.getByTestId("room-title"), { target: { value: "design" } });
     fireEvent.click(screen.getByTestId("room-create"));
     await waitFor(() => expect(onCreate).toHaveBeenLastCalledWith({ title: "design", agentIds: [] }));
     fireEvent.click(screen.getByLabelText("bo"));
-    fireEvent.change(screen.getByTestId("room-reply-mode"), { target: { value: "sequential" } });
     fireEvent.click(screen.getByTestId("room-create"));
-    await waitFor(() => expect(onCreate).toHaveBeenLastCalledWith({ title: "design", agentIds: ["bo"], replyMode: "sequential" }));
+    await waitFor(() => expect(onCreate).toHaveBeenLastCalledWith({ title: "design", agentIds: ["bo"] }));
   });
 });
 
@@ -40,17 +40,26 @@ describe("room controls", () => {
     fireEvent.click(screen.getByLabelText("ada"));
     expect(await screen.findByTestId("room-controls-error")).toHaveTextContent("can't do that yet");
   });
-  it("renames, sets the reply mode, and archives from the room menu", async () => {
+  it("renames and archives from the room menu, with no reply-mode choice in a parallel room", async () => {
     const onUpdate = vi.fn(async () => undefined);
     render(<RoomControls {...base} memberIds={[]} replyMode="parallel" onAdd={vi.fn()} onRemove={vi.fn()} onUpdate={onUpdate} />);
+    expect(screen.queryByTestId("reply-seg-sequential")).toBeNull();
     fireEvent.click(screen.getByTestId("room-menu"));
+    expect(screen.queryByTestId("reply-sequential")).toBeNull();
     fireEvent.change(screen.getByTestId("room-rename"), { target: { value: "  design-2 " } });
     fireEvent.submit(screen.getByTestId("room-rename").closest("form")!);
     await waitFor(() => expect(onUpdate).toHaveBeenCalledWith({ title: "design-2" }));
-    fireEvent.click(screen.getByTestId("reply-sequential"));
-    await waitFor(() => expect(onUpdate).toHaveBeenCalledWith({ replyMode: "sequential" }));
     fireEvent.click(screen.getByTestId("room-archive"));
     await waitFor(() => expect(onUpdate).toHaveBeenCalledWith({ archived: true }));
+  });
+});
+
+describe("a room that is already sequential", () => {
+  it("still shows the choice, so the owner can move it back to parallel", async () => {
+    const onUpdate = vi.fn(async () => undefined);
+    render(<RoomControls title="design" agents={[]} memberIds={[]} replyMode="sequential" onAdd={vi.fn()} onRemove={vi.fn()} onUpdate={onUpdate} />);
+    fireEvent.click(screen.getByTestId("reply-seg-parallel"));
+    await waitFor(() => expect(onUpdate).toHaveBeenCalledWith({ replyMode: "parallel" }));
   });
 });
 

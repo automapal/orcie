@@ -17,8 +17,9 @@ Usage: ./orcie <command>
   status                                        show what is running
   signin                                        print a fresh one-time sign-in link
   2fa-reset                                     lost phone: remove the owner's 2FA and sign out everywhere
-  provider list | signin claude [--paste] | signin openai | remove claude|openai
+  provider list | signin claude [--paste] | signin openai [--browser] | remove claude|openai
   images [list | prune]                         list Orcie's images; prune removes other builds' (never one in use)
+  uninstall                                     remove this install, step by step, asking before each (images, data, key)
   version                                       show which version this is
   help                                          this text
 USAGE
@@ -32,7 +33,7 @@ case "$cmd" in
     if [ -f RELEASE ]; then v=$(sed -n 1p RELEASE); c=$(sed -n 2p RELEASE); echo "orcie $v${c:+ (built from ${c:0:7})}"
     else echo "orcie dev ($(git rev-parse --short HEAD 2>/dev/null || echo unknown))"; fi
     exit 0 ;;
-  setup|up|down|status|signin|2fa-reset|provider|images) ;;
+  setup|up|down|status|signin|2fa-reset|provider|images|uninstall) ;;
   *) echo "orcie: unknown command '$cmd'" >&2; usage >&2; exit 2 ;;
 esac
 
@@ -50,7 +51,7 @@ if [ -f RELEASE ]; then
     esac
   fi
   export ORCIE_DATA_DIR
-  mkdir -p "$ORCIE_DATA_DIR"
+  [ "$cmd" = "uninstall" ] || mkdir -p "$ORCIE_DATA_DIR" # uninstall must not make the folder it may be asked to delete
 fi
 
 # Only setup and up install and build; a stale build after `git pull` is fixed by running either again.

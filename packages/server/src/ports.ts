@@ -200,7 +200,11 @@ export interface ProviderRegistry {
 /** Session table keyed by (workspace, agent, conversation); never shared across conversations (D22). */
 export interface SessionStore {
   /** `profileHash` is the hash of the profile frame the session was made under ("" for none). */
-  get(agentId: string, conversationId: string): { ref: SessionRef; taintFresh: boolean; profileHash: string } | undefined;
+  /**
+   * `taintFresh`: the session has held tainted text (04.5); stays set until the owner ends it, across restarts and ended sessions.
+   * `ref` is absent for an ended session kept only for its taint.
+   */
+  get(agentId: string, conversationId: string): { ref?: SessionRef; taintFresh: boolean; profileHash: string } | undefined;
   put(agentId: string, conversationId: string, ref: SessionRef, taintFresh: boolean, profileHash?: string): void;
   /** Ends one conversation's session (for example when an agent leaves a room). */
   end(agentId: string, conversationId: string): void;
@@ -270,6 +274,11 @@ export interface ContainerRuntime {
   remove(agentId: string): Promise<void>;
   /** Stops every container of this workspace (for `down`); returns how many were stopped. Storage stays. */
   stopAll(): Promise<number>;
+  /**
+   * `orcie uninstall`: removes every container, network and volume carrying this install's workspace label, by label only and
+   * checked again per object (D34). Files in the data folder are not touched here.
+   */
+  removeWorkspace?(): Promise<{ containers: number; networks: number; volumes: number }>;
   setLimits(agentId: string, limits: { cpus: number; memoryMb: number }): Promise<void>;
   /**
    * D48 migration: removes containers of an older namespace (`oldNamespace`, by its label) whose every mount is inside

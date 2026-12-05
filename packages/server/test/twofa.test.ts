@@ -69,6 +69,19 @@ async function enroll() {
   return { c, secret: e.json.secret as string, recovery: conf.json.recoveryCodes as string[] };
 }
 
+describe("GET /api/session features (frontend's start-up calls)", () => {
+  it("each flag is on exactly when its routes are served: off means the route answers 501", async () => {
+    const c = await login();
+    const f = (await c.session()).features as { requests: boolean; files: boolean };
+    expect(Object.keys(f).sort()).toEqual(["files", "requests"]);
+    const probes = { requests: "/api/requests?state=open", files: "/api/files/f_0000000000000000000000" } as const;
+    for (const [k, path] of Object.entries(probes)) {
+      const st = (await c.req("GET", path)).status;
+      expect({ k, served: st !== 501 }).toEqual({ k, served: f[k as keyof typeof f] });
+    }
+  });
+});
+
 describe("owner 2FA over HTTP (spec 04 section 2, scenarios 16 and 17)", () => {
   it("is not required before enrolling; enrolling returns a secret and an otpauth URI, and makes the key file mode 600", async () => {
     const c = await login();

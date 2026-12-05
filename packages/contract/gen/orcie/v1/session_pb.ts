@@ -11,7 +11,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file orcie/v1/session.proto.
  */
 export const file_orcie_v1_session: GenFile = /*@__PURE__*/
-  fileDesc("ChZvcmNpZS92MS9zZXNzaW9uLnByb3RvEghvcmNpZS52MSLXAgoLU2Vzc2lvbkJvZHkSMAoJcGVyc29uX2lkGAEgASgJQh2KtRgZEhVeW0EtWmEtejAtOV8tXXsxLDY0fSQgARIcCgxkaXNwbGF5X25hbWUYAiABKAlCBoq1GAIgARIrCgRyb2xlGAMgASgJQh2KtRgZCgVvd25lcgoGbWVtYmVyCgZ2aWV3ZXIgARIkChRzZWNvbmRfZmFjdG9yX3Bhc3NlZBgEIAEoCEIGirUYAiABEhoKCmNzcmZfdG9rZW4YBSABKAlCBoq1GAIgARImChZzZWNvbmRfZmFjdG9yX3JlcXVpcmVkGAYgASgIQgaKtRgCIAESJgoWc2Vjb25kX2ZhY3Rvcl9lbnJvbGxlZBgHIAEoCEIGirUYAiABEjkKDHBlcnNvbl9zdGF0ZRgIIAEoCUIjirUYHwoHcGVuZGluZwoIYXBwcm92ZWQKCGRpc2FibGVkIAEiWwoPVG9vTWFueUF0dGVtcHRzEigKBWVycm9yGAEgASgJQhmKtRgVChF0b29fbWFueV9hdHRlbXB0cyABEh4KC3JldHJ5X2FmdGVyGAIgASgNQgmKtRgFGIQHIAFiBnByb3RvMw", [file_orcie_v1_options]);
+  fileDesc("ChZvcmNpZS92MS9zZXNzaW9uLnByb3RvEghvcmNpZS52MSKEAwoLU2Vzc2lvbkJvZHkSMAoJcGVyc29uX2lkGAEgASgJQh2KtRgZEhVeW0EtWmEtejAtOV8tXXsxLDY0fSQgARIcCgxkaXNwbGF5X25hbWUYAiABKAlCBoq1GAIgARIrCgRyb2xlGAMgASgJQh2KtRgZCgVvd25lcgoGbWVtYmVyCgZ2aWV3ZXIgARIkChRzZWNvbmRfZmFjdG9yX3Bhc3NlZBgEIAEoCEIGirUYAiABEhoKCmNzcmZfdG9rZW4YBSABKAlCBoq1GAIgARImChZzZWNvbmRfZmFjdG9yX3JlcXVpcmVkGAYgASgIQgaKtRgCIAESJgoWc2Vjb25kX2ZhY3Rvcl9lbnJvbGxlZBgHIAEoCEIGirUYAiABEjkKDHBlcnNvbl9zdGF0ZRgIIAEoCUIjirUYHwoHcGVuZGluZwoIYXBwcm92ZWQKCGRpc2FibGVkIAESKwoIZmVhdHVyZXMYCSABKAsyGS5vcmNpZS52MS5TZXNzaW9uRmVhdHVyZXMiMgoPU2Vzc2lvbkZlYXR1cmVzEhAKCHJlcXVlc3RzGAEgASgIEg0KBWZpbGVzGAIgASgIIlsKD1Rvb01hbnlBdHRlbXB0cxIoCgVlcnJvchgBIAEoCUIZirUYFQoRdG9vX21hbnlfYXR0ZW1wdHMgARIeCgtyZXRyeV9hZnRlchgCIAEoDUIJirUYBRiEByABYgZwcm90bzM", [file_orcie_v1_options]);
 
 /**
  * GET /api/session: who am I. Callable before the second factor. A revoked, expired or unknown
@@ -71,6 +71,14 @@ export type SessionBody = Message<"orcie.v1.SessionBody"> & {
    * @generated from field: string person_state = 8;
    */
   personState: string;
+
+  /**
+   * Which optional route groups this server serves. The page calls a group's routes only when its flag
+   * is true; until then those routes answer 501. Absent means every flag is false (older servers).
+   *
+   * @generated from field: orcie.v1.SessionFeatures features = 9;
+   */
+  features?: SessionFeatures | undefined;
 };
 
 /**
@@ -131,6 +139,14 @@ export type SessionBodyJson = {
    * @generated from field: string person_state = 8;
    */
   personState?: string;
+
+  /**
+   * Which optional route groups this server serves. The page calls a group's routes only when its flag
+   * is true; until then those routes answer 501. Absent means every flag is false (older servers).
+   *
+   * @generated from field: orcie.v1.SessionFeatures features = 9;
+   */
+  features?: SessionFeaturesJson;
 };
 
 /**
@@ -139,6 +155,55 @@ export type SessionBodyJson = {
  */
 export const SessionBodySchema: GenMessage<SessionBody, {jsonType: SessionBodyJson}> = /*@__PURE__*/
   messageDesc(file_orcie_v1_session, 0);
+
+/**
+ * Route groups that land after the first release. Each flag turns true in the change that serves it.
+ *
+ * @generated from message orcie.v1.SessionFeatures
+ */
+export type SessionFeatures = Message<"orcie.v1.SessionFeatures"> & {
+  /**
+   * GET /api/requests and the needs bell (spec 06).
+   *
+   * @generated from field: bool requests = 1;
+   */
+  requests: boolean;
+
+  /**
+   * /api/files (spec 05).
+   *
+   * @generated from field: bool files = 2;
+   */
+  files: boolean;
+};
+
+/**
+ * Route groups that land after the first release. Each flag turns true in the change that serves it.
+ *
+ * @generated from message orcie.v1.SessionFeatures
+ */
+export type SessionFeaturesJson = {
+  /**
+   * GET /api/requests and the needs bell (spec 06).
+   *
+   * @generated from field: bool requests = 1;
+   */
+  requests?: boolean;
+
+  /**
+   * /api/files (spec 05).
+   *
+   * @generated from field: bool files = 2;
+   */
+  files?: boolean;
+};
+
+/**
+ * Describes the message orcie.v1.SessionFeatures.
+ * Use `create(SessionFeaturesSchema)` to create a new message.
+ */
+export const SessionFeaturesSchema: GenMessage<SessionFeatures, {jsonType: SessionFeaturesJson}> = /*@__PURE__*/
+  messageDesc(file_orcie_v1_session, 1);
 
 /**
  * Same body for every locked attempt, whichever scope tripped (spec 04 section 2).
@@ -185,5 +250,5 @@ export type TooManyAttemptsJson = {
  * Use `create(TooManyAttemptsSchema)` to create a new message.
  */
 export const TooManyAttemptsSchema: GenMessage<TooManyAttempts, {jsonType: TooManyAttemptsJson}> = /*@__PURE__*/
-  messageDesc(file_orcie_v1_session, 1);
+  messageDesc(file_orcie_v1_session, 2);
 

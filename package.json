@@ -17,7 +17,9 @@
     "up": "node --no-warnings packages/server/dist/cli/orcie.js up",
     "down": "node --no-warnings packages/server/dist/cli/orcie.js down",
     "status": "node --no-warnings packages/server/dist/cli/orcie.js status",
-    "provider": "node --no-warnings packages/server/dist/cli/orcie.js provider"
+    "provider": "node --no-warnings packages/server/dist/cli/orcie.js provider",
+    "ci": "sh tools/local-ci.sh",
+    "ci:docker": "bash tools/local-ci-docker.sh"
   },
   "devDependencies": {
     "typescript": "^5.6.0",
