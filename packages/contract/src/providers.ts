@@ -66,7 +66,7 @@ export type ProviderRefusal = "model_not_for_provider" | "provider_fixed" | "pro
  *   tab, so the owner isn't locked out by 409 until the code expires); 404 if this session has none. Never another session's.
  * DELETE /api/providers/:id -> 204 signs out: the sign-in is deleted; agents keep their records, and their turns are refused
  *   until the owner signs in again.
- * PUT /api/providers/:id: no provider takes an API key; refused with `sign_in_with_chatgpt`.
+ * PUT /api/providers/:id: OpenAI takes no API key; refused with `sign_in_with_chatgpt`. Claude: see the pasted token below (D59).
  * The tokens stay on the server (CredentialStore, mode 0600) and are never returned, logged, audited or sent to a container.
  * Audited: provider.signin_started, then provider.signed_in, provider.signin_expired or provider.signin_denied; provider.signed_out.
  *
@@ -82,4 +82,33 @@ export type ProviderRefusal = "model_not_for_provider" | "provider_fixed" | "pro
  */
 export interface DeviceSignInStart { readonly id: string; readonly verificationUrl: string; readonly userCode: string; readonly expiresAt: string }
 export type DeviceSignInStatus = "waiting" | "done" | "expired" | "denied";
-export type ProviderCredentialRefusal = "provider_unknown" | "sign_in_not_here" | "sign_in_with_chatgpt" | "2fa_required" | "signin_in_progress" | "device_code_unavailable" | "provider_unreachable";
+export type ProviderCredentialRefusal = "provider_unknown" | "sign_in_not_here" | "sign_in_with_chatgpt" | "2fa_required" | "signin_in_progress" | "device_code_unavailable" | "provider_unreachable" | "token_invalid" | "bad_request";
+
+/**
+ * Claude sign-in by pasted token (D59 step 1). The owner runs `claude setup-token` on any computer and pastes what it prints.
+ *
+ * PUT /api/providers/claude with exactly `{ "token": string }` -> 204, no body; nothing about the token ever comes back. The new
+ *   token is used on each agent's next turn, with no restart: agents shown as `provider_signed_out` clear at once (a status event).
+ * DELETE /api/providers/claude -> 204 signs out.
+ * Both: owner only (session, CSRF) and two-step sign-in set up and passed (403 `2fa_required`). The terminal command
+ *   `orcie provider signin claude` stays for owners without two-step sign-in.
+ * Refusals (`code`, none ever repeating the input): 403 `2fa_required`; 400 `token_invalid` (fails the check below);
+ *   400 `bad_request` (any other field, not JSON, or a raw body over CLAUDE_TOKEN_BODY_MAX bytes, refused before cleaning);
+ *   404 `provider_unknown`.
+ * Audited: `provider.signed_in` / `provider.signin_failed` / `provider.signed_out`, with the provider id only.
+ *
+ * Page, server and CLI check the same way: `normalizeClaudeToken`, then CLAUDE_TOKEN_PATTERN. Only subscription (`oat`) tokens:
+ * an API key (`sk-ant-api…`) is refused, so billing never moves from the subscription to an API account without a choice.
+ */
+export const CLAUDE_TOKEN_PATTERN = /^sk-ant-oat\d{2}-[A-Za-z0-9_-]{20,}$/;
+export const CLAUDE_TOKEN_MAX = 2000;
+export const CLAUDE_TOKEN_BODY_MAX = 8192;
+
+/** Removes ASCII whitespace anywhere (a trailing newline, a terminal's line wraps). Nothing else is changed or "fixed". */
+export const normalizeClaudeToken = (s: string): string => s.replace(/[ \t\r\n\f\v]+/g, "");
+
+/** True when the cleaned value is a Claude subscription token as `claude setup-token` prints it. */
+export const isClaudeToken = (cleaned: string): boolean => cleaned.length <= CLAUDE_TOKEN_MAX && CLAUDE_TOKEN_PATTERN.test(cleaned);
+
+/** The fixed text for `token_invalid`: says what's expected, never what was sent. */
+export const CLAUDE_TOKEN_HINT = "Paste the token that `claude setup-token` printed (it starts with sk-ant-oat).";
