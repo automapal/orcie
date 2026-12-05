@@ -47,7 +47,27 @@ describe("2FA api", () => {
     await api.session();
     expect(await api.twoFactorVerify({ code: "123456" }).catch((x) => x)).toMatchObject({ status: 429, code: "too_many_attempts" });
   });
-  it("keeps codes with digits such as 2fa_required, and tells listeners on a 403 2fa_required", async () => {
+  it("a route's own 2fa_required (browser, vault, provider writes) is the caller's to show: no listener, no session re-read", async () => {
+    const f = routedFetch({
+      "GET /api/session": () => json(sess()),
+      "POST /api/agents/a_1/browser/take": () => json({ error: "turn on two-step sign-in to control the browser", code: "2fa_required" }, 403),
+    });
+    const api = new Api({ fetch: f as unknown as typeof fetch });
+    await api.session();
+    const cb = vi.fn();
+    api.onSecondFactorRequired(cb);
+    expect(await api.browserTake("a_1").catch((x) => x)).toMatchObject({ status: 403, code: "2fa_required" });
+    expect(cb).not.toHaveBeenCalled();
+  });
+  it("the global gate's pending tells listeners too", async () => {
+    const f = routedFetch({ "GET /api/conversations": () => json({ error: "pending" }, 403) });
+    const api = new Api({ fetch: f as unknown as typeof fetch });
+    const cb = vi.fn();
+    api.onSecondFactorRequired(cb);
+    await api.conversations().catch(() => undefined);
+    expect(cb).toHaveBeenCalledTimes(1);
+  });
+  it("keeps codes with digits such as 2fa_required, and tells listeners on the global gate's 403 2fa_required", async () => {
     const f = routedFetch({ "GET /api/conversations": () => json({ error: "2fa_required" }, 403) });
     const api = new Api({ fetch: f as unknown as typeof fetch });
     const cb = vi.fn();
@@ -158,7 +178,7 @@ describe("Root", () => {
     let required = false;
     const f = routedFetch({
       "GET /api/session": () => json(sess({ secondFactorRequired: required, secondFactorEnrolled: required, secondFactorPassed: !required })),
-      "GET /api/conversations": () => (required ? json({ code: "2fa_required" }, 403) : json({ conversations: [] })),
+      "GET /api/conversations": () => (required ? json({ error: "2fa_required" }, 403) : json({ conversations: [] })), // the global gate's body
       "GET /api/agents": () => json({ agents: [] }),
       "GET /api/2fa": () => json({ recoveryCodesLeft: 0 }),
     });
@@ -171,6 +191,26 @@ describe("Root", () => {
     required = true;
     await act(async () => { await api.conversations().catch(() => undefined); });
     expect(await screen.findByTestId("twofa-verify")).toBeInTheDocument();
+  });
+  it("a refused write for an owner without 2FA keeps Root in the app and does not re-read the session", async () => {
+    let sessions = 0;
+    const f = routedFetch({
+      "GET /api/session": () => { sessions++; return json(sess({ secondFactorRequired: false, secondFactorEnrolled: false, secondFactorPassed: true })); },
+      "GET /api/conversations": () => json({ conversations: [] }),
+      "GET /api/agents": () => json({ agents: [] }),
+      "GET /api/2fa": () => json({ recoveryCodesLeft: 0 }),
+      "POST /api/agents/a_1/browser/take": () => json({ error: "turn on two-step sign-in to control the browser", code: "2fa_required" }, 403),
+    });
+    const api = new Api({ fetch: f as unknown as typeof fetch });
+    render(<Root api={api} EventSourceImpl={ES as never} pollMs={0} />);
+    await screen.findByTestId("conversation-list");
+    const before = sessions;
+    await act(async () => { await api.browserTake("a_1").catch(() => undefined); });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sessions).toBe(before);
+    expect(screen.getByTestId("conversation-list")).toBeInTheDocument();
+    expect(screen.queryByTestId("twofa-verify")).toBeNull();
+    expect(screen.queryByTestId("twofa-enroll")).toBeNull();
   });
 });
 
