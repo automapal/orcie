@@ -122,7 +122,7 @@ describe("turn text", () => {
 });
 
 // ---------- router over real storage with a scripted provider ----------
-type Ctx = { agentId: string; prompt: string; session: SessionRef | undefined; system?: string | undefined; web?: boolean | undefined };
+type Ctx = { agentId: string; prompt: string; session: SessionRef | undefined; system?: string | undefined; web?: boolean | undefined; webNow?: (() => boolean) | undefined };
 type Scripted = { text: string; tools: Array<[string, unknown]>; stream?: string[]; failAfter?: boolean; web?: Array<[string, string?]>; after?: Array<[string, unknown]> };
 type Script = (c: Ctx) => string | Scripted | Error | Promise<string | Scripted | Error>;
 
@@ -140,8 +140,8 @@ beforeEach(() => {
   let sessionN = 0;
   const provider: AiProvider = {
     id: "scripted", signIn: async () => {}, checkLogin: async () => providerLogin,
-    runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; system?: string; web?: boolean }) {
-      const ctx = { agentId: input.agentId, prompt: input.prompt, session: input.sessionRef, system: input.system, web: input.web };
+    runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; system?: string; web?: boolean; webNow?: () => boolean }) {
+      const ctx = { agentId: input.agentId, prompt: input.prompt, session: input.sessionRef, system: input.system, web: input.web, webNow: input.webNow };
       calls.push(ctx);
       const session: SessionRef = input.sessionRef ?? { providerId: "scripted", value: `s${++sessionN}` };
       return {
@@ -623,6 +623,9 @@ describe("web access taints the rest of the turn (agent-browser B1)", () => {
     script = () => ({ text: "x", tools: [], after: [["remember", { text: "fine" }]] });
     owner(ada.dmId, "hi"); await router.idle();
     expect(calls[0]!.web).toBe(false);
+    expect(calls[0]!.webNow!(), "D46: the live web setting").toBe(false);
+    store.updateProfile(ada.id, {}, true);
+    expect(calls[0]!.webNow!(), "read live: switching web on shows at once").toBe(true);
     expect(toolOut).toEqual(["remember:ok:saved"]);
   });
 });

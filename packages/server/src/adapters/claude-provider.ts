@@ -105,8 +105,8 @@ export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
             const signal = AbortSignal.any([abort.signal, ac.signal]);
             void proxyModelCall({
               fetch: doFetch, base, agentToken: token, agentId: input.agentId, hiredModel: input.model, limiter,
-              // D46: web search exactly when the CLI's WebSearch is allowed: the turn has web on (5165349; taint does not apply).
-              webAllowed: () => input.web === true,
+              // D46: web search exactly when the agent's web setting is on, read on each call (5165349; taint does not apply).
+              webAllowed: () => (input.webNow ? input.webNow() : input.web === true),
               credential: () => opts.credentials.get("provider", CLAUDE_PROVIDER_ID),
               ...(opts.modelUpstream ? { upstream: opts.modelUpstream } : {}),
               ...(opts.modelAudit ? { audit: opts.modelAudit } : {}),

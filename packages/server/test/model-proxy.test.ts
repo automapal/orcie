@@ -58,12 +58,12 @@ async function agentWith(calls: Array<Call | Call[]>, opts: { onFirstChunk?: (i:
   return { port: svcPort, got };
 }
 
-async function turnThrough(agentPort: number, upstream: string, audit: string[] = [], signal?: AbortSignal, web = false) {
+async function turnThrough(agentPort: number, upstream: string, audit: string[] = [], signal?: AbortSignal, web = false, webNow?: () => boolean) {
   const credentials = openFileCredentials(mkdtempSync(join(tmpdir(), "orcie-d46-")), "default");
   credentials.put("provider", "claude", OAUTH);
   const runtime = { inspect: async () => ({ state: "running", hostPort: agentPort }) } as unknown as ContainerRuntime;
   const provider = createClaudeProvider({ runtime, credentials, agentToken: () => AGENT_TOKEN, modelUpstream: upstream, modelAudit: (a, d) => audit.push(`${a}: ${d}`) });
-  try { for await (const _ of provider.runTurn({ agentId: "alice", prompt: "p", model: "sonnet", web, ...(signal ? { signal } : {}) } as never)) { /* drain */ } } catch { /* a stopped turn */ }
+  try { for await (const _ of provider.runTurn({ agentId: "alice", prompt: "p", model: "sonnet", web, ...(webNow ? { webNow } : {}), ...(signal ? { signal } : {}) } as never)) { /* drain */ } } catch { /* a stopped turn */ }
   return audit;
 }
 
@@ -164,6 +164,19 @@ describe("D46 model tunnel, end to end", () => {
     await turnThrough(agent.port, up.url);
     expect(agent.got.map((g) => g.status)).toEqual([403, 403]);
     expect(up.seen).toHaveLength(0);
+  });
+  it("the web setting is read on each call: switched off mid-turn, the next search is refused", async () => {
+    const up = await fakeAnthropic(() => ({ status: 200, body: "{}" }));
+    const ws = MSG({ tools: [{ type: "web_search_20250305", name: "web_search" }] });
+    let webOn = true;
+    const agent = await agentWith([{ path: "/v1/messages", body: ws }, { path: "/v1/messages", body: ws }]);
+    const orig = up.seen.push.bind(up.seen); up.seen.push = (...x) => { webOn = false; return orig(...x); }; // the owner switches web off after the first
+    await turnThrough(agent.port, up.url, [], undefined, true, () => webOn);
+    expect(agent.got.map((g) => g.status)).toEqual([200, 403]);
+  });
+  it("a search result echoed back in history is allowed", () => {
+    const b = new TextEncoder().encode(MSG({ messages: [{ role: "assistant", content: [{ type: "server_tool_use", id: "s", name: "web_search", input: {} }, { type: "web_search_tool_result", tool_use_id: "s", content: [{ type: "web_search_result", url: "https://example.com", title: "t", encrypted_content: "x" }] }] }] })).buffer as ArrayBuffer;
+    expect(bodyRefusal("sonnet", b, true)).toBeUndefined();
   });
   it("two calls in flight in one turn each get their own answer", async () => {
     const up = await fakeAnthropic((r, res) => { const tag = JSON.parse(r.body).metadata.user_id as string; setTimeout(() => { res.writeHead(200, { "content-type": "text/event-stream" }); res.write(`data: ${tag}-1\n\n`); setTimeout(() => res.end(`data: ${tag}-2\n\n`), 50); }, tag === "a" ? 150 : 10); return "handled"; });

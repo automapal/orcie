@@ -234,6 +234,8 @@ export function createRouter(d: RouterDeps): Router {
       try {
         const turn = found.provider.runTurn({
           agentId, sessionRef: prior?.ref, prompt, model: agent.model, signal: abort.signal, ...(system ? { system } : {}), web: agent.web, browser: browserOn,
+          // D46: the agent's web setting as it is now, read on each model call, so switching web off mid-turn applies at once.
+          webNow: () => d.store.agent(agentId)?.web === true,
           ...(handler ? {
             onToolCall: async (n: string, a: unknown) => {
               usedTools = true;

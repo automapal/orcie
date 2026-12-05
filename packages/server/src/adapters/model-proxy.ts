@@ -48,7 +48,7 @@ export const CLIENT_BETAS: readonly string[] = ["advanced-tool-use-2025-11-20", 
  * search's own blocks, and a PDF or text document. Sources are base64 or text only: a `url` (or `file`) source would make
  * Anthropic fetch it from its own side, past egress and /decide (QA on 5c82bfe).
  */
-export const BLOCK_TYPES: readonly string[] = ["text", "image", "document", "tool_use", "tool_result", "thinking", "redacted_thinking", "server_tool_use", "web_search_tool_result"];
+export const BLOCK_TYPES: readonly string[] = ["text", "image", "document", "tool_use", "tool_result", "thinking", "redacted_thinking", "server_tool_use", "web_search_tool_result", "web_search_result"];
 export const SOURCE_TYPES: readonly string[] = ["base64", "text"];
 const MAX_DEPTH = 32;
 
@@ -152,7 +152,7 @@ export interface ModelProxyDeps {
   agentId: string;
   /** The model the agent was hired with, for the model lock. */
   hiredModel: string;
-  /** Whether web search may run: the turn has web on, as for the CLI's WebSearch (lead, 5165349). */
+  /** Whether web search may run: the agent's web setting, read as each call arrives (lead and QA, 5165349). */
   webAllowed(): boolean;
   credential(): string | undefined;
   upstream?: string;
