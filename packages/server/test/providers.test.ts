@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createRequire } from "node:module";
 import { afterEach, describe, expect, it } from "vitest";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { openSqliteSessions } from "../src/adapters/sqlite-sessions.js";
@@ -37,6 +38,23 @@ describe("provider registry", () => {
 });
 
 describe("session store", () => {
+  it("P0 upgrade: sessions saved before session taint existed are all marked tainted, once", () => {
+    const d = tmp();
+    const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+    const old = new DatabaseSync(join(d, "orcie.db"));
+    old.exec(`CREATE TABLE sessions (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, conversation_id TEXT NOT NULL,
+      provider_id TEXT NOT NULL, session_ref TEXT NOT NULL, taint_fresh INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (workspace_id, agent_id, conversation_id));
+      INSERT INTO sessions VALUES ('w1','ag','room','a','s-old',0);`);
+    old.close();
+    const s = openSqliteSessions(d, "w1");
+    expect(s.get("ag", "room")).toEqual({ ref: { providerId: "a", value: "s-old" }, taintFresh: true, profileHash: "" });
+    s.put("ag", "dm", { providerId: "a", value: "s-new" }, false);
+    s.close();
+    const again = openSqliteSessions(d, "w1"); // the migration runs once: a clean session saved after it stays clean
+    expect(again.get("ag", "dm")?.taintFresh).toBe(false);
+    expect(again.get("ag", "room")?.taintFresh).toBe(true);
+    again.close();
+  });
   it("keeps one session per (agent, conversation), never shared", () => {
     const s = openSqliteSessions(tmp(), "w1");
     s.put("ag", "dm", { providerId: "a", value: "s1" }, false);

@@ -18,6 +18,17 @@ export function openSqliteSessions(dataDir: string, workspaceId: string): Sessio
   `);
   // The profile frame a session was made under (spec 02.3); sessions from before profiles had none.
   if (!(db.prepare("PRAGMA table_info(sessions)").all() as Array<{ name: string }>).some((c) => c.name === "profile_hash")) db.exec("ALTER TABLE sessions ADD COLUMN profile_hash TEXT NOT NULL DEFAULT ''");
+  // P0 (spec 04.5): before this, every session was saved as untainted, including ones that hold a member's text. Once, when
+  // the marker column is added, every existing session is marked tainted, so each resumes only after the owner's own batch
+  // (which starts it fresh). Costs one fresh session per existing conversation; nothing is lost but the old context.
+  if (!(db.prepare("PRAGMA table_info(sessions)").all() as Array<{ name: string }>).some((c) => c.name === "taint_tracked")) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec("ALTER TABLE sessions ADD COLUMN taint_tracked INTEGER NOT NULL DEFAULT 1");
+      db.exec("UPDATE sessions SET taint_fresh=1");
+      db.exec("COMMIT");
+    } catch (e) { db.exec("ROLLBACK"); throw e; }
+  }
   return {
     get(agentId, conversationId) {
       const r = db.prepare("SELECT provider_id, session_ref, taint_fresh, profile_hash FROM sessions WHERE workspace_id=? AND agent_id=? AND conversation_id=?")

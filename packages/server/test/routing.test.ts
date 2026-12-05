@@ -517,6 +517,20 @@ describe("session taint (spec 04.5, D30; P0)", () => {
     cleanAgent(room.id); await router.idle();     // and it stays clean afterwards
     expect(deniedCount()).toBe(0);
   });
+  it("after the upgrade from 0.0.41 (sessions saved untainted), the owner's next turn starts a new session, not the old one", async () => {
+    const { ada, room } = world();
+    script = () => "ok then sure";
+    member(room.id, INJECT); await router.idle();
+    // Turn the database back into 0.0.41's: the session row is untainted and the marker column is gone.
+    const { DatabaseSync } = require("node:sqlite") as typeof import("node:sqlite");
+    const raw = new DatabaseSync(join(dir, "orcie.db"));
+    raw.exec("UPDATE sessions SET taint_fresh=0; ALTER TABLE sessions DROP COLUMN taint_tracked;");
+    raw.close();
+    buildRouter(); // the upgraded server opens it
+    owner(room.id, "Ada, status?"); await router.idle();
+    expect(adaTurns()[1]!.session).toBeUndefined();
+    expect(adaTurns()[1]!.prompt).not.toContain("zebra-marker");
+  });
   it("survives a restart: the flag is read from the sessions table, not from memory", async () => {
     const { room } = world();
     script = () => "ok then sure";
