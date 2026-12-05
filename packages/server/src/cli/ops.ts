@@ -250,7 +250,12 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   // A running server keeps the settings it started with: when they change (the Codex image gained or dropped, the port, the
   // mode), restart it, or a re-run of setup would report success while the server still runs on the old ones.
   if (current && JSON.stringify(next) !== JSON.stringify(prior)) {
-    d.log("\nThe settings changed; restarting Orcie to apply them.");
+    const why = [
+      next.codexImage !== prior?.codexImage ? (next.codexImage ? "OpenAI (Codex) agents are now available" : "OpenAI (Codex) agents are no longer available") : "",
+      next.port !== prior?.port ? `the port changes to ${next.port}` : "",
+      next.mode !== prior?.mode ? `the mode changes to ${next.mode}` : "",
+    ].filter(Boolean).join("; ") || "the settings changed";
+    d.log(`\nRestarting Orcie because ${why}. Any agent turn running now is stopped; the agents and their storage are kept.`);
     const stopped = await down(d);
     if (stopped !== 0) return stopped;
   }

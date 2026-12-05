@@ -253,7 +253,7 @@ describe("setup and OpenAI (P1)", () => {
     const ok = world({ confirm: async () => false });
     for (const p of failing.alive) ok.alive.add(p); ok.healthy.value = true;
     expect(await setup(ok.deps)).toBe(0);
-    expect(ok.logs.join("\n")).toMatch(/settings changed; restarting/);
+    expect(ok.logs.join("\n")).toMatch(/Restarting Orcie because OpenAI \(Codex\) agents are now available\. Any agent turn running now is stopped/);
     expect(ok.signals.some((x) => x.startsWith("SIGTERM"))).toBe(true);
     expect(ok.spawned.at(-1)!["ORCIE_CODEX_IMAGE"]).toBe("orcie-agent-codex:1");
     const again = world({ confirm: async () => false });
