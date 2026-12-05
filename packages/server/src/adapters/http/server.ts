@@ -1,4 +1,5 @@
 import type { DeviceSignIns } from "../chatgpt-login.js";
+import { createBrowserOffNotice } from "../../domain/browser-off.js";
 import { BROWSER_AVAILABLE } from "../../browser-flag.js";
 import type { Duplex } from "node:stream";
 import { browserStateOf, createBrowserHelp, screenshotOf } from "../../domain/browser-state.js";
@@ -271,6 +272,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // While the browser is held (browser-flag.ts) no sidecar starts, whatever an agent's stored switch says.
   opts.containers?.useProvider((id) => store.agent(id)?.providerId);
   opts.containers?.useBrowser((id) => browserAvailable && store.agent(id)?.browser === true);
+  // D58(d), lead's decision on #96: an agent whose browser can't start safely still runs, with the browser off. The owner is told
+  // once in the agent's DM (again only after a clean start), and every refusal is audited with fixed words, never sidecar output.
   if (opts.hrProviderId !== undefined) {
     if (!providers.ids().includes(opts.hrProviderId)) { store.close(); throw new Error(`refusing to start: the HR agent's provider "${opts.hrProviderId}" is not registered`); }
     const hr = store.ensureHr(opts.hrProviderId, opts.hrModel);
@@ -290,6 +293,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const memory = openSqliteMemory(opts.dataDir, workspaceId);
   const delivery = openSqliteDelivery(opts.dataDir, workspaceId);
   const audit = openSqliteAudit(opts.dataDir, workspaceId);
+  opts.containers?.useBrowserOff?.(createBrowserOffNotice({ store, audit, clock }));
   // D49: one device-code sign-in manager per provider that offers it; audited without the code or any token.
   const deviceSignIns = new Map<string, DeviceSignIns>();
   for (const [pid, keys] of Object.entries(opts.providerKeys ?? {})) {

@@ -7,7 +7,7 @@
 // adapted under D38: Chromium keeps its sandbox and is driven over --remote-debugging-pipe, so only this process holds raw
 // CDP; VNC is a Unix socket; the agent reaches the MCP server through the socket, and only the tools listed below.
 import { spawn, execFile } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { createServer as netServer } from "node:net";
 export { publicAddress } from "./egress.mjs";
@@ -329,7 +329,22 @@ function startControl() {
   srv.listen(CTL_SOCK, () => chmodSync(CTL_SOCK, 0o600));
 }
 
+/** D58(d): the only value the sidecar's own AppArmor label may have before anything starts. */
+export const REQUIRED_PROFILE = "orcie-browser (enforce)";
+/** True only for exactly REQUIRED_PROFILE; the kernel ends the value with a newline (some with a NUL), nothing else is trimmed. */
+export const profileOk = (raw) => typeof raw === "string" && raw.replace(/\0?\n?$/, "") === REQUIRED_PROFILE;
+
 async function main() {
+  // D58(d), first layer (QA on #96): read this process's own label and stop before Xvfb, x11vnc or Chromium start unless it is
+  // the orcie-browser profile in enforce mode. An engine that dropped --security-opt apparmor= (docker-in-docker, an engine that
+  // came back without AppArmor) gets a sidecar that exits at once, so nothing here ever runs unconfined. The server's read of
+  // /proc/1/attr/current after the start stays as the second layer.
+  let label = "";
+  try { label = readFileSync("/proc/self/attr/current", "utf8"); } catch { /* unreadable: refused below */ }
+  if (!profileOk(label)) {
+    console.error("refusing to start: not under the orcie-browser AppArmor profile (wrong_profile, D58)");
+    process.exit(78);
+  }
   for (const d of [PROFILE, DOWNLOADS]) mkdirSync(d, { recursive: true, mode: 0o700 });
   supervise("xvfb", "Xvfb", [DISPLAY, "-nolisten", "tcp", "-screen", "0", "1280x800x24", "-noreset"]);
   for (let i = 0; i < 50 && !existsSync("/tmp/.X11-unix/X99"); i++) await new Promise((r) => setTimeout(r, 100));

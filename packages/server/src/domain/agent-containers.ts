@@ -3,7 +3,7 @@ export const IMAGE_BUILD_LABEL = "com.automapal.orcie.version";
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { ContainerRuntime, CredentialStore, ContainerInfo } from "../ports.js";
+import type { BrowserOff, ContainerRuntime, CredentialStore, ContainerInfo } from "../ports.js";
 
 export interface AgentContainers {
   /** Starts the agent's container if it is not running on the current image; idempotent. Storage is kept. */
@@ -18,6 +18,8 @@ export interface AgentContainers {
   useProvider(providerFor: (agentId: string) => string | undefined): void;
   /** Whether the agent has its browser on (agent-browser B2), asked at every start. */
   useBrowser(browserFor: (agentId: string) => boolean): void;
+  /** Told at each start whether the agent's browser had to stay off (D58(d)), so the server can audit it and say so once. */
+  useBrowserOff?(fn: (agentId: string, off: BrowserOff | undefined) => void): void;
   /** Stops the agent's browser only (pause): no live Chromium with logged-in sites while paused. The next turn's ensure starts it. */
   stopBrowser(agentId: string): Promise<void>;
   /** A raw RFB stream to the agent's browser (live view); undefined when it has none running. */
@@ -67,6 +69,7 @@ export function createAgentContainers(opts: {
   const token = (agentId: string) => opts.credentials.get("agent", agentId);
   let limitsFor: (agentId: string) => { cpus: number; memoryMb: number } | undefined = () => undefined;
   let browserFor: (agentId: string) => boolean = () => false;
+  let browserOffFor: ((agentId: string, off: BrowserOff | undefined) => void) | undefined;
   let providerFor: (agentId: string) => string | undefined = () => undefined;
   const imageFor = (providerId: string): string => {
     if (providerId === "claude") return opts.image;
@@ -78,6 +81,7 @@ export function createAgentContainers(opts: {
     token,
     useLimits(fn) { limitsFor = fn; },
     useBrowser(fn) { browserFor = fn; },
+    useBrowserOff(fn) { browserOffFor = fn; },
     useProvider(fn) { providerFor = fn; },
     canRun: (providerId) => providerId === "claude" || !!opts.images?.[providerId],
     async stopBrowser(agentId) { try { await opts.runtime.stopBrowser?.(agentId); } catch (e) { console.error("browser stop failed:", e instanceof Error ? e.message : "unknown error"); } },
@@ -119,12 +123,14 @@ export function createAgentContainers(opts: {
       // The browser sidecar is a Claude agent's only (a Codex agent has no browser tools in P1).
       const browser = opts.browser && providerId === "claude" && browserFor(agentId) ? (mkdirSync(browserDir, { recursive: true, mode: 0o700 }), { ...opts.browser, storageDir: browserDir }) : undefined;
       if (browser) await requireBuild(browser.image);
-      return opts.runtime.ensure({
+      const info = await opts.runtime.ensure({
         ...(browser ? { browser } : {}),
         agentId, image, storageDir, env: { AGENT_TOKEN: t, AGENT_PORT: "7000" },
         ...(limitsFor(agentId) ?? { cpus: opts.cpus ?? 1, memoryMb: opts.memoryMb ?? 2048 }), servicePort: 7000,
         ...(opts.user ? { user: opts.user } : {}),
       });
+      if (browser) browserOffFor?.(agentId, info.browserOff);
+      return info;
     },
   };
   return api;
