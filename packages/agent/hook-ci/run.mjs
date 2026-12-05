@@ -152,8 +152,13 @@ describe("D39 hook test (pinned CLI, fake API, managed-settings hooks)", { concu
     assert.ok(after.includes("mcp__orcie__hire_agent") || (calls.at(-1)?.shape?.blockTypes ?? []).includes("tool_reference"),
       `after ToolSearch the CLI has hire_agent loaded: ${JSON.stringify({ after, blocks: calls.at(-1)?.shape?.blockTypes })}`);
     // What ToolSearch adds to the conversation must get through the server's model proxy too (D46 allow-lists).
-    const { BLOCK_TYPES } = await import("../../server/dist/adapters/model-proxy.js");
-    for (const l of calls) for (const t of l.shape?.blockTypes ?? []) assert.ok(BLOCK_TYPES.includes(t), `content block ${t} is not on BLOCK_TYPES, so the proxy would refuse the next call`);
+    const { BODY_KEYS, CLIENT_BETAS, BLOCK_TYPES, SOURCE_TYPES } = await import("../../server/dist/adapters/model-proxy.js");
+    for (const l of calls) {
+      for (const t of l.shape?.blockTypes ?? []) assert.ok(BLOCK_TYPES.includes(t), `content block ${t} is not on BLOCK_TYPES, so the proxy would refuse the next call`);
+      for (const t of l.shape?.sourceTypes ?? []) assert.ok(SOURCE_TYPES.includes(t), `source type ${t} is not on SOURCE_TYPES`);
+      for (const k of l.shape?.keys ?? []) assert.ok(BODY_KEYS.includes(k), `body field ${k} is not on BODY_KEYS`);
+      for (const b of (l.auth?.beta ?? "").split(",").map((x) => x.trim()).filter(Boolean)) assert.ok(CLIENT_BETAS.includes(b), `beta ${b} is not on CLIENT_BETAS`);
+    }
   });
 
   it("settings the agent can write (user settings under /data) are ignored; only managed settings apply", async () => {
