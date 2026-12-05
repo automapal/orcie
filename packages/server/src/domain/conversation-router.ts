@@ -218,6 +218,14 @@ export function createRouter(d: RouterDeps): Router {
     if (here.get(conversationId) === 1) publishStatus(agentId); // working, or working in one more conversation
     let rowKey: string | undefined; // the turn's in-flight row (G4), deleted however the turn ends in this process
     try {
+      // G4: one turn key for every attempt, so the activity log tells a retry what its earlier attempts did. The row (and a retry's
+      // attempt number) is stored before anything slow (backend on #63): a kill while the container starts is retried too, and a
+      // start-up that dies there on every retry still counts toward the limit.
+      const turnKey = retry?.turnKey ?? globalThis.crypto.randomUUID().replace(/-/g, "");
+      const attempt = (retry?.attempt ?? 0) + 1;
+      d.turns?.begin({ turnKey, agentId, conversationId, upto: unseen[unseen.length - 1]!.seq, attempt, tainted,
+        startedAt: retry?.startedAt ?? d.clock.now().toISOString(), chargedTokens: retry?.chargedTokens ?? 0, chargedActions: retry?.chargedActions ?? 0 });
+      rowKey = turnKey;
       await d.containers?.ensure(agentId); // recreates a missing or outdated container before the turn (02.4)
       // The profile goes into the system instructions (spec 02.3). A session made under another profile is not resumed, so an
       // edited or removed instruction can never linger in an old conversation; the memory block carries continuity instead.
@@ -228,12 +236,9 @@ export function createRouter(d: RouterDeps): Router {
       // Not resumed: a session made under another profile, or one that held tainted text when the owner's batch ends the taint.
       const prior = saved?.ref && saved.profileHash === hash && !freshAfterTaint ? saved : undefined;
       const block = tainted ? "" : buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew: prior === undefined, ...(d.reminders ? { promises: d.reminders.promises({ agentId }, d.clock.now()) } : {}) });
-      // G4: one turn key for every attempt, so the activity log tells a retry what its earlier attempts did.
-      // The full UUID (QA on #63): the key now scopes a retry's look-back, so it must not collide with another turn's.
-      const turnKey = retry?.turnKey ?? globalThis.crypto.randomUUID().replace(/-/g, "");
-      const attempt = (retry?.attempt ?? 0) + 1;
+      // The key is a full UUID and the look-back is scoped to this agent and conversation (QA on #63): no other turn's calls.
       const earlier = retry ? (d.activity?.calls(turnKey, agentId, conversationId) ?? []) : [];
-      const prompt = (retry ? retryLine(attempt, earlier) + "\n\n" : "") + buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked }), memoryBlock: block, messages: unseen });
+      const prompt = buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, messages: unseen });
       let usedTools = false;
       const ownerOnly = kind === "owner-dm" && !tainted && unseen.length > 0 && unseen.every((m) => m.senderRole === "owner" && !m.tainted);
       const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly };
@@ -312,10 +317,6 @@ export function createRouter(d: RouterDeps): Router {
         d.store.publishEvent({ type: "activity", conversationId, agentId, update: { id, ok, endedAt: d.clock.now().toISOString() } });
         d.activity?.end(id, ok, d.clock.now());
       };
-      // G4: stored before the provider is called (and a retry's attempt number with it), so a kill from here on is retried.
-      d.turns?.begin({ turnKey, agentId, conversationId, upto: unseen[unseen.length - 1]!.seq, attempt, tainted: ctx.tainted,
-        startedAt: retry?.startedAt ?? d.clock.now().toISOString(), chargedTokens: priorT, chargedActions: priorA });
-      rowKey = turnKey;
       // A post, reminder, promise, note, hire or room an earlier attempt already made is not made again (backend, G4): matched by
       // this turn's key, the tool and the redacted arguments, never by text alone, so a parallel turn's same words still post.
       const done = new Map<string, number>();

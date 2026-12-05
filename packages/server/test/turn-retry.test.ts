@@ -10,6 +10,7 @@ import { startServer, type RunningServer } from "../src/adapters/http/server.js"
 import { openSqliteTurns } from "../src/adapters/sqlite-turns.js";
 import { retryLine } from "../src/domain/conversation-router.js";
 import { FakeProvider } from "../src/adapters/fake-provider.js";
+import { openSqliteActivity } from "../src/adapters/sqlite-activity.js";
 
 const j = (r: Response) => r.json() as Promise<any>;
 let dir: string;
@@ -17,8 +18,8 @@ let servers: RunningServer[] = [];
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-retry-")); });
 afterEach(async () => { for (const s of servers.reverse()) await s.stop(); servers = []; rmSync(dir, { recursive: true, force: true }); });
 
-async function boot(fakeScript?: object[]) {
-  const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, ...(fakeScript ? { fakeScript: fakeScript as any } : {}) });
+async function boot(fakeScript?: object[], containers?: unknown) {
+  const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, ...(fakeScript ? { fakeScript: fakeScript as any } : {}), ...(containers ? { containers: containers as any } : {}) });
   servers.push(srv);
   const token = readFileSync(join(dir, "service-token"), "utf8").trim();
   const ctl = (method: string, path: string, body?: unknown) => fetch(`${srv.url}${path}`, {
@@ -170,6 +171,51 @@ async function startHeldAfter(b: B, text: string, tools: object[]) {
   await b.call("POST", "/api/conversations/dm-echo/messages", { text, clientMessageId: text.replace(/[^a-z0-9]/gi, "")});
   await b.until(async () => (await b.turns()).length === n + 1 && (await b.turns())[n].toolResults.length === tools.length);
 }
+
+describe("G4: the row exists from the start of the turn, and keys never mix turns", () => {
+  it("a kill while the container starts is retried, and one that dies there every time is given up on attempt 3 (backend on #63)", async () => {
+    // A container start that never finishes: the turn is stuck in ensure() when the next "restart" comes.
+    const stuck = { useBrowser: () => undefined, useProvider: () => undefined, useLimits: () => undefined, stopBrowser: async () => undefined,
+      ensure: () => new Promise<void>(() => {}) };
+    const a = await boot(undefined, stuck);
+    expect((await a.call("POST", "/api/conversations/dm-echo/messages", { text: "stuck start", clientMessageId: "s1" })).status).toBeLessThan(300);
+    await a.until(async () => rows()[0]?.attempt === 1);
+    expect(await a.turns()).toEqual([]); // the provider was never reached
+    const b = await boot(undefined, stuck);
+    await b.until(async () => rows()[0]?.attempt === 2);
+    const c = await boot(undefined, stuck);
+    await c.until(async () => rows()[0]?.attempt === 3);
+    const d = await boot(undefined, stuck);
+    await d.until(async () => rows().length === 0);
+    expect(await d.audit("turn.abandoned")).toHaveLength(1);
+    expect((await d.messages()).filter((m: any) => /interrupted by a restart 3 times/.test(m.text))).toHaveLength(1);
+  });
+
+  it("another agent's calls logged under the same turn key reach neither the retry line nor the dedupe (QA on #63)", async () => {
+    const a = await boot();
+    expect((await a.call("POST", "/api/conversations/dm-echo/messages", { text: "post it", clientMessageId: "p1" })).status).toBeLessThan(300);
+    await a.srv.idle(); // answered; now make it look interrupted, with a key another agent's turn also used
+    const seq = (await a.messages()).find((m: any) => m.text === "post it").seq;
+    servers.splice(servers.indexOf(a.srv), 1); await a.srv.stop();
+    const db = new DatabaseSync(join(dir, "orcie.db"));
+    try { db.prepare("UPDATE delivery_positions SET seq=? WHERE workspace_id='default' AND agent_id='echo' AND conversation_id='dm-echo'").run(seq - 1); } finally { db.close(); }
+    const t = openSqliteTurns(dir, "default");
+    try { t.begin({ turnKey: "k".repeat(32), agentId: "echo", conversationId: "dm-echo", upto: seq, attempt: 1, tainted: false, startedAt: new Date().toISOString(), chargedTokens: 0, chargedActions: 0 }); } finally { t.close(); }
+    const log = openSqliteActivity(dir, "default");
+    const args = { conversationId: "dm-echo", text: "same words" };
+    try {
+      log.start({ callId: "other-1", turnId: "k".repeat(32), agentId: "hr", conversationId: "dm-hr", tool: "send_message", summary: "secret plans of another agent", argsHash: undefined as unknown as string }, new Date());
+    } finally { log.close(); }
+    const b = await boot([{ text: "retried", tools: [{ name: "send_message", args }] }]);
+    await b.until(async () => (await b.turns()).length >= 1);
+    await b.srv.idle();
+    const turn = (await b.turns())[0];
+    expect(turn.prompt).toMatch(/retry 1 of 2/);
+    expect(turn.prompt).not.toContain("secret plans of another agent");
+    expect(turn.toolResults[0]).toMatchObject({ name: "send_message", ok: true, out: "sent" }); // its own post is not skipped
+    expect((await b.messages()).filter((m: any) => m.text === "same words")).toHaveLength(1);
+  });
+});
 
 describe("the retry line", () => {
   it("quotes what earlier attempts called as data, on one line, capped", () => {
