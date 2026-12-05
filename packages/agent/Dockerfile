@@ -22,10 +22,13 @@ RUN gcc -O2 -Wall -Wextra -Werror -o /exec-reaper /src/reaper.c
 FROM ${NODE_IMAGE}
 ARG CLAUDE_CODE_VERSION=2.1.335
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} && npm cache clean --force
+# ffmpeg for watch-video (frames from a video). The speech model is not in the image yet (see docs/GAPS.md).
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /src/packages/agent/package.json ./package.json
 COPY --from=build /src/packages/agent/dist ./dist
 COPY --from=reaper /exec-reaper /app/bin/exec-reaper
+COPY packages/agent/bin/watch-video /usr/local/bin/watch-video
 # The tool hooks (D37, D39) as managed settings: root-owned, so the agent cannot change them, and they apply even though the
 # CLI runs with --setting-sources "" (no user or project settings, which the agent could write).
 COPY packages/agent/managed-settings.json /etc/claude-code/managed-settings.json

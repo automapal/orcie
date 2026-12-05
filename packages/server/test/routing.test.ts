@@ -1086,8 +1086,8 @@ describe("a turn never ends silently in the owner DM (OpenAI agent bug)", () => 
     expect(system(oz.dmId).join("\n")).not.toContain("token expired"); // the provider's own text is not shown
   });
 
-  // Today an empty answer posts nothing at all, which is exactly what the owner saw. The fix turns this into a plain `it`.
-  it.fails("asked in its owner DM, a turn that ends with no text and no error posts a visible notice", async () => {
+  // An empty answer used to post nothing at all, which is exactly what the owner saw.
+  it("asked in its owner DM, a turn that ends with no text and no error posts a visible notice", async () => {
     const oz = agent(); script = () => "";
     owner(oz.dmId, "hi"); await router.idle();
     expect(calls).toHaveLength(1);

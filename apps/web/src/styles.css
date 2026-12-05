@@ -1070,3 +1070,29 @@ a.vault-site { color: var(--accent); }
 /* An agent chat's header: both agents' pictures, the second tucked behind the first. */
 .pair-avatars { display: inline-flex; flex: none; }
 .pair-avatars > * + * { margin-left: -12px; box-shadow: 0 0 0 2px var(--bg); border-radius: 8px; }
+/* #75 findings: the phone's "Get started" row (Home is the sidebar there), and "+ Add an external agent" as an action. */
+.sidebar .phone-only { display: none; }
+@media (max-width: 640px) {
+  .sidebar .phone-only { display: list-item; list-style: none; }
+  .sidebar button.section-extra { opacity: 1; color: var(--side-title, inherit); font-weight: 600; min-height: 44px; padding-left: 38px; text-decoration: underline; text-underline-offset: 3px; }
+}
+/* The floating browser's resize corner (desktop): top left, since the view is anchored bottom right. */
+.bp-resize { position: absolute; top: 0; left: 0; z-index: 2; width: 18px; height: 18px; padding: 0; border: 0; background: none; cursor: nwse-resize; touch-action: none; }
+.bp-resize::before { content: ""; position: absolute; top: 4px; left: 4px; width: 8px; height: 8px; border-top: 2px solid var(--muted); border-left: 2px solid var(--muted); border-top-left-radius: 3px; opacity: .7; }
+.bp-resize:hover::before, .bp-resize:focus-visible::before { opacity: 1; border-color: var(--accent); }
+.bp-resize:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.browser-panel.pip { min-width: 300px; }
+@media (max-width: 640px) { .browser-panel.pip { min-width: 0; } }
+
+/* Code blocks: a Copy button in the top-right corner; 44px tap target on a phone. */
+.code-block { position: relative; }
+.code-block pre { margin: 0; overflow-x: auto; }
+.code-copy { position: absolute; top: 4px; right: 4px; font-size: 12px; padding: 2px 8px; opacity: .85; }
+@media (max-width: 600px) { .code-copy { min-height: 44px; min-width: 44px; } }
+/* The HR onboarding window: HR's chat in the middle, the agent plan in the side column (a full overlay below 900px). */
+.hire-plan { width: 400px; overflow-y: auto; background: var(--bg); }
+.hire-plan .hire-form { max-width: none; padding: 16px; }
+.hire-plan .hire-form h1 { font-size: 17px; margin-top: 0; }
+.hire-preview { font-size: 13px; color: var(--muted); }
+.hire-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; padding: 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; }
+@media (max-width: 900px) { .hire-plan { width: auto; } }

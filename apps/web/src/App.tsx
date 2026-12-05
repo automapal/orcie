@@ -8,7 +8,7 @@ import { pageTitle, workingByStatus, workingPlaces, type StatusAgent } from "./s
 import { MessageBox } from "./MessageBox";
 import { PeoplePage } from "./PeoplePage";
 import { OrgChart } from "./OrgChart";
-import { GetStarted } from "./GetStarted";
+import { GetStarted, getStartedProgress } from "./GetStarted";
 import { AgentMenu } from "./AgentMenu";
 import { AuditPage } from "./AuditPage";
 import { RemindersPage } from "./RemindersPage";
@@ -481,7 +481,11 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
 
   const unreadTotal = shown.filter((c) => c.kind !== "agent-pair").reduce((n, c) => n + c.unread, 0);
   useEffect(() => { document.title = pageTitle(unreadTotal, selected); }, [unreadTotal, selected?.id, selected?.title, selected?.kind]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Phone only: Home is the sidebar, so the checklist opens over it from the "Get started" row, and Back closes it.
+  const [homeOnPhone, setHomeOnPhone] = useState(false);
+  useEffect(() => { if (location.kind !== "home") setHomeOnPhone(false); }, [location.kind]);
   function goHome() {
+    setHomeOnPhone(false);
     window.history.pushState({}, "", "/");
     setLocation({ kind: "home" });
     setPanel("none");
@@ -498,9 +502,21 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   // Hiring goes through HR (the owner asks in HR's DM); the form is only for a setup with no HR agent.
   const [prefill, setPrefill] = useState<{ text: string; nonce: number; id: string } | undefined>(undefined);
   // + Hire opens the hire wizard; it writes a request into HR's message box, and HR does the hiring.
+  // The HR onboarding window (legacy parity): HR's chat on the left, the agent plan on the right. The plan is sent to HR as a
+  // message, and HR does the hiring as always (no second way to hire).
   function hire() {
-    if (!allAgents.some((a) => agentRole(a) === "hr")) return;
+    const hr = allAgents.find((a) => agentRole(a) === "hr");
+    if (!hr) return;
+    openById(hr.dmId);
     setPanel("hire");
+  }
+  async function sendPlan(text: string) {
+    const hr = allAgents.find((a) => agentRole(a) === "hr");
+    if (!hr) return;
+    await sendMessage(api, outbox.current, hr.dmId, text, undefined, undefined);
+    bump((n) => n + 1);
+    if (outbox.current.isFrozen()) goSignedOut();
+    setPanel("none");
   }
   function toHr(text: string) {
     const hr = allAgents.find((a) => agentRole(a) === "hr");
@@ -728,13 +744,14 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
     setLocation({ kind: "twofa" });
   } : undefined;
   return (
-    <div className={`app${selected || page !== undefined || panel !== "none" || location.kind === "twofa" || passwordsOpen || orgOpen || auditOpen || remindersOpen || needsOpen ? " has-selection" : ""}`}>
+    <div className={`app${selected || page !== undefined || panel !== "none" || (homeOnPhone && location.kind === "home") || location.kind === "twofa" || passwordsOpen || orgOpen || auditOpen || remindersOpen || needsOpen ? " has-selection" : ""}`}>
       <Sidebar agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen}
         onOpenNeeds={isOwner && ownerPages && requestsOk ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount}
         onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
         onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
         pauseControl={isOwner && ownerPages ? <PauseButton paused={pause.paused} onPause={pauseAll} /> : undefined}
-        phoneNotice={showClaudeBanner ? claudeBanner("claude-banner-phone") : undefined} />
+        phoneNotice={showClaudeBanner ? claudeBanner("claude-banner-phone") : undefined}
+        getStarted={isOwner ? { ...getStartedProgress(getStarted), onOpen: () => { goHome(); setHomeOnPhone(true); } } : undefined} />
       <main className="chat">
         {twoFactor?.enrolled && twoFactor.recoveryCodesLeft !== undefined && twoFactor.recoveryCodesLeft <= 2 ? (
           <p className="notice warn" role="status" data-testid="recovery-low">
@@ -749,9 +766,6 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
               : null
         ) : null}
         {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} web={profileAgent.web} browser={profileAgent.browser} browserAllowed={profileAgent.kind !== "external" && agentRole(profileAgent) !== "hr"} onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
-        {panel === "hire" ? <HireForm agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name }))} takenNames={allAgents.map((a) => a.name)}
-          loadProviders={() => api.modelsByProvider()} onOpenSettings={() => openPage("settings")}
-          onDone={toHr} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {isOwner ? <PauseBanner state={pause} onResume={resumeAll} /> : null}
         {stale ? (
@@ -762,7 +776,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
         ) : null}
         {showClaudeBanner ? claudeBanner("claude-banner") : null}
         {flash ? <p className="notice flash" role="status" data-testid="flash">{flash} <button type="button" className="gs-link" onClick={() => setFlash(undefined)}>Dismiss</button></p> : null}
-        {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
+        {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} onBack={homeOnPhone ? () => setHomeOnPhone(false) : undefined} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
         {panel === "none" && location.kind === "reminders" && isOwner ? <RemindersPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} agentId={location.agentId}
           onPickAgent={(id) => { const loc = { kind: "reminders" as const, agentId: id }; window.history.replaceState({}, "", formatLocation(loc)); setLocation(loc); }} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {panel === "none" && needsOpen && isOwner && requestsOk ? <NeedsPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} changes={state.needs?.changes ?? 0}
@@ -783,7 +797,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
         {panel === "none" && passwordsOpen && isOwner ? <PasswordsPage api={api} agentsUse={vaultOn} onSignedOut={goSignedOut} onBack={() => openPage("settings")} onNeedTwoFactor={vaultNeedsTwoFactor}
           agents={allAgents.map((a) => ({ id: a.id, name: a.name, external: (a as { kind?: string }).kind === "external" }))} /> : null}
         {panel === "none" && unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}
-        {panel === "none" && selected ? (
+        {(panel === "none" || panel === "hire") && selected ? (
           <>
             <ChatHeader conversation={selected} agent={openAgent} working={workingNow.length > 0} isOwner={isOwner}
               pairNames={selected.kind === "agent-pair" ? (selected as { memberIds?: readonly string[] }).memberIds?.map((id) => allAgents.find((a) => a.id === id)?.name).filter((n): n is string => !!n) : undefined}
@@ -818,6 +832,9 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
           </>
         ) : null}
       </main>
+      {panel === "hire" ? <aside className="thread hire-plan" data-testid="hire-plan" aria-label="Agent plan"><HireForm side agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name }))} takenNames={allAgents.map((a) => a.name)}
+          loadProviders={() => api.modelsByProvider()} onOpenSettings={() => openPage("settings")}
+          onDone={(t) => void sendPlan(t)} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} /></aside> : null}
       {panel === "none" && selected && thread && messages.find((x) => x.seq === thread.seq) ? (
         <ThreadPanel
           parent={messages.find((x) => x.seq === thread.seq)!}

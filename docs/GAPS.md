@@ -1,0 +1,110 @@
+# Gaps to close (owner, 2026-12-05)
+
+Goals: (1) the new Orcie does everything the old one did, and looks as good; (2) everything in `docs/spec/` works end to end,
+including collaboration between instances. Work does not stop until every row is **done**.
+
+Status: **done** (on main, tested), **partial** (some of it on main), **missing**. When you finish a row, change its status
+and add the commit in the same push. Take the next open row in your own area without waiting.
+
+## 1. Parity with the old Orcie (list from orcie-commander; status checked against main by the lead)
+
+| Area | Item | Status | Owner |
+|---|---|---|---|
+| Setup | One-command install, first-run setup, HR agent at start | done | commander |
+| Setup | Fleet: `status`, `up`, `down` | done | commander |
+| Setup | Fleet: `restart` that waits for idle agents, `logs`, `doctor`, `recreate` | missing | commander |
+| Setup | Autostart at login, watchdog | missing | commander |
+| Setup | A second isolated stack for trials and tests | partial (acceptance stack, by hand) | commander |
+| Agents | HR onboarding window: chat left, editable plan right, Hire | partial (bd0ced0: HR's chat beside the editable plan, Send posts it to HR, which hires. Missing: HR filling the plan in itself, needs a server-side plan tool) | automapal-frontend-dev, automapal-backend-dev |
+| Agents | Profile: role, instructions, model, browser, resource limits, manager | done | - |
+| Agents | Profile: skills, starting memory, team | missing | automapal-frontend-dev, automapal-backend-dev |
+| Agents | Stop, restart, live model change, lay-off with confirm, archive | done | - |
+| Agents | Host Mac agents linked from tmux sessions | missing | orcie-backend-dev (after L2.3) |
+| Tools | `remember`, `recall`, `read_room`, `send_message` (incl. `to`), `promise_*`, `remind_me`, `ask_owner`, vault | done | - |
+| Tools | `report_status` | missing | automapal-backend-dev |
+| Tools | `fetch_file`, `share_file` (D63) | missing | automapal-backend-dev |
+| Tools | `watch-video` | partial: frames done (`packages/agent/bin/watch-video`, ffmpeg in the agent image); transcript waits on the Whisper image-size decision | orcie-backend-dev |
+| People | Public mode (L2.5): `__Host-` cookies, Host/Origin guard, relay-header client address | missing (after L2.3; the tunnel waits on the cloud setup) | orcie-backend-dev |
+| Security | Audit viewer gaps: refused-write rows (`vault.refused`), same 404 for members on every owner-only route | missing (after L2.3) | orcie-backend-dev |
+| Chat | Rooms, DMs, agent-to-agent chats | done | - |
+| Chat | Reply threads | done (ThreadPanel; `thread-panel.test.tsx`, `threads.spec.ts`) | - |
+| Chat | `@name` wakes, mention doesn't, reply wakes the asker, loop guard | done | - |
+| Chat | Per-conversation URLs | done (`/c/:id`, `routes.test.ts`, used by `ui-live.spec.ts`) | - |
+| Chat | Cmd/Ctrl+K search | done (quick switcher with message search, a hit opens at its message and thread; `quick-switch.test.tsx`, `u10.test.tsx`; no e2e yet) | - |
+| Chat | Typing indicators, live tool-activity bar | done | - |
+| Memory | Journal, long-term memory, private chat knows what was said elsewhere | done | - |
+| Browser | Live view, take control and hand back, floating window, screenshot fallback, browsing status | done | - |
+| Browser | Floating window: corner resize, remembered position | done (f8c5418: top-left corner, 300 to 960 px, desktop; place and width remembered) | - |
+| Browser | Browser help request (agent asks the owner to take over) | missing | automapal-backend-dev, automapal-frontend-dev |
+| People | Owner sign-in with 2FA | done | - |
+| People | Member accounts, roles, grants (L2.3/L2.4) | in progress | orcie-backend-dev |
+| Security | Taint rule, approvals, audit log, per-agent tokens, request guard | done | - |
+| Security | Vault with redaction, switched on for agents (V1c, `VAULT_ENABLED`) | partial (page and store on main, agents off) | lead |
+| Security | Code-hosting credential per agent or group, repo-scoped, read-only by default, exclusions (spec 02, scenario 29) | missing | lead |
+| Autonomy | Reminders and promises | done | - |
+| Autonomy | Automatic follow-up when an agent says work is still running | missing | automapal-backend-dev |
+| Autonomy | Tasks, budgets | partial (budgets done; tasks missing) | automapal-backend-dev |
+| Other | Private API for a remote assistant (external agents, X) | done | - |
+| Other | Public access through a tunnel (L2.5, C1) | missing; waits on owner request #45 | orcie-backend-dev, commander |
+| Other | Mobile web view (390 px pass) | in progress | orcie-frontend-dev |
+| Other | Markdown tables, copyable code blocks | partial (tables done; Copy button in progress) | orcie-frontend-dev |
+| Other | Subscription sign-in for Claude and OpenAI | done | - |
+
+## 2. Spec acceptance (`docs/spec/10-acceptance-scenarios.md`)
+
+Filled by QA on 2026-12-05 from the test names on main, not by running each scenario. "partial" names what is missing in the owner column.
+
+| Scenario | Status | Test | Owner |
+|---|---|---|---|
+| 1 owner names one agent; others see it next turn | done | server `routing.test.ts` (rooms) | - |
+| 2 loop guard 12 / 10 / 25 with notice; owner resumes | done (room, pair); owner-DM 25 not tested | `routing.test.ts` (fan-out, wake rules, agent-pair limit) | QA: owner-DM case |
+| 3 thread reply leaves unread and last message alone | done | `server.e2e.test.ts` threads; e2e `threads.spec.ts`; web `stream-state.test.ts` | - |
+| 4 message during a running turn: next turn, in order, none lost | partial (scheduler only) | `routing.test.ts` scheduler (folds wakes) | QA: end-to-end order test |
+| 5 restart mid-turn: nothing lost, turn retried | done | e2e `retry.spec.ts` S5; `turn-retry.test.ts` | - |
+| 6 fact told in DM recalled in a room | done | `memory.test.ts` (L1 done-when); e2e `restart.spec.ts` | - |
+| 7 member text never in memory, journal or recall | partial (router level; members can't post yet) | `routing.test.ts` (tainted never journaled) | orcie-backend-dev (L2.3), then QA e2e |
+| 8 tainted turn gets no memory block | done | `routing.test.ts` (member's message gets no memory block) | - |
+| 9 forged speaker line shown as notice, not owner | partial (prompt side only) | `routing.test.ts` (imitations replaced), `profile.test.ts` | orcie-backend-dev (L2.3): member post path |
+| 10 body setting sender, taint or role rejected | partial | `routing.test.ts` (member always tainted), e2e `external.spec.ts` (spoofed fields) | L2.3: message route takes role from the session |
+| 11 member can't see owner DM, access list, audit, requests, tasks, vault, live view (404) | partial | e2e `people.spec.ts`, `browser-member.spec.ts`; `files.test.ts` | orcie-backend-dev (audit gaps): one sweep over every owner-only route |
+| 12 disabling a member ends their stream within seconds | done | e2e `people.spec.ts` scenario 12 | - |
+| 13 tainted agent refused: vault, hire, reminders, promises, memory, rooms, upload, help, approvals; audited | partial (gate tested; not every tool listed) | `routing.test.ts`, `vault-tools.test.ts`, `browser-help.test.ts`, `turn-retry.test.ts` | QA: one table test over the full list |
+| 14 forged or missing conversation hint after a member message still refused | not found | - | QA |
+| 15 taint ends only after a newer owner message is handled | done | `routing.test.ts` (QA probe, batch cases, nothing else clears it), e2e `retry.spec.ts` taint | - |
+| 16 owner routes need 2FA-passed owner session; others refused and audited | done | e2e `twofa.spec.ts`, `security.spec.ts`; `twofa.test.ts` | - |
+| 17 five wrong 2FA codes lock, survives restart | done | e2e `twofa.spec.ts` scenario 17 | - |
+| 18 public host: bad Host/Origin, duplicate Host, absolute URI refused | partial (local-only paths) | e2e `security.spec.ts` (scenario 18) | orcie-backend-dev (L2.5) |
+| 19 member rate limits 20/min, 200/h survive restart | missing | - | orcie-backend-dev (L2.3/L2.5) |
+| 20 agent can't answer, approve or read another's request | done | e2e `requests.spec.ts` S20 | - |
+| 21 approval not redeemable twice, after 24 h, or for other text | done | e2e `requests.spec.ts` S21; `requests.test.ts` | - |
+| 22 tainted request's answer is tainted | done | e2e `requests.spec.ts` S22 | - |
+| 23 paused agent starts no turn; resume delivers | done | e2e `agent-limits.spec.ts`, `pause-ui.spec.ts`; `agent-limits.test.ts` | - |
+| 24 at the action budget a running turn is cancelled, result dropped | done | e2e `agent-limits.spec.ts`; `agent-limits.test.ts` | - |
+| 25 member-influenced task created held until approved | missing (no tasks yet) | - | backend-dev (tasks) |
+| 26 autonomy off refused on task routes | partial (autonomy exists; no task routes) | `server.e2e.test.ts` autonomy, `agent-limits.test.ts` | backend-dev (tasks) |
+| 27 hire via wizard; answers a DM; survives restart with memory | done | e2e `profile-ui.spec.ts` (wizard), `restart.spec.ts`; `app.test.tsx` | - |
+| 28 lay-off keeps history readable | done | `server.e2e.test.ts` (lays off … keeps history) | - |
+| 29 agent excluded from a code-host credential can't authenticate from its container | missing: no code-host credential in this build yet (spec 02 §35) | - | lead (built on the vault, after V1c) |
+| 30 server from another folder reports its own install's version; one status endpoint | partial | `server.e2e.test.ts` (status: version and build), `ops.test.ts` | QA: run from another folder |
+| 31 hire relayed by another agent refused | done | e2e `scenario31.spec.ts`; `hiring.test.ts` | - |
+| 32 deep link opens the right conversation after reload | done | e2e `ui-live.spec.ts`, `smoke.spec.ts`; web `routes.test.ts` | - |
+| 33 markup in message text renders as text | done | e2e `smoke.spec.ts`, `profile-ui.spec.ts` | - |
+| 34 owner message ending taint starts a fresh session | done | `routing.test.ts` (the owner ends it: fresh session) | - |
+| 35 turn in a non-owner-readable conversation: no owner memory block, recall limited | not found | - | orcie-backend-dev (L2.3) + QA |
+| 36 member sees only granted rooms | missing | - | orcie-backend-dev (L2.3) |
+| 37 short unasked acknowledgement dropped | done | `routing.test.ts` (acknowledgements only when not asked) | - |
+| 38 retried at most twice; agent told it is a retry | done | e2e `retry.spec.ts` S38; `turn-retry.test.ts` | - |
+| 39 agent-to-agent chats don't change owner unread total | done | contract `contract.test.ts`; web `components.test.tsx` | - |
+| 40 setup ends with the UI on the chosen port, with or without a provider (reworded for D59) | partial: port part in `ops.test.ts`; no-provider path untested | `ops.test.ts` | automapal-qa-security |
+| 41 provider A's agent never gets B's token; connected agent gets none; removed provider stops turns | partial | `agent-containers-provider.test.ts` (D46), `codex.test.ts`, `provider-models.test.ts` | QA: removed-provider case |
+| 42 one session per conversation; DM fact reaches a room only via memory | done | `routing.test.ts` (separate session per conversation), `providers.test.ts` | - |
+| 43 connected agent: own room session, only its conversations, tainted replies, owner consent to add | partial | e2e `external.spec.ts`; `external-agents.test.ts`, `external-client.test.ts` | QA: consent-to-add check |
+
+## 3. Collaboration between instances
+
+| Item | Status | Owner |
+|---|---|---|
+| C2 direct pairing over LAN/Tailscale (D44) | partial (check the two-machine run) | commander |
+| C0 cloud registration and Google sign-in through the cloud (D40) | waits on owner request #45 | - |
+| C1 public tunnel `{namespace}.orcie.automapal.com` (D35, L2.5) | waits on owner request #45 | - |
+| C3 shared agents, C4 network rooms | missing | after C2 |

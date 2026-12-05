@@ -1,3 +1,4 @@
+import { useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -17,6 +18,31 @@ export function safeUrl(url: string): string {
   return "";
 }
 
+// Plain text of a rendered node, for the Copy button.
+function textOf(n: ReactNode): string {
+  if (typeof n === "string" || typeof n === "number") return String(n);
+  if (Array.isArray(n)) return n.map(textOf).join("");
+  if (n && typeof n === "object" && "props" in n) return textOf((n as { props: { children?: ReactNode } }).props.children);
+  return "";
+}
+
+function CodeBlock({ children }: { children?: ReactNode }) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  async function copy() {
+    try { await navigator.clipboard.writeText(textOf(children).replace(/\n$/, "")); setState("copied"); }
+    catch { setState("failed"); }
+    window.setTimeout(() => setState("idle"), 1500);
+  }
+  return (
+    <div className="code-block">
+      <button type="button" className="code-copy" data-testid="code-copy" onClick={() => void copy()} aria-label="Copy code">
+        {state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : "Copy"}
+      </button>
+      <pre>{children}</pre>
+    </div>
+  );
+}
+
 export function MessageText({ text }: { text: string }) {
   return (
     <Markdown
@@ -32,6 +58,7 @@ export function MessageText({ text }: { text: string }) {
         // so an image is shown as its alt text only.
         img: ({ alt }) => <span>{alt}</span>,
         // A wide table scrolls inside its own box instead of stretching the page on a phone.
+        pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
         table: ({ children }) => <div className="post-table"><table>{children}</table></div>,
       }}
     >

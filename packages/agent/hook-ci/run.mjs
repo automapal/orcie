@@ -57,7 +57,7 @@ const SERVER_KEY = "server-held-test-key";
 const TOOL_FIELDS = ["name", "description", "input_schema", "defer_loading", "cache_control", "type"];
 async function turn(steps, base = url, extra = {}) {
   const r = await fetch(`${base}/turn`, {
-    method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+    method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", connection: "close" },
     body: JSON.stringify({ prompt: `D39 hook test. SCRIPT: ${JSON.stringify(steps)}`, model: "claude-test", ...extra }),
   });
   assert.equal(r.status, 200);
@@ -74,10 +74,11 @@ async function turn(steps, base = url, extra = {}) {
   return lines;
 }
 async function serveModel(base, l) {
-  const auth = { authorization: `Bearer ${TOKEN}` };
+  // connection: close: a kept-alive socket through docker-proxy can race the service's idle close and fail the fetch (seen under load).
+  const auth = { authorization: `Bearer ${TOKEN}`, connection: "close" };
   const step = (name, p) => p.catch((e) => { throw new Error(`${name}: ${e.message} ${e.cause?.message ?? ""}`); });
   const body = l.method === "POST" ? await step("body", fetch(`${base}/modelbody/${l.id}`, { headers: auth }).then((r) => r.arrayBuffer())) : undefined;
-  const up = await step("upstream", fetch(`${fakeUrl}${l.path}`, { method: l.method, headers: { ...(l.headers ?? {}), "x-api-key": SERVER_KEY }, ...(body ? { body } : {}), redirect: "manual" }));
+  const up = await step("upstream", fetch(`${fakeUrl}${l.path}`, { method: l.method, headers: { ...(l.headers ?? {}), "x-api-key": SERVER_KEY, connection: "close" }, ...(body ? { body } : {}), redirect: "manual" }));
   await step("answer", fetch(`${base}/modelresponse/${l.id}`, { method: "POST", headers: { ...auth, "x-orcie-status": String(up.status), "x-orcie-content-type": up.headers.get("content-type") ?? "application/json" }, body: up.body, duplex: "half" }));
 }
 let fakeUrl = "";

@@ -405,6 +405,12 @@ export function createRouter(d: RouterDeps): Router {
       const out = replyToPost(text, { asked, usedTools });
       // The turn's tool calls are tied to the reply it posted, so a client can show them under that message (L3).
       if (out) post(agentId, conversationId, out, ctx.tainted, agent, (seq) => { if (itemN > 0) d.activity?.attachReply(turnKey, seq); });
+      // Silent turn (owner's OpenAI agent): asked, no text, no tool work and no error. Say so instead of ending in silence.
+      // An exact NO_REPLY is the agent's choice and stays silent; a turn that did tool work may have answered elsewhere.
+      else if (asked && !usedTools && text.trim() === "") {
+        d.audit.record({ kind: "agent.empty_turn", agentId, conversationId, detail: "the turn ended with no answer and no error" }, d.clock.now());
+        notice(conversationId, `${agent.name} gave no answer. Send the message again or try later.`);
+      }
     } finally {
       browserRelease?.();
       if (rowKey) d.turns?.end(rowKey); // ended in this process: done, stopped, failed or cancelled; only a kill leaves the row

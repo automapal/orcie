@@ -15,8 +15,8 @@ describe("get started (U12)", () => {
     expect(screen.getByTestId("gs-twofa")).toHaveClass("primary");
     fireEvent.click(screen.getByTestId("gs-twofa"));
     expect(onSetUpTwoFactor).toHaveBeenCalled();
-    // Opening a room only makes sense once there is one with agents.
-    expect(screen.queryByTestId("gs-message")).toBeNull();
+    // Every step has a button (commander on #75): with no room yet, the last one offers to make one.
+    expect(screen.getByTestId("gs-message")).toHaveTextContent("Create a room");
   });
   it("checks steps off from live state and moves the highlight", () => {
     const onHire = vi.fn();
@@ -33,5 +33,12 @@ describe("get started (U12)", () => {
     render(<GetStarted state={{ twoFactorEnrolled: true, workers: 2, hasHr: true, roomsWithAgents: 1, roomsWithMessages: 1 }} actions={{ onOpenOrg: () => undefined }} />);
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("You're all set");
     expect(screen.queryAllByRole("button").map((b) => b.dataset.testid)).toEqual(["gs-org"]);
+  });
+});
+
+describe("#75 findings", () => {
+  it("counts the steps for the phone's Get started row", async () => {
+    const { getStartedProgress } = await import("../src/GetStarted");
+    expect(getStartedProgress({ ...fresh, twoFactorEnrolled: true })).toEqual({ done: 1, total: 4 });
   });
 });
