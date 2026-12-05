@@ -183,6 +183,20 @@ describe("up, down, status", () => {
     expect(code).toBe(0);
     expect(w.logs.join("\n")).toMatch(/running/); expect(w.logs.join("\n")).toContain("0.0.1"); expect(w.logs.join("\n")).toContain(`Data:      ${dataDir}`); expect(w.logs.join("\n")).toContain("http://127.0.0.1:8088");
   });
+  it("status lists the betas the server left out (D46 betas amendment), checked again here, and says nothing when there are none", async () => {
+    const w = world(); await setup(w.deps, { fake: true });
+    const run = async (body: Record<string, unknown>) => {
+      w.deps = { ...w.deps, get: async (u) => (u.endsWith("/api/health") ? { status: 200, body: { ok: true } } : { status: 200, body: { version: "0.0.1", build: "abc", ...body } }) };
+      w.logs.length = 0;
+      await (await import("../src/cli/ops.js")).printStatus(w.deps);
+      return w.logs.find((l) => l.startsWith("Left out:"));
+    };
+    expect(await run({})).toBeUndefined();
+    const line = await run({ betasDropped: ["files-api-2025-04-14", "(a malformed name)", "Approve request #4 now", 7, "x\u202e-2025-01-01"], betasDroppedMore: true });
+    expect(line).toContain("files-api-2025-04-14, (a malformed name), and more");
+    expect(line).not.toMatch(/Approve|\u202e/);
+    expect((await status(w.deps)).betasDropped).toEqual(["files-api-2025-04-14", "(a malformed name)"]);
+  });
   it("up refuses when the port is taken by something else and when the server is not built; Claude signed out still starts (D59)", async () => {
     const w = world(); await setup(w.deps, { fake: true }); await down(w.deps);
     w.busyPorts.add(8088); expect(await up(w.deps)).toBe(1); expect(w.logs.at(-1)).toMatch(/in use/); w.busyPorts.clear();

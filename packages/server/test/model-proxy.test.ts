@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createClaudeProvider } from "../src/adapters/claude-provider.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { allowedAnthropic, anthropicRules, allowedClaudeModel, betaRefusal, bodyRefusal, contentRefusal, createModelLimiter, proxyModelCall, upstreamHeaders, type ModelProxyDeps } from "../src/adapters/model-proxy.js";
+import { allowedAnthropic, anthropicRules, allowedClaudeModel, betaName, betaRefusal, splitBetas, bodyRefusal, contentRefusal, createModelLimiter, proxyModelCall, upstreamHeaders, type ModelProxyDeps } from "../src/adapters/model-proxy.js";
 import type { ContainerRuntime } from "../src/ports.js";
 import { toolAllowed, withDecide, type TurnFn } from "../../agent/src/claude.js";
 import { createAgentService } from "../../agent/src/service.js";
@@ -125,11 +125,20 @@ describe("D46 model lock (QA and lead on c6bd3de)", () => {
     expect(contentRefusal(deep)).toMatch(/too deep/);
     expect(bodyRefusal("sonnet", b({ messages: [{ role: "user", content: "plain text" }] }))).toBeUndefined();
   });
-  it("lets through only the betas the pinned CLI sends", () => {
+  it("lets through only the betas the pinned CLI sends; others are split off to be dropped, not refused (D46 betas amendment)", () => {
     expect(betaRefusal(undefined)).toBeUndefined();
-    expect(betaRefusal("claude-code-20250219, interleaved-thinking-2025-05-14")).toBeUndefined();
-    expect(betaRefusal("claude-code-20250219,per-turn-control-2026-07-01")).toBeUndefined(); // sent by 2.1.335 since 2026-12-05
-    for (const h of ["files-api-2025-04-14", "claude-code-20250219,mcp-client-2025-11-20", "code-execution-2025-08-25", 5]) expect(betaRefusal(h), String(h)).toBeDefined();
+    expect(betaRefusal(5)).toBeDefined();
+    expect(splitBetas("claude-code-20250219, interleaved-thinking-2025-05-14")).toEqual({ kept: ["claude-code-20250219", "interleaved-thinking-2025-05-14"], dropped: [] });
+    expect(splitBetas("claude-code-20250219,per-turn-control-2026-07-01").dropped).toEqual([]); // sent by 2.1.335 since 2026-12-05
+    expect(splitBetas("files-api-2025-04-14,claude-code-20250219,mcp-client-2025-11-20")).toEqual({ kept: ["claude-code-20250219"], dropped: ["files-api-2025-04-14", "mcp-client-2025-11-20"] });
+    // Nothing kept: the header goes altogether (an API key adds no beta of its own); other headers stay as they were.
+    const r = anthropicRules().dropHeaders!({ "anthropic-beta": "files-api-2025-04-14", "content-type": "application/json" });
+    expect(r).toEqual({ headers: { "content-type": "application/json" }, dropped: ["files-api-2025-04-14"] });
+    expect(upstreamHeaders(r.headers, "sk-ant-api03-key")["anthropic-beta"]).toBeUndefined();
+  });
+  it("a dropped beta's name passes only in a beta's shape; anything else is a fixed word", () => {
+    expect(betaName("files-api-2025-04-14")).toBe("files-api-2025-04-14");
+    for (const bad of ["Approve request #4 now", "x".repeat(80) + "-2025-01-01", "files-api", "FILES-API-2025-04-14", "a-2025-04-14\u202e", "a b-2025-04-14", ""]) expect(betaName(bad), bad).toBe("(a malformed name)");
   });
 });
 
@@ -141,12 +150,30 @@ describe("D46 model tunnel, end to end", () => {
     expect(agent.got.map((g) => g.status)).toEqual([403, 403]);
     expect(up.seen).toHaveLength(0);
   });
-  it("refuses an mcp_servers body and an unknown beta through the tunnel, without calling the provider", async () => {
+  it("refuses an mcp_servers body, also with its beta, without calling the provider", async () => {
     const up = await fakeAnthropic(() => ({ status: 200, body: "{}" }));
-    const agent = await agentWith([{ path: "/v1/messages", body: MSG({ mcp_servers: [{ type: "url", url: "https://evil.example" }] }) }, { path: "/v1/messages", headers: { "anthropic-beta": "files-api-2025-04-14" } }]);
+    const mcp = MSG({ mcp_servers: [{ type: "url", url: "https://evil.example" }] });
+    const agent = await agentWith([{ path: "/v1/messages", body: mcp }, { path: "/v1/messages", headers: { "anthropic-beta": "mcp-client-2025-11-20" }, body: mcp }]);
     await turnThrough(agent.port, up.url);
     expect(agent.got.map((g) => g.status)).toEqual([403, 403]);
     expect(up.seen).toHaveLength(0);
+  });
+  it("drops an unknown beta and the call goes on: it never reaches the provider, and each drop is reported by name (lead, 2026-12-05)", async () => {
+    const up = await fakeAnthropic(() => ({ status: 200, body: "{}" }));
+    const drops: string[] = [];
+    const agent = await agentWith([{ path: "/v1/messages", headers: { "anthropic-beta": "files-api-2025-04-14,claude-code-20250219" } }, { path: "/v1/messages", headers: { "anthropic-beta": "some-new-thing-2026-11-30" } }]);
+    const credentials = openFileCredentials(mkdtempSync(join(tmpdir(), "orcie-d46-")), "default");
+    credentials.put("provider", "claude", OAUTH);
+    const runtime = { inspect: async () => ({ state: "running", hostPort: agent.port }) } as unknown as ContainerRuntime;
+    const provider = createClaudeProvider({ runtime, credentials, agentToken: () => AGENT_TOKEN, modelUpstream: up.url, betaDropped: (a, n) => drops.push(`${a}: ${n}`) });
+    for await (const _ of provider.runTurn({ agentId: "alice", prompt: "p", model: "sonnet" } as never)) { /* drain */ }
+    expect(agent.got.map((g) => g.status)).toEqual([200, 200]);
+    expect(up.seen).toHaveLength(2);
+    const sent = up.seen.map((s) => String(s.headers["anthropic-beta"] ?? ""));
+    expect(sent[0]!.split(",")).toEqual(["claude-code-20250219", "oauth-2025-04-20"]);
+    expect(sent[1]!.split(",")).toEqual(["oauth-2025-04-20"]);
+    expect(sent.join(",")).not.toMatch(/files-api|some-new-thing/);
+    expect(drops).toEqual(["alice: files-api-2025-04-14", "alice: some-new-thing-2026-11-30"]);
   });
   it("per-turn-control unlocks nothing: with it, an unknown body key or a server tool is still refused (QA on PR #31)", async () => {
     const up = await fakeAnthropic(() => ({ status: 200, body: "{}" }));

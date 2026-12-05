@@ -38,6 +38,7 @@ import { allowedExternalHost, startExternalApi, type ExternalApi } from "./exter
 import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
 import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, defaultModel } from "@orcie/contract";
 import { PROVIDER_FIXED, checkModelFor, crossProviderModels, providerNotSignedIn, touchesProvider } from "../../domain/provider-models.js";
+import type { BetaDrops } from "../../domain/beta-drops.js";
 import { BROWSER_LIMITS, BROWSER_LIVE_REPLACED, type BrowserHolder, type BrowserState } from "@orcie/contract";
 import { acceptUpgrade, refuseUpgrade, type WsConn } from "./ws.js";
 import { RfbClientFilter, RfbRefused } from "../../domain/rfb-filter.js";
@@ -77,6 +78,8 @@ export interface ProviderKeys {
 
 export interface ServerOptions {
   readonly port: number;
+  /** D46 betas amendment: betas dropped from model calls this run; each new one is told to the owner, all shown in /api/status. */
+  readonly betaDrops?: BetaDrops;
   readonly host?: string;
   readonly dataDir: string;
   /** Workspace every stored key carries (D20); one workspace in v1. */
@@ -399,6 +402,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const a = store.agent(agentId);
     if (a) store.append({ conversationId: a.dmId, senderId: "system", senderName: "System", senderRole: "system", text });
   };
+  // D46 betas amendment: once per name per run, in the DM of the agent whose call carried it (the agent never reads notices).
+  opts.betaDrops?.onNew((agentId, name) => {
+    const who = store.agent(agentId)?.name ?? "An agent";
+    agentNotice(agentId, name
+      ? `${who}'s Claude app asked for the feature "${name}", which Orcie doesn't allow yet. Orcie left it out and the reply went on. If replies look wrong, update Orcie.`
+      : `${who}'s Claude app asked for more features Orcie doesn't allow. Orcie left them out; run orcie status for the list.`);
+  });
   const refreshRequests = () => {
     const { expired, woken } = requests.sweep(clock.now());
     for (const r of expired) {
@@ -821,7 +831,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
       switch (key) {
         case "GET /api/health": return send(res, 200, { ok: true });
-        case "GET /api/status": return send(res, 200, { version: process.env["ORCIE_VERSION"] ?? "0.0.0", build: process.env["ORCIE_BUILD"] ?? "dev" });
+        case "GET /api/status": {
+          const drops = opts.betaDrops?.list();
+          return send(res, 200, { version: process.env["ORCIE_VERSION"] ?? "0.0.0", build: process.env["ORCIE_BUILD"] ?? "dev",
+            ...(drops && drops.names.length ? { betasDropped: drops.names, ...(drops.more ? { betasDroppedMore: true } : {}) } : {}) });
+        }
         case "GET /api/local-signin": {
           // Local requests only; a session cookie alone is not enough. Wrong, expired and reused tokens look the same.
           if (!local) return send(res, 401);

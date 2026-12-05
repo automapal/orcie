@@ -48,6 +48,8 @@ export interface ClaudeProviderOptions {
   modelAudit?(agentId: string, detail: string): void;
   /** D46: the provider's API host; a test points it at a fake. */
   modelUpstream?: string;
+  /** D46 betas amendment: a beta dropped from a model call (domain/beta-drops.ts audits it and tells the owner once per name). */
+  betaDropped?(agentId: string, name: string): void;
 }
 
 const runCliSignIn = () => new Promise<string>((resolve, reject) => {
@@ -81,7 +83,8 @@ export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
       return opts.credentials.get("provider", CLAUDE_PROVIDER_ID) ? "ok" : "missing";
     },
     runTurn: (input) => runContainerTurn({ providerId: CLAUDE_PROVIDER_ID, runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, limiter,
-      credential: () => opts.credentials.get("provider", CLAUDE_PROVIDER_ID), rules: anthropicRules(opts.modelUpstream), ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}) }, input),
+      credential: () => opts.credentials.get("provider", CLAUDE_PROVIDER_ID), rules: anthropicRules(opts.modelUpstream), ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}),
+      ...(opts.betaDropped ? { betaDropped: opts.betaDropped } : {}) }, input),
   };
 }
 
@@ -98,6 +101,7 @@ export interface ContainerTurnDeps {
   credential(): string | undefined | Promise<string | undefined>;
   rules: ModelRules;
   modelAudit?(agentId: string, detail: string): void;
+  betaDropped?(agentId: string, name: string): void;
 }
 
 /** One turn: POST /turn to the agent's service, then its NDJSON lines (text, tools, usage, tool calls, D46 model calls). */
@@ -140,6 +144,7 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
           credential: t.credential,
           rules: t.rules,
           ...(t.modelAudit ? { audit: t.modelAudit } : {}),
+          ...(t.betaDropped ? { betaDropped: t.betaDropped } : {}),
         }, { id, provider: String(l["provider"]), method: String(l["method"]), path: String(l["path"]), headers: l["headers"], length: l["length"] }, signal)
           .catch(() => undefined).finally(() => modelCalls.delete(id));
       };
