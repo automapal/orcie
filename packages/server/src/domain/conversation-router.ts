@@ -1,12 +1,12 @@
 import type { NoticeCode, ReminderView } from "@orcie/contract";
 import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js";
 import { ProviderTurnError } from "../ports.js";
-import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, MemoryStore, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler } from "../ports.js";
+import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, MemoryStore, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
 import type { AgentContainers } from "./agent-containers.js";
 import { wakeTargets } from "./addressing.js";
 import { buildMemoryBlock } from "./memory-block.js";
 import { createToolGate, type ToolLimits } from "./tool-gate.js";
-import { BROWSER_NOTE, frameHash, profileFrame } from "./profile.js";
+import { BROWSER_NOTE, frameHash, neutralise, profileFrame } from "./profile.js";
 import { activitySummary, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
 import { buildTurnPrompt, replyToPost, wakeNote } from "./turns.js";
@@ -31,6 +31,8 @@ export interface RouterDeps {
   control?: ControlStore | undefined;
   /** The stored activity feed (U11); every live activity item and its end are also written here. */
   activity?: ActivityLog | undefined;
+  /** Turns in flight (G4): a turn a restart interrupted is retried at most twice, told it is a retry (02.7, 09.4). */
+  turns?: TurnLog | undefined;
   toolLimits?: Partial<ToolLimits>;
   onError?: (e: unknown) => void;
   /** True when the text holds a live external-agent token (QA on 13edcd8): such a post is refused, whoever the agent is. */
@@ -44,6 +46,11 @@ export interface RouterDeps {
 }
 
 export interface Router {
+  /**
+   * Start-up (G4, 02.7, 09.4): finds the turns the last process left in flight. Each is retried through the normal scheduler
+   * (pause and limits still apply), at most twice; a turn interrupted on its third attempt is given up with a notice.
+   */
+  recover(): void;
   /** Call for every stored message: decides who is woken, applies the loop guard. */
   onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string }): void;
   /** An agent posts into a conversation it takes part in (the send tool). */
@@ -112,6 +119,20 @@ export function createRouter(d: RouterDeps): Router {
     d.store.append({ conversationId, senderId: "system", senderName: "System", senderRole: "system", text, ...(noticeCode ? { noticeCode } : {}) });
   };
 
+  // Retries after a restart (G4). The first turn that runs for an agent and conversation takes the oldest row left there.
+  const pending = new Map<string, TurnRow[]>();
+  const pkey = (agentId: string, conversationId: string) => `${agentId}\u0000${conversationId}`;
+  const takePending = (agentId: string, conversationId: string) => {
+    const list = pending.get(pkey(agentId, conversationId));
+    const r = list?.shift();
+    if (list && list.length === 0) pending.delete(pkey(agentId, conversationId));
+    return r;
+  };
+  const putPending = (r: TurnRow) => {
+    const k = pkey(r.agentId, r.conversationId);
+    pending.set(k, [r, ...(pending.get(k) ?? [])]);
+  };
+
   // Per-agent pause and daily limits (spec 06.2, D42): every agent, whatever its autonomy.
   const externalOn = new Map<string, Set<string>>(); // external agents: conversations their client says it works in
   const overBudget = new Set<string>(); // agents a limit stopped, woken by tick() when it no longer applies
@@ -148,7 +169,13 @@ export function createRouter(d: RouterDeps): Router {
     if (agent.providerId === EXTERNAL_PROVIDER) return; // external (07.5): its remote client reads the inbox; nothing runs here
     if (!d.delivery.members(conversationId).some((m) => m.id === agentId)) return; // left the room since the wake
     const unseen = d.delivery.unseen(agentId, conversationId, BATCH);
-    if (unseen.length === 0) return;
+    if (unseen.length === 0) {
+      // Nothing left to handle: an interrupted turn whose batch another turn already answered needs no retry.
+      for (const r of pending.get(pkey(agentId, conversationId)) ?? []) d.turns?.end(r.turnKey);
+      pending.delete(pkey(agentId, conversationId));
+      return;
+    }
+    const retry = takePending(agentId, conversationId);
     // Taint is decided here (D30, spec 04.5), from what is delivered: a message from a member, or one written while working on
     // tainted input. It also lasts for the rest of the conversation's session: a session that has held tainted text (stored, so
     // it survives a restart) keeps every later turn tainted, until a batch with an owner message and nothing tainted in it is
@@ -158,18 +185,25 @@ export function createRouter(d: RouterDeps): Router {
     const batchTainted = unseen.some((m) => m.tainted);
     const sessionTainted = d.sessions.get(agentId, conversationId)?.taintFresh === true;
     const ownerClears = sessionTainted && !batchTainted && unseen.some((m) => m.senderRole === "owner");
-    const tainted = batchTainted || (sessionTainted && !ownerClears);
+    // A retry of a turn that was tainted when it was interrupted is tainted from the start (it counts in taintedInFlight, so the
+    // agent's other turns see it too), and its stored session is marked: the provider may have kept part of the killed turn.
+    const tainted = batchTainted || (sessionTainted && !ownerClears) || retry?.tainted === true;
+    if (retry?.tainted) {
+      const saved = d.sessions.get(agentId, conversationId);
+      if (saved?.ref && !saved.taintFresh) d.sessions.put(agentId, conversationId, saved.ref, true, saved.profileHash);
+    }
     if (tainted) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 0) + 1);
     try {
-      await turnBody(agent, agentId, conversationId, kind, asked, unseen, tainted, ownerClears);
+      await turnBody(agent, agentId, conversationId, kind, asked, unseen, tainted, ownerClears, retry);
     } finally {
       if (tainted) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
     }
   }
 
-  async function turnBody(agent: AgentRow, agentId: string, conversationId: string, kind: "owner-dm" | "room" | "agent-pair", asked: boolean, unseen: ReturnType<DeliveryStore["unseen"]>, tainted: boolean, freshAfterTaint = false) {
+  async function turnBody(agent: AgentRow, agentId: string, conversationId: string, kind: "owner-dm" | "room" | "agent-pair", asked: boolean, unseen: ReturnType<DeliveryStore["unseen"]>, tainted: boolean, freshAfterTaint = false, retry?: TurnRow) {
     const found = await d.providers.resolve(agent.providerId);
     if (!found.ok) { // fail closed: no turn, no other provider; say so once (spec 09.1)
+      if (retry) putPending(retry); // still owed a retry once the provider is back
       notice(conversationId, `${agent.name} cannot answer: its AI provider is ${found.reason === "unknown-provider" ? "not available" : "not signed in"}.`, "provider_signed_out");
       return;
     }
@@ -182,7 +216,16 @@ export function createRouter(d: RouterDeps): Router {
     const here = running.get(agentId)!;
     here.set(conversationId, (here.get(conversationId) ?? 0) + 1);
     if (here.get(conversationId) === 1) publishStatus(agentId); // working, or working in one more conversation
+    let rowKey: string | undefined; // the turn's in-flight row (G4), deleted however the turn ends in this process
     try {
+      // G4: one turn key for every attempt, so the activity log tells a retry what its earlier attempts did. The row (and a retry's
+      // attempt number) is stored before anything slow (backend on #63): a kill while the container starts is retried too, and a
+      // start-up that dies there on every retry still counts toward the limit.
+      const turnKey = retry?.turnKey ?? globalThis.crypto.randomUUID().replace(/-/g, "");
+      const attempt = (retry?.attempt ?? 0) + 1;
+      d.turns?.begin({ turnKey, agentId, conversationId, upto: unseen[unseen.length - 1]!.seq, attempt, tainted,
+        startedAt: retry?.startedAt ?? d.clock.now().toISOString(), chargedTokens: retry?.chargedTokens ?? 0, chargedActions: retry?.chargedActions ?? 0 });
+      rowKey = turnKey;
       await d.containers?.ensure(agentId); // recreates a missing or outdated container before the turn (02.4)
       // The profile goes into the system instructions (spec 02.3). A session made under another profile is not resumed, so an
       // edited or removed instruction can never linger in an old conversation; the memory block carries continuity instead.
@@ -193,7 +236,9 @@ export function createRouter(d: RouterDeps): Router {
       // Not resumed: a session made under another profile, or one that held tainted text when the owner's batch ends the taint.
       const prior = saved?.ref && saved.profileHash === hash && !freshAfterTaint ? saved : undefined;
       const block = tainted ? "" : buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew: prior === undefined, ...(d.reminders ? { promises: d.reminders.promises({ agentId }, d.clock.now()) } : {}) });
-      const prompt = buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked }), memoryBlock: block, messages: unseen });
+      // The key is a full UUID and the look-back is scoped to this agent and conversation (QA on #63): no other turn's calls.
+      const earlier = retry ? (d.activity?.calls(turnKey, agentId, conversationId) ?? []) : [];
+      const prompt = buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, messages: unseen });
       let usedTools = false;
       const ownerOnly = kind === "owner-dm" && !tainted && unseen.length > 0 && unseen.every((m) => m.senderRole === "owner" && !m.tainted);
       const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly };
@@ -222,30 +267,40 @@ export function createRouter(d: RouterDeps): Router {
       // Usage (spec 06.2): tokens as the runtime reports them, else estimated; one action per tool call, checked as it happens.
       const day = utcDay(d.clock.now());
       let sawUsage = false;
+      // A batch is charged once (lead, G4): what earlier attempts charged is on the row, and a retry adds only what goes beyond it.
+      const priorT = retry?.chargedTokens ?? 0, priorA = retry?.chargedActions ?? 0;
+      let ownT = 0, ownA = 0, paidT = 0, paidA = 0;
+      const charge = (tokens: number, actions: number) => {
+        ownT += tokens; ownA += actions;
+        const wantT = Math.max(0, ownT - priorT), wantA = Math.max(0, ownA - priorA);
+        const dt = wantT - paidT, da = wantA - paidA;
+        paidT = wantT; paidA = wantA;
+        if (dt > 0 || da > 0) d.control?.addUsage(agentId, day, dt, da);
+        d.turns?.update(turnKey, { chargedTokens: Math.max(priorT, ownT), chargedActions: Math.max(priorA, ownA) });
+      };
       const cancelForActions = () => { if (!abort.signal.aborted) { abort.abort(); limitNotice(agentId, "actions"); } };
       /** Before a platform tool call: at the action limit the call is refused and the turn cancelled; else it is counted. */
       const takeAction = (): boolean => {
         if (abort.signal.aborted) return false;
         if (blocked(agentId) === "actions") { cancelForActions(); return false; }
-        d.control?.addUsage(agentId, day, 0, 1);
+        charge(0, 1);
         return true;
       };
       /** The provider's own tools are reported after they ran: count, then stop the turn if that reached the limit. */
       const countRanAction = () => {
         if (abort.signal.aborted) return;
-        d.control?.addUsage(agentId, day, 0, 1);
+        charge(0, 1);
         if (blocked(agentId) === "actions") cancelForActions();
       };
       // Live activity for the owner (web-ui design §8.3): one item per tool call, started and ended; the summary never holds output.
-      const turnKey = globalThis.crypto.randomUUID().slice(0, 8);
       let itemN = 0; let completed = false; let streamItem: string | undefined;
       const openItems = new Set<string>();
-      const startItem = (name: string, args?: unknown, summary?: string) => {
-        const id = `${turnKey}-${++itemN}`;
+      const startItem = (name: string, args?: unknown, summary?: string, argsHash?: string) => {
+        const id = attempt === 1 ? `${turnKey}-${++itemN}` : `${turnKey}-r${attempt}-${++itemN}`;
         openItems.add(id);
         const item = { id, tool: toolLabel(name), summary: summary ?? activitySummary(name, args), startedAt: d.clock.now().toISOString() };
         d.store.publishEvent({ type: "activity", conversationId, agentId, item });
-        d.activity?.start({ callId: id, turnId: turnKey, agentId, conversationId, tool: item.tool, summary: item.summary }, d.clock.now());
+        d.activity?.start({ callId: id, turnId: turnKey, agentId, conversationId, tool: item.tool, summary: item.summary, ...(argsHash ? { argsHash } : {}) }, d.clock.now());
         return id;
       };
       // Web pages are untrusted text (agent-browser B1, spec 04.5): from the first web call the rest of the turn is tainted.
@@ -255,12 +310,17 @@ export function createRouter(d: RouterDeps): Router {
         if (ctx.tainted) return;
         ctx.tainted = true; ctx.ownerOnly = false; lateTaint = true;
         taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 0) + 1);
+        d.turns?.update(turnKey, { tainted: true }); // stored before the next tool call runs, so a kill now keeps it
       };
       const endItem = (id: string | undefined, ok: boolean) => {
         if (id === undefined || !openItems.delete(id)) return;
         d.store.publishEvent({ type: "activity", conversationId, agentId, update: { id, ok, endedAt: d.clock.now().toISOString() } });
         d.activity?.end(id, ok, d.clock.now());
       };
+      // A post, reminder, promise, note, hire or room an earlier attempt already made is not made again (backend, G4): matched by
+      // this turn's key, the tool and the redacted arguments, never by text alone, so a parallel turn's same words still post.
+      const done = new Map<string, number>();
+      for (const c of earlier) if (c.argsHash && c.ok !== false) done.set(`${c.tool}\u0000${c.argsHash}`, (done.get(`${c.tool}\u0000${c.argsHash}`) ?? 0) + 1);
       try {
         const turn = found.provider.runTurn({
           agentId, sessionRef: prior?.ref, prompt, model: agent.model, signal: abort.signal, ...(system ? { system } : {}), web: agent.web, browser: browserOn,
@@ -270,8 +330,14 @@ export function createRouter(d: RouterDeps): Router {
             onToolCall: async (n: string, raw: unknown) => {
               const a = redactDeep(redactor, raw);
               usedTools = true;
+              const argsHash = argsKey(a);
+              const k = `${toolLabel(n)}\u0000${argsHash}`;
+              if (REPEATABLE_ONCE.has(n) && (done.get(k) ?? 0) > 0) {
+                done.set(k, done.get(k)! - 1);
+                return "already done in an earlier attempt of this turn, before the server restarted; not done again";
+              }
               if (!takeAction()) throw new Error("the daily action limit was reached; this turn is cancelled");
-              const id = startItem(n, a);
+              const id = startItem(n, a, undefined, argsHash);
               try { const r = await handler(n, a); endItem(id, true); return r; } catch (e) { endItem(id, false); throw e; }
             },
           } : {}),
@@ -287,7 +353,7 @@ export function createRouter(d: RouterDeps): Router {
           // The provider's own tools (files, shell) are reported in the stream with no end: each one ends when the next event comes.
           if (ev.type !== "usage") { endItem(streamItem, true); streamItem = undefined; }
           if (ev.type === "text") text += replyStream.push(ev.text);
-          else if (ev.type === "usage") { sawUsage = true; d.control?.addUsage(agentId, day, (ev.inputTokens || 0) + (ev.outputTokens || 0), 0); }
+          else if (ev.type === "usage") { sawUsage = true; charge((ev.inputTokens || 0) + (ev.outputTokens || 0), 0); }
           else if (ev.type === "tool") {
             usedTools = true;
             if (!isPlatformToolEvent(ev.name)) countRanAction();
@@ -306,7 +372,7 @@ export function createRouter(d: RouterDeps): Router {
         const hits = redactor.counts();
         if (hits.ungranted > 0) d.audit.record({ kind: "vault.redacted_ungranted", agentId, conversationId, detail: `${hits.ungranted}` }, d.clock.now());
         if (hits.granted > 0) d.audit.record({ kind: "vault.redacted", agentId, conversationId, detail: `${hits.granted}` }, d.clock.now());
-        if (!sawUsage) d.control?.addUsage(agentId, day, estimateTokens(prompt.length + text.length), 0);
+        if (!sawUsage) charge(estimateTokens(prompt.length + text.length), 0);
         if (lateTaint) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
         // Stopped or failed while tainted: the provider may have kept part of the turn in the old session, so it stays marked.
         if (!completed && ctx.tainted && saved?.ref) d.sessions.put(agentId, conversationId, saved.ref, true, saved.profileHash);
@@ -320,6 +386,7 @@ export function createRouter(d: RouterDeps): Router {
       // The turn's tool calls are tied to the reply it posted, so a client can show them under that message (L3).
       if (out) post(agentId, conversationId, out, ctx.tainted, agent, (seq) => { if (itemN > 0) d.activity?.attachReply(turnKey, seq); });
     } finally {
+      if (rowKey) d.turns?.end(rowKey); // ended in this process: done, stopped, failed or cancelled; only a kill leaves the row
       d.store.publishEvent({ type: "typing", conversationId, agentId, on: false });
       aborts.get(agentId)?.delete(abort);
       const where = running.get(agentId);
@@ -438,6 +505,30 @@ export function createRouter(d: RouterDeps): Router {
       for (const a of [...(aborts.get(agentId) ?? [])]) { a.abort(); n++; }
       return n;
     },
+    recover() {
+      if (!d.turns) return;
+      for (const r of d.turns.leftover()) {
+        const agent = d.store.agent(r.agentId);
+        const kind = d.delivery.kind(r.conversationId);
+        if (!agent || !kind) { d.turns.end(r.turnKey); continue; } // the agent or the conversation is gone
+        if (r.attempt >= MAX_ATTEMPTS) {
+          // Given up (02.7: retried at most twice). A tainted attempt may have left untrusted text in the stored session it
+          // resumed, so that session is marked first (backend on #63), as a stopped tainted turn's is: the next owner turn starts
+          // fresh instead of resuming it with memory and the gated tools. Past its batch only, so later messages still wake the
+          // agent; the row goes after the position moved, so a kill in between finds the row again and moves the position to the same place.
+          if (r.tainted) { const saved = d.sessions.get(r.agentId, r.conversationId); if (saved?.ref && !saved.taintFresh) d.sessions.put(r.agentId, r.conversationId, saved.ref, true, saved.profileHash); }
+          d.delivery.advance(r.agentId, r.conversationId, r.upto);
+          d.turns.end(r.turnKey);
+          d.audit.record({ kind: "turn.abandoned", agentId: r.agentId, conversationId: r.conversationId, detail: `turn ${r.turnKey}: ${r.attempt} attempts` }, d.clock.now());
+          notice(r.conversationId, `${agent.name}'s turn was interrupted by a restart ${r.attempt} times and was not retried again. Send the request again if it is still needed.`);
+          continue;
+        }
+        const k = pkey(r.agentId, r.conversationId);
+        pending.set(k, [...(pending.get(k) ?? []), r]);
+        d.audit.record({ kind: "turn.retry", agentId: r.agentId, conversationId: r.conversationId, detail: `turn ${r.turnKey}: attempt ${r.attempt + 1}` }, d.clock.now());
+        scheduler.wake(r.agentId, r.conversationId, kind === "owner-dm");
+      }
+    },
     wakeAgent(agentId) {
       if (d.control?.paused() || held.has(agentId)) return;
       // Still over a limit (a raise that stays below today's usage): keep watching it for the new day, wake nothing now (QA).
@@ -477,4 +568,35 @@ export function createRouter(d: RouterDeps): Router {
       scheduler.wake(agent.id, agent.dmId, true);
     },
   };
+}
+
+/** 02.7: a turn interrupted by a restart is retried at most twice, so three attempts in all. */
+const MAX_ATTEMPTS = 3;
+/**
+ * Platform tools whose effect a retry must not repeat (posts, reminders, promises, notes, hires, rooms). A call the kill cut
+ * mid-run (no end logged) counts as done: repeating a post is worse than missing one, and the retry line tells the agent to check.
+ */
+const REPEATABLE_ONCE = new Set(["send_message", "remind_me", "promise_add", "remember", "hire_agent", "create_room"]);
+
+/** A short, stable key for a call's redacted arguments (53-bit string hash plus length; collisions only merge two retries' calls). */
+function argsKey(args: unknown): string {
+  const s = JSON.stringify(args ?? null);
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `${(4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36)}.${s.length}`;
+}
+
+/**
+ * The server's line at the top of a retried turn (02.7: the agent is told it is a retry). What earlier attempts called is listed
+ * by tool and summary, each quoted as data (neutralised like profile fields, one line, capped), so nothing an agent wrote can read
+ * as server text.
+ */
+export function retryLine(attempt: number, earlier: ReadonlyArray<{ tool: string; summary: string; ok: boolean | null }>): string {
+  const head = `[Orcie: this turn is retry ${attempt - 1} of ${MAX_ATTEMPTS - 1} after a server restart. An earlier attempt may already have done some actions; check before repeating them.`;
+  if (earlier.length === 0) return `${head}]`;
+  const listed = earlier.slice(0, 10).map((c) => `${neutralise(c.tool.slice(0, 40))} ${neutralise(c.summary.slice(0, 80))}${c.ok === false ? " (failed)" : ""}`);
+  const more = earlier.length > 10 ? `; and ${earlier.length - 10} more` : "";
+  return `${head} Platform tool calls already made: ${listed.join("; ")}${more}. Posts, reminders, promises and notes already made are not made again, and an approval already used stays used (use_approval answers already_used).]`;
 }

@@ -26,12 +26,14 @@ export function messageLine(m: Delivered): string {
 }
 
 /** The platform's note at the top of every turn: why the agent was woken and where its answer goes (spec 01.3). */
-export function wakeNote(input: { agentName: string; conversationTitle: string; kind: "owner-dm" | "room" | "agent-pair"; asked: boolean }): string {
+/** `retry` (G4): the server's retry line, built by retryLine() from quoted data, placed first so the agent reads it before anything. */
+export function wakeNote(input: { agentName: string; conversationTitle: string; kind: "owner-dm" | "room" | "agent-pair"; asked: boolean; retry?: string }): string {
   const where = input.kind === "room" ? `the room "${neutralize(flatten(input.conversationTitle)).slice(0, 80)}"` : input.kind === "owner-dm" ? "your direct message with the owner" : "your chat with another agent";
   const why = input.asked
     ? `You were asked something in ${where}. Your reply is posted there.`
     : `New messages arrived in ${where}; nobody asked you directly. Your reply is posted there. If you have nothing useful to add, reply with exactly ${NO_REPLY}.`;
-  return `[platform note for ${neutralize(flatten(input.agentName)).slice(0, 60)}] ${why}`;
+  const note = `[platform note for ${neutralize(flatten(input.agentName)).slice(0, 60)}] ${why}`;
+  return input.retry ? `${input.retry}\n\n${note}` : note;
 }
 
 export function buildTurnPrompt(parts: { note: string; memoryBlock: string; messages: readonly Delivered[] }): string {
