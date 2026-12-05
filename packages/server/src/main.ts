@@ -99,7 +99,11 @@ const server = await startServer({
 });
 console.log(`orcie listening on ${server.url}`);
 if (server.externalUrl) console.log(`external agents connect to ${server.externalUrl}`);
-console.log(`Open this one-time sign-in link in your browser (valid for 10 minutes, works once, this machine only):\n${server.newSignInLink()}`);
+// A usable sign-in link goes only to a terminal that started the server itself. When stdout is a file (`orcie up` writes
+// server.log), anyone who can read that file within 10 minutes could sign in as the owner (QA, 2026-12-05): the log gets the
+// event only, and `orcie up` / `orcie signin` fetch a link of their own with the service token and print it to their terminal.
+if (process.stdout.isTTY) console.log(`Open this one-time sign-in link in your browser (valid for 10 minutes, works once, this machine only):\n${server.newSignInLink()}`);
+else console.log("sign-in: no link written to this log; run `orcie signin` for a one-time link");
 const stop = () => void server.stop().then(() => process.exit(0));
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
