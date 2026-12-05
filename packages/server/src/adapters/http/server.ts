@@ -1,4 +1,5 @@
 import type { DeviceSignIns } from "../chatgpt-login.js";
+import { createBrowserOffNotice } from "../../domain/browser-off.js";
 import { BROWSER_AVAILABLE } from "../../browser-flag.js";
 import type { Duplex } from "node:stream";
 import { browserStateOf, createBrowserHelp, screenshotOf } from "../../domain/browser-state.js";
@@ -38,7 +39,7 @@ import { allowedExternalHost, startExternalApi, type ExternalApi } from "./exter
 import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
 import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, defaultModel } from "@orcie/contract";
 import { PROVIDER_FIXED, checkModelFor, crossProviderModels, providerNotSignedIn, touchesProvider } from "../../domain/provider-models.js";
-import { BROWSER_LIMITS, BROWSER_LIVE_REPLACED, type BrowserHolder, type BrowserState } from "@orcie/contract";
+import { BROWSER_LIMITS, BROWSER_LIVE_REPLACED, type AgentBrowserStatus, type BrowserHolder, type BrowserState } from "@orcie/contract";
 import { acceptUpgrade, refuseUpgrade, type WsConn } from "./ws.js";
 import { RfbClientFilter, RfbRefused } from "../../domain/rfb-filter.js";
 import { AGENT_MODELS, WEB_MEMORY_MB, AGENT_NAME_PATTERN, PROFILE_LIMITS, EXTERNAL_BASE, EXTERNAL_LIMITS, PEER_LIMITS } from "@orcie/contract";
@@ -271,6 +272,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // While the browser is held (browser-flag.ts) no sidecar starts, whatever an agent's stored switch says.
   opts.containers?.useProvider((id) => store.agent(id)?.providerId);
   opts.containers?.useBrowser((id) => browserAvailable && store.agent(id)?.browser === true);
+  // D58(d), lead's decision on #96: an agent whose browser can't start safely still runs, with the browser off. The owner is told
+  // once in the agent's DM (again only after a clean start), and every refusal is audited with fixed words, never sidecar output.
   if (opts.hrProviderId !== undefined) {
     if (!providers.ids().includes(opts.hrProviderId)) { store.close(); throw new Error(`refusing to start: the HR agent's provider "${opts.hrProviderId}" is not registered`); }
     const hr = store.ensureHr(opts.hrProviderId, opts.hrModel);
@@ -290,6 +293,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const memory = openSqliteMemory(opts.dataDir, workspaceId);
   const delivery = openSqliteDelivery(opts.dataDir, workspaceId);
   const audit = openSqliteAudit(opts.dataDir, workspaceId);
+  // D58(d): why the browser was kept off at the agent's last start, for browserStatus (cleared by a clean start).
+  const browserKeptOff = new Map<string, "wrong_profile" | "start_failed">();
+  /** Whether the sidecar last reported itself running (from its `state` answer). */
+  const browserRunning = new Map<string, boolean>();
+  const browserOffNotice = createBrowserOffNotice({ store, audit, clock });
+  opts.containers?.useBrowserOff?.((agentId, off) => {
+    browserOffNotice(agentId, off);
+    const before = browserKeptOff.get(agentId);
+    if (off) browserKeptOff.set(agentId, off.code === "wrong_profile" ? "wrong_profile" : "start_failed"); else browserKeptOff.delete(agentId);
+    if (before !== browserKeptOff.get(agentId)) publishBrowserStatus(agentId);
+  });
   // D49: one device-code sign-in manager per provider that offers it; audited without the code or any token.
   const deviceSignIns = new Map<string, DeviceSignIns>();
   for (const [pid, keys] of Object.entries(opts.providerKeys ?? {})) {
@@ -489,10 +503,22 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   };
   const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring, reminders, browserHelp, requestTools, vaultTools);
   // An agent as the API shows it: its live status from the router and the time of its last reply.
+  /** D58(d), D62: the agent's browser as the page shows it (contract AgentBrowserStatus). */
+  const browserStatusOf = (a: AgentRow): AgentBrowserStatus | undefined => {
+    if (a.providerId === EXTERNAL_PROVIDER) return undefined;
+    if (!browserAvailable || !a.browser) return "off";
+    return browserKeptOff.get(a.id) ?? (browserRunning.get(a.id) ? "running" : "stopped");
+  };
+  const publishBrowserStatus = (agentId: string) => {
+    const a = store.agent(agentId);
+    const bs = a ? browserStatusOf(a) : undefined;
+    if (bs) store.publishEvent({ type: "agent", agentId, status: router.status(agentId), workingIn: router.workingIn(agentId), browserStatus: bs });
+  };
   const agentView = (a: AgentRow): AgentView => {
     const level = control.autonomy(a.id);
     const stop = router.blocked(a.id);
-    return { ...agentViewOf(a, browserAvailable, router.status(a.id), store.lastReplyAt(a.id), router.workingIn(a.id)), ...(level !== "off" ? { autonomy: level } : {}),
+    const bs = browserStatusOf(a);
+    return { ...agentViewOf(a, browserAvailable, router.status(a.id), store.lastReplyAt(a.id), router.workingIn(a.id)), ...(bs ? { browserStatus: bs } : {}), ...(level !== "off" ? { autonomy: level } : {}),
       ...(stop === "paused" ? { paused: true as const } : stop ? { overLimit: stop } : {}),
       ...(a.providerId === EXTERNAL_PROVIDER && external.lastSeen(a.id) ? { lastSeenAt: external.lastSeen(a.id)! } : {}) };
   };
@@ -581,7 +607,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const BROWSER_2FA = { error: "turn on two-step sign-in to control the browser", code: "2fa_required" } as const;
   const VAULT_2FA = { error: "turn on two-step sign-in to add or share passwords", code: "2fa_required" } as const;
   const noteBrowserState = (agentId: string, st: BrowserState & { running: boolean }) => {
-    const { running: _running, ...state } = st;
+    const { running, ...state } = st;
+    if ((browserRunning.get(agentId) ?? false) !== running) { browserRunning.set(agentId, running); publishBrowserStatus(agentId); }
     setHolder(agentId, state.holder);
     const j = JSON.stringify(state);
     if (lastBrowser.get(agentId) === j) return;

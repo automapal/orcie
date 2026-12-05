@@ -1,8 +1,10 @@
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 // The sidecar's pure rules (packages/browser/src/main.mjs, agent-browser B2): what the browser may connect to, and what the
 // agent may still do while the owner holds control. main() does not run on import.
 // @ts-expect-error plain JS module without types
-import { BROWSER_TOOLS, blocked, clientVerdict, publicAddress } from "../../browser/src/main.mjs";
+import { BROWSER_TOOLS, blocked, clientVerdict, profileOk, publicAddress, REQUIRED_PROFILE } from "../../browser/src/main.mjs";
 // @ts-expect-error plain JS module without types
 import { portAllowed } from "../../browser/src/egress.mjs";
 import { BROWSER_DENIED, BROWSER_TOOLS as AGENT_BROWSER_TOOLS } from "../../agent/src/claude.js";
@@ -34,5 +36,19 @@ describe("browser sidecar rules", () => {
   it("the egress proxy opens only web ports (QA on f264bfc)", () => {
     for (const p of [80, 443]) expect(portAllowed(p), String(p)).toBe(true);
     for (const p of [22, 25, 465, 587, 3128, 3306, 5432, 6379, 8080, 9222, 0, 65535]) expect(portAllowed(p), String(p)).toBe(false);
+  });
+});
+
+describe("the sidecar's own profile check before anything starts (D58(d), QA on #96)", () => {
+  it("accepts exactly orcie-browser (enforce), with only a trailing newline or NUL", () => {
+    expect(REQUIRED_PROFILE).toBe("orcie-browser (enforce)");
+    for (const ok of ["orcie-browser (enforce)", "orcie-browser (enforce)\n", "orcie-browser (enforce)\0\n"]) expect(profileOk(ok), JSON.stringify(ok)).toBe(true);
+    for (const bad of ["unconfined\n", "docker-default (enforce)\n", "orcie-browser (complain)\n", " orcie-browser (enforce)", "orcie-browser (enforce) x", "", undefined, null, 5])
+      expect(profileOk(bad as never), JSON.stringify(bad)).toBe(false);
+  });
+  it("main.mjs run outside the profile exits 78 at once, before Xvfb, x11vnc or Chromium start", () => {
+    const r = spawnSync(process.execPath, [join(import.meta.dirname, "../../browser/src/main.mjs")], { encoding: "utf8", timeout: 10_000, env: { PATH: process.env["PATH"] ?? "" } });
+    expect(r.status).toBe(78);
+    expect(r.stderr).toContain("wrong_profile");
   });
 });

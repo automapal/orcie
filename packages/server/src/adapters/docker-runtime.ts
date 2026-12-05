@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isValidId } from "@orcie/contract";
-import type { BrowserLiveStream, ContainerInfo, ContainerRuntime, ContainerSpec } from "../ports.js";
+import type { BrowserOff, BrowserLiveStream, ContainerInfo, ContainerRuntime, ContainerSpec } from "../ports.js";
 
 // Every container we start gets a capped json-file log (QA, 2026-12-05): Docker keeps all output by default, so
 // an agent stuck in a noisy loop would fill the host disk. 3 files of 10 MB at most per container.
@@ -78,20 +78,29 @@ export const BROWSER_APPARMOR = "orcie-browser";
  * silently (docker-in-docker starts it `unconfined`), so Docker accepting the flag proves nothing; anything else is `wrong_profile`.
  */
 export const BROWSER_APPARMOR_CURRENT = `${BROWSER_APPARMOR} (enforce)`;
+/**
+ * How a sidecar that had to go went: removed; not removable but killed and kept from restarting; or not even that (the per-call
+ * profile checks then still stand in the way). Fixed words only, nothing the sidecar wrote.
+ */
+export type SidecarRemoval = "removed" | "killed" | "kill_failed";
 /** D58(d): the browser sidecar is not under its AppArmor profile; the sidecar is removed and the browser and its view stay off. */
+/** The exit code of the sidecar's entrypoint when its own profile check fails (packages/browser/src/main.mjs). */
+export const WRONG_PROFILE_EXIT = 78;
 export class WrongProfileError extends Error {
   readonly code = "wrong_profile";
-  constructor() {
+  constructor(readonly removal: SidecarRemoval) {
     super(`wrong_profile: the browser sidecar is not running under the ${BROWSER_APPARMOR} AppArmor profile, so the browser stays off; load the profile (docs/design/agent-browser.md, D58)`);
   }
 }
-/** The browser sidecar exited (or vanished) right after it was started, so its profile could not be read; it is not a profile problem. */
+/** The sidecar was not running right after its start (it exited or crashed): not a profile problem, so not wrong_profile. */
 export class BrowserStartFailedError extends Error {
   readonly code = "browser_start_failed";
-  constructor() {
-    super("browser_start_failed: the browser sidecar stopped right after it was started, so the browser stays off; see its logs");
+  constructor(readonly removal: SidecarRemoval) {
+    super("browser_start_failed: the browser sidecar stopped right after it started, so the browser stays off; see the container's log");
   }
 }
+/** How many checked sidecar runs are remembered (entries also go when their container is removed). */
+const PROFILE_CACHE_MAX = 256;
 
 /** `envKey`: the ENV_LABEL key, kept across restarts by main.ts; without it a random key for this runtime's lifetime (every container is recreated once). */
 export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; spawn?: Spawn; envKey?: Buffer }): ContainerRuntime {
@@ -116,7 +125,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
   };
 
   type Inspected = {
-    Id?: string; State?: { Running?: boolean; StartedAt?: string }; Config?: { Image?: string; Labels?: Record<string, string> | null }; Image?: string;
+    Id?: string; State?: { Running?: boolean; Restarting?: boolean; StartedAt?: string; ExitCode?: number }; Config?: { Image?: string; Labels?: Record<string, string> | null }; Image?: string;
     NetworkSettings?: { Ports?: Record<string, Array<{ HostIp?: string; HostPort?: string }> | null> };
   };
   /** The container with this agent's name: ours (labelled for this workspace), foreign (same name, not ours) or absent. */
@@ -153,31 +162,43 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
   }
 
   /**
-   * D58(d): sidecar runs whose profile read `orcie-browser (enforce)`, keyed by container id and start time. A process's profile
-   * can't change while it runs, but `--restart unless-stopped` starts the same container (same id) again after a daemon or VM
-   * restart, possibly on an engine without AppArmor, so each start of a container is read again (QA on #96).
+   * D58(d): sidecar container ids whose profile read `orcie-browser (enforce)`. A running container's profile can't change, so
+   * each container is read once; a new container (another id) is read again.
    */
-  const profileOk = new Set<string>();
+  // Keyed by container id AND its start time (QA on #96): with --restart unless-stopped the same container (same id) starts again
+  // after a daemon or VM restart, and an engine that came back without AppArmor would start it unconfined. A new run is read again.
+  const profileOk = new Map<string, string>(); // `${id} ${startedAt}` -> id
+  const runKey = (j: Inspected) => (j.Id && j.State?.StartedAt ? `${j.Id} ${j.State.StartedAt}` : undefined);
+  const forget = (id: string | undefined) => { if (id) for (const [k, v] of profileOk) if (v === id) profileOk.delete(k); };
   /**
-   * Reads the sidecar's profile inside it, by container id (so the read and the cache entry are the same container even if the
-   * name is reused meanwhile). True only for exactly BROWSER_APPARMOR_CURRENT; no id or start time, an error or a timeout is false.
+   * Reads the profile inside this run of the sidecar, addressed by its container id (never its name, which another container
+   * could take between the lookup and the exec). True only for exactly BROWSER_APPARMOR_CURRENT; an error or a timeout is false.
    */
   async function sidecarConfined(j: Inspected): Promise<boolean> {
-    const id = j.Id, startedAt = j.State?.StartedAt;
-    if (!id || !startedAt) return false;
-    const key = `${id} ${startedAt}`;
+    const key = runKey(j);
+    if (!key || !j.Id) return false;
     if (profileOk.has(key)) return true;
-    const r = await exec(["exec", id, "cat", "/proc/1/attr/current"], undefined, 10_000);
+    const r = await exec(["exec", j.Id, "cat", "/proc/1/attr/current"], undefined, 10_000);
     // The kernel ends the value with a newline (and some with a NUL); nothing else is trimmed.
     const ok = r.code === 0 && r.stdout.replace(/\0?\n?$/, "") === BROWSER_APPARMOR_CURRENT;
-    if (ok) profileOk.add(key);
+    if (ok) {
+      forget(j.Id); // an older run of the same container is not trusted any more
+      profileOk.set(key, j.Id);
+      while (profileOk.size > PROFILE_CACHE_MAX) profileOk.delete(profileOk.keys().next().value!);
+    }
     return ok;
   }
-  /** Removes a sidecar that must not run; if `rm` fails, kills it so no Chromium is left running (fixed log text, nothing from Docker). */
-  async function removeSidecar(sc: string): Promise<void> {
-    if ((await exec(["rm", "--force", sc])).code === 0) return;
-    const k = await exec(["kill", sc]);
-    console.error(`browser sidecar: rm failed on the fail-closed path; kill ${k.code === 0 ? "succeeded" : "failed too"}`);
+  /**
+   * Removes a sidecar that must not stay. A failed rm is not ignored (QA on #96): with --restart unless-stopped an unconfined
+   * Chromium would keep running and come back after every daemon restart, so it is killed and its restart policy dropped.
+   */
+  async function removeSidecar(target: string, id: string | undefined): Promise<SidecarRemoval> {
+    forget(id);
+    if ((await exec(["rm", "--force", target])).code === 0) return "removed";
+    await exec(["update", "--restart=no", target]);
+    const killed = (await exec(["kill", target])).code === 0;
+    console.error(`browser sidecar could not be removed and was ${killed ? "killed" : "not killed either"}; it is kept from restarting (D58(d))`);
+    return killed ? "killed" : "kill_failed";
   }
   /**
    * The agent's browser sidecar (agent-browser B2): Chromium with its own sandbox (the shipped seccomp profile allows its
@@ -197,7 +218,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     // A running sidecar is reused only if it is under its profile (D58(d)); one from before the profile, or one an engine
     // started unconfined, is recreated below and read again.
     if (l.kind === "ours" && l.j.State?.Running === true && l.j.Image === want.stdout.trim() && await sidecarConfined(l.j)) return;
-    if (l.kind === "ours") await must(["rm", "--force", sc]);
+    if (l.kind === "ours") { forget(l.j.Id); await must(["rm", "--force", sc]); }
     // The sidecar's network is --internal: no route out at all. Only the egress proxy container joins it, so the sidecar
     // reaches nothing but that proxy, and no other container (QA on 6709669). A network from before (not internal) is replaced.
     const ni = await exec(["network", "inspect", "--format", `{{.Internal}} {{index .Labels "${WORKSPACE_LABEL}"}}`, net]);
@@ -220,16 +241,24 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       "--restart", "unless-stopped",
       "--", b.image,
     ]);
-    // D58(d): fail closed. Not under the profile: the sidecar goes at once (no Chromium runs unconfined) and the start fails.
-    // A sidecar that already stopped is a failed start, not a profile problem (QA on #96), but it goes too.
+    // D58(d): fail closed. The image's entrypoint refuses to start Chromium unless it reads its own profile (the first layer);
+    // this outside read is the second. Not running: a start failure, not a profile problem. Running but not under the profile:
+    // removed at once, and the start fails with wrong_profile.
+    // A sidecar that has exited is classified by its exit code: 78 is the entrypoint's own profile refusal (wrong_profile); any
+    // other exit is a crash (browser_start_failed). A failed read is checked again the same way, because the read can race a
+    // crash: the commander's real-Docker run on #96 saw an immediate crash reported as wrong_profile.
+    const gone = async (j: Inspected | undefined) => {
+      const removal = j ? await removeSidecar(j.Id ?? sc, j.Id) : "removed";
+      throw j?.State?.ExitCode === WRONG_PROFILE_EXIT ? new WrongProfileError(removal) : new BrowserStartFailedError(removal);
+    };
+    // Restarting counts as not running (QA): it exited and Docker is starting it again.
+    const up = (j: Inspected) => j.State?.Running === true && j.State?.Restarting !== true;
     const started = await lookup(spec.agentId, "-browser");
-    if (!(started.kind === "ours" && started.j.State?.Running === true)) {
-      await removeSidecar(sc);
-      throw new BrowserStartFailedError();
-    }
+    if (started.kind !== "ours" || !up(started.j)) return gone(started.kind === "ours" ? started.j : undefined);
     if (!await sidecarConfined(started.j)) {
-      await removeSidecar(sc);
-      throw new WrongProfileError();
+      const again = await lookup(spec.agentId, "-browser");
+      if (again.kind !== "ours" || !up(again.j) || again.j.Id !== started.j.Id) return gone(again.kind === "ours" ? again.j : undefined);
+      throw new WrongProfileError(await removeSidecar(started.j.Id ?? sc, started.j.Id));
     }
   }
   /**
@@ -267,7 +296,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
   async function removeBrowser(agentId: string) {
     const base = nameOf(agentId);
     const l = await lookup(agentId, "-browser");
-    if (l.kind === "ours") await exec(["rm", "--force", `${base}-browser`]);
+    if (l.kind === "ours") { forget(l.j.Id); await exec(["rm", "--force", `${base}-browser`]); }
     if ((await lookupName(egressName)).kind === "ours") await exec(["network", "disconnect", "--force", `${base}-browser-net`, egressName]);
     for (const [kind, n] of [["network", `${base}-browser-net`], ["volume", `${base}-browser-sock`]] as const) {
       const r = await exec([kind, "inspect", "--format", `{{index .Labels "${WORKSPACE_LABEL}"}}`, n]);
@@ -336,11 +365,20 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       const want = await exec(["image", "inspect", "--format", "{{.Id}}", spec.image]);
       if (want.code !== 0) throw new Error("agent image not found; build it first");
       const wantId = want.stdout.trim();
-      const withBrowser = spec.browser !== undefined;
-      if (withBrowser) await ensureBrowser(spec, user, cpus);
+      // D58(d), lead's decision on #96: when the browser can't start safely the agent still runs, with its browser off, and the
+      // refusal is returned so the server can say so once. The agent never fails to start for a browser reason.
+      let browserOff: BrowserOff | undefined;
+      if (spec.browser !== undefined) {
+        try { await ensureBrowser(spec, user, cpus); }
+        catch (e) {
+          if (!(e instanceof WrongProfileError) && !(e instanceof BrowserStartFailedError)) throw e;
+          browserOff = { code: e.code, removal: e.removal };
+        }
+      }
+      const withBrowser = spec.browser !== undefined && browserOff === undefined;
       const envHmac = envLabel(envKey, wantId, spec.env);
       const sameEnv = l.kind === "ours" && l.j.Config?.Labels?.[ENV_LABEL] === envHmac;
-      if (current.state === "running" && current.imageId === wantId && hadBrowser === withBrowser && sameEnv) return current;
+      if (current.state === "running" && current.imageId === wantId && hadBrowser === withBrowser && sameEnv) return browserOff ? { ...current, browserOff } : current;
       if (current.state !== "missing") await must(["rm", "--force", name]);
       // Secrets go through a private env file, never argv (visible in process lists).
       const dir = mkdtempSync(join(tmpdir(), "orcie-env-"));
@@ -368,7 +406,8 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       }
       // Turned off: the sidecar, its network and socket volume go once the agent's container no longer mounts the volume.
       if (hadBrowser && !withBrowser) await removeBrowser(spec.agentId);
-      return inspect(spec.agentId);
+      const info = await inspect(spec.agentId);
+      return browserOff ? { ...info, browserOff } : info;
     },
     async stop(agentId) {
       // The browser stops with its agent (paused, halted, laid off): no live Chromium with logged-in sites left running
@@ -417,7 +456,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       if (l.kind !== "ours" || l.j.State?.Running !== true) return undefined;
       // D58(d): no view of a sidecar that isn't under its profile.
       if (!await sidecarConfined(l.j)) return undefined;
-      const p = (opts.spawn ?? cliSpawn)(["exec", "-i", `${nameOf(agentId)}-browser`, "node", "/app/src/vncpipe.mjs"]);
+      const p = (opts.spawn ?? cliSpawn)(["exec", "-i", l.j.Id!, "node", "/app/src/vncpipe.mjs"]); // by id: the container that was checked
       let ended = false;
       const ends: Array<() => void> = [];
       const end = () => { if (ended) return; ended = true; for (const f of ends) f(); };
@@ -436,7 +475,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       if (l.kind !== "ours") return undefined;
       // D58(d): no command reaches a sidecar that isn't under its profile.
       if (!await sidecarConfined(l.j)) return undefined;
-      const r = await exec(["exec", "-i", `${nameOf(agentId)}-browser`, "node", "/app/src/ctl.mjs"], `${JSON.stringify(command)}\n`, timeoutMs);
+      const r = await exec(["exec", "-i", l.j.Id!, "node", "/app/src/ctl.mjs"], `${JSON.stringify(command)}\n`, timeoutMs); // by id: the container that was checked
       try { const j = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? ""); return typeof j === "object" && j !== null ? j as Record<string, unknown> : undefined; } catch { return undefined; }
     },
     async setLimits(agentId, l) { const name = await owned(agentId); await must(["update", "--cpus", num(l.cpus, "cpus"), "--memory", `${num(l.memoryMb, "memory")}m`, "--memory-swap", `${num(l.memoryMb, "memory")}m`, name]); },
