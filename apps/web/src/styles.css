@@ -664,6 +664,12 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .post-files li { display: flex; gap: 6px; align-items: center; }
 .post-files img { display: block; max-width: min(320px, 100%); max-height: 200px; border-radius: 6px; }
 .post-file-size { color: var(--muted); font-size: 12px; }
+/* G5: on a phone an attachment's links are at least 44 px to tap, even for a tiny image or a short name. */
+@media (max-width: 640px) {
+  .post-files li > a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
+  .post-files li.post-file-image > a { justify-content: center; }
+  .post-files img { min-width: 44px; min-height: 44px; object-fit: contain; }
+}
 .qs-snippet mark { background: #ecb22e; color: #1d1c1d; border-radius: 2px; padding: 0 1px; }
 .qs-item.on .qs-snippet { color: rgba(255,255,255,.85); }
 
@@ -846,6 +852,12 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
   .onode { flex: 1 1 auto; min-width: 0; max-width: none; }
 }
 
+/* Files: drag and drop onto the message box (G5). */
+.mbox { position: relative; }
+.mbox.dropping { border-color: var(--accent); border-style: dashed; }
+.mbox-drop { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; padding: 8px; border-radius: inherit; background: color-mix(in srgb, var(--accent) 10%, var(--bg)); color: var(--accent); font-weight: 600; text-align: center; pointer-events: none; }
+.mbox-note { margin: 0; padding: 0 14px 6px; font-size: 12px; color: var(--muted); }
+
 /* Self-explaining sidebar: every page is a named row under the search box (no hover needed, so a phone reads the same), the
    section "+" buttons are always visible, an empty section says what goes there, and the footer has two named buttons. */
 .side-nav { list-style: none; margin: 0 0 6px; padding: 0 0 6px; border-bottom: 1px solid var(--side-line); }
@@ -893,8 +905,23 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .admin .page-lead { margin: -4px 0 14px; max-width: 640px; line-height: 1.45; }
 .req { font-weight: 400; font-size: 12px; color: var(--muted); }
 
+/* Attachments in a message: images as a thumbnail with a caption, anything else as a compact download card. */
+.post-files { align-items: flex-start; }
+.post-files li.post-file { padding: 0; border: 0; }
+.post-files .file-card { display: flex; align-items: center; gap: 10px; min-width: 180px; max-width: 280px; padding: 8px 12px 8px 8px; border: 1px solid var(--line); border-radius: 8px; color: inherit; text-decoration: none; background: var(--bg); }
+.post-files a.file-card:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 5%, var(--bg)); }
+.post-files .file-ic { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-size: 10px; font-weight: 700; letter-spacing: .02em; }
+.post-files .file-meta { display: flex; flex-direction: column; min-width: 0; }
+.post-files .file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: inherit; text-decoration: none; }
+.post-files li.post-file-image .file-cap { display: flex; gap: 8px; align-items: baseline; max-width: min(320px, 100%); padding: 4px 2px 0; }
+.post-files li.post-file-image a.file-name:hover { text-decoration: underline; }
+@media (max-width: 640px) {
+  .post-files .file-card { min-height: 44px; }
+  .post-files li.post-file-image .file-cap a { display: inline-flex; align-items: center; min-height: 44px; }
+}
+
 /* Owner's request: which Orcie is running, at the bottom of the Account menu. */
-.more-version { margin-top: 6px; padding: 6px 10px 2px; border-top: 1px solid var(--border, #ddd); font-size: 12px; color: var(--muted, #666); user-select: text; }
+.more-version { margin-top: 6px; padding: 6px 10px 2px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); user-select: text; }
 
 /* After an update: a notice above the page, and a line in the sidebar footer (seen on a phone too). */
 .notice.update-notice { font-style: normal; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 8px 16px; padding: 8px 12px; border: 1px solid var(--accent); border-radius: 8px; background: color-mix(in srgb, var(--accent) 8%, transparent); font-size: 13px; }

@@ -32,6 +32,7 @@ function fakeApi(over: Partial<Record<keyof Api, unknown>> = {}) {
     authMethods: vi.fn(async () => ({ google: false })),
     updateAgent: vi.fn(async () => { throw new Error("not stubbed"); }),
     csrfToken: () => "t",
+    version: vi.fn(async () => ({ version: "0.0.53", build: "0d41ba1" })),
     ...over,
   } as unknown as Api;
 }

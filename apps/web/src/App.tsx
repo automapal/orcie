@@ -113,17 +113,23 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   const [externalOpen, setExternalOpen] = useState(false);
   const [switchPeople, setSwitchPeople] = useState<readonly PersonView[]>([]);
   // Owner's request: the page shows which version is running (Account menu and Settings).
-  const [version, setVersion] = useState<AppVersion | undefined>(undefined);
-  // Read at start and every minute, so an open tab notices an update and offers a reload.
+  // undefined while loading; null when the server didn't say (the call failed, or nothing usable came back).
+  // Read at start and every minute, so an open tab notices an update and offers a reload. A failed re-read keeps what
+  // was known.
+  const [version, setVersion] = useState<AppVersion | null | undefined>(undefined);
   useEffect(() => {
-    if (!isOwner || typeof (api as Partial<Api>).version !== "function") return; // test doubles may not have it
+    if (!isOwner) return;
     let live = true;
-    const look = () => { api.version().then((v) => { if (live) setVersion((old) => (old?.version === v?.version && old?.build === v?.build ? old : v)); }).catch(() => undefined); };
+    const look = () => {
+      api.version()
+        .then((v) => { if (live) setVersion((old) => (v && old && old.version === v.version && old.build === v.build ? old : v ?? old ?? null)); })
+        .catch(() => { if (live) setVersion((old) => old ?? null); });
+    };
     look();
     const t = versionPollMs > 0 ? setInterval(look, versionPollMs) : undefined;
     return () => { live = false; if (t) clearInterval(t); };
   }, [api, isOwner, versionPollMs]);
-  const stale = pageIsStale(version, WEB_COMMIT);
+  const stale = pageIsStale(version ?? undefined, WEB_COMMIT);
   const openSwitcher = useCallback(() => {
     setSwitchOpen(true);
     if (isOwner && ownerPages) api.people().then(setSwitchPeople).catch(() => undefined);
@@ -647,7 +653,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   }
   return (
     <div className={`app${selected || page !== undefined || panel !== "none" || orgOpen || auditOpen || remindersOpen || needsOpen ? " has-selection" : ""}`}>
-      <Sidebar version={version} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen}
+      <Sidebar version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen}
         onOpenNeeds={isOwner && ownerPages && requestsOk ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount}
         onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
         onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
