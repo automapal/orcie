@@ -108,10 +108,10 @@ describe("api client", () => {
 
 describe("providers", () => {
   it("reads the registered providers, whether each is signed in, and the credential kind", async () => {
-    const { f, calls } = fake([{ body: { providers: [{ id: "openai", signedIn: true, kind: "api_key" }, { id: "claude", signedIn: false, kind: "nonsense" }] } }]);
+    const { f, calls } = fake([{ body: { providers: [{ id: "openai", signedIn: true, kind: "chatgpt" }, { id: "claude", signedIn: false, kind: "api_key" }] } }]);
     const list = await new Api({ fetch: f }).providers();
     expect(calls[0]!.url).toBe("/api/providers");
-    expect(list).toEqual([{ id: "openai", label: "openai", signedIn: true, kind: "api_key" }, { id: "claude", label: "claude", signedIn: false }]);
+    expect(list).toEqual([{ id: "openai", label: "openai", signedIn: true, kind: "chatgpt" }, { id: "claude", label: "claude", signedIn: false }]);
   });
   it("treats a provider with no signedIn flag as signed out", async () => {
     const { f } = fake([{ body: { providers: [{ id: "x" }] } }]);
@@ -182,23 +182,44 @@ describe("error codes", () => {
 });
 
 describe("provider sign-in (P1)", () => {
-  const KEY = "sk-" + "a".repeat(40);
-  it("sends the key once as exactly {apiKey}, with the csrf token, to PUT /api/providers/openai", async () => {
-    const { f, calls } = fake([{ body: session }, { body: { id: "openai", signedIn: true, kind: "api_key" } }]);
+  const START = { id: "f".repeat(32), verificationUrl: "https://auth.openai.com/codex/device", userCode: "ABCD-12345", expiresAt: "2026-12-05T06:00:00.000Z" };
+  it("starts a ChatGPT sign-in with POST /api/providers/openai/signin and the csrf token", async () => {
+    const { f, calls } = fake([{ body: session }, { body: START }]);
     const api = new Api({ fetch: f });
     await api.session();
-    await api.saveProviderKey("openai", KEY);
-    expect(calls[1]!.url).toBe("/api/providers/openai");
-    expect(calls[1]!.init.method).toBe("PUT");
-    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ apiKey: KEY });
+    const flow = await api.startProviderSignIn("openai");
+    expect(flow).toEqual({ ...START, expiresAt: Date.parse(START.expiresAt) });
+    expect(calls[1]!.url).toBe("/api/providers/openai/signin");
+    expect(calls[1]!.init.method).toBe("POST");
     expect((calls[1]!.init.headers as Record<string, string>)["X-CSRF-Token"]).toBe("tok_1");
   });
-  it("refuses a malformed OpenAI key as bad_key without sending anything", async () => {
-    const { f, calls } = fake([{ body: session }]);
+  it.each([
+    ["http link", { verificationUrl: "http://auth.openai.com/codex/device" }],
+    ["link off OpenAI's host", { verificationUrl: "https://auth.openai.com.evil.example/device" }],
+    ["link with credentials", { verificationUrl: "https://x@auth.openai.com/device" }],
+    ["bad flow id", { id: "../x" }],
+    ["no code", { userCode: undefined }],
+    ["bad expiry", { expiresAt: "soon" }],
+  ])("refuses a start answer with a %s as provider_unreachable", async (_n, over) => {
+    const { f } = fake([{ body: session }, { body: { ...START, ...over } }]);
     const api = new Api({ fetch: f });
     await api.session();
-    await expect(api.saveProviderKey("openai", "not-a-key")).rejects.toMatchObject({ code: "bad_key" });
-    expect(calls).toHaveLength(1);
+    await expect(api.startProviderSignIn("openai")).rejects.toMatchObject({ code: "provider_unreachable" });
+  });
+  it("polls GET …/signin/:flow and reads an unknown status as waiting", async () => {
+    const { f, calls } = fake([{ body: { status: "done" } }, { body: { status: "weird" } }]);
+    const api = new Api({ fetch: f });
+    expect(await api.providerSignInStatus("openai", START.id)).toBe("done");
+    expect(await api.providerSignInStatus("openai", START.id)).toBe("waiting");
+    expect(calls[0]!.url).toBe(`/api/providers/openai/signin/${START.id}`);
+  });
+  it("cancels with DELETE, with or without the flow id", async () => {
+    const { f, calls } = fake([{ body: session }, { status: 204 }, { status: 204 }]);
+    const api = new Api({ fetch: f });
+    await api.session();
+    await api.cancelProviderSignIn("openai", START.id);
+    await api.cancelProviderSignIn("openai");
+    expect(calls.slice(1).map((c) => [c.init.method, c.url])).toEqual([["DELETE", `/api/providers/openai/signin/${START.id}`], ["DELETE", "/api/providers/openai/signin"]]);
   });
   it("signs out with DELETE /api/providers/:id", async () => {
     const { f, calls } = fake([{ body: session }, { status: 204 }]);
