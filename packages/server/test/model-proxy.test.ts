@@ -148,6 +148,16 @@ describe("D46 model tunnel, end to end", () => {
     expect(agent.got.map((g) => g.status)).toEqual([403, 403]);
     expect(up.seen).toHaveLength(0);
   });
+  it("per-turn-control unlocks nothing: with it, an unknown body key or a server tool is still refused (QA on PR #31)", async () => {
+    const up = await fakeAnthropic(() => ({ status: 200, body: "{}" }));
+    const h = { "anthropic-beta": "claude-code-20250219,per-turn-control-2026-07-01" };
+    const agent = await agentWith([{ path: "/v1/messages", headers: h, body: MSG({ anything: 1 }) }, { path: "/v1/messages", headers: h, body: MSG({ tools: [{ type: "code_execution_20250825", name: "x" }] }) },
+      { path: "/v1/messages", headers: h, body: MSG() }]);
+    await turnThrough(agent.port, up.url);
+    expect(agent.got.map((g) => g.status)).toEqual([403, 403, 200]);
+    expect(up.seen).toHaveLength(1);
+    expect(String(up.seen[0]!.headers["anthropic-beta"])).toContain("per-turn-control-2026-07-01");
+  });
   it("web search reaches the provider only in a turn with web on", async () => {
     const up = await fakeAnthropic(() => ({ status: 200, body: "{}" }));
     const ws = MSG({ tools: [{ type: "web_search_20250305", name: "web_search" }] });
