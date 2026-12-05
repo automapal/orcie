@@ -9,6 +9,7 @@ import { startServer, type RunningServer } from "../src/adapters/http/server.js"
 import type { AgentContainers } from "../src/domain/agent-containers.js";
 import type { BrowserLiveStream } from "../src/ports.js";
 import { RfbClientFilter, RfbRefused } from "../src/domain/rfb-filter.js";
+import { RFB_ALLOWED_ENCODINGS, RFB_CLIENT_TYPES, RFB_FALLBACK_ENCODING } from "@orcie/contract";
 
 // The live view (agent-browser B3): the server checks everything, VNC checks nothing, and input passes only while the owner
 // holds control.
@@ -106,32 +107,61 @@ function open(url: string, headers: Record<string, string>): Promise<Client> {
 }
 const tick = (ms = 80) => new Promise((r) => setTimeout(r, ms));
 
-describe("RfbClientFilter: no data: URL frames (QA on #64 at 25287b2)", () => {
+describe("RfbClientFilter: the encoding and message-type allow-lists (lead and QA on #71)", () => {
   const setEnc = (encs: number[]) => { const m = Buffer.alloc(4 + 4 * encs.length); m[0] = 2; m.writeUInt16BE(encs.length, 2); encs.forEach((e, i) => m.writeInt32BE(e, 4 + 4 * i)); return m; };
   const readEnc = (m: Buffer) => Array.from({ length: m.readUInt16BE(2) }, (_, i) => m.readInt32BE(4 + 4 * i));
   const after = (m: Buffer) => { const f = new RfbClientFilter(() => false); f.push(HS); return f.push(m); };
-  it("drops TightPNG and every JPEG quality, fine-quality and subsampling pseudo-encoding; keeps the rest in order", () => {
-    // noVNC 1.7's list: Tight with quality 6 and compression 2, TightPNG, then the usual pseudo-encodings.
-    const asked = [7, -260, 1, 5, 2, 16, 0, -23 - 3, -256 + 2, -312, -307, -309, -224, -223, -239, -258, -261, -313, -314, -308, -512 + 60, -768 + 2];
-    const out = readEnc(after(setEnc(asked)));
-    expect(out).toEqual(asked.filter((e) => !(e === -260 || (e >= -32 && e <= -23) || (e >= -512 && e <= -412) || (e >= -768 && e <= -763))));
-    expect(out).toContain(7); // Tight stays: without a quality level it sends no JPEG
-    expect(out).not.toContain(-260);
-    for (const e of out) expect(e >= -32 && e <= -23).toBe(false);
+  it("noVNC 1.7's exact list (_sendEncodings, 24-bit, quality 6, compression 2) gives exactly the allowed subset, in order", () => {
+    const novnc17 = [1, 7, -260, 16, 21, 5, 2, 6, 0, -32 + 6, -256 + 2, -223, -224, -258, -261, -308, -309, -312, -313, -307, 0xc0a1e5ce | 0, -316, 0x574d5664, -239];
+    expect(readEnc(after(setEnc(novnc17)))).toEqual([1, 16, 5, 2, 6, 0, -254, -223, -224, -308, -313, -307, -239]);
+    // with H.264 (WebCodecs) first, as noVNC sends it where the browser can decode it
+    expect(readEnc(after(setEnc([1, 50, ...novnc17.slice(1)])))).not.toContain(50);
   });
-  it("edges of each range, and an unchanged list passes through as is", () => {
-    for (const e of [-32, -23, -512, -412, -768, -763, -260]) expect(readEnc(after(setEnc([0, e])))).toEqual([0]);
-    for (const e of [-33, -22, -513, -411, -769, -762, -259, -261]) expect(readEnc(after(setEnc([0, e])))).toEqual([0, e]);
-    const plain = setEnc([0, 1, 7, -223]);
+  it("drops Tight, TightPNG, JPEG, H.264, every quality level and every pseudo-encoding not on the list, and any number not seen yet", () => {
+    const out = new Set<number>();
+    for (const e of [7, -260, 21, 50, -258, -261, -309, -312, -316, 0xc0a1e5ce | 0, 0x574d5664, 3, 4, 8, 15, 17, 20, 22, 99, -1, -222, -225, -246, -257, -306, -314, 0x7fffffff, -0x80000000]) {
+      for (const x of readEnc(after(setEnc([0, e])))) out.add(x);
+    }
+    for (let q = -32; q <= -23; q++) for (const x of readEnc(after(setEnc([0, q])))) out.add(x);
+    for (let q = -512; q <= -412; q++) for (const x of readEnc(after(setEnc([0, q])))) out.add(x);
+    for (let q = -768; q <= -763; q++) for (const x of readEnc(after(setEnc([0, q])))) out.add(x);
+    expect([...out]).toEqual([0]);
+  });
+  it("every allowed encoding passes, and a list that is all allowed passes through as the same bytes", () => {
+    expect(readEnc(after(setEnc([...RFB_ALLOWED_ENCODINGS])))).toEqual([...RFB_ALLOWED_ENCODINGS]);
+    const plain = setEnc([0, 1, 16, -223]);
     expect(after(plain).equals(plain)).toBe(true);
+  });
+  it("a list with nothing allowed in it still leaves Raw, so the view never has zero encodings", () => {
+    expect(readEnc(after(setEnc([7, -260, 21, -26])))).toEqual([RFB_FALLBACK_ENCODING]);
+    expect(RFB_FALLBACK_ENCODING).toBe(0);
   });
   it("a SetEncodings split across pushes is filtered once it is whole; the next message is untouched", () => {
     const f = new RfbClientFilter(() => false); f.push(HS);
-    const m = Buffer.concat([setEnc([7, -26, 0]), FUR]);
+    const m = Buffer.concat([setEnc([7, -26, 16, 0]), FUR]);
     const a = f.push(m.subarray(0, 9)), b = f.push(m.subarray(9));
     const all = Buffer.concat([a, b]);
-    expect(readEnc(all)).toEqual([7, 0]);
+    expect(readEnc(all)).toEqual([16, 0]);
     expect(all.subarray(4 + 8).equals(FUR)).toBe(true);
+  });
+  it("only the client types on RFB_CLIENT_TYPES pass; any other ends the connection whoever holds control", () => {
+    expect([...RFB_CLIENT_TYPES]).toEqual([0, 2, 3, 4, 5, 6, 150]);
+    for (const allowed of [false, true]) {
+      for (const t of [1, 7, 8, 150 - 1, 248, 250, 251, 252, 255]) {
+        const f = new RfbClientFilter(() => allowed); f.push(HS);
+        expect(() => f.push(Buffer.from([t, 0, 0, 0, 0, 0, 0, 0, 0, 0])), `type ${t}`).toThrow(RfbRefused);
+      }
+    }
+    const f = new RfbClientFilter(() => true); f.push(HS);
+    expect(f.push(Buffer.from([150, 1, 0, 0, 0, 0, 0, 10, 0, 10])).length).toBe(10); // EnableContinuousUpdates
+  });
+  it("an extended (7-byte) PointerEvent ends the connection, with input dropped or allowed, so the framing can never slip", () => {
+    for (const allowed of [false, true]) {
+      const f = new RfbClientFilter(() => allowed); f.push(HS);
+      expect(() => f.push(Buffer.from([5, 0x81, 0, 10, 0, 10, 1]))).toThrow(RfbRefused);
+    }
+    const f = new RfbClientFilter(() => true); f.push(HS);
+    expect(f.push(Buffer.from([5, 0x7f, 0, 10, 0, 10])).length).toBe(6); // the plain form, with every button bit noVNC sends
   });
 });
 
@@ -211,6 +241,22 @@ describe("the live view over WebSocket (B3)", () => {
     st.received.length = 0;
     await call("POST", "/api/agents/cy/browser/take", {}); await call("POST", "/api/agents/cy/browser/release", {}); await tick();
     expect(st.received).toEqual([]);
+  });
+
+  it("an unknown message type ends the view (1008), lets go of held keys and is audited with the filter's own reason only (lead on #71)", async () => {
+    const { cookie, host, call, st } = await boot();
+    const a = await open(`${srv!.url}/api/agents/cy/browser/live`, { cookie, origin: `http://${host}` });
+    await tick();
+    expect((await call("POST", "/api/agents/cy/browser/take", {})).status).toBe(200);
+    a.send(HS); a.send(KEY); await tick(); // the owner holds "a" down
+    st.received.length = 0;
+    a.send(Buffer.from([255, 0, 0, 0, 0, 0, 0, 0x61, 0x3c, 0x62, 0x3e])); await tick(); // a QEMU key event, then junk
+    expect(a.closeCode).toBe(1008);
+    const sent = Buffer.concat(st.received);
+    expect(sent.includes(Buffer.from([255]))).toBe(false); // nothing of the refused message reached the sidecar
+    expect(sent).toEqual(Buffer.from([4, 0, 0, 0, 0, 0, 0, 0x61])); // only the key-up for the held key
+    const audit = (await (await call("GET", "/api/audit?kind=browser.live_refused")).json()) as { entries: Array<{ detail: string }> };
+    expect(audit.entries.map((e) => e.detail)).toEqual(["message type 255"]);
   });
 
   it("ends the view when the owner signs out", async () => {
