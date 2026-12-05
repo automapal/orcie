@@ -43,3 +43,18 @@ it("only the contract's codes come back: an unknown or old stored reason is drop
   expect(b.page({ limit: 10 }).map((r) => [r.ok, r.reason])).toEqual([[false, undefined], [true, undefined], [false, "error"], [false, "refused"]]);
   b.close();
 });
+
+it("ToolSearch costs no action: a ToolSearch then a call is one action in total, and both are in the activity log", async () => {
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, fakeScript: [{ text: "done", tools: [
+    { name: "ToolSearch", args: {}, end: "ok" }, { name: "Read", args: {}, end: "ok" },
+  ] }] });
+  const token = readFileSync(join(dir, "service-token"), "utf8").trim();
+  const r = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ as: "owner" }) });
+  const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+  const csrf = (await j(await fetch(`${srv.url}/api/session`, { headers: { cookie } }))).csrfToken as string;
+  await fetch(`${srv.url}/api/conversations/dm-echo/messages`, { method: "POST", headers: { cookie, "x-csrf-token": csrf, "content-type": "application/json" }, body: JSON.stringify({ text: "load and read", clientMessageId: "t1" }) });
+  await srv.idle();
+  expect((await j(await fetch(`${srv.url}/api/agents/echo/limits`, { headers: { cookie } }))).usedActions).toBe(1);
+  const rows = (await j(await fetch(`${srv.url}/api/activity?agentId=echo`, { headers: { cookie } }))).entries as any[];
+  expect(rows.map((x) => x.tool).sort()).toEqual(["Read", "ToolSearch"]);
+});

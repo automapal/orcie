@@ -1,0 +1,1 @@
+- 2026-12-05, `automapal-commander`: the lead's ruling after the HR fix: `ToolSearch` costs no daily action (`NO_ACTION_TOOLS` in `packages/server/src/domain/conversation-router.ts`), still logged in the activity log; QA's test that a ToolSearch then a call costs exactly one action (`packages/server/test/activity-refused.test.ts`, fails without the change: 2).
