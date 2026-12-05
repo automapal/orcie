@@ -29,6 +29,7 @@ export class VaultUnavailable extends Error {
 }
 
 export const VAULT_ID_MISSING = "vault id missing while entries exist; restore the data folder";
+export const VAULT_FP_MISSING = "vault key fingerprint missing while entries exist; restore the data folder";
 export const VAULT_KEY_CHANGED = "the server key is not the one the vault was sealed with; restore the server key";
 export const VAULT_ENTRY_UNREADABLE = "a vault entry could not be decrypted";
 
@@ -141,6 +142,8 @@ export function openSqliteVault(opts: { dataDir: string; workspaceId: string; se
     if (!stored) q("INSERT INTO vault_meta (k, v) VALUES ('key_fp', ?)").run(fp);
     return (sealKey = derive(k, "vault"));
   };
+  // Entries without a stored fingerprint: refuse, like a missing vault id, rather than adopt whatever key is given (QA, 1a).
+  if (entryCount() > 0 && !meta("key_fp")) { db.close(); throw new VaultUnavailable(VAULT_FP_MISSING); }
   // Check the key at open when there is something sealed, so a replaced key is found at start, not at the first get.
   if (entryCount() > 0) { try { key(); } catch (e) { db.close(); throw e; } }
   lockDown(dataDir);

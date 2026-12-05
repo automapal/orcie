@@ -9,7 +9,7 @@ import { randomBytes } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openServerKey } from "../src/adapters/server-key.js";
 import {
-  openSqliteVault, vaultDbPath, VaultRefused, VaultUnavailable, VAULT_ENTRY_UNREADABLE, VAULT_ID_MISSING, VAULT_KEY_CHANGED, type VaultStore,
+  openSqliteVault, vaultDbPath, VaultRefused, VaultUnavailable, VAULT_ENTRY_UNREADABLE, VAULT_FP_MISSING, VAULT_ID_MISSING, VAULT_KEY_CHANGED, type VaultStore,
 } from "../src/adapters/sqlite-vault.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
@@ -150,6 +150,16 @@ describe("vault store at rest (V 1a)", () => {
     expect(db2.prepare("SELECT v FROM vault_meta WHERE k='vault_id'").get()).toBeUndefined();
     expect(JSON.stringify([db2.prepare("SELECT * FROM vault_meta ORDER BY k").all(), db2.prepare("SELECT * FROM vault_entries").all()])).toBe(before);
     db2.close();
+  });
+
+  it("refuses to open when the key fingerprint is missing under existing entries, and does not adopt the given key", () => {
+    const v = open();
+    v.create({ service: "a", account: "x", secret: SECRET });
+    v.close(); vault = undefined;
+    const db = raw(); db.prepare("DELETE FROM vault_meta WHERE k='key_fp'").run(); db.close();
+    expect(() => open("default", randomBytes(32).toString("base64"))).toThrowError(VAULT_FP_MISSING);
+    vault = undefined;
+    const db2 = raw(); expect(db2.prepare("SELECT v FROM vault_meta WHERE k='key_fp'").get()).toBeUndefined(); db2.close();
   });
 
   it("refuses to open with a different server key, without showing either key", () => {
