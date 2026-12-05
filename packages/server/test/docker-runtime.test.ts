@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { BROWSER_LABEL, containerName, createDockerRuntime, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
+import { BROWSER_LABEL, containerName, createDockerRuntime, ENV_LABEL, envLabel, loadEnvLabelKey, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import type { ContainerSpec } from "../src/ports.js";
 
@@ -38,7 +40,7 @@ describe("docker runtime", () => {
   // D46 (qa-security): containers made before D46 carry the provider token in their environment. A running container with the
   // same image and browser state is reused today without comparing its environment, so the token stays readable from
   // /proc/1/environ. Fails until ensure() recreates a container whose environment keys changed.
-  it.fails("recreates a running container whose environment keys changed (a pre-D46 container keeps no token)", async () => {
+  it("recreates a running container whose environment keys changed (a pre-D46 container keeps no token)", async () => {
     const s = docker({ container: { running: true, id: "sha256:aaa" } });
     const d46 = { ...spec, env: { AGENT_TOKEN: "tok-secret" } };
     await createDockerRuntime({ workspaceId: "default", exec: s.exec }).ensure(d46);
@@ -48,7 +50,7 @@ describe("docker runtime", () => {
   });
   // Lead's rule: the label is an HMAC over the image id and the sorted name=value pairs, so a changed value alone (a rotated
   // AGENT_TOKEN) also recreates. Fails until ensure() compares that label.
-  it.fails("recreates a running container when only an environment value changed (same names, same image)", async () => {
+  it("recreates a running container when only an environment value changed (same names, same image)", async () => {
     const runtime = (container: { running: boolean; id: string; labels?: Record<string, string> }) => docker({ container });
     // First ensure creates the container and labels it; read that label back as the existing container's.
     const first = docker({});
@@ -148,10 +150,42 @@ describe("docker runtime", () => {
     expect(calls).toContainEqual(["network", "rm", `${base}-browser-net`]);
     expect(calls).toContainEqual(["volume", "rm", `${base}-browser-sock`]);
   });
-  it("keeps a running container with the current image id", async () => {
-    const s = docker({ container: { running: true, id: "sha256:aaa" } });
-    await createDockerRuntime({ workspaceId: "default", exec: s.exec }).ensure(spec);
+  it("keeps a running container with the current image id and the same environment (its label matches, under the same key)", async () => {
+    const envKey = Buffer.alloc(32, 7);
+    const s = docker({ container: { running: true, id: "sha256:aaa", labels: { [WORKSPACE_LABEL]: "default", [ENV_LABEL]: envLabel(envKey, "sha256:aaa", spec.env) } } });
+    await createDockerRuntime({ workspaceId: "default", exec: s.exec, envKey }).ensure(spec);
     expect(s.calls.map((c) => c[0])).toEqual(["container", "container", "image"]);
+  });
+  it("the env label: keyed, over the image id and every name=value; reveals nothing without the key", async () => {
+    const k1 = Buffer.alloc(32, 1), k2 = Buffer.alloc(32, 2);
+    const base = envLabel(k1, "sha256:aaa", { A: "1", B: "2" });
+    expect(base).toMatch(/^[0-9a-f]{64}$/);
+    expect(envLabel(k1, "sha256:aaa", { B: "2", A: "1" })).toBe(base); // order doesn't matter
+    for (const other of [envLabel(k2, "sha256:aaa", { A: "1", B: "2" }), envLabel(k1, "sha256:bbb", { A: "1", B: "2" }), envLabel(k1, "sha256:aaa", { A: "1", B: "3" }),
+      envLabel(k1, "sha256:aaa", { A: "1" }), envLabel(k1, "sha256:aaa", { A: "1", B: "2", C: "" }), envLabel(k1, "sha256:aaa", { A: "1=B=2" })]) expect(other).not.toBe(base);
+    // A label under another key (another runtime, a lost key file) means recreate, never reuse.
+    const s = docker({ container: { running: true, id: "sha256:aaa", labels: { [WORKSPACE_LABEL]: "default", [ENV_LABEL]: envLabel(k2, "sha256:aaa", spec.env) } } });
+    await createDockerRuntime({ workspaceId: "default", exec: s.exec, envKey: k1 }).ensure(spec);
+    const run = s.calls.find((c) => c[0] === "run")!;
+    expect(s.calls.some((c) => c[0] === "rm")).toBe(true);
+    expect(run).toContain(`${ENV_LABEL}=${envLabel(k1, "sha256:aaa", spec.env)}`);
+    expect(() => createDockerRuntime({ workspaceId: "default", exec: s.exec, envKey: Buffer.alloc(16) })).toThrow(/too short/);
+  });
+  it("the env label key is made once in the data folder, private, and the same on the next start", () => {
+    const dir = mkdtempSync(join(tmpdir(), "orcie-envkey-"));
+    try {
+      const k = loadEnvLabelKey(dir);
+      expect(k.length).toBe(32);
+      expect(statSync(join(dir, "env-label.key")).mode & 0o777).toBe(0o600);
+      expect(loadEnvLabelKey(dir).equals(k)).toBe(true);
+      writeFileSync(join(dir, "env-label.key"), "short");
+      const k2 = loadEnvLabelKey(dir);
+      expect(k2.length).toBe(32);
+      expect(k2.equals(k)).toBe(false);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+  it("refuses a NUL in an environment value (it would blur the label's name=value boundaries)", async () => {
+    await expect(createDockerRuntime({ workspaceId: "default", exec: docker({}).exec }).ensure({ ...spec, env: { A: "1\u0000B=2" } })).rejects.toThrow(/invalid environment value/);
   });
   it("recreates when the same tag now points at a rebuilt image", async () => {
     const s = docker({ container: { running: true, id: "sha256:old" }, imageId: "sha256:new" });

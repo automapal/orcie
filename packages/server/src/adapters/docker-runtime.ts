@@ -1,5 +1,6 @@
 import { execFile, spawn as nodeSpawn } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHmac, randomBytes } from "node:crypto";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isValidId } from "@orcie/contract";
@@ -38,12 +39,39 @@ export const WORKSPACE_LABEL = "com.automapal.orcie.workspace";
 export const containerName = (workspaceId: string, agentId: string) => `automapal-orcie-${workspaceId}-${agentId}`.toLowerCase();
 /** Set on an agent container that has its browser socket mounted, so turning the browser on or off recreates it. */
 export const BROWSER_LABEL = "com.automapal.orcie.browser";
+/**
+ * What the container was made from (lead, after D46): HMAC-SHA256 over the image id and the sorted name=value pairs of its
+ * environment, keyed with a secret the server keeps in its data folder and never gives to a container. A container with no
+ * label or another value is recreated, so a removed secret or a rotated value never lingers in a running container's env.
+ */
+export const ENV_LABEL = "com.automapal.orcie.env-hmac";
+/**
+ * The ENV_LABEL key: 32 random bytes in `<dataDir>/env-label.key` (mode 0600), made on first use and kept across restarts,
+ * so a restart doesn't recreate every container. A file that isn't 32 bytes is replaced (containers are recreated once).
+ */
+export function loadEnvLabelKey(dataDir: string): Buffer {
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const file = join(dataDir, "env-label.key");
+  try { const k = readFileSync(file); if (k.length === 32) return k; } catch { /* first start */ }
+  const k = randomBytes(32);
+  writeFileSync(file, k, { mode: 0o600 });
+  chmodSync(file, 0o600);
+  return k;
+}
+export function envLabel(key: Buffer, imageId: string, env: Readonly<Record<string, string>>): string {
+  const h = createHmac("sha256", key).update(`image\0${imageId}\0`);
+  for (const k of Object.keys(env).sort()) h.update(`${k}=${env[k]}\0`);
+  return h.digest("hex");
+}
 const BROWSER_PIDS_LIMIT = 512; // Chromium runs a process per tab and per helper
 /** The egress proxy's name on each sidecar's network. */
 const EGRESS_ALIAS = "orcie-egress";
 
-export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; spawn?: Spawn }): ContainerRuntime {
+/** `envKey`: the ENV_LABEL key, kept across restarts by main.ts; without it a random key for this runtime's lifetime (every container is recreated once). */
+export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; spawn?: Spawn; envKey?: Buffer }): ContainerRuntime {
   if (!isValidId(opts.workspaceId)) throw new Error("invalid workspace id");
+  const envKey = opts.envKey ?? randomBytes(32);
+  if (envKey.length < 32) throw new Error("env label key too short");
   const exec = opts.exec ?? cliExec();
   const nameOf = (agentId: string) => {
     if (!isValidId(agentId)) throw new Error("invalid agent id");
@@ -185,7 +213,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     async ensure(spec: ContainerSpec) {
       const name = nameOf(spec.agentId);
       for (const k of Object.keys(spec.env)) if (!ENV_NAME.test(k)) throw new Error("invalid environment name");
-      for (const v of Object.values(spec.env)) if (/[\r\n]/.test(v)) throw new Error("invalid environment value");
+      for (const v of Object.values(spec.env)) if (/[\r\n\0]/.test(v)) throw new Error("invalid environment value");
       if (!IMAGE_REF.test(spec.image)) throw new Error("invalid image reference");
       if (!STORAGE_DIR.test(spec.storageDir) || spec.storageDir.split("/").includes("..")) throw new Error("invalid storage folder");
       const user = spec.user ?? "1000:1000";
@@ -203,7 +231,9 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       const wantId = want.stdout.trim();
       const withBrowser = spec.browser !== undefined;
       if (withBrowser) await ensureBrowser(spec, user, cpus);
-      if (current.state === "running" && current.imageId === wantId && hadBrowser === withBrowser) return current;
+      const envHmac = envLabel(envKey, wantId, spec.env);
+      const sameEnv = l.kind === "ours" && l.j.Config?.Labels?.[ENV_LABEL] === envHmac;
+      if (current.state === "running" && current.imageId === wantId && hadBrowser === withBrowser && sameEnv) return current;
       if (current.state !== "missing") await must(["rm", "--force", name]);
       // Secrets go through a private env file, never argv (visible in process lists).
       const dir = mkdtempSync(join(tmpdir(), "orcie-env-"));
@@ -214,7 +244,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
         await must([
           // --init (D39 rule 3): the agent service is the main process under Docker's init; if it dies the container ends, and the
           // service's end-of-turn sweep only runs under that init.
-          "run", "--detach", "--init", "--name", name, "--label", label, "--env-file", envFile,
+          "run", "--detach", "--init", "--name", name, "--label", label, "--label", `${ENV_LABEL}=${envHmac}`, "--env-file", envFile,
           "--user", user, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
           "--cpus", cpus, "--memory", `${mem}m`, "--memory-swap", `${mem}m`, "--pids-limit", String(PIDS_LIMIT),
           // The root filesystem is read-only; scratch space is a size-limited tmpfs, and /data (the agent's storage) is the only other writable place.
