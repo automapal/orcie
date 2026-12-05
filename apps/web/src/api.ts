@@ -61,7 +61,7 @@ const TWO_FACTOR_CODES = ["bad_code", "not_enrolled", "already_enrolled", "2fa_k
 
 const PROFILE_FIELDS: readonly (keyof AgentProfile)[] = ["role", "description", "instructions"];
 
-async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile }> {
+async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true }> {
   try {
     const body = (await res.json()) as { code?: unknown; error?: unknown; field?: unknown };
     // Most refusals carry the code in `code`; the 2FA ones (proto TwoFactorRefusal, TooManyAttempts) carry it in `error`.
@@ -69,7 +69,10 @@ async function refusal(res: Response): Promise<{ code?: string; field?: keyof Ag
     const fromError = typeof body?.error === "string" && (TWO_FACTOR_CODES as readonly string[]).includes(body.error) ? body.error : undefined;
     const code = body?.code !== undefined ? word(body.code) : fromError;
     const field = PROFILE_FIELDS.find((f) => f === body?.field);
-    return { ...(code ? { code } : {}), ...(field ? { field } : {}) };
+    // The server's global gate (server.ts, before any route) answers {error: "2fa_required"} or {error: "pending"} with no
+    // `code`; a route's own refusal, such as a browser or vault write without 2FA, carries `code` and a sentence in `error`.
+    const gate = body?.code === undefined && fromError !== undefined ? { gate: true as const } : {};
+    return { ...(code ? { code } : {}), ...(field ? { field } : {}), ...gate };
   } catch { return {}; }
 }
 
@@ -302,7 +305,8 @@ export class Api {
   csrfToken(): string | undefined { return this.csrf; }
 
   private readonly secondFactorListeners = new Set<() => void>();
-  /** Called whenever a route answers 403 `2fa_required`; the app then reads the session again. Returns an unsubscribe. */
+  /** Called when the server's global gate answers 403 `2fa_required` or `pending`; the app then reads the session again.
+   * A single route's own 2fa_required (with a `code`) does not call it. Returns an unsubscribe. */
   onSecondFactorRequired(cb: () => void): () => void {
     this.secondFactorListeners.add(cb);
     return () => { this.secondFactorListeners.delete(cb); };
@@ -321,7 +325,9 @@ export class Api {
     if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
     if (!res.ok) {
       const r = await refusal(res);
-      if (res.status === 403 && (r.code === "2fa_required" || r.code === "pending")) for (const cb of [...this.secondFactorListeners]) cb();
+      // Only the global gate means the session itself needs 2FA (or approval): re-read it. A route's own 2fa_required
+      // (browser, vault and provider writes for an owner without 2FA) is shown inline where it happened.
+      if (res.status === 403 && r.gate && (r.code === "2fa_required" || r.code === "pending")) for (const cb of [...this.secondFactorListeners]) cb();
       throw new ApiError(res.status, r.code, r.field);
     }
     if (res.status === 204) return undefined as T;
