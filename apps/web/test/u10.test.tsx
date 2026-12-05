@@ -131,10 +131,11 @@ describe("review fixes (U9/U10)", () => {
 describe("file names and links (G5, QA's checklist)", () => {
   it("strips control and bidi characters from a shown name, and falls back to 'file'", async () => {
     const { displayFileName } = await import("../src/fileName");
-    expect(displayFileName("invoice‮gpj.exe")).toBe("invoicegpj.exe");
-    expect(displayFileName("a\u0000b​c⁦d⁩﻿.txt")).toBe("abcd.txt");
+    expect(displayFileName("invoice\u202egpj.exe")).toBe("invoicegpj.exe");
+    expect(displayFileName("in\u00advoice\u061c.pdf")).toBe("invoice.pdf");
+    expect(displayFileName("a\u0000b\u200bc\u2066d\u2069\ufeff.txt")).toBe("abcd.txt");
     expect(displayFileName("  two   spaces\n.txt ")).toBe("two spaces .txt");
-    expect(displayFileName("‮‏")).toBe("file");
+    expect(displayFileName("\u202e\u200f")).toBe("file");
   });
   it("links only an exact /api/files/<id> address", async () => {
     const { attachmentHref } = await import("../src/fileName");
@@ -146,7 +147,7 @@ describe("file names and links (G5, QA's checklist)", () => {
   });
   it("a message shows a cleaned name and no link for a bad address", () => {
     const m = { conversationId: "c1", seq: 1, senderId: "o", senderName: "O", senderRole: "owner", text: "", createdAt: "2026-12-04T10:00:00Z",
-      attachments: [{ id: "f_1", url: "/api/files/../vault", contentType: "text/plain", name: "re‮port.txt", size: 3 }] } as unknown as MessageView;
+      attachments: [{ id: "f_1", url: "/api/files/../vault", contentType: "text/plain", name: "re\u202eport.txt", size: 3 }] } as unknown as MessageView;
     render(<MessagePane conversationId="c1" messages={[m]} isOwner />);
     const a = screen.getByTestId("attachment");
     expect(a).toHaveTextContent("report.txt");
