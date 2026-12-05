@@ -20,10 +20,11 @@ attr=$(docker exec "$name" cat /proc/1/attr/current | tr -d '\0\n')
 painted=""
 for i in $(seq 30); do painted=$(docker exec -i "$name" node --input-type=module - < packages/browser/test/paint-photo.mjs 2>/dev/null) && break; painted=""; sleep 2; done
 [ -n "$painted" ] || fail "Chromium did not draw the photo page"
-# Chromium's own sandbox: renderers in a user namespace of their own, and no process started with --no-sandbox.
+# Chromium's own sandbox: renderers in a user namespace of their own, and no process started with --no-sandbox. Chromium
+# rewrites its process title, so a child's /proc/<pid>/cmdline is one space-separated string: split on NUL or space.
 sb=$(docker exec "$name" node -e '
 const fs=require("fs");const init=fs.readlinkSync("/proc/1/ns/user");let r=0,own=0,nosb=0;
-for(const p of fs.readdirSync("/proc").filter(x=>/^\d+$/.test(x))){let a;try{a=fs.readFileSync("/proc/"+p+"/cmdline","utf8").split("\0")}catch{continue}
+for(const p of fs.readdirSync("/proc").filter(x=>/^\d+$/.test(x))){let a;try{a=fs.readFileSync("/proc/"+p+"/cmdline","utf8").split(/[\0 ]+/)}catch{continue}
  if(!/chromium$/.test(a[0]||""))continue;if(a.includes("--no-sandbox"))nosb++;
  if(a.includes("--type=renderer")){r++;try{if(fs.readlinkSync("/proc/"+p+"/ns/user")!==init)own++}catch{}}}
 process.stdout.write(r>0&&own===r&&nosb===0?"sandbox on ("+r+" renderers in their own user namespace)":"sandbox OFF: renderers="+r+" own-userns="+own+" no-sandbox="+nosb)')

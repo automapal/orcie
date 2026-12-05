@@ -72,7 +72,9 @@ async function openLiveView(page: Page, base: string, dataDir: string) {
     const g = c.getContext("2d")!; const d = g.getImageData(0, 0, c.width, c.height).data;
     let sum = 0, sq = 0, n = 0;
     for (let p = 0; p < d.length; p += 4 * 97) { const v = d[p]! + d[p + 1]! + d[p + 2]!; sum += v; sq += v * v; n++; }
-    const mean = sum / n; return { w: c.width, h: c.height, spread: Math.sqrt(sq / n - mean * mean), at: Array.from(d.slice(0, 4 * 4000)) };
+    const mean = sum / n; // `at`: 4000 pixels from the middle of the frame, inside the page (the top rows are Chromium's own tab strip, which never changes)
+    const mid = 4 * c.width * Math.floor(c.height / 2);
+    return { w: c.width, h: c.height, spread: Math.sqrt(sq / n - mean * mean), at: Array.from(d.slice(mid, mid + 4 * 4000)) };
   });
   const violations = () => page.evaluate(() => (window as unknown as Csp).__csp);
   return { sample, violations, consoleCsp };
