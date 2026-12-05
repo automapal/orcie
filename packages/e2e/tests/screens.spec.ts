@@ -9,14 +9,8 @@ import { CSRF, signInAsOwner } from "./helpers";
 const SCREENS = ["/", "/settings", "/people", "/org", "/audit", "/reminders", "/needs", "/c/dm-echo"] as const;
 const SIZES = [{ name: "desktop", width: 1280, height: 800 }, { name: "phone", width: 390, height: 844 }] as const;
 type Rule = "scroll" | "clip" | "tap" | "console" | "a11y" | "nav";
-// Known failures, "<path>@<width>": rules. Tap targets on phones are a shared fix (frontend's tap-target PR). Remove an entry in
-// the change that fixes it; the test fails until you do.
-const KNOWN: Partial<Record<string, Rule[]>> = {
-  "/@390": ["tap"], "/settings@390": ["tap"], "/people@390": ["tap"], "/audit@390": ["tap"],
-  "/reminders@390": ["tap"], "/c/dm-echo@390": ["tap"], "/needs@390": ["tap"],
-  // A long agent name widens its org card, and the card's ⋯ menu ends up past the chart's right edge on a phone.
-  "/org@390": ["tap", "clip"],
-};
+// Known failures, "<path>@<width>": rules (none today). Remove an entry in the change that fixes it; the test fails until you do.
+const KNOWN: Partial<Record<string, Rule[]>> = {};
 
 // Screens are checked with the longest name an agent may have (40 characters, AGENT_NAME_PATTERN), so the result does not
 // depend on which specs ran first. An external agent is the cheapest one to add; it is reused across runs on the same data.
