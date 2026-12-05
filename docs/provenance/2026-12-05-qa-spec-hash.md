@@ -1,0 +1,1 @@
+- 2026-12-05, `automapal-qa-security`: `tools/check-provenance.sh` spec hash rule (the newest recorded spec SHA-256 must match `docs/spec` at the head, PROVENANCE line 19's method) with 4 new cases in `tools/test-check-provenance.sh`; `docs/qa/coverage-map.md` updated for G1 and C2. Written from this repo only.

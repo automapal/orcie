@@ -1,12 +1,14 @@
 # Orcie design → e2e coverage map (origin/main @ c409b87, 2026-12-05)
 
 _Built by automapal-qa-security from the specs, docs/design and ARCHITECTURE against the e2e tests on main `c409b87`. Statuses come from reading the code, not from a run. I checked these claims by hand: vault.spec 11/11 test.fail, VAULT_ENABLED and BROWSER_AVAILABLE false, features {requests,files} false, no e2e calls /api/peers, spec 01.4 says rooms are always parallel._
+_Updated 2026-12-05 on main `9140cc5` for G1 (#49, #55) and C2 (#48): S20-S22, 05.1-05.4, U6, C2, 09.2._
+
 
 Sources: docs/spec/00-10, docs/design/*.md, docs/ARCHITECTURE.md (v0.4). Tests: packages/e2e/tests/*.spec.ts (Playwright, real server, fake AI adapter, 1 worker; desktop project runs all specs, phone project runs only smoke + provider-signin-ui).
 Status key: **covered** = an e2e test drives the user-visible flow and checks the outcome; **partly** = part of it in e2e, only unit/web tests, or a skip/expected-fail; **not covered** = no e2e test (NOT BUILT is noted where the server lacks it).
 
 Facts on main that decide many rows:
-- Registered but unhandled routes fall to `501 not_implemented` (server.ts:1642): `/api/requests*`, `/api/search`, `/api/files*`, `/api/vault*`. `GET /api/session` returns `features: { requests: false, files: false }`.
+- Registered but unhandled routes fall to `501 not_implemented`: `/api/search`, `/api/files*`, `/api/vault*`. `GET /api/session` returns `features: { requests: true, files: false }` (requests since G1, #49 `f9cdc61`).
 - `VAULT_ENABLED = false` (vault-flag.ts); all 11 vault.spec tests and one external.spec test are `test.fail` ("V (vault) server not on main yet").
 - `BROWSER_AVAILABLE = false` (browser-flag.ts): B2 held; the sidecar describe skips without Docker or a running sidecar.
 - No task routes exist; no member grants exist ("grants come in L2.3"); no restart-retry logic in scheduler/turns; no public-mode host config; no FTS search; no disk quota; no watchdog; no host-session, connected-agent, apps or code-host credential code.
@@ -35,9 +37,9 @@ Facts on main that decide many rows:
 | S17 | Five wrong codes lock, survives restart | twofa.spec: "five wrong codes, then a correct code and a recovery code both get the same 429"; "the lock survives a restart, and lifts after the 15-minute window" | covered | - |
 | S18 | Public host: bad Host/Origin/duplicate/absolute-URI refused | security.spec: "a forwarded, a tunnel-header or a public-Host request is not treated as local (scenario 18)" | partly | Public mode NOT BUILT (L2.5); only the local-only status route is checked |
 | S19 | Member rate limits 20/min, 200/h survive restart | none | not covered | NOT BUILT (member posting) |
-| S20 | Agent can't answer/approve/read another's request | none | not covered | NOT BUILT (`/api/requests*` 501) |
-| S21 | Approval single-use, 24 h, exact action text | none | not covered | NOT BUILT |
-| S22 | Tainted request's answer message is tainted | none | not covered | NOT BUILT |
+| S20 | Agent can't answer/approve/read another's request | requests.spec: "S20: check_request on another agent's request gets the same refusal as an unknown id"; "S20: use_approval on another agent's approved request is refused, and leaves the grant unused"; "S20: no agent tool answers, snoozes, dismisses or approves…"; 4 more S20 tests (owner session + CSRF, 404, 409 with no second message, 400 shapes) | covered | — |
+| S21 | Approval single-use, 24 h, exact action text | requests.spec: "S21: approve, use once with the exact action text, a second use is refused…"; "S21: action text that differs by one byte…"; "S21: a grant used more than 24 hours after approval is refused"; "S21: an open approval left 24 hours is expired…" | covered | Held tasks clearing on approval is G6 (tasks not built) |
+| S22 | Tainted request's answer message is tainted | requests.spec: "S22: a request asked in a tainted turn is tainted, and so is the owner's answer message" (a real WebFetch then ask_owner) | covered | — |
 | S23 | Paused agent starts no turn; resume delivers missed | agent-limits.spec: "pause cancels the running turn and posts nothing; while paused nothing wakes it; resume answers once"; pause-ui.spec: "Pause all, banner everywhere, message kept, Resume answers it" | covered | - |
 | S24 | At action budget running turn cancelled, result dropped | agent-limits.spec: "the action limit: a turn that goes over is cancelled with nothing posted; no turn starts after; one notice; raising wakes it" | covered | Token budget overshoot path not e2e |
 | S25 | Member-influenced task created held until approved | none | not covered | NOT BUILT (no task routes) |
@@ -128,8 +130,8 @@ Facts on main that decide many rows:
 
 | Item | What the design says (≤12 words) | e2e test(s) | Status | Gap |
 |---|---|---|---|---|
-| 05.1-05.3 requests (ask/check/answer/snooze/dismiss) | Agents ask; owner answers in one inbox | needs-ui.spec "the Needs you bell follows the session's features; a server without requests makes no call and says so" | not covered | NOT BUILT (routes 501, `features.requests: false`); test only checks the "off" state |
-| 05.4 approvals for hard stops | Single-use hash-bound grant, 24 h expiry | none | not covered | NOT BUILT |
+| 05.1-05.3 requests (ask/check/answer/snooze/dismiss) | Agents ask; owner answers in one inbox | requests.spec (15 tests; also "the answer message is from the owner, tags the request id and option, never carries the agent's title…", "the request live event carries the view and the open count…", "audit rows … none holds the title or body"); needs-ui.spec bell on/off | partly | API, events and audit covered; the Needs you page answering, snoozing and dismissing by clicks not e2e; fyi limits and snooze wake-up not e2e |
+| 05.4 approvals for hard stops | Single-use hash-bound grant, 24 h expiry | requests.spec S21 tests (4) | covered | Held tasks clearing on approval is G6 |
 | 05.5 delivery/push | Counts, live events, cards as plain text | screens.spec "a forced 500 on a served route still reaches the console" (mocked) | not covered | NOT BUILT; UI error path only, with mocked routes |
 
 ## Spec 06: autonomy, budgets, pause, tasks
@@ -190,7 +192,7 @@ Facts on main that decide many rows:
 | Item | What the design says (≤12 words) | e2e test(s) | Status | Gap |
 |---|---|---|---|---|
 | 09.1 install/setup/commands | Idempotent setup, up/down/status/signin, provider commands | restart.spec "agents, rooms, history, the event log and sign-ins survive down and up…" | partly | Fake mode, no Docker/images; status, logs, restart, autostart, provider add/remove not e2e |
-| 09.2 listeners and exposure | Loopback only; external listener private only | security.spec "the server answers on loopback only" (skips without non-loopback NIC); external.spec listener test | partly | Peer listener bind rules unit only |
+| 09.2 listeners and exposure | Loopback only; external listener private only | security.spec "the server answers on loopback only" (skips without non-loopback NIC); external.spec listener test; peers.spec "the peer listener binds loopback or private addresses only…" | partly | Peer listener bind rules now e2e (peers.spec) |
 | 09.3 public mode | Tunnel host rules, `__Host-` cookies, HSTS, start-up refusals | security.spec scenario 18 status test | not covered | NOT BUILT (only cookie-name helper exists) |
 | 09.4 resilience | Watchdog, never kill by name, retry open turns | decoy.spec "stopAll leaves an unlabeled orcie- container running and stops only ours" | partly | Watchdog and turn retry NOT BUILT; decoy skips without Docker |
 | 09.5 data/backups | One DB, modes 700, archive on lay-off | restart.spec (data survives) | partly | Backup/restore and permissions not e2e |
@@ -223,7 +225,7 @@ Facts on main that decide many rows:
 | X | External agents | see X table | partly | 5 of 9 sub-items covered; limits, vault refusal, bind rules, audit missing |
 | C0 | Instance registration; Google via cloud assertion | google.spec (fake issuer) | partly | Real cloud registration not e2e |
 | C1 | Namespaces and tunnel | none | not covered | NOT BUILT |
-| C2 | Direct peer pairing, mTLS, fingerprint, unpair | none | partly | Server and UI built; unit/web only (peers.test 13 cases, pairing.test); e2e config sets `ORCIE_PEER_PORT` but no spec uses `/api/peers` |
+| C2 | Direct peer pairing, mTLS, fingerprint, unpair | peers.spec (7 tests, two real instances): "a pairing code is shown once…", "a wrong fingerprint on confirm is refused and nothing activates…", "accept on B with A's code, confirm the same fingerprint on both sides…", "unpair: DELETE /api/peers/:id needs CSRF…", "the code expires after 10 minutes…", "the peer listener binds loopback or private addresses only…" | covered | A connection dropped for clock skew is reported as "used or cancelled" (peer_closed answer pending, commander) |
 | C3/C4 (L3) | Shared agents; network rooms | none | not covered | NOT BUILT |
 | P0 | Provider fixed at hire; models grouped; resets | providers.spec (7 tests); resources-ui.spec "Manage, Resources and model…" | covered | 2 tests skip when every provider is signed in |
 | P1 | OpenAI via Codex, ChatGPT sign-in only (D49) | provider-signin-ui.spec "sign in with ChatGPT from Settings: masked code, OpenAI's link…"; "after a reload, Start over replaces the waiting sign-in…" | partly | Sign-in covered; Codex runner/hook equivalence unit/offline only (codex-mock), no Codex agent turn e2e |
@@ -236,7 +238,7 @@ Facts on main that decide many rows:
 | U3 Org chart | Tree from You, managers, click opens DM | org.spec "org chart lists every agent under You and opens the DM on click" | covered | Loop handling unit only |
 | U4 Agent menu | Profile, Resources, Restart, Lay off (owner) | agent-menu.spec (2 tests); profile-ui.spec "from a room's member list…"; resources-ui.spec | covered | - |
 | U5 Composer and threads | Bold/code, @mentions, attach, counter; thread panel | threads.spec (3 tests) | partly | Formatting, mentions, counter web-test only; attach not built |
-| U6 Needs you | Requests inbox with answer buttons, badge | needs-ui.spec (off state only) | not covered | NOT BUILT server-side |
+| U6 Needs you | Requests inbox with answer buttons, badge | needs-ui.spec (bell and page against the real server); screens.spec /needs at 1280/390 | partly | Answer/snooze/dismiss buttons not driven in e2e (API is, in requests.spec); a filled request card not screen-checked |
 | U7 Reminders and promises | Per agent list; cancel; overdue | reminders-ui.spec "reminders and promises show per agent; overdue is marked; a reminder can be cancelled" | covered | "In Needs you when due" not built |
 | U8 Autonomy and Pause all | Autonomy switch, Pause all, paused banner | pause-ui.spec (2 tests) | covered | - |
 | U9 Search | Rooms, agents, people, messages; keyboard first | none | not covered | Server search NOT BUILT; quick-switch is web-test only |
@@ -247,9 +249,9 @@ Facts on main that decide many rows:
 
 ## Summary
 
-Counts (all table rows, 173 total; the X and B1-B4 summary rows in the build-plan table repeat their detail rows): **covered 48**, **partly 79**, **not covered 46**.
+Counts (all table rows, 173 total; the X and B1-B4 summary rows in the build-plan table repeat their detail rows): **covered 53**, **partly 80**, **not covered 40** (was 48, 79, 46 before G1 and C2).
 - Spec 10 (43 scenarios + 1 testability row = 44): covered 11, partly 21, not covered 12.
-- Not-covered rows are mostly NOT BUILT: requests/approvals, vault, search, files, tasks, member grants, public mode, restart retry, connectors/host sessions/apps/code-host, C1/C3/C4, P2.
+- Not-covered rows are mostly NOT BUILT: vault, search, files, tasks, member grants, public mode, restart retry, connectors/host sessions/apps/code-host, C1/C3/C4, P2.
 
 Notes on specific suites:
 - **external.spec / external-ui.spec (X):** 8 tests; the owner-facing flow, listener, token lifecycle, reach, deny list and taint are covered. Gaps: "pause, Pause all and limits apply…" asserts only pauses; "no vault…" is `test.fail`; start-up bind refusal, rate limits, audit and the member-message refusal have no e2e.
@@ -259,7 +261,7 @@ Notes on specific suites:
 
 ### Top 10 gaps by user impact
 
-1. **Needs you / approvals (spec 05, U6, S20-S22):** not built (routes 501, `features.requests:false`). Agents cannot ask the owner or get hard-stop approvals.
+1. **Needs you / approvals (spec 05, U6, S20-S22):** built (G1, #49) and covered by requests.spec at the API level. Left: the page's buttons in e2e, and held tasks clearing on approval (G6).
 2. **Members (L2.3/L2.4; S7, S9, S11, S13-S15, S19, S34-S36):** grants, member posting, rate limits and member budget not built. The taint engine is only unit-tested; no e2e proves the prompt-injection boundary end to end.
 3. **Vault (V, D37; S13 part, X no-vault):** not built on main. All 11 vault.spec tests are expected failures, so the D37 egress rules are not exercised.
 4. **Restart mid-turn retry (S5, S38, 02.7, 09.4):** no retry logic and no kill-during-turn e2e. A turn interrupted by a restart is not retried at most twice as specified.
