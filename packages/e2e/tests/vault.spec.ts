@@ -112,7 +112,6 @@ test.describe("vault, D37", () => {
   });
 
   test("a tainted turn cannot get a secret", async ({ request }) => {
-    test.fail(true, PENDING);
     const { a, service } = await setup(request);
     await script([{ text: "ok", tools: [{ name: "WebFetch", args: { url: "https://news.example/" } }, { name: "vault_get", args: { service } }] }]);
     const t = await turn(request, a.dmId, 1);

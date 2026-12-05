@@ -26,7 +26,8 @@ export function createVaultTools(o: { enabled: boolean; vault: () => VaultStore 
     call(ctx, name, args) {
       // The flag first: while it is off, nothing below runs, so grants and entries are never even looked at.
       if (!o.enabled) { record(ctx, "vault.off", name); throw new Error(VAULT_OFF); }
-      if (ctx.tainted) { record(ctx, name === "vault_get" ? "vault.get" : "vault.list", "refused: tainted"); throw new Error(VAULT_TAINTED); }
+      // The gate (GATED) refuses a tainted call first and audits it tool.refused; this is the same refusal if the gate is ever bypassed.
+      if (ctx.tainted) { record(ctx, "tool.refused", `${name}: tainted`); throw new Error(VAULT_TAINTED); }
       const v = o.vault();
       if (!v) { record(ctx, "vault.off", `${name}: vault closed`); throw new Error(VAULT_OFF); }
       if (name === "vault_list") {
