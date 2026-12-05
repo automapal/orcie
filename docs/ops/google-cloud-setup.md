@@ -48,7 +48,6 @@ again after the move.
    make the whole domain stop resolving.
 2. In Namecheap: **Domain List → automapal.com → Manage → Domain tab → Nameservers**, choose **Custom DNS**, enter the two
    nameservers from Cloudflare exactly as shown, and click the green check to save.
-   nameservers with the two from Cloudflare, exactly as shown, and save.
 3. Wait. The change usually shows up within an hour, and can take up to 24 hours (Cloudflare's guidance). Cloudflare emails you and
    marks the domain **Active** when it sees the change.
 4. Check after it's active:
