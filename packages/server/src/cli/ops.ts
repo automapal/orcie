@@ -78,7 +78,7 @@ const agentImageOf = (s: Settings, img: Images) => (s.image.startsWith("orcie-ag
 export function namespaceFor(dataDir: string): string {
   let p = dataDir;
   try { p = realpathSync(dataDir); } catch { /* not made yet: the path as given */ }
-  return `i${createHash("sha256").update(p).digest("hex").slice(0, 10)}`;
+  return createHash("sha256").update(p).digest("hex").slice(0, 12);
 }
 /** The label every image setup builds carries: the build it came from. `up` and the server refuse an image from another build. */
 export { IMAGE_BUILD_LABEL } from "../domain/agent-containers.js";

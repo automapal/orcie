@@ -417,7 +417,7 @@ describe("D48: two installs on one machine never touch each other", () => {
   });
   it("each data folder gets its own namespace, the same one every time", () => {
     const a = namespaceFor("/x/one"), b = namespaceFor("/x/two");
-    expect(a).toMatch(/^i[0-9a-f]{10}$/); expect(a).not.toBe(b); expect(namespaceFor("/x/one")).toBe(a);
+    expect(a).toMatch(/^[0-9a-f]{12}$/); expect(a).not.toBe(b); expect(namespaceFor("/x/one")).toBe(a);
   });
   it("setup records the namespace; up passes it, the build-tagged images and the browser image to the server", async () => {
     const w = world({ buildId: "0.0.41+abc1234", confirm: async () => false });
