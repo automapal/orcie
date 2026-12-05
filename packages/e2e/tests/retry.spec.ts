@@ -13,7 +13,8 @@ import { expect, test } from "@playwright/test";
 // is held by the fake provider's gate, so the turn is really in flight. Two test-only inputs this needs from G4:
 // - ORCIE_TEST_BLOCK_FIRST_TURN=1 (ORCIE_TEST_LOGIN=1 only): the server starts with the fake provider's gate closed, so a
 //   retry that starts during start-up is held (and visible in /api/test/turns) before the test can call /api/test/block.
-// - The audit kind for a turn that gives up after its retries: GAVE_UP below (name to be confirmed by the G4 plan).
+// - On giving up after two retries: one audit row turn.abandoned (no message text) and one system notice in the conversation
+//   where the turn ran, matching /interrupted by a restart/ (G4 plan, lead).
 const PENDING = "G4 (retry after restart) is not on main yet";
 const GAVE_UP = "turn.abandoned";
 
@@ -166,6 +167,10 @@ test.describe("G4: a turn cut by a restart is retried (scenarios 5, 38)", () => 
     const rows = ((await c.req("GET", `/api/audit?kind=${GAVE_UP}&limit=50`)).json.entries as Array<{ agentId?: string; detail: string }>).filter((e) => e.agentId === a.id);
     expect(rows, "giving up is audited once").toHaveLength(1);
     expect(rows[0]!.detail, "the audit row never holds the message text").not.toContain(ask);
+    // One system notice in the conversation where the turn ran (the plan: "... interrupted by a restart ...").
+    const notices = (await c.messages(a.dmId)).filter((m) => m.senderRole === "system" && /interrupted by a restart/i.test(m.text));
+    expect(notices, "one notice where the turn ran").toHaveLength(1);
+    expect(notices[0]!.text, "the notice never quotes the message").not.toContain(ask);
     // The agent is not stuck: a new message gets a normal turn and a reply.
     const next = `after giving up ${letters()}`;
     expect((await c.post(a.dmId, next)).status).toBe(201);
@@ -196,6 +201,35 @@ test.describe("G4: a turn cut by a restart is retried (scenarios 5, 38)", () => 
     const r = (await s.turns(c)).find((t) => t.agentId === a.id)!.toolResults[0]!;
     expect(r.name).toBe("remember");
     expect(r.ok, "the retried turn is still tainted, so remember is refused").toBe(false);
+  });
+
+  test("no duplicates: a post made by the cut attempt is not posted again by the retry, but a later turn's same text still posts", async () => {
+    test.fail(true, PENDING);
+    let c = await s.start();
+    const a = (await c.req("POST", "/api/agents", { name: `Rt${letters()}`, providerId: "fake" })).json as { id: string; dmId: string; name: string };
+    const room = (await c.req("POST", "/api/rooms", { title: `retry ${letters()}`, agentIds: [a.id] })).json as { id: string };
+    const said = `status update ${letters()}`;
+    const postIt = { name: "send_message", args: { conversationId: room.id, text: said } };
+    // The first attempt posts to the room, then holds on its own tool; the kill cuts it after the post.
+    expect((await s.control(c, "POST", "/api/test/script", { replies: [{ text: "posted", tools: [postIt, { name: "bash", args: { command: "sleep" }, hold: true }] }] })).status).toBe(200);
+    await s.release(c);
+    expect((await c.post(a.dmId, `post a status ${letters()}`)).status).toBe(201);
+    await expect.poll(async () => (await c.messages(room.id)).filter((m) => m.text === said).length, { timeout: 15_000 }).toBe(1);
+    await s.kill();
+
+    c = await s.start();
+    // The retry makes the same call (same turn, same tool, same arguments): it must not post a second copy.
+    expect((await s.control(c, "POST", "/api/test/script", { replies: [{ text: "posted again", tools: [postIt] }] })).status).toBe(200);
+    await expect.poll(async () => (await s.turns(c)).filter((t) => t.agentId === a.id).length, { timeout: 20_000 }).toBe(1);
+    await s.release(c);
+    await expect.poll(async () => (await s.turns(c)).find((t) => t.agentId === a.id)?.toolResults.length ?? 0, { timeout: 15_000 }).toBe(1);
+    await expect.poll(async () => replies(await c.messages(a.dmId), a.id).length, { timeout: 15_000 }).toBe(1);
+    expect((await c.messages(room.id)).filter((m) => m.text === said), "the retry did not post it twice").toHaveLength(1);
+
+    // A real repeat from a later, separate turn is not a duplicate: dedup is by turn, never by matching text.
+    expect((await s.control(c, "POST", "/api/test/script", { replies: [{ text: "and again", tools: [postIt] }] })).status).toBe(200);
+    expect((await c.post(a.dmId, `post it again ${letters()}`)).status).toBe(201);
+    await expect.poll(async () => (await c.messages(room.id)).filter((m) => m.text === said).length, { timeout: 15_000 }).toBe(2);
   });
 
   test("delivery: a message is not marked handled until a retry finishes, and one sent after the restart is not dropped", async () => {
