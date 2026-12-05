@@ -200,6 +200,8 @@ const LOCAL_SIGNIN: RoutePolicy = { method: "GET", pattern: "/api/local-signin",
 const MINT_LINK: RoutePolicy = { method: "POST", pattern: "/api/local-signin/new", access: "local" };
 /** `orcie restart` and `orcie doctor`: each agent's id and live status. Local plus the service token, like MINT_LINK. */
 const FLEET: RoutePolicy = { method: "GET", pattern: "/api/fleet", access: "local" };
+/** `orcie recreate`: a new container on the same storage, for one agent or all. Local plus the service token; no CSRF (no session). */
+const FLEET_RECREATE: RoutePolicy = { method: "POST", pattern: "/api/fleet/recreate", access: "local" };
 const SIGNIN_TTL_MS = 10 * 60_000;
 const MAX_PENDING_LINKS = 20;
 const MAX_SESSIONS = 10; // spec 04 section 1: the oldest end first
@@ -613,6 +615,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   registry.register(LOCAL_SIGNIN);
   registry.register(MINT_LINK);
   registry.register(FLEET);
+  registry.register(FLEET_RECREATE);
   if (opts.testLogin) registry.register(TEST_LOGIN);
   if (opts.testLogin && defaultFake) for (const c of TEST_CONTROLS) registry.register(c);
 
@@ -926,7 +929,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         const allowed = access === "local" ? local || (!!session && session.person.role === "owner") : !!session;
         if (!allowed) return send(res, 401);
       }
-      if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy !== MINT_LINK && !TEST_CONTROLS.includes(hit.policy) && !(method === "POST" && hit.policy.pattern === "/api/2fa/reset")) {
+      if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy !== MINT_LINK && hit.policy !== FLEET_RECREATE && !TEST_CONTROLS.includes(hit.policy) && !(method === "POST" && hit.policy.pattern === "/api/2fa/reset")) {
         const tok = req.headers["x-csrf-token"];
         if (!session || typeof tok !== "string" || !sameToken(tok, session.csrf)) return send(res, 403, { error: "csrf" });
       }
@@ -956,6 +959,27 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
           if (!local || !given || !sameToken(given, serviceToken)) return send(res, 401);
           return send(res, 200, { agents: store.agents().map((a) => ({ id: a.id, name: a.name, status: router.status(a.id) })) });
+        }
+        case "POST /api/fleet/recreate": {
+          const auth = req.headers.authorization ?? "";
+          const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+          if (!local || !given || !sameToken(given, serviceToken)) { req.resume(); return send(res, 401); }
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const b = body.value as { agent?: unknown; all?: unknown };
+          const keys = typeof b === "object" && b !== null && !Array.isArray(b) ? Object.keys(b) : ["?"];
+          const one = typeof b?.agent === "string" && keys.length === 1;
+          if (!one && !(b?.all === true && keys.length === 1)) return send(res, 400, { error: 'the body must be {"agent": name} or {"all": true}' });
+          const withContainer = store.agents().filter((a) => a.providerId !== EXTERNAL_PROVIDER);
+          const targets = one ? withContainer.filter((a) => a.name.toLowerCase() === (b.agent as string).trim().toLowerCase()) : withContainer;
+          if (one && targets.length === 0) return send(res, 404, { error: "no agent with that name has a container" });
+          const recreated: string[] = [], failed: string[] = [];
+          for (const a of targets) {
+            router.stop(a.id); // as the owner's restart: running turns end and the queue is cleared first
+            try { if (opts.containers) await opts.containers.recreate(a.id); recreated.push(a.name); } catch { failed.push(a.name); continue; }
+            audit.record({ kind: "agent.restarted", agentId: a.id, detail: "orcie recreate" }, clock.now());
+          }
+          return send(res, failed.length ? 503 : 200, { recreated, failed });
         }
         case "POST /api/local-signin/new": {
           // Service token plus a local request. A session cookie alone is not enough.

@@ -23,10 +23,10 @@ function writeCollapsed(v: Record<string, boolean>) {
 }
 
 interface RowProps {
-  c: ConversationView; selected: boolean; pinned: boolean; working: boolean; agent: SidebarAgent | undefined;
+  c: ConversationView; selected: boolean; pinned: boolean; working: boolean; agent: SidebarAgent | undefined; help?: boolean;
   onSelect: (c: ConversationView) => void;
 }
-function Row({ c, selected, pinned, working, agent, onSelect }: RowProps) {
+function Row({ c, selected, pinned, working, agent, help = false, onSelect }: RowProps) {
   const preview = (c as { lastPreview?: unknown }).lastPreview;
   return (
     <li>
@@ -39,6 +39,7 @@ function Row({ c, selected, pinned, working, agent, onSelect }: RowProps) {
         <span className="title">{c.title}</span>
         {pinned && c.title.trim().toUpperCase() !== "HR" ? <span className="tag">HR</span> : null}
         {agent?.kind === "external" ? <span className="tag external-tag" data-testid="external-tag" title="Runs on another machine and connects with a token">External</span> : null}
+        {help ? <span className="tag help-tag" data-testid="help-tag" title="Asks for your help in its browser">Needs you</span> : null}
         {working && c.kind !== "owner-dm" ? <span className="live" aria-label="working" /> : null}
         {c.unread > 0 ? <span className="badge">{c.unread}</span> : null}
       </button>
@@ -77,7 +78,7 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
   return hit ? [hit, ...items.filter((c) => c.id !== id)] : items;
 }
 
-export function Sidebar({ agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted }: {
+export function Sidebar({ agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), helpAgents = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted }: {
   conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void;
   onNewAgent?: () => void; onNewRoom?: () => void; hrDmId?: string | undefined; onSetUpTwoFactor?: (() => void) | undefined;
   /** Owner only: the People and Settings pages. */
@@ -109,6 +110,8 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
   /** Set when this page is older than the server (after an update): the footer says so, also on a phone where the page notice is hidden. */
   onReload?: (() => void) | undefined;
   agents?: readonly SidebarAgent[]; workingIn?: ReadonlySet<string>; live?: boolean;
+  /** Agents asking for help in their browser (B4): their chat gets a "Needs you" tag. */
+  helpAgents?: ReadonlySet<string>;
   /** The agent list has loaded: only then can a DM with no agent behind it be told apart (a laid-off agent's history). */
   agentsLoaded?: boolean;
 }) {
@@ -134,7 +137,7 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
   const total = conversations.filter((c) => countsTowardOwnerUnread(c.kind)).reduce((n, c) => n + c.unread, 0);
   const row = (c: ConversationView) => (
     <Row key={c.id} c={c} selected={c.id === selectedId} pinned={c.kind === "owner-dm" && c.id === hrDmId} working={workingIn.has(c.id)}
-      agent={c.kind === "owner-dm" ? byDm.get(c.id) : undefined} onSelect={onSelect} />
+      agent={c.kind === "owner-dm" ? byDm.get(c.id) : undefined} help={c.kind === "owner-dm" && helpAgents.has(byDm.get(c.id)?.id ?? "")} onSelect={onSelect} />
   );
   // A laid-off agent's DM keeps its history (spec 02.4) but is no longer an agent you work with: once the agent list has
   // loaded, a DM with no agent behind it moves to "Former agents", collapsed until opened (commander: the footer said 1 agent

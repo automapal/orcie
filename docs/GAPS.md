@@ -12,13 +12,14 @@ and add the commit in the same push. Take the next open row in your own area wit
 |---|---|---|---|
 | Setup | One-command install, first-run setup, HR agent at start | done | commander |
 | Setup | Fleet: `status`, `up`, `down` | done | commander |
-| Setup | Fleet: `restart` that waits for idle agents, `logs`, `doctor`, `recreate` | partial (`restart [--now] [--wait=S]`, `logs [-n N] [-f]`, `doctor` in `cli/fleet.ts`, `fleet-cli.test.ts`; `recreate` still missing) | commander |
-| Setup | Autostart at login, watchdog | missing | commander |
+| Setup | Fleet: `restart` that waits for idle agents, `logs`, `doctor`, `recreate` | done (`restart [--now] [--wait=S]`, `logs [-n N] [-f]`, `doctor`, `recreate <agent>|--all [--now]` in `cli/fleet.ts`; `fleet-cli.test.ts`, `fleet-routes.test.ts`) | commander |
+| Setup | Autostart at login, watchdog | done on macOS (`orcie autostart on|off|status`: a per-install LaunchAgent running `orcie watch`, which starts Orcie, restarts it after 3 failed checks and leaves it down after `orcie down`; `autostart.test.ts`). Linux: a systemd user unit running `orcie watch`, by hand | commander |
 | Setup | A second isolated stack for trials and tests | partial (acceptance stack, by hand) | commander |
 | Agents | HR onboarding window: chat left, editable plan right, Hire | partial (bd0ced0: HR's chat beside the editable plan, Send posts it to HR, which hires. Missing: HR filling the plan in itself, needs a server-side plan tool) | automapal-frontend-dev, automapal-backend-dev |
 | Agents | Profile: role, instructions, model, browser, resource limits, manager | done | - |
 | Agents | Profile: skills, starting memory, team | missing | automapal-frontend-dev, automapal-backend-dev |
 | Agents | Stop, restart, live model change, lay-off with confirm, archive | done | - |
+| Agents | Per-agent disk limit on `/data` (sized volume or size-limited filesystem, Colima and Linux) | missing | automapal-commander |
 | Agents | Host Mac agents linked from tmux sessions | missing | orcie-backend-dev (after L2.3) |
 | Tools | `remember`, `recall`, `read_room`, `send_message` (incl. `to`), `promise_*`, `remind_me`, `ask_owner`, vault | done | - |
 | Tools | `report_status` | missing | automapal-backend-dev |
@@ -35,7 +36,7 @@ and add the commit in the same push. Take the next open row in your own area wit
 | Memory | Journal, long-term memory, private chat knows what was said elsewhere | done | - |
 | Browser | Live view, take control and hand back, floating window, screenshot fallback, browsing status | done | - |
 | Browser | Floating window: corner resize, remembered position | done (f8c5418: top-left corner, 300 to 960 px, desktop; place and width remembered) | - |
-| Browser | Browser help request (agent asks the owner to take over) | missing | automapal-backend-dev, automapal-frontend-dev |
+| Browser | Browser help request (agent asks the owner to take over) | partial: the web screen is done (a notice in every chat with the reason, a "Needs you" sidebar tag, one button to the agent's browser view with Take control; `browser-help-ui.spec.ts` against faked browser routes); the server side is on main too (`request_browser_help`, `browser-state.ts`); missing: a test with a real agent call through `request_browser_help` (backend, with the stream snapshot of browser states) | automapal-backend-dev, automapal-frontend-dev |
 | People | Owner sign-in with 2FA | done | - |
 | People | Member accounts, roles, grants (L2.3/L2.4) | in progress | orcie-backend-dev |
 | Security | Taint rule, approvals, audit log, per-agent tokens, request guard | done | - |
