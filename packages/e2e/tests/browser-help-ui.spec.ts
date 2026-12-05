@@ -1,0 +1,60 @@
+import { expect, test, type Page } from "@playwright/test";
+import { CSRF } from "./helpers";
+import { ownServer } from "./own-server";
+
+// B4 on the page (GAPS "Browser help request"): an agent asks the owner to take over its browser. Wherever the owner is, a notice
+// names the agent and its reason (plain text), the agent's chat in the sidebar says "Needs you", and one button opens that
+// agent's browser view, where Take control is. The browser sidecar needs Docker, so its routes are answered by the page's own
+// network layer, as in browser-pip-ui: this spec is about the screen.
+const srv = ownServer("qa-browser-help");
+const T0 = "2026-12-05T10:00:00.000Z";
+const REASON = "Please sign me in to login.example: it asks for a code from your phone.";
+
+async function fakeHelp(page: Page, agentId: string) {
+  await page.route("**/api/session", async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    await route.fulfill({ response: res, json: { ...body, features: { ...(body.features ?? {}), browser: true } } });
+  });
+  await page.route(`**/api/agents/${agentId}/browser`, (route) => route.fulfill({ json: { agentId, running: true, active: true, holder: "agent", since: T0, helpPending: true, helpReason: REASON, session: 1, host: "login.example", title: "Sign in" } }));
+  await page.route(`**/api/agents/${agentId}/browser/live`, (route) => route.abort());
+  await page.route(`**/api/agents/${agentId}/browser/screenshot*`, (route) => route.fulfill({ status: 404, body: "" }));
+}
+
+test.describe("browser help request", () => {
+  test.describe.configure({ mode: "serial" });
+  test.beforeAll(async () => { await srv.setup(); });
+  test.afterAll(async () => { await srv.teardown(); });
+
+  for (const [width, height] of [[1280, 800], [390, 844]] as const) {
+    test(`the owner sees the request in another chat and opens the agent's browser (${width})`, async ({ page }) => {
+      const { request, csrf, cookies } = await srv.owner();
+      const mk = async (name: string) => (await request.post("/api/agents", { data: { name, providerId: "fake" }, headers: { [CSRF]: csrf } })).json();
+      const asker = await mk(`Ask${Math.random().toString(36).slice(2, 7)}`);
+      const other = await mk(`Oth${Math.random().toString(36).slice(2, 7)}`);
+      expect((await request.patch(`/api/agents/${asker.id}`, { data: { web: true }, headers: { [CSRF]: csrf } })).status()).toBe(200);
+      expect((await request.patch(`/api/agents/${asker.id}`, { data: { browser: true }, headers: { [CSRF]: csrf } })).status()).toBe(200);
+      await page.context().addCookies(cookies);
+      await fakeHelp(page, asker.id);
+      await page.setViewportSize({ width, height });
+
+      await page.goto(`${srv.base()}/c/${other.dmId}`);
+      const ask = page.getByTestId(`browser-help-ask-${asker.id}`);
+      await expect(ask).toContainText(`${asker.name} needs your help in its browser.`);
+      await expect(ask.getByTestId("browser-help-ask-reason")).toHaveText(REASON);
+      await expect(page.getByTestId("browser-panel")).toHaveCount(0); // not this chat's agent: no view opens by itself here
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await page.screenshot({ path: test.info().outputPath(`help-notice-${width}.png`) });
+      if (width >= 1280) await expect(page.getByTestId("help-tag")).toHaveText("Needs you");
+
+      await page.getByTestId(`browser-help-open-${asker.id}`).click();
+      await expect(page).toHaveURL(new RegExp(`/c/${asker.dmId}$`));
+      const panel = page.getByTestId("browser-panel");
+      await expect(panel).toBeVisible();
+      await expect(page.getByTestId("browser-help-reason")).toHaveText(REASON);
+      await expect(page.getByTestId("browser-take")).toBeVisible();
+      await expect(page.getByTestId("browser-help-notice")).toHaveCount(0);
+      await page.screenshot({ path: test.info().outputPath(`help-open-${width}.png`) });
+    });
+  }
+});

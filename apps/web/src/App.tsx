@@ -17,6 +17,8 @@ import { HireForm } from "./HireForm";
 import { AddExternalDialog } from "./ExternalAgent";
 import { NeedsPage } from "./NeedsPage";
 import { BrowserPanel } from "./browser/BrowserPanel";
+import { BrowserHelpNotice, type HelpAsk } from "./browser/HelpNotice";
+import { normalizeBrowserState } from "./browser/state";
 import { Icon } from "./Icons";
 import { ActivityFeed } from "./ActivityFeed";
 import { groupByReply } from "./ToolCalls";
@@ -38,7 +40,7 @@ import { ThreadPanel } from "./ThreadPanel";
 import { TypingIndicator, liveTyping } from "./TypingIndicator";
 import { applyEvent, clearLive, initialState, resyncDone, type StreamState } from "./stream-state";
 import { openStream } from "./stream-client";
-import type { SigninOutcome, AgentOrg, PersonView, AgentView, ConversationView, CreateRoomBody, MessageView, StreamEvent } from "./contract";
+import type { SigninOutcome, AgentOrg, PersonView, AgentView, ConversationView, CreateRoomBody, MessageView, StreamEvent, BrowserView } from "./contract";
 
 export interface AppProps {
   api: Api;
@@ -63,7 +65,8 @@ export interface AppProps {
   signinOutcome?: SigninOutcomeCode | undefined;
 }
 
-type Action = { type: "clear-live" } | { type: "read"; id: string } | { type: "event"; ev: StreamEvent } | { type: "load"; id: string; messages: readonly MessageView[] } | { type: "resync-done" } | { type: "reset" };
+type Action = { type: "clear-live" } | { type: "read"; id: string } | { type: "event"; ev: StreamEvent } | { type: "load"; id: string; messages: readonly MessageView[] } | { type: "resync-done" } | { type: "reset" }
+  | { type: "browser-seed"; agentId: string; state: BrowserView };
 
 function reducer(s: StreamState, a: Action): StreamState {
   switch (a.type) {
@@ -72,6 +75,11 @@ function reducer(s: StreamState, a: Action): StreamState {
     case "clear-live": return clearLive(s);
     case "read": return { ...s, unread: { ...s.unread, [a.id]: 0 } };
     case "reset": return initialState();
+    // A browser state read at load counts only until the stream says something newer.
+    case "browser-seed": {
+      const b = s.browsers?.[a.agentId] ? undefined : normalizeBrowserState(a.state);
+      return b ? { ...s, browsers: { ...(s.browsers ?? {}), [a.agentId]: b } } : s;
+    }
     case "load": {
       // Merge fetched messages into what the stream already delivered, unique by seq.
       const have = new Map((s.messages[a.id] ?? []).map((m) => [m.seq, m]));
@@ -442,6 +450,28 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
     const a = browserAgents.find((x) => { const b = browsers[x.id]; return b && (b.active || b.helpPending) && browserClosed.current[x.id] !== b.session; });
     if (a) setBrowserFor(a.id);
   }, [browserAgents, browsers, browserFor]);
+  // Help requests from any agent, wherever the owner is (B4). The stream only tells about changes, so read each browser's state
+  // once at load: a request made before this page opened still shows (only a request: browsing alone doesn't open views).
+  const browserIds = useMemo(() => (isOwner && browserOk ? allAgents.filter((a) => (a as { browser?: boolean }).browser === true && a.kind !== "external").map((a) => a.id).sort().join(",") : ""), [isOwner, browserOk, allAgents]);
+  useEffect(() => {
+    if (!browserIds) return;
+    let gone = false;
+    for (const id of browserIds.split(",")) {
+      api.browserView(id).then((v) => { if (!gone && v.helpPending) dispatch({ type: "browser-seed", agentId: id, state: v }); }).catch(() => undefined);
+    }
+    return () => { gone = true; };
+  }, [browserIds, api]);
+  const helpAsks: readonly HelpAsk[] = useMemo(() => (isOwner && browserOk && browsers
+    ? allAgents.filter((a) => browsers[a.id]?.helpPending).map((a) => ({ id: a.id, name: a.name, reason: browsers[a.id]?.helpReason }))
+    : []), [isOwner, browserOk, browsers, allAgents]);
+  const helpAgents = useMemo(() => new Set(helpAsks.map((h) => h.id)), [helpAsks]);
+  const openHelp = (agentId: string) => {
+    const a = allAgents.find((x) => x.id === agentId);
+    if (!a) return;
+    delete browserClosed.current[agentId];
+    if (browserAgents.some((x) => x.id === agentId)) setBrowserFor(agentId);
+    else openDm(a.dmId); // the panel opens by itself there: the request is pending and wasn't closed
+  };
   const closeBrowser = () => { if (browserFor) browserClosed.current[browserFor] = browsers?.[browserFor]?.session ?? 0; setBrowserFor(undefined); };
   const browserAgent = browserFor ? browserAgents.find((a) => a.id === browserFor) : undefined;
   const browserButton = browserAgents.length > 0 ? (
@@ -745,7 +775,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   } : undefined;
   return (
     <div className={`app${selected || page !== undefined || panel !== "none" || (homeOnPhone && location.kind === "home") || location.kind === "twofa" || passwordsOpen || orgOpen || auditOpen || remindersOpen || needsOpen ? " has-selection" : ""}`}>
-      <Sidebar agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen}
+      <Sidebar agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen}
         onOpenNeeds={isOwner && ownerPages && requestsOk ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount}
         onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
         onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
@@ -768,6 +798,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
         {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} web={profileAgent.web} browser={profileAgent.browser} browserAllowed={profileAgent.kind !== "external" && agentRole(profileAgent) !== "hr"} onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {isOwner ? <PauseBanner state={pause} onResume={resumeAll} /> : null}
+        <BrowserHelpNotice asks={helpAsks.filter((h) => h.id !== browserFor)} onOpen={openHelp} />
         {stale ? (
           <p className="notice update-notice" role="status" data-testid="update-available">
             <span>Orcie was updated{version && version.version !== "dev" ? ` to ${version.version}` : ""}. This page is still the older version: reload to use the new one.</span>
