@@ -17,11 +17,11 @@ export function ActivityRow({ working }: { working: readonly WorkingAgent[] }) {
           <details key={w.agentId} className="activity-agent">
             <summary>
               <StatusDot status="working" />
-              <span className="who">{w.name}</span>
+              <span className="who">{w.name}</span>{" "}
               <span className="what">
-                {running ? <>Running <code>{running.tool}</code>{running.summary ? <> “{running.summary}”</> : null}</> : "Thinking"}
+                {running ? <>is running <code>{running.tool}</code>{running.summary ? <> “{running.summary}”</> : null}</> : "is thinking…"}
               </span>
-              {n > 0 ? <span className="count">{n} {n === 1 ? "tool call" : "tool calls"}</span> : null}
+              {n > 0 ? <span className="count" title="Show each tool call">{n} {n === 1 ? "tool call" : "tool calls"}</span> : null}
             </summary>
             {n > 0 ? (
               <ol className="activity-calls">

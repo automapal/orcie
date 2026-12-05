@@ -119,7 +119,7 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .chat-heading { min-width: 0; flex: 1; }
 .chat-header .chat-title { border: 0; padding: 0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-status { margin: 2px 0 0; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; min-height: 16px; }
-.chat-status .agent-resources { margin-left: 6px; }
+.chat-status .agent-resources { margin-left: 0; white-space: nowrap; }
 .back { display: none; border: 0; background: none; color: inherit; font-size: 26px; line-height: 1; padding: 0 6px 0 0; cursor: pointer; }
 
 @media (max-width: 640px) {
@@ -192,12 +192,20 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .mention-list li.picked { background: var(--accent); color: #fff; }
 
 /* F4: live activity, Stop, member stack (design §3, §6) */
-.activity { margin: 0 16px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--side, #f4f5f7); font-size: 13px; }
+/* The working bar sits on the page's own colours (it used the sidebar's, so a dark sidebar made its text unreadable), with
+   room above and below so it reads as its own line, apart from the messages and the message box. */
+.activity { flex: none; margin: 6px 16px 8px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg)); color: var(--fg); font-size: 13px; line-height: 1.4; }
+.activity-agent + .activity-agent { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+.activity .what code { padding: 0 4px; border-radius: 4px; background: color-mix(in srgb, var(--fg) 8%, var(--bg)); color: var(--fg); }
+.activity .count { flex: none; padding: 1px 8px; border: 1px solid var(--line); border-radius: 99px; background: var(--bg); }
+.activity .count::after { content: " ▾"; }
+.activity-agent[open] .count::after { content: " ▴"; }
 .activity-agent summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; min-width: 0; }
 .activity-agent summary::-webkit-details-marker { display: none; }
-.activity .who { font-weight: 700; }
-.activity .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-.activity .count { font-size: 12px; color: var(--muted); }
+.activity .who { flex: none; font-weight: 700; color: var(--fg); }
+.activity .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); opacity: .8; }
+.activity .count { font-size: 12px; color: var(--muted); cursor: pointer; }
 .activity-calls { margin: 6px 0 2px 18px; padding: 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .activity-calls .failed { color: var(--bad, #d64545); }
 .stop { margin-left: auto; padding: 6px 14px; border: 1px solid var(--bad, #d64545); border-radius: 6px; background: var(--bg); color: var(--bad, #d64545); font: inherit; font-weight: 600; cursor: pointer; }
@@ -721,7 +729,12 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .chat-heading { min-width: 0; }
 /* On phones the header's Profile becomes an icon so the agent's name has room (commander, X review). */
 .edit-profile .ic { display: none; }
+/* On phones Manage becomes "⋯" too, so the name and its status line are not cut to two letters. */
+.agent-menu-button .manage-dots { display: none; }
 @media (max-width: 640px) {
+  .agent-menu-button .manage-word { display: none; }
+  .agent-menu-button .manage-dots { display: inline; font-size: 18px; line-height: 1; }
+  .chat-header { gap: 8px; }
   .edit-profile .edit-profile-word { display: none; }
   .edit-profile .ic { display: inline-block; }
 }
@@ -962,3 +975,6 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 /* Profile form: two short sections; instructions folded away. */
 .profile-form .form-section { margin: 14px 0 2px; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .profile-form details.instructions summary { cursor: pointer; padding: 6px 0; font-weight: 600; }
+
+/* The sidebar's scrollbar takes the sidebar's colours instead of the browser's grey bar. */
+.sidebar, .sidebar * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--side-fg, #fff) 35%, transparent) transparent; }

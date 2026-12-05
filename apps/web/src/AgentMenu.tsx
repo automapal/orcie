@@ -161,7 +161,7 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
       ) : null}
       <button type="button" className="hdr-btn agent-menu-button" data-testid="agent-menu" aria-haspopup="menu" aria-expanded={open}
         aria-label={`Manage ${agent.name}`} title={`Manage ${agent.name}`} onClick={() => setOpen((o) => !o)} disabled={restarting}>
-        {compact ? "⋯" : "Manage"}
+        {compact ? "⋯" : <><span className="manage-word">Manage</span><span className="manage-dots" aria-hidden="true">⋯</span></>}
       </button>
       {open ? (
         <div className="agent-menu-list" role="menu" aria-label={`Manage ${agent.name}`}>
