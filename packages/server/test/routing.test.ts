@@ -377,6 +377,86 @@ describe("loop guard", () => {
   });
 });
 
+// Wake rules (owner's Test Room, 2026-12-05: two agents asked for 10+ exchanges stopped after one message each). Tests first
+// (QA), for the lead's fix: (1) the turn note says how to wake another agent; (2) a reply wakes the agent that asked, unless it
+// is exactly NO_REPLY or a bare acknowledgement; (3) the loop guard still ends a chain, with one notice that says how to go on.
+// `it.fails` marks behaviour the fix adds: each passes today because it fails, and the fix must turn it into `it`.
+describe("wake rules (Test Room bug)", () => {
+  it.fails("the turn note tells agents that only @name (or a leading 'name,') wakes another agent", () => {
+    for (const kind of ["room", "agent-pair"] as const) {
+      const n = wakeNote({ agentName: "Ada", conversationTitle: "Team", kind, asked: true });
+      expect(n).toMatch(/@name/);
+      expect(n).toMatch(/without @[^.]*does not wake|does not wake[^.]*without @/i);
+    }
+  });
+  it("today: a bare name from an agent is only a mention and wakes nobody ('Hi Ada! ... your turn')", async () => {
+    const { room } = world();
+    script = ({ agentId }) => (agentId === "bo" ? "Hi Ada! Here are my numbers. Your turn" : "NO_REPLY");
+    owner(room.id, "Bo, start"); await router.idle();
+    expect(who()).toEqual(["bo"]);
+  });
+  it.fails("a reply wakes the agent that asked: Ada @-asks Bo, Bo answers 'Hi Ada! ... your turn' without @, and Ada is woken", async () => {
+    const { room } = world();
+    let adaTurns = 0;
+    script = ({ agentId }) => {
+      if (agentId === "ada") return ++adaTurns === 1 ? "@Bo what are your numbers?" : "Thanks, got them";
+      return "Hi Ada! 42 and 7. Your turn";
+    };
+    owner(room.id, "Ada, gather the numbers"); await router.idle();
+    expect(who()).toEqual(["ada", "bo", "ada"]);
+  });
+  it("a bare name never wakes an agent that didn't ask (no reply-to-asker wake for a third agent)", async () => {
+    const { room } = world();
+    let adaTurns = 0;
+    script = ({ agentId }) => {
+      if (agentId === "ada") return ++adaTurns === 1 ? "@Bo what are your numbers?" : "NO_REPLY";
+      if (agentId === "bo") return "Hi Ada, 42. Cy might know more";
+      return "Cy should not be here";
+    };
+    owner(room.id, "Ada, gather the numbers"); await router.idle();
+    expect(who()).not.toContain("cy");
+  });
+  it("a reply that is exactly NO_REPLY, or a bare acknowledgement from an agent not asked, wakes nobody back", async () => {
+    const { room } = world();
+    script = ({ agentId }) => (agentId === "ada" ? "@Bo FYI the plan is posted" : "NO_REPLY");
+    owner(room.id, "Ada, pass the plan on"); await router.idle();
+    expect(who()).toEqual(["ada", "bo"]);
+    expect(texts(room.id).filter((t) => t.startsWith("Bo:"))).toEqual([]);
+  });
+  it("NO_REPLY inside a real answer is not silence: the answer is posted", async () => {
+    const { room } = world();
+    script = ({ agentId }) => (agentId === "ada" ? "If you have nothing to add, reply NO_REPLY. My answer: 42" : "NO_REPLY");
+    owner(room.id, "Ada, the number?"); await router.idle();
+    expect(texts(room.id)).toContain("Ada: If you have nothing to add, reply NO_REPLY. My answer: 42");
+  });
+  it.fails("a two-agent back-and-forth without @ runs until the loop guard (12), with one notice that says how to continue", async () => {
+    const { room } = world();
+    let first = true;
+    script = ({ agentId }) => {
+      if (agentId === "ada" && first) { first = false; return "@Bo let's do ten rounds. Your turn"; }
+      return agentId === "ada" ? "Bo, next round from me. Your turn" : "Hi Ada! Next round from me. Your turn";
+    };
+    owner(room.id, "Ada and Bo, do at least ten exchanges"); await router.idle();
+    const agentMsgs = (store.messages(room.id, {}) ?? []).filter((m) => m.senderRole === "agent");
+    expect(agentMsgs.length).toBeGreaterThanOrEqual(10);
+    expect(agentMsgs.length).toBeLessThanOrEqual(LOOP_LIMITS.room + 1);
+    const notices = texts(room.id).filter((t) => t.startsWith("System: Automatic replies are paused"));
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatch(/post|reply/i);
+    expect(who().filter((x) => x === "cy"), "Cy was never asked").toEqual([]);
+  });
+  it("any owner message resets the streak: the chain can run again after the guard stopped it", async () => {
+    const { room } = world();
+    script = ({ agentId }) => (agentId === "ada" ? "@Bo your turn" : "@Ada your turn");
+    owner(room.id, "Ada, start"); await router.idle();
+    const before = (store.messages(room.id, {}) ?? []).filter((m) => m.senderRole === "agent").length;
+    owner(room.id, "keep going, Ada"); await router.idle();
+    const after = (store.messages(room.id, {}) ?? []).filter((m) => m.senderRole === "agent").length;
+    expect(after - before).toBeGreaterThanOrEqual(LOOP_LIMITS.room - 1);
+    expect(texts(room.id).filter((t) => t.startsWith("System: Automatic replies are paused"))).toHaveLength(2);
+  });
+});
+
 describe("send_message tool", () => {
   it("lets an agent post into a room it is in, waking whom it asks, and refuses other conversations with one error", async () => {
     const { ada, bo, room } = world();
