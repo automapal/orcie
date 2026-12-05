@@ -4,7 +4,7 @@
 
 import { createModelLimiter } from "./model-proxy.js";
 import { runContainerTurn } from "./claude-provider.js";
-import { freshChatGPTCredential, startChatGPTLogin, type ChatGPTLogin } from "./chatgpt-login.js";
+import { createDeviceSignIns, freshChatGPTCredential, startChatGPTLogin, type DeviceSignInOptions } from "./chatgpt-login.js";
 import { openaiRules, parseOpenAICredential, type OpenAICredential } from "./openai-rules.js";
 import type { AiProvider, ContainerRuntime, CredentialStore, LoginState } from "../ports.js";
 
@@ -50,10 +50,10 @@ export function createOpenAIProvider(opts: OpenAIProviderOptions): AiProvider {
   };
 }
 
-/** The web sign-in for OpenAI: POST /api/providers/openai/chatgpt starts it, DELETE /api/providers/openai signs out. */
-export function openaiProviderKeys(credentials: CredentialStore, o: { fetch?: typeof fetch; issuer?: string; port?: number } = {}) {
+/** The web sign-in for OpenAI (D49): device code (POST/GET/DELETE /api/providers/openai/signin…); DELETE /api/providers/openai signs out. */
+export function openaiProviderKeys(credentials: CredentialStore, o: Omit<DeviceSignInOptions, "credentials" | "onEvent"> = {}) {
   return {
-    startSignIn: (): Promise<ChatGPTLogin> => startChatGPTLogin({ credentials, ...o }),
+    deviceSignIns: (onEvent: NonNullable<DeviceSignInOptions["onEvent"]>) => createDeviceSignIns({ credentials, ...o, onEvent }),
     remove: () => credentials.remove("provider", OPENAI_PROVIDER_ID),
     kind: () => openaiKind(credentials),
   };
