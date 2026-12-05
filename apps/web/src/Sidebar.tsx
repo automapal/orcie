@@ -35,7 +35,7 @@ function Row({ c, selected, pinned, working, agent, onSelect }: RowProps) {
         data-unread={c.unread > 0 ? "true" : undefined} data-working={working ? "true" : undefined}
         title={[agent?.profile?.role, typeof preview === "string" ? preview : undefined].filter(Boolean).join(" · ") || undefined} onClick={() => onSelect(c)}>
         {c.kind === "room" ? <span className="room-mark" aria-hidden="true">#</span>
-          : <Avatar name={agent?.name ?? c.title} size="sm" status={agent ? (working ? "working" : agent.kind === "external" ? externalPresence(agent.lastSeenAt, Date.now(), () => "").dot : uiStatus(agent.status)) : undefined} />}
+          : <Avatar name={agent?.name ?? c.title} size="sm" status={agent ? (working ? (uiStatus(agent.status) === "browsing" ? "browsing" : "working") : agent.kind === "external" ? externalPresence(agent.lastSeenAt, Date.now(), () => "").dot : uiStatus(agent.status)) : undefined} />}
         <span className="title">{c.title}</span>
         {pinned ? <span className="tag">HR</span> : null}
         {agent?.kind === "external" ? <span className="tag external-tag" data-testid="external-tag" title="Runs on another machine and connects with a token">External</span> : null}
@@ -77,7 +77,7 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
   return hit ? [hit, ...items.filter((c) => c.id !== id)] : items;
 }
 
-export function Sidebar({ version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen }: {
+export function Sidebar({ agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen }: {
   conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void;
   onNewAgent?: () => void; onNewRoom?: () => void; hrDmId?: string | undefined; onSetUpTwoFactor?: (() => void) | undefined;
   /** Owner only: the People and Settings pages. */
@@ -106,6 +106,8 @@ export function Sidebar({ version, onReload, conversations, selectedId, onSelect
   /** Set when this page is older than the server (after an update): the footer says so, also on a phone where the page notice is hidden. */
   onReload?: (() => void) | undefined;
   agents?: readonly SidebarAgent[]; workingIn?: ReadonlySet<string>; live?: boolean;
+  /** The agent list has loaded: only then can a DM with no agent behind it be told apart (a laid-off agent's history). */
+  agentsLoaded?: boolean;
 }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(readCollapsed);
   const [query, setQuery] = useState("");
@@ -117,20 +119,31 @@ export function Sidebar({ version, onReload, conversations, selectedId, onSelect
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onQuickSwitch]);
-  const toggle = (id: string) => setCollapsed((c) => { const next = { ...c, [id]: !c[id] }; writeCollapsed(next); return next; });
 
   const q = query.trim().toLowerCase();
   const shown = q ? conversations.filter((c) => c.title.toLowerCase().includes(q)) : conversations;
   const byDm = new Map(agents.map((a) => [a.dmId, a]));
+  // "Former agents" starts collapsed, unless one of them has unread messages (so the badges still add up to the title's count);
+  // every other section starts open.
+  const formerUnread = conversations.some((c) => c.unread > 0 && agentsLoaded && agents.length > 0 && c.kind === "owner-dm" && !byDm.has(c.id));
+  const isCollapsed = (c: Record<string, boolean>, id: string) => (id === "section-former" ? (c[id] ?? !formerUnread) : !!c[id]);
+  const toggle = (id: string) => setCollapsed((c) => { const next = { ...c, [id]: !isCollapsed(c, id) }; writeCollapsed(next); return next; });
   const total = conversations.filter((c) => countsTowardOwnerUnread(c.kind)).reduce((n, c) => n + c.unread, 0);
   const row = (c: ConversationView) => (
     <Row key={c.id} c={c} selected={c.id === selectedId} pinned={c.kind === "owner-dm" && c.id === hrDmId} working={workingIn.has(c.id)}
       agent={c.kind === "owner-dm" ? byDm.get(c.id) : undefined} onSelect={onSelect} />
   );
+  // A laid-off agent's DM keeps its history (spec 02.4) but is no longer an agent you work with: once the agent list has
+  // loaded, a DM with no agent behind it moves to "Former agents", collapsed until opened (commander: the footer said 1 agent
+  // while Agents listed 3).
+  // An empty list moves nothing: there is always HR once there are agents, so an empty one means not known yet.
+  const isFormer = (c: ConversationView) => agentsLoaded && agents.length > 0 && c.kind === "owner-dm" && !byDm.has(c.id);
+  const former = shown.filter(isFormer);
   const sections: [string, string, readonly ConversationView[], { label: string; testId: string; onClick: () => void } | undefined][] = [
     ["section-rooms", "Rooms", shown.filter((c) => c.kind === "room"), onNewRoom ? { label: "Create a room", testId: "new-room", onClick: onNewRoom } : undefined],
-    ["section-direct", "Agents", pinFirst(shown.filter((c) => c.kind === "owner-dm"), hrDmId), onNewAgent ? { label: "Hire an agent", testId: "new-agent", onClick: onNewAgent } : undefined],
+    ["section-direct", "Agents", pinFirst(shown.filter((c) => c.kind === "owner-dm" && !isFormer(c)), hrDmId), onNewAgent ? { label: "Hire an agent", testId: "new-agent", onClick: onNewAgent } : undefined],
     ["section-agent-chats", "Agent chats", shown.filter((c) => c.kind === "agent-pair"), undefined],
+    ...(former.length > 0 ? [["section-former", "Former agents", former, undefined] as [string, string, readonly ConversationView[], undefined]] : []),
   ];
   return (
     <nav className="sidebar" data-testid="conversation-list" aria-label="Conversations">
@@ -160,7 +173,7 @@ export function Sidebar({ version, onReload, conversations, selectedId, onSelect
           {onSetUpTwoFactor ? <NavRow icon="shield" label="Set up two-factor" testId="twofa-setup" onClick={onSetUpTwoFactor} attention hint="Recommended: protect your account with an authenticator app" /> : null}
         </ul>
         {sections.map(([id, label, items, add]) => (
-          <Section key={id} id={id} label={label} items={items} collapsed={!!collapsed[id]} onToggle={() => toggle(id)} render={row} add={add}
+          <Section key={id} id={id} label={label} items={items} collapsed={isCollapsed(collapsed, id)} onToggle={() => toggle(id)} render={row} add={add}
             empty={q ? (items.length === 0 ? "No matches" : undefined) : EMPTY[id]}
             extra={id === "section-direct" && onAddExternal ? { label: "+ Add an external agent", testId: "external-add", onClick: onAddExternal } : undefined} />
         ))}

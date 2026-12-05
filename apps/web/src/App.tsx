@@ -97,10 +97,10 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   const [codesUp, setCodesUp] = useState(false);
   // D59: whether Claude is signed in (owner only; undefined while unknown or when this Orcie has no Claude), for the banner and
   // the Home step. `claudeOpen` opens the token card on Settings straight away: from the banner, the Home step, or the return
-  // from two-step set-up (`/settings?signin=claude`, a fixed value; the address is cleaned at once).
+  // from two-step set-up (`/settings?open=claude`, a fixed value; never `?signin=`, which is the Google outcome Root reads first; the address is cleaned at once).
   const [claudeSignedIn, setClaudeSignedIn] = useState<boolean | undefined>(undefined);
   const [claudeOpen, setClaudeOpen] = useState(() => {
-    if (new URLSearchParams(window.location.search).get("signin") !== "claude") return false;
+    if (new URLSearchParams(window.location.search).get("open") !== "claude") return false;
     window.history.replaceState({}, "", window.location.pathname);
     return true;
   });
@@ -120,6 +120,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   const [thread, setThread] = useState<{ seq: number; error?: string } | undefined>(undefined);
   const [agents, setAgents] = useState<readonly AgentView[]>([]);
   const [allAgents, setAllAgents] = useState<readonly AgentView[]>([]);
+  const [agentsLoaded, setAgentsLoaded] = useState(false);
   // The People and Settings pages are offered once this server has them (GET /api/people answers).
   const [ownerPages, setOwnerPages] = useState(false);
   // U10: Attach shows once this server stores files (the route answers 501 until then).
@@ -399,7 +400,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   }
   const roomMembers = selected?.kind === "room"
     ? ((selected as { memberIds?: readonly string[] }).memberIds ?? []).map((id) => agentsLive.find((a) => a.id === id)).filter((a): a is NonNullable<typeof a> => !!a)
-        .map((a) => ({ id: a.id, name: a.name, role: a.profile?.role ?? "", status: workingHere.includes(a.id) ? "working" : a.status }))
+        .map((a) => ({ id: a.id, name: a.name, role: a.profile?.role ?? "", status: workingHere.includes(a.id) && a.status !== "browsing" ? "working" : a.status }))
     : undefined;
   const hrDmId = allAgents.find((a) => agentRole(a) === "hr")?.dmId;
   const openAgent = selected?.kind === "owner-dm" ? agentsLive.find((a) => a.dmId === selected.id) : undefined;
@@ -466,7 +467,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
     setLocation({ kind: "conversation", id, seq: undefined });
   }
   async function loadAgents() {
-    try { setAllAgents(await api.agents()); }
+    try { setAllAgents(await api.agents()); setAgentsLoaded(true); }
     catch (e) { if (e instanceof SignedOutError) goSignedOut(); }
   }
   loadAgentsRef.current = loadAgents;
@@ -692,7 +693,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   } : undefined;
   return (
     <div className={`app${selected || page !== undefined || panel !== "none" || location.kind === "twofa" || orgOpen || auditOpen || remindersOpen || needsOpen ? " has-selection" : ""}`}>
-      <Sidebar version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen}
+      <Sidebar agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen}
         onOpenNeeds={isOwner && ownerPages && requestsOk ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount}
         onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
         onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
@@ -708,7 +709,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
           twoFactor?.enrolled && !codesUp
             ? <p className="notice">Two-factor is already on for your account.</p>
             : onTwoFactorDone
-              ? <EnrollScreen api={api} required={false} embedded onDone={() => { window.history.replaceState({}, "", new URLSearchParams(window.location.search).get("then") === "claude" ? `${formatLocation({ kind: "settings" })}?signin=claude` : formatLocation({ kind: "home" })); onTwoFactorDone(); }} onCodes={() => setCodesUp(true)} onCancel={goHome} onSignedOut={goSignedOut} />
+              ? <EnrollScreen api={api} required={false} embedded onDone={() => { window.history.replaceState({}, "", new URLSearchParams(window.location.search).get("then") === "claude" ? `${formatLocation({ kind: "settings" })}?open=claude` : formatLocation({ kind: "home" })); onTwoFactorDone(); }} onCodes={() => setCodesUp(true)} onCancel={goHome} onSignedOut={goSignedOut} />
               : null
         ) : null}
         {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} web={profileAgent.web} browser={profileAgent.browser} browserAllowed={profileAgent.kind !== "external" && agentRole(profileAgent) !== "hr"} onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}

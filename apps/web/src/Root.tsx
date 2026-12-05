@@ -19,12 +19,15 @@ export function Root(props: AppProps) {
   const { api } = props;
   const [screen, setScreen] = useState<Screen>({ kind: "loading" });
   const [generation, setGeneration] = useState(0);
-  const [outcome] = useState(() => takeSigninOutcome());
+  // A failed Google sign-in's outcome is shown on the signed-out screen it lands on, and dropped once a session is in: a later
+  // revoke or expiry then says "Your sign-in has ended", not "Signing in with Google didn't work" (commander's find).
+  const [outcome, setOutcome] = useState(() => takeSigninOutcome());
   const [owner, setOwner] = useState(true);
 
   const check = useCallback(async () => {
     try {
       const s = await api.session();
+      setOutcome(undefined);
       if (s.personState === "pending") { setScreen({ kind: "waiting" }); return; }
       setOwner(s.role === "owner");
       if (s.secondFactorRequired && !s.secondFactorPassed) {

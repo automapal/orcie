@@ -4,9 +4,9 @@ import { HireForm, hirePrompt } from "../src/HireForm";
 
 describe("hire wizard", () => {
   it("writes one line per field, skipping empty ones and squashing whitespace", () => {
-    expect(hirePrompt({ name: " Ada ", role: "Backend engineer", purpose: "Fix\\n  builds", team: "", managerName: "Bo", size: "large", web: false, notes: "" }))
-      .toBe("Please hire an agent named Ada.\nRole: Backend engineer\nWhat it is for: Fix\\n builds\nReports to: Bo\nSize: Large · 4 CPUs, 8 GB\nWeb access: no");
-    expect(hirePrompt({ name: "A", role: "r", purpose: "line one\nline two", team: "", managerName: "", size: "standard", web: true, notes: "" })).toContain("What it is for: line one line two");
+    expect(hirePrompt({ name: " Ada ", role: "Backend engineer", purpose: "Fix\\n  builds", team: "", managerName: "Bo", size: "large", notes: "" }))
+      .toBe("Please hire an agent named Ada.\nRole: Backend engineer\nWhat it is for: Fix\\n builds\nReports to: Bo\nSize: Large · 4 CPUs, 8 GB");
+    expect(hirePrompt({ name: "A", role: "r", purpose: "line one\nline two", team: "", managerName: "", size: "standard", notes: "" })).toContain("What it is for: line one line two");
   });
   it("needs a valid, unused name and a role; hands back the request", () => {
     const onDone = vi.fn();
@@ -21,7 +21,7 @@ describe("hire wizard", () => {
     fireEvent.change(screen.getByTestId("hire-role"), { target: { value: "Designer" } });
     fireEvent.change(screen.getByTestId("hire-manager"), { target: { value: "Bo" } });
     fireEvent.click(submit);
-    expect(onDone).toHaveBeenCalledWith("Please hire an agent named Cy.\nRole: Designer\nReports to: Bo\nSize: Standard · 2 CPUs, 4 GB\nWeb access: no");
+    expect(onDone).toHaveBeenCalledWith("Please hire an agent named Cy.\nRole: Designer\nReports to: Bo\nSize: Standard · 2 CPUs, 4 GB");
   });
 });
 

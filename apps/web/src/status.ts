@@ -1,12 +1,17 @@
 import type { AgentStatus, ConversationView } from "./contract";
 
-// One status per agent, the same everywhere (design §5). "browsing" is a kind of working.
-export type UiStatus = "idle" | "working" | "queued" | "stopped" | "unhealthy";
+// One status per agent, the same everywhere (design §5). "browsing" is a kind of working with its own dot and words (D62:
+// every agent has a browser, so the owner should see when one is out on the web): everything that asks "is it working?"
+// uses `isBusy`, which counts both.
+export type UiStatus = "idle" | "working" | "browsing" | "queued" | "stopped" | "unhealthy";
+
+export function isBusy(s: UiStatus | undefined): boolean { return s === "working" || s === "browsing"; }
 
 export function uiStatus(s: AgentStatus | string | undefined): UiStatus {
   switch (s) {
     case "idle": return "idle";
-    case "working": case "browsing": return "working";
+    case "working": return "working";
+    case "browsing": return "browsing";
     case "queued": return "queued";
     case "stopped": return "stopped";
     default: return "unhealthy";
@@ -17,8 +22,10 @@ export function footerStatus(agents: readonly { status: AgentStatus | string }[]
   if (!live) return "Reconnecting…";
   if (agents.length === 0) return "No agents yet";
   const working = agents.filter((a) => uiStatus(a.status) === "working").length;
+  const browsing = agents.filter((a) => uiStatus(a.status) === "browsing").length;
   const n = `${agents.length} ${agents.length === 1 ? "agent" : "agents"}`;
-  return working > 0 ? `${n} · ${working} working` : `${n} · all idle`;
+  const busy = [working > 0 ? `${working} working` : "", browsing > 0 ? `${browsing} browsing` : ""].filter(Boolean).join(", ");
+  return busy ? `${n} · ${busy}` : `${n} · all idle`;
 }
 
 export function pageTitle(unread: number, open: Pick<ConversationView, "kind" | "title"> | undefined): string {
@@ -34,7 +41,7 @@ export interface StatusAgent { readonly id: string; readonly status: AgentStatus
 
 /** Every conversation the agent works in now: the server's `workingIn` list, else its own DM. */
 export function workingPlaces(a: StatusAgent): string[] {
-  if (uiStatus(a.status) !== "working") return [];
+  if (!isBusy(uiStatus(a.status))) return [];
   const w = a.workingIn;
   if (typeof w === "string") return [w];
   if (w && w.length > 0) return [...w];

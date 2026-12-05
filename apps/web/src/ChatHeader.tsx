@@ -41,6 +41,8 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
     line = working && workingNames.length > 0 ? `${workingNames.join(", ")} working` : working ? "Working…"
       : isRoom ? `${n} ${n === 1 ? "member" : "members"}` : "";
     dot = working ? "working" : "idle";
+  } else if (dot === "browsing") {
+    line = "Browsing…"; // D62: working, out on the web in its browser
   } else if (working) {
     line = "Working…"; dot = "working";
   } else if ((agent as { kind?: string }).kind === "external") {
@@ -54,7 +56,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   else if (dot === "unhealthy") line = "Unavailable";
   else line = "Idle";
   // As the earlier Orcie header: "Idle · Backend engineer · opus-5-5" on one line under the name (L2).
-  const model = !isRoom && agent && (agent as { kind?: string }).kind !== "external" && dot !== "stopped" && dot !== "unhealthy" && !working ? agent.model.replace(/^claude-/, "") : "";
+  const model = !isRoom && agent && (agent as { kind?: string }).kind !== "external" && dot !== "stopped" && dot !== "unhealthy" && dot !== "browsing" && !working ? agent.model.replace(/^claude-/, "") : "";
   return (
     <header className="chat-header">
       {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}
