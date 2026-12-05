@@ -100,6 +100,10 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   // the Home step. `claudeOpen` opens the token card on Settings straight away: from the banner, the Home step, or the return
   // from two-step set-up (`/settings?open=claude`, a fixed value; never `?signin=`, which is the Google outcome Root reads first; the address is cleaned at once).
   const [claudeSignedIn, setClaudeSignedIn] = useState<boolean | undefined>(undefined);
+  // Every provider's sign-in, so a DM says up front when its agent's provider isn't signed in (owner's report: an OpenAI agent
+  // that never answered).
+  const [providerList, setProviderList] = useState<readonly { id: string; label: string; signedIn: boolean }[]>([]);
+  const takeProviders = useCallback((ps: readonly { id: string; label: string; signedIn: boolean }[]) => { setProviderList(ps); setClaudeSignedIn(ps.find((p) => p.id === "claude")?.signedIn); }, []);
   const [claudeOpen, setClaudeOpen] = useState(() => {
     if (new URLSearchParams(window.location.search).get("open") !== "claude") return false;
     window.history.replaceState({}, "", window.location.pathname);
@@ -215,7 +219,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
         // Optional route groups: called only when the server says it serves them (no 501s, so no console errors).
         setFilesOk(features.files); setRequestsOk(features.requests); setBrowserOk(features.browser); setVaultOn(features.vault);
         if (isOwner) { Promise.resolve().then(() => api.people()).then(() => { if (live) setOwnerPages(true); }).catch(() => undefined); }
-        if (isOwner) { Promise.resolve().then(() => api.providers()).then((ps) => { if (live) setClaudeSignedIn(ps.find((p) => p.id === "claude")?.signedIn); }).catch(() => undefined); }
+        if (isOwner) { Promise.resolve().then(() => api.providers()).then((ps) => { if (live) takeProviders(ps); }).catch(() => undefined); }
         if (isOwner) { Promise.resolve().then(() => api.pauseState()).then((p) => { if (live && !pauseEventSeen.current) setPause(p); }).catch(() => undefined); }
         setSignedOut(false); noteSignedIn();
         setReady(true);
@@ -698,7 +702,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
       <button type="button" className="gs-action primary" data-testid={`${testId}-signin`} onClick={signInClaude}>Sign in</button>
     </p>
   );
-  const reloadClaude = () => { void api.providers().then((ps) => setClaudeSignedIn(ps.find((p) => p.id === "claude")?.signedIn)).catch(() => undefined); };
+  const reloadClaude = () => { void api.providers().then(takeProviders).catch(() => undefined); };
   // The server refuses a provider's sign-in until two-step sign-in is on: set it up in the app, then come back to the card.
   const claudeNeedsTwoFactor = onTwoFactorDone && twoFactor && !twoFactor.enrolled ? () => {
     setPanel("none");
@@ -764,6 +768,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
         {panel === "none" && selected ? (
           <>
             <ChatHeader conversation={selected} agent={openAgent} working={workingNow.length > 0} isOwner={isOwner}
+              providerOff={isOwner && openAgent && openAgent.kind !== "external" ? providerList.find((p) => p.id === (openAgent.providerId ?? "claude") && !p.signedIn)?.label : undefined}
               workingNames={workingNow.map((id) => agentsLive.find((a) => a.id === id)?.name ?? id)}
               resources={openResources ? formatResources(openResources) : undefined} onBack={goHome}
               onStop={() => void stopWorking()} stopping={stopping} members={roomMembers}

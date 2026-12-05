@@ -90,6 +90,12 @@ describe("provider_signed_out in the header (P0)", () => {
     fireEvent.click(screen.getByTestId("provider-signed-out-settings"));
     expect(onOpenSettings).toHaveBeenCalled();
   });
+  it("says so before any turn when the providers list shows the agent's provider isn't signed in", () => {
+    render(<ChatHeader conversation={conv} agent={agent({ status: "idle" })} working={false} providerOff="OpenAI" onOpenSettings={() => undefined} />);
+    expect(screen.getByTestId("provider-signed-out")).toHaveTextContent("OpenAI isn't signed in, so it can't answer");
+    expect(screen.getByTestId("provider-signed-out-settings")).toHaveTextContent("Sign in to OpenAI in Settings");
+    expect(screen.queryByTestId("agent-model")).toBeNull();
+  });
   it("shows the pause first when the agent is also paused", () => {
     render(<ChatHeader conversation={conv} agent={agent({ paused: true })} working={false} onOpenSettings={() => undefined} />);
     expect(screen.getByTestId("conversation-status")).toHaveTextContent("Paused");
