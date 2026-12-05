@@ -66,6 +66,24 @@ describe("request store", () => {
     expect(ask("ann", { kind: "input", title: "One", body: "again" })).toMatchObject({ existing: true, request: { id: 1 } });
     expect(st.openCount()).toBe(2);
   });
+  it("a tainted repeat marks the open clean request tainted; a clean repeat never clears it (QA on #49)", () => {
+    req(ask("ann", { kind: "input", title: "One" }));
+    const m = ask("ann", { kind: "input", title: "One" }, T0, true);
+    expect(m).toMatchObject({ existing: true, marked: true, request: { id: 1, tainted: true } });
+    const again = ask("ann", { kind: "input", title: "One" });
+    expect(again).toMatchObject({ existing: true, request: { id: 1, tainted: true } });
+    expect("marked" in again && again.marked).toBeFalsy();
+    expect(st.get(1)!.tainted).toBe(true);
+  });
+  it("a repeat must match kind and action: another kind or action under an open title is refused (QA on #49)", () => {
+    req(ask("ann", { kind: "approval", title: "Deploy", action: "deploy web to prod" }));
+    expect(ask("ann", { kind: "approval", title: "Deploy", action: "deploy web to prod" })).toMatchObject({ existing: true, request: { id: 1 } });
+    expect(ask("ann", { kind: "approval", title: "Deploy", action: "deploy web to prod " })).toMatchObject({ refused: "conflict" });
+    expect(ask("ann", { kind: "input", title: "Deploy" })).toMatchObject({ refused: "conflict" });
+    expect(st.openCount()).toBe(1);
+    st.dismiss(1);
+    expect(req(ask("ann", { kind: "input", title: "Deploy" })).id).toBe(2); // free again once closed
+  });
   it("limits: 10 open per agent", () => {
     for (let i = 0; i < 10; i++) req(ask("ann", { kind: "input", title: `q${i}` }, at(i)));
     expect(ask("ann", { kind: "input", title: "q10" }, at(20))).toMatchObject({ refused: "limit" });
