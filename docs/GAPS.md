@@ -15,7 +15,7 @@ and add the commit in the same push. Take the next open row in your own area wit
 | Setup | Fleet: `restart` that waits for idle agents, `logs`, `doctor`, `recreate` | missing | commander |
 | Setup | Autostart at login, watchdog | missing | commander |
 | Setup | A second isolated stack for trials and tests | partial (acceptance stack, by hand) | commander |
-| Agents | HR onboarding window: chat left, editable plan right, Hire | done (HR's chat beside the plan; Send posts it to HR, which hires. HR filling the plan in itself is not in) | - |
+| Agents | HR onboarding window: chat left, editable plan right, Hire | partial (bd0ced0: HR's chat beside the editable plan, Send posts it to HR, which hires. Missing: HR filling the plan in itself, needs a server-side plan tool) | automapal-frontend-dev, automapal-backend-dev |
 | Agents | Profile: role, instructions, model, browser, resource limits, manager | done | - |
 | Agents | Profile: skills, starting memory, team | missing | automapal-frontend-dev, automapal-backend-dev |
 | Agents | Stop, restart, live model change, lay-off with confirm, archive | done | - |
