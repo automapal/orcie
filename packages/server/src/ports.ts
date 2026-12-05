@@ -311,6 +311,14 @@ export interface BrowserLiveStream {
   close(): void;
 }
 
+/** D59 step 2: `claude setup-token` running in its own container. `remove` stops it and removes the container. */
+export interface SignInProcess {
+  write(text: string): void;
+  onData(fn: (data: Buffer) => void): void;
+  onExit(fn: () => void): void;
+  remove(): Promise<void>;
+}
+
 export interface ContainerRuntime {
   /** Creates and starts the agent's container, replacing a stale one; storage is kept. */
   ensure(spec: ContainerSpec): Promise<ContainerInfo>;
@@ -344,6 +352,8 @@ export interface ContainerRuntime {
   browserControl?(agentId: string, command: Record<string, unknown>, timeoutMs?: number): Promise<Record<string, unknown> | undefined>;
   /** A byte stream to the sidecar's VNC socket (B3 live view), over `docker exec -i`; undefined when it has no browser. */
   browserLive?(agentId: string): Promise<BrowserLiveStream | undefined>;
+  /** D59 step 2: starts `claude setup-token` from `image` in a short-lived, locked-down container with no mounts. */
+  claudeSignIn?(image: string): Promise<SignInProcess>;
 }
 
 export interface JournalMessage {

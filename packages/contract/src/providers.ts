@@ -112,3 +112,36 @@ export const isClaudeToken = (cleaned: string): boolean => cleaned.length <= CLA
 
 /** The fixed text for `token_invalid`: says what's expected, never what was sent. */
 export const CLAUDE_TOKEN_HINT = "Paste the token that `claude setup-token` printed (it starts with sk-ant-oat).";
+
+/**
+ * Claude sign-in from the page, without a terminal (D59 step 2). The server runs `claude setup-token` in a short-lived, locked-down
+ * container and relays two things only: the authorize link out, and the code the owner gets back in.
+ *
+ * POST /api/providers/claude/signin -> 200 ClaudeSignInStart. The page opens `authorizeUrl` (always https://claude.ai/oauth/authorize…;
+ *   the server refuses any other host or path). The owner signs in there and copies the code Anthropic shows.
+ * POST /api/providers/claude/signin/:flow/code with exactly `{ "code": string }` -> 204 when the token was read and saved (used on the
+ *   next turn, no restart). The code is sent to the container once: a second one gets 409 `code_already_sent`.
+ * GET /api/providers/claude/signin/:flow -> 200 { status: ClaudeSignInStatus }.
+ * DELETE /api/providers/claude/signin/:flow (or …/signin without the id, this session's own waiting flow) -> 204 cancels it and
+ *   removes its container.
+ * One flow at a time, owned by the session that started it (404 for any other). Each flow ends after CLAUDE_SIGNIN_TTL_MS,
+ * whatever happens. Owner only, CSRF and two-step sign-in, as the pasted token.
+ * Refusals (`code`, none repeating the input):
+ *   signin_in_progress  409  a flow is already waiting; cancel it first.
+ *   signin_failed       502  the sign-in tool didn't start or showed no link we accept; paste a token instead.
+ *   code_invalid        400  not a code as Anthropic shows it (CLAUDE_SIGNIN_CODE_PATTERN), or not exactly `{code}`.
+ *   code_already_sent   409  this flow already took its code.
+ *   code_rejected       400  the tool gave no token for that code; the flow has ended, start again.
+ *   sign_in_not_here    400  this install can't run the tool (no Docker); paste a token instead.
+ * Audited: provider.signin_started, then provider.signed_in, provider.signin_failed, provider.signin_cancelled or
+ * provider.signin_expired, with the provider id only.
+ */
+export interface ClaudeSignInStart { readonly id: string; readonly authorizeUrl: string; readonly expiresAt: string }
+export type ClaudeSignInStatus = "waiting" | "done" | "failed" | "expired";
+export const CLAUDE_SIGNIN_TTL_MS = 10 * 60_000;
+/** The only page the link may open. */
+export const CLAUDE_SIGNIN_HOST = "claude.ai";
+export const CLAUDE_SIGNIN_PATH = "/oauth/authorize";
+/** The code Anthropic's page shows (`<code>#<state>`): letters, digits, `_`, `-`, and one `#`. No spaces or control characters. */
+export const CLAUDE_SIGNIN_CODE_PATTERN = /^[A-Za-z0-9_-]{8,400}(#[A-Za-z0-9_-]{1,200})?$/;
+export type ClaudeSignInRefusal = "signin_in_progress" | "signin_failed" | "code_invalid" | "code_already_sent" | "code_rejected" | "sign_in_not_here";

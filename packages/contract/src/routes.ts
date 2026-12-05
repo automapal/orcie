@@ -60,6 +60,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "PUT", pattern: "/api/providers/:id", access: "owner" },
   { method: "POST", pattern: "/api/providers/:id/signin", access: "owner" },
   { method: "GET", pattern: "/api/providers/:id/signin/:flow", access: "owner" },
+  /** D59 step 2: the code from Anthropic's page, relayed once to the sign-in tool (providers.ts). */
+  { method: "POST", pattern: "/api/providers/:id/signin/:flow/code", access: "owner" },
   { method: "DELETE", pattern: "/api/providers/:id/signin/:flow", access: "owner" },
   { method: "DELETE", pattern: "/api/providers/:id/signin", access: "owner" },
   { method: "DELETE", pattern: "/api/providers/:id", access: "owner" },

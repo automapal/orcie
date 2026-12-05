@@ -1,0 +1,8 @@
+- 2026-12-05, `automapal-backend-dev`: D59 step 2, Claude sign-in from the page through `claude setup-token` in a short-lived container, as written in `docs/ARCHITECTURE.md` D59 with QA's rules.
+  - Measured on Claude Code 2.1.337 in a throwaway HOME, without finishing any sign-in: with no terminal the tool prints nothing and waits. Under a pty (`script`) it prints the authorize link as one OSC 8 hyperlink on `https://claude.ai/oauth/authorize`, then waits for the code.
+  - Contract: `packages/contract/src/providers.ts` (start, code, status and cancel; `ClaudeSignInStart`, `ClaudeSignInStatus`, `CLAUDE_SIGNIN_*`, refusal codes) and the `POST /api/providers/:id/signin/:flow/code` route policy in `routes.ts`.
+  - Server:
+    - `adapters/claude-signin.ts`: the flow, the link check, the code shape and the token read after the code.
+    - `adapters/docker-runtime.ts` `claudeSignIn`: `--rm -i`, no caps, no-new-privileges, read-only, uid 1000, a 16 MB tmpfs, limits, no mounts, a fixed command, and removal by name after a label check.
+    - `ports.ts` `SignInProcess`; `claude-provider.ts` `claudeProviderKeys(…, relay)`; the route in `adapters/http/server.ts`; wired in `main.ts`.
+  - Tests: `packages/server/test/claude-signin-relay.test.ts`. No legacy code used (legacy had no web sign-in). No spec change.
