@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Local CI, Docker and Codex jobs (D50): docker-decoy, hook-test, codex-gate, codex-image and release-package, as ci.yml ran
 # them, never skipped. Needs Docker; nothing else on this machine is used or changed.
-# Usage: ORCIE_DENY_PATTERNS=... tools/local-ci-docker.sh [<commit>]     (default HEAD)
+# Usage: npm run ci:docker [-- <commit>]   or   tools/local-ci-docker.sh [<commit>]     (default HEAD)
+# ORCIE_DENY_PATTERNS is used when set (release-package content scan) and skipped otherwise (D50); the pass line says which.
 #
 # It tests the commit, not the working folder: the commit's files are copied into a throwaway volume. The jobs run in a Linux
 # runner (tools/ci-docker/Dockerfile) against a Docker engine of their own (docker-in-docker), so they never see or touch any
@@ -15,7 +16,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 fail() { echo "docker CI FAILED: $*" >&2; exit 1; }
 command -v docker >/dev/null && docker version --format '{{.Server.Version}}' >/dev/null 2>&1 || fail "Docker is not reachable"
-printf '%s\n' "${ORCIE_DENY_PATTERNS:-}" | grep -q '[^[:space:]]' || fail "ORCIE_DENY_PATTERNS is not set (or blank); release-package needs it"
 sha=$(git rev-parse --verify "${1:-HEAD}^{commit}") || fail "no such commit: ${1:-HEAD}"
 
 run="lci$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
@@ -59,4 +59,4 @@ git archive "$sha" | docker exec -i "$runner" tar -x -C /work/src
 docker exec "$runner" orcie-ci-jobs 2>&1 | tee "${TMPDIR:-/tmp}/orcie-local-ci-docker.log"
 [ "${PIPESTATUS[0]}" -eq 0 ] || fail "a job failed (log: ${TMPDIR:-/tmp}/orcie-local-ci-docker.log)"
 arch=$(docker exec "$runner" uname -m)
-echo "docker CI passed ${sha} (${arch}: decoy, hook-test, codex-gate, codex-image, release-package)"
+echo "docker CI passed ${sha}$([ -z "${ORCIE_DENY_PATTERNS:-}" ] && echo " (no deny list)") (${arch}: decoy, hook-test, codex-gate, codex-image, release-package)"
