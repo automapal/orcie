@@ -108,7 +108,7 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
               </select>
             </label>
           ) : null}
-          <label>{providers!.length > 1 ? "Model" : <>Model · <span data-testid="hire-provider-name">{chosen.name}</span></>}
+          <label>{providers!.length > 1 ? "Model" : <span>Model · <span data-testid="hire-provider-name">{chosen.name}</span></span>}
             <select data-testid="hire-model" value={d.model ?? chosen.defaultModel} onChange={(e) => set("model", chosen.models.includes(e.target.value) ? e.target.value : chosen.defaultModel)}>
               {chosen.models.map((m) => <option key={m} value={m}>{modelLabel(m)}{m === chosen.defaultModel ? " (default)" : ""}</option>)}
             </select>
