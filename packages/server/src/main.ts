@@ -2,7 +2,7 @@ import { openSqliteAudit } from "./adapters/sqlite-audit.js";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createClaudeProvider } from "./adapters/claude-provider.js";
+import { claudeProviderKeys, createClaudeProvider } from "./adapters/claude-provider.js";
 import { createOpenAIProvider, openaiProviderKeys } from "./adapters/openai-provider.js";
 import { testOpenAIIssuer } from "./adapters/chatgpt-login.js";
 import { FakeRuntime } from "./adapters/fake-runtime.js";
@@ -68,7 +68,8 @@ if (image) {
   const modelAudit = openSqliteAudit(dataDir, workspaceId);
   const audited = (agentId: string, detail: string) => modelAudit.record({ kind: "model.call", agentId, detail }, new Date());
   providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited }));
-  const providerKeys: Record<string, ProviderKeys> = {};
+  // D59: the page's pasted-token sign-in for Claude (owner, CSRF and two-step gated in the server).
+  const providerKeys: Record<string, ProviderKeys> = { claude: claudeProviderKeys(credentials) };
   if (codexImage) {
     // ChatGPT sign-in only, no API key (owner, request #7).
     providers.register(createOpenAIProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited, ...(openaiIssuer ? { modelUpstream: issuerOpt } : {}) }));
