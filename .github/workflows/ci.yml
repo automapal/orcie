@@ -1,6 +1,5 @@
-# Runs only on our own self-hosted runner, label orcie-ci (owner, request #18, D51): no GitHub-hosted minutes.
-# Automatic triggers stay off until that runner is registered and has passed one manual run; then push to main
-# and pull_request come back here. `npm run ci` (D50) still runs before every push.
+# NOT USED (owner, request #23, D54): no GitHub CI. Nobody starts this workflow. It is deleted once PR #28
+# has moved its Docker and Codex jobs into local commands; `npm run ci` is the only CI.
 name: ci
 on:
   workflow_dispatch:

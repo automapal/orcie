@@ -1,6 +1,6 @@
 // P0/P1 screens: the provider step in Hire, Resources limited to the agent's provider, provider_signed_out, Settings keys.
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { HireForm } from "../src/HireForm";
 import { ResourcesDialog, resourcesErrorText } from "../src/ResourcesDialog";
 import { ChatHeader } from "../src/ChatHeader";
@@ -89,64 +89,126 @@ describe("provider_signed_out in the header (P0)", () => {
   });
 });
 
-describe("Settings → AI providers (P1)", () => {
-  const KEY = "sk-" + "b".repeat(40);
+describe("Settings → AI providers (P1, D49: ChatGPT by device code)", () => {
+  const CODE = "WXYZ-98765";
+  const START = { id: "f".repeat(32), verificationUrl: "https://auth.openai.com/codex/device", userCode: CODE, expiresAt: Date.now() + 15 * 60_000 };
   const mk = (over: Partial<Record<string, unknown>> = {}) => ({
     providers: vi.fn(async () => [{ id: "claude", label: "claude", signedIn: true }, { id: "openai", label: "openai", signedIn: false }]),
-    saveProviderKey: vi.fn(async () => undefined),
+    startProviderSignIn: vi.fn(async () => START),
+    providerSignInStatus: vi.fn(async () => "waiting"),
+    cancelProviderSignIn: vi.fn(async () => undefined),
     signOutProvider: vi.fn(async () => undefined),
     ...over,
-  }) as unknown as Api & { saveProviderKey: ReturnType<typeof vi.fn> };
+  }) as unknown as Api & Record<"startProviderSignIn" | "providerSignInStatus" | "cancelProviderSignIn" | "signOutProvider" | "providers", ReturnType<typeof vi.fn>>;
+  afterEach(() => { vi.useRealTimers(); });
 
-  it("shows an API-key field for OpenAI only, and no ChatGPT sign-in", async () => {
+  it("offers Sign in with ChatGPT for OpenAI only, and no API-key field anywhere", async () => {
+    const { container } = render(<ProvidersSection api={mk()} onSignedOut={() => undefined} />);
+    expect(await screen.findByTestId("provider-signin-openai")).toHaveTextContent("Sign in with ChatGPT");
+    expect(screen.queryByTestId("provider-signin-claude")).toBeNull();
+    expect(container.querySelector("input")).toBeNull();
+    expect(container.textContent).not.toMatch(/API key/i);
+  });
+  it("shows the code masked until the owner reveals it, and links to OpenAI's page in a new tab", async () => {
     render(<ProvidersSection api={mk()} onSignedOut={() => undefined} />);
-    expect(await screen.findByTestId("provider-key-openai")).toHaveAttribute("type", "password");
-    expect(screen.queryByTestId("provider-key-claude")).toBeNull();
-    expect(screen.getByTestId("providers-section").textContent).not.toMatch(/ChatGPT/);
+    fireEvent.click(await screen.findByTestId("provider-signin-openai"));
+    const code = await screen.findByTestId("provider-signin-code-openai");
+    expect(code).not.toHaveTextContent(CODE);
+    const link = screen.getByTestId("provider-signin-link-openai");
+    expect(link).toHaveAttribute("href", START.verificationUrl);
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link.getAttribute("rel")).toContain("noopener");
+    fireEvent.click(screen.getByTestId("provider-signin-show-openai"));
+    expect(code).toHaveTextContent(CODE);
   });
-  it("sends the key once and clears the field", async () => {
-    const api = mk();
+  it("never shows a link off OpenAI's sign-in host", async () => {
+    render(<ProvidersSection api={mk({ startProviderSignIn: vi.fn(async () => ({ ...START, verificationUrl: "https://evil.example/" })) })} onSignedOut={() => undefined} />);
+    fireEvent.click(await screen.findByTestId("provider-signin-openai"));
+    await waitFor(() => expect(screen.getByTestId("provider-signin-openai")).not.toBeDisabled());
+    expect(screen.queryByTestId("provider-signin-link-openai")).toBeNull();
+    expect(document.body.textContent).not.toContain(CODE);
+  });
+  it("polls until done, then drops the code and reloads the providers", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const api = mk({ providerSignInStatus: vi.fn().mockResolvedValueOnce("waiting").mockResolvedValue("done") });
     render(<ProvidersSection api={api} onSignedOut={() => undefined} />);
-    const input = await screen.findByTestId("provider-key-openai");
-    fireEvent.change(input, { target: { value: ` ${KEY} ` } });
-    fireEvent.click(screen.getByTestId("provider-key-save-openai"));
-    await waitFor(() => expect(api.saveProviderKey).toHaveBeenCalledWith("openai", KEY));
-    expect(api.saveProviderKey).toHaveBeenCalledTimes(1);
-    expect((input as HTMLInputElement).value).toBe("");
+    fireEvent.click(await screen.findByTestId("provider-signin-openai"));
+    await screen.findByTestId("provider-signin-code-openai");
+    await vi.advanceTimersByTimeAsync(3100);
+    await vi.advanceTimersByTimeAsync(3100);
     expect(await screen.findByTestId("providers-note")).toHaveTextContent("Signed in to OpenAI");
+    expect(api.providerSignInStatus).toHaveBeenCalledWith("openai", START.id);
+    expect(api.providers).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId("provider-signin-code-openai")).toBeNull();
   });
-  it("catches a malformed key on the page and sends nothing", async () => {
+  it.each([["expired", "ran out"], ["denied", "didn't allow"]])("ends on %s and drops the code", async (status, text) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<ProvidersSection api={mk({ providerSignInStatus: vi.fn(async () => status) })} onSignedOut={() => undefined} />);
+    fireEvent.click(await screen.findByTestId("provider-signin-openai"));
+    await screen.findByTestId("provider-signin-code-openai");
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(await screen.findByTestId("provider-signin-error-openai")).toHaveTextContent(text);
+    expect(screen.queryByTestId("provider-signin-code-openai")).toBeNull();
+  });
+  it("ends the flow on a 4xx while polling, such as 2fa_required after a reset", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<ProvidersSection api={mk({ providerSignInStatus: vi.fn(async () => { throw new ApiError(403, "2fa_required"); }) })} onSignedOut={() => undefined} />);
+    fireEvent.click(await screen.findByTestId("provider-signin-openai"));
+    await screen.findByTestId("provider-signin-code-openai");
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(await screen.findByTestId("provider-signin-error-openai")).toHaveTextContent("needs two-step sign-in");
+    expect(screen.queryByTestId("provider-signin-code-openai")).toBeNull();
+  });
+  it("cancels with the flow id, and cancels a waiting flow when the page is left", async () => {
     const api = mk();
-    render(<ProvidersSection api={api} onSignedOut={() => undefined} />);
-    fireEvent.change(await screen.findByTestId("provider-key-openai"), { target: { value: "hello" } });
-    fireEvent.click(screen.getByTestId("provider-key-save-openai"));
-    expect(screen.getByTestId("provider-key-error-openai")).toHaveTextContent("doesn't look like an OpenAI API key");
-    expect(api.saveProviderKey).not.toHaveBeenCalled();
+    const { unmount } = render(<ProvidersSection api={api} onSignedOut={() => undefined} />);
+    fireEvent.click(await screen.findByTestId("provider-signin-openai"));
+    fireEvent.click(await screen.findByTestId("provider-signin-cancel-openai"));
+    await waitFor(() => expect(api.cancelProviderSignIn).toHaveBeenCalledWith("openai", START.id));
+    expect(screen.queryByTestId("provider-signin-code-openai")).toBeNull();
+    fireEvent.click(await screen.findByTestId("provider-signin-openai"));
+    await screen.findByTestId("provider-signin-code-openai");
+    unmount();
+    expect(api.cancelProviderSignIn).toHaveBeenCalledTimes(2);
   });
-  it.each([["2fa_required", 403, "needs two-step sign-in"], ["bad_key", 400, "didn't accept this key"], ["provider_unreachable", 502, "Nothing was saved"]])("shows %s and still clears the field", async (code, status, text) => {
-    const api = mk({ saveProviderKey: vi.fn(async () => { throw new ApiError(status, code); }) });
+  it("after a reload, a 409 offers Start over, which cancels this session's flow without an id and starts again", async () => {
+    const start = vi.fn().mockRejectedValueOnce(new ApiError(409, "signin_in_progress")).mockResolvedValue(START);
+    const api = mk({ startProviderSignIn: start });
     render(<ProvidersSection api={api} onSignedOut={() => undefined} />);
-    const input = await screen.findByTestId("provider-key-openai");
-    fireEvent.change(input, { target: { value: KEY } });
-    fireEvent.click(screen.getByTestId("provider-key-save-openai"));
-    expect(await screen.findByTestId("provider-key-error-openai")).toHaveTextContent(text);
-    expect((input as HTMLInputElement).value).toBe("");
+    fireEvent.click(await screen.findByTestId("provider-signin-openai"));
+    fireEvent.click(await screen.findByTestId("provider-signin-restart-openai"));
+    await screen.findByTestId("provider-signin-code-openai");
+    expect(api.cancelProviderSignIn).toHaveBeenCalledWith("openai");
+    expect(start).toHaveBeenCalledTimes(2);
   });
-  it("shows a signed-in key's kind and signs out", async () => {
-    const api = mk({ providers: vi.fn(async () => [{ id: "openai", label: "openai", signedIn: true, kind: "api_key" }]) });
+  it("Start over on another device's flow says so and starts nothing", async () => {
+    const start = vi.fn(async () => { throw new ApiError(409, "signin_in_progress"); });
+    const api = mk({ startProviderSignIn: start, cancelProviderSignIn: vi.fn(async () => { throw new ApiError(404, "not_found"); }) });
     render(<ProvidersSection api={api} onSignedOut={() => undefined} />);
-    expect(await screen.findByTestId("provider-state-openai")).toHaveTextContent("Signed in with an API key");
+    fireEvent.click(await screen.findByTestId("provider-signin-openai"));
+    fireEvent.click(await screen.findByTestId("provider-signin-restart-openai"));
+    expect(await screen.findByTestId("provider-signin-error-openai")).toHaveTextContent("another device");
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+  it.each([["2fa_required", 403, "needs two-step sign-in"], ["device_code_unavailable", 503, "orcie provider signin openai --browser"], ["provider_unreachable", 502, "Couldn't reach OpenAI"]])("shows %s", async (code, status, text) => {
+    render(<ProvidersSection api={mk({ startProviderSignIn: vi.fn(async () => { throw new ApiError(status, code); }) })} onSignedOut={() => undefined} />);
+    fireEvent.click(await screen.findByTestId("provider-signin-openai"));
+    expect(await screen.findByTestId("provider-signin-error-openai")).toHaveTextContent(text);
+  });
+  it("shows a ChatGPT sign-in and signs out", async () => {
+    const api = mk({ providers: vi.fn(async () => [{ id: "openai", label: "openai", signedIn: true, kind: "chatgpt" }]) });
+    render(<ProvidersSection api={api} onSignedOut={() => undefined} />);
+    expect(await screen.findByTestId("provider-state-openai")).toHaveTextContent("Signed in with ChatGPT");
+    expect(screen.queryByTestId("provider-signin-openai")).toBeNull();
     fireEvent.click(screen.getByTestId("provider-signout-openai"));
     await waitFor(() => expect(api.signOutProvider).toHaveBeenCalledWith("openai"));
     expect(await screen.findByTestId("providers-note")).toHaveTextContent("Signed out of OpenAI");
   });
-  it("keeps the key out of browser storage", async () => {
-    const api = mk();
-    render(<ProvidersSection api={api} onSignedOut={() => undefined} />);
-    fireEvent.change(await screen.findByTestId("provider-key-openai"), { target: { value: KEY } });
-    fireEvent.click(screen.getByTestId("provider-key-save-openai"));
-    await waitFor(() => expect(api.saveProviderKey).toHaveBeenCalled());
+  it("keeps the code out of browser storage", async () => {
+    render(<ProvidersSection api={mk()} onSignedOut={() => undefined} />);
+    fireEvent.click(await screen.findByTestId("provider-signin-openai"));
+    fireEvent.click(await screen.findByTestId("provider-signin-show-openai"));
     const stored = JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage });
-    expect(stored).not.toContain(KEY);
+    expect(stored).not.toContain(CODE);
   });
 });
