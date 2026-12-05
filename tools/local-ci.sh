@@ -10,11 +10,16 @@ cd "$(dirname "$0")/.."
 fail() { echo "local CI FAILED: $*" >&2; exit 1; }
 
 [ -z "$(git status --porcelain)" ] || fail "uncommitted or untracked changes; commit or stash them first"
-[ -n "${ORCIE_DENY_PATTERNS:-}" ] || fail "ORCIE_DENY_PATTERNS is not set, so the content check would run without the deny list"
+printf '%s\n' "${ORCIE_DENY_PATTERNS:-}" | grep -q '[^[:space:]]' || fail "ORCIE_DENY_PATTERNS is not set (or blank), so the content check would run without the deny list"
 sha=$(git rev-parse HEAD)
 
 git fetch -q origin main
 base=$(git merge-base origin/main HEAD)
+# ORCIE_CI_BASE=<sha> checks identity and content from an older commit (catch-up after a run without the deny list).
+if [ -n "${ORCIE_CI_BASE:-}" ]; then
+  git merge-base --is-ancestor "$ORCIE_CI_BASE" HEAD 2>/dev/null || fail "ORCIE_CI_BASE is not an ancestor of HEAD"
+  base=$(git rev-parse "$ORCIE_CI_BASE")
+fi
 if [ "$base" != "$sha" ]; then
   sh tools/check-identity.sh "$base" HEAD
   bash tools/check-content.sh "$base" HEAD
@@ -27,13 +32,15 @@ npm test -s
 
 command -v protoc >/dev/null || fail "protoc is missing (pinned version in tools/versions.env)"
 . tools/versions.env
-protoc --version | grep -q "${PROTOC_VERSION}" || fail "protoc is not the pinned ${PROTOC_VERSION}"
+protoc --version | grep -qx "libprotoc ${PROTOC_VERSION}" || fail "protoc is not the pinned ${PROTOC_VERSION}"
 npm run -s gen
 git diff --exit-code -- packages/contract/gen py/orcie_contract/gen || fail "generated code differs from what is committed"
 
 command -v python3 >/dev/null || fail "python3 is missing"
-venv=${TMPDIR:-/tmp}/orcie-ci-venv
+venv=$HOME/.cache/orcie-ci-venv
+mkdir -p "$HOME/.cache"
 [ -x "$venv/bin/python" ] || python3 -m venv "$venv"
+[ -O "$venv" ] || fail "$venv is not owned by you"
 "$venv/bin/python" -m pip install --quiet protobuf==7.36.2 pytest==9.0.3
 (cd py && "$venv/bin/python" -m pytest -q)
 
@@ -42,4 +49,4 @@ if [ "${ORCIE_CI_E2E:-0}" = "1" ]; then
 fi
 
 [ -z "$(git status --porcelain)" ] || fail "the run changed tracked files"
-echo "local CI passed ${sha}$([ "${ORCIE_CI_E2E:-0}" = "1" ] && echo " (with e2e)")"
+echo "local CI passed ${sha}$([ -n "${ORCIE_CI_BASE:-}" ] && echo " (from ${base})")$([ "${ORCIE_CI_E2E:-0}" = "1" ] && echo " (with e2e)")"
