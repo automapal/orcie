@@ -62,7 +62,8 @@ if [ -f packages/e2e/live/photo.spec.ts ]; then
     case "$(live_sidecar_verdict "$probe" "$state")" in
       run) attr="${state#running }" ;;
       host)
-        echo "browser-live: the engine starts it unconfined, not orcie-browser, and the image refused (exit 78); run on the host per D60"
+        echo "$name: engine label unconfined, sidecar exited 78 (the image's own profile check)"
+        echo "browser-live: sidecar is unconfined, not orcie-browser; run on the host per D60" # local-ci-docker.sh matches this line exactly
         docker rm -f "$name" >/dev/null; docker volume rm "$name-sock" >/dev/null
         return 2 ;;
       *) fail "the browser sidecar $name: engine label '${probe:-<empty>}', sidecar '${state:-<no result>}'; neither orcie-browser (enforce) and running, nor unconfined and exit 78 (D60)" ;;
