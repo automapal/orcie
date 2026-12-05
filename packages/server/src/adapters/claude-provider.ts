@@ -191,12 +191,13 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
       const reader = (r.body as ReadableStream<Uint8Array>).getReader();
       let idle: ReturnType<typeof setTimeout> | undefined;
       const QUIET = Symbol("quiet");
+      let ended = false; // the last read came back done: the body is finished, nothing to cancel
       try {
         for (;;) {
           const next = await Promise.race([reader.read(), new Promise<typeof QUIET>((ok) => { idle = setTimeout(() => ok(QUIET), idleMs); })]);
           clearTimeout(idle);
-          if (next === QUIET) { void reader.cancel().catch(() => undefined); throw new Error(TURN_QUIET_ERROR); }
-          if (next.done) break;
+          if (next === QUIET) throw new Error(TURN_QUIET_ERROR);
+          if (next.done) { ended = true; break; }
           buf += decoder.decode(next.value, { stream: true });
           let nl: number;
           while ((nl = buf.indexOf("\n")) >= 0) {
@@ -206,7 +207,13 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
           }
           if (Buffer.byteLength(buf) > MAX_LINE_BYTES) throw new Error("agent stream line too large"); // no newline in sight: stop buffering
         }
-      } finally { clearTimeout(idle); reader.releaseLock(); }
+      } finally {
+        clearTimeout(idle);
+        // QA on #98: a turn that stops before the stream ends (quiet, an invalid line, an error line, the consumer stopping)
+        // cancels the body, so the socket closes now rather than when the fetch is aborted.
+        if (!ended) void reader.cancel().catch(() => undefined);
+        reader.releaseLock();
+      }
       if (buf.trim()) yield* handle(buf);
       if (!sessionValue) throw new Error("turn ended without a session");
       resolveSession({ providerId: t.providerId, value: sessionValue });

@@ -179,3 +179,48 @@ describe("turn stream idle limit (D61)", () => {
     await expect(drain(await turn(() => slowStream(500, 0)))).rejects.toThrow(TURN_QUIET_ERROR);
   });
 });
+
+// QA on #98: every early stop cancels the body (the socket closes at once); a stream read to its end is not cancelled.
+describe("turn stream: cancelled on every early stop (D61, QA)", () => {
+  /** A stream of `lines`, then open (or closed when `close`), whose cancel() is counted. */
+  const counted = (lines: object[], close: boolean) => {
+    const seen = { cancelled: 0 };
+    const body = new ReadableStream<Uint8Array>({
+      start(c) { for (const l of lines) c.enqueue(new TextEncoder().encode(JSON.stringify(l) + "\n")); if (close) c.close(); },
+      cancel() { seen.cancelled++; },
+    });
+    return { seen, response: () => new Response(body) };
+  };
+  async function turn(respond: () => Response) {
+    const runtime = new FakeRuntime(); await runtime.ensure(spec);
+    return runContainerTurn({
+      providerId: "claude", runtime, agentToken: () => "agent-token-1234567890",
+      fetch: (async () => respond()) as unknown as typeof fetch,
+      limiter: { take: () => true } as never, credential: () => OAUTH, rules: {} as never, idleMs: 5_000,
+    }, { agentId: "alice", sessionRef: undefined, prompt: "x", model: "m" });
+  }
+
+  it("an invalid session id after a few lines: the turn fails and the body is cancelled", async () => {
+    const s = counted([{ type: "text", text: "a" }, { type: "text", text: "b" }, { type: "session", id: "--not a session" }], false);
+    await expect(drain(await turn(s.response))).rejects.toThrow(/invalid session id/);
+    expect(s.seen.cancelled).toBe(1);
+  });
+
+  it("an error line: cancelled", async () => {
+    const s = counted([{ type: "session", id: "s-1" }, { type: "error", message: "bad login" }], false);
+    await expect(drain(await turn(s.response))).rejects.toThrow(/bad login/);
+    expect(s.seen.cancelled).toBe(1);
+  });
+
+  it("the consumer stops early: cancelled", async () => {
+    const s = counted([{ type: "session", id: "s-1" }, { type: "text", text: "one" }, { type: "text", text: "two" }], false);
+    for await (const e of await turn(s.response)) { expect(e).toEqual({ type: "text", text: "one" }); break; }
+    expect(s.seen.cancelled).toBe(1);
+  });
+
+  it("a stream read to its end is not cancelled", async () => {
+    const s = counted([{ type: "session", id: "s-1" }, { type: "text", text: "done" }], true);
+    expect(await drain(await turn(s.response))).toEqual([{ type: "text", text: "done" }]);
+    expect(s.seen.cancelled).toBe(0);
+  });
+});
