@@ -60,3 +60,27 @@ test("thread panel: reply shows in the panel only, markup stays text, and the pa
   await expect(panel).toHaveCount(0);
   expect(problems).toEqual([]);
 });
+
+test("in a narrow window the thread takes the conversation's place, and the sidebar stays (owner, 2026-12-04)", async ({ page, context }) => {
+  await signInAsOwner(context.request);
+  await page.setViewportSize({ width: 800, height: 700 });
+  await page.goto(`/c/${ECHO_DM}`);
+  const text = `narrow thread ${Date.now()}`;
+  await page.getByTestId("composer-input").fill(text);
+  await page.getByTestId("composer-send").click();
+  const msg = page.getByTestId("message").filter({ hasText: text }).first();
+  await msg.hover();
+  await msg.getByTestId("open-thread").click();
+  const panel = page.getByTestId("thread-panel");
+  await expect(panel).toBeVisible();
+  const side = page.getByTestId("conversation-list");
+  await expect(side).toBeVisible();
+  const [s, p] = [await side.boundingBox(), await panel.boundingBox()];
+  expect(p!.x, "the panel starts right of the sidebar").toBeGreaterThanOrEqual(s!.x + s!.width - 1);
+  expect(p!.x + p!.width).toBeGreaterThan(780);
+  if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/thread-800.png` });
+  // A phone-width window has no sidebar column: there the thread may take the whole screen.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(panel).toBeVisible();
+  if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/thread-390.png` });
+});

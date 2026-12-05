@@ -55,13 +55,15 @@ body { font: 15px/1.45 system-ui, sans-serif; background: var(--bg); color: var(
 .thread-header h2 { font-size: 15px; margin: 0; }
 .thread-header button, .thread .error { font: inherit; }
 .thread-header button { border: 1px solid var(--line); background: var(--bg); color: inherit; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
-.thread-parent { padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--side); }
+.thread-parent { padding: 12px 16px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--line) 35%, var(--bg)); }
 .thread-replies { list-style: none; margin: 0; padding: 8px 16px; overflow-y: auto; flex: 1; }
 .thread .error { color: #c0392b; margin: 0; padding: 8px 16px; }
 button.replies { border: 0; background: none; color: var(--accent); padding: 0; cursor: pointer; font: inherit; font-size: 12px; }
 .message.highlighted { background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 6px; }
-@media (max-width: 900px) { .app { grid-template-columns: 260px 1fr; } .thread { position: fixed; inset: 0; width: auto; background: var(--bg); z-index: 2; } }
-@media (max-width: 640px) { .app { grid-template-columns: 1fr; } }
+/* A narrow window has no room for a third column: the thread takes the conversation's place, and the sidebar stays (owner,
+   2026-12-04). Only a phone-width window, where the sidebar is hidden anyway, gives the thread the whole screen. */
+@media (max-width: 900px) { .app { grid-template-columns: 260px 1fr; } .thread { position: fixed; top: 0; bottom: 0; left: 260px; right: 0; width: auto; background: var(--bg); z-index: 2; } }
+@media (max-width: 640px) { .app { grid-template-columns: 1fr; } .thread { left: 0; } }
 .typing { margin: 0; padding: 4px 16px; font-size: 13px; color: var(--muted); }
 .create-form details.resources { border: 1px solid var(--line); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
 .create-form details.resources summary { cursor: pointer; font-size: 13px; }
