@@ -39,12 +39,20 @@ npm run -s gen
 git diff --exit-code -- packages/contract/gen py/orcie_contract/gen || fail "generated code differs from what is committed"
 
 command -v python3 >/dev/null || fail "python3 is missing"
-venv=$HOME/.cache/orcie-ci-venv
 mkdir -p "$HOME/.cache"
-[ -x "$venv/bin/python" ] || python3 -m venv "$venv"
-[ -O "$venv" ] || fail "$venv is not owned by you"
-"$venv/bin/python" -m pip install --quiet protobuf==7.36.2 pytest==9.0.3
-(cd py && "$venv/bin/python" -m pytest -q)
+venv=$HOME/.cache/orcie-ci-venv
+if [ -x "$venv/bin/python" ] || python3 -m venv "$venv" >/dev/null 2>&1; then
+  [ -O "$venv" ] || fail "$venv is not owned by you"
+  "$venv/bin/python" -m pip install --quiet protobuf==7.36.2 pytest==9.0.3
+  (cd py && "$venv/bin/python" -m pytest -q)
+else
+  # No venv module on this machine: install the same pinned packages into a private folder instead.
+  rm -rf "$venv"
+  pydir=$HOME/.cache/orcie-ci-py
+  mkdir -p "$pydir"; [ -O "$pydir" ] || fail "$pydir is not owned by you"
+  python3 -m pip install --quiet --upgrade --target "$pydir" protobuf==7.36.2 pytest==9.0.3
+  (cd py && PYTHONPATH="$pydir" python3 -m pytest -q)
+fi
 
 if [ "${ORCIE_CI_E2E:-0}" = "1" ]; then
   (cd packages/e2e && ORCIE_E2E_STRICT=1 ORCIE_E2E_ALLOW_SKIP=containers,browser npx playwright test)
