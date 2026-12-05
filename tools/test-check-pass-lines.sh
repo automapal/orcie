@@ -40,9 +40,13 @@ if [ -n "$H" ] && git cat-file -e "$H:packages/e2e/live/photo.spec.ts" 2>/dev/nu
   put liveflag "local CI passed $H (no deny list) (with e2e, decoy in docker)"
   put livewith "docker CI passed $H (no deny list) (aarch64: decoy, browser-live, hook-test, codex-gate, codex-image, release-package)"
   put livewithout "docker CI passed $H (no deny list) $D"
+  put livehost "docker CI passed $H (no deny list) (aarch64: decoy, hook-test, codex-gate, codex-image, release-package) (browser-live: host only)"
+  put livehostmid "docker CI passed $H (no deny list) (browser-live: host only) (aarch64: decoy, hook-test, codex-gate, codex-image, release-package)"
   expect 0 "commit with the live-view spec + docker line with browser-live" "$H" "$t/liveflag" "$t/livewith"
   expect 1 "commit with the live-view spec + docker line without browser-live" "$H" "$t/liveflag" "$t/livewithout"
-  n=15
+  expect 0 "commit with the live-view spec + docker line ending (browser-live: host only) (D60)" "$H" "$t/liveflag" "$t/livehost"
+  expect 1 "commit with the live-view spec + host-only tag not at the end" "$H" "$t/liveflag" "$t/livehostmid"
+  n=17
 fi
 [ "$fails" = 0 ] && echo "check-pass-lines: $n cases passed"
 exit "$fails"

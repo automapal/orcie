@@ -40,7 +40,7 @@ if [ -f packages/e2e/live/photo.spec.ts ]; then
       --mount "type=volume,src=$name-sock,dst=/sock" --mount type=tmpfs,dst=/browser,tmpfs-mode=1777 "$@" orcie-browser:ci >/dev/null \
       || fail "the browser sidecar $name did not start (is the orcie-browser AppArmor profile loaded on the Docker host? see docs/design/agent-browser.md)"
     local attr
-    attr=$(docker exec "$name" cat /proc/1/attr/current 2>/dev/null | tr -d '\0\n') || attr="" # empty: red
+    attr=$(live_attr_clean "$(docker exec "$name" cat /proc/1/attr/current 2>/dev/null)") || attr="" # empty: red
     case "$(live_attr_verdict "$attr")" in
       run) ;;
       host)

@@ -73,4 +73,9 @@ describe("browser-live: what the sidecar's AppArmor attr means (tools/ci-docker/
     ["", "red"],
     ["unconfined ", "red"],
   ])("%j -> %s", (attr, want) => { expect(verdict(attr)).toBe(want); });
+  // As jobs.sh reads it: the kernel's trailing newline (NUL is dropped too) is cleaned first, nothing else.
+  const cleaned = (raw: string) => execFileSync("bash", ["-c", `. tools/ci-docker/live-attr.sh; live_attr_verdict "$(live_attr_clean "$1")"`, "x", raw], { cwd: ROOT_DIR, encoding: "utf8" }).trim();
+  it.each([["unconfined\n", "host"], ["orcie-browser (enforce)\n", "run"], ["docker-default (enforce)\n", "red"], ["\n", "red"]])("read %j -> %s", (raw, want) => {
+    expect(cleaned(raw)).toBe(want);
+  });
 });
