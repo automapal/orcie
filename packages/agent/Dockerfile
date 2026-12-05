@@ -24,6 +24,19 @@ ARG CLAUDE_CODE_VERSION=2.1.335
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} && npm cache clean --force
 # ffmpeg for watch-video (frames from a video). The speech model is not in the image yet (see docs/GAPS.md).
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+# Optional speech-to-text for watch-video (off by default; the lead decides from the image sizes). Build with
+#   docker build --build-arg WITH_WHISPER=1 ...
+# The `base` model is downloaded here, at build time: agents have no internet. The pins are on purpose; bump them deliberately.
+ARG WITH_WHISPER=0
+ARG FASTER_WHISPER_VERSION=1.1.1
+ENV WHISPER_MODEL_DIR=/opt/whisper
+RUN if [ "$WITH_WHISPER" = "1" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends python3 python3-pip \
+      && pip3 install --no-cache-dir --break-system-packages faster-whisper==${FASTER_WHISPER_VERSION} \
+      && python3 -c "from faster_whisper import WhisperModel; WhisperModel('base', device='cpu', compute_type='int8', download_root='/opt/whisper-cache')" \
+      && mkdir -p /opt/whisper && cp -rL /opt/whisper-cache/models--Systran--faster-whisper-base/snapshots/*/. /opt/whisper/ \
+      && rm -rf /opt/whisper-cache /var/lib/apt/lists/*; \
+    fi
 WORKDIR /app
 COPY --from=build /src/packages/agent/package.json ./package.json
 COPY --from=build /src/packages/agent/dist ./dist
