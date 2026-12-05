@@ -417,7 +417,8 @@ export async function imagesCommand(d: Deps, args: readonly string[]): Promise<n
 /**
  * `orcie uninstall` (owner's request, 2026-12-05): removes this install from the machine, one step at a time, each asked
  * first with "no" as the default, and only in a terminal. Deleting the data folder needs its name typed. The server key is
- * shared by every Orcie on the machine, so it is a separate step that warns about that. The command itself is left for the
+ * shared by every Orcie on the machine and we can't see every data folder that uses it, so it is never deleted here: the last
+ * step only says where it is and what deleting it would break (lead's ruling). The command itself is left for the
  * package manager (or the clone folder) to remove, as its last line says: removing it from inside would delete what is
  * running, and Homebrew may remove other formulae with it.
  */
@@ -442,8 +443,14 @@ export async function uninstall(d: Deps, o: { keyPath?: string } = {}): Promise<
   const ls = await d.run("docker", ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}\t{{.Size}}"]);
   const images = ls.code === 0 ? ls.stdout.split("\n").map((x) => x.trim().split("\t")).filter(([n]) => /^orcie-(agent|agent-codex|browser):[A-Za-z0-9_.-]+$/.test(n ?? "")) : [];
   if (images.length) {
-    for (const [n, size] of images) d.log(`  ${n}  ${size ?? ""}`);
-    if (await d.confirm(`2/4 Remove all ${images.length} Orcie image(s) above? Docker keeps any image a container still uses, including another install's.`, false)) {
+    // Each image's build (D47 label), so the owner sees when they remove more than this install's: another install's images
+    // that no container uses right now go too, and that install rebuilds them on its next `up`.
+    d.log("2/4 Orcie images on this machine:");
+    for (const [n, size] of images) {
+      const b = await imageBuild(d, n!);
+      d.log(`  ${n}  ${size ?? ""}  ${b === undefined ? "build unknown" : b === d.buildId ? `this install (${b})` : `other build (${b})`}`);
+    }
+    if (await d.confirm(`2/4 Remove all ${images.length} Orcie image(s) above, other builds' included? Docker keeps any image a container still uses; another install rebuilds what it needs on its next up.`, false)) {
       let removed = 0;
       for (const [n] of images) if ((await d.run("docker", ["image", "rm", n!])).code === 0) removed++; else d.log(`  kept ${n} (in use, or Docker refused)`);
       done.push(`${removed} image(s) removed`); if (removed < images.length) kept.push(`${images.length - removed} image(s) still in use`);
@@ -462,11 +469,12 @@ export async function uninstall(d: Deps, o: { keyPath?: string } = {}): Promise<
     }
   }
 
-  // 4. The server key: shared by every Orcie on this machine.
+  // 4. The server key: shared by every Orcie on this machine. Never deleted here (we can't see every data folder that uses it).
   if (o.keyPath && existsSync(o.keyPath)) {
-    if (await d.confirm(`4/4 Delete the server key (${o.keyPath})? Every Orcie on this machine shares it: another install would lose its two-step sign-in and need \`orcie 2fa-reset\`. Say no if you keep any other Orcie.`, false)) {
-      rmSync(o.keyPath, { force: true }); done.push("server key deleted");
-    } else kept.push(`the server key (${o.keyPath})`);
+    d.log(`4/4 Kept the server key: ${o.keyPath}. Every Orcie on this machine shares it (a clone, a second install, a test stack),`);
+    d.log("    and deleting it would sign each of them out of two-step sign-in (orcie 2fa-reset). If no other Orcie is left here,");
+    d.log("    you can delete that file yourself.");
+    kept.push(`the server key (${o.keyPath})`);
   }
 
   d.log("");

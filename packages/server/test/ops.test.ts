@@ -494,26 +494,39 @@ describe("uninstall (owner's request)", () => {
   it("answering no (the default) to everything removes nothing", async () => {
     const { w, asked, keyPath } = uw();
     expect(await uninstall(w.deps, { keyPath })).toBe(0);
-    expect(asked.filter((q) => /^[1-4]\/4|To delete it/.test(q.trim())).length).toBe(4); // every step was asked
+    expect(asked.filter((q) => /^[1-3]\/4|To delete it/.test(q.trim())).length).toBe(3); // every step was asked; 4 only informs
     expect(existsSync(dataDir)).toBe(true); expect(existsSync(keyPath)).toBe(true);
     expect(w.ran.some((r) => r.startsWith("docker image rm"))).toBe(false);
     expect(w.logs.join("\n")).toContain("Nothing was removed.");
   });
-  it("yes to every step: containers, only Orcie's images (never --force), the data folder when its name is typed, the key", async () => {
+  it("yes to every step: containers, only Orcie's images (never --force), the data folder when its name is typed; never the key", async () => {
     const { w, keyPath } = uw({ yes: true, typed: ".data" });
     await w.runtime.ensure({ agentId: "a1", image: "orcie-agent:1" } as never);
     expect(await uninstall(w.deps, { keyPath })).toBe(0);
     expect(w.runtime.specs.size).toBe(0);
     expect(w.ran.filter((r) => r.startsWith("docker image rm"))).toEqual(["docker image rm orcie-agent:0.0.41-29662b5", "docker image rm orcie-browser:1"]);
     expect(w.ran.some((r) => r.includes("--force") || r.includes("node:22"))).toBe(false);
-    expect(existsSync(dataDir)).toBe(false); expect(existsSync(keyPath)).toBe(false);
+    expect(existsSync(dataDir)).toBe(false); expect(existsSync(keyPath)).toBe(true);
+    expect(w.logs.join("\n")).toContain("Kept the server key");
     expect(w.logs.at(-1)).toContain("delete this folder");
   });
-  it("a wrong name keeps the data folder; the key warns that every Orcie here shares it", async () => {
-    const { w, asked, keyPath } = uw({ yes: false, typed: "yes" });
+  it("a wrong name keeps the data folder; the key step says every Orcie here shares it", async () => {
+    const { w, keyPath } = uw({ yes: false, typed: "yes" });
     await uninstall(w.deps, { keyPath });
     expect(existsSync(dataDir)).toBe(true);
-    expect(asked.find((q) => q.startsWith("4/4"))).toContain("Every Orcie on this machine shares it");
+    expect(w.logs.join("\n")).toContain("Every Orcie on this machine shares it");
+  });
+  it("the image list names each image's build: this install's, another build's, or unknown", async () => {
+    const { w, keyPath } = uw();
+    const builds: Record<string, string> = { "orcie-agent:0.0.41-29662b5": "0.0.41+29662b5", "orcie-browser:1": "" };
+    const deps: Deps = { ...w.deps, buildId: "0.0.42+abc1234", run: async (cmd, args) => {
+      if (args[1] === "inspect") return { code: 0, stdout: `${builds[args.at(-1)!] ?? ""}\n`, stderr: "" };
+      return { code: 0, stdout: args[1] === "ls" ? IMAGES : "", stderr: "" };
+    } };
+    await uninstall(deps, { keyPath });
+    const out = w.logs.join("\n");
+    expect(out).toContain("orcie-agent:0.0.41-29662b5  946MB  other build (0.0.41+29662b5)");
+    expect(out).toContain("orcie-browser:1  1.6GB  build unknown");
   });
   it("keeps the data folder while the server still runs (step 1 answered no)", async () => {
     const { w, keyPath } = uw({ typed: ".data" });
