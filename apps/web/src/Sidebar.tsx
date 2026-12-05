@@ -227,13 +227,13 @@ function MoreTools({ onOpenReminders, onOpenAudit, onSetUpTwoFactor, onSignOut }
   return (
     <div className="more-wrap" ref={box}>
       <button ref={button} type="button" className={`icon-tool tool-more${onSetUpTwoFactor ? " attention" : ""}`} data-testid="tools-more" title="More" aria-label="More tools"
-        aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}><Icon name="more" /></button>
+        aria-controls="tools-more-list" aria-expanded={open} onClick={() => setOpen((o) => !o)}><Icon name="more" /></button>
       {open ? (
-        <div className="more-menu" role="menu" aria-label="More tools" data-testid="tools-more-menu">
-          {onOpenReminders ? <button type="button" role="menuitem" data-testid="more-reminders" onClick={pick(onOpenReminders)}><Icon name="clock" />Reminders and promises</button> : null}
-          {onOpenAudit ? <button type="button" role="menuitem" data-testid="more-audit" onClick={pick(onOpenAudit)}><Icon name="list" />Audit log</button> : null}
-          {onSetUpTwoFactor ? <button type="button" role="menuitem" className="attention" data-testid="more-twofa" onClick={pick(onSetUpTwoFactor)}><Icon name="shield" />Set up two-factor</button> : null}
-          <button type="button" role="menuitem" data-testid="more-theme" aria-expanded={themes} onClick={() => setThemes((t) => !t)}><Icon name="palette" />Sidebar theme</button>
+        <div className="more-menu" id="tools-more-list" aria-label="More tools" data-testid="tools-more-menu">
+          {onOpenReminders ? <button type="button" data-testid="more-reminders" onClick={pick(onOpenReminders)}><Icon name="clock" />Reminders and promises</button> : null}
+          {onOpenAudit ? <button type="button" data-testid="more-audit" onClick={pick(onOpenAudit)}><Icon name="list" />Audit log</button> : null}
+          {onSetUpTwoFactor ? <button type="button" className="attention" data-testid="more-twofa" onClick={pick(onSetUpTwoFactor)}><Icon name="shield" />Set up two-factor</button> : null}
+          <button type="button" data-testid="more-theme" aria-expanded={themes} onClick={() => setThemes((t) => !t)}><Icon name="palette" />Sidebar theme</button>
           {themes ? (
             <div className="themes-grid" role="group" aria-label="Sidebar theme">
               {THEMES.map((t) => (
@@ -242,7 +242,7 @@ function MoreTools({ onOpenReminders, onOpenAudit, onSetUpTwoFactor, onSignOut }
               ))}
             </div>
           ) : null}
-          {onSignOut ? <button type="button" role="menuitem" data-testid="more-sign-out" onClick={pick(onSignOut)}><Icon name="signout" />Sign out</button> : null}
+          {onSignOut ? <button type="button" data-testid="more-sign-out" onClick={pick(onSignOut)}><Icon name="signout" />Sign out</button> : null}
         </div>
       ) : null}
     </div>
