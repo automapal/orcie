@@ -32,7 +32,7 @@ and add the commit in the same push. Take the next open row in your own area wit
 | Chat | Typing indicators, live tool-activity bar | done | - |
 | Memory | Journal, long-term memory, private chat knows what was said elsewhere | done | - |
 | Browser | Live view, take control and hand back, floating window, screenshot fallback, browsing status | done | - |
-| Browser | Floating window: corner resize, remembered position | missing | automapal-frontend-dev |
+| Browser | Floating window: corner resize, remembered position | done (f8c5418: top-left corner, 300 to 960 px, desktop; place and width remembered) | - |
 | Browser | Browser help request (agent asks the owner to take over) | missing | automapal-backend-dev, automapal-frontend-dev |
 | People | Owner sign-in with 2FA | done | - |
 | People | Member accounts, roles, grants (L2.3/L2.4) | in progress | orcie-backend-dev |
