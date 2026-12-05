@@ -1,12 +1,15 @@
 import type { Clock, MemoryStore, ReminderStore, ToolContext, ToolHandler } from "../ports.js";
 import { BROWSER_LIMITS, isValidId, PROMISE_LIMITS, REMINDER_LIMITS } from "@orcie/contract";
 import { flatten, line, neutralize, QUOTED_DATA_HEADER } from "./memory-block.js";
+import type { VaultTools } from "./vault-tools.js";
 
 
 /** Tools refused during a tainted turn (spec 04.5): they read or write the owner's private memory and conversations. */
 export const GATED: ReadonlySet<string> = new Set(["remember", "recall", "read_room", "hire_agent", "create_room",
   // Reminders and promises (spec 03.3-03.4): refused while handling untrusted input.
-  "remind_me", "list_reminders", "cancel_reminder", "promise_add", "promise_list", "promise_done", "promise_cancel"]);
+  "remind_me", "list_reminders", "cancel_reminder", "promise_add", "promise_list", "promise_done", "promise_cancel",
+  // The vault (D37): never in a tainted turn. vault-tools.ts refuses it again on its own.
+  "vault_list", "vault_get"]);
 // request_browser_help is not gated (D45): in a tainted turn it reaches the owner without the agent's words; see browser-state.ts.
 
 /** B4: asks the owner to take over the agent's browser and waits for the hand-back; see server.ts. */
@@ -57,7 +60,7 @@ const count = (v: unknown, def: number, max: number): number => {
  * Executes the agent's tool calls (D29 allowlist, default deny). The caller is fixed by the running turn, never by an argument,
  * so an agent can only reach its own notes and its own conversations. Unknown tools and extra arguments are refused.
  */
-export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean, hiring?: HiringTools, reminders?: ReminderStore, browserHelp?: BrowserHelp): (ctx: ToolContext) => ToolHandler {
+export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean, hiring?: HiringTools, reminders?: ReminderStore, browserHelp?: BrowserHelp, vault?: VaultTools): (ctx: ToolContext) => ToolHandler {
   return (ctx) => async (name, args) => {
     // Defence in depth (D30): the gate already refuses these while any turn of the agent is tainted; refuse here too.
     if (ctx.tainted && GATED.has(name)) throw new Error("not available while handling untrusted input");
@@ -143,6 +146,10 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
       case "create_room":
         if (!hiring) throw new Error("unknown tool");
         return hiring.call(ctx, name, args);
+      case "vault_list":
+      case "vault_get":
+        if (!vault) throw new Error("unknown tool");
+        return vault.call(ctx, name, args);
       default:
         throw new Error("unknown tool");
     }

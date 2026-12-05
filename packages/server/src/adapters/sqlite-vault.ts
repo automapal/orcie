@@ -12,7 +12,7 @@ import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { derive, keyFingerprint, type ServerKey } from "./server-key.js";
-import { VAULT_MIN_GRANTABLE, type VaultEntryView } from "@orcie/contract";
+import { VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, type VaultEntryView } from "@orcie/contract";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
@@ -88,6 +88,19 @@ export function openSecret(key: Buffer, vaultId: string, entryId: string, sealed
 const newEntryId = () => "v_" + randomBytes(12).toString("base64url");
 
 /** The vault database and its WAL files, all mode 0600 (QA, 1a). */
+/** The one lower-casing for service names: fills service_lc and every lookup (QA: the two must never disagree). */
+export const serviceKey = (service: string) => service.toLowerCase();
+
+/**
+ * The plus-tag fallback for vault_get (lead, 2026-12-05): "it+prod@x" also finds the entry "it@x". Only the requested name is
+ * stripped, never a stored one. Exactly one "@", exactly one "+" before it, and a non-empty local part and tag; anything else
+ * (a name that isn't an email, "a+b+c@x", "+tag@x", "it+@x", two "@") gets no fallback.
+ */
+export function plusTagBase(requested: string): string | undefined {
+  const m = /^([^@+\s]+)\+([^@+\s]+)@([^@\s]+)$/.exec(requested);
+  return m ? `${m[1]}@${m[3]}` : undefined;
+}
+
 export const vaultDbPath = (dataDir: string) => join(dataDir, "vault.db");
 function lockDown(dataDir: string): void {
   for (const f of [vaultDbPath(dataDir), `${vaultDbPath(dataDir)}-wal`, `${vaultDbPath(dataDir)}-shm`, `${vaultDbPath(dataDir)}-journal`]) {
@@ -163,20 +176,20 @@ export function openSqliteVault(opts: { dataDir: string; workspaceId: string; se
     list() { return (q(`SELECT ${COLS} FROM vault_entries WHERE workspace_id=? ORDER BY service_lc`).all(workspaceId) as unknown as Row[]).map(view); },
     get(id) { const r = row(id); return r ? view(r) : undefined; },
     create(e) {
-      if (!e || !SERVICE.test(e.service ?? "") || !text(e.account) || typeof e.secret !== "string" || e.secret.length === 0 || e.secret.length > 8192
+      if (!e || !SERVICE.test(e.service ?? "") || !text(e.account) || typeof e.secret !== "string" || e.secret.length === 0 || e.secret.length > VAULT_SECRET_MAX
         || (e.url !== undefined && !URL_RE.test(e.url))) throw new VaultRefused("bad_request");
       const k = key();
       return tx(() => {
-        if (q("SELECT 1 FROM vault_entries WHERE workspace_id=? AND service_lc=?").get(workspaceId, e.service.toLowerCase())) throw new VaultRefused("duplicate_service");
+        if (q("SELECT 1 FROM vault_entries WHERE workspace_id=? AND service_lc=?").get(workspaceId, serviceKey(e.service))) throw new VaultRefused("duplicate_service");
         const id = newEntryId(), at = now();
         q("INSERT INTO vault_entries (id, workspace_id, service, service_lc, account, url, secret_enc, short, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
-          .run(id, workspaceId, e.service, e.service.toLowerCase(), e.account, e.url ?? null, sealSecret(k, vaultId!, id, e.secret), e.secret.length < VAULT_MIN_GRANTABLE ? 1 : 0, at, at);
+          .run(id, workspaceId, e.service, serviceKey(e.service), e.account, e.url ?? null, sealSecret(k, vaultId!, id, e.secret), e.secret.length < VAULT_MIN_GRANTABLE ? 1 : 0, at, at);
         lockDown(dataDir);
         return view(must(id));
       });
     },
     update(id, p) {
-      if (!p || (p.account !== undefined && !text(p.account)) || (p.secret !== undefined && (typeof p.secret !== "string" || p.secret.length === 0 || p.secret.length > 8192))
+      if (!p || (p.account !== undefined && !text(p.account)) || (p.secret !== undefined && (typeof p.secret !== "string" || p.secret.length === 0 || p.secret.length > VAULT_SECRET_MAX))
         || (p.url !== undefined && p.url !== "" && !URL_RE.test(p.url))) throw new VaultRefused("bad_request");
       const k = p.secret !== undefined ? key() : undefined;
       return tx(() => {
@@ -210,10 +223,14 @@ export function openSqliteVault(opts: { dataDir: string; workspaceId: string; se
         .all(workspaceId, agentId) as unknown as Row[]).map(view);
     },
     grantedEntry(agentId, service) {
-      if (typeof service !== "string") return undefined;
-      const r = q(`SELECT ${COLS.split(", ").map((c) => "e." + c).join(", ")} FROM vault_entries e JOIN vault_grants g ON g.entry_id=e.id WHERE e.workspace_id=? AND g.agent_id=? AND e.service_lc=?`)
-        .get(workspaceId, agentId, service.toLowerCase()) as Row | undefined;
-      return r ? view(r) : undefined;
+      if (typeof service !== "string" || service.length === 0 || service.length > 256) return undefined;
+      // Only entries granted to this agent are ever searched, in both steps: the fallback can never reach an ungranted entry.
+      const find = (name: string) => q(`SELECT ${COLS.split(", ").map((c) => "e." + c).join(", ")} FROM vault_entries e JOIN vault_grants g ON g.entry_id=e.id WHERE e.workspace_id=? AND g.agent_id=? AND e.service_lc=?`)
+        .all(workspaceId, agentId, serviceKey(name)) as unknown as Row[];
+      let rows = find(service);
+      if (rows.length === 0) { const base = plusTagBase(service); if (base !== undefined) rows = find(base); }
+      // More than one match is refused rather than picked from (service_lc is unique today; this fails closed if that changes).
+      return rows.length === 1 ? view(rows[0]!) : undefined;
     },
     secretFor(id) {
       const r = q("SELECT secret_enc FROM vault_entries WHERE workspace_id=? AND id=?").get(workspaceId, id) as { secret_enc: string } | undefined;

@@ -45,6 +45,8 @@ import { createRouter, EXTERNAL_PROVIDER } from "../../domain/conversation-route
 import { openSqliteAudit } from "../sqlite-audit.js";
 import { openSqliteVault, VaultRefused, VaultUnavailable, type VaultStore } from "../sqlite-vault.js";
 import { parseVaultCreate, parseVaultGrants, parseVaultUpdate } from "../../domain/vault-routes.js";
+import { createVaultTools } from "../../domain/vault-tools.js";
+import { VAULT_ENABLED } from "../../vault-flag.js";
 import { openSqliteReminders } from "../sqlite-reminders.js";
 import { openSqliteControl } from "../sqlite-control.js";
 import { openSqliteActivity } from "../sqlite-activity.js";
@@ -360,7 +362,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     audit: (agentId, tainted) => audit.record({ kind: "browser.help", agentId, detail: tainted ? "tainted" : "" }, clock.now()),
     noteState: (agentId, st) => noteBrowserState(agentId, st),
   });
-  const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring, reminders, browserHelp);
+  // The agent's vault tools. `enabled` is the literal VAULT_ENABLED and nothing else (vault-wiring test): off, both are refused.
+  const vaultTools = createVaultTools({ enabled: VAULT_ENABLED, vault: () => vault, audit, clock });
+  const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring, reminders, browserHelp, vaultTools);
   // An agent as the API shows it: its live status from the router and the time of its last reply.
   const agentView = (a: AgentRow): AgentView => {
     const level = control.autonomy(a.id);

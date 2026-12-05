@@ -118,6 +118,18 @@ describe("vault owner routes (V 1b)", () => {
     expect((await audit(s)).find((x) => x.kind === "vault.grants_removed")).toMatchObject({ agentId: a.id, detail: "1 on lay-off" });
   });
 
+  it("a grant to a laid-off agent's id is refused, even after another agent is hired under the same name (lead)", async () => {
+    const s = await login();
+    const a = await j(await call(s, "POST", "/api/agents", { name: "Vaulter", providerId: "fake" }));
+    const e = await create(s, { service: "svc", account: "a", secret: CANARY });
+    expect((await call(s, "POST", `/api/agents/${a.id}/layoff`, { confirm: "Vaulter" })).status).toBe(200);
+    const b = await j(await call(s, "POST", "/api/agents", { name: "Vaulter", providerId: "fake" }));
+    expect(b.id).not.toBe(a.id);
+    expect((await call(s, "PUT", `/api/vault/${e.body.id}/grants`, { agentIds: [a.id] })).status).toBe(400);
+    expect((await j(await call(s, "GET", "/api/vault"))).entries[0].grantedTo).toEqual([]);
+    expect((await call(s, "PUT", `/api/vault/${e.body.id}/grants`, { agentIds: [b.id] })).status).toBe(200); // the new hire is a new id
+  });
+
   it("a replaced server key closes the vault with its reason (503), never an empty list, and the rest of the server runs", async () => {
     const s = await login();
     expect((await create(s, { service: "svc", account: "a", secret: CANARY })).status).toBe(201);
