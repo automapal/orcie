@@ -62,6 +62,9 @@ describe("vault tools with the vault on (unit, enabled: true)", () => {
     add("github");
     expect(refusedGet("github", ctx("ada", true))).toBe("not available while handling untrusted input");
     expect(GATED.has("vault_get") && GATED.has("vault_list")).toBe(true);
+    // Behind the gate the same refusal is audited tool.refused, never a vault.get row (lead's ruling, QA on ee5ec00).
+    expect(audit.recent(100).filter((r) => r.kind === "tool.refused").map((r) => r.detail)).toEqual(["vault_get: tainted"]);
+    expect(rows()).toEqual([]);
   });
   it("vault_list lists only the caller's grants, without secrets", () => {
     add("a-svc"); add("b-svc", SECRET, ["bob"]);
