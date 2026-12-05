@@ -26,8 +26,8 @@ describe("server.log never holds a usable sign-in token", () => {
       const text = readFileSync(log, "utf8");
       expect(text).toMatch(/orcie listening on/);
       expect(text).toMatch(/sign-in: no link written to this log; run `orcie signin`/);
-      expect(text).not.toMatch(/token=/);
-      expect(text).not.toMatch(/local-signin/);
+      // A boolean, so a failure never prints the log (and a live token) into the CI output (QA).
+      expect(/token=|local-signin/.test(text), "log holds a sign-in token").toBe(false);
     } finally {
       child.kill("SIGTERM");
       await new Promise((r) => (child.exitCode !== null ? r(null) : child.once("exit", r)));
