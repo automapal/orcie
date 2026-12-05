@@ -12,7 +12,7 @@ import { createDockerRuntime } from "../adapters/docker-runtime.js";
 import { openFileCredentials } from "../adapters/file-credentials.js";
 import { down, imagesCommand, logFile, namespaceFor, printStatus, providerCommand, setup, uninstall, up, validPort, type Deps } from "./ops.js";
 import { defaultKeyPath } from "../adapters/server-key.js";
-import { doctor, logs, restart } from "./fleet.js";
+import { doctor, logs, recreate, restart } from "./fleet.js";
 
 // The server always starts from this checkout, whatever folder the shell is in (spec 09.1).
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
@@ -30,9 +30,10 @@ const dockerNamespace = (() => {
 })();
 const runtime = createDockerRuntime({ workspaceId: dockerNamespace });
 
-async function http(method: "GET" | "POST", url: string, headers: Record<string, string> = {}) {
+async function http(method: "GET" | "POST", url: string, headers: Record<string, string> = {}, o: { json?: unknown; timeoutMs?: number } = {}) {
   try {
-    const r = await fetch(url, { method, headers, signal: AbortSignal.timeout(2000) });
+    const body = o.json === undefined ? {} : { body: JSON.stringify(o.json), headers: { ...headers, "content-type": "application/json" } };
+    const r = await fetch(url, { method, headers, ...body, signal: AbortSignal.timeout(o.timeoutMs ?? 2000) });
     return { status: r.status, body: await r.json().catch(() => undefined) as unknown };
   } catch { return undefined; }
 }
@@ -78,7 +79,7 @@ const deps: Deps = {
   }),
   portFree: (port) => new Promise((res) => { const s = createServer(); s.once("error", () => res(false)); s.listen(port, "127.0.0.1", () => s.close(() => res(true))); }),
   get: (url, headers) => http("GET", url, headers),
-  post: (url, headers) => http("POST", url, headers),
+  post: (url, headers, o) => http("POST", url, headers, o),
   spawnServer: (env) => {
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     const fd = openSync(logFile(deps), "a", 0o600);
@@ -156,12 +157,16 @@ const run = async (): Promise<number> => {
       return logs(deps, { ...(n !== undefined ? { lines: n } : {}), follow: flag("-f") || flag("--follow") });
     }
     case "doctor": return doctor(deps);
+    case "recreate": {
+      const name = rest.find((a) => !a.startsWith("-"));
+      return recreate(deps, { ...(name !== undefined ? { agent: name } : {}), all: flag("--all"), now: flag("--now") });
+    }
     case "provider": return providerCommand(deps, rest);
     case "images": return imagesCommand(deps, rest);
     // ORCIE_SERVER_KEY given: there is no key file of ours to offer.
     case "uninstall": return uninstall(deps, process.env["ORCIE_SERVER_KEY"] ? {} : { keyPath: defaultKeyPath() });
     default:
-      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | down | restart [--now] [--wait=SECONDS] | status | logs [-n N] [-f] | doctor | provider list|signin claude [--paste]|signin openai [--browser]|remove claude|openai | images [list|prune] | uninstall");
+      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | down | restart [--now] [--wait=SECONDS] | status | logs [-n N] [-f] | doctor | recreate <agent>|--all [--now] | provider list|signin claude [--paste]|signin openai [--browser]|remove claude|openai | images [list|prune] | uninstall");
       return cmd === undefined || cmd === "help" ? 0 : 1;
   }
 };

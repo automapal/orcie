@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { doctor, logs, restart } from "../src/cli/fleet.js";
+import { doctor, logs, recreate, restart } from "../src/cli/fleet.js";
 import type { Deps } from "../src/cli/ops.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
@@ -18,7 +18,8 @@ afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 const settings = (mode: "fake" | "docker" = "fake") => writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ version: 1, port: 8090, mode, image: "orcie-agent:1", model: "m", dockerNamespace: "ns" }));
 
 /** A running server (pid 7) whose /api/fleet answers from `statuses`, one list per call (the last repeats). */
-function world(o: { running?: boolean; statuses?: string[][]; run?: Deps["run"]; buildId?: string; build?: string } = {}) {
+function world(o: { running?: boolean; statuses?: string[][]; run?: Deps["run"]; buildId?: string; build?: string; recreateAnswer?: { status: number; body: unknown } } = {}) {
+  const posts: Array<{ url: string; json: unknown; timeoutMs?: number; auth?: string }> = [];
   const out: string[] = []; const ran: string[] = []; const signals: string[] = []; let fleetCalls = 0; let slept = 0;
   const alive = new Set<number>(o.running === false ? [] : [7]);
   if (o.running !== false) { writeFileSync(join(dataDir, "server.pid"), "7\n"); writeFileSync(join(dataDir, "service-token"), "tok\n"); }
@@ -40,14 +41,14 @@ function world(o: { running?: boolean; statuses?: string[][]; run?: Deps["run"];
       }
       return undefined;
     },
-    post: async () => undefined,
+    post: async (u, h, x) => { posts.push({ url: u, json: x?.json, ...(x?.timeoutMs !== undefined ? { timeoutMs: x.timeoutMs } : {}), ...(h?.["authorization"] ? { auth: h["authorization"] } : {}) }); return o.recreateAnswer ?? { status: 200, body: { recreated: ["Agent0"], failed: [] } }; },
     spawnServer: () => { spawned++; alive.add(8); healthy = true; return 8; },
     alive: (pid) => alive.has(pid),
     signal: (pid, sig) => { signals.push(`${sig} ${pid}`); alive.delete(pid); healthy = false; },
     sleep: async (ms) => { slept += ms; },
     signInClaude: async () => {},
   };
-  return { deps, out, ran, signals, get spawned() { return spawned; }, get slept() { return slept; }, get fleetCalls() { return fleetCalls; } };
+  return { deps, out, ran, signals, posts, get spawned() { return spawned; }, get slept() { return slept; }, get fleetCalls() { return fleetCalls; } };
 }
 
 describe("orcie restart", () => {
@@ -87,6 +88,42 @@ describe("orcie restart", () => {
     const w = world({ running: false });
     expect(await restart(w.deps)).toBe(1);
     expect(w.out[0]).toMatch(/Not set up yet/);
+  });
+});
+
+describe("orcie recreate", () => {
+  it("one agent, when idle: posts its name with the token and a long timeout", async () => {
+    settings();
+    const w = world({ statuses: [["idle", "working"]] });
+    expect(await recreate(w.deps, { agent: "Agent0" })).toBe(0);
+    expect(w.posts).toEqual([{ url: "http://127.0.0.1:8090/api/fleet/recreate", json: { agent: "Agent0" }, timeoutMs: 600_000, auth: "Bearer tok" }]);
+    expect(w.out).toEqual(["Recreated on the same storage: Agent0."]);
+  });
+  it("refuses while the agent works, unless --now; --all checks every agent", async () => {
+    settings();
+    const w = world({ statuses: [["idle", "working"]] });
+    expect(await recreate(w.deps, { agent: "agent1" })).toBe(1);
+    expect(w.out.at(-1)).toBe("Agent1 is working. Try again when idle, or add --now to stop the turn.");
+    expect(await recreate(w.deps, { all: true })).toBe(1);
+    expect(w.posts).toEqual([]);
+    expect(await recreate(w.deps, { all: true, now: true })).toBe(0);
+    expect(w.posts.map((p) => p.json)).toEqual([{ all: true }]);
+  });
+  it("needs exactly one of a name or --all, a running server, and names an unknown agent or a failure", async () => {
+    settings();
+    let w = world();
+    expect(await recreate(w.deps, {})).toBe(1);
+    expect(await recreate(w.deps, { agent: "A", all: true })).toBe(1);
+    expect(w.out).toEqual(["Name one agent, or give --all.", "Name one agent, or give --all."]);
+    w = world({ running: false });
+    expect(await recreate(w.deps, { all: true })).toBe(1);
+    expect(w.out[0]).toMatch(/not running on port 8090/);
+    w = world({ recreateAnswer: { status: 404, body: {} } });
+    expect(await recreate(w.deps, { agent: "Zed", now: true })).toBe(1);
+    expect(w.out).toEqual(['No agent named "Zed" has a container.']);
+    w = world({ recreateAnswer: { status: 503, body: { recreated: ["A"], failed: ["B"] } } });
+    expect(await recreate(w.deps, { all: true, now: true })).toBe(1);
+    expect(w.out).toEqual(["Recreated on the same storage: A.", "Could not recreate: B. See `orcie logs`."]);
   });
 });
 

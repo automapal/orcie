@@ -12,7 +12,7 @@ and add the commit in the same push. Take the next open row in your own area wit
 |---|---|---|---|
 | Setup | One-command install, first-run setup, HR agent at start | done | commander |
 | Setup | Fleet: `status`, `up`, `down` | done | commander |
-| Setup | Fleet: `restart` that waits for idle agents, `logs`, `doctor`, `recreate` | partial (`restart [--now] [--wait=S]`, `logs [-n N] [-f]`, `doctor` in `cli/fleet.ts`, `fleet-cli.test.ts`; `recreate` still missing) | commander |
+| Setup | Fleet: `restart` that waits for idle agents, `logs`, `doctor`, `recreate` | done (`restart [--now] [--wait=S]`, `logs [-n N] [-f]`, `doctor`, `recreate <agent>|--all [--now]` in `cli/fleet.ts`; `fleet-cli.test.ts`, `fleet-routes.test.ts`) | commander |
 | Setup | Autostart at login, watchdog | missing | commander |
 | Setup | A second isolated stack for trials and tests | partial (acceptance stack, by hand) | commander |
 | Agents | HR onboarding window: chat left, editable plan right, Hire | partial (bd0ced0: HR's chat beside the editable plan, Send posts it to HR, which hires. Missing: HR filling the plan in itself, needs a server-side plan tool) | automapal-frontend-dev, automapal-backend-dev |

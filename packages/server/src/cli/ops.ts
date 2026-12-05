@@ -40,7 +40,8 @@ export interface Deps {
   readonly run: (cmd: string, args: readonly string[], opts?: { cwd?: string; inherit?: boolean }) => Promise<{ code: number; stdout: string; stderr: string }>;
   readonly portFree: (port: number) => Promise<boolean>;
   readonly get: (url: string, headers?: Record<string, string>) => Promise<{ status: number; body: unknown } | undefined>;
-  readonly post: (url: string, headers?: Record<string, string>) => Promise<{ status: number; body: unknown } | undefined>;
+  /** `json`: a JSON body; `timeoutMs`: longer than the default 2 s, for a call that starts containers. */
+  readonly post: (url: string, headers?: Record<string, string>, o?: { json?: unknown; timeoutMs?: number }) => Promise<{ status: number; body: unknown } | undefined>;
   readonly spawnServer: (env: Record<string, string>) => number;
   readonly alive: (pid: number) => boolean;
   readonly signal: (pid: number, sig: "SIGTERM" | "SIGKILL") => void;
