@@ -64,7 +64,7 @@ if (image) {
   providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited }));
   const providerKeys: Record<string, ProviderKeys> = {};
   if (codexImage) {
-    // API keys only: the ChatGPT-login route stays off (allowChatGPT unset) until the owner decides (request #7).
+    // ChatGPT sign-in only, no API key (owner, request #7).
     providers.register(createOpenAIProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited }));
     providerKeys["openai"] = openaiProviderKeys(credentials);
   }

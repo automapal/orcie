@@ -50,27 +50,28 @@ export interface ProviderModelsView {
 export type ProviderRefusal = "model_not_for_provider" | "provider_fixed" | "provider_not_signed_in";
 
 /**
- * Signing in to a provider from the web (P1, Settings → Providers).
+ * Signing in to a provider from the web (P1, Settings → AI providers). OpenAI signs in only with the owner's ChatGPT account,
+ * never an API key (owner, request #7, 2026-12-05).
  *
- * Per plan row P (2026-12-05).
- * PUT /api/providers/:id, owner only (session and CSRF as other owner routes), body ProviderCredentialBody -> 200 ProviderView.
- *   The key is stored in the server's CredentialStore and is never returned, logged, audited or sent to a container (D46): agents'
- *   model calls go through the server, which adds it. GET /api/providers then shows the provider `ready`. Saving again replaces it.
- *   Before storing, the server checks the key with one free call to the provider (OpenAI: GET /v1/models).
- *   Audited as provider.signed_in / provider.signed_out, without the value. No response ever contains the key, even masked.
- * DELETE /api/providers/:id, owner only -> 204. Signs out: the key is deleted; the provider's agents keep their records
- *   and their turns are refused with `provider_signed_out` until a key is saved again.
+ * POST /api/providers/:id/chatgpt, owner only (session, CSRF, two-step sign-in set up and passed) -> 200 ChatGPTSignInStart.
+ *   Starts the ChatGPT browser sign-in on the server's machine and returns the link to open. OpenAI sends the browser back to
+ *   http://127.0.0.1:1455 on that machine, where the server finishes it, so the link works only in a browser on the server's
+ *   machine. It waits up to 10 minutes; starting again cancels the last one. The web then polls GET /api/providers until the
+ *   provider shows `signedIn` with kind "chatgpt". The tokens are stored in the server's CredentialStore and never returned,
+ *   logged, audited or sent to a container (D46): agents' model calls go through the server, which adds them and refreshes
+ *   them. Audited as provider.signed_in ("openai chatgpt") / provider.signed_out, without any token.
+ * PUT /api/providers/:id: no provider takes an API key; refused with `sign_in_with_chatgpt`.
+ * DELETE /api/providers/:id, owner only -> 204. Signs out: the sign-in is deleted; the provider's agents keep their records
+ *   and their turns are refused until the owner signs in again.
  *
  * Refusals (`code`; status 400 unless noted):
  *   provider_unknown       404  no such provider on this server.
  *   sign_in_not_here            this provider signs in another way (Claude: `orcie setup` on the server's machine).
- *   bad_key                     not a key of the expected form (OpenAI: OPENAI_API_KEY_PATTERN; nothing is sent anywhere), or
- *                               the provider refused it on the check call. Nothing is stored.
- *   provider_unreachable   502  the check call failed; nothing was stored.
- * Only API keys: signing in with a ChatGPT login is not offered until the owner's terms decision (request #7).
- * The web sends the key once and keeps it nowhere (no storage, no state after the request), and never shows it again.
+ *   sign_in_with_chatgpt        PUT with an API key: OpenAI signs in with ChatGPT (POST …/chatgpt).
+ *   2fa_required           403  two-step sign-in not set up and passed in this session.
+ *   sign_in_busy           409  the sign-in listener could not start (another ChatGPT or Codex sign-in on this machine).
  */
-export interface ProviderCredentialBody { readonly apiKey: string }
-export type ProviderCredentialRefusal = "provider_unknown" | "sign_in_not_here" | "bad_key" | "provider_unreachable";
-/** An OpenAI API key as the owner pastes it: sk-, then key characters (sk-proj-…, sk-svcacct-… included). */
+export interface ChatGPTSignInStart { readonly url: string }
+export type ProviderCredentialRefusal = "provider_unknown" | "sign_in_not_here" | "sign_in_with_chatgpt" | "2fa_required" | "sign_in_busy";
+/** @deprecated No API keys (request #7). Kept only until the web's Settings drops its key field (frontend, P1); then removed. */
 export const OPENAI_API_KEY_PATTERN = /^sk-[A-Za-z0-9_-]{20,400}$/;

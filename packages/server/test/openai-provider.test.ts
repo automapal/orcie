@@ -1,64 +1,126 @@
+// P1, request #7: OpenAI signs in only with the owner's ChatGPT account (the Codex CLI's PKCE browser flow), never an API key.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
-import { createOpenAIProvider, openaiKind, saveOpenAIKey } from "../src/adapters/openai-provider.js";
+import { CODEX_CLIENT_ID, credentialFrom, freshChatGPTCredential, startChatGPTLogin } from "../src/adapters/chatgpt-login.js";
+import { createOpenAIProvider, openaiKind } from "../src/adapters/openai-provider.js";
 
-const KEY = "sk-proj-0123456789abcdefghijklmn";
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 function creds() { const d = mkdtempSync(join(tmpdir(), "oai-")); dirs.push(d); return openFileCredentials(d, "ws"); }
-function fakeOpenAI(status: number | "down") {
-  const calls: Array<{ url: string; auth: string | null; redirect?: string }> = [];
+const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
+/** A JWT-shaped token (unsigned; we only read our own bookkeeping from it). */
+const jwt = (claims: Record<string, unknown>) => `eyJhbGciOiJub25lIn0.${b64(claims)}.sig0123456789`;
+const NOW = 1_800_000_000_000;
+const ACCESS = jwt({ exp: NOW / 1000 + 3600, "https://api.openai.com/auth": { chatgpt_account_id: "acct_123" } });
+const ID = jwt({ "https://api.openai.com/auth": { chatgpt_account_id: "acct_123" } });
+
+/** A fake auth.openai.com token endpoint; records each call (form or JSON). */
+function fakeIssuer(answer: (body: Record<string, string>) => Response | Promise<Response>) {
+  const calls: Array<{ url: string; type: string | null; body: Record<string, string> }> = [];
   const f = (async (url: string | URL | Request, init?: RequestInit) => {
-    calls.push({ url: String(url), auth: new Headers(init?.headers).get("authorization"), ...(init?.redirect ? { redirect: init.redirect } : {}) });
-    if (status === "down") throw new TypeError("fetch failed");
-    return new Response("{}", { status, ...(status === 307 ? { headers: { location: "http://evil.example" } } : {}) });
+    const u = String(url);
+    if (!u.startsWith("http://issuer.fake/")) return fetch(url, init); // the test's own requests to the callback listener
+    const type = new Headers(init?.headers).get("content-type");
+    const raw = String(init?.body ?? "");
+    const body = type?.includes("json") ? JSON.parse(raw) as Record<string, string> : Object.fromEntries(new URLSearchParams(raw));
+    calls.push({ url: u, type, body });
+    return answer(body);
   }) as typeof fetch;
   return { f, calls };
 }
+const ok = (o: unknown) => new Response(JSON.stringify(o), { status: 200, headers: { "content-type": "application/json" } });
 
-describe("OpenAI API-key sign-in (plan row P)", () => {
-  it("checks the key with one GET /v1/models, then stores it as an api_key credential", async () => {
-    const c = creds(); const o = fakeOpenAI(200);
-    expect(await saveOpenAIKey(c, KEY, o.f, "http://api.fake")).toEqual({ ok: true });
-    expect(o.calls).toEqual([{ url: "http://api.fake/v1/models", auth: `Bearer ${KEY}`, redirect: "manual" }]);
-    expect(JSON.parse(c.get("provider", "openai")!)).toEqual({ kind: "api_key", key: KEY });
-    expect(openaiKind(c)).toBe("api_key");
+describe("ChatGPT sign-in (PKCE browser flow, request #7)", () => {
+  it("the link is the Codex client's authorize URL with S256 PKCE and state; the callback's code is exchanged and stored", async () => {
+    const c = creds();
+    const iss = fakeIssuer(() => ok({ access_token: ACCESS, refresh_token: "rt_first_0123456789", id_token: ID }));
+    const l = await startChatGPTLogin({ credentials: c, fetch: iss.f, issuer: "http://issuer.fake", port: 0, now: () => NOW });
+    const u = new URL(l.url);
+    expect(u.origin + u.pathname).toBe("http://issuer.fake/oauth/authorize");
+    const q = u.searchParams;
+    expect(q.get("client_id")).toBe(CODEX_CLIENT_ID); expect(q.get("response_type")).toBe("code");
+    expect(q.get("code_challenge_method")).toBe("S256"); expect(q.get("code_challenge")).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(q.get("scope")).toBe("openid profile email offline_access");
+    const redirect = q.get("redirect_uri")!;
+    expect(redirect).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/auth\/callback$/);
+    // someone else's state is refused and does not end this sign-in
+    expect((await fetch(`${redirect}?code=c1&state=wrong`)).status).toBe(400);
+    expect(iss.calls).toEqual([]);
+    const r = await fetch(`${redirect}?code=the-code&state=${q.get("state")}`);
+    expect(r.status).toBe(200); expect(await r.text()).not.toMatch(/rt_first|eyJ/);
+    await l.done;
+    expect(iss.calls).toHaveLength(1);
+    expect(iss.calls[0]!.url).toBe("http://issuer.fake/oauth/token");
+    expect(iss.calls[0]!.body).toMatchObject({ grant_type: "authorization_code", code: "the-code", redirect_uri: redirect, client_id: CODEX_CLIENT_ID });
+    expect(iss.calls[0]!.body["code_verifier"]).toMatch(/^[A-Za-z0-9_-]{43,128}$/);
+    expect(JSON.parse(c.get("provider", "openai")!)).toEqual({ kind: "chatgpt", accessToken: ACCESS, accountId: "acct_123", refreshToken: "rt_first_0123456789", expiresAt: NOW + 3_600_000 });
+    expect(openaiKind(c)).toBe("chatgpt");
   });
-  it("a badly formed key is bad_key and is sent nowhere", async () => {
-    for (const k of [undefined, 5, "", "sk-short", "pk-0123456789abcdefghijklmn", `${KEY} `, `${KEY}\n`]) {
-      const c = creds(); const o = fakeOpenAI(200);
-      expect(await saveOpenAIKey(c, k, o.f), String(k)).toEqual({ ok: false, code: "bad_key" });
-      expect(o.calls).toEqual([]); expect(c.get("provider", "openai")).toBeUndefined();
+  it("a refused exchange, or tokens without an account id, store nothing; the error holds no token", async () => {
+    for (const answer of [() => new Response("{\"error\":\"invalid_grant\"}", { status: 400 }), () => ok({ access_token: jwt({}), refresh_token: "rt_x" })]) {
+      const c = creds();
+      const l = await startChatGPTLogin({ credentials: c, fetch: fakeIssuer(answer).f, issuer: "http://issuer.fake", port: 0 });
+      const q = new URL(l.url).searchParams;
+      await fetch(`${q.get("redirect_uri")}?code=x&state=${q.get("state")}`);
+      const e = await l.done.then(() => undefined, (x: Error) => x);
+      expect(e?.message).toMatch(/nothing was saved/); expect(e?.message).not.toMatch(/rt_|eyJ/);
+      expect(c.get("provider", "openai")).toBeUndefined();
     }
   });
-  it("rejected is bad_key, unreachable/error/redirect is provider_unreachable; nothing stored", async () => {
-    for (const [st, code] of [[401, "bad_key"], [403, "bad_key"], [500, "provider_unreachable"], [307, "provider_unreachable"], ["down", "provider_unreachable"]] as const) {
-      const c = creds(); const o = fakeOpenAI(st);
-      expect(await saveOpenAIKey(c, KEY, o.f), String(st)).toEqual({ ok: false, code });
-      expect(o.calls).toHaveLength(1); expect(c.get("provider", "openai")).toBeUndefined();
-    }
-  });
-  it("checkLogin: ok with a stored key; missing with none, a broken one, or a ChatGPT login while that route is off", async () => {
+  it("a new sign-in cancels the last; cancelling frees the port", async () => {
     const c = creds();
-    const p = (allowChatGPT = false) => createOpenAIProvider({ runtime: new FakeRuntime(), credentials: c, agentToken: () => "t", allowChatGPT });
-    expect(await p().checkLogin()).toBe("missing");
-    c.put("provider", "openai", "not json"); expect(await p().checkLogin()).toBe("missing");
-    c.put("provider", "openai", JSON.stringify({ kind: "api_key", key: KEY })); expect(await p().checkLogin()).toBe("ok");
-    c.put("provider", "openai", JSON.stringify({ kind: "chatgpt", accessToken: "eyJ0123456789abcdefghijkl", accountId: "acct_1" }));
-    expect(await p().checkLogin()).toBe("missing");
-    expect(await p(true).checkLogin()).toBe("ok");
+    const a = await startChatGPTLogin({ credentials: c, issuer: "http://issuer.fake", port: 0 });
+    const b = await startChatGPTLogin({ credentials: c, issuer: "http://issuer.fake", port: 0 });
+    await expect(a.done).rejects.toThrow(/cancelled/);
+    b.cancel(); await expect(b.done).rejects.toThrow(/cancelled/);
+    await expect(fetch(new URL(b.url).searchParams.get("redirect_uri")!)).rejects.toThrow();
   });
-  it("setup's signIn stores only a key OpenAI accepts, and never echoes it in an error", async () => {
+});
+
+describe("ChatGPT tokens stay fresh, on the server only", () => {
+  const stored = (expiresAt: number, refreshToken = "rt_old_0123456789") => JSON.stringify({ kind: "chatgpt", accessToken: ACCESS, accountId: "acct_123", refreshToken, expiresAt });
+  it("used as is while more than 5 minutes are left; no call", async () => {
+    const c = creds(); c.put("provider", "openai", stored(NOW + 10 * 60_000));
+    const iss = fakeIssuer(() => ok({}));
+    expect(await freshChatGPTCredential(c, { fetch: iss.f, issuer: "http://issuer.fake", now: () => NOW })).toBe(stored(NOW + 10 * 60_000));
+    expect(iss.calls).toEqual([]);
+  });
+  it("near expiry: one refresh (JSON, the Codex client), shared by concurrent callers; the rotated refresh token is kept", async () => {
+    const c = creds(); c.put("provider", "openai", stored(NOW + 60_000));
+    const NEXT = jwt({ exp: NOW / 1000 + 7200, "https://api.openai.com/auth": { chatgpt_account_id: "acct_123" } });
+    const iss = fakeIssuer(async () => { await new Promise((r) => setTimeout(r, 20)); return ok({ access_token: NEXT, refresh_token: "rt_new_0123456789" }); });
+    const o = { fetch: iss.f, issuer: "http://issuer.fake", now: () => NOW };
+    const [x, y] = await Promise.all([freshChatGPTCredential(c, o), freshChatGPTCredential(c, o)]);
+    expect(iss.calls).toHaveLength(1);
+    expect(iss.calls[0]!.type).toBe("application/json");
+    expect(iss.calls[0]!.body).toEqual({ client_id: CODEX_CLIENT_ID, grant_type: "refresh_token", refresh_token: "rt_old_0123456789" });
+    expect(x).toBe(y);
+    expect(JSON.parse(c.get("provider", "openai")!)).toEqual({ kind: "chatgpt", accessToken: NEXT, accountId: "acct_123", refreshToken: "rt_new_0123456789", expiresAt: NOW + 7_200_000 });
+  });
+  it("a refused refresh: the old token while it lasts, then not signed in (sign in again)", async () => {
+    const c = creds(); const iss = fakeIssuer(() => new Response("{}", { status: 401 }));
+    c.put("provider", "openai", stored(NOW + 60_000));
+    expect(await freshChatGPTCredential(c, { fetch: iss.f, issuer: "http://issuer.fake", now: () => NOW })).toBe(stored(NOW + 60_000));
+    c.put("provider", "openai", stored(NOW - 1));
+    expect(await freshChatGPTCredential(c, { fetch: iss.f, issuer: "http://issuer.fake", now: () => NOW })).toBeUndefined();
+    c.put("provider", "openai", stored(Date.now() - 1)); // the provider reads the real clock
+    const p = createOpenAIProvider({ runtime: new FakeRuntime(), credentials: c, agentToken: () => "t", fetch: iss.f, modelUpstream: { issuer: "http://issuer.fake" } });
+    expect(await p.checkLogin()).toBe("missing");
+  });
+  it("checkLogin: missing with none, a broken one, or an API key stored before request #7; ok with a ChatGPT sign-in", async () => {
     const c = creds();
-    const bad = createOpenAIProvider({ runtime: new FakeRuntime(), credentials: c, agentToken: () => "t", fetch: fakeOpenAI(401).f, askKey: async () => KEY });
-    await expect(bad.signIn()).rejects.toThrow(/did not accept/);
-    await bad.signIn().catch((e: Error) => expect(e.message).not.toContain(KEY));
-    expect(c.get("provider", "openai")).toBeUndefined();
-    const good = createOpenAIProvider({ runtime: new FakeRuntime(), credentials: c, agentToken: () => "t", fetch: fakeOpenAI(200).f, askKey: async () => ` ${KEY}\n` });
-    await good.signIn(); expect(await good.checkLogin()).toBe("ok");
+    const p = createOpenAIProvider({ runtime: new FakeRuntime(), credentials: c, agentToken: () => "t" });
+    expect(await p.checkLogin()).toBe("missing");
+    c.put("provider", "openai", "not json"); expect(await p.checkLogin()).toBe("missing");
+    c.put("provider", "openai", JSON.stringify({ kind: "api_key", key: "sk-proj-0123456789abcdefghijklmn" })); expect(await p.checkLogin()).toBe("missing");
+    c.put("provider", "openai", JSON.stringify({ kind: "chatgpt", accessToken: "eyJ0123456789abcdefghijkl", accountId: "acct_1" })); expect(await p.checkLogin()).toBe("ok");
+  });
+  it("credentialFrom keeps the account id and refresh token from before when a refresh omits them", () => {
+    const prev = { kind: "chatgpt" as const, accessToken: ACCESS, accountId: "acct_9", refreshToken: "rt_keep_0123456789" };
+    expect(credentialFrom({ access_token: jwt({ exp: 1 }) }, NOW, prev)).toMatchObject({ accountId: "acct_9", refreshToken: "rt_keep_0123456789", expiresAt: 1000 });
   });
 });

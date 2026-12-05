@@ -330,12 +330,13 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
     const built = await buildImages(d, prior?.codexImage !== undefined);
     if (!built.agent) return 1;
     codexBuilt = built.codex;
-    // The key may also be saved later in Settings → AI providers (needs two-step sign-in there); here, on the machine, it doesn't.
+    // OpenAI signs in with the owner's ChatGPT account only (request #7), in a browser on this machine. It can also be done
+    // later in Settings → AI providers (needs two-step sign-in there); here, on the machine, it doesn't.
     if (codexBuilt && d.signInOpenAI) {
-      const haveKey = d.credentials.get("provider", "openai") !== undefined;
-      const want = haveKey ? !flags.yes && await d.confirm("OpenAI is already signed in. Replace its API key?", false)
-        : !flags.yes && await d.confirm("Also use OpenAI (Codex) agents? You need an OpenAI API key (platform.openai.com); you can also add it later in Settings.", false);
-      if (want) { try { await d.signInOpenAI(); d.log("OpenAI is signed in."); } catch (e) { d.log(`OpenAI sign-in failed: ${e instanceof Error ? e.message : "unknown error"}. Claude agents work; add the key later in Settings → AI providers.`); } }
+      const signedIn = d.credentials.get("provider", "openai") !== undefined;
+      const want = signedIn ? !flags.yes && await d.confirm("OpenAI is already signed in. Sign in with a different ChatGPT account?", false)
+        : !flags.yes && await d.confirm("Also use OpenAI (Codex) agents? You sign in with your ChatGPT account in a browser on this computer; you can also do it later in Settings.", false);
+      if (want) { try { await d.signInOpenAI(); d.log("OpenAI is signed in with your ChatGPT account."); } catch (e) { d.log(`OpenAI sign-in failed: ${e instanceof Error ? e.message : "unknown error"}. Claude agents work; sign in later in Settings → AI providers.`); } }
     }
   }
 
@@ -425,7 +426,7 @@ export async function providerCommand(d: Deps, args: readonly string[]): Promise
       d.log("OpenAI is signed in. Agents can use it once setup has built the Codex image."); return 0;
     }
     if (sub === "remove") {
-      if (!(await d.confirm("Remove the OpenAI API key? Agents on OpenAI will stop answering until you sign in again.", false))) { d.log("Nothing changed."); return 0; }
+      if (!(await d.confirm("Sign out of ChatGPT? Agents on OpenAI will stop answering until you sign in again.", false))) { d.log("Nothing changed."); return 0; }
       d.credentials.remove("provider", "openai"); d.log("Removed."); return 0;
     }
   }

@@ -52,10 +52,11 @@ import type { AgentRow, Clock, CredentialStore, ProviderRegistry, Store } from "
 
 /** One provider's web sign-in (P1): save a key (checked with the provider first), delete it, and the stored kind. */
 export interface ProviderKeys {
-  save(apiKey: unknown): Promise<{ ok: true } | { ok: false; code: "bad_key" | "provider_unreachable" }>;
+  /** The ChatGPT browser sign-in (OpenAI, request #7): the link to open, and when it settles. */
+  startSignIn?(): Promise<{ url: string; done: Promise<void> }>;
   /** Deletes the stored credential; whether there was one. */
   remove(): boolean;
-  kind(): "api_key" | "chatgpt" | undefined;
+  kind(): "chatgpt" | undefined;
 }
 
 export interface ServerOptions {
@@ -101,8 +102,8 @@ export interface ServerOptions {
   /** Providers by id. Defaults to the fake provider only. */
   readonly providers?: ProviderRegistry;
   /**
-   * Providers whose API key the owner saves from the web (P1, PUT/DELETE /api/providers/:id): OpenAI. A registered provider
-   * missing here signs in another way (Claude: `orcie setup`) and gets sign_in_not_here.
+   * Providers the owner signs in to from the web (P1: POST /api/providers/:id/chatgpt, DELETE /api/providers/:id): OpenAI,
+   * with a ChatGPT account. A registered provider missing here signs in another way (Claude: `orcie setup`): sign_in_not_here.
    */
   readonly providerKeys?: Readonly<Record<string, ProviderKeys>>;
   readonly clock?: Clock;
@@ -1069,13 +1070,27 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           }));
           return send(res, 200, { providers: list });
         }
-        // P1 (plan row P): save or delete a provider's API key. The key is never returned, logged or audited, even masked.
+        // P1 (request #7): OpenAI signs in only with a ChatGPT account, started here and finished in a browser on this machine
+        // (OpenAI redirects to 127.0.0.1:1455). The tokens are never returned, logged or audited. There is no API-key route.
+        case "POST /api/providers/:id/chatgpt": {
+          const pid = hit.params["id"] ?? "";
+          if (!providers.ids().includes(pid)) return send(res, 404, { error: "provider_unknown", code: "provider_unknown" });
+          const keys = opts.providerKeys?.[pid];
+          if (!keys?.startSignIn) return send(res, 400, { error: "this provider signs in with orcie setup on the server's machine", code: "sign_in_not_here" });
+          // Whose account receives every agent's conversation: the same check as pairing and browser control (2FA set up and passed).
+          if (!browserTwoFactorOk(session)) return send(res, 403, { error: "turn on two-step sign-in in Settings before changing a provider's sign-in", code: "2fa_required" });
+          let l: { url: string; done: Promise<void> };
+          try { l = await keys.startSignIn(); } catch { return send(res, 409, { error: "the sign-in could not start: another ChatGPT or Codex sign-in may be running on this machine", code: "sign_in_busy" }); }
+          l.done.then(() => audit.record({ kind: "provider.signed_in", detail: `${pid} chatgpt` }, clock.now()), () => undefined);
+          return send(res, 200, { url: l.url });
+        }
         case "PUT /api/providers/:id":
         case "DELETE /api/providers/:id": {
           const pid = hit.params["id"] ?? "";
           if (!providers.ids().includes(pid)) return send(res, 404, { error: "provider_unknown", code: "provider_unknown" });
           const keys = opts.providerKeys?.[pid];
           if (!keys) return send(res, 400, { error: "this provider signs in with orcie setup on the server's machine", code: "sign_in_not_here" });
+          if (req.method === "PUT") return send(res, 400, { error: "OpenAI signs in with a ChatGPT account, not an API key", code: "sign_in_with_chatgpt" });
           // The key decides whose account receives every agent's conversation: the same check as pairing and browser control,
           // 2FA set up and passed (QA, lead a3e33cf). Nothing is stored or removed without it; `orcie setup` on the machine stays open.
           if (!browserTwoFactorOk(session)) return send(res, 403, { error: "turn on two-step sign-in in Settings before changing a provider's key", code: "2fa_required" });
@@ -1084,14 +1099,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             if (had) audit.record({ kind: "provider.signed_out", detail: pid }, clock.now());
             res.writeHead(204).end(); return;
           }
-          const body = await readJson(req);
-          const b = body.ok ? body.value : undefined;
-          const apiKey = typeof b === "object" && b !== null && !Array.isArray(b) && Object.keys(b).join() === "apiKey" ? (b as Record<string, unknown>)["apiKey"] : undefined;
-          const r = await keys.save(apiKey);
-          if (!r.ok) return send(res, r.code === "provider_unreachable" ? 502 : 400, { error: r.code === "bad_key" ? "the provider did not accept this key" : "the provider could not be reached; nothing was saved", code: r.code });
-          audit.record({ kind: "provider.signed_in", detail: `${pid} api_key` }, clock.now());
-          const ok = (await providers.resolve(pid)).ok; const kind = ok ? keys.kind() : undefined;
-          return send(res, 200, { id: pid, signedIn: ok, ...(kind ? { kind } : {}) });
+          return send(res, 405, { error: "method_not_allowed" });
         }
         case "GET /api/agents": {
           const inc = url.searchParams.get("include");
