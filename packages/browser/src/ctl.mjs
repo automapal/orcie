@@ -6,5 +6,7 @@ for await (const c of process.stdin) { input += c; if (input.length > 64 * 1024)
 const sock = connect("/tmp/orcie-browser-ctl.sock", () => sock.write(`${input.trim().split("\n")[0]}\n`));
 let out = "";
 sock.on("data", (d) => { out += d; });
-sock.on("end", () => { process.stdout.write(out); process.exit(0); });
-sock.on("error", () => { process.stdout.write(`${JSON.stringify({ error: "the browser is not running" })}\n`); process.exit(1); });
+// No process.exit() after writing: on a pipe (docker exec) stdout is asynchronous, and exiting cut every answer at 64 KB, so
+// a screenshot never arrived whole. The process ends by itself once the socket is closed and stdout has drained.
+sock.on("end", () => { process.stdout.write(out); });
+sock.on("error", () => { process.exitCode = 1; process.stdout.write(`${JSON.stringify({ error: "the browser is not running" })}\n`); });
