@@ -43,6 +43,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "PUT", pattern: "/api/vault/:id/grants", access: "owner" },
   { method: "GET", pattern: "/api/people", access: "owner" },
   { method: "PATCH", pattern: "/api/people/:id", access: "owner" },
+  /** L2.3: role (member or viewer), can-send, and the rooms and agents a member is granted. The owner's record is never changed. */
+  { method: "PUT", pattern: "/api/people/:id/access", access: "owner" },
   { method: "GET", pattern: "/api/sessions", access: "owner" },
   { method: "POST", pattern: "/api/sessions/:id/revoke", access: "owner" },
   /** Lost phone: `orcie 2fa-reset` on the machine (local request and the service token). The only way to remove 2FA. */

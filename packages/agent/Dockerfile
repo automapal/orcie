@@ -22,8 +22,7 @@ RUN gcc -O2 -Wall -Wextra -Werror -o /exec-reaper /src/reaper.c
 FROM ${NODE_IMAGE}
 ARG CLAUDE_CODE_VERSION=2.1.335
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} && npm cache clean --force
-# ffmpeg for watch-video (frames from a video). The speech model is not in the image yet (see docs/GAPS.md).
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+# ffmpeg is NOT in the image yet: Debian's package is +158 MB. watch-video says so and exits 1 until a small static build is added.
 # Optional speech-to-text for watch-video (off by default; the lead decides from the image sizes). Build with
 #   docker build --build-arg WITH_WHISPER=1 ...
 # The `base` model is downloaded here, at build time: agents have no internet. The pins are on purpose; bump them deliberately.

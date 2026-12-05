@@ -1,0 +1,168 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { doctor, logs, restart } from "../src/cli/fleet.js";
+import type { Deps } from "../src/cli/ops.js";
+import { openFileCredentials } from "../src/adapters/file-credentials.js";
+import { FakeRuntime } from "../src/adapters/fake-runtime.js";
+
+let root: string; let dataDir: string;
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "orcie-fleet-")); dataDir = join(root, ".data");
+  mkdirSync(join(root, "packages/server/dist"), { recursive: true }); writeFileSync(join(root, "packages/server/dist/main.js"), "");
+  mkdirSync(dataDir, { recursive: true });
+});
+afterEach(() => { rmSync(root, { recursive: true, force: true }); });
+
+const settings = (mode: "fake" | "docker" = "fake") => writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ version: 1, port: 8090, mode, image: "orcie-agent:1", model: "m", dockerNamespace: "ns" }));
+
+/** A running server (pid 7) whose /api/fleet answers from `statuses`, one list per call (the last repeats). */
+function world(o: { running?: boolean; statuses?: string[][]; run?: Deps["run"]; buildId?: string; build?: string } = {}) {
+  const out: string[] = []; const ran: string[] = []; const signals: string[] = []; let fleetCalls = 0; let slept = 0;
+  const alive = new Set<number>(o.running === false ? [] : [7]);
+  if (o.running !== false) { writeFileSync(join(dataDir, "server.pid"), "7\n"); writeFileSync(join(dataDir, "service-token"), "tok\n"); }
+  let healthy = o.running !== false; let spawned = 0;
+  const statuses = o.statuses ?? [[]];
+  const deps: Deps = {
+    root, dataDir, workspaceId: "default", credentials: openFileCredentials(dataDir, "default"), runtime: new FakeRuntime(), nodeVersion: "v22.1.0",
+    ...(o.buildId ? { buildId: o.buildId } : {}),
+    log: (l) => out.push(l), ask: async (_q, f) => f, confirm: async (_q, f) => f,
+    run: o.run ?? (async (cmd, args) => { ran.push([cmd, ...args].join(" ")); return { code: 0, stdout: cmd === "df" ? "Filesystem 1024-blocks Used Available\n/dev/x 1 1 52428800\n" : "1.0\n", stderr: "" }; }),
+    portFree: async () => true,
+    get: async (u, h) => {
+      if (u.endsWith("/api/health")) return healthy ? { status: 200, body: {} } : undefined;
+      if (u.endsWith("/api/status")) return { status: 200, body: { version: "0.0.1", build: o.build ?? o.buildId ?? "dev" } };
+      if (u.endsWith("/api/fleet")) {
+        if (h?.["authorization"] !== "Bearer tok") return { status: 401, body: {} };
+        const list = statuses[Math.min(fleetCalls++, statuses.length - 1)]!;
+        return { status: 200, body: { agents: list.map((s, i) => ({ id: `a${i}`, name: `Agent${i}`, status: s })) } };
+      }
+      return undefined;
+    },
+    post: async () => undefined,
+    spawnServer: () => { spawned++; alive.add(8); healthy = true; return 8; },
+    alive: (pid) => alive.has(pid),
+    signal: (pid, sig) => { signals.push(`${sig} ${pid}`); alive.delete(pid); healthy = false; },
+    sleep: async (ms) => { slept += ms; },
+    signInClaude: async () => {},
+  };
+  return { deps, out, ran, signals, get spawned() { return spawned; }, get slept() { return slept; }, get fleetCalls() { return fleetCalls; } };
+}
+
+describe("orcie restart", () => {
+  it("waits while an agent is working, then stops and starts the server", async () => {
+    settings();
+    const w = world({ statuses: [["working", "idle"], ["browsing", "idle"], ["idle", "idle"]] });
+    expect(await restart(w.deps, { pollMs: 1000 })).toBe(0);
+    expect(w.fleetCalls).toBe(3);
+    expect(w.out.join("\n")).toMatch(/Waiting for Agent0 to finish/);
+    expect(w.signals).toEqual(["SIGTERM 7"]);
+    expect(w.spawned).toBe(1);
+  });
+  it("gives up after the wait, names who is still working, and restarts nothing", async () => {
+    settings();
+    const w = world({ statuses: [["working", "queued"]] });
+    expect(await restart(w.deps, { waitMs: 3000, pollMs: 1000 })).toBe(1);
+    expect(w.out.join("\n")).toMatch(/Still working after 3 s: Agent0, Agent1\. Nothing was restarted\. Run `orcie restart --now`/);
+    expect(w.signals).toEqual([]);
+    expect(w.spawned).toBe(0);
+  });
+  it("--now does not ask or wait", async () => {
+    settings();
+    const w = world({ statuses: [["working"]] });
+    expect(await restart(w.deps, { now: true })).toBe(0);
+    expect(w.fleetCalls).toBe(0);
+    expect(w.signals).toEqual(["SIGTERM 7"]);
+    expect(w.spawned).toBe(1);
+  });
+  it("a stopped stack is just started", async () => {
+    settings();
+    const w = world({ running: false });
+    expect(await restart(w.deps)).toBe(0);
+    expect(w.signals).toEqual([]);
+    expect(w.spawned).toBe(1);
+  });
+  it("not set up: says so", async () => {
+    const w = world({ running: false });
+    expect(await restart(w.deps)).toBe(1);
+    expect(w.out[0]).toMatch(/Not set up yet/);
+  });
+});
+
+describe("orcie logs", () => {
+  it("tails the server log, follows with -f, and clamps the line count", async () => {
+    settings(); writeFileSync(join(dataDir, "server.log"), "x\n");
+    const w = world();
+    expect(await logs(w.deps, { lines: 50 })).toBe(0);
+    expect(await logs(w.deps, { lines: 10 ** 9, follow: true })).toBe(0);
+    expect(w.ran).toEqual([`tail -n 50 ${join(dataDir, "server.log")}`, `tail -F -n 10000 ${join(dataDir, "server.log")}`]);
+  });
+  it("no log yet: says so", async () => {
+    const w = world({ running: false });
+    expect(await logs(w.deps)).toBe(1);
+    expect(w.out[0]).toMatch(/No server log yet/);
+  });
+});
+
+describe("orcie doctor", () => {
+  it("docker mode: the AppArmor probe runs on the browser image, and is skipped when that image is missing", async () => {
+    settings("docker");
+    const probes: string[] = [];
+    const mk = (browserImage: boolean) => world({
+      buildId: "0.0.71+bbb", statuses: [["idle"]],
+      run: async (cmd, args) => {
+        if (cmd === "docker" && args[0] === "image") return args.join(" ").includes("orcie-browser") && !browserImage ? { code: 1, stdout: "", stderr: "No such image" } : { code: 0, stdout: "0.0.71+bbb\n", stderr: "" };
+        if (cmd === "docker" && args[0] === "run") { probes.push(args.join(" ")); return { code: 0, stdout: "orcie-browser (enforce)\n", stderr: "" }; }
+        if (cmd === "df") return { code: 0, stdout: "F\n/dev/x 1 1 52428800\n", stderr: "" };
+        return { code: 0, stdout: "1.0\n", stderr: "" };
+      },
+    });
+    const w = mk(true);
+    w.deps.credentials.put("provider", "claude", "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz");
+    expect(await doctor(w.deps)).toBe(0);
+    expect(w.out.join("\n")).toMatch(/ok {4}Browser sandbox: orcie-browser AppArmor profile in enforce/);
+    expect(probes).toEqual(["run --rm --security-opt apparmor=orcie-browser --entrypoint cat orcie-browser:0.0.71-bbb /proc/self/attr/current"]);
+    const w2 = mk(false);
+    await doctor(w2.deps);
+    expect(probes).toHaveLength(1);
+    expect(w2.out.join("\n")).not.toMatch(/Browser sandbox/);
+    expect(w2.out.join("\n")).toMatch(/warn {2}Browser image: orcie-browser:0\.0\.71-bbb is missing/);
+  });
+  it("fake mode, running, nothing stuck: all fine", async () => {
+    settings();
+    const w = world({ statuses: [["idle", "working"]] });
+    expect(await doctor(w.deps)).toBe(0);
+    const t = w.out.join("\n");
+    expect(t).toMatch(/ok {4}Server: running at http:\/\/127\.0\.0\.1:8090/);
+    expect(t).toMatch(/ok {4}Agents: 2 agents, none stuck/);
+    expect(t).toMatch(/Everything looks fine\./);
+  });
+  it("not running: a failure with the fix", async () => {
+    settings();
+    const w = world({ running: false });
+    expect(await doctor(w.deps)).toBe(1);
+    expect(w.out.join("\n")).toMatch(/FAIL {2}Server: not running on port 8090\n {6}→ Run `orcie up`\./);
+  });
+  it("docker mode: no provider, a stale image, a stuck agent, a running build behind the install, and no AppArmor profile", async () => {
+    settings("docker");
+    const w = world({
+      buildId: "0.0.71+bbb", build: "0.0.70+aaa", statuses: [["unhealthy", "provider_signed_out", "idle"]],
+      run: async (cmd, args) => {
+        if (cmd === "docker" && args[0] === "image") return { code: 0, stdout: args.join(" ").includes("orcie-browser") ? "0.0.70+aaa\n" : "0.0.71+bbb\n", stderr: "" };
+        if (cmd === "docker" && args[0] === "run") return { code: 125, stdout: "", stderr: "apparmor profile not found" };
+        if (cmd === "df") return { code: 0, stdout: "F\n/dev/x 1 1 1048576\n", stderr: "" };
+        return { code: 0, stdout: "1.0\n", stderr: "" };
+      },
+    });
+    expect(await doctor(w.deps)).toBe(1);
+    const t = w.out.join("\n");
+    expect(t).toMatch(/FAIL {2}Server build: running 0\.0\.70\+aaa, installed 0\.0\.71\+bbb/);
+    expect(t).toMatch(/warn {2}Agents: Agent0: not starting; Agent1: its AI provider is not signed in/);
+    expect(t).toMatch(/FAIL {2}AI providers: none signed in/);
+    expect(t).toMatch(/warn {2}Browser image: orcie-browser:0\.0\.71-bbb is from 0\.0\.70\+aaa/);
+    expect(t).toMatch(/warn {2}Browser sandbox: the orcie-browser AppArmor profile is not loaded/); // the browser image exists (stale)
+    expect(t).toMatch(/FAIL {2}Disk: 1\.0 GB free/);
+    expect(t).toMatch(/3 problems to fix, 3 warnings\./);
+  });
+});

@@ -11,7 +11,11 @@ export type PersonState = "pending" | "approved" | "disabled";
 export interface Person {
   id: string; displayName: string; email: string; state: PersonState; role: "owner" | "member" | "viewer";
   googleSub: string | null; createdAt: string; lastSeenAt: string | null;
+  /** L2.3: the owner's per-person "can send" grant. Default off. Meaningless for the owner and for viewers. */
+  canSend: boolean;
 }
+/** L2.3: what a member may see. Rooms give access; an agent grant only lets them address that agent in a room they can see. */
+export interface Grants { rooms: string[]; agents: string[] }
 
 export interface PeopleStore {
   get(id: string): Person | undefined;
@@ -23,6 +27,9 @@ export interface PeopleStore {
   /** Binds (or with null, removes) the Google account of a person. */
   setSub(id: string, sub: string | null, email?: string): void;
   seen(id: string, at: Date): void;
+  grants(id: string): Grants;
+  /** Replaces the member's grants, can-send and role (member or viewer) in one transaction. Never touches the owner record. */
+  setAccess(id: string, a: { role: "member" | "viewer"; canSend: boolean; rooms: readonly string[]; agents: readonly string[] }): boolean;
   close(): void;
 }
 
@@ -38,11 +45,15 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
       workspace_id TEXT NOT NULL, id TEXT NOT NULL, display_name TEXT NOT NULL, email TEXT NOT NULL, state TEXT NOT NULL, role TEXT NOT NULL,
       google_sub TEXT, created_at TEXT NOT NULL, last_seen_at TEXT, PRIMARY KEY (workspace_id, id));
     CREATE UNIQUE INDEX IF NOT EXISTS people_sub ON people (workspace_id, google_sub) WHERE google_sub IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS people_grants (
+      workspace_id TEXT NOT NULL, person_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('room','agent')), target_id TEXT NOT NULL,
+      PRIMARY KEY (workspace_id, person_id, kind, target_id));
   `);
+  try { db.exec("ALTER TABLE people ADD COLUMN can_send INTEGER NOT NULL DEFAULT 0"); } catch { /* already there */ }
   const q = (sql: string) => db.prepare(sql);
   // The owner always exists, approved; its record is never changed through the API.
   q("INSERT OR IGNORE INTO people (workspace_id, id, display_name, email, state, role, created_at) VALUES (?, ?, 'Owner', '', 'approved', 'owner', ?)").run(workspaceId, OWNER_ID, now.toISOString());
-  const row = (r: any): Person => ({ id: r.id, displayName: r.display_name, email: r.email, state: r.state, role: r.role, googleSub: r.google_sub ?? null, createdAt: r.created_at, lastSeenAt: r.last_seen_at ?? null });
+  const row = (r: any): Person => ({ id: r.id, displayName: r.display_name, email: r.email, state: r.state, role: r.role, googleSub: r.google_sub ?? null, createdAt: r.created_at, lastSeenAt: r.last_seen_at ?? null, canSend: r.can_send === 1 });
   return {
     get(id) { const r = q("SELECT * FROM people WHERE workspace_id=? AND id=?").get(workspaceId, id); return r ? row(r) : undefined; },
     bySub(sub) { const r = q("SELECT * FROM people WHERE workspace_id=? AND google_sub=?").get(workspaceId, sub); return r ? row(r) : undefined; },
@@ -59,6 +70,22 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
       if (email !== undefined) q("UPDATE people SET email=? WHERE workspace_id=? AND id=?").run(email, workspaceId, id);
     },
     seen(id, at) { q("UPDATE people SET last_seen_at=? WHERE workspace_id=? AND id=?").run(at.toISOString(), workspaceId, id); },
+    grants(id) {
+      const rows = q("SELECT kind, target_id FROM people_grants WHERE workspace_id=? AND person_id=? ORDER BY target_id").all(workspaceId, id) as { kind: string; target_id: string }[];
+      return { rooms: rows.filter((r) => r.kind === "room").map((r) => r.target_id), agents: rows.filter((r) => r.kind === "agent").map((r) => r.target_id) };
+    },
+    setAccess(id, a) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const n = q("UPDATE people SET role=?, can_send=? WHERE workspace_id=? AND id=? AND role<>'owner'").run(a.role, a.canSend ? 1 : 0, workspaceId, id).changes;
+        if (Number(n) !== 1) { db.exec("ROLLBACK"); return false; }
+        q("DELETE FROM people_grants WHERE workspace_id=? AND person_id=?").run(workspaceId, id);
+        const ins = q("INSERT OR IGNORE INTO people_grants (workspace_id, person_id, kind, target_id) VALUES (?,?,?,?)");
+        for (const r of a.rooms) ins.run(workspaceId, id, "room", r);
+        for (const g of a.agents) ins.run(workspaceId, id, "agent", g);
+        db.exec("COMMIT"); return true;
+      } catch (e) { db.exec("ROLLBACK"); throw e; }
+    },
     close() { db.close(); },
   };
 }
