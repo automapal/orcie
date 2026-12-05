@@ -917,7 +917,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .post-files li.post-file-image a.file-name:hover { text-decoration: underline; }
 @media (max-width: 640px) {
   .post-files .file-card { min-height: 44px; }
-  .post-files li.post-file-image .file-cap a { min-height: 0; min-width: 0; }
+  .post-files li.post-file-image .file-cap a { display: inline-flex; align-items: center; min-height: 44px; }
 }
 
 /* Owner's request: which Orcie is running, at the bottom of the Account menu. */
