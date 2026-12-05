@@ -1076,3 +1076,9 @@ a.vault-site { color: var(--accent); }
   .sidebar .phone-only { display: list-item; list-style: none; }
   .sidebar button.section-extra { opacity: 1; color: var(--side-title, inherit); font-weight: 600; min-height: 44px; padding-left: 38px; text-decoration: underline; text-underline-offset: 3px; }
 }
+
+/* Code blocks: a Copy button in the top-right corner; 44px tap target on a phone. */
+.code-block { position: relative; }
+.code-block pre { margin: 0; overflow-x: auto; }
+.code-copy { position: absolute; top: 4px; right: 4px; font-size: 12px; padding: 2px 8px; opacity: .85; }
+@media (max-width: 600px) { .code-copy { min-height: 44px; min-width: 44px; } }
