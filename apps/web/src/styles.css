@@ -783,6 +783,8 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
   .back { display: inline-flex; align-items: center; justify-content: center; margin-left: -10px; padding: 0 0 3px; font-size: 28px; }
   .org-title { display: flex; align-items: center; gap: 2px; }
   .edit-profile { display: inline-flex; align-items: center; justify-content: center; }
+  /* The footer has up to nine 44 px tools (eight, plus the Needs you bell when requests are on): two even rows, never clipped. */
+  .sidebar-tools { display: grid; grid-template-columns: repeat(5, minmax(44px, 1fr)); justify-items: center; row-gap: 2px; }
   /* Org chart: the card fits its row, so a long name ends in an ellipsis (the full name is still the button's text for screen
      readers, and opens in full in the DM) and Edit and ⋯ stay on the card's row inside the chart. */
   .onode-card { display: flex; max-width: 100%; min-width: 0; }
