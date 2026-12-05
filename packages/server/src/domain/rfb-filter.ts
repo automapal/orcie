@@ -8,6 +8,29 @@ export class RfbRefused extends Error {}
 
 const CUT_MAX = 256 * 1024;
 
+/**
+ * Encodings the page may not ask for, so the sidecar never sends a frame the page would have to draw from a data: URL, which our
+ * CSP (img-src 'self') blocks (QA on #64 at 25287b2). noVNC draws Tight JPEG and TightPNG rects through img.src = "data:...".
+ * Without a JPEG quality level, Tight sends no JPEG (RFC 6143 7.7.6; libvncserver's tight encoder), so Tight itself stays.
+ * - TightPNG (-260);
+ * - JPEG quality level 0-9 (-32..-23), fine-grained quality (-512..-412) and chroma subsampling (-768..-763).
+ */
+export function refusedEncoding(e: number): boolean {
+  return e === -260 || (e >= -32 && e <= -23) || (e >= -512 && e <= -412) || (e >= -768 && e <= -763);
+}
+
+/** SetEncodings without the refused encodings; the same buffer when there is nothing to drop. */
+function filterEncodings(msg: Buffer): Buffer {
+  const n = msg.readUInt16BE(2);
+  const keep: number[] = [];
+  for (let i = 0; i < n; i++) { const e = msg.readInt32BE(4 + 4 * i); if (!refusedEncoding(e)) keep.push(e); }
+  if (keep.length === n) return msg;
+  const out = Buffer.alloc(4 + 4 * keep.length);
+  out[0] = 2; out.writeUInt16BE(keep.length, 2);
+  keep.forEach((e, i) => out.writeInt32BE(e, 4 + 4 * i));
+  return out;
+}
+
 export class RfbClientFilter {
   private buf: Buffer = Buffer.alloc(0);
   private stage: "version" | "security" | "init" | "messages" = "version";
@@ -49,7 +72,8 @@ export class RfbClientFilter {
       if (b.length < 1) break;
       const len = this.messageLength(b);
       if (len === undefined || b.length < len) break;
-      const msg = b.subarray(0, len);
+      const raw = b.subarray(0, len);
+      const msg = raw[0] === 2 ? filterEncodings(raw) : raw;
       this.buf = b.subarray(len);
       const input = msg[0] === 4 || msg[0] === 5 || msg[0] === 6;
       if (!input || this.inputAllowed()) {

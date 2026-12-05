@@ -1,0 +1,1 @@
+- 2026-12-05, `automapal-backend-dev`: `rfb-filter.ts` drops TightPNG and the JPEG quality, fine-quality and subsampling pseudo-encodings from the page's SetEncodings, so the sidecar never sends a frame noVNC would draw from a `data:` URL (QA on #64 at `25287b2`). Encoding numbers from RFC 6143 §7.7 and the RFB community registry. Own work, no old code.
