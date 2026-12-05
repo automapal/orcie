@@ -6,9 +6,9 @@ t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 A=$(printf 'a%.0s' $(seq 40)); B=$(printf 'b%.0s' $(seq 40))
 put() { printf 'noise\n%s\n' "$2" > "$t/$1"; }
 fails=0
-expect() { # expect <0|1> <name> <args...>
+expect() { # expect <exit code> <name> <args...>; any refusal other than 3 counts as 1
   local want="$1" name="$2"; shift 2
-  tools/check-pass-lines.sh "$@" >/dev/null 2>&1; local got=$?; [ "$got" -ne 0 ] && got=1
+  tools/check-pass-lines.sh "$@" >/dev/null 2>&1; local got=$?; [ "$got" -ne 0 ] && [ "$got" -ne 3 ] && got=1
   [ "$got" = "$want" ] || { echo "check-pass-lines test FAILED: $name (want $want, got $got)"; fails=1; }
 }
 D="(aarch64: decoy, hook-test, codex-gate, codex-image, release-package)"
@@ -30,5 +30,8 @@ expect 1 "local line without e2e" "$A" "$t/noe2e" "$t/dockerA"
 expect 1 "local line from a base" "$A" "$t/frombase" "$t/dockerA"
 expect 1 "local line for another commit" "$B" "$t/flagged" "$t/dockerB"
 expect 1 "short commit id" "${A:0:7}" "$t/flagged" "$t/dockerA"
-[ "$fails" = 0 ] && echo "check-pass-lines: 10 cases passed"
+expect 3 "flagged local line, no docker log given: not accepted alone" "$A" "$t/flagged"
+expect 0 "full e2e line, no docker log given" "$A" "$t/full"
+expect 1 "line without e2e, no docker log given" "$A" "$t/noe2e"
+[ "$fails" = 0 ] && echo "check-pass-lines: 13 cases passed"
 exit "$fails"

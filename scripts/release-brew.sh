@@ -49,7 +49,9 @@ if [ ! -x "$work/check/tools/local-ci.sh" ]; then git worktree remove --force "$
 # says "decoy in docker" and counts only with the docker line for the same commit (tools/check-pass-lines.sh).
 ( cd "$work/check" && ORCIE_CI_E2E=1 ORCIE_CI_DECOY_IN_DOCKER=1 ORCIE_PORT=18188 ORCIE_EXTERNAL_PORT=17891 ORCIE_PEER_PORT=17893 tools/local-ci.sh ) > "$work/local-ci.log" 2>&1 || true
 git worktree remove --force "$work/check"
-if ! tools/check-pass-lines.sh "$sha" "$work/local-ci.log" >/dev/null; then
+# The first check only decides whether to go on: 0, or 3 for a flagged line that still needs the docker line below.
+rc=0; tools/check-pass-lines.sh "$sha" "$work/local-ci.log" >/dev/null || rc=$?
+if [ "$rc" != 0 ] && [ "$rc" != 3 ]; then
   echo "$short: local CI did not pass; not releasing. Last lines:"; tail -15 "$work/local-ci.log" | sed 's/^/  /'; exit 1
 fi
 tools/local-ci-docker.sh "$sha" > "$work/docker-ci.log" 2>&1 || true
