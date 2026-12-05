@@ -82,6 +82,9 @@ test.describe("B2 sidecar: container, listeners and egress (real Docker)", () =>
       expect((hc.SecurityOpt ?? []).join(" ")).toMatch(/no-new-privileges/);
       expect((hc.SecurityOpt ?? []).join(" ")).toMatch(/seccomp=/);
       expect((hc.SecurityOpt ?? []).join(" ")).not.toMatch(/unconfined/);
+      // D58: started under the orcie-browser profile, and (D58(d)) actually running under it, read inside the sidecar.
+      expect(hc.SecurityOpt ?? []).toContain("apparmor=orcie-browser");
+      expect(docker("exec", id, "cat", "/proc/1/attr/current")?.replace(/\0?\n?$/, "")).toBe("orcie-browser (enforce)");
       expect(hc.Memory).toBeGreaterThan(0);
       expect(hc.PidsLimit).toBeGreaterThan(0);
       expect(Object.keys(hc.PortBindings ?? {})).toEqual([]);

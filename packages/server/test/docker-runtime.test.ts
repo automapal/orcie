@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { BROWSER_LABEL, containerName, createDockerRuntime, ENV_LABEL, envLabel, loadEnvLabelKey, LOG_LIMIT, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
+import { BROWSER_APPARMOR_CURRENT, BROWSER_LABEL, containerName, createDockerRuntime, ENV_LABEL, envLabel, loadEnvLabelKey, LOG_LIMIT, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import type { ContainerSpec } from "../src/ports.js";
 
@@ -94,6 +94,7 @@ describe("docker runtime", () => {
       if (a[0] === "image") return { code: 0, stdout: a.at(-1) === "orcie-browser:1" ? "sha256:bbb\n" : "sha256:aaa\n", stderr: "" };
       if (a[0] === "network" || a[0] === "volume") return { code: a[1] === "inspect" ? 1 : 0, stdout: "", stderr: "" };
       if (a[0] === "run" && a.includes("orcie-browser:1")) sidecar.running = true;
+      if (a[0] === "exec" && a.at(-1) === "/proc/1/attr/current") return { code: 0, stdout: `${BROWSER_APPARMOR_CURRENT}\n`, stderr: "" };
       return { code: 0, stdout: "", stderr: "" };
     };
     const rt = createDockerRuntime({ workspaceId: "default", exec });
@@ -111,6 +112,7 @@ describe("docker runtime", () => {
     const sc = runs.find((c) => c.includes("orcie-browser:1") && !c.includes("/app/src/egress.mjs"))!, agent = runs.find((c) => c.includes("orcie-agent:1"))!;
     for (const r of [eg, sc, agent]) expect(r.join(" ")).toContain(LOG_LIMIT.join(" ")); // every container we start has a capped log
     expect(sc.filter((x, i) => sc[i - 1] === "--env")).toEqual(["ORCIE_EGRESS=orcie-egress:3128"]); // and nothing of the agent's
+    expect(sc).toEqual(expect.arrayContaining(["--security-opt", "apparmor=orcie-browser"])); // D58
     expect(sc).toEqual(expect.arrayContaining(["--cap-drop", "ALL", "no-new-privileges", "seccomp=/opt/orcie/packages/browser/seccomp/chromium.json", "--read-only", "--network", `${base}-browser-net`, "--memory-swap", "2048m"]));
     expect(sc).not.toContain("--env-file");
     expect(sc).not.toContain("--publish");
@@ -271,7 +273,7 @@ describe("docker runtime: containers are ours only by label (D34)", () => {
   it("live view (B3): docker exec -i into its own running sidecar only, running vncpipe; nothing for a foreign or stopped one", async () => {
     const argvs: string[][] = [];
     const fakeSpawn = (argv: readonly string[]) => { argvs.push([...argv]); return { stdin: new PassThrough(), stdout: new PassThrough(), kill: () => undefined, on: () => undefined }; };
-    const mk = (labels: Record<string, string>, running: boolean) => createDockerRuntime({ workspaceId: "default", spawn: fakeSpawn as never, exec: script([(a) => (a[0] === "container" && a[1] === "inspect" ? { code: 0, stdout: inspectJson(running, "sha256:aaa", labels) } : { code: 0 })]).exec });
+    const mk = (labels: Record<string, string>, running: boolean) => createDockerRuntime({ workspaceId: "default", spawn: fakeSpawn as never, exec: script([(a) => (a[0] === "container" && a[1] === "inspect" ? { code: 0, stdout: inspectJson(running, "sha256:aaa", labels) } : a.at(-1) === "/proc/1/attr/current" ? { code: 0, stdout: `${BROWSER_APPARMOR_CURRENT}\n` } : { code: 0 })]).exec });
     expect(await mk({ [WORKSPACE_LABEL]: "default" }, true).browserLive!("alice")).toBeDefined();
     expect(argvs).toEqual([["exec", "-i", "automapal-orcie-default-alice-browser", "node", "/app/src/vncpipe.mjs"]]);
     expect(await mk({ [WORKSPACE_LABEL]: "other" }, true).browserLive!("alice")).toBeUndefined();
@@ -385,5 +387,86 @@ describe("D48: moving this install's containers out of the old shared namespace"
       for (const k of Object.keys(containers)) delete containers[k];
       Object.assign(containers, saved); rmSync(base, { recursive: true, force: true });
     }
+  });
+});
+
+// D58(d), QA's fail-closed rule: Docker accepting `--security-opt apparmor=orcie-browser` proves nothing (a docker-in-docker
+// engine starts the sidecar `unconfined` with no error), so the sidecar's own /proc/1/attr/current must read exactly
+// `orcie-browser (enforce)`. Anything else: the sidecar is removed, the start fails with wrong_profile, and no view or command
+// reaches it.
+describe("browser sidecar AppArmor check (D58(d))", () => {
+  const browser = { image: "orcie-browser:1", storageDir: "/srv/browser/alice", seccompProfile: "/opt/x/chromium.json" };
+  const sc = `${containerName("default", "alice")}-browser`;
+  /** A Docker whose sidecar reads `profile` (or whose exec fails when undefined); `existing` is a sidecar already running. */
+  function engine(profile: (n: number) => string | undefined, existing?: { id: string }) {
+    const calls: string[][] = [];
+    let sidecar: { id: string } | undefined = existing, made = 0, reads = 0;
+    const exec: Exec = async (a) => {
+      calls.push([...a]);
+      const out = (stdout = "", code = 0) => ({ code, stdout, stderr: "" });
+      if (a[0] === "container" && a[1] === "inspect") {
+        if (String(a.at(-1)).endsWith("-browser")) return sidecar ? out(JSON.stringify({ ...JSON.parse(inspectJson(true, "sha256:bbb")), Id: sidecar.id })) : out("", 1);
+        return out(inspectJson(true, "sha256:aaa"));
+      }
+      if (a[0] === "image") return out(a.at(-1) === "orcie-browser:1" ? "sha256:bbb\n" : "sha256:aaa\n");
+      if (a[0] === "network") return a[1] === "inspect" ? out(`true default\n`) : out();
+      if (a[0] === "volume") return out();
+      if (a[0] === "run" && a.includes("orcie-browser:1") && !a.includes("/app/src/egress.mjs")) { sidecar = { id: `c${++made}` }; return out(); }
+      if (a[0] === "rm" && a.at(-1) === sc) { sidecar = undefined; return out(); }
+      if (a[0] === "exec" && a.at(-1) === "/proc/1/attr/current") { const p = profile(reads++); return p === undefined ? out("", 1) : out(p); }
+      return out();
+    };
+    return { exec, calls };
+  }
+  const runs = (calls: string[][]) => calls.filter((c) => c[0] === "run" && !c.includes("/app/src/egress.mjs"));
+
+  it("refuses to start the browser, removes the sidecar, and starts no agent container when the profile isn't orcie-browser (enforce)", async () => {
+    for (const bad of ["unconfined\n", "docker-default (enforce)\n", "orcie-browser (complain)\n", "orcie-browser (enforce) extra\n", " orcie-browser (enforce)\n", "", undefined]) {
+      const e = engine(() => bad);
+      const err = await createDockerRuntime({ workspaceId: "default", exec: e.exec }).ensure({ ...spec, browser }).then(() => undefined, (x: unknown) => x);
+      expect(err, JSON.stringify(bad)).toMatchObject({ code: "wrong_profile" });
+      expect(String((err as Error).message)).not.toContain("unconfined"); // nothing the sidecar wrote goes into the error
+      const r = runs(e.calls);
+      expect(r.map((c) => c.at(-1))).toEqual(["orcie-browser:1"]); // the sidecar only; the agent's container is not started
+      expect(r[0]).toEqual(expect.arrayContaining(["--security-opt", "apparmor=orcie-browser"]));
+      expect(e.calls).toContainEqual(["rm", "--force", sc]); // no Chromium left running unconfined
+      expect(e.calls.findIndex((c) => c[0] === "rm" && c.at(-1) === sc)).toBeGreaterThan(e.calls.indexOf(r[0]!));
+    }
+  });
+  it("starts the browser when the profile reads exactly orcie-browser (enforce), with or without a trailing NUL", async () => {
+    for (const ok of [`${BROWSER_APPARMOR_CURRENT}\n`, `${BROWSER_APPARMOR_CURRENT}\0\n`, BROWSER_APPARMOR_CURRENT]) {
+      const e = engine(() => ok);
+      await createDockerRuntime({ workspaceId: "default", exec: e.exec }).ensure({ ...spec, browser });
+      expect(runs(e.calls).map((c) => c.at(-1))).toEqual(["orcie-browser:1", "orcie-agent:1"]);
+      expect(e.calls.some((c) => c[0] === "rm" && c.at(-1) === sc)).toBe(false);
+    }
+  });
+  it("recreates a running sidecar that isn't under the profile (one from before D58), and checks the new one", async () => {
+    const e = engine((n) => (n === 0 ? "docker-default (enforce)\n" : `${BROWSER_APPARMOR_CURRENT}\n`), { id: "old" });
+    await createDockerRuntime({ workspaceId: "default", exec: e.exec }).ensure({ ...spec, browser });
+    expect(e.calls).toContainEqual(["rm", "--force", sc]);
+    expect(runs(e.calls)[0]).toEqual(expect.arrayContaining(["apparmor=orcie-browser"]));
+    expect(e.calls.filter((c) => c[0] === "exec")).toHaveLength(2);
+  });
+  it("the live view and control commands refuse a sidecar that reports unconfined, and never reach it", async () => {
+    const argvs: string[][] = [];
+    const fakeSpawn = (argv: readonly string[]) => { argvs.push([...argv]); return { stdin: new PassThrough(), stdout: new PassThrough(), kill: () => undefined, on: () => undefined }; };
+    const e = engine(() => "unconfined\n", { id: "c9" });
+    const rt = createDockerRuntime({ workspaceId: "default", exec: e.exec, spawn: fakeSpawn as never });
+    expect(await rt.browserLive!("alice")).toBeUndefined();
+    expect(await rt.browserControl!("alice", { cmd: "state" })).toBeUndefined();
+    expect(argvs).toEqual([]);
+    expect(e.calls.filter((c) => c[0] === "exec").map((c) => c.at(-1))).toEqual(["/proc/1/attr/current", "/proc/1/attr/current"]);
+  });
+  it("reads a confined sidecar's profile once per container id, not at every view or command", async () => {
+    const argvs: string[][] = [];
+    const fakeSpawn = (argv: readonly string[]) => { argvs.push([...argv]); return { stdin: new PassThrough(), stdout: new PassThrough(), kill: () => undefined, on: () => undefined }; };
+    const e = engine(() => `${BROWSER_APPARMOR_CURRENT}\n`, { id: "c9" });
+    const rt = createDockerRuntime({ workspaceId: "default", exec: e.exec, spawn: fakeSpawn as never });
+    expect(await rt.browserLive!("alice")).toBeDefined();
+    await rt.browserControl!("alice", { cmd: "state" });
+    await rt.browserLive!("alice");
+    expect(e.calls.filter((c) => c.at(-1) === "/proc/1/attr/current")).toHaveLength(1);
+    expect(argvs).toHaveLength(2);
   });
 });

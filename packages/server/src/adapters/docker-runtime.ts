@@ -71,6 +71,20 @@ export function envLabel(key: Buffer, imageId: string, env: Readonly<Record<stri
 const BROWSER_PIDS_LIMIT = 512; // Chromium runs a process per tab and per helper
 /** The egress proxy's name on each sidecar's network. */
 const EGRESS_ALIAS = "orcie-egress";
+/** D58: the AppArmor profile the browser sidecar runs under (`packages/browser/apparmor/orcie-browser`, loaded once by the owner). */
+export const BROWSER_APPARMOR = "orcie-browser";
+/**
+ * D58(d): what `/proc/1/attr/current` in the sidecar must read, exactly. A Docker engine can drop `--security-opt apparmor=`
+ * silently (docker-in-docker starts it `unconfined`), so Docker accepting the flag proves nothing; anything else is `wrong_profile`.
+ */
+export const BROWSER_APPARMOR_CURRENT = `${BROWSER_APPARMOR} (enforce)`;
+/** D58(d): the browser sidecar is not under its AppArmor profile; the sidecar is removed and the browser and its view stay off. */
+export class WrongProfileError extends Error {
+  readonly code = "wrong_profile";
+  constructor() {
+    super(`wrong_profile: the browser sidecar is not running under the ${BROWSER_APPARMOR} AppArmor profile, so the browser stays off; load the profile (docs/design/agent-browser.md, D58)`);
+  }
+}
 
 /** `envKey`: the ENV_LABEL key, kept across restarts by main.ts; without it a random key for this runtime's lifetime (every container is recreated once). */
 export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; spawn?: Spawn; envKey?: Buffer }): ContainerRuntime {
@@ -95,7 +109,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
   };
 
   type Inspected = {
-    State?: { Running?: boolean }; Config?: { Image?: string; Labels?: Record<string, string> | null }; Image?: string;
+    Id?: string; State?: { Running?: boolean }; Config?: { Image?: string; Labels?: Record<string, string> | null }; Image?: string;
     NetworkSettings?: { Ports?: Record<string, Array<{ HostIp?: string; HostPort?: string }> | null> };
   };
   /** The container with this agent's name: ours (labelled for this workspace), foreign (same name, not ours) or absent. */
@@ -132,6 +146,20 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
   }
 
   /**
+   * D58(d): sidecar container ids whose profile read `orcie-browser (enforce)`. A running container's profile can't change, so
+   * each container is read once; a new container (another id) is read again.
+   */
+  const profileOk = new Set<string>();
+  /** Reads the sidecar's profile inside it. True only for exactly BROWSER_APPARMOR_CURRENT; an error or a timeout is false. */
+  async function sidecarConfined(name: string, id: string | undefined): Promise<boolean> {
+    if (id && profileOk.has(id)) return true;
+    const r = await exec(["exec", name, "cat", "/proc/1/attr/current"], undefined, 10_000);
+    // The kernel ends the value with a newline (and some with a NUL); nothing else is trimmed.
+    const ok = r.code === 0 && r.stdout.replace(/\0?\n?$/, "") === BROWSER_APPARMOR_CURRENT;
+    if (ok && id) profileOk.add(id);
+    return ok;
+  }
+  /**
    * The agent's browser sidecar (agent-browser B2): Chromium with its own sandbox (the shipped seccomp profile allows its
    * namespaces; capabilities stay dropped), on a network of its own where it can reach no other container, with only the
    * browser storage and the socket volume mounted. No environment from the agent, so no token of the agent's.
@@ -146,7 +174,9 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     if (l.kind === "foreign") throw new Error("container runtime refused: a container with this name is not ours (D34)");
     const want = await exec(["image", "inspect", "--format", "{{.Id}}", b.image]);
     if (want.code !== 0) throw new Error("browser image not found; run setup again to build it");
-    if (l.kind === "ours" && l.j.State?.Running === true && l.j.Image === want.stdout.trim()) return;
+    // A running sidecar is reused only if it is under its profile (D58(d)); one from before the profile, or one an engine
+    // started unconfined, is recreated below and read again.
+    if (l.kind === "ours" && l.j.State?.Running === true && l.j.Image === want.stdout.trim() && await sidecarConfined(sc, l.j.Id)) return;
     if (l.kind === "ours") await must(["rm", "--force", sc]);
     // The sidecar's network is --internal: no route out at all. Only the egress proxy container joins it, so the sidecar
     // reaches nothing but that proxy, and no other container (QA on 6709669). A network from before (not internal) is replaced.
@@ -163,12 +193,19 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       "run", "--detach", "--init", ...LOG_LIMIT, "--name", sc, "--label", label, "--label", `${BROWSER_LABEL}=sidecar`, "--network", net,
       "--env", `ORCIE_EGRESS=${EGRESS_ALIAS}:3128`,
       "--user", user, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--security-opt", `seccomp=${b.seccompProfile}`,
+      "--security-opt", `apparmor=${BROWSER_APPARMOR}`,
       "--cpus", cpus, "--memory", "2048m", "--memory-swap", "2048m", "--pids-limit", String(BROWSER_PIDS_LIMIT),
       "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=512m", "--shm-size", "1g",
       "--mount", `type=volume,src=${vol},dst=/sock`, "--mount", `type=bind,src=${b.storageDir},dst=/browser`,
       "--restart", "unless-stopped",
       "--", b.image,
     ]);
+    // D58(d): fail closed. Not under the profile: the sidecar goes at once (no Chromium runs unconfined) and the start fails.
+    const started = await lookup(spec.agentId, "-browser");
+    if (!(started.kind === "ours" && await sidecarConfined(sc, started.j.Id))) {
+      await exec(["rm", "--force", sc]);
+      throw new WrongProfileError();
+    }
   }
   /**
    * The browsers' egress proxy: one hardened container per workspace on the default bridge, joined to every sidecar's internal
@@ -353,6 +390,8 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     async browserLive(agentId): Promise<BrowserLiveStream | undefined> {
       const l = await lookup(agentId, "-browser");
       if (l.kind !== "ours" || l.j.State?.Running !== true) return undefined;
+      // D58(d): no view of a sidecar that isn't under its profile.
+      if (!await sidecarConfined(`${nameOf(agentId)}-browser`, l.j.Id)) return undefined;
       const p = (opts.spawn ?? cliSpawn)(["exec", "-i", `${nameOf(agentId)}-browser`, "node", "/app/src/vncpipe.mjs"]);
       let ended = false;
       const ends: Array<() => void> = [];
@@ -368,7 +407,10 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       };
     },
     async browserControl(agentId, command, timeoutMs = 20_000) {
-      if ((await lookup(agentId, "-browser")).kind !== "ours") return undefined;
+      const l = await lookup(agentId, "-browser");
+      if (l.kind !== "ours") return undefined;
+      // D58(d): no command reaches a sidecar that isn't under its profile.
+      if (!await sidecarConfined(`${nameOf(agentId)}-browser`, l.j.Id)) return undefined;
       const r = await exec(["exec", "-i", `${nameOf(agentId)}-browser`, "node", "/app/src/ctl.mjs"], `${JSON.stringify(command)}\n`, timeoutMs);
       try { const j = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? ""); return typeof j === "object" && j !== null ? j as Record<string, unknown> : undefined; } catch { return undefined; }
     },
