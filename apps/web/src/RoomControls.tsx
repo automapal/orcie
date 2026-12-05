@@ -5,6 +5,9 @@ import { ROOM_TITLE_MAX, type AgentStatus } from "./contract";
 
 export interface RoomAgent { readonly id: string; readonly name: string; readonly status: AgentStatus | string; readonly role?: string | undefined }
 export type ReplyMode = "parallel" | "sequential";
+/** Spec 01.4: rooms are always parallel. The sequential mode (U2) stays built but hidden until the owner decides; a room that is
+ * already sequential still shows the choice, so the owner can move it back to parallel. */
+export const SEQUENTIAL_ROOMS = false;
 
 function roomErrorText(e: unknown): string {
   if (e instanceof ApiError) {
@@ -61,7 +64,7 @@ export function RoomControls({ title, memberIds, agents, replyMode = "parallel",
 
   return (
     <div className="room-controls">
-      {!archived ? (
+      {!archived && (SEQUENTIAL_ROOMS || replyMode === "sequential") ? (
         <div className="seg" role="radiogroup" aria-label="How agents reply" title="How agents reply when a message is posted">
           {(["parallel", "sequential"] as const).map((m) => (
             <button key={m} type="button" role="radio" aria-checked={replyMode === m} data-testid={`reply-seg-${m}`} disabled={busy !== undefined}
@@ -100,7 +103,7 @@ export function RoomControls({ title, memberIds, agents, replyMode = "parallel",
                 </span>
               </label>
             </form>
-            <fieldset className="pop-label">
+            {SEQUENTIAL_ROOMS || replyMode === "sequential" ? <fieldset className="pop-label">
               <legend>Replies</legend>
               {(["parallel", "sequential"] as const).map((m) => (
                 <label key={m} className="pop-row">
@@ -109,7 +112,7 @@ export function RoomControls({ title, memberIds, agents, replyMode = "parallel",
                   <span>{m === "parallel" ? "All agents reply at once" : "One at a time, each sees the earlier replies"}</span>
                 </label>
               ))}
-            </fieldset>
+            </fieldset> : null}
             <button type="button" className={archived ? "pop-action" : "pop-action danger"} data-testid="room-archive" disabled={busy !== undefined}
               onClick={() => void run("archive", () => onUpdate({ archived: !archived }))}>
               {archived ? "Unarchive this room" : "Archive this room"}

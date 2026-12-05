@@ -54,7 +54,7 @@ The web app keeps these `data-testid` values stable; acceptance and browser test
 - Pause all and autonomy (U8): `pause-all`, `paused-tag`, `pause-banner`, `resume-all`, `pause-error`, `autonomy-off`, `autonomy-supervised`, `autonomy-autonomous`.
 - Tool calls (U11 activity): `audit-tab-changes`, `audit-tab-calls`, `activity-feed`, `activity-agent`, `activity-row`, `activity-state`, `activity-conversation`, `activity-more`, `activity-error`, `activity-empty`.
 - Sidebar (L1): `hire-top` (the + Hire button at the top). The footer tools keep their ids as icon buttons named by `aria-label`.
-- Headers (L2): `header-restart`, `agent-model`, `reply-seg-parallel`, `reply-seg-sequential`.
+- Headers (L2): `header-restart`, `agent-model`, `reply-seg-parallel`, `reply-seg-sequential` (the reply-mode choice shows only in a room that is already sequential: spec 01.4 keeps rooms parallel, so the sequential mode is hidden until the owner decides).
 - Tool calls under a reply (L3): `tool-calls`, `tool-call`.
 - Hire wizard: `hire-form`, `hire-name`, `hire-name-error`, `hire-role`, `hire-purpose`, `hire-team`, `hire-manager`, `hire-size`, `hire-web`, `hire-notes`, `hire-submit`, `hire-skip`, `hire-cancel`.
 - Every owner page's header has `back` (shown on phones, where the sidebar is hidden).
