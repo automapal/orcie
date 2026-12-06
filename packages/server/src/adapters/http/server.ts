@@ -134,7 +134,7 @@ export interface ServerOptions {
   readonly publicHost?: string;
   readonly publicPort?: number;
   /**
-   * C1: the relay this instance's tunnel goes to once the cloud confirms its name (`{name}.orcie.automapal.com`). Without it,
+   * C1: the relay this instance's tunnel goes to once the cloud confirms its name (`{name}.user.orcie.automapal.com`). Without it,
    * a name can be claimed but no tunnel opens. Off with a fixed ORCIE_PUBLIC_HOST (L2.5).
    */
   readonly relay?: { readonly url: string; readonly tunnelHost?: string; readonly ca?: string | Buffer };
@@ -542,8 +542,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const wiring = cloudWiring(opts);
   const testCloud = wiring.root === "test" ? createInProcessCloud(() => Math.floor(clock.now().getTime() / 1000)) : undefined;
   // Otherwise the real cloud, checked against the root key pinned in this release (never fetched, no override).
+  const peerId = loadPeerIdentity(opts.dataDir);
   const cloud: CloudSignIn = opts.cloudSignIn ?? (() => {
-    const id = loadPeerIdentity(opts.dataDir);
+    const id = peerId;
     return createCloudSignIn({
       store: cloudStore, root: testCloud ? testCloud.cloud.rootPublic : pinnedCloudRoot(), instanceKey: createPrivateKey(id.keyPem), instancePublic: id.publicKey,
       nowS: () => Math.floor(clock.now().getTime() / 1000), nowMs: () => clock.now().getTime(), ...(testCloud ? { fetch: testCloud.fetch, base: testCloud.base } : {}),
@@ -553,6 +554,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const viaCloud = () => cloud?.available() === true;
   /** C1: the relay the tunnel connects to (RELAY_URL on an install, see cloudWiring). */
   const relay = wiring.relay;
+  const peerKeyPrefix = peerId.publicKey.toString("base64url").slice(0, 8);
   /** C1's part of GET /api/cloud, and its shutdown; both set once the listeners are up. */
   let c1View: () => Record<string, unknown> = () => ({ nameState: "none", tunnel: "off" });
   let c1Stop = () => {};
@@ -1625,6 +1627,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         }
         case "GET /api/cloud": return send(res, 200, {
           offered: cloud !== undefined, registered: cloud?.instanceId() !== undefined, signInReady: viaCloud(),
+          // The first 8 characters of this instance's public key (base64url), as the cloud's approve page shows them.
+          keyPrefix: peerKeyPrefix,
           ...(cloud?.instanceId() ? { instanceId: cloud.instanceId() } : {}),
           ...(cloudPending && cloudPending.until > clock.now().getTime() ? { approveUrl: cloudPending.approveUrl } : {}),
           ...c1View(),

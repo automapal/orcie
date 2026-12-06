@@ -12,7 +12,7 @@ import { openSqliteCloud } from "../src/adapters/sqlite-cloud.js";
 import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
 import { base32Decode, codeAt } from "../src/domain/totp.js";
 
-const DOMAIN = "orcie.automapal.com";
+const DOMAIN = "user.orcie.automapal.com";
 let dir = "", srv: RunningServer | undefined, relay: Relay | undefined, relayPort = 0, cloudDown = false;
 afterEach(async () => { await srv?.stop(); srv = undefined; relay?.close(); relay = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; cloudDown = false; });
 const until = async (f: () => Promise<boolean> | boolean, ms = 8000) => { const t = Date.now(); while (!(await f())) { if (Date.now() - t > ms) throw new Error("timed out"); await new Promise((r) => setTimeout(r, 25)); } };
@@ -27,10 +27,10 @@ async function boot(keepDir = false) {
       const key = r ? rawKey(r.publicKey) : undefined;
       return r && key && !r.revoked ? { kind: "ok", rec: { name, instanceId: r.instanceId, publicKey: key, revoked: false } } : { kind: "unknown" };
     }, forget: () => undefined, cached: () => true, allowNew: () => true };
-    relay = createRelay({ tunnelHost: `relay.${DOMAIN}`, lookups, cap: new TrafficCap({ file: join(mkdtempSync(join(tmpdir(), "c1-cap-")), "cap.json"), readIface: () => undefined }), domain: DOMAIN, log: () => undefined, recheckMs: 100 });
+    relay = createRelay({ tunnelHost: "relay.orcie.automapal.com", lookups, cap: new TrafficCap({ file: join(mkdtempSync(join(tmpdir(), "c1-cap-")), "cap.json"), readIface: () => undefined }), domain: DOMAIN, log: () => undefined, recheckMs: 100 });
     relayPort = await new Promise<number>((r) => (relay!.server as Server).listen(0, "127.0.0.1", () => r((relay!.server.address() as { port: number }).port)));
   }
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, relay: { url: `http://127.0.0.1:${relayPort}`, tunnelHost: `relay.${DOMAIN}` } });
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, relay: { url: `http://127.0.0.1:${relayPort}`, tunnelHost: "relay.orcie.automapal.com" } });
 }
 /** Through the relay, as a visitor's browser would come (Origin set for writes, as browsers do). */
 function via(name: string, method: string, path: string, o: { cookie?: string; body?: string; csrf?: string } = {}) {

@@ -16,7 +16,7 @@ import { makeCloud, rawX, TEST_NOW } from "./helpers.js";
 
 const CLIENT_ID = "client-123.apps.googleusercontent.com";
 const SECRET = "google-secret-never-shown";
-const PUBLIC = "https://steven.orcie.automapal.com";
+const PUBLIC = "https://steven.user.orcie.automapal.com";
 const CALLBACK = `${PUBLIC}/api/auth/cloud/callback`;
 
 const freePort = (): Promise<number> => new Promise((ok) => {
@@ -88,7 +88,7 @@ describe("C0 confirmation page in a real browser", () => {
     const w = await world();
     try {
       const { ctx, page, reached, blocked } = await open(w);
-      expect(await page.textContent("body")).toContain("https://steven.orcie.automapal.com");
+      expect(await page.textContent("body")).toContain("https://steven.user.orcie.automapal.com");
       await page.getByRole("button", { name: "Sign in" }).click();
       await expect.poll(() => reached.length, { timeout: 10_000 }).toBe(1);
       const at = new URL(reached[0]!);
