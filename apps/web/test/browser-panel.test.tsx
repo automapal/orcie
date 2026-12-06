@@ -1,9 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { BrowserPanel, type BrowserPanelProps } from "../src/browser/BrowserPanel";
+import { BrowserPanel, DOWN_RETRY_MS, type BrowserPanelProps } from "../src/browser/BrowserPanel";
 import type { LiveDeps } from "../src/browser/live";
 import { Api, ApiError } from "../src/api";
-import type { BrowserState, BrowserView } from "../src/contract";
+import { BROWSER_LIMITS, type BrowserState, type BrowserView } from "../src/contract";
 
 // B3: the owner's browser panel. The live view is faked here (browser-live.test.ts covers it); these check what the owner sees
 // and which calls go out, in which order.
@@ -119,6 +119,21 @@ describe("BrowserPanel (B3)", () => {
     expect(log).toEqual(["restart"]);
     expect(screen.queryByTestId("browser-head-restart")).toBeNull();
     expect(screen.queryByTestId("browser-error")).toBeNull();
+  });
+
+  it("while the browser is down, screenshots are asked for every 15 s instead of every few seconds", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const noLive: LiveDeps = { loadRfb: () => Promise.reject(new Error("no")), openSocket: () => { throw new Error("unused"); } };
+      setup({ liveDeps: noLive }, view(), new ApiError(503, "browser_down"));
+      await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Browser not running"));
+      const src = () => screen.getByTestId("browser-shot").getAttribute("src");
+      const first = await waitFor(() => src());
+      act(() => { vi.advanceTimersByTime(BROWSER_LIMITS.screenshotEveryMs + 100); });
+      expect(src()).toBe(first);
+      act(() => { vi.advanceTimersByTime(DOWN_RETRY_MS); });
+      expect(src()).not.toBe(first);
+    } finally { vi.useRealTimers(); }
   });
 
   it("a browser that is off says so in the head, with no Restart there", async () => {
