@@ -110,4 +110,31 @@ describe("C1 owner lookup", () => {
     expect(n).toBe(2);
     expect((await u.get("ann")).kind).toBe("unreachable");
   });
+  it("401 relay_auth is unreachable (never unknown), logged at most once a minute", async () => {
+    let t = 1_800_000_000_000; const lines: Record<string, unknown>[] = [];
+    const l = createLookups({ cloud: "https://c", key: relay.privateKey, nowMs: () => t, log: (x) => lines.push(x), fetch: (async () => ok({ error: "relay_auth" }, 401)) as unknown as typeof fetch });
+    expect((await l.get("ann")).kind).toBe("unreachable");
+    expect((await l.get("bob")).kind).toBe("unreachable");
+    expect(lines).toEqual([expect.objectContaining({ ev: "relay_auth" })]);
+    t += 60_000; await l.get("ann");
+    expect(lines).toHaveLength(2);
+  });
+  it("the cache is capped (least recently used out first) and keeps not-found answers too", async () => {
+    let n = 0;
+    const l = createLookups({ cloud: "https://c", key: relay.privateKey, maxEntries: 3, fetch: (async (url: string) => { n++; return url.endsWith("/nobody") ? ok({}, 404) : ok({ ...rec, name: url.split("/").pop() }); }) as unknown as typeof fetch });
+    await l.get("nobody");
+    expect(l.cached("nobody")).toBe(true);
+    await l.get("ann"); await l.get("bob");
+    await l.get("nobody"); // used again: now the most recent
+    await l.get("cat");    // over the cap: "ann" (least recently used) goes
+    expect([l.cached("nobody"), l.cached("ann"), l.cached("bob"), l.cached("cat")]).toEqual([true, false, true, true]);
+    expect(n).toBe(4);
+  });
+  it("new names per visitor address: a few a minute, each address on its own", () => {
+    let t = 1_800_000_000_000;
+    const l = createLookups({ cloud: "https://c", key: relay.privateKey, nowMs: () => t, newPerMinute: 2 });
+    expect([l.allowNew("1.1.1.1"), l.allowNew("1.1.1.1"), l.allowNew("1.1.1.1"), l.allowNew("2.2.2.2")]).toEqual([true, true, false, true]);
+    t += 60_001;
+    expect(l.allowNew("1.1.1.1")).toBe(true);
+  });
 });

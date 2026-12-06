@@ -26,7 +26,7 @@ async function boot(keepDir = false) {
       const r = srv?.testCloudNames?.lookup(name);
       const key = r ? rawKey(r.publicKey) : undefined;
       return r && key && !r.revoked ? { kind: "ok", rec: { name, instanceId: r.instanceId, publicKey: key, revoked: false } } : { kind: "unknown" };
-    }, forget: () => undefined };
+    }, forget: () => undefined, cached: () => true, allowNew: () => true };
     relay = createRelay({ tunnelHost: `relay.${DOMAIN}`, lookups, cap: new TrafficCap({ file: join(mkdtempSync(join(tmpdir(), "c1-cap-")), "cap.json"), readIface: () => undefined }), domain: DOMAIN, log: () => undefined, recheckMs: 100 });
     relayPort = await new Promise<number>((r) => (relay!.server as Server).listen(0, "127.0.0.1", () => r((relay!.server.address() as { port: number }).port)));
   }
@@ -137,6 +137,17 @@ describe("C1 on the instance", () => {
     });
     expect(await direct(pub)).toBe("session");
     expect(await direct()).toBeUndefined();
+    // A body from that session gets an early 100 Continue (the tunnel client's sign to the relay to let it past 256 KB); a
+    // stranger's body never does, even when the stranger asks for one.
+    const continued = (cookie?: string) => new Promise<boolean>((resolve, reject) => {
+      const u = new URL(srv!.publicListenUrl!);
+      let got = false;
+      const r = request({ host: u.hostname, port: u.port, method: "POST", path: "/api/nothing-here", headers: { host: `ann.${DOMAIN}`, origin: `https://ann.${DOMAIN}`, "orcie-client-ip": "192.0.2.1", "content-type": "application/json", "content-length": "2", ...(cookie ? { cookie } : {}) } }, (res) => { res.resume(); res.on("end", () => resolve(got)); });
+      r.on("continue", () => { got = true; });
+      r.on("error", reject); r.end("{}");
+    });
+    expect(await continued(pub)).toBe(true);
+    expect(await continued()).toBe(false);
   });
 
   it("a rename ends every session (local and public); the old name stops working, the new one starts", async () => {

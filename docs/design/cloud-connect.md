@@ -172,6 +172,17 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
     - **Traffic without a session:** it gets 30 requests a minute per IP and 256 KB per response, except hashed static
       assets, plus a 50 MB monthly budget per name. The instance marks a valid session with `orcie-auth: session`, and the
       relay limits every response without it and strips the header in both directions.
+    - **Request bodies and upgrades:** every byte a visitor sends is counted as it arrives. Until the instance says the
+      request is a session's, it counts as traffic without a session and at most 256 KB of a body goes down the tunnel;
+      past that the relay stops reading and waits up to 10 s, then refuses (`too_large`, 413). The instance says so with
+      an early `100 Continue` from its own listener (sent only for a signed-in owner; a visitor's own `Expect` is
+      stripped), which the tunnel client passes on as a `SESSION` frame. An answer without a session ends the reading.
+      An upgrade gets the per-IP limit before anything else, and at most 16 KB the visitor sends before a session's
+      101 is held at the relay, never sent on.
+    - **Name lookups:** a name not in the relay's cache costs a request to the cloud, so each visitor address gets 20
+      new names a minute (`rate_limited`). The cache is capped at 10,000 answers, found and not found, least recently
+      used out first. A `401 relay_auth` from the cloud (a wrong pinned key, or the clock off) counts as unreachable:
+      `cloud_unreachable`, open tunnels stay, and the relay logs `relay_auth` once a minute.
   - **What this means for the owner:** the free tier suits a trial or light use. Normal use (chat, screenshots, shared
     files) could reach 900 MB within days. Once the C2 run on two machines gives real numbers, the owner decides between
     paying for outbound traffic and sending some traffic directly between machines.

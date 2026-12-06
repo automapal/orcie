@@ -74,6 +74,9 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
     if (!path || !METHOD.test(method)) return send(FRAME.RESET, id);
     const headers: Record<string, string | string[]> = { ...(h?.["headers"] as Record<string, string | string[]> | undefined ?? {}), host: o.publicHost };
     delete headers["orcie-client-ip"];
+    // A visitor's own Expect would make the listener answer 100 Continue by itself; only the listener's own 100 (a session's)
+    // may tell the relay to let a body past its limit.
+    delete headers["expect"];
     const ip = clientIp(h?.["ip"]);
     if (ip) headers["orcie-client-ip"] = ip;
     const req = httpRequest({ host: o.target.host, port: o.target.port, method, path, headers, setHost: false }, (res) => {
@@ -85,6 +88,7 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
       res.on("end", () => { if (streams.delete(id)) send(FRAME.END, id); });
       res.on("error", () => { if (streams.delete(id)) send(FRAME.RESET, id); });
     });
+    req.on("continue", () => { if (streams.has(id)) send(FRAME.SESSION, id); });
     req.on("error", () => { if (streams.delete(id)) send(FRAME.RESET, id); });
     streams.set(id, { req });
   };
