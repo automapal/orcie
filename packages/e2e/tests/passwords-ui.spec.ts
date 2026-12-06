@@ -109,6 +109,27 @@ test.describe("Passwords page (D57)", () => {
     });
   }
 
+  for (const [width, height] of [[1280, 800], [390, 844]] as const) {
+    test(`an entry with no sign-in site offers to set it, suggesting Google's for Gmail (${width})`, async ({ page }) => {
+      const { request, csrf, cookies } = await srv.owner();
+      const service = `gmail${uniq()}`;
+      expect((await request.post("/api/vault", { data: { service, account: "me@gmail.com", secret: "long-enough-1" }, headers: { [CSRF]: csrf } })).status()).toBe(201);
+      await page.context().addCookies(cookies);
+      await page.setViewportSize({ width, height });
+      await page.goto(`${srv.base()}/settings/passwords`);
+      await expect(page.getByTestId(`vault-no-site-${service}`)).toContainText("No sign-in site");
+      await page.getByTestId(`vault-set-site-${service}`).click();
+      await expect(page.getByTestId(`vault-${service}-url`)).toBeFocused();
+      await page.getByTestId(`vault-${service}-url-use`).click();
+      await expect(page.getByTestId(`vault-${service}-url`)).toHaveValue("https://accounts.google.com");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await page.screenshot({ path: test.info().outputPath(`vault-set-site-${width}.png`) });
+      await page.getByTestId(`vault-${service}-save`).click();
+      await expect(page.getByTestId(`vault-entry-${service}`)).toContainText("accounts.google.com");
+      await expect(page.getByTestId(`vault-no-site-${service}`)).toHaveCount(0);
+    });
+  }
+
   test("a duplicate name gets plain words, and the form stays open", async ({ page }) => {
     const { request, csrf, cookies } = await srv.owner();
     const service = `dup${uniq()}`;
@@ -119,6 +140,7 @@ test.describe("Passwords page (D57)", () => {
     await page.getByTestId("vault-add").click();
     await page.getByTestId("vault-service").fill(service.toUpperCase());
     await page.getByTestId("vault-new-account").fill("b");
+    await page.getByTestId("vault-new-url").fill("https://login.example/signin");
     await page.getByTestId("vault-new-secret").focus();
     await page.keyboard.insertText(CANARY);
     await page.getByTestId("vault-new-save").click();

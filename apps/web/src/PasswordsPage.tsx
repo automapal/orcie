@@ -24,11 +24,18 @@ export function vaultErrorText(e: unknown, service?: string): string {
   return "That didn't work. Try again.";
 }
 
+/** Google accounts sign in at accounts.google.com (not mail.google.com): suggest it for a Gmail account or a Google-named entry. */
+export const GOOGLE_SIGNIN = "https://accounts.google.com";
+export function suggestedSite(service: string, account: string): string | undefined {
+  const a = account.trim().toLowerCase(), n = service.trim().toLowerCase();
+  return /@(gmail|googlemail)\.com$/.test(a) || /\b(gmail|google)\b/.test(n.replace(/[._@+-]/g, " ")) ? GOOGLE_SIGNIN : undefined;
+}
+
 function hostOf(url: string): string {
   try { return new URL(url).host; } catch { return url; }
 }
 
-type Mode = { kind: "list" } | { kind: "add" } | { kind: "edit"; id: string } | { kind: "share"; id: string } | { kind: "remove"; id: string };
+type Mode = { kind: "list" } | { kind: "add" } | { kind: "edit"; id: string; site?: boolean } | { kind: "share"; id: string } | { kind: "remove"; id: string };
 
 export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, onNeedTwoFactor }: {
   api: Api; agents: readonly VaultAgent[]; agentsUse: boolean; onSignedOut: () => void; onBack?: (() => void) | undefined; onNeedTwoFactor?: (() => void) | undefined;
@@ -99,7 +106,10 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, onN
                   <div className="vault-main">
                     <span className="vault-service">{e.service}</span>
                     <span className="admin-sub vault-account">{e.account}</span>
-                    {e.url ? <a className="admin-sub vault-site" href={e.url} target="_blank" rel="noopener noreferrer">{hostOf(e.url)}</a> : <span className="admin-sub vault-site">No site set: agents can't use it on the web.</span>}
+                    {e.url ? <a className="admin-sub vault-site" href={e.url} target="_blank" rel="noopener noreferrer">{hostOf(e.url)}</a> : (
+                      <span className="admin-sub vault-site vault-no-site" data-testid={`vault-no-site-${e.service}`}>No sign-in site, so agents can't use it.{" "}
+                        {mode.kind === "edit" && mode.id === e.id ? null : <button type="button" className="link" data-testid={`vault-set-site-${e.service}`} onClick={() => open({ kind: "edit", id: e.id, site: true })}>Set the sign-in site</button>}</span>
+                    )}
                   </div>
                   {mode.kind === "list" || (mode.kind !== "add" && mode.id !== e.id) ? (
                     <div className="admin-actions vault-actions">
@@ -114,7 +124,7 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, onN
                   {who.length === 0 ? "No agent can use it." : `Used by ${who.join(", ")}.`}
                 </p>
                 {mode.kind === "edit" && mode.id === e.id ? (
-                  <VaultForm key={`edit-${e.id}`} entry={e} busy={busy} onCancel={() => open({ kind: "list" })}
+                  <VaultForm key={`edit-${e.id}`} entry={e} busy={busy} focusSite={mode.site === true} onCancel={() => open({ kind: "list" })}
                     onSave={(v) => write(async () => {
                       const change: { account?: string; secret?: string; url?: string } = {};
                       if (v.account !== e.account) change.account = v.account;
@@ -149,8 +159,10 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, onN
 }
 
 /** Add (no `entry`) or change one entry. On change, an empty password field keeps the saved password. */
-function VaultForm({ entry, busy, onSave, onCancel }: {
+function VaultForm({ entry, busy, onSave, onCancel, focusSite = false }: {
   entry?: VaultEntryView; busy: boolean;
+  /** Opened from "Set the sign-in site": the Site field takes the focus. */
+  focusSite?: boolean;
   onSave: (v: { service: string; account: string; secret: string; url?: string | undefined }) => Promise<boolean>; onCancel: () => void;
 }) {
   const [service, setService] = useState(entry?.service ?? "");
@@ -163,6 +175,7 @@ function VaultForm({ entry, busy, onSave, onCancel }: {
   // Leaving (another entry, another page) empties the field: SecretInput clears its own element when it goes.
   const cancel = () => { wipe(); onCancel(); };
   const adding = entry === undefined;
+  const suggestion = suggestedSite(adding ? service : entry.service, account);
   const id = adding ? "vault-new" : `vault-${entry.service}`;
 
   async function save() {
@@ -172,6 +185,9 @@ function VaultForm({ entry, busy, onSave, onCancel }: {
     const s = service.trim(), a = account.trim(), u = url.trim();
     if (adding && !isVaultService(s)) { setProblem("Give it a name of letters and digits (spaces and . _ @ + - are fine too), up to 64 characters."); return; }
     if (a === "" || a.length > ACCOUNT_MAX || /[\r\n\0]/.test(a)) { setProblem("Enter the account: the user name or email you sign in with."); return; }
+    // Agents can use a password only on its sign-in site (vault_get refuses one with none), so a new one needs it, and a
+    // saved site can be changed but not removed.
+    if (u === "" && (adding || entry.url)) { setProblem("Enter the sign-in site: the page where you type this password, starting with https://."); return; }
     if (u !== "" && !isVaultUrl(u)) { setProblem("The site must start with https://, for example https://github.com/login."); return; }
     if (adding && typed === "") { setProblem("Enter the password."); return; }
     if (typed.length > VAULT_SECRET_MAX) { setProblem(`That password is longer than ${VAULT_SECRET_MAX} characters.`); return; }
@@ -193,11 +209,14 @@ function VaultForm({ entry, busy, onSave, onCancel }: {
         <input data-testid={`${id}-account`} value={account} maxLength={ACCOUNT_MAX} autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder="you@example.com"
           data-1p-ignore="true" data-lpignore="true" data-form-type="other" disabled={busy} onChange={(e) => setAccount(e.target.value)} />
       </label>
-      <label className="vault-field"><span>Site <span className="admin-sub">(optional)</span></span>
+      <label className="vault-field"><span>Sign-in site{adding || entry.url ? <span className="req"> (required)</span> : null}</span>
         <input data-testid={`${id}-url`} value={url} type="url" inputMode="url" autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder="https://github.com/login"
-          disabled={busy} onChange={(e) => setUrl(e.target.value)} />
+          disabled={busy} autoFocus={focusSite} onChange={(e) => setUrl(e.target.value)} />
       </label>
-      <p className="admin-sub">After an agent takes this password, it can reach only this site for the rest of that turn. With no site, it can't use the web at all.</p>
+      {suggestion && url.trim() !== suggestion ? (
+        <p className="admin-sub" data-testid={`${id}-url-suggest`}>Google accounts sign in at {suggestion}. <button type="button" className="link" disabled={busy} data-testid={`${id}-url-use`} onClick={() => setUrl(suggestion)}>Use it</button></p>
+      ) : null}
+      <p className="admin-sub">The page where you type this password. After an agent takes it, it can reach only this site for the rest of that turn.</p>
       <div className="vault-field">{adding ? "Password" : "New password"}
         <SecretInput testId={`${id}-secret`} label={adding ? "Password" : "New password"} inputRef={secret} onFilled={setFilled} onEscape={cancel} disabled={busy} invalid={problem !== undefined} />
       </div>
