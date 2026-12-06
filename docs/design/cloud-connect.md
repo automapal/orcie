@@ -69,6 +69,19 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
     C2's own peer signatures keep their existing format; a C0 signature can never verify as one, or the other way round.
   - **Stored identity:** a person signed in through the cloud is stored as `cloud:<sub>`, never in the same space as a
     direct Google `sub`.
+- **Key upload (built, `packages/cloud`):** the owner's Mac makes the signing keys and signs one list per day; the cloud never
+  chooses which keys the root vouches for.
+  - `PUT /api/v1/keys/lists`, body `{wrapping_key_id, keys: [{kid, x, exp, sealed}], lists: [<orcie-keys+jwt>...]}`.
+    `sealed` is the key's PKCS#8 private half sealed to the cloud's wrapping public key (X25519, HKDF-SHA256, AES-256-GCM;
+    ephemeral public key | iv | ciphertext | tag, the wrapping key id bound in as AAD).
+  - The cloud checks, and stores all of the run or none of it: every list is signed by the pinned root, has its keys
+    expiring within 8 days of `iat`, and every key it names was uploaded (or already held) with the same `x` and `exp`;
+    each sealed key opens and matches its `x`; every version is higher than the highest held. Codes: `malformed`,
+    `wrapping_key_retired`, `key_invalid`, `key_conflict`, `list_invalid`, `list_key_unknown`, `version_not_higher`.
+  - `GET /api/v1/keys` serves the highest version whose `iat` has come, never a future one. `GET /api/v1/wrapping-key` returns
+    `{id, x}` only so the Mac can check it against the value the owner configured; nothing is pinned on first use.
+  - Startup: the wrapping key, the data directory and the Google secret must be mode 600 / 700 and outside any git
+    repository, or the cloud refuses to start. There is no environment switch for a fake Google.
 - **Tests without the cloud:** `ORCIE_TEST_LOGIN=1` produces the same signed assertion, so e2e runs without the cloud.
 - **Removed:** the bring-your-own Google OAuth client (`GET` and `PUT /api/settings/google` and its Settings screen).
 

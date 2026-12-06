@@ -1,0 +1,33 @@
+// C1 name rules (docs/design/cloud-connect.md, "C1 interface"). One copy: the cloud, the relay and the web import it, so the
+// Settings screen's early check and the cloud's real one can't drift.
+
+export const NAME_MIN = 3;
+export const NAME_MAX = 32;
+/** The public suffix the names live under: `{name}.orcie.automapal.com`. */
+export const NAME_DOMAIN = "orcie.automapal.com";
+
+/** Names nobody may claim: the cloud's own and operational hosts, and the obvious impersonation targets. */
+export const NAME_RESERVED: readonly string[] = [
+  "www", "api", "app", "approve", "admin", "administrator", "cloud", "relay", "mail", "email", "smtp", "imap", "pop", "mx",
+  "ns", "ns1", "ns2", "dns", "ftp", "ssh", "vpn", "login", "signin", "signup", "auth", "oauth", "sso", "account", "accounts",
+  "billing", "pay", "payments", "status", "support", "help", "docs", "blog", "news", "root", "system", "security", "abuse",
+  "postmaster", "hostmaster", "webmaster", "noreply", "orcie", "automapal", "official", "static", "assets", "cdn", "tunnel",
+  "namespace", "names", "keys", "dashboard", "console", "test", "demo", "localhost", "internal", "staging", "dev", "prod",
+];
+
+export type NameCheck = "ok" | "name_invalid" | "name_reserved";
+
+/** One DNS label of 3 to 32 characters: `a-z`, `0-9` and inner `-`, never `--` at positions 3 and 4 (punycode lookalikes). */
+export function checkName(name: unknown): NameCheck {
+  if (typeof name !== "string" || name.length < NAME_MIN || name.length > NAME_MAX) return "name_invalid";
+  if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])$/.test(name)) return "name_invalid";
+  if (name.slice(2, 4) === "--") return "name_invalid";
+  return NAME_RESERVED.includes(name) ? "name_reserved" : "ok";
+}
+
+/** Every refusal code the cloud's pages and routes use. The error page has fixed text for each and a generic page otherwise. */
+export const CLOUD_ERROR_CODES = [
+  "name_taken", "name_reserved", "name_invalid", "name_held", "rate_limited", "code_invalid", "redirect_invalid", "request_expired", "refused",
+  "wrapping_key_retired",
+] as const;
+export type CloudErrorCode = (typeof CLOUD_ERROR_CODES)[number];

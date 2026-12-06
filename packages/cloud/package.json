@@ -1,0 +1,17 @@
+{
+  "name": "@orcie/cloud",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node --no-warnings dist/main.js"
+  },
+  "dependencies": {
+    "@orcie/contract": "*"
+  },
+  "main": "dist/main.js"
+}
