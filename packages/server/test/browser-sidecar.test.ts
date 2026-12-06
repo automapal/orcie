@@ -119,6 +119,12 @@ describe("D69 hold in the sidecar's MCP bridge", () => {
       expect(bridgeLine(call(n), HELD)).toHaveProperty("reply");
     }
   });
+  it("QA on b0c64b2: browser_navigate opens http(s) or about:blank only, with or without a hold", () => {
+    for (const url of ["javascript:void 0", " javascript:alert(1)", "JavaScript:void(0)", "data:text/html,<script>1</script>", "file:///etc/passwd", "blob:https://a.example/x", "chrome://settings", "view-source:https://a.example/", "nope", undefined]) {
+      expect(bridgeLine(call("browser_navigate", { url }), null)).toEqual({ reply: { jsonrpc: "2.0", id: 7, error: { code: -32600, message: expect.stringMatching(/browser_navigate/) } } });
+    }
+    for (const url of ["https://a.example/", "http://a.example/x", "about:blank"]) expect(bridgeLine(call("browser_navigate", { url }), null)).toEqual({ forward: true });
+  });
   it("a sidecar not yet told the hold refuses every browser tool; other messages still go through", () => {
     expect(bridgeLine(call("browser_snapshot"), [])).toHaveProperty("reply");
     expect(bridgeLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }), [])).toEqual({ forward: true });

@@ -5,7 +5,7 @@ import { ApiError, SignedOutError, type Api } from "./api";
 /**
  * D71, Settings → Agents: the owner's per-agent sudo switch, off for a new agent. With sudo an agent can install what it needs
  * in its own container, and run anything there as root; it can then no longer use passwords, so turning it on for an agent
- * holding grants first lists the grants that stop working.
+ * holding grants first lists the grants that stop working. A code-host token still reaches it (owner, #59), and root there can read it.
  */
 export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSignedOut: () => void; vault: boolean }) {
   const [agents, setAgents] = useState<readonly AgentView[] | undefined>(undefined);
@@ -37,11 +37,11 @@ export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSig
   return (
     <>
       <h2>Agents</h2>
-      <p className="admin-sub">Sudo lets an agent install tools in its own container (git, gh, compilers and so on). It can then run anything there as root, so it can no longer use passwords. Its container stays cut off from this computer and its network limits stay.</p>
+      <p className="admin-sub">Sudo lets an agent install tools in its own container (git, gh, compilers and so on). It can then run anything there as root, so it can no longer use passwords. A code-host token it's been given still works, but as root it could read that token and take it out, so give such an agent only a token limited to the repositories it needs, which you can revoke on GitHub. Its container stays cut off from this computer and its network limits stay.</p>
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="sudo-note">{note.text}</p> : null}
       {confirming ? (
         <div className="error" role="alert" data-testid="sudo-confirm">
-          <p>With sudo, {confirming.agent.name} can no longer use its passwords. {confirming.grants.length > 0 ? `These grants will stop working: ${confirming.grants.join(", ")}.` : "Its password grants will stop working."}</p>
+          <p>With sudo, {confirming.agent.name} can no longer use its passwords. Its fine-grained code-host tokens keep working, but it could read them, so use tokens limited to one repository. {confirming.grants.length > 0 ? `These grants will stop working: ${confirming.grants.join(", ")}.` : "Its password grants will stop working."}</p>
           <button type="button" data-testid="sudo-confirm-yes" disabled={busy} onClick={() => void set(confirming.agent, true, true)}>Turn on sudo anyway</button>{" "}
           <button type="button" className="link" data-testid="sudo-confirm-no" disabled={busy} onClick={() => setConfirming(undefined)}>Cancel</button>
         </div>

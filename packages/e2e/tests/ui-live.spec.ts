@@ -151,12 +151,16 @@ test("a reload during a running turn still shows Working… and Stop", async ({ 
   await page.goto(`/c/${ECHO_DM}`);
   await expect(page.getByTestId("message-list")).toBeVisible();
   expect((await control("POST", "/api/test/block")).status).toBe(200);
+  // QA (flake under load): wait on the server's own state, not the clock. The turn has started once the fake provider holds it.
+  const echoTurns = async () => (JSON.parse((await control("GET", "/api/test/turns")).body) as { turns: Array<{ agentId: string }> }).turns.filter((t) => t.agentId === "echo").length;
+  const before = await echoTurns();
   await page.getByTestId("composer-input").fill(`reload me ${letters()}`);
   await page.getByTestId("composer-send").click();
-  await expect(page.getByTestId("conversation-status")).toContainText(/Working/i, { timeout: 2000 });
+  await expect.poll(echoTurns, { message: "the turn reached the provider", timeout: 15_000 }).toBeGreaterThan(before);
+  await expect(page.getByTestId("conversation-status")).toContainText(/Working/i, { timeout: 10_000 });
   await page.reload();
   await expect(page.getByTestId("message-list")).toBeVisible();
-  await expect(page.getByTestId("conversation-status")).toContainText(/Working/i, { timeout: 3000 });
+  await expect(page.getByTestId("conversation-status")).toContainText(/Working/i, { timeout: 10_000 });
   await expect(page.getByTestId("stop")).toBeVisible();
   await expect(page.getByTestId("activity-row")).toBeVisible();
   await control("POST", "/api/test/release");

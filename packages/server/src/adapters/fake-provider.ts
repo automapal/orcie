@@ -12,7 +12,7 @@ export function lastMessageText(prompt: string): string {
  * A scripted call with `hold: true` runs as the provider's own tool (like the CLI's Bash): it shows in the stream as running
  * until POST /api/test/release, then ends ok. It does not reach the platform's tool handler.
  */
-export type ScriptedReply = string | { text?: string; tools: Array<{ name: string; args: Record<string, unknown>; hold?: true; end?: "ok" | "refused" | "error" }> }
+export type ScriptedReply = string | { blocks: readonly string[] } | { text?: string; tools: Array<{ name: string; args: Record<string, unknown>; hold?: true; end?: "ok" | "refused" | "error" }> }
   /** P0b: the turn fails, with the provider's "model not found" code or as an ordinary (transient) failure. */
   | { fail: "model_not_found" | "transient" | "stopped_vault" };
 
@@ -58,8 +58,10 @@ export class FakeProvider implements AiProvider {
       const fail = typeof next === "object" && "fail" in next ? next.fail : undefined;
       const reply = typeof next === "string" ? next : (next && "text" in next ? next.text : undefined) ?? `echo: ${lastMessageText(input.prompt)}`;
       const calls = typeof next === "object" && "tools" in next ? next.tools : [];
+      // `blocks`: one text event per block, like a provider that narrates between its steps.
+      const blocks = typeof next === "object" && "blocks" in next ? next.blocks : [reply];
       const events: TurnEvent[] = [
-        { type: "text", text: reply },
+        ...blocks.map((text) => ({ type: "text" as const, text })),
         { type: "usage", inputTokens: input.prompt.length, outputTokens: input.prompt.length + 6 },
       ];
       return { fail, calls, events };

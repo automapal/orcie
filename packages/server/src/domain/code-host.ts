@@ -7,17 +7,22 @@
 //     for one host at the same level is ambiguous and refused (fail closed), never picked from.
 // The token goes only to git's credential helper in that agent's own container, over the running turn's stream; never into a
 // tool result, the turn's text or a file. Every ask is audited codehost.use with the entry id and host, never the token.
-import { isCodeHost, type VaultEntryView } from "@orcie/contract";
+import { codeHostSudoScopeOk, isCodeHost, type VaultEntryView } from "@orcie/contract";
 import type { AgentRow, AuditLog, Clock, ToolContext } from "../ports.js";
 import type { VaultStore } from "../adapters/sqlite-vault.js";
 
-export type CodeHostRefusal = "hr" | "not_container" | "sudo";
+export type CodeHostRefusal = "hr" | "not_container";
 
-/** Whether this agent may ever be given a code-host credential; the reason when not. */
-export function codeHostEligibility(agent: AgentRow, o: { containerProviders: ReadonlySet<string>; sudo?: (agent: AgentRow) => boolean }): { ok: true } | { ok: false; reason: CodeHostRefusal } {
+/**
+ * Whether this agent may ever be given a code-host credential; the reason when not. Sudo is not a refusal (owner, request #59):
+ * an agent with sudo gets both, as legacy Orcie agents do. The owner accepted that root in the container can read the token
+ * from the helper, so the Passwords page asks for a token limited to the repositories wanted, and each use is audited "(sudo)".
+ * Passwords (vault_get) stay refused to an agent with sudo (vault_sudo, D71). D73: an agent with sudo gets only a GitHub
+ * fine-grained token (github_pat_); a classic or OAuth token, or any other host's, is refused `token_scope` at every use.
+ */
+export function codeHostEligibility(agent: AgentRow, o: { containerProviders: ReadonlySet<string> }): { ok: true } | { ok: false; reason: CodeHostRefusal } {
   if (agent.role === "hr") return { ok: false, reason: "hr" };
   if (!o.containerProviders.has(agent.providerId)) return { ok: false, reason: "not_container" };
-  if (o.sudo?.(agent)) return { ok: false, reason: "sudo" };
   return { ok: true };
 }
 
@@ -60,11 +65,11 @@ export function createCodeHost(o: {
   agent: (id: string) => AgentRow | undefined;
   /** Providers whose turns run in an agent container (D66). */
   containerProviders: ReadonlySet<string>;
-  /** Agents with sudo in their container, once that setting exists: never given the credential. */
+  /** Agents with sudo in their container: given the credential (owner, #59), and the use is audited with "(sudo)". */
   sudo?: (agent: AgentRow) => boolean;
   audit: AuditLog; clock: Clock;
 }): CodeHost {
-  const eligible = (a: AgentRow) => codeHostEligibility(a, { containerProviders: o.containerProviders, ...(o.sudo ? { sudo: o.sudo } : {}) });
+  const eligible = (a: AgentRow) => codeHostEligibility(a, { containerProviders: o.containerProviders });
   return {
     eligible,
     credential(ctx, rawHost) {
@@ -86,7 +91,10 @@ export function createCodeHost(o: {
       if (!e) return refuse("not_granted");
       let password: string;
       try { password = v.secretFor(e.id); } catch { return refuse("unreadable"); }
-      record(`${e.id} ${host} given ${e.access ?? "read"}`); // never the token
+      const sudo = o.sudo?.(agent) === true;
+      // D73: root in the container can read the token, so an agent with sudo gets only one limited to chosen repositories.
+      if (sudo && !codeHostSudoScopeOk(host, password)) return refuse("token_scope");
+      record(`${e.id} ${host} given ${e.access ?? "read"}${sudo ? " (sudo)" : ""}`); // never the token
       return { username: e.account, password };
     },
   };

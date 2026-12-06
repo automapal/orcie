@@ -50,6 +50,7 @@ import { createInProcessCloud } from "../test-cloud.js";
 import { createPeerLink, type PeerLink } from "../peer-link.js";
 import { allowedExternalHost, startExternalApi, type ExternalApi } from "./external-api.js";
 import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
+import { codeHostSudoScopeOk } from "@orcie/contract";
 import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, defaultModel, checkName, NAME_DOMAIN } from "@orcie/contract";
 
 /** C1: the owner's words for the cloud's name refusals. */
@@ -71,7 +72,7 @@ import { openSqliteAudit } from "../sqlite-audit.js";
 import { openSqliteVault, VaultRefused, VaultUnavailable, type VaultStore } from "../sqlite-vault.js";
 import { parseVaultCreate, parseVaultGrants, parseVaultUpdate } from "../../domain/vault-routes.js";
 import { createVaultTools } from "../../domain/vault-tools.js";
-import { createCodeHost } from "../../domain/code-host.js";
+import { codeHostGrant, createCodeHost } from "../../domain/code-host.js";
 import { createVaultEgress } from "../../domain/vault-egress.js";
 import { VAULT_ENABLED, VAULT_FILL_ENABLED } from "../../vault-flag.js";
 import { openSqliteReminders } from "../sqlite-reminders.js";
@@ -424,7 +425,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // sidecar starts, stops or restarts and whenever control changes hands, so the owner never sees a frame from before.
   const THUMB_CACHE_MS = 2_000;
   const thumbCache = new Map<string, { at: number; jpg: Buffer }>();
-  const thumbFlight = new Map<string, Promise<Buffer | undefined>>();
+  type ThumbShot = { kind: "ok"; jpg: Buffer } | { kind: "down" } | { kind: "bad" } | { kind: "stale" };
+  const thumbFlight = new Map<string, Promise<ThumbShot>>();
   const thumbGen = new Map<string, number>();
   const dropThumbs = (agentId: string) => {
     thumbGen.set(agentId, (thumbGen.get(agentId) ?? 0) + 1);
@@ -2062,8 +2064,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (a.providerId === EXTERNAL_PROVIDER) return send(res, 409, { error: "an external agent has no container", code: "no_container" });
           const on = b["on"] === true;
           if (on && !a.sudo && b["confirm"] !== true) {
-            // D66: code-host tokens granted to it by id stop working too (grantedTo lists logins only).
-            const grants = [...(vault?.grantedTo(a.id).map((e) => e.service) ?? []), ...(vault?.list().filter((e) => e.kind === "code_host" && e.grantedTo.includes(a.id)).map((e) => e.service) ?? [])];
+            // Its passwords stop working (grantedTo lists logins only). Code-host tokens keep working with sudo (owner, #59), except
+            // one not limited to chosen repositories, granted by id or prefix (D73, token_scope); an unreadable one counts as such.
+            const unscoped = (e: { id: string; host?: string }) => { try { return !codeHostSudoScopeOk(e.host ?? "", vault!.secretFor(e.id)); } catch { return true; } };
+            const grants = [...(vault?.grantedTo(a.id).map((e) => e.service) ?? []),
+              ...(vault?.list().filter((e) => e.kind === "code_host" && codeHostGrant(e, a) !== undefined && unscoped(e)).map((e) => e.service) ?? [])];
             if (grants.length > 0) return send(res, 409, { error: `With sudo, ${a.name} can no longer use its passwords. These grants will stop working: ${grants.join(", ")}.`, code: "sudo_has_grants", grants });
           }
           if (on !== a.sudo) {
@@ -2396,17 +2401,24 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
                   let flight = thumbFlight.get(ck);
                   if (!flight) {
                     const gen = thumbGen.get(a.id) ?? 0;
-                    flight = ctl({ cmd: "screenshot", width: w }).then((r) => {
+                    flight = ctl({ cmd: "screenshot", width: w }).then((r): ThumbShot => {
+                      if (r === undefined) return { kind: "down" };
                       const got = thumbnailOf(r);
-                      // A stop, restart or change of control while capturing: the frame may be from before, so it isn't kept.
-                      if (got && (thumbGen.get(a.id) ?? 0) === gen) thumbCache.set(ck, { at: clock.now().getTime(), jpg: got });
-                      return got;
+                      if (!got) return { kind: "bad" };
+                      // A stop, restart or change of control while capturing: the frame may be from before, so it is neither
+                      // kept nor shown (QA on #126); the page asks again on its next poll.
+                      if ((thumbGen.get(a.id) ?? 0) !== gen) return { kind: "stale" };
+                      thumbCache.set(ck, { at: clock.now().getTime(), jpg: got });
+                      return { kind: "ok", jpg: got };
                     }).finally(() => { if (thumbFlight.get(ck) === flight) thumbFlight.delete(ck); });
                     thumbFlight.set(ck, flight);
                   }
-                  jpg = await flight;
+                  const shot = await flight;
+                  // The same answer as the PNG route when the sidecar isn't answering (503 browser_down), QA on #126.
+                  if (shot.kind === "down" || shot.kind === "stale") return down();
+                  if (shot.kind === "bad") return send(res, 502, { error: "the agent's browser sent a bad picture", code: "bad_screenshot" });
+                  jpg = shot.jpg;
                 }
-                if (!jpg) return send(res, 502, { error: "the agent's browser sent a bad picture", code: "bad_screenshot" });
                 res.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": jpg.length, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
                 return res.end(jpg);
               }
@@ -2632,12 +2644,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
                 // An external agent runs off this machine, outside every egress rule (D37): it never gets a vault entry.
                 if (ids.some((a) => active.get(a)!.providerId === EXTERNAL_PROVIDER)) return send(res, 400, { error: "bad_request", code: "grant_not_container" });
                 // D71: an agent with sudo could read a password out of any process in its container. A grant it already has may stay
-                // (it stops working: vault_get is refused, and a code-host token is refused at use); a new one is refused.
+                // (it stops working: vault_get is refused); a new one is refused. Code-host tokens are the exception (owner, #59): an
+                // agent with sudo gets them, as legacy Orcie agents do, so a code-host grant to it goes through.
                 const had = new Set(v.get(vid)?.grantedTo ?? []);
-                const sudoNew = ids.filter((a) => active.get(a)!.sudo && !had.has(a));
+                const sudoNew = v.get(vid)?.kind === "code_host" ? [] : ids.filter((a) => active.get(a)!.sudo && !had.has(a));
                 if (sudoNew.length > 0) return send(res, 400, { error: `Not available to agents with sudo: ${sudoNew.map((a) => active.get(a)!.name).join(", ")} can run anything as root in its container, so it could read the password. Turn its sudo off in Settings → Agents first.`, code: "grant_sudo" });
                 // D66: a code-host token never goes to the HR agent or an agent outside an agent container (checked again at every use).
                 if (v.get(vid)?.kind === "code_host" && ids.some((a) => !had.has(a) && !codeHost.eligible(active.get(a)!).ok)) return send(res, 400, { error: "bad_request", code: "grant_not_eligible" });
+                // D73: a new code-host grant to an agent with sudo needs a token limited to chosen repositories (github_pat_); checked
+                // again at every use, so a token edited later or sudo turned on later is refused there too.
+                if (v.get(vid)?.kind === "code_host" && ids.some((a) => !had.has(a) && active.get(a)!.sudo) && !codeHostSudoScopeOk(v.get(vid)!.host ?? "", v.secretFor(vid))) return send(res, 400, { error: "bad_request", code: "token_scope" });
                 const e = v.setGrants(vid, ids, { grantPrefixes: p.value.grantPrefixes, excludePrefixes: p.value.excludePrefixes });
                 audit.record({ kind: "vault.grants", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}${e.kind === "code_host" ? ` prefixes ${e.grantPrefixes.length} excluded ${e.excludePrefixes.length}` : ""}` }, clock.now());
                 return send(res, 200, e);

@@ -929,8 +929,11 @@ input.switch:disabled { opacity: .55; cursor: default; }
   .browser-panel { margin: 8px 8px 0; }
   .browser-panel.max { inset: 0; border-radius: 0; }
   .browser-panel.pip { width: min(300px, calc(100vw - 16px)); right: 8px; }
-  /* One row on a phone: the mode is in the note below the picture. */
-  .browser-panel.pip .bp-mode { display: none; }
+  /* One row on a phone: the mode is in the note below the picture, except Live, which shows as its red dot alone (the word
+     stays for screen readers), so a phone still shows the view is live (commander, 390). */
+  .browser-panel.pip .bp-mode:not(.mode-live) { display: none; }
+  .browser-panel.pip .bp-mode.mode-live { font-size: 0; line-height: 0; padding: 0 2px; }
+  .browser-panel.pip .bp-mode.mode-live::before { margin-right: 0; vertical-align: middle; }
   .browser-panel.pip .bp-holder { flex: 0 1 auto; }
   .bp-grip { width: 36px; }
   .bp-screen { width: min(100%, calc(34vh * 1.6)); }

@@ -370,8 +370,23 @@ describe("Passwords: code-host tokens (D66)", () => {
     fireEvent.click(screen.getByTestId("vault-share-save-gh"));
     await waitFor(() => expect(setGrants).toHaveBeenCalledWith(e.id, ["a_ada", "a_bob"], { grantPrefixes: ["dev-", "build-"], excludePrefixes: ["intern", "bo"] }));
   });
+  it("owner #59: an agent with sudo can be given a token, marked as able to read it; a password stays blocked for it", async () => {
+    const SUDO: VaultAgent[] = [...AGENTS, { id: "a_root", name: "Root", external: false, sudo: true }];
+    const e = code("gh");
+    const setGrants = vi.fn(async (_id: string, ids: string[], p: { grantPrefixes: string[]; excludePrefixes: string[] }) => ({ ...e, grantedTo: ids, ...p }));
+    page(fakeApi([e, entry("mail", { url: "https://mail.example/" })], { vaultSetGrants: setGrants }), { agents: SUDO });
+    fireEvent.click(await screen.findByTestId("vault-share-gh"));
+    expect(screen.getByTestId("codehost-sudo-gh-Root")).toHaveTextContent("could read this token");
+    expect(screen.queryByTestId("codehost-sudo-gh-Ada")).toBeNull();
+    fireEvent.click(screen.getByTestId("vault-grant-gh-Root"));
+    fireEvent.click(screen.getByTestId("vault-share-save-gh"));
+    await waitFor(() => expect(setGrants).toHaveBeenCalledWith(e.id, ["a_root"], { grantPrefixes: [], excludePrefixes: [] }));
+    fireEvent.click(await screen.findByTestId("vault-share-mail"));
+    expect(screen.getByTestId("vault-grant-mail-Root")).toBeDisabled();
+  });
   it("tells the owner the HR agent and outside agents can't have one, and that GitHub needs a token", () => {
     expect(vaultErrorText(new ApiError(400, "grant_not_eligible"))).toContain("HR agent");
+    expect(vaultErrorText(new ApiError(400, "token_scope"))).toContain("limited to one repository");
     expect(vaultErrorText(new ApiError(400, "not_a_token"))).toContain("not the account password");
   });
   it("a GitHub login password says git can't use it and points to a code-host token", async () => {
