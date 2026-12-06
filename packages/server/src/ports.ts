@@ -110,6 +110,10 @@ export interface Store {
   deleteFile(id: string): void;
   /** Bytes of every stored file (the instance quota). */
   fileBytes(): number;
+  /** D63: who posted the message a file is attached to, and whether it was tainted; undefined while unattached (an owner upload). */
+  fileOrigin?(id: string): { senderRole: "owner" | "member" | "agent" | "system"; tainted: boolean } | undefined;
+  /** D63: bytes of all files agents shared (FILE_LIMITS.agentTotalBytes). */
+  agentFileBytes?(): number;
   markRead(conversationId: string): void;
   /** Events with an id above `after`, oldest first. */
   eventsAfter(after: number, limit: number): Array<{ id: number; json: string }>;
@@ -209,7 +213,16 @@ export type TurnEvent =
   | { type: "usage"; inputTokens: number; outputTokens: number };
 
 /** Runs one tool call an agent made during a turn, in the context of that turn. Throws to refuse; the message reaches the agent. */
-export type ToolHandler = (name: string, args: unknown) => Promise<string>;
+/**
+ * D63: moves file bytes between the server and the agent's container, host to container only (the container has no route to
+ * the server). `push` writes a fetched file into the agent's /data/files and returns its path there; `pull` opens a file of the
+ * agent's own storage for share_file, at most `maxBytes` (the agent service refuses anything that isn't a regular file under /data).
+ */
+export interface FileIO {
+  push(id: string, name: string, bytes: Buffer): Promise<string>;
+  pull(path: string, maxBytes: number): Promise<{ name: string; body: import("node:stream").Readable }>;
+}
+export type ToolHandler = (name: string, args: unknown, io?: FileIO) => Promise<string>;
 
 /** What a tool call runs in: who and where are fixed by the turn; taint is decided by the server from what the turn was given (D30). */
 export interface ToolContext {
@@ -224,6 +237,8 @@ export interface ToolContext {
   ownerOnly?: boolean;
   /** The running turn's own key (set by the router): a vault get holds its secret against this turn (D37). */
   turnKey?: string;
+  /** D63: taints the rest of the turn (set by the router), as a web call does: fetch_file of a file the owner didn't upload. */
+  taint?: () => void;
 }
 
 /** The server's decision on one tool call (contract ToolDecision; D37 rule 1). */

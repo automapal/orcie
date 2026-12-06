@@ -448,6 +448,15 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       return (q("SELECT id FROM files WHERE workspace_id=? AND message_seq IS NULL AND created_at<?").all(workspaceId, before.toISOString()) as Array<{ id: string }>).map((r) => r.id);
     },
     deleteFile(id) { q("DELETE FROM files WHERE workspace_id=? AND id=? AND message_seq IS NULL").run(workspaceId, id); },
+    fileOrigin(id) {
+      const r = q(`SELECT m.sender_role, m.tainted FROM files f JOIN messages m ON m.workspace_id=f.workspace_id AND m.conversation_id=f.conversation_id AND m.seq=f.message_seq
+                   WHERE f.workspace_id=? AND f.id=?`).get(workspaceId, id) as { sender_role: string; tainted: number } | undefined;
+      return r && { senderRole: r.sender_role as "owner" | "member" | "agent" | "system", tainted: r.tainted === 1 };
+    },
+    agentFileBytes() {
+      return Number((q(`SELECT COALESCE(SUM(f.size),0) AS n FROM files f JOIN messages m ON m.workspace_id=f.workspace_id AND m.conversation_id=f.conversation_id AND m.seq=f.message_seq
+                        WHERE f.workspace_id=? AND m.sender_role='agent'`).get(workspaceId) as { n: number }).n);
+    },
     fileBytes() { return Number((q("SELECT COALESCE(SUM(size),0) AS n FROM files WHERE workspace_id=?").get(workspaceId) as { n: number }).n); },
     markRead(cid) {
       const r = q(`UPDATE conversations SET read_seq=(SELECT COALESCE(MAX(seq),0) FROM messages WHERE workspace_id=? AND conversation_id=?)

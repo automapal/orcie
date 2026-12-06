@@ -1,7 +1,6 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { timingSafeEqual, createHash, randomBytes } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { FETCH_MAX_BYTES, openShared, writeFetched } from "./files.js";
 import { validModel, validSession, validSystem, type Runner } from "./claude.js";
 import { createModelTunnel } from "./model-tunnel.js";
 
@@ -80,11 +79,11 @@ function turnImages(v: unknown): TurnImage[] | "bad" {
 }
 /** Written into the agent's own storage, named by id only (never the sender's file name). */
 function saveImages(dir: string, images: TurnImage[]): string[] {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  return images.map((im) => { const p = join(dir, `${im.id}.${IMAGE_EXT[im.contentType]}`); writeFileSync(p, im.bytes, { mode: 0o600 }); return p; });
+  // Through the same checks as fetch_file (D63): never through a linked folder or file.
+  return images.map((im) => writeFetched(dir, im.id, `image.${IMAGE_EXT[im.contentType]}`, im.bytes));
 }
 
-export function createAgentService(opts: { token: string; runner: Runner; filesDir?: string; toolUrl?: string; toolTimeoutMs?: number; maxTurns?: number; maxQueued?: number; pingMs?: number; port?: number; sweep?: (keep: number[]) => void }): Server {
+export function createAgentService(opts: { token: string; runner: Runner; filesDir?: string; storageRoot?: string; toolUrl?: string; toolTimeoutMs?: number; maxTurns?: number; maxQueued?: number; pingMs?: number; port?: number; sweep?: (keep: number[]) => void }): Server {
   if (opts.token.length < 16) throw new Error("agent token too short");
   if (typeof opts.runner.decide !== "function") throw new Error("the runner has no tool rule");
   let active = 0;
@@ -154,6 +153,26 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
     const mb = /^\/model(body|response)\/([0-9a-f]{24})$/.exec(path ?? "");
     if (mb && req.method === "GET" && mb[1] === "body") return tunnel.body(mb[2]!, res);
     if (mb && req.method === "POST" && mb[1] === "response") return tunnel.answer(mb[2]!, req, res);
+    // D63: a file the server fetched for the agent (fetch_file) and one the agent shares (share_file). Agent token only.
+    const fin = /^\/files\/in\/(f_[A-Za-z0-9_-]{22})$/.exec(path ?? "");
+    if (fin && req.method === "PUT") {
+      const parts: Buffer[] = []; let size = 0; let over = false;
+      for await (const c of req as AsyncIterable<Buffer>) { size += c.length; if (size > FETCH_MAX_BYTES) { over = true; break; } parts.push(c); }
+      if (over) { req.destroy(); return json(413, { error: "the file is over 25 MB" }); }
+      const name = new URL(req.url ?? "/", "http://x").searchParams.get("name") ?? "file";
+      try { return json(200, { path: writeFetched(opts.filesDir ?? "/data/files", fin[1]!, name, Buffer.concat(parts)) }); }
+      catch (e) { return json(409, { error: e instanceof Error ? e.message.slice(0, 200) : "the file could not be saved" }); }
+    }
+    if (path === "/files/out" && req.method === "GET") {
+      const q = new URL(req.url ?? "/", "http://x").searchParams;
+      const max = Math.min(Number(q.get("max")) || FETCH_MAX_BYTES, FETCH_MAX_BYTES);
+      let f: ReturnType<typeof openShared>;
+      try { f = openShared(opts.storageRoot ?? "/data", q.get("path") ?? "", max); }
+      catch (e) { const st = (e as { status?: number }).status; return json(st === 403 || st === 413 ? st : 404, { error: e instanceof Error ? e.message.slice(0, 200) : "no such file" }); }
+      res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": String(f.size), "X-Orcie-File-Name": encodeURIComponent(f.name), "Cache-Control": "no-store" });
+      f.stream.pipe(res);
+      return;
+    }
     if (req.method === "POST" && path === "/decideresult") {
       const raw = await readBody(req, MAX_TOOL_BYTES);
       let b: Record<string, unknown> = {};
