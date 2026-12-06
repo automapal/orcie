@@ -49,7 +49,7 @@ export function PeoplePage({ api, onSignedOut, onBack }: { api: Api; onSignedOut
             {people.map((p) => (
               <li key={p.id} className="admin-row" data-testid="person-row" data-state={p.state}>
                 <div className="admin-main">
-                  <span className="admin-name">{p.displayName}{p.role === "owner" ? <span className="admin-tag">Owner</span> : null}</span>
+                  <span className="admin-name">{p.displayName}{p.role === "owner" && p.displayName.trim().toLowerCase() !== "owner" ? <span className="admin-tag" data-testid="person-owner-tag">Owner</span> : null}</span>
                   <span className="admin-sub">{p.email || "Local sign-in only"} · {STATE_WORD[p.state]}{p.lastSeenAt ? ` · seen ${ago(p.lastSeenAt)}` : ""}</span>
                 </div>
                 {p.role !== "owner" ? (

@@ -46,7 +46,7 @@ describe("org tree", () => {
 describe("org chart page", () => {
   it("shows You, the agents with role, team and an HR tag, and opens the DM on click", () => {
     const onOpen = vi.fn();
-    render(<OrgChart agents={[ag("hr", undefined, undefined, { role: "hr" }), ag("dev", "hr", "Web")]} onOpen={onOpen} />);
+    render(<OrgChart agents={[ag("hr", undefined, undefined, { role: "hr", name: "Hiring" }), ag("dev", "hr", "Web")]} onOpen={onOpen} />);
     expect(screen.getByTestId("org-you")).toHaveTextContent("You2 agents");
     const nodes = screen.getAllByTestId("org-node");
     expect(nodes.map((n) => n.dataset.id)).toEqual(["hr", "dev"]);
@@ -55,6 +55,11 @@ describe("org chart page", () => {
     expect(within(nodes[1]!).queryByTestId("org-tag")).toBeNull();
     fireEvent.click(nodes[1]!);
     expect(onOpen).toHaveBeenCalledWith("dm-dev");
+  });
+  it("an HR agent named HR gets no second HR tag (UI review 2)", () => {
+    render(<OrgChart agents={[ag("hr", undefined, undefined, { role: "hr" })]} onOpen={() => undefined} />);
+    expect(screen.getByTestId("org-node")).toHaveTextContent("HR");
+    expect(screen.queryByTestId("org-tag")).toBeNull();
   });
   it("says so when there are no agents", () => {
     render(<OrgChart agents={[]} onOpen={() => undefined} />);

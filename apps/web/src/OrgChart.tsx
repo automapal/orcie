@@ -127,7 +127,7 @@ function Node({ node, onOpen, onEdit, menuFor }: { node: OrgNode<OrgChartAgent>;
           <span className="onode-text">
             <b>{a.name}</b>
             {sub ? <small>{sub}</small> : null}
-            {a.role === "hr" ? <span className="onode-tag" data-testid="org-tag">HR</span> : null}
+            {a.role === "hr" && a.name.trim().toLowerCase() !== "hr" ? <span className="onode-tag" data-testid="org-tag">HR</span> : null /* "HR" named HR needs no tag */}
           </span>
         </button>
         {onEdit || menuFor ? (

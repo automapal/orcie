@@ -74,6 +74,12 @@ describe("Root with a pending person", () => {
 });
 
 describe("PeoplePage", () => {
+  it("tags the owner Owner only when the name doesn't already say so", async () => {
+    const api = { people: vi.fn(async () => [person("Sam", { role: "owner" })]), sessions: vi.fn(async () => []) } as unknown as Api;
+    render(<PeoplePage api={api} onSignedOut={() => undefined} />);
+    const [row] = await screen.findAllByTestId("person-row");
+    expect(row!.querySelector("[data-testid=person-owner-tag]")).toHaveTextContent("Owner");
+  });
   it("lists people and sign-ins, approves, and turns someone off only after confirming", async () => {
     const api = {
       people: vi.fn(async () => [person("owner", { role: "owner", email: "" }), person("ann", { state: "pending" }), person("<b>bo</b>")]),
@@ -85,6 +91,7 @@ describe("PeoplePage", () => {
     const rows = await screen.findAllByTestId("person-row");
     expect(rows).toHaveLength(3);
     expect(rows[0]!.querySelector("[data-testid=person-disable]"), "the owner's own record has no actions").toBeNull();
+    expect(rows[0]!.querySelector("[data-testid=person-owner-tag]"), "\"owner\" needs no Owner tag (UI review 2)").toBeNull();
     expect(screen.getByTestId("people-pending-note")).toHaveTextContent("1 person");
     expect(rows[2]!.querySelector("b")).toBeNull();
     fireEvent.click(rows[1]!.querySelector("[data-testid=person-approve]")!);
