@@ -40,6 +40,10 @@ export interface StreamState {
 export interface ActivityCall {
   readonly id: string; readonly tool: string; readonly summary: string; readonly startedAt: string;
   readonly done: boolean; readonly ok?: boolean;
+  /** When this page saw the call start (its own clock), so a live "running for" isn't thrown off by a server clock that differs. */
+  readonly seenAt?: number;
+  /** When the call ended, from the update event; absent while it runs. */
+  readonly endedAt?: string;
   /** The server's fixed end code for a failed call (#76), shown only through the page's own words. */
   readonly reason?: ActivityEndReason;
 }
@@ -114,10 +118,10 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
       const calls = state.activity[ev.conversationId]?.[ev.agentId] ?? [];
       if ("item" in ev) {
         if (calls.some((c) => c.id === ev.item.id)) return base;
-        const next = [...calls, { id: ev.item.id, tool: ev.item.tool, summary: ev.item.summary, startedAt: ev.item.startedAt, done: false }].slice(-MAX_CALLS);
+        const next = [...calls, { id: ev.item.id, tool: ev.item.tool, summary: ev.item.summary, startedAt: ev.item.startedAt, seenAt: Date.now(), done: false }].slice(-MAX_CALLS);
         return { ...base, activity: setCalls(state, ev.conversationId, ev.agentId, next) };
       }
-      const next = calls.map((c) => (c.id === ev.update.id ? { ...c, done: true, ok: ev.update.ok, ...endReason(ev.update.ok, (ev.update as { reason?: unknown }).reason) } : c));
+      const next = calls.map((c) => (c.id === ev.update.id ? { ...c, done: true, ok: ev.update.ok, ...(typeof ev.update.endedAt === "string" ? { endedAt: ev.update.endedAt } : {}), ...endReason(ev.update.ok, (ev.update as { reason?: unknown }).reason) } : c));
       return { ...base, activity: setCalls(state, ev.conversationId, ev.agentId, next) };
     }
     case "pause":

@@ -1310,3 +1310,14 @@ select:disabled { opacity: .55; cursor: default; }
 /* A text-link button inside small muted text (Settings → Passwords, "Open passwords") is still a full tap target on a phone. */
 @media (max-width: 700px) { .admin-sub button.link { display: inline-flex; align-items: center; min-height: 44px; } }
 .cloud-key { font-size: 1.05em; letter-spacing: .04em; white-space: nowrap; }
+/* Tool-call timers: the running call's elapsed time and the turn total, readable on a phone. */
+.activity .elapsed { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.activity .count { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.shimmer { animation: pulse 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .shimmer { animation: none; } }
+@media (max-width: 700px) {
+  .activity-agent summary { flex-wrap: wrap; row-gap: 2px; }
+  .activity .what { flex-basis: calc(100% - 120px); }
+  .activity .elapsed, .activity .count { margin-left: 18px; }
+  .activity .elapsed + .count { margin-left: 0; }
+}
