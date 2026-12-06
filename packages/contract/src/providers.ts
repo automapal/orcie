@@ -35,9 +35,9 @@ export interface ProviderInfo {
  */
 export const PROVIDERS: Readonly<Record<string, ProviderInfo>> = {
   claude: { name: "Claude", models: ["sonnet", "opus", "haiku"] },
-  // gpt-5.5 is refused for Codex on a ChatGPT login ("not supported when using Codex with a ChatGPT account"); gpt-6-sol is
-  // the default of the pinned Codex 0.174.0.
-  openai: { name: "OpenAI", models: ["gpt-6-sol"], retired: ["gpt-5.5"] },
+  // gpt-5.5 is refused for Codex on a ChatGPT login; the ChatGPT /codex/models list for the owner offers gpt-6-luna and
+  // gpt-5.6-luna (not gpt-6-sol, the CLI default). Next: read that list per account.
+  openai: { name: "OpenAI", models: ["gpt-6-luna", "gpt-5.6-luna"], retired: ["gpt-5.5", "gpt-6-sol"] },
 };
 
 export const defaultModel = (providerId: string): string | undefined => PROVIDERS[providerId]?.models[0];

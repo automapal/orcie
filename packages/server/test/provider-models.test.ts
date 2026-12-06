@@ -40,7 +40,8 @@ describe("provider models (unit)", () => {
   it("the shipped OpenAI list no longer offers gpt-5.5 and retires it (refused for Codex on a ChatGPT login)", async () => {
     const { PROVIDERS } = await import("@orcie/contract");
     expect(PROVIDERS["openai"]!.models).not.toContain("gpt-5.5");
-    expect(PROVIDERS["openai"]!.retired).toContain("gpt-5.5");
+    expect(PROVIDERS["openai"]!.retired).toEqual(expect.arrayContaining(["gpt-5.5", "gpt-6-sol"]));
+    expect(PROVIDERS["openai"]!.models[0]).toBe("gpt-6-luna");
   });
 });
 

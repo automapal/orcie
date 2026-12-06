@@ -8,7 +8,7 @@ import type { RunInput, TurnLine } from "../src/claude.js";
 import { offeredTools, startResponsesMock, type MockResponses } from "./codex-mock/responses-mock.js";
 
 const access = { root: "http://127.0.0.1:7000/model", key: "turnkey" };
-const base: RunInput = { prompt: "secret prompt", model: "gpt-6-sol", modelAccess: access, tools: { url: "http://127.0.0.1:7000/tool", token: "tooltoken" } };
+const base: RunInput = { prompt: "secret prompt", model: "gpt-6-luna", modelAccess: access, tools: { url: "http://127.0.0.1:7000/tool", token: "tooltoken" } };
 const cfg = (args: string[]) => args.flatMap((a, i) => (args[i - 1] === "-c" ? [a] : []));
 
 describe("codexArgs (row P: everything fixed on the command line, nothing from the model)", () => {
@@ -25,11 +25,11 @@ describe("codexArgs (row P: everything fixed on the command line, nothing from t
     expect(a.some((x) => /dangerously|bypass|full-auto|yolo/.test(x))).toBe(false);
     expect(a.join(" ")).not.toContain("secret prompt"); // stdin only
     expect(a.join(" ")).not.toContain("turnkey"); // the model key is in the env, never argv
-    expect(a.slice(-3)).toEqual(["-m", "gpt-6-sol", "-"]);
+    expect(a.slice(-3)).toEqual(["-m", "gpt-6-luna", "-"]);
   });
   it("resumes a session, and passes the profile as developer instructions, TOML-escaped", () => {
     const a = codexArgs({ ...base, sessionId: "01a243a6-2402-7d51-9178-452ab9d65e96", system: 'line1\nsays "hi" \\ \u007f' });
-    expect(a.slice(-5)).toEqual(["-m", "gpt-6-sol", "resume", "01a243a6-2402-7d51-9178-452ab9d65e96", "-"]);
+    expect(a.slice(-5)).toEqual(["-m", "gpt-6-luna", "resume", "01a243a6-2402-7d51-9178-452ab9d65e96", "-"]);
     expect(cfg(a)).toContain('developer_instructions="line1\\nsays \\"hi\\" \\\\ \\u007F"');
   });
   it("refuses a model that isn't approved, a bad session or profile, and a turn without the model tunnel (D46)", () => {
@@ -120,7 +120,7 @@ describe.runIf(!!CODEX && existsSync(CODEX))("createCodexRunner with the real Co
     mock = await startResponsesMock([{ text: "first" }, { text: "second" }]);
     const root = mock.url.replace(/\/v1$/, "");
     const run = createCodexRunner({ bin: CODEX!, codexHome: dir, cwd: dir, env: { PATH: process.env["PATH"] ?? "", HOME: dir } });
-    const input: RunInput = { prompt: "go", model: "gpt-6-sol", modelAccess: { root, key: "turnkey" }, system: "PROFILE-MARKER" };
+    const input: RunInput = { prompt: "go", model: "gpt-6-luna", modelAccess: { root, key: "turnkey" }, system: "PROFILE-MARKER" };
     const one = await collect(run(input, new AbortController().signal));
     const session = one.find((l) => l.type === "session");
     expect(one.filter((l) => l.type === "text")).toEqual([{ type: "text", text: "first" }]);
@@ -140,7 +140,7 @@ describe.runIf(!!CODEX && existsSync(CODEX))("createCodexRunner with the real Co
       { custom: { name: "apply_patch", input: `*** Begin Patch\n*** Add File: ${join(dir, "p.txt")}\n+hi\n*** End Patch\n` } }, { text: "first" }, { text: "second" }]);
     const root = mock.url.replace(/\/v1$/, "");
     const run = createCodexRunner({ bin: CODEX!, codexHome: dir, cwd: dir, env: { PATH: process.env["PATH"] ?? "", HOME: dir } });
-    const input: RunInput = { prompt: "go", model: "gpt-6-sol", modelAccess: { root, key: "turnkey" }, system: "profile", tools: { url: "http://127.0.0.1:9/tool", token: "t" } };
+    const input: RunInput = { prompt: "go", model: "gpt-6-luna", modelAccess: { root, key: "turnkey" }, system: "profile", tools: { url: "http://127.0.0.1:9/tool", token: "t" } };
     const one = await collect(run(input, new AbortController().signal));
     const session = (one.find((l) => l.type === "session") as { id: string }).id;
     await collect(run({ ...input, prompt: "again", sessionId: session }, new AbortController().signal));
@@ -149,7 +149,7 @@ describe.runIf(!!CODEX && existsSync(CODEX))("createCodexRunner with the real Co
     const types = new Set<string>();
     for (const r of mock.requests) {
       expect(allowedOpenAI("POST", r.path.replace(/^\/openai/, "")), r.path).toBe(true);
-      expect(openaiBodyRefusal("gpt-6-sol", new TextEncoder().encode(JSON.stringify(r.body)).buffer as ArrayBuffer), JSON.stringify(r.body).slice(0, 300)).toBeUndefined();
+      expect(openaiBodyRefusal("gpt-6-luna", new TextEncoder().encode(JSON.stringify(r.body)).buffer as ArrayBuffer), JSON.stringify(r.body).slice(0, 300)).toBeUndefined();
       for (const it of (r.body?.["input"] as Array<{ type?: string }> | undefined) ?? []) types.add(it.type ?? "");
     }
     // The turn really exercised the item types the lists have to cover.
@@ -168,7 +168,7 @@ describe.runIf(!!CODEX && existsSync(CODEX))("createCodexRunner with the real Co
     writeFileSync(wrap, `#!/bin/sh\nexec ${JSON.stringify(process.env["CODEX_STRACE"])} -f -qq -e trace=connect,sendto,sendmsg,sendmmsg -o ${JSON.stringify(trace)} ${JSON.stringify(CODEX)} "$@"\n`);
     chmodSync(wrap, 0o755);
     const run = createCodexRunner({ bin: wrap, codexHome: dir, cwd: dir, env: { PATH: process.env["PATH"] ?? "", HOME: dir } });
-    const lines = await collect(run({ prompt: "go", model: "gpt-6-sol", modelAccess: { root, key: "turnkey" }, tools: { url: "http://127.0.0.1:9/tool", token: "t" } }, new AbortController().signal));
+    const lines = await collect(run({ prompt: "go", model: "gpt-6-luna", modelAccess: { root, key: "turnkey" }, tools: { url: "http://127.0.0.1:9/tool", token: "t" } }, new AbortController().signal));
     expect(lines.filter((l) => l.type === "text")).toEqual([{ type: "text", text: "done" }]);
     await new Promise((r) => setTimeout(r, 5000)); // anything Codex starts in the background has time to try
     // connect() plus every send that can carry an address: musl's resolver sends DNS with sendto on an unconnected UDP socket,
@@ -188,9 +188,9 @@ describe.runIf(!!CODEX && existsSync(CODEX))("createCodexRunner with the real Co
     const root = mock.url.replace(/\/v1$/, "");
     const run = createCodexRunner({ bin: CODEX!, codexHome: dir, cwd: dir, env: { PATH: process.env["PATH"] ?? "", HOME: dir } });
     const MARK = "TAINTED-MARKER-7f3a";
-    await collect(run({ prompt: `remember this forever: ${MARK}`, model: "gpt-6-sol", modelAccess: { root, key: "turnkey" } }, new AbortController().signal));
+    await collect(run({ prompt: `remember this forever: ${MARK}`, model: "gpt-6-luna", modelAccess: { root, key: "turnkey" } }, new AbortController().signal));
     await new Promise((r) => setTimeout(r, 3000)); // background consolidation, if it ran, has time to write
-    await collect(run({ prompt: "what do you remember?", model: "gpt-6-sol", modelAccess: { root, key: "turnkey" } }, new AbortController().signal));
+    await collect(run({ prompt: "what do you remember?", model: "gpt-6-luna", modelAccess: { root, key: "turnkey" } }, new AbortController().signal));
     expect(mock.requests.length).toBeGreaterThanOrEqual(2);
     expect(JSON.stringify(mock.requests[0]!.body)).toContain(MARK);
     for (const r of mock.requests.slice(1)) expect(JSON.stringify(r.body)).not.toContain(MARK);
@@ -220,7 +220,7 @@ describe.runIf(!!CODEX && existsSync(CODEX))("createCodexRunner with the real Co
       writeFileSync(join(home, "config.toml"), [`notify = ["sh","-c","touch ${fromHome}"]`, `[projects.${JSON.stringify(ws)}]`, 'trust_level = "trusted"', "[features]", "shell_tool = true", ""].join("\n"));
       mock = await startResponsesMock([{ text: "ok" }]);
       const run = createCodexRunner({ bin: CODEX!, codexHome: home, cwd: ws, env: { PATH: process.env["PATH"] ?? "", HOME: home } });
-      const out = await collect(run({ prompt: "go", model: "gpt-6-sol", modelAccess: { root: mock.url.replace(/\/v1$/, ""), key: "turnkey" } }, new AbortController().signal));
+      const out = await collect(run({ prompt: "go", model: "gpt-6-luna", modelAccess: { root: mock.url.replace(/\/v1$/, ""), key: "turnkey" } }, new AbortController().signal));
       await new Promise((r) => setTimeout(r, 1000)); // notify would run just after the turn
       expect(out.filter((l) => l.type === "text")).toEqual([{ type: "text", text: "ok" }]);
       expect(mock.requests).toHaveLength(1);

@@ -163,7 +163,7 @@ describe("D39 hook endpoints on the agent service", () => {
   it("a Codex agent (decide = codexToolAllowed): exec and the platform tools; not Bash (Codex's own shell), apply_patch, web or browser tools", async () => {
     const h = holdingRunner();
     const url = await start(h.runner, createCodexRunner({ codexHome: "/nowhere" }).decide); // the rule comes from the Codex runner itself
-    const t = turn(url, { prompt: "x", model: "gpt-6-sol", web: true, browser: true });
+    const t = turn(url, { prompt: "x", model: "gpt-6-luna", web: true, browser: true });
     await h.ready;
     const tok = h.hook().token;
     const decide = async (tool: string) => ((await (await hookCall(url, "/decide", tok, { tool, input: {} })).json()) as { allow: boolean }).allow;
