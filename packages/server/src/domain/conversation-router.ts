@@ -348,6 +348,9 @@ export function createRouter(d: RouterDeps): Router {
       // Each text event is one whole block of the turn (the providers send blocks, never deltas), redacted on its own. Only the last
       // non-empty block is posted: the earlier ones are the agent narrating its work ("Let me check...") and are dropped.
       const blocks: string[] = [];
+      // One redaction stream for the whole turn, as before: a secret split across events is still caught. Text a secret's prefix held
+      // back comes out with the next event, so a block can carry a few characters from the one before; nothing unredacted is kept.
+      const replyStream = redactor.stream();
       // Usage (spec 06.2): tokens as the runtime reports them, else estimated; one action per tool call, checked as it happens.
       const day = utcDay(d.clock.now());
       let sawUsage = false;
@@ -455,7 +458,7 @@ export function createRouter(d: RouterDeps): Router {
             continue;
           }
           if (ev.type !== "usage") { endItem(streamItem, true); streamItem = undefined; }
-          if (ev.type === "text") { const rs = redactor.stream(); const piece = rs.push(ev.text) + rs.flush(); blocks.push(piece); text += piece; }
+          if (ev.type === "text") { const piece = replyStream.push(ev.text); blocks.push(piece); text += piece; }
           else if (ev.type === "usage") { sawUsage = true; charge((ev.inputTokens || 0) + (ev.outputTokens || 0), 0); }
           else if (ev.type === "tool") {
             usedTools = true;
@@ -479,6 +482,8 @@ export function createRouter(d: RouterDeps): Router {
         if (e instanceof Error && !redactor.empty) { e.message = redactor.quiet(e.message); if (e.stack) e.stack = redactor.quiet(e.stack); }
         throw e;
       } finally {
+        const tail = replyStream.flush(); // every way out: done, stopped, failed or timed out
+        if (tail) { text += tail; if (blocks.length) blocks[blocks.length - 1] += tail; else blocks.push(tail); }
         const hits = redactor.counts();
         if (hits.ungranted > 0) d.audit.record({ kind: "vault.redacted_ungranted", agentId, conversationId, detail: `${hits.ungranted}` }, d.clock.now());
         if (hits.granted > 0) d.audit.record({ kind: "vault.redacted", agentId, conversationId, detail: `${hits.granted}` }, d.clock.now());
