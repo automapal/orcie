@@ -106,7 +106,7 @@ describe("C2 pairing (D44)", () => {
     await new Promise((r) => setTimeout(r, PEER_LIMITS.handshakeMs + 1500)); // idle, no pings (peerTimers: false)
     expect((await peersOf(a))[0].connected).toBe(true);
     expect((await peersOf(b))[0].connected).toBe(true);
-  }, 15000);
+  }, 40_000); // the wait itself is handshakeMs + 1.5 s; pairing two instances took the rest of a 15 s budget under CI load once
 
   it("a connection that never starts TLS is still dropped within the handshake limit", async () => {
     const a = await instance("Alpha");
