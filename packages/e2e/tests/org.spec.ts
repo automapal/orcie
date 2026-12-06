@@ -133,6 +133,24 @@ test("org chart keeps long names, roles and teams whole under a lead with four r
         return { past, clipped, scroller, pageSideways };
       });
       expect(fit, `deep chain at ${width} px`).toEqual({ past: [], clipped: [], scroller: false, pageSideways: false });
+    // The owner's screenshot: the deepest card's ⋯ menu was cut off by the page and slid under the sidebar. It must sit
+    // wholly inside the window, and right of the sidebar when the sidebar shows.
+    const deepCard = page.locator(`li:has(> .onode-card [data-testid="org-node"][data-id="${reports[reports.length - 1]}"])`);
+    const menuButton = deepCard.locator("> .onode-card").getByTestId("agent-menu");
+    await expect(menuButton).toHaveCount(1);
+    {
+      await menuButton.scrollIntoViewIfNeeded();
+      await menuButton.click();
+      const menu = page.locator('.agent-menu-list[data-placed="true"]');
+      await expect(menu).toBeVisible();
+      const box = (await menu.boundingBox())!;
+      const side = await page.locator(".sidebar").isVisible() ? (await page.locator(".sidebar").boundingBox())! : undefined;
+      const view = page.viewportSize()!;
+      expect({ inWindow: box.x >= 0 && box.y >= 0 && box.x + box.width <= view.width + 0.5 && box.y + box.height <= view.height + 0.5,
+        clearOfSidebar: !side || box.x >= side.x + side.width - 0.5 }, `menu at ${width} px`).toEqual({ inWindow: true, clearOfSidebar: true });
+      await page.keyboard.press("Escape");
+      await expect(page.locator(".agent-menu-list")).toHaveCount(0);
+    }
       await page.screenshot({ path: test.info().outputPath(`org-deep-${width}.png`), fullPage: true });
     }
   } finally {

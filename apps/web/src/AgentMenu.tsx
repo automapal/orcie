@@ -1,7 +1,7 @@
 // The agent menu (web-ui-parity U4): Restart and Lay off, owner only, from the agent's DM header and the org chart.
 // Lay off needs the agent's exact name typed (the server checks it again) and can pack the agent's files first.
 // Adapted under D38 from the earlier Orcie Manage menu and its lay-off dialog: plain JSX and CSS classes only.
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { ApiError } from "./api";
 import type { ResourceHostView } from "./contract";
 import { ResourcesDialog, type AgentSize, type ResourcesLoad, type SizeChange } from "./ResourcesDialog";
@@ -120,6 +120,33 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
   const external = agent.kind === "external";
   const denyLoad = useCallback(() => actions.external!.loadDeny(agent.id), [actions.external, agent.id]);
   const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<CSSProperties | undefined>(undefined);
+  // The menu floats over the page (fixed), placed by its button and kept inside the window: it opens upward when there is
+  // more room above, slides sideways rather than under the sidebar, and scrolls when taller than the window. Inside a
+  // scrolling page (the org chart) an absolute menu was cut off by the page's edges.
+  useLayoutEffect(() => {
+    if (!open) { setPlace(undefined); return; }
+    const fit = () => {
+      const b = button.current?.getBoundingClientRect(), m = list.current;
+      if (!b || !m) return;
+      const gap = 8, vw = window.innerWidth, vh = window.innerHeight;
+      // Stay inside the page area (right of the sidebar) when it is wide enough, else inside the window.
+      const pane = button.current?.closest("main")?.getBoundingClientRect();
+      const lo = pane && pane.width >= m.offsetWidth + 2 * gap ? pane.left + gap : gap;
+      const w = Math.min(m.offsetWidth, vw - lo - gap), h = m.scrollHeight;
+      const left = Math.max(lo, Math.min(b.right - w, vw - w - gap));
+      const below = vh - b.bottom - gap - 4, above = b.top - gap - 4;
+      const down = h <= below || below >= above;
+      const room = Math.max(120, down ? below : above);
+      const top = down ? b.bottom + 4 : Math.max(gap, b.top - 4 - Math.min(h, room));
+      setPlace({ position: "fixed", left, top, right: "auto", width: w, maxHeight: room });
+    };
+    fit();
+    window.addEventListener("resize", fit); window.addEventListener("scroll", fit, true);
+    return () => { window.removeEventListener("resize", fit); window.removeEventListener("scroll", fit, true); };
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) { setOpen(false); setRevoking(false); } };
@@ -160,11 +187,12 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
         </button>
       ) : null}
       <button type="button" className="hdr-btn agent-menu-button" data-testid="agent-menu" aria-haspopup="menu" aria-expanded={open}
-        aria-label={`Manage ${agent.name}`} title={`Manage ${agent.name}`} onClick={() => setOpen((o) => !o)} disabled={restarting}>
+        ref={button} aria-label={`Manage ${agent.name}`} title={`Manage ${agent.name}`} onClick={() => setOpen((o) => !o)} disabled={restarting}>
         {compact ? "⋯" : <><span className="manage-word">Manage</span><span className="manage-dots" aria-hidden="true">⋯</span></>}
       </button>
       {open ? (
-        <div className="agent-menu-list" role="menu" aria-label={`Manage ${agent.name}`}>
+        <div className="agent-menu-list" role="menu" aria-label={`Manage ${agent.name}`} ref={list} data-placed={place ? "true" : "false"}
+          style={place ?? { visibility: "hidden", position: "fixed", left: 0, top: 0, right: "auto", maxWidth: 420 }}>
           {actions.onProfile ? <button type="button" role="menuitem" data-testid="menu-profile" onClick={() => { setOpen(false); actions.onProfile!(); }}>Profile</button> : null}
           {actions.onReminders ? <button type="button" role="menuitem" data-testid="menu-reminders" onClick={() => { setOpen(false); actions.onReminders!(agent.id); }}>Reminders and promises</button> : null}
           {actions.onAutonomy && !external ? (

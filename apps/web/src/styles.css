@@ -513,7 +513,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .sidebar-error { color: #ffb4a8; font-size: 12px; }
 .agent-menu-group { display: flex; flex-direction: column; border-bottom: 1px solid var(--line); margin-bottom: 4px; padding-bottom: 4px; }
 .agent-menu-label { font-size: 11px; color: var(--muted); padding: 4px 10px 2px; text-transform: uppercase; letter-spacing: .04em; }
-.agent-menu-list { min-width: 260px; }
+.agent-menu-list { min-width: 260px; z-index: 1000; overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box; }
 .agent-menu-list button:disabled { color: var(--muted); cursor: default; }
 /* The one grid row is the window's height: a long conversation scrolls inside its list instead of growing the row (it grew
    to the whole history before, pushing the composer and the sidebar footer below the window). Banners above keep their size. */
