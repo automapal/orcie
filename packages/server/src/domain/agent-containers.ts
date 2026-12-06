@@ -5,6 +5,9 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserOff, ContainerRuntime, CredentialStore, ContainerInfo } from "../ports.js";
 
+/** A disk-size change refused because another one for the same agent is still running. */
+export class DiskBusy extends Error {}
+
 export interface AgentContainers {
   /** Starts the agent's container if it is not running on the current image; idempotent. Storage is kept. */
   ensure(agentId: string): Promise<ContainerInfo>;
@@ -93,7 +96,8 @@ export function createAgentContainers(opts: {
   const disksDir = join(opts.dataDir, "disks");
   const diskOf = (gb: number) => (opts.disks ? { disk: { dir: disksDir, gb } } : {});
   let diskSizeFor: (agentId: string) => number | undefined = () => undefined;
-  const shrinking = new Map<string, Promise<unknown>>();
+  /** Agents whose disk is being resized: ensure waits on the promise, and a second resize is refused (DiskBusy). */
+  const shrinking = new Map<string, Promise<void>>();
   const dataGbOf = (agentId: string) => diskSizeFor(agentId) ?? opts.disks?.dataGb ?? 0;
   const current = new Set<string>(); // images already found to match this build; a rebuild means a server restart (up)
   const requireBuild = async (image: string) => {
@@ -132,20 +136,28 @@ export function createAgentContainers(opts: {
         return r.code === 0 && Number.isFinite(used) ? Math.round((used / 1024 / 1024) * 10) / 10 : undefined;
       } catch { return undefined; }
     },
-    async resizeDisk(agentId, gb, saved) {
-      if (!opts.disks || !opts.runtime.resizeDisk) throw new Error("the disk limit is off");
+    resizeDisk(agentId, gb, saved) {
+      // QA (1314592): one resize per agent at a time, and the lock is taken before the first await, so a turn whose start
+      // comes after the caller's idle check waits in ensure instead of slipping in before the container is removed.
+      if (!opts.disks || !opts.runtime.resizeDisk) return Promise.reject(new Error("the disk limit is off"));
+      if (shrinking.has(agentId)) return Promise.reject(new DiskBusy("a disk change for this agent is already running"));
+      let open!: () => void;
+      shrinking.set(agentId, new Promise<void>((r) => { open = r; }));
       const user = opts.user ?? "1000:1000", image = imageFor(providerFor(agentId) ?? "claude");
-      if (gb >= dataGbOf(agentId)) { await opts.runtime.resizeDisk(agentId, disksDir, gb, user, image); saved(); return; }
-      const had = (await opts.runtime.inspect(agentId)).state !== "missing";
-      // While the disk is offline, a turn's ensure waits: it must never attach and mount it under resize2fs.
-      const offline = (async () => {
-        await opts.runtime.remove(agentId); // storage stays; the disk can only shrink unmounted
-        await opts.runtime.resizeDisk!(agentId, disksDir, gb, user, image);
-        saved();
+      const unlock = () => { shrinking.delete(agentId); open(); };
+      return (async () => {
+        let had = false;
+        try {
+          if (gb >= dataGbOf(agentId)) { await opts.runtime.resizeDisk!(agentId, disksDir, gb, user, image); saved(); return; }
+          had = (await opts.runtime.inspect(agentId)).state !== "missing";
+          await opts.runtime.remove(agentId); // storage stays; the disk can only shrink unmounted
+          await opts.runtime.resizeDisk!(agentId, disksDir, gb, user, image);
+          saved();
+        } finally {
+          unlock();
+          if (had) await api.ensure(agentId);
+        }
       })();
-      shrinking.set(agentId, offline.catch(() => undefined));
-      try { await offline; }
-      finally { shrinking.delete(agentId); if (had) await api.ensure(agentId); }
     },
     useBrowser(fn) { browserFor = fn; },
     useBrowserOff(fn) { browserOffFor = fn; },

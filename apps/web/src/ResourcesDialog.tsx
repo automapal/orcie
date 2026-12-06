@@ -161,7 +161,7 @@ export function ResourcesDialog({ name, current, load, onSave, onClose }: {
                   <span style={{ width: `${Math.min(100, Math.round((current.diskUsedGb / current.diskGb) * 100))}%` }} /></span>
                 <span data-testid="resources-disk-used">{current.diskUsedGb} of {current.diskGb} GB used</span>
               </div>
-            ) : <p className="res-note" data-testid="resources-disk-used">{current.diskGb} GB. How much is in use shows once {name} has been running a minute.</p>}
+            ) : <p className="res-note" data-testid="resources-disk-used">{current.diskGb} GB. How much is in use shows once {name}'s next turn starts.</p>}
             <div className="res-presets" role="radiogroup" aria-label="Disk size">
               {DISK_SIZES_GB.map((gb) => (
                 <button key={gb} type="button" role="radio" className="chip" data-testid={`resources-disk-${gb}`} aria-checked={disk === gb}
