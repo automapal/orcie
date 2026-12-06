@@ -7,13 +7,14 @@
 // adapted under D38: Chromium keeps its sandbox and is driven over --remote-debugging-pipe, so only this process holds raw
 // CDP; VNC is a Unix socket; the agent reaches the MCP server through the socket, and only the tools listed below.
 import { spawn, execFile } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createServer as netServer } from "node:net";
 export { publicAddress } from "./egress.mjs";
 import { upgrade } from "./ws-lite.mjs";
 import { FILL_FN } from "./fill.mjs";
 import { holdAllows, holdHosts } from "./hold.mjs";
+import { createFillGuard } from "./fillguard.mjs";
 
 const DISPLAY = ":99", PROXY = 9223;
 /** The egress proxy container, the only thing this sidecar's network reaches (set by the server; host:port). */
@@ -110,7 +111,9 @@ const chromiumArgs = () => {
     // Owner's report (2026-12-05): Google refused sign-in, "This browser or app may not be secure". Driving Chromium over
     // --remote-debugging-pipe sets navigator.webdriver = true, which sites read as a bot. The agent and the owner use this
     // browser as the owner's own: report it as an ordinary browser. Nothing else about the sandbox or the proxy changes.
-    "--disable-blink-features=AutomationControlled", "about:blank"];
+    "--disable-blink-features=AutomationControlled",
+    // D67 rule 2: no back/forward cache, so going back to a page vault_fill filled loads it again, empty, as a new document.
+    "--disable-back-forward-cache", "about:blank"];
 };
 function hostOf(url) { try { const u = new URL(url); return /^https?:$/.test(u.protocol) ? u.hostname : null; } catch { return null; } }
 
@@ -136,7 +139,7 @@ function onChromiumMessage(text) {
   // Events: never this process's own sessions to the client.
   if (j.sessionId && cdp.internalSessions.has(j.sessionId)) return;
   if (j.method === "Target.attachedToTarget" && j.params?.sessionId && !j.sessionId) cdp.clientSessions.add(j.params.sessionId);
-  if (j.method === "Target.detachedFromTarget" && j.params?.sessionId) { cdp.internalSessions.delete(j.params.sessionId); cdp.clientSessions.delete(j.params.sessionId); internal.pageSession = internal.pageSession === j.params.sessionId ? null : internal.pageSession; }
+  if (j.method === "Target.detachedFromTarget" && j.params?.sessionId) { cdp.internalSessions.delete(j.params.sessionId); cdp.clientSessions.delete(j.params.sessionId); if (internal.pageSession === j.params.sessionId) { internal.pageSession = null; internal.pageTargetId = null; } }
   cdp.client?.send(text);
 }
 /** Contexts whose downloads this process has denied ("" is the default context); cleared when Chromium restarts. */
@@ -167,7 +170,8 @@ function startChromium() {
     p.stdio[3].on("error", () => {}); p.stdio[4].on("error", () => {});
     const t = Date.now();
     p.on("exit", () => {
-      cdp.proc = null; internal.pageSession = null; cdp.internalSessions.clear(); denied.clear();
+      cdp.proc = null; internal.pageSession = null; internal.pageTargetId = null; cdp.internalSessions.clear(); denied.clear();
+      guard.reset(); // D67: no filled document or value outlives the browser
       for (const [, q] of cdp.pending) q.internal ? q.reject(new Error("the browser restarted")) : undefined;
       cdp.pending.clear(); cdp.client?.close();
       delay = Date.now() - t > 20_000 ? 1000 : Math.min(delay * 2, 10_000); setTimeout(go, delay).unref();
@@ -230,7 +234,25 @@ function startProxy() {
   });
   srv.listen(PROXY, "127.0.0.1");
 }
-const internal = { pageSession: null };
+const internal = { pageSession: null, pageTargetId: null };
+// ---- D67: QA's vault_fill rules (fillguard.mjs). The scripted origins are kept beside the profile, which outlives a restart. ----
+const SCRIPTED_FILE = "/browser/orcie-scripted-origins.json";
+const guard = createFillGuard({
+  load: () => JSON.parse(readFileSync(SCRIPTED_FILE, "utf8")),
+  save: (v) => writeFileSync(SCRIPTED_FILE, JSON.stringify(v), { mode: 0o600 }),
+});
+/** What the guard asks the browser, over this process's own CDP session (never the agent's). */
+const guardPage = {
+  async urls() { const { targetInfos } = await cdpCall("Target.getTargets"); return (targetInfos ?? []).filter((t) => t.type === "page").map((t) => String(t.url ?? "")); },
+  async loaderOf(targetId) {
+    const { targetInfos } = await cdpCall("Target.getTargets");
+    if (!(targetInfos ?? []).some((t) => t.targetId === targetId)) return undefined;
+    let sid = internal.pageTargetId === targetId ? internal.pageSession : null, temp = false;
+    if (!sid) { ({ sessionId: sid } = await cdpCall("Target.attachToTarget", { targetId, flatten: true })); cdp.internalSessions.add(sid); temp = true; }
+    try { const { frameTree } = await cdpCall("Page.getFrameTree", {}, sid); return frameTree?.frame?.loaderId; }
+    finally { if (temp) { cdpCall("Target.detachFromTarget", { sessionId: sid }).catch(() => {}); cdp.internalSessions.delete(sid); } }
+  },
+};
 async function pageTarget() {
   const { targetInfos } = await cdpCall("Target.getTargets");
   return (targetInfos ?? []).find((t) => t.type === "page");
@@ -239,7 +261,7 @@ async function pageSessionId() {
   if (internal.pageSession) return internal.pageSession;
   const t = await pageTarget(); if (!t) throw new Error("no page is open");
   const { sessionId } = await cdpCall("Target.attachToTarget", { targetId: t.targetId, flatten: true });
-  cdp.internalSessions.add(sessionId); internal.pageSession = sessionId;
+  cdp.internalSessions.add(sessionId); internal.pageSession = sessionId; internal.pageTargetId = t.targetId;
   return sessionId;
 }
 
@@ -270,15 +292,28 @@ function startMcpBridge() {
       stdio: ["pipe", "pipe", "ignore"], env: { PATH: process.env.PATH, HOME: "/tmp", DISPLAY },
     });
     let inBuf = "", outBuf = "";
+    // Lines are handled one after another, in order: D67's checks ask the browser (async) before a call goes on.
+    let chain = Promise.resolve();
+    const scriptCalls = new Map(); // JSON-RPC id -> tool name, for the guard's look after a page script
+    const handleLine = async (line) => {
+      const v = bridgeLine(line, hold.hosts);
+      if (v.close) { sock.destroy(); return; }
+      if (v.reply) { sock.write(`${JSON.stringify(v.reply)}\n`); return; }
+      let j; try { j = JSON.parse(line); } catch { sock.destroy(); return; }
+      if (j.method === "tools/call") {
+        const name = String(j.params?.name ?? "");
+        const g = await guard.before(name, j.params?.arguments, guardPage);
+        if (!g.allow) { sock.write(`${JSON.stringify({ jsonrpc: "2.0", id: j.id ?? null, error: { code: -32600, message: g.reason } })}\n`); return; }
+        if (j.id !== undefined) scriptCalls.set(j.id, name);
+      }
+      if (!sock.destroyed) child.stdin.write(`${line}\n`);
+    };
     sock.on("data", (d) => {
       inBuf += d.toString();
       let nl; while ((nl = inBuf.indexOf("\n")) >= 0) {
         const line = inBuf.slice(0, nl); inBuf = inBuf.slice(nl + 1);
         if (line.trim() === "") continue;
-        const v = bridgeLine(line, hold.hosts);
-        if (v.close) { sock.destroy(); return; }
-        if (v.reply) { sock.write(`${JSON.stringify(v.reply)}\n`); continue; }
-        child.stdin.write(`${line}\n`);
+        chain = chain.then(() => handleLine(line)).catch(() => sock.destroy());
       }
     });
     child.stdout.on("data", (d) => {
@@ -288,8 +323,10 @@ function startMcpBridge() {
         try {
           const j = JSON.parse(line);
           if (Array.isArray(j?.result?.tools)) { j.result.tools = j.result.tools.filter((t) => BROWSER_TOOLS.includes(t?.name)); line = JSON.stringify(j); }
+          if (j && j.id !== undefined && scriptCalls.has(j.id)) { const name = scriptCalls.get(j.id); scriptCalls.delete(j.id); void guard.after(name, guardPage); }
         } catch { /* passed on as is */ }
-        sock.write(`${line}\n`);
+        // D67 rule 2: a value vault_fill put in never reaches the agent, in any form, from any tool's answer.
+        sock.write(`${guard.outLine(line)}\n`);
       }
     });
     const done = () => { child.kill("SIGTERM"); sock.destroy(); };
@@ -357,6 +394,11 @@ async function fill(c) {
   const url = frameTree?.frame?.url ?? "";
   let origin = ""; try { origin = new URL(url).origin; } catch { /* no page */ }
   if (origin !== want) return { error: "origin_mismatch" };
+  // D67 rule 1: never into a page of an origin the agent has scripted (a listener, worker or opener could catch the value).
+  if (guard.scripted(origin)) return { error: "page_scripted" };
+  const targetId = internal.pageTargetId, loaderId = frameTree?.frame?.loaderId;
+  // From here on the values are blanked in every answer, even if the fill fails half-way.
+  guard.filled(targetId, loaderId, String(c.secret ?? ""), String(c.account ?? ""));
   const { executionContextId } = await cdpCall("Page.createIsolatedWorld", { frameId, worldName: "orcie-fill" }, sid);
   const r = await cdpCall("Runtime.callFunctionOn", { functionDeclaration: FILL_FN, executionContextId, returnByValue: true,
     arguments: [{ value: want }, { value: String(c.account ?? "") }, { value: String(c.secret ?? "") }] }, sid);
