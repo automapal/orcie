@@ -343,7 +343,7 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
 
   d.log("\nBuilding (this can take a few minutes the first time)...");
   let codexBuilt = false;
-  for (const w of d.prebuilt ? [] : ["@orcie/contract", "@orcie/web", "@orcie/server", ...(mode === "docker" ? ["@orcie/agent"] : [])]) {
+  for (const w of d.prebuilt ? [] : ["@orcie/contract", "@orcie/relay", "@orcie/web", "@orcie/server", ...(mode === "docker" ? ["@orcie/agent"] : [])]) {
     const r = await d.run("npm", ["run", "build", "-w", w], { cwd: d.root });
     if (r.code !== 0) { d.log(`Build failed for ${w}:\n${r.stderr.trim().split("\n").slice(-8).join("\n")}`); return 1; }
   }
