@@ -1138,3 +1138,11 @@ a.vault-site { color: var(--accent); }
 .sidebar, .sidebar * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--side-fg, #fff) 35%, transparent) transparent; }
 /* Thin scrollbars everywhere (the message list's full-width grey bar was heavy on a phone). */
 * { scrollbar-width: thin; }
+
+/* Phone: a checkbox row is a 44px tap target, and the box itself is big enough to hit (390 px pass). */
+@media (max-width: 640px) {
+  label.check { min-height: 44px; display: flex; align-items: center; }
+  label.check input[type="checkbox"] { width: 20px; height: 20px; flex: none; }
+}
+/* A link inside a sentence stays a link: the 44px rule above would stretch its line and open a gap in the paragraph. */
+@media (max-width: 640px) { p button.link, li button.link, span button.link { min-height: 0; display: inline; vertical-align: baseline; } }
