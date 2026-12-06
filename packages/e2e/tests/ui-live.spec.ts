@@ -46,9 +46,12 @@ for (const vp of [{ name: "desktop", width: 1280, height: 800 }, { name: "phone"
     const before = (await echoReplies(page)).length;
     await page.getByTestId("composer-input").fill(`work please ${letters()}`);
     await page.getByTestId("composer-send").click();
-    await expect(page.getByTestId("conversation-status")).toContainText(/Working/i, { timeout: 1000 });
-    await expect(page.getByTestId("activity-row")).toBeVisible({ timeout: 1000 });
-    await expect(page.getByTestId("stop")).toBeVisible({ timeout: 1000 });
+    // The target is "within a second" (the owner's journey checks it on a real install). Here 3 s: with two CI jobs on one
+    // machine (load ~12) the status took just over 1 s once, which says nothing about the page. It still fails if the status
+    // only arrives with the reply, which the test holds back until it is released.
+    await expect(page.getByTestId("conversation-status")).toContainText(/Working/i, { timeout: 3000 });
+    await expect(page.getByTestId("activity-row")).toBeVisible({ timeout: 3000 });
+    await expect(page.getByTestId("stop")).toBeVisible({ timeout: 3000 });
     // Owner: the working bar is readable in light and dark (it used the sidebar's dark theme colour under dark text).
     for (const scheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: scheme });
