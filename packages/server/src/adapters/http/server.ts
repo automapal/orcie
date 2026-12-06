@@ -43,7 +43,7 @@ import { checkResourceChange, hostView, type HostResources } from "../../domain/
 import { openSqliteExternal } from "../sqlite-external.js";
 import { openSqlitePeers } from "../sqlite-peers.js";
 import { loadPeerIdentity } from "../peer-identity.js";
-import { createCloudSignIn, pinnedCloudRoot, type CloudSignIn, type NameClaimRefusal } from "../cloud-client.js";
+import { createCloudSignIn, pinnedCloudRoot, RELAY_URL, type CloudSignIn, type NameClaimRefusal } from "../cloud-client.js";
 import { openTunnel } from "@orcie/relay";
 import { openSqliteCloud } from "../sqlite-cloud.js";
 import { createInProcessCloud } from "../test-cloud.js";
@@ -182,7 +182,7 @@ export interface ServerOptions {
   readonly peerTimers?: boolean;
   /** External agents' listener (spec 07.5): loopback or a private-network address only; absent means none runs. */
   readonly external?: { readonly host: string; readonly port: number };
-  /** Whether agents may have a browser (B2). Defaults to BROWSER_AVAILABLE in browser-flag.ts; only tests pass true. */
+  /** Whether agents may have a browser (B2). Defaults to BROWSER_AVAILABLE in browser-flag.ts (on); tests pass it to turn it off or on. */
   readonly browserAvailable?: boolean;
   /** D62: at most this many browser sidecars at once (default 10; free memory may allow fewer). */
   readonly browserMax?: number;
@@ -289,6 +289,16 @@ const TEST_CONTROLS: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/test/vault/legacy-entry", access: "local" },
   { method: "POST", pattern: "/api/test/peers/reconnect", access: "local" },
 ];
+
+/** The cloud wiring an install gets (C0/C1, D76), kept apart so a test can check what production resolves to whatever main.ts
+ *  passes: the cloud client checks key lists against the root pinned in this release (the test cloud's own root only with test
+ *  login; a test may inject a whole client), signs with the instance's peer key from its data folder, and the tunnel goes to
+ *  RELAY_URL (none with test login unless a test passes its own relay). */
+export function cloudWiring(o: Pick<ServerOptions, "testLogin" | "relay" | "cloudSignIn">): { root: "pinned" | "test" | "injected"; relay?: NonNullable<ServerOptions["relay"]>; peerKey: "data_dir" } {
+  const root = o.cloudSignIn ? "injected" : o.testLogin ? "test" : "pinned";
+  const relay = o.relay ?? (o.testLogin ? undefined : { url: RELAY_URL });
+  return { root, ...(relay ? { relay } : {}), peerKey: "data_dir" };
+}
 
 export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const host = opts.host ?? "127.0.0.1";
@@ -529,7 +539,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // C0 (D40): with the cloud available (registered, holding a live root-checked key), Google goes through the cloud and the
   // assertion comes back server to server; otherwise the owner's own client as before. Test login: the cloud in process.
   const cloudStore = openSqliteCloud(opts.dataDir);
-  const testCloud = opts.testLogin && !opts.cloudSignIn ? createInProcessCloud(() => Math.floor(clock.now().getTime() / 1000)) : undefined;
+  const wiring = cloudWiring(opts);
+  const testCloud = wiring.root === "test" ? createInProcessCloud(() => Math.floor(clock.now().getTime() / 1000)) : undefined;
   // Otherwise the real cloud, checked against the root key pinned in this release (never fetched, no override).
   const cloud: CloudSignIn = opts.cloudSignIn ?? (() => {
     const id = loadPeerIdentity(opts.dataDir);
@@ -540,6 +551,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     });
   })();
   const viaCloud = () => cloud?.available() === true;
+  /** C1: the relay the tunnel connects to (RELAY_URL on an install, see cloudWiring). */
+  const relay = wiring.relay;
   /** C1's part of GET /api/cloud, and its shutdown; both set once the listeners are up. */
   let c1View: () => Record<string, unknown> = () => ({ nameState: "none", tunnel: "off" });
   let c1Stop = () => {};
@@ -2887,11 +2900,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const c1Again = (ms: number) => { if (c1Stopped) return; clearTimeout(c1Timer); c1Timer = setTimeout(() => { void c1Connect(); }, ms); c1Timer.unref(); };
   const c1Connect = async (): Promise<void> => {
     const name = cloudStore.nameState().active;
-    if (c1Stopped || c1Tunnel || !opts.relay || staticPublic || !cloud?.instanceId() || !name) return;
+    if (c1Stopped || c1Tunnel || !relay || staticPublic || !cloud?.instanceId() || !name) return;
     const port = await ensurePublic();
     c1Tunnel_state = "connecting";
     const t = openTunnel({
-      relay: opts.relay.url, ...(opts.relay.tunnelHost ? { tunnelHost: opts.relay.tunnelHost } : {}), ...(opts.relay.ca ? { ca: opts.relay.ca } : {}),
+      relay: relay.url, ...(relay.tunnelHost ? { tunnelHost: relay.tunnelHost } : {}), ...(relay.ca ? { ca: relay.ca } : {}),
       name, instanceId: cloud.instanceId()!, key: createPrivateKey(loadPeerIdentity(opts.dataDir).keyPem),
       target: { host: "127.0.0.1", port }, publicHost: c1PublicHost(name),
       onState: (st) => {
@@ -2953,7 +2966,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       nameState: state,
       ...(state === "pending" ? { pendingName: st.pending!.name, nameApproveUrl: st.pending!.approveUrl } : {}),
       ...(st.error && state !== "pending" ? { nameError: st.error } : {}),
-      tunnel: opts.relay && st.active ? c1Tunnel_state : "off",
+      tunnel: relay && st.active ? c1Tunnel_state : "off",
       ...(c1Why ? { tunnelError: c1Why } : {}),
       ...(c1Traffic ? { traffic: c1Traffic } : {}),
     };
