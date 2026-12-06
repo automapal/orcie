@@ -120,7 +120,7 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
         res.writeHead(200, { "content-type": page.type, "content-length": page.body.length, "cache-control": "public, max-age=300", "x-content-type-options": "nosniff", "content-security-policy": SITE_CSP, "referrer-policy": "no-referrer", "x-frame-options": "DENY" });
         return void res.end(m === "GET" ? page.body : undefined);
       }
-      if (path === "/healthz") return m === "GET" ? json(res, 200, { ok: true, bytes_out: bytesOut }) : json(res, 405, { error: "method" });
+      if (path === "/healthz") return m === "GET" ? json(res, 200, { ok: true }) : json(res, 405, { error: "method" });
       if (path === "/api/v1/keys") {
         if (m !== "GET") return json(res, 405, { error: "method" });
         const cur = o.store.currentList(nowS);
