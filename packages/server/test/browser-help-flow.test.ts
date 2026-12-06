@@ -35,7 +35,7 @@ function sidecar() {
   };
   const containers = { useBrowser: () => undefined, useProvider: () => undefined, useLimits: () => undefined, ensure: async () => undefined, stopBrowser: async () => undefined,
     startBrowser: async () => undefined, removeBrowser: async () => undefined, freeMemoryMb: async () => 8192,
-    browserControl: async (_id: string, c: Record<string, unknown>) => answer(c) } as unknown as AgentContainers;
+    egressHold: async () => true, browserControl: async (_id: string, c: Record<string, unknown>) => answer(c) } as unknown as AgentContainers;
   return { s, containers };
 }
 
