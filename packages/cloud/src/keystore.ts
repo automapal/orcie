@@ -57,6 +57,8 @@ export class KeyStore {
   private readonly rootKey: KeyObject;
 
   private readonly nowMs: () => number;
+  /** How many seals were opened: a junk upload must leave this at zero. */
+  unsealCalls = 0;
 
   constructor(o: { dbPath: string; wrappingPrivatePem: string; root: KeyObject; nowMs?: () => number }) {
     this.rootKey = o.root;
@@ -92,16 +94,13 @@ export class KeyStore {
     if (body["keys"].length > 64 || body["lists"].length === 0 || body["lists"].length > 64) return fail("malformed");
     if (body["wrapping_key_id"] !== this.wrappingId) return fail("wrapping_key_retired");
 
-    const uploaded = new Map<string, { x: string; exp: number; sealed: string }>();
+    // Cheap checks first: shapes, then every list's root signature and the version rule. Only a run the root signed, naming
+    // keys that are uploaded or already held, reaches the seals (one key exchange each), so a junk body costs almost nothing.
+    const uploaded = new Map<string, { x: string; exp: number; sealed: Record<string, unknown> }>();
     for (const k of body["keys"]) {
       if (!isObj(k) || typeof k["kid"] !== "string" || !KID.test(k["kid"]) || typeof k["x"] !== "string" || !int(k["exp"]) || !isObj(k["sealed"])) return fail("key_invalid");
-      const pub = ed25519(k["x"]);
-      if (!pub || uploaded.has(k["kid"])) return fail("key_invalid");
-      const opened = unseal(k["sealed"], { kid: k["kid"], exp: k["exp"] }, this.wrapPriv, this.wrapPub);
-      if (!opened.ok) return fail(opened.code === "wrapping_key_retired" ? "wrapping_key_retired" : "key_invalid");
-      // The seed must belong to the public half named, so a list can never point at a key the cloud can't use.
-      if ((createPublicKey(ed25519FromSeed(opened.seed)).export({ format: "jwk" }).x as string) !== k["x"]) return fail("key_invalid");
-      uploaded.set(k["kid"], { x: k["x"], exp: k["exp"], sealed: JSON.stringify(k["sealed"]) });
+      if (uploaded.has(k["kid"]) || !ed25519(k["x"])) return fail("key_invalid");
+      uploaded.set(k["kid"], { x: k["x"], exp: k["exp"], sealed: k["sealed"] });
     }
 
     const nowS = Math.floor(this.nowMs() / 1000);
@@ -113,6 +112,23 @@ export class KeyStore {
       seen.add(l.version);
       lists.push(l);
     }
+    if (lists.some((l) => l.version <= this.highestVersion())) return fail("version_not_higher");
+    const held = this.db.prepare("SELECT x, exp FROM signing_keys WHERE kid = ?");
+    for (const l of lists) for (const lk of l.keys) {
+      const up = uploaded.get(lk.kid);
+      const have = up ?? (held.get(lk.kid) as { x: string; exp: number } | undefined);
+      if (!have || have.x !== lk.x || have.exp !== lk.exp) return fail("list_key_unknown");
+    }
+
+    const sealedJson = new Map<string, string>();
+    for (const [kid, k] of uploaded) {
+      this.unsealCalls++;
+      const opened = unseal(k.sealed, { kid, exp: k.exp }, this.wrapPriv, this.wrapPub);
+      if (!opened.ok) return fail(opened.code === "wrapping_key_retired" ? "wrapping_key_retired" : "key_invalid");
+      // The seed must belong to the public half named, so a list can never point at a key the cloud can't use.
+      if ((createPublicKey(ed25519FromSeed(opened.seed)).export({ format: "jwk" }).x as string) !== k.x) return fail("key_invalid");
+      sealedJson.set(kid, JSON.stringify(k.sealed));
+    }
 
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -122,7 +138,7 @@ export class KeyStore {
       for (const [kid, k] of uploaded) {
         const have = known.get(kid) as { x: string; exp: number } | undefined;
         if (have && (have.x !== k.x || have.exp !== k.exp)) { this.db.exec("ROLLBACK"); return fail("key_conflict"); }
-        if (!have) this.db.prepare("INSERT INTO signing_keys (kid, x, exp, sealed, wrap_id) VALUES (?, ?, ?, ?, ?)").run(kid, k.x, k.exp, k.sealed, this.wrappingId);
+        if (!have) this.db.prepare("INSERT INTO signing_keys (kid, x, exp, sealed, wrap_id) VALUES (?, ?, ?, ?, ?)").run(kid, k.x, k.exp, sealedJson.get(kid)!, this.wrappingId);
       }
       // Every key a list names must be one the cloud holds the private half of, with the same public key and expiry.
       for (const l of lists) for (const lk of l.keys) {

@@ -64,7 +64,7 @@ describe.runIf(ON)("Codex with the image's system hook (/etc/codex/requirements.
     expect(st.uid).toBe(0);
     expect(st.mode & 0o022).toBe(0);
     expect(process.getuid?.()).not.toBe(0);
-    expect(readFileSync("/etc/codex/requirements.toml", "utf8")).toContain(`command = "node ${DIST}/pretool-hook.js || exit 2"`);
+    expect(readFileSync("/etc/codex/requirements.toml", "utf8")).toContain(`command = "/usr/bin/env -u NODE_OPTIONS -u NODE_PATH -u LD_PRELOAD -u LD_LIBRARY_PATH node ${DIST}/pretool-hook.js || exit 2"`);
   });
 
   it("every call reaches /decide under its name (mcp__orcie__exec, apply_patch, request_user_input); refused, none of them runs", async () => {
