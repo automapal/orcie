@@ -33,6 +33,28 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
 - **Cloud signing keys:**
   - **Root key:** pinned in each release and confirmed at registration. It never signs assertions, only the list of current signing keys. Changing it means a new release.
   - **Signing keys:** each lives at most 7 days. The cloud rotates them on a schedule, and during a rotation the list holds at least two keys.
+  - **Rotation and the daily signing run (lead, 2026-12-05; replaces the weekly idea):**
+    - **Keys made ahead:** the cloud generates its signing keys 4 weeks ahead, a new one about every 4 days, each live
+      at most 7 days, so two overlap. It sends only their public halves `{kid, x, exp}` to the Mac.
+    - **Daily run on the Mac:** a LaunchAgent runs `tools/cloud-root.mjs sign-lists` once a day. It signs one list for
+      each day from today to day +28. Each list has its own future `iat` and holds only the keys live at that `iat`
+      that expire within 8 days of it.
+    - **What the cloud serves:** only the current list, the one with the highest `version` whose `iat` has come. An
+      instance refuses a list whose `iat` is ahead of its own clock by more than the allowed drift.
+    - **If the Mac is off:** cloud sign-in keeps working for about 4 weeks. When 7 days are left, the owner's DM and
+      `orcie doctor` warn.
+    - **The root key** never leaves the Mac (`tools/cloud-root.mjs`: the owner's config folder, mode 600, refused
+      inside a git repository or under `/data`).
+  - **Revoking a signing key (QA, 2026-12-05):**
+    - **Versions only go up across every run.** The Mac keeps the highest version it has ever signed, and each run
+      numbers its lists above it. So a run's lists outrank every list signed before, the pre-signed future ones
+      included.
+    - **To revoke a key,** run the signing again at once without it. The new lists outrank every pre-signed list that
+      still holds the leaked key, and the run re-signs the next 28 days too.
+    - **Revoked keys never come back.** An instance that has seen a newer list refuses every lower version, so a cloud
+      under an attacker's control can't serve an older pre-signed list to it.
+    - **The limit:** an instance that hasn't fetched since the revocation can still accept an older list until it
+      does. Refreshing at most every 5 minutes keeps that window short.
   - **Fetching the list:** only from the pinned address, accepted only if the root signature checks out. A background job refreshes it at most once every 5 minutes, and an unknown `kid` triggers at most one refetch in that window. A key dropped from the list is refused from then on.
   - **No rollback:** the root-signed list carries a version number that only goes up. The instance keeps the highest version it has accepted in SQLite, so the record survives a restart. It refuses any list with the same or a lower version, unless that list is identical to the one it holds. A stale cache or proxy therefore can't bring back revoked keys.
   - **Check on the instance:** every key must carry its own expiry. A key with none, or one valid for more than 8 days after the list was signed, is refused. A misconfigured cloud therefore can't issue long-lived keys, and a revoked key stops working within a week even on an instance that couldn't refresh.

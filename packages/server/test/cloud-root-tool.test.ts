@@ -17,7 +17,10 @@ const now = () => Math.floor(Date.now() / 1000);
 const sk = () => createPublicKey(generateKeyPairSync("ed25519").privateKey).export({ format: "jwk" }).x as string;
 
 describe("tools/cloud-root.mjs", () => {
-  it("init, then sign-list: the instance's own check accepts the list, versions go 1, 2", () => {
+  const keysAhead = (n: number, leaked?: string) => Array.from({ length: n }, (_, i) => ({ kid: i === 0 && leaked ? leaked : `k${i}`, x: sk(), exp: now() + (i + 1) * 4 * 86400 - 60 })); // a new key every 4 days, each live 7: two overlap
+  const parse = (out: string) => JSON.parse(out) as { iat: number; version: number; token: string }[];
+
+  it("init, then sign-lists: 29 daily lists, each passing the instance's own check at its iat, versions only going up", () => {
     const d = fresh();
     const i = run(d, "init");
     expect(i.status).toBe(0);
@@ -27,33 +30,52 @@ describe("tools/cloud-root.mjs", () => {
     expect(run(d, "public").stdout.trim()).toBe(x);
     const root = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x }, format: "jwk" });
     const f = join(d, "keys.json");
-    writeFileSync(f, JSON.stringify([{ kid: "k1", x: sk(), exp: now() + 7 * 86400 }, { kid: "k2", x: sk(), exp: now() + 3600 }]));
-    for (const v of [1, 2]) {
-      const s = run(d, "sign-list", f);
-      expect(s.status).toBe(0);
-      const r = verifyKeyList(s.stdout.trim(), root, now());
-      expect(r.ok && r.value.version).toBe(v);
-      expect(r.ok && r.value.keys.map((k) => k.kid)).toEqual(["k1", "k2"]);
+    writeFileSync(f, JSON.stringify(keysAhead(10)));
+    const s = run(d, "sign-lists", f);
+    expect(s.status).toBe(0);
+    expect(s.stdout).not.toContain("PRIVATE");
+    const lists = parse(s.stdout);
+    expect(lists).toHaveLength(29);
+    expect(lists.map((l) => l.version)).toEqual(Array.from({ length: 29 }, (_, k) => k + 1));
+    for (const l of lists) {
+      const r = verifyKeyList(l.token, root, l.iat);
+      expect(r.ok).toBe(true);
+      // An instance refuses a list from the future (iat ahead of its clock): only the current one can be served.
+      if (l.iat > now() + 60) expect(verifyKeyList(l.token, root, now()).ok).toBe(false);
     }
   });
 
-  it("refuses a second init, lists the instance would refuse, and an unsafe key file", () => {
+  it("revoking a key: a run without it outranks every pre-signed list that still holds it (QA)", () => {
+    const d = fresh();
+    expect(run(d, "init").status).toBe(0);
+    const f = join(d, "keys.json");
+    const keys = keysAhead(10, "leaked");
+    writeFileSync(f, JSON.stringify(keys));
+    const before = parse(run(d, "sign-lists", f).stdout);
+    writeFileSync(f, JSON.stringify(keys.filter((k) => k.kid !== "leaked")));
+    const after = parse(run(d, "sign-lists", f).stdout);
+    const highestBefore = Math.max(...before.map((l) => l.version));
+    expect(Math.min(...after.map((l) => l.version))).toBeGreaterThan(highestBefore);
+    for (const l of after) expect(Buffer.from(l.token.split(".")[1]!, "base64url").toString()).not.toContain('"leaked"');
+  });
+
+  it("refuses a second init, bad key files and lists the instance would refuse, and an unsafe key file", () => {
     const d = fresh();
     expect(run(d, "init").status).toBe(0);
     expect(run(d, "init").status).toBe(1);
     const f = join(d, "keys.json");
     const bad = [
-      [{ kid: "k1", x: sk(), exp: now() + 9 * 86400 }], // more than 8 days
-      [{ kid: "k1", x: sk(), exp: now() - 1 }], // expired
-      [{ kid: "k1", x: "short", exp: now() + 60 }], // not a key
-      [{ kid: "k1", x: sk(), exp: now() + 60 }, { kid: "k1", x: sk(), exp: now() + 60 }], // repeated kid
-      [{ kid: "k1", x: sk(), exp: now() + 60, d: "private?" }], // extra field
+      [{ kid: "k1", x: sk(), exp: now() + 2 * 86400 }], // no key live for days 2 to 28
+      [{ kid: "k1", x: "short", exp: now() + 60 }],
+      [{ kid: "k1", x: sk(), exp: now() + 60 }, { kid: "k1", x: sk(), exp: now() + 60 }],
+      [{ kid: "k1", x: sk(), exp: now() + 60, d: "private?" }],
       [],
     ];
-    for (const b of bad) { writeFileSync(f, JSON.stringify(b)); expect(run(d, "sign-list", f).status).toBe(1); }
+    for (const b of bad) { writeFileSync(f, JSON.stringify(b)); expect(run(d, "sign-lists", f).status).toBe(1); }
+    expect(run(d, "sign-lists", f, "--days", "99").status).toBe(1);
     chmodSync(join(d, "cloud", "root.key"), 0o644);
-    writeFileSync(f, JSON.stringify([{ kid: "k1", x: sk(), exp: now() + 60 }]));
-    const s = run(d, "sign-list", f);
+    writeFileSync(f, JSON.stringify(keysAhead(10)));
+    const s = run(d, "sign-lists", f);
     expect(s.status).toBe(1);
     expect(s.stderr).toMatch(/mode 600/);
   });

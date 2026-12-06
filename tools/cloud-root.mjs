@@ -6,10 +6,14 @@
 //
 //   node tools/cloud-root.mjs init                      make the key (refuses if one exists); prints the public key
 //   node tools/cloud-root.mjs public                    prints the public key (base64url raw Ed25519, as pinned)
-//   node tools/cloud-root.mjs sign-list <keys.json>     signs [{kid, x, exp}] as the next version; prints the JWS
+//   node tools/cloud-root.mjs sign-lists <keys.json> [--days N]
+//       The daily run (lead, 2026-12-05): signs one list per day for today through day +N (default 28), each with its own
+//       iat (now + d days) and only the keys of keys.json ([{kid, x, exp}], the cloud's keys for the next weeks) that
+//       are live at that iat and expire within 8 days of it. Prints a JSON array [{iat, version, token}].
 //
-// ORCIE_CLOUD_ROOT_DIR overrides the folder (tests only). The version only goes up: the last one signed is kept beside
-// the key, and each list gets the next number (instances refuse a list whose version is not higher than theirs).
+// ORCIE_CLOUD_ROOT_DIR overrides the folder (tests only). Versions only go up across every run: the highest ever signed is
+// kept beside the key, so each run's lists all outrank every list signed before. That is also how a key is revoked: run
+// again without it, and the new lists outrank every pre-signed list that still holds it (QA, 2026-12-05).
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync, renameSync } from "node:fs";
 import { homedir, platform } from "node:os";
@@ -70,33 +74,42 @@ switch (cmd) {
     console.log(rawX(createPublicKey(loadKey())));
     break;
   }
-  case "sign-list": {
-    if (!arg) die("usage: sign-list <keys.json>");
+  case "sign-lists": {
+    if (!arg) die("usage: sign-lists <keys.json> [--days N]");
+    const di = process.argv.indexOf("--days");
+    const days = di > 0 ? Number(process.argv[di + 1]) : 28;
+    if (!Number.isInteger(days) || days < 0 || days > 35) die("--days must be 0 to 35");
     const key = loadKey();
     let keys;
     try { keys = JSON.parse(readFileSync(arg, "utf8")); } catch { die("keys.json is not readable JSON"); }
-    const iat = Math.floor(Date.now() / 1000);
-    if (!Array.isArray(keys) || keys.length === 0 || keys.length > 10) die("keys must be a list of 1 to 10 keys");
+    const now = Math.floor(Date.now() / 1000);
+    if (!Array.isArray(keys) || keys.length === 0) die("keys must be a non-empty list");
     const seen = new Set();
     for (const k of keys) {
       if (!k || typeof k !== "object" || Object.keys(k).sort().join() !== "exp,kid,x") die("each key is exactly {kid, x, exp}");
       if (typeof k.kid !== "string" || !KID.test(k.kid) || seen.has(k.kid)) die(`bad or repeated kid: ${String(k.kid)}`);
       seen.add(k.kid);
       if (typeof k.x !== "string" || Buffer.from(k.x, "base64url").length !== 32 || Buffer.from(k.x, "base64url").toString("base64url") !== k.x) die(`key ${k.kid}: x must be a raw Ed25519 public key, base64url`);
-      if (!Number.isInteger(k.exp) || k.exp <= iat) die(`key ${k.kid}: exp must be a future unix time`);
-      if (k.exp > iat + MAX_LIFE_S) die(`key ${k.kid}: exp is more than 8 days away; instances would refuse the list`);
+      if (!Number.isInteger(k.exp)) die(`key ${k.kid}: exp must be a unix time`);
     }
     const last = existsSync(statePath()) ? Number(readFileSync(statePath(), "utf8").trim()) : 0;
     if (!Number.isInteger(last) || last < 0) die(`${statePath()} is damaged`);
-    const version = last + 1;
     const head = b64u({ alg: "EdDSA", typ: "orcie-keys+jwt" });
-    const body = b64u({ iss: ISSUER, version, iat, keys });
-    const token = `${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), key).toString("base64url")}`;
-    writeFileSync(`${statePath()}.tmp`, `${version}\n`, { mode: 0o600 });
+    const out = [];
+    for (let d = 0; d <= days; d++) {
+      const iat = now + d * 86400;
+      const live = keys.filter((k) => k.exp > iat && k.exp <= iat + MAX_LIFE_S);
+      if (live.length === 0) die(`no key is live on day ${d} (iat ${iat}); the cloud must make keys 4 weeks ahead`);
+      if (live.length > 10) die(`more than 10 keys are live on day ${d}`);
+      const version = last + 1 + d;
+      const body = b64u({ iss: ISSUER, version, iat, keys: live });
+      out.push({ iat, version, token: `${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), key).toString("base64url")}` });
+    }
+    writeFileSync(`${statePath()}.tmp`, `${last + 1 + days}\n`, { mode: 0o600 });
     renameSync(`${statePath()}.tmp`, statePath());
-    console.log(token);
+    console.log(JSON.stringify(out));
     break;
   }
   default:
-    die("usage: cloud-root.mjs init | public | sign-list <keys.json>");
+    die("usage: cloud-root.mjs init | public | sign-lists <keys.json> [--days N]");
 }
