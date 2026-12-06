@@ -68,7 +68,12 @@ export interface CloudStatus {
   tunnel?: CloudTunnel; tunnelError?: string;
   /** The start of this Orcie's public key, which the cloud's approve page shows too: exactly 8 (0.0.98) or 16 base64url characters. */
   keyPrefix?: string;
+  /** Disconnected here, but the cloud hasn't confirmed the delete yet (Orcie keeps trying; Connect waits), and why. */
+  disconnectPending?: boolean; disconnectReason?: CloudDisconnectReason;
 }
+export type CloudDisconnectReason = "cloud_unreachable" | "request_expired" | "cloud_not_updated" | "cloud_refused";
+const DISCONNECT_REASONS: readonly CloudDisconnectReason[] = ["cloud_unreachable", "request_expired", "cloud_not_updated", "cloud_refused"];
+const disconnectReason = (v: unknown) => DISCONNECT_REASONS.find((x) => x === v);
 /** An address from the server, made into a link only when it is plain https (never javascript:, data: or http). */
 export function safeHttpsUrl(v: unknown): string | undefined {
   if (typeof v !== "string" || v.length > 2000) return undefined;
@@ -792,7 +797,15 @@ export class Api {
     const tunnelError = typeof r.tunnelError === "string" && r.tunnelError.trim() ? r.tunnelError.slice(0, 200) : undefined;
     return { offered: r.offered === true, registered: r.registered === true, signInReady: r.signInReady === true, ...(instanceId ? { instanceId } : {}), ...(approveUrl ? { approveUrl } : {}),
       ...(nameState ? { nameState } : {}), ...(name ? { name } : {}), ...(address ? { address } : {}), ...(pendingName ? { pendingName } : {}),
-      ...(nameApproveUrl ? { nameApproveUrl } : {}), ...(nameError ? { nameError } : {}), ...(tunnel ? { tunnel } : {}), ...(tunnelError ? { tunnelError } : {}), ...(keyPrefix ? { keyPrefix } : {}) };
+      ...(nameApproveUrl ? { nameApproveUrl } : {}), ...(nameError ? { nameError } : {}), ...(tunnel ? { tunnel } : {}), ...(tunnelError ? { tunnelError } : {}), ...(keyPrefix ? { keyPrefix } : {}),
+      ...(r.disconnectPending === true ? { disconnectPending: true, ...(disconnectReason(r.disconnectReason) ? { disconnectReason: disconnectReason(r.disconnectReason)! } : {}) } : {}) };
+  }
+  /** C1: disconnect from the cloud (owner, two-step). The address stops working at once; `pending` while the cloud hasn't confirmed.
+   * Throws ApiError with 2fa_required, not_registered or public_fixed. */
+  async cloudDisconnect(): Promise<{ cloud: "deleted" | "pending"; reason?: CloudDisconnectReason }> {
+    const r = await this.call<Record<string, unknown>>("DELETE", "/api/cloud");
+    const reason = disconnectReason(r?.reason);
+    return { cloud: r?.cloud === "deleted" ? "deleted" : "pending", ...(reason ? { reason } : {}) };
   }
   /** C1: claim (or change) this Orcie's name; the owner approves it at the returned cloud address. Throws ApiError with a refusal code. */
   async cloudClaimName(name: string): Promise<string | undefined> {

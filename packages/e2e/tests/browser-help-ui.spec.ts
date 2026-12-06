@@ -75,10 +75,19 @@ test.describe("browser help request", () => {
       expect(close.x).toBeGreaterThanOrEqual(box.x);
       // Expand and Close stay on the status's line in both views, and the mode label never sits under them (commander).
       for (const view of ["small", "expanded"] as const) {
-        if (view === "expanded") await page.getByRole("button", { name: "Expand the browser view" }).click();
-        const expand = (await page.getByRole("button", { name: /^(Expand|Shrink) the browser view$/ }).boundingBox())!;
-        const shut = (await page.getByTestId("browser-close").boundingBox())!;
-        expect(Math.abs(shut.y - expand.y)).toBeLessThanOrEqual(2);
+        // After Expand, wait for the expanded view itself (its Shrink button), then read the two buttons together until the
+        // layout has settled: one read right after the click could catch the panel moving (47.8 px apart under release load,
+        // commander's kept log), and the regex matched the old Expand button before the switch.
+        if (view === "expanded") {
+          await page.getByRole("button", { name: "Expand the browser view" }).click();
+          await expect(page.getByRole("button", { name: "Shrink the browser view" })).toBeVisible();
+        }
+        const toggle = page.getByRole("button", { name: view === "expanded" ? "Shrink the browser view" : "Expand the browser view" });
+        await expect.poll(async () => {
+          const [e, c] = await Promise.all([toggle.boundingBox(), page.getByTestId("browser-close").boundingBox()]);
+          return e && c ? Math.abs(c.y - e.y) : Infinity;
+        }, { message: `Expand and Close on one line (${view})`, timeout: 5000 }).toBeLessThanOrEqual(2);
+        const expand = (await toggle.boundingBox())!;
         const mode = page.getByTestId("browser-mode");
         if (await mode.isVisible()) {
           const m = (await mode.boundingBox())!;

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
+import ts from "typescript";
 import { CLOUD_URL, RELAY_URL } from "../src/adapters/cloud-client.js";
 import { cloudWiring, startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { openSqliteCloud } from "../src/adapters/sqlite-cloud.js";
@@ -64,7 +65,43 @@ const UNSET_IN_PRODUCTION: Record<string, string> = {
   peerTimers: "default on",
   browserAvailable: "defaults to BROWSER_AVAILABLE (on)",
   browserReadyMs: "defaults to 20 s",
+  clock: "test injection; production uses the system clock (test login adds only the /api/test/clock offset)",
+  credentials: "defaults to the file store in the data folder (openFileCredentials), the same one main.ts gives the providers",
 };
+
+/**
+ * The options main.ts actually passes to startServer: the top-level keys of the call's object, following spreads (`...(c ? {..} : {})`,
+ * `...(real ?? {})`) into object literals and `real = {..}` assignments. Parsed, not word-searched, so a name in a comment or a
+ * nested key (peer.host) does not count as set (QA).
+ */
+function optionsMainPasses(): Set<string> {
+  const text = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+  const file = ts.createSourceFile("main.ts", text, ts.ScriptTarget.Latest, true);
+  const assigned = new Map<string, ts.Expression[]>();
+  let call: ts.CallExpression | undefined;
+  const visit = (n: ts.Node): void => {
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(n.left)) assigned.set(n.left.text, [...(assigned.get(n.left.text) ?? []), n.right]);
+    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === "startServer") call = n;
+    ts.forEachChild(n, visit);
+  };
+  visit(file);
+  const keys = new Set<string>();
+  const collect = (e: ts.Expression): void => {
+    if (ts.isParenthesizedExpression(e)) return collect(e.expression);
+    if (ts.isConditionalExpression(e)) { collect(e.whenTrue); collect(e.whenFalse); return; }
+    if (ts.isBinaryExpression(e) && (e.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || e.operatorToken.kind === ts.SyntaxKind.BarBarToken || e.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)) { collect(e.left); collect(e.right); return; }
+    if (ts.isIdentifier(e)) { const rs = assigned.get(e.text); if (!rs) throw new Error(`main.ts spreads ${e.text}, which this test cannot follow`); rs.forEach(collect); return; }
+    if (!ts.isObjectLiteralExpression(e)) throw new Error(`main.ts passes something this test cannot follow: ${e.getText(file).slice(0, 60)}`);
+    for (const p of e.properties) {
+      if (ts.isSpreadAssignment(p)) collect(p.expression);
+      else if (p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name))) keys.add(p.name.text);
+      else throw new Error(`main.ts passes a computed option this test cannot follow: ${p.getText(file).slice(0, 60)}`);
+    }
+  };
+  if (!call || call.arguments.length !== 1) throw new Error("no single-argument startServer call in main.ts");
+  collect(call.arguments[0]!);
+  return keys;
+}
 
 describe("what an install resolves to (D76: options only tests pass must not be missing in production)", () => {
   it("main.ts passes no cloud client and no relay, so an install gets the pinned root, RELAY_URL and its own peer key", () => {
@@ -82,8 +119,10 @@ describe("what an install resolves to (D76: options only tests pass must not be 
     const block = src.slice(from, src.indexOf("\n}\n", from));
     const fields = [...block.matchAll(/^  readonly (\w+)\??:/gm)].map((m) => m[1]!);
     expect(fields.length).toBeGreaterThan(30);
-    const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
-    const unset = fields.filter((f) => !new RegExp(`\\b${f}\\b`).test(main)).sort();
+    const passed = optionsMainPasses();
+    expect([...passed].filter((k) => !fields.includes(k))).toEqual([]); // the parse found real options, nothing else
+    expect(passed).toContain("providers"); // from `real = { .. }`, followed through `...(real ?? {})`
+    const unset = fields.filter((f) => !passed.has(f)).sort();
     expect(unset).toEqual(Object.keys(UNSET_IN_PRODUCTION).sort());
   });
   it("test login keeps the in-process cloud and no relay unless a test passes one; an injected client is only a constructor option", () => {

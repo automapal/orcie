@@ -124,6 +124,7 @@ export const ACTIVITY_RETENTION_DAYS = 30;
  * shows it as text only, never markdown, links or HTML. Vault tools (VAULT_DETAIL_WITHHELD) store no output, only its size:
  * `withheld` is true and `output` is ACTIVITY_DETAIL_WITHHELD. A tool the provider runs itself (files, shell, browser) records no
  * detail. Such a call, an expired or unknown id, and anyone but the owner all get the same 404 {error: "not_found"}.
+ * Taint is not repeated here: the page reads `tainted` from the call's ActivityEntry or live ActivityItem.
  */
 export interface ActivityDetailBody {
   readonly id: number;

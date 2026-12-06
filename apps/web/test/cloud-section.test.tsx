@@ -171,3 +171,67 @@ describe("Settings: Automapal cloud", () => {
     for (const bad of ["javascript:alert(1)", "http://orcie.automapal.com/a", "data:text/html,x", "https://u:p@evil.example/", "//evil.example", 5, undefined]) expect(safeHttpsUrl(bad)).toBeUndefined();
   });
 });
+
+describe("Settings: Automapal cloud, Disconnect", () => {
+  const ACTIVE: CloudStatus = { offered: true, registered: true, signInReady: true, nameState: "active", name: "ann", address: ADDR, tunnel: "on" };
+  const OFF: CloudStatus = { offered: true, registered: false, signInReady: false };
+  it("asks first with the lead's words, then disconnects and says the address no longer works", async () => {
+    const api = { ...fake([ACTIVE, OFF]), cloudDisconnect: vi.fn(async () => ({ cloud: "deleted" as const })) };
+    render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={0} />);
+    fireEvent.click(await screen.findByTestId("cloud-disconnect"));
+    const box = screen.getByTestId("cloud-disconnect-confirm");
+    expect(box).toHaveTextContent("Your address stops working now. The name stays reserved for you for 30 days.");
+    expect(api.cloudDisconnect).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("cloud-disconnect-yes"));
+    expect(await screen.findByTestId("cloud-disconnected")).toHaveTextContent("Your address no longer works");
+    expect(api.cloudDisconnect).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("cloud-connect")).toBeInTheDocument();
+  });
+  it("Cancel leaves everything as it was", async () => {
+    const api = { ...fake([ACTIVE]), cloudDisconnect: vi.fn(async () => ({ cloud: "deleted" as const })) };
+    render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={0} />);
+    fireEvent.click(await screen.findByTestId("cloud-disconnect"));
+    fireEvent.click(screen.getByTestId("cloud-disconnect-cancel"));
+    expect(screen.queryByTestId("cloud-disconnect-confirm")).toBeNull();
+    expect(screen.getByTestId("cloud-address")).toBeInTheDocument();
+    expect(api.cloudDisconnect).not.toHaveBeenCalled();
+  });
+  it("pending: says it's cut off here and the cloud is still being told, with the reason in words", async () => {
+    const api = { ...fake([ACTIVE, { ...OFF, disconnectPending: true, disconnectReason: "request_expired" }]), cloudDisconnect: vi.fn(async () => ({ cloud: "pending" as const, reason: "request_expired" as const })) };
+    render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={0} />);
+    fireEvent.click(await screen.findByTestId("cloud-disconnect"));
+    fireEvent.click(screen.getByTestId("cloud-disconnect-yes"));
+    const note = await screen.findByTestId("cloud-disconnect-pending");
+    expect(note).toHaveTextContent("your address no longer reaches it");
+    expect(note).toHaveTextContent("clock is more than 5 minutes off");
+  });
+  it("without two-step sign-in it says so and offers to set it up; Connect while the cloud is still being told explains the wait", async () => {
+    const { ApiError } = await import("../src/api");
+    const api = { ...fake([ACTIVE]), cloudDisconnect: vi.fn(async () => { throw new ApiError(403, "2fa_required"); }) };
+    const setUp = vi.fn();
+    const { unmount } = render(<CloudSection api={api} onSignedOut={() => undefined} onNeedTwoFactor={setUp} pollMs={0} />);
+    fireEvent.click(await screen.findByTestId("cloud-disconnect"));
+    fireEvent.click(screen.getByTestId("cloud-disconnect-yes"));
+    expect(await screen.findByTestId("cloud-error")).toHaveTextContent("Turn on two-step sign-in first");
+    fireEvent.click(screen.getByTestId("cloud-2fa"));
+    expect(setUp).toHaveBeenCalled();
+    unmount();
+    const api2 = fake([{ ...OFF, disconnectPending: true, disconnectReason: "cloud_not_updated" }], async () => { throw new ApiError(409, "disconnect_pending"); });
+    render(<CloudSection api={api2} onSignedOut={() => undefined} pollMs={0} />);
+    expect(await screen.findByTestId("cloud-disconnect-pending")).toHaveTextContent("doesn't take disconnects yet");
+    await typeName();
+    fireEvent.click(screen.getByTestId("cloud-connect"));
+    expect(await screen.findByTestId("cloud-error")).toHaveTextContent("still telling the cloud about the last disconnect");
+  });
+  it("the status keeps only known reasons, and the call sends DELETE /api/cloud", async () => {
+    const { Api } = await import("../src/api");
+    const a = new Api();
+    const call = vi.fn(async (m: string) => (m === "DELETE" ? { disconnected: true, cloud: "pending", reason: "<b>x</b>" } : { offered: true, disconnectPending: true, disconnectReason: "nope" }));
+    (a as unknown as { call: typeof call }).call = call;
+    expect(await a.cloudDisconnect()).toEqual({ cloud: "pending" });
+    expect(call).toHaveBeenCalledWith("DELETE", "/api/cloud");
+    const st = await a.cloudStatus();
+    expect(st.disconnectPending).toBe(true);
+    expect(st).not.toHaveProperty("disconnectReason");
+  });
+});
