@@ -4,7 +4,7 @@
 // here, approves it at the cloud after signing in with Google there, and this page follows along until it is done. Shown only
 // when this build offers the cloud. The approve address is the server's, shown as a link only when it is plain https.
 import { useCallback, useEffect, useState } from "react";
-import { ApiError, SignedOutError, type Api, type CloudStatus } from "./api";
+import { ApiError, SignedOutError, type Api, type CloudDisconnectReason, type CloudStatus } from "./api";
 import { checkName, NAME_DOMAIN, NAME_MAX, NAME_MIN } from "./contract";
 
 function refusal(e: unknown): string {
@@ -12,6 +12,9 @@ function refusal(e: unknown): string {
     if (e.code === "2fa_required") return "Turn on two-step sign-in first: connecting to the cloud lets you sign in from anywhere, so it needs it.";
     if (e.code === "cloud_unreachable") return "The Automapal cloud can't be reached right now. Try again in a minute.";
     if (e.code === "already_registered") return "This Orcie is already connected.";
+    if (e.code === "disconnect_pending") return "Orcie is still telling the cloud about the last disconnect. Try again in a minute.";
+    if (e.code === "not_registered") return "This Orcie isn't connected to the cloud.";
+    if (e.code === "public_fixed") return "This Orcie has a fixed public address set up on the computer, not a cloud name, so there is nothing to disconnect here.";
     if (e.code === "cloud_unavailable") return "This Orcie can't connect to the Automapal cloud yet.";
     if (e.code === "cloud_refused" || e.status === 409) return "The cloud refused the request. Try again; if it keeps happening, tell us.";
   }
@@ -64,6 +67,18 @@ function KeyLine({ prefix, testId }: { prefix: string | undefined; testId: strin
   return <p className="admin-sub" data-testid={testId}>This Orcie's key begins with <code className="cloud-key">{groups}</code>. Approve only if the cloud's page shows the same.</p>;
 }
 
+/** Why the cloud hasn't confirmed a disconnect yet, in words; the owner's own action only when there is one (the clock). */
+export function disconnectWhy(r: CloudDisconnectReason | undefined): string {
+  switch (r) {
+    case "cloud_unreachable": return "The cloud can't be reached right now.";
+    case "request_expired": return "This computer's clock is more than 5 minutes off. Set it to the right time and Orcie will finish.";
+    case "cloud_not_updated": return "The cloud doesn't take disconnects yet; it will once it's updated.";
+    case "cloud_refused": return "The cloud refused it.";
+    default: return "";
+  }
+}
+const PENDING_TEXT = "Disconnected on this computer: your address no longer reaches it. Orcie is still telling the cloud and keeps trying; Connect waits until that's done.";
+
 function tunnelText(s: CloudStatus): string {
   if (s.tunnel === "on") return "Reachable at this address from anywhere.";
   if (s.tunnel === "error") return `Not reachable right now${s.tunnelError ? `: ${s.tunnelError}` : ""}. Orcie keeps trying.`;
@@ -71,7 +86,7 @@ function tunnelText(s: CloudStatus): string {
   return "Not reachable yet.";
 }
 
-export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 }: { api: Pick<Api, "cloudStatus" | "cloudRegister" | "cloudClaimName">; onSignedOut: () => void; onNeedTwoFactor?: (() => void) | undefined; pollMs?: number }) {
+export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 }: { api: Pick<Api, "cloudStatus" | "cloudRegister" | "cloudClaimName"> & Partial<Pick<Api, "cloudDisconnect">>; onSignedOut: () => void; onNeedTwoFactor?: (() => void) | undefined; pollMs?: number }) {
   const [s, setS] = useState<CloudStatus | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string; twoFactor: boolean } | undefined>(undefined);
@@ -79,6 +94,8 @@ export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 
   const [started, setStarted] = useState(false);
   const [name, setName] = useState("");
   const [copied, setCopied] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [left, setLeft] = useState<"deleted" | "pending" | undefined>(undefined);
   const fail = useCallback((e: unknown, forName = false) => {
     if (e instanceof SignedOutError) { onSignedOut(); return; }
     const code = e instanceof ApiError ? e.code : undefined;
@@ -89,7 +106,8 @@ export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 
   const waiting = s !== undefined && !s.registered && s.approveUrl !== undefined;
   // Follow along while something is on its way: the Connect approve, a name's approve, the tunnel opening.
   const opening = s?.registered === true && s.nameState === "active" && s.tunnel !== "on";
-  const follow = waiting || s?.nameState === "pending" || opening;
+  // A disconnect the cloud hasn't confirmed is followed slowly (every 30 s), so the note goes once it's done.
+  const follow = waiting || s?.nameState === "pending" || opening || s?.disconnectPending === true;
   // A tunnel that never comes up (no relay on this build, or one that keeps failing) is asked about every 30 s after the first
   // minute, not every 3 s for ever (QA on eb5be87).
   const [slowAfter, setSlowAfter] = useState(0);
@@ -97,10 +115,10 @@ export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 
   const [tick, setTick] = useState(0);
   useEffect(() => {
     if (!follow || pollMs <= 0) return;
-    const slow = opening && !waiting && s?.nameState !== "pending" && slowAfter > 0 && Date.now() >= slowAfter;
+    const slow = (opening && !waiting && s?.nameState !== "pending" && slowAfter > 0 && Date.now() >= slowAfter) || (s?.disconnectPending === true && !waiting);
     const t = setTimeout(() => { void load().then(() => setTick((n) => n + 1)); }, slow ? Math.max(pollMs, 30_000) : pollMs);
     return () => clearTimeout(t);
-  }, [follow, opening, waiting, s?.nameState, slowAfter, pollMs, load, tick]);
+  }, [follow, opening, waiting, s?.nameState, s?.disconnectPending, slowAfter, pollMs, load, tick]);
 
   async function connect() {
     setBusy(true); setError(undefined);
@@ -112,6 +130,13 @@ export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 
     setBusy(true); setError(undefined);
     try { const nameApproveUrl = await api.cloudClaimName(name); setS((o) => (o ? { ...o, nameState: "pending", pendingName: name, ...(nameApproveUrl ? { nameApproveUrl } : {}) } : o)); }
     catch (e) { fail(e, true); }
+    finally { setBusy(false); }
+  }
+  async function disconnect() {
+    if (!api.cloudDisconnect) return;
+    setBusy(true); setError(undefined);
+    try { const r = await api.cloudDisconnect(); setConfirming(false); setStarted(false); setLeft(r.cloud); await load(); }
+    catch (e) { setConfirming(false); fail(e); }
     finally { setBusy(false); }
   }
   async function copy(text: string) {
@@ -150,6 +175,19 @@ export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 
               <div className="row"><button type="button" className="primary" data-testid="cloud-name-claim" disabled={busy || !nameOk} onClick={() => void claim()}>{busy ? "Claiming…" : "Claim this name"}</button></div>
             </div>
           )}
+          {api.cloudDisconnect ? (confirming ? (
+            <div className="cloud-disconnect-confirm" role="group" aria-label="Disconnect from the Automapal cloud" data-testid="cloud-disconnect-confirm">
+              <p><b>Disconnect this Orcie from the Automapal cloud?</b></p>
+              <p>Your address stops working now. The name stays reserved for you for 30 days.</p>
+              <p className="admin-sub">Everyone signed in through the address is signed out, and Google sign-in from other devices stops. Signing in on this computer keeps working. You can connect again later.</p>
+              <div className="row">
+                <button type="button" className="danger" data-testid="cloud-disconnect-yes" disabled={busy} onClick={() => void disconnect()}>{busy ? "Disconnecting…" : "Disconnect"}</button>
+                <button type="button" data-testid="cloud-disconnect-cancel" disabled={busy} onClick={() => setConfirming(false)}>Cancel</button>
+              </div>
+            </div>
+          ) : (
+            <div className="row"><button type="button" className="cloud-disconnect" data-testid="cloud-disconnect" disabled={busy} onClick={() => { setError(undefined); setConfirming(true); }}>Disconnect…</button></div>
+          )) : null}
         </>
       ) : waiting ? (
         <div data-testid="cloud-waiting">
@@ -160,6 +198,11 @@ export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 
         </div>
       ) : (
         <>
+          {s.disconnectPending ? (
+            <p className="notice" role="status" data-testid="cloud-disconnect-pending">{PENDING_TEXT}{disconnectWhy(s.disconnectReason) ? ` ${disconnectWhy(s.disconnectReason)}` : ""}</p>
+          ) : left ? (
+            <p className="notice" role="status" data-testid="cloud-disconnected">Disconnected. Your address no longer works, and the name stays reserved for you for 30 days.</p>
+          ) : null}
           <p>Connect this Orcie to the Automapal cloud to sign in with Google and open it from any device. Your conversations stay on this computer.</p>
           <NameField value={name} onChange={setName} disabled={busy} testId="cloud-connect-name" />
           {started ? <p className="error" role="alert" data-testid="cloud-expired">Connecting didn't finish: the approval expired or was refused. Start again.</p> : null}
