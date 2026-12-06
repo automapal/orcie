@@ -95,6 +95,46 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
 - **Abuse:** reserved names, a report link, takedown, and a limit on namespaces per account.
 - This replaces the third-party tunnel planned for L2.5 public mode.
 
+### C1 interface (agreed in #automapal, 2026-12-06; lead's ruling on the lookup's auth)
+
+Every signature is Ed25519 over a labelled message, so a signature made for one purpose is never valid for another. The
+labels are `orcie-c0-register\n`, `orcie-c0-exchange\n`, `orcie-c1-claim\n`, `orcie-c1-tunnel\n` and
+`orcie-c1-lookup\n`. Public keys are raw 32-byte Ed25519 keys in base64url, as in registration.
+
+- **Claim, instance to cloud:** `POST {cloud}/api/v1/names`, body `{instance_id, name, nonce, iat}`, with the header
+  `orcie-instance-signature` over `orcie-c1-claim\n` + the raw body, signed with the registered instance key.
+  - Refused when `iat` is more than 30 s off, or the nonce was seen before.
+  - Name rules: one DNS label, 3 to 32 characters of `a-z`, `0-9` and inner `-`; the reserved list (`www`, `api`,
+    `approve`, `admin`, `cloud`, `relay`, `mail` and the rest) refused; one name per instance; first come, first served.
+  - Answers: `200 {request_id, approve_url}`; `409 name_taken`; `400 name_invalid` or `name_reserved`.
+  - The claim takes effect only after the owner approves it on `/approve`, signed in to their cloud account.
+- **Completion, instance to cloud:** `POST {cloud}/api/v1/names/{request_id}/complete`, signed the same way by the same
+  instance key that made the claim; any other key gets the same `404` as an unknown request.
+  - Answers: `202` while waiting; `200 {name}` once approved; `403` refused; `409 name_taken`; `400 name_invalid` or
+    `name_reserved`.
+- **Owner lookup, relay to cloud:** `GET {cloud}/api/v1/names/{name}` with the headers `orcie-relay-iat` and
+  `orcie-relay-signature` over `orcie-c1-lookup\n{name}\n{iat}`.
+  - Signed by the relay's own key, whose public half is pinned in the cloud's config (a path or an environment
+    variable, never fetched). No shared secret on either side. `iat` more than 30 s off, or a bad signature: `404` with
+    no detail.
+  - Answers: `200 {name, instance_id, public_key, revoked}`; `404` when there is no approved claim.
+- **Tunnel, instance to relay:** the instance opens an outbound connection; the relay sends a fresh random challenge;
+  the instance answers with its id, the name and a signature over `orcie-c1-tunnel\n` + the challenge.
+  - The relay looks the name up and accepts the tunnel only when the signature verifies with that exact `public_key`.
+    A claim stored at the cloud is not enough without that proof.
+  - A second proven tunnel for the same name replaces the first, and the relay logs it.
+- **Relay routing and cache:**
+  - Requests are routed by the `Host` header, exact match on `{name}.orcie.automapal.com` only. A suffix, an extra label,
+    a trailing dot, uppercase, an IP or a missing Host each gets a fixed refusal.
+  - A lookup answer is cached for at most 60 s. If the cloud errors or can't be reached, the relay refuses new tunnels and
+    new routes; it never routes from a stale entry.
+  - `revoked: true` is treated as `404`: new routes are refused, and any open tunnel for the name is closed.
+- **Releasing a name (QA):**
+  - A released name can't go to a new owner for 30 days, since browsers still hold the old owner's `__Host-` cookie for it.
+  - Renaming or releasing ends every session on that instance.
+- **Certificates:** the relay reads its certificate and key from files and reloads them when they change. Tests use a
+  throwaway CA; operations drop in the real wildcard later. The wildcard's private key lives in the relay's files only.
+
 ## C2. Connections between instances (direct first, D44)
 
 **Direct pairing (no cloud, built first):**
