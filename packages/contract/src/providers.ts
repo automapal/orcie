@@ -3,7 +3,8 @@
 // Hiring picks a provider, then one of its models. After the hire the provider is fixed: the model can change only to another
 // of the same provider's models, and switching provider means hiring a new agent.
 //
-// GET /api/models (owner only) -> ModelsView: every shipped provider, signed in or not, with its built-in models.
+// GET /api/models (owner only) -> ModelsView: every shipped provider, signed in or not, with its built-in models; a signed-in
+// provider's list is narrowed to the models its account offers, when that is known (D68).
 //
 // Refusals (400, `code`):
 //   model_not_for_provider  POST /api/agents, HR's hire_agent or PUT /api/agents/:id/resources with a model that is not one of
@@ -36,7 +37,7 @@ export interface ProviderInfo {
 export const PROVIDERS: Readonly<Record<string, ProviderInfo>> = {
   claude: { name: "Claude", models: ["sonnet", "opus", "haiku"] },
   // gpt-5.5 is refused for Codex on a ChatGPT login; the ChatGPT /codex/models list for the owner offers gpt-6-luna and
-  // gpt-5.6-luna (not gpt-6-sol, the CLI default). Next: read that list per account.
+  // gpt-5.6-luna (not gpt-6-sol, the CLI default). The server narrows this list to what the signed-in account offers (D68).
   openai: { name: "OpenAI", models: ["gpt-6-luna", "gpt-5.6-luna"], retired: ["gpt-5.5", "gpt-6-sol"] },
 };
 

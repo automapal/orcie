@@ -256,6 +256,8 @@ export interface AiProvider {
   /** Interactive sign-in, run by setup and the provider commands. */
   signIn(): Promise<void>;
   checkLogin(): Promise<LoginState>;
+  /** The models the signed-in account offers, if the provider can tell (OpenAI: the ChatGPT account's Codex list); undefined if unknown. */
+  accountModels?(): Promise<readonly string[] | undefined>;
   /** `system` is the framed profile, appended to the agent's system instructions on every call, resumed ones included. `signal` is Stop: when it fires, the provider ends the turn at once (closes its request, so the CLI is killed). */
   runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; /** D63: up to 4 images of this turn's messages, base64. */ images?: ReadonlyArray<{ id: string; contentType: string; data: string }>; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string; web?: boolean; browser?: boolean; webNow?: () => boolean; decide?: DecideTool }): AsyncIterable<TurnEvent> & {
     /** Resolves after the stream ends with the session to resume next time. */
@@ -275,6 +277,8 @@ export interface ProviderRegistry {
   remove(providerId: string): void;
   /** The provider's default model: PROVIDERS' first, else the registered provider's own; undefined when it has none. */
   defaultModel(providerId: string): string | undefined;
+  /** The models offered for the provider now: PROVIDERS' list narrowed to the account's (offeredModels); [] for one without a list. */
+  models(providerId: string): Promise<readonly string[]>;
 }
 
 /** Session table keyed by (workspace, agent, conversation); never shared across conversations (D22). */
