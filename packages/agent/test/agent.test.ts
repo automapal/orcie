@@ -2,6 +2,7 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { ALLOWED_TOOLS, claudeArgs, toolAllowed, claudeEnv, parseClaudeLine, validModel, validSession, type TurnFn, withDecide, type TurnLine } from "../src/claude.js";
+import { TOOLS, VAULT_FILL_ENABLED } from "../src/tools.js";
 import { createAgentService, tokenMatches } from "../src/service.js";
 
 const TOKEN = "t".repeat(32);
@@ -37,6 +38,12 @@ describe("model not found (P0b)", () => {
 });
 
 describe("claude invocation", () => {
+  it("D67 vault_fill is off: in neither the tool list nor the allowlist", () => {
+    expect(VAULT_FILL_ENABLED).toBe(false);
+    expect(TOOLS.map((t) => t.name)).not.toContain("vault_fill");
+    expect(ALLOWED_TOOLS).not.toContain("mcp__orcie__vault_fill");
+    expect(TOOLS.map((t) => t.name)).toContain("vault_get");
+  });
   it("runs with the fixed tool allowlist and never a bypass or acceptEdits (D29)", () => {
     expect(ALLOWED_TOOLS).toEqual(["Read", "Write", "Edit", "Glob", "Grep", "Bash", "ToolSearch",
       "mcp__orcie__remember", "mcp__orcie__recall", "mcp__orcie__read_room", "mcp__orcie__send_message",
@@ -44,7 +51,7 @@ describe("claude invocation", () => {
       "mcp__orcie__promise_add", "mcp__orcie__promise_list", "mcp__orcie__promise_done", "mcp__orcie__promise_cancel",
       "mcp__orcie__ask_owner", "mcp__orcie__check_request", "mcp__orcie__use_approval",
       "mcp__orcie__fetch_file", "mcp__orcie__share_file",
-      "mcp__orcie__hire_agent", "mcp__orcie__create_room", "mcp__orcie__propose_plan", "mcp__orcie__vault_list", "mcp__orcie__vault_get", "mcp__orcie__vault_fill"]);
+      "mcp__orcie__hire_agent", "mcp__orcie__create_room", "mcp__orcie__propose_plan", "mcp__orcie__vault_list", "mcp__orcie__vault_get"]); // vault_fill: off (VAULT_FILL_ENABLED)
     for (const t of ALLOWED_TOOLS) expect(t).toMatch(/^[A-Za-z][A-Za-z0-9_]*$/); // exact names, no patterns or wildcards
     const args = claudeArgs({ prompt: "p", model: "sonnet" });
     expect(args[args.indexOf("--allowedTools") + 1]).toBe(ALLOWED_TOOLS.join(","));

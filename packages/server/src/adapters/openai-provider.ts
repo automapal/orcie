@@ -5,6 +5,7 @@
 import { createModelLimiter } from "./model-proxy.js";
 import { runContainerTurn } from "./claude-provider.js";
 import { createDeviceSignIns, freshChatGPTCredential, startChatGPTLogin, type DeviceSignInOptions } from "./chatgpt-login.js";
+import { accountModelsReader } from "./openai-models.js";
 import { openaiRules, parseOpenAICredential, type OpenAICredential } from "./openai-rules.js";
 import type { AiProvider, ContainerRuntime, CredentialStore, LoginState } from "../ports.js";
 
@@ -33,6 +34,10 @@ export function createOpenAIProvider(opts: OpenAIProviderOptions): AiProvider {
   const limiter = createModelLimiter();
   const rules = openaiRules(opts.modelUpstream?.chatgpt ? { chatgpt: opts.modelUpstream.chatgpt } : {});
   const issuer = opts.modelUpstream?.issuer ? { issuer: opts.modelUpstream.issuer } : {};
+  // With any fake host set (tests, e2e) the list is never read from the real chatgpt.com: the fake chatgpt host, else the fake issuer.
+  const modelsBase = opts.modelUpstream?.chatgpt ?? (opts.modelUpstream?.issuer ? `${opts.modelUpstream.issuer.replace(/\/+$/, "")}/backend-api/codex` : undefined);
+  const accountModels = accountModelsReader({ credential: () => freshChatGPTCredential(opts.credentials, { fetch: doFetch, ...issuer }), fetch: doFetch,
+    ...(modelsBase ? { base: modelsBase } : {}) });
   return {
     id: OPENAI_PROVIDER_ID,
     async signIn() {
@@ -44,6 +49,7 @@ export function createOpenAIProvider(opts: OpenAIProviderOptions): AiProvider {
     async checkLogin(): Promise<LoginState> {
       return (await freshChatGPTCredential(opts.credentials, { fetch: doFetch, ...issuer })) === undefined ? "missing" : "ok";
     },
+    accountModels,
     runTurn: (input) => runContainerTurn({ providerId: OPENAI_PROVIDER_ID, runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, limiter,
       // Refreshed before each model call that needs it; the tokens never leave the server.
       credential: () => freshChatGPTCredential(opts.credentials, { fetch: doFetch, ...issuer }), rules, ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}) }, input),

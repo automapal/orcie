@@ -27,6 +27,7 @@ test("Hire opens the onboarding window: HR's chat beside the agent plan; Send po
   await expect(page).toHaveURL(new RegExp(`/c/${hr.dmId}$`));
   await expect(page.getByTestId("hire-plan")).toBeVisible();
   await expect(page.getByTestId("hire-form")).toBeVisible();
+  await page.getByTestId("hire-name").fill(""); // a plan HR proposed in an earlier test may have filled it
   await expect(page.getByTestId("hire-submit")).toBeDisabled();
   await page.getByTestId("hire-name").fill("echo");
   await expect(page.getByTestId("hire-name-error")).toContainText("already has that name");
@@ -62,7 +63,7 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) test(`HR's pro
   await expect(page.getByTestId("hire-plan")).toHaveCount(0);
   const name = `Plan${letters()}`;
   expect((await control("POST", "/api/test/script", { replies: [{ text: "Here is a plan.", tools: [{ name: "propose_plan", args: {
-    name, role: "Docs writer", purpose: "Keep the docs current.", size: "small", skills: "docs, editing", startingMemory: "The owner likes short answers." } }] }] })).status).toBe(200);
+    name, role: "Docs writer", purpose: "Keep the docs current.", size: "small", skills: "docs, editing", startingMemory: "The owner likes short answers.", notes: "Not hired yet: please check it." } }] }] })).status).toBe(200);
   expect((await page.request.post(`/api/conversations/${hr.dmId}/messages`, { data: { text: "I need someone for the docs", clientMessageId: `hp-${name}` }, headers: { [CSRF]: session.csrfToken } })).status()).toBeLessThan(300);
   await expect(page.getByTestId("hire-plan")).toBeVisible();
   await expect(page.getByTestId("hire-name")).toHaveValue(name);
@@ -71,6 +72,19 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) test(`HR's pro
   await expect(page.getByTestId("hire-skills")).toHaveValue("docs, editing");
   await expect(page.getByTestId("hire-memory")).toHaveValue("The owner likes short answers.");
   await expect(page.getByTestId("hire-plan-from-hr")).toContainText("HR filled this in at");
+  await expect(page.getByTestId("hire-plan-note")).toContainText("Not hired yet: please check it.");
+  await expect(page.getByTestId("hire-notes")).toHaveValue(""); // HR's words never go back to HR as the owner's
+  // The way back to HR's chat is at the top of the plan, and the plan comes back with its draft.
+  const back = page.getByTestId("plan-back");
+  await expect(back).toBeInViewport();
+  expect((await back.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await page.getByTestId("hire-team").fill("Docs");
+  await back.click();
+  await expect(page.getByTestId("hire-plan")).toBeHidden();
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  await expect(page.locator(".post", { hasText: "Here is a plan." }).first()).toBeVisible();
+  await page.getByTestId("plan-open").click();
+  await expect(page.getByTestId("hire-team")).toHaveValue("Docs");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: test.info().outputPath(`hire-plan-filled-${page.viewportSize()!.width}.png`) });
   // After a reload the window reads the same plan from the server.

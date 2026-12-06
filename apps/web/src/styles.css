@@ -1150,3 +1150,12 @@ a.vault-site { color: var(--accent); }
 /* A link inside a sentence stays a link: the 44px rule above would stretch its line and open a gap in the paragraph. */
 /* It still gets a 44px hit area (QA's "tap" rule): padding grows the box, and the same negative margin keeps the line's height. */
 @media (max-width: 640px) { p button.link, li button.link, span button.link { min-height: 0; display: inline-block; vertical-align: baseline; padding-block: 12px; margin-block: -12px; } }
+/* The plan window: a way back to HR's chat at the top (on a phone it covers the chat), HR's note as read-only text, and the
+   bar that brings the plan back. */
+.hire-plan[hidden] { display: none; }
+.hire-plan-top { position: sticky; top: 0; z-index: 1; background: var(--bg); padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.hire-plan-top .link { min-height: 44px; padding: 0 8px; }
+.hire-plan-note { border-left: 3px solid var(--line); padding: 4px 10px; margin: 0 0 12px; }
+.hire-plan-note p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.plan-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.plan-bar button { min-height: 44px; }

@@ -13,6 +13,24 @@ export function checkModelFor(providerId: string, model: string, lists: Readonly
   return { error: `model must be one of ${p.name}'s: ${p.models.join(", ")}`, code: "model_not_for_provider" };
 }
 
+/**
+ * The models offered for a provider now: its built-in list, narrowed to the ones the signed-in account offers when that list
+ * is known. Never a model outside the built-in list (only models that passed the entry tests are offered, row P). An unknown
+ * account list (signed out, a failed fetch) or one sharing nothing with the built-in list leaves the built-in list as it is.
+ * Nothing here resets an agent: an agent on a model its account dropped keeps it (P0b handles the provider's own refusal).
+ */
+export function offeredModels(builtIn: readonly string[], account: readonly string[] | undefined): readonly string[] {
+  if (!account) return builtIn;
+  const both = builtIn.filter((m) => account.includes(m));
+  return both.length > 0 ? both : builtIn;
+}
+
+/** PROVIDERS with one provider's models replaced by what is offered now (for checkModelFor). */
+export function listsWith(providerId: string, models: readonly string[]): Readonly<Record<string, ProviderInfo>> {
+  const p = PROVIDERS[providerId];
+  return p ? { ...PROVIDERS, [providerId]: { ...p, models } } : PROVIDERS;
+}
+
 export const PROVIDER_FIXED: ModelRefusal = { error: "an agent's provider is fixed at the hire; hire a new agent to use another provider", code: "provider_fixed" };
 /** Where each provider signs in: OpenAI from the web (Settings → AI providers, P1); Claude only with `orcie setup`. */
 const SIGN_IN_WHERE: Readonly<Record<string, string>> = { openai: "under Settings → AI providers", claude: "under Settings → AI providers or with orcie provider signin claude" };

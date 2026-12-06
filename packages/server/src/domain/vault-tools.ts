@@ -22,6 +22,8 @@ export const FILL_CODES = ["origin_mismatch", "form_mismatch", "no_field", "owne
 
 export function createVaultTools(o: {
   enabled: boolean; vault: () => VaultStore | undefined; audit: AuditLog; clock: Clock;
+  /** D67's own switch (VAULT_FILL_ENABLED). Absent: on (tests). Off: vault_fill is refused with "disabled" before anything is read. */
+  fillEnabled?: boolean;
   /**
    * Whether the agent's provider asks the server before every call it runs itself (Claude's PreToolUse hook, the fake provider).
    * A provider that does not (Codex decides its exec in the container) could not be held to the egress rules: no vault for it.
@@ -67,7 +69,10 @@ export function createVaultTools(o: {
     call: ((ctx: ToolContext, name: "vault_list" | "vault_get" | "vault_fill", args: unknown): string | Promise<string> => {
       // The flag first: while it is off, nothing below runs, so grants and entries are never even looked at.
       if (!o.enabled) { record(ctx, "vault.off", name); throw new Error(VAULT_OFF); }
-      if (name === "vault_fill") return fillCall(ctx, args);
+      if (name === "vault_fill") {
+        if (o.fillEnabled === false) { record(ctx, "vault.fill", "disabled"); return Promise.reject(new Error("disabled")); }
+        return fillCall(ctx, args);
+      }
       // The gate (GATED) refuses a tainted call first and audits it tool.refused; this is the same refusal if the gate is ever bypassed.
       if (ctx.tainted) { record(ctx, "tool.refused", `${name}: tainted`); throw new Error(VAULT_TAINTED); }
       if (o.serverDecides && !o.serverDecides(ctx.agentId)) { record(ctx, "vault.off", `${name}: provider`); throw new Error("the vault is not available to agents on this AI provider yet"); }
