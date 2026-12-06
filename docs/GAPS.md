@@ -46,7 +46,7 @@ and add the commit in the same push. Take the next open row in your own area wit
 | Security | Code-hosting credential per agent or group, repo-scoped, read-only by default, exclusions (spec 02, scenario 29) | missing | lead |
 | Autonomy | Reminders and promises | done | - |
 | Autonomy | Automatic follow-up when an agent says work is still running | partial (still_working tool wake done; open-promise trigger built, its test and QA review to do) | orcie-backend-dev (after L2.4) |
-| Autonomy | Tasks, budgets | partial (budgets done; tasks missing) | orcie-backend-dev (server, after the follow-up), orcie-frontend-dev (page) |
+| Autonomy | Tasks, budgets | server done (queue, owner routes, task_next/task_add/task_finish tools; held tasks; 3 attempts); the page is orcie-frontend-dev's | orcie-frontend-dev (page) |
 | Other | Private API for a remote assistant (external agents, X) | done | - |
 | Other | Public access through a tunnel (L2.5, C1) | server side done (see People: public mode); `orcie public on <name>`; the cloudflared tunnel waits on the owner (GoDaddy nameservers, `cloudflared tunnel login`) and QA's review | commander |
 | Other | Mobile web view (390 px pass) | in progress | orcie-frontend-dev |
@@ -83,8 +83,8 @@ Filled by QA on 2026-12-05 from the test names on main, not by running each scen
 | 22 tainted request's answer is tainted | done | e2e `requests.spec.ts` S22 | - |
 | 23 paused agent starts no turn; resume delivers | done | e2e `agent-limits.spec.ts`, `pause-ui.spec.ts`; `agent-limits.test.ts` | - |
 | 24 at the action budget a running turn is cancelled, result dropped | done | e2e `agent-limits.spec.ts`; `agent-limits.test.ts` | - |
-| 25 member-influenced task created held until approved | missing (no tasks yet) | - | backend-dev (tasks) |
-| 26 autonomy off refused on task routes | partial (autonomy exists; no task routes) | `server.e2e.test.ts` autonomy, `agent-limits.test.ts` | backend-dev (tasks) |
+| 25 member-influenced task created held until approved | done: a task made in a tainted turn is blocked and held; retry never clears it | `tasks.test.ts` | - |
+| 26 autonomy off refused on task routes | done: all three task tools refuse with autonomy_off, audited | `tasks.test.ts` | - |
 | 27 hire via wizard; answers a DM; survives restart with memory | done | e2e `profile-ui.spec.ts` (wizard), `restart.spec.ts`; `app.test.tsx` | - |
 | 28 lay-off keeps history readable | done | `server.e2e.test.ts` (lays off … keeps history) | - |
 | 29 agent excluded from a code-host credential can't authenticate from its container | missing: no code-host credential in this build yet (spec 02 §35) | - | lead (built on the vault, after V1c) |
