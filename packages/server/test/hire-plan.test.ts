@@ -53,7 +53,7 @@ describe("propose_plan", () => {
     expect(parseHirePlan({ size: "huge" })).toMatchObject({ ok: false });
     expect(parseHirePlan({ role: 7 })).toMatchObject({ ok: false });
     expect(parseHirePlan({})).toMatchObject({ ok: false });
-    expect(parseHirePlan({ name: " Ann​ " })).toEqual({ ok: true, plan: { name: "Ann" } });
+    expect(parseHirePlan({ name: " Ann\u200b " })).toEqual({ ok: true, plan: { name: "Ann" } });
   });
   it("the hire_plan event reaches the owner's stream only", () => {
     const ev = { id: "1", type: "hire_plan", plan: { conversationId: "dm-hr", agentId: "hr", plan: { name: "A" }, at: "", tainted: false } };
