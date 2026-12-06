@@ -136,8 +136,10 @@ describe("App signed-out screen", () => {
     expect(screenEl).toHaveTextContent("orcie signin");
     expect(screen.queryByTestId("local-sign-in")).toBeNull();
     // The only button copies the command; nothing signs in from the page itself.
-    expect(screen.getAllByRole("button").map((b) => b.dataset.testid)).toEqual(["signin-copy"]);
-    expect(screenEl).toHaveTextContent("./orcie signin");
+    expect(screen.getAllByRole("button").map((b) => b.dataset.testid)).toEqual(["signin-copy", "signin-copy-folder"]);
+    // Both forms, as Settings shows them: Homebrew's `orcie signin` first (the owner's Mac), the folder's `./orcie signin` after.
+    expect(screenEl).toHaveTextContent("Run orcie signin");
+    expect(screen.getByTestId("signin-alt")).toHaveTextContent("Not installed with Homebrew? In the Orcie folder, run ./orcie signin");
     expect(screenEl).toHaveTextContent("Sign in to Orcie");
   });
   it("says the sign-in ended for a browser that was signed in before, and 'You signed out' after Sign out", async () => {

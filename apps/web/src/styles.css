@@ -1321,3 +1321,6 @@ select:disabled { opacity: .55; cursor: default; }
   .activity .elapsed, .activity .count { margin-left: 18px; }
   .activity .elapsed + .count { margin-left: 0; }
 }
+.so-alt { display: block; margin-top: 6px; color: var(--muted); }
+.so-reload { min-height: 44px; padding: 0 18px; border: 1px solid var(--line); border-radius: 8px; background: var(--accent); color: #fff; font: inherit; cursor: pointer; }
+@media (max-width: 700px) { .so-copy { min-height: 44px; min-width: 44px; } }
