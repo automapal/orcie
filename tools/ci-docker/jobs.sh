@@ -95,6 +95,11 @@ if [ -f packages/e2e/live/photo.spec.ts ]; then
       fail "could not draw the photo page in $name"
     fi
     echo "$name: $painted"
+    # D77: password saving and autofill are off by managed policy in the image, so a filled value can't come back on a reload.
+    local pol
+    pol=$(docker exec "$name" node -e 'const p=JSON.parse(require("fs").readFileSync("/etc/chromium/policies/managed/orcie.json","utf8"));process.stdout.write(p.PasswordManagerEnabled===false&&p.AutofillAddressEnabled===false&&p.AutofillCreditCardEnabled===false?"off":"on")' 2>/dev/null) || pol=""
+    [ "$pol" = off ] || fail "Chromium's password saving or autofill is not turned off by managed policy in $name"
+    echo "$name: password saving and autofill off (managed policy)"
   }
   rc=0; sidecar orcie-live-browser || rc=$?
   if [ "$rc" = 2 ]; then
