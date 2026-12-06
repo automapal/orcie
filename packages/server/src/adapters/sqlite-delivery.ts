@@ -16,10 +16,10 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
   const q = (sql: string) => db.prepare(sql);
   type M = { seq: number; sender_id: string; sender_name: string; sender_role: string; text: string; created_at: string; tainted: number };
   // The files table belongs to the store; it may not exist yet in a delivery-only test database.
-  const filesOf = (c: string, seq: number): Array<{ id: string; name: string; size: number }> => {
+  const filesOf = (c: string, seq: number): Array<{ id: string; name: string; size: number; contentType: string }> => {
     try {
-      return (q("SELECT id, name, size FROM files WHERE workspace_id=? AND conversation_id=? AND message_seq=? ORDER BY rowid").all(workspaceId, c, seq) as Array<{ id: string; name: string; size: number }>)
-        .map((f) => ({ id: f.id, name: f.name, size: Number(f.size) }));
+      return (q("SELECT id, name, size, content_type FROM files WHERE workspace_id=? AND conversation_id=? AND message_seq=? ORDER BY rowid").all(workspaceId, c, seq) as Array<{ id: string; name: string; size: number; content_type: string }>)
+        .map((f) => ({ id: f.id, name: f.name, size: Number(f.size), contentType: f.content_type }));
     } catch { return []; }
   };
   const view = (r: M & { conversation_id?: string }): DeliveredMessage => {

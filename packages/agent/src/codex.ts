@@ -66,6 +66,8 @@ export function codexArgs(input: RunInput, opts: { reaper?: string | undefined; 
     ...c(`mcp_servers.orcie={command="node",args=[${tomlString(opts.mcpPath ?? MCP_SERVER_PATH)}],env={${env}}}`),
     ...(input.system !== undefined ? c(`developer_instructions=${tomlString(input.system)}`) : []),
     "-m", input.model,
+    // D63: the turn's images, given to the model as image input (view_image stays off).
+    ...(input.images ?? []).flatMap((p) => ["-i", p]),
     ...(input.sessionId ? ["resume", input.sessionId] : []),
     "-"]; // the prompt, from stdin
 }

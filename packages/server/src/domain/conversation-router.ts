@@ -10,7 +10,7 @@ import { createToolGate, type ToolLimits } from "./tool-gate.js";
 import { BROWSER_NOTE, frameHash, neutralise, profileFrame } from "./profile.js";
 import { activitySummary, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
-import { buildTurnPrompt, replyToPost, wakeNote } from "./turns.js";
+import { buildTurnPrompt, replyToPost, TURN_IMAGE_BYTES, turnImages, wakeNote } from "./turns.js";
 import { createRedactor, redactDeep, type RedactSecret } from "./redact.js";
 
 /** The provider id of external agents (spec 07.5): no container and no provider; a remote client drives them. */
@@ -24,6 +24,8 @@ export interface RouterDeps {
   /** D37: the egress rules after a vault get, asked before every tool call. Absent: no vault, nothing to decide. */
   egress?: VaultEgress | undefined;
   store: Store; delivery: DeliveryStore; memory: MemoryStore; sessions: SessionStore; providers: ProviderRegistry; clock: Clock;
+  /** D63: a stored image's bytes as base64 (at most `max` bytes), or undefined. */
+  imageData?: ((fileId: string, max: number) => Promise<string | undefined>) | undefined;
   containers?: AgentContainers | undefined;
   /** Builds the tool handler for one turn; its caller (agent and conversation) is fixed by the turn. */
   toolsFor?: ((ctx: ToolContext) => ToolHandler) | undefined;
@@ -357,8 +359,13 @@ export function createRouter(d: RouterDeps): Router {
       const done = new Map<string, number>();
       for (const c of earlier) if (c.argsHash && c.ok !== false) done.set(`${c.tool}\u0000${c.argsHash}`, (done.get(`${c.tool}\u0000${c.argsHash}`) ?? 0) + 1);
       try {
+        const images: Array<{ id: string; contentType: string; data: string }> = [];
+        for (const im of d.imageData ? turnImages(unseen) : []) {
+          const data = await d.imageData!(im.id, TURN_IMAGE_BYTES).catch(() => undefined);
+          if (data) images.push({ ...im, data });
+        }
         const turn = found.provider.runTurn({
-          agentId, sessionRef: prior?.ref, prompt, model: agent.model, signal: abort.signal, ...(system ? { system } : {}), web: agent.web, browser: browserNow,
+          agentId, sessionRef: prior?.ref, prompt, model: agent.model, ...(images.length > 0 ? { images } : {}), signal: abort.signal, ...(system ? { system } : {}), web: agent.web, browser: browserNow,
           // D46: the agent's web setting as it is now, read on each model call, so switching web off mid-turn applies at once.
           webNow: () => d.store.agent(agentId)?.web === true,
           decide,

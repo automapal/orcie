@@ -1,5 +1,7 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { timingSafeEqual, createHash, randomBytes } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { validModel, validSession, validSystem, type Runner } from "./claude.js";
 import { createModelTunnel } from "./model-tunnel.js";
 
@@ -55,7 +57,34 @@ function readBody(req: IncomingMessage, max = MAX_BODY): Promise<string | undefi
  * turn with the pids of the CLIs still running (D39 rule 4); main.ts gives it only inside the container.
  */
 /** The hook's tool rule is the runner's own (`runner.decide`); there is no default. */
-export function createAgentService(opts: { token: string; runner: Runner; toolUrl?: string; toolTimeoutMs?: number; maxTurns?: number; maxQueued?: number; pingMs?: number; port?: number; sweep?: (keep: number[]) => void }): Server {
+/** Images in a turn (D63): at most 4 inline images of the four shown kinds, each at most 5 MB, as base64. */
+export const TURN_IMAGES_MAX = 4;
+export const TURN_IMAGE_BYTES = 5 * 1024 * 1024;
+const TURN_MAX_BODY = MAX_BODY + Math.ceil((TURN_IMAGES_MAX * TURN_IMAGE_BYTES * 4) / 3) + 4096;
+const IMAGE_EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" };
+type TurnImage = { id: string; contentType: string; bytes: Buffer };
+function turnImages(v: unknown): TurnImage[] | "bad" {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || v.length > TURN_IMAGES_MAX) return "bad";
+  const out: TurnImage[] = [];
+  for (const x of v as unknown[]) {
+    const o = (typeof x === "object" && x !== null ? x : {}) as Record<string, unknown>;
+    if (typeof o["id"] !== "string" || !/^f_[A-Za-z0-9_-]{22}$/.test(o["id"])) return "bad";
+    if (typeof o["contentType"] !== "string" || !(o["contentType"] in IMAGE_EXT)) return "bad";
+    if (typeof o["data"] !== "string" || !/^[A-Za-z0-9+/]*={0,2}$/.test(o["data"])) return "bad";
+    const bytes = Buffer.from(o["data"], "base64");
+    if (bytes.length === 0 || bytes.length > TURN_IMAGE_BYTES) return "bad";
+    out.push({ id: o["id"], contentType: o["contentType"], bytes });
+  }
+  return out;
+}
+/** Written into the agent's own storage, named by id only (never the sender's file name). */
+function saveImages(dir: string, images: TurnImage[]): string[] {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return images.map((im) => { const p = join(dir, `${im.id}.${IMAGE_EXT[im.contentType]}`); writeFileSync(p, im.bytes, { mode: 0o600 }); return p; });
+}
+
+export function createAgentService(opts: { token: string; runner: Runner; filesDir?: string; toolUrl?: string; toolTimeoutMs?: number; maxTurns?: number; maxQueued?: number; pingMs?: number; port?: number; sweep?: (keep: number[]) => void }): Server {
   if (opts.token.length < 16) throw new Error("agent token too short");
   if (typeof opts.runner.decide !== "function") throw new Error("the runner has no tool rule");
   let active = 0;
@@ -146,12 +175,14 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
     }
     if (!(req.method === "POST" && path === "/turn")) return json(404, { error: "not found" });
     if (!/^application\/json(;|$)/i.test(req.headers["content-type"] ?? "")) return json(415, { error: "json only" });
-    const raw = await readBody(req);
+    const raw = await readBody(req, TURN_MAX_BODY); // images ride in the turn (D63), so a turn may be larger than a tool call
     if (raw === undefined) return json(413, { error: "too large" });
     let body: unknown;
     try { body = JSON.parse(raw); } catch { return json(400, { error: "bad json" }); }
     const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
     if (typeof b["prompt"] !== "string" || b["prompt"] === "" || !validModel(b["model"]) || (b["sessionId"] !== undefined && !validSession(b["sessionId"])) || (b["system"] !== undefined && !validSystem(b["system"])) || (b["web"] !== undefined && typeof b["web"] !== "boolean") || (b["browser"] !== undefined && typeof b["browser"] !== "boolean") || (b["serverDecides"] !== undefined && typeof b["serverDecides"] !== "boolean")) return json(400, { error: "bad request" });
+    const images = turnImages(b["images"]);
+    if (images === "bad") return json(400, { error: "bad request" });
     const ac = new AbortController();
     let gone = false;
     res.on("close", () => { gone = true; if (!res.writableEnded) ac.abort(); }); // the caller went away or pressed stop
@@ -189,7 +220,8 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
     const hook = opts.port !== undefined ? { port: opts.port, token: hookToken, onPid: (pid: number) => { cliPids.set(hookToken, pid); }, onToolResult: (id: string) => { ht.inFlight.delete(id); } } : undefined;
     try {
       const tools = opts.toolUrl ? { url: opts.toolUrl, token: turnToken } : undefined;
-      for await (const line of opts.runner({ prompt: b["prompt"], model: b["model"], sessionId: b["sessionId"] as string | undefined, tools, ...(b["system"] !== undefined ? { system: b["system"] as string } : {}), web: b["web"] === true, browser: ht.browser, ...(hook ? { hook } : {}), ...(modelAccess ? { modelAccess } : {}) }, ac.signal)) res.write(`${JSON.stringify(line)}\n`);
+      const imagePaths = images.length > 0 ? saveImages(opts.filesDir ?? "/data/files", images) : [];
+      for await (const line of opts.runner({ prompt: b["prompt"], model: b["model"], ...(imagePaths.length > 0 ? { images: imagePaths } : {}), sessionId: b["sessionId"] as string | undefined, tools, ...(b["system"] !== undefined ? { system: b["system"] as string } : {}), web: b["web"] === true, browser: ht.browser, ...(hook ? { hook } : {}), ...(modelAccess ? { modelAccess } : {}) }, ac.signal)) res.write(`${JSON.stringify(line)}\n`);
     } catch (e) {
       res.write(`${JSON.stringify({ type: "error", message: e instanceof Error ? e.message.slice(0, 300) : "turn failed" })}\n`);
     } finally {

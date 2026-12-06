@@ -641,7 +641,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   })().catch((e: unknown) => { console.error("provider sign-in check failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => { checking = undefined; }));
   const providerPoll = setInterval(() => { void checkProviders(); }, 3000);
   providerPoll.unref();
-  const router = createRouter({ egress, store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? (agentId) => (opts.containers!.hasBrowser?.(agentId) === false ? Promise.resolve({ ok: false, release: () => undefined }) : sidecars.lease(agentId)) : undefined, reminders, control, activity, turns, providerSignedOut,
+  // D63: an image's bytes for a turn, read whole only when it is within `max`.
+  const imageData = async (fileId: string, max: number): Promise<string | undefined> => {
+    const f = fileDisk.open(fileId);
+    if (!f) return undefined;
+    if (f.size > max) { f.stream.destroy(); return undefined; }
+    const parts: Buffer[] = [];
+    for await (const c of f.stream) parts.push(c as Buffer);
+    return Buffer.concat(parts).toString("base64");
+  };
+  const router = createRouter({ imageData, egress, store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? (agentId) => (opts.containers!.hasBrowser?.(agentId) === false ? Promise.resolve({ ok: false, release: () => undefined }) : sidecars.lease(agentId)) : undefined, reminders, control, activity, turns, providerSignedOut,
     // V 1b (07.3): every grantable secret, opened as each turn starts; a vault error fails the turn rather than skip redaction.
     redactionFor: (id) => vault?.redactionSecrets(id) ?? [],
     containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });

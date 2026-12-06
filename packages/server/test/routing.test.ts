@@ -122,7 +122,7 @@ describe("turn text", () => {
 });
 
 // ---------- router over real storage with a scripted provider ----------
-type Ctx = { agentId: string; prompt: string; session: SessionRef | undefined; system?: string | undefined; web?: boolean | undefined; webNow?: (() => boolean) | undefined };
+type Ctx = { agentId: string; prompt: string; session: SessionRef | undefined; system?: string | undefined; web?: boolean | undefined; webNow?: (() => boolean) | undefined; images?: ReadonlyArray<{ id: string; contentType: string; data: string }> | undefined };
 type Scripted = { text: string; tools: Array<[string, unknown]>; stream?: string[]; failAfter?: boolean; web?: Array<[string, string?]>; after?: Array<[string, unknown]> };
 type Script = (c: Ctx) => string | Scripted | Error | Promise<string | Scripted | Error>;
 
@@ -130,6 +130,9 @@ let dir: string; let store: Store; let router: Router; let script: Script; let c
 let toolOut: string[] = [];
 let audit: ReturnType<typeof openSqliteAudit>; let handles: { close(): void }[]; let providerLogin: "ok" | "missing"; let n: number;
 let buildRouter: () => void;
+/** D63: stored image bytes by file id, as the server's file disk would give them. */
+const imageBytes = new Map<string, Buffer>();
+const imageData = async (id: string, max: number) => { const b = imageBytes.get(id); return b && b.length <= max ? b.toString("base64") : undefined; };
 const clock = { now: () => new Date(Date.UTC(2026, 11, 3, 12, 0, n++)) };
 
 beforeEach(() => {
@@ -141,8 +144,8 @@ beforeEach(() => {
   let sessionN = 0;
   const provider: AiProvider = {
     id: "scripted", signIn: async () => {}, checkLogin: async () => providerLogin,
-    runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; system?: string; web?: boolean; webNow?: () => boolean }) {
-      const ctx = { agentId: input.agentId, prompt: input.prompt, session: input.sessionRef, system: input.system, web: input.web, webNow: input.webNow };
+    runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; system?: string; web?: boolean; webNow?: () => boolean; images?: ReadonlyArray<{ id: string; contentType: string; data: string }> }) {
+      const ctx = { agentId: input.agentId, prompt: input.prompt, session: input.sessionRef, system: input.system, web: input.web, webNow: input.webNow, images: input.images };
       calls.push(ctx);
       const session: SessionRef = input.sessionRef ?? { providerId: "scripted", value: `s${++sessionN}` };
       return {
@@ -166,10 +169,10 @@ beforeEach(() => {
     const memory = openSqliteMemory(dir, "w"), sessions = openSqliteSessions(dir, "w"), delivery = openSqliteDelivery(dir, "w");
     handles.push(memory, sessions, delivery);
     tools = createToolHandlers(memory, clock, (a, c, t) => router.post(a, c, t));
-    router = createRouter({ store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, onError: () => {} });
+    router = createRouter({ imageData, store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, onError: () => {} });
   };
   tools = createToolHandlers(memory, clock, (a, c, t) => router.post(a, c, t));
-  router = createRouter({ store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, onError: () => {} });
+  router = createRouter({ imageData, store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, onError: () => {} });
 });
 afterEach(() => { for (const h of handles) h.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -511,6 +514,30 @@ describe("attached files reach the agent (D63)", () => {
     expect(calls.at(-1)!.prompt).toContain("A [file <id>: <name>, <size>] line means a file is attached");
     owner(ada.dmId, "thanks"); await router.idle();
     expect(calls.at(-1)!.prompt, "no files in this turn: no files note").not.toContain("[file ");
+  });
+  it("an image the owner sends reaches the provider with the turn, as its bytes; at most 4, and only the four image kinds", async () => {
+    const { ada } = world();
+    script = () => "a sign-in screen";
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+    const ids = ["f_1aaaaaaaaaaaaaaaaaaaaa", "f_2aaaaaaaaaaaaaaaaaaaaa", "f_3aaaaaaaaaaaaaaaaaaaaa", "f_4aaaaaaaaaaaaaaaaaaaaa", "f_5aaaaaaaaaaaaaaaaaaaaa"];
+    for (const id of ids) imageBytes.set(id, png);
+    imageBytes.set("f_svgaaaaaaaaaaaaaaaaaaa", Buffer.from("<svg/>"));
+    for (const f of [{ id: "f_svgaaaaaaaaaaaaaaaaaaa", name: "x.svg", size: 6, contentType: "image/svg+xml" }, ...ids.map((id) => ({ id, name: `${id}.png`, size: png.length, contentType: "image/png" }))])
+      store.addFile({ ...f, conversationId: ada.dmId, createdAt: new Date().toISOString() });
+    store.append({ conversationId: ada.dmId, senderId: "owner", senderName: "Owner", senderRole: "owner", text: "whats this", attachmentIds: ["f_svgaaaaaaaaaaaaaaaaaaa", ...ids] });
+    router.onMessage(ada.dmId, { senderId: "owner", senderRole: "owner", text: "whats this" });
+    await router.idle();
+    const sent = calls.at(-1)!.images!;
+    expect(sent.map((i) => i.id), "no SVG, and only the first four").toEqual(ids.slice(0, 4));
+    expect(Buffer.from(sent[0]!.data, "base64")).toEqual(png);
+    expect(sent[0]!.contentType).toBe("image/png");
+    expect(calls.at(-1)!.prompt).toContain("Images (PNG, JPEG, GIF or WebP, up to 5 MB, at most 4 per turn) come with this turn");
+  });
+  it("a turn with no image sends none", async () => {
+    const { ada } = world();
+    script = () => "ok";
+    owner(ada.dmId, "hi"); await router.idle();
+    expect(calls.at(-1)!.images).toBeUndefined();
   });
   it("a file name can't fake a speaker line or a second file line: it stays on its one line, neutralised", async () => {
     const { ada } = world();

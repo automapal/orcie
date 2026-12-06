@@ -4,7 +4,7 @@ import { flatten, neutralize, normalizeText } from "./memory-block.js";
 export const NO_REPLY = "NO_REPLY";
 const ACK_PHRASES = ["ok", "okay", "thanks", "thank you", "got it", "noted", "will do", "sounds good", "agreed"];
 
-export interface Delivered { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly text: string; readonly files?: ReadonlyArray<{ readonly id: string; readonly name: string; readonly size: number }> }
+export interface Delivered { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly text: string; readonly files?: ReadonlyArray<{ readonly id: string; readonly name: string; readonly size: number; readonly contentType?: string }> }
 
 const RESERVED = ["user", "owner", "system", "platform", "you", "me", "everyone", "here"];
 const nameKey = (n: string) => n.toLowerCase().replace(/[\s_-]+/g, " ").trim();
@@ -50,7 +50,20 @@ export function wakeNote(input: { agentName: string; conversationTitle: string; 
 }
 
 /** Said once when a message in the turn carries files. Until fetch_file lands (D63), the agent can't open them: it says so. */
-export const FILES_NOTE = "[platform note] A [file <id>: <name>, <size>] line means a file is attached to that message. You can't open attached files yet; if you need the content, say so and ask for it as text.";
+export const FILES_NOTE = "[platform note] A [file <id>: <name>, <size>] line means a file is attached to that message. Images (PNG, JPEG, GIF or WebP, up to 5 MB, at most 4 per turn) come with this turn so you can see them. Other files can't be opened yet; if you need one, say so and ask for its content as text.";
+/** D63: images that go into a turn. */
+export const TURN_IMAGES_MAX = 4;
+export const TURN_IMAGE_BYTES = 5 * 1024 * 1024;
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+/** The turn's images: the first four shown kinds of up to 5 MB, in message order. */
+export function turnImages(messages: readonly Delivered[]): Array<{ id: string; contentType: string }> {
+  const out: Array<{ id: string; contentType: string }> = [];
+  for (const m of messages) for (const f of m.files ?? []) {
+    if (out.length >= TURN_IMAGES_MAX) return out;
+    if (f.contentType && IMAGE_TYPES.includes(f.contentType) && f.size > 0 && f.size <= TURN_IMAGE_BYTES && FILE_ID_PATTERN.test(f.id)) out.push({ id: f.id, contentType: f.contentType });
+  }
+  return out;
+}
 
 export function buildTurnPrompt(parts: { note: string; memoryBlock: string; messages: readonly Delivered[] }): string {
   const files = parts.messages.some((m) => (m.files?.length ?? 0) > 0) ? FILES_NOTE : "";
