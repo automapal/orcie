@@ -15,7 +15,7 @@ const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a
 const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70]);
 function sidecar() {
   const s = { holder: "agent", pending: false, reason: null as string | null, note: null as string | null, typed: [] as unknown[], up: true, calls: [] as string[], widths: [] as number[],
-    gate: undefined as Promise<void> | undefined, badJpeg: false,
+    gate: undefined as Promise<void> | undefined, badJpeg: false, starts: 0, removes: 0, startFails: false, container: "running" as "running" | "exited" | "missing",
     title: "Bank \u202eevil\u0007 login", host: "Example.COM" };
   const answer = (c: Record<string, unknown>): Record<string, unknown> | undefined => {
     s.calls.push(String(c["cmd"]));
@@ -32,6 +32,10 @@ function sidecar() {
     return { error: "unknown command" };
   };
   const containers = { useBrowser: () => undefined, useProvider: () => undefined, useLimits: () => undefined, ensure: async () => undefined, stopBrowser: async () => undefined,
+    // The sidecar manager's side: a start brings the fake back up, unless a test makes it fail.
+    startBrowser: async () => { s.starts++; if (s.startFails) throw new Error("start failed"); s.up = true; s.container = "running"; },
+    inspectBrowser: async () => ({ state: s.container }),
+    removeBrowser: async () => { s.removes++; }, freeMemoryMb: async () => undefined,
     egressHold: async () => true, browserControl: async (_id: string, c: Record<string, unknown>) => { if (c["cmd"] === "screenshot" && s.gate) await s.gate; return answer(c); } } as unknown as AgentContainers;
   return { s, containers };
 }
@@ -81,7 +85,7 @@ describe("browser routes (B3)", () => {
     const shot = await call("GET", "/api/agents/cy/browser/screenshot");
     expect([shot.status, shot.headers.get("content-type"), shot.headers.get("cache-control")]).toEqual([200, "image/png", "no-store"]);
     expect(Buffer.from(await shot.arrayBuffer()).equals(PNG)).toBe(true);
-    sc.s.up = false;
+    sc.s.up = false; sc.s.container = "missing";
     const d = await call("GET", "/api/agents/cy/browser");
     expect([d.status, (await d.json() as { code: string }).code]).toEqual([503, "browser_down"]);
     expect((await call("GET", "/api/agents/nobody/browser")).status).toBe(404);
@@ -138,7 +142,7 @@ describe("browser routes (B3)", () => {
     expect((await call("POST", "/api/agents/cy/browser/take", {})).status).toBe(200);
     release(); sc.s.gate = undefined;
     const stale = await pending;
-    expect([stale.status, (await stale.json() as { code: string }).code]).toEqual([503, "browser_down"]);
+    expect([stale.status, (await stale.json() as { code: string }).code]).toEqual([503, "browser_busy"]);
     const fresh = sc.s.widths.length;
     expect((await thumb("w=320")).status).toBe(200);
     expect(sc.s.widths.length).toBe(fresh + 1);
@@ -146,7 +150,7 @@ describe("browser routes (B3)", () => {
     const png = await call("GET", "/api/agents/cy/browser/screenshot");
     expect([png.status, png.headers.get("content-type")]).toEqual([200, "image/png"]);
     // The sidecar not answering: 503 browser_down, the same as the PNG route (QA on #126).
-    sc.s.up = false;
+    sc.s.up = false; sc.s.container = "missing";
     const gone = await thumb("w=960&n=9");
     expect([gone.status, (await gone.json() as { code: string }).code]).toEqual([503, "browser_down"]);
     const gonePng = await call("GET", "/api/agents/cy/browser/screenshot");
@@ -204,5 +208,67 @@ describe("browser routes (B3)", () => {
     expect(browserStateOf({ control: { since: 8.64e15 } })!.since).toBe(new Date(8.64e15).toISOString());
     expect(browserStateOf("x")).toBeUndefined();
     expect(browserStateOf([1])).toBeUndefined();
+  });
+  it("Restart and Take start a sidecar that isn't running (idle-stopped or gone) before telling it; a start that fails is browser_down", async () => {
+    const { sc, call } = await boot();
+    await call("POST", "/api/agents", { name: "Cy", providerId: "fake", browser: true });
+    sc.s.up = false; sc.s.container = "missing"; // removed after its idle time, as D62 does
+    const r = await call("POST", "/api/agents/cy/browser/restart", {});
+    expect(r.status).toBe(200);
+    expect((await r.json() as { running: boolean }).running).toBe(true);
+    expect(sc.s.starts).toBe(1);
+    expect(sc.s.calls.slice(-3)).toEqual(["state", "restart", "state"]);
+    // Running: no new start.
+    expect((await call("POST", "/api/agents/cy/browser/restart", {})).status).toBe(200);
+    expect(sc.s.starts).toBe(1);
+    // Take on an exited browser starts it too, and the owner holds it.
+    sc.s.up = false; sc.s.container = "exited";
+    const t = await call("POST", "/api/agents/cy/browser/take", {});
+    expect([t.status, (await t.json() as { holder: string }).holder]).toEqual([200, "owner"]);
+    expect(sc.s.starts).toBe(2);
+    // A start that fails: browser_down, and nothing is told.
+    sc.s.up = false; sc.s.container = "missing"; sc.s.startFails = true;
+    const before = sc.s.calls.filter((c) => c === "restart").length;
+    const f = await call("POST", "/api/agents/cy/browser/restart", {});
+    expect([f.status, (await f.json() as { code: string }).code]).toEqual([503, "browser_down"]);
+    expect(sc.s.calls.filter((c) => c === "restart").length).toBe(before);
+  });
+
+  it("a sidecar that is running but doesn't answer (slow, mid-turn) is never removed or restarted by Restart or Take: browser_busy", async () => {
+    const { sc, call } = await boot();
+    await call("POST", "/api/agents", { name: "Cy", providerId: "fake", browser: true });
+    expect((await call("POST", "/api/agents/cy/browser/restart", {})).status).toBe(200);
+    const { starts, removes } = sc.s;
+    sc.s.up = false; sc.s.container = "running"; // `state` times out, the container is alive
+    for (const path of ["restart", "take"]) {
+      const r = await call("POST", `/api/agents/cy/browser/${path}`, {});
+      expect([path, r.status, (await r.json() as { code: string }).code]).toEqual([path, 503, "browser_busy"]);
+    }
+    expect([sc.s.starts, sc.s.removes]).toEqual([starts, removes]);
+    expect(sc.s.calls.slice(-2)).toEqual(["state", "state"]); // nothing but the state checks was sent
+  });
+
+  it("the view and screenshot polls answer browser_busy while the container runs, browser_down once it is gone", async () => {
+    const { sc, call } = await boot();
+    await call("POST", "/api/agents", { name: "Cy", providerId: "fake", browser: true });
+    sc.s.up = false; sc.s.container = "running";
+    for (const p of ["/api/agents/cy/browser", "/api/agents/cy/browser/screenshot", "/api/agents/cy/browser/screenshot?w=480"]) {
+      const r = await call("GET", p);
+      expect([p, r.status, (await r.json() as { code: string }).code]).toEqual([p, 503, "browser_busy"]);
+    }
+    sc.s.container = "missing";
+    const g = await call("GET", "/api/agents/cy/browser");
+    expect([g.status, (await g.json() as { code: string }).code]).toEqual([503, "browser_down"]);
+    expect(sc.s.starts).toBe(0); // a poll never starts or removes anything
+  });
+
+  it("two Restarts at the same moment on a stopped sidecar start it exactly once", async () => {
+    const { sc, call } = await boot();
+    await call("POST", "/api/agents", { name: "Cy", providerId: "fake", browser: true });
+    sc.s.up = false; sc.s.container = "missing";
+    const before = sc.s.starts;
+    const [a, b] = await Promise.all([call("POST", "/api/agents/cy/browser/restart", {}), call("POST", "/api/agents/cy/browser/restart", {})]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect(sc.s.starts - before).toBe(1);
   });
 });

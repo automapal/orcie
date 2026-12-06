@@ -69,7 +69,8 @@ export const BROWSER_LIMITS = {
 /** WebSocket close code when a newer live view of the same agent replaces this one. */
 export const BROWSER_LIVE_REPLACED = 4001;
 
-export type BrowserRefusal = "browser_off" | "browser_down" | "not_holding" | "bad_body";
+/** browser_busy: the sidecar is running but not answering; Restart and Take leave it alone (never replaced from there). */
+export type BrowserRefusal = "browser_off" | "browser_down" | "browser_busy" | "not_holding" | "bad_body";
 
 // B4, the agent's side (platform tool, not an HTTP route): request_browser_help {reason} marks help pending, notifies the owner
 // in the conversation of the agent's current turn, and waits until the owner hands back (the note is the tool's result).
