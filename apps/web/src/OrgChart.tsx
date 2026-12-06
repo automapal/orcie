@@ -1,7 +1,7 @@
 // The org chart page (web-ui-parity U3). Layout and wording adapted from the earlier Orcie web UI (D38): plain JSX,
 // CSS classes only (no inline styles, no innerHTML), so it stays within the CSP. The owner sets an agent's team,
 // manager and responsibilities with Edit on its card (PATCH /api/agents/:id {org}).
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError } from "./api";
 import { Avatar } from "./Avatar";
 import { ORG_LIMITS, type AgentOrg } from "./contract";
@@ -46,9 +46,21 @@ function OrgForm({ agent, agents, onSave, onDone }: { agent: OrgChartAgent; agen
   const [resp, setResp] = useState(was.responsibilities);
   const [error, setError] = useState<string | undefined>(undefined);
   const [saving, setSaving] = useState(false);
+  const first = useRef<HTMLSelectElement>(null);
   const below = reportsOf(agents, agent.id);
   const choices = agents.filter((a) => a.id !== agent.id && !below.has(a.id));
+  // Teams already in use, offered as suggestions so the same team is not typed three ways.
+  const teams = [...new Set(agents.map((a) => str(a.org?.team).trim()).filter(Boolean))].sort();
   const tooLong = chars(team) > ORG_LIMITS.team || chars(resp) > ORG_LIMITS.responsibilities;
+  const changed = team !== was.team || manager !== was.manager || resp !== was.responsibilities;
+  const done = useRef(onDone); done.current = onDone;
+  const busy = useRef(saving); busy.current = saving;
+  useEffect(() => {
+    first.current?.focus();
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy.current) done.current(); };
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, []);
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (tooLong || saving) return;
@@ -60,29 +72,42 @@ function OrgForm({ agent, agents, onSave, onDone }: { agent: OrgChartAgent; agen
     setSaving(true); setError(undefined);
     try { await onSave(agent.id, change); onDone(); } catch (err) { setError(orgErrorText(err)); setSaving(false); }
   }
+  // A counter shows only near the limit, so an empty field is not a row of "0/60"s.
+  const count = (n: number, max: number) => n >= max * 0.8 ? <small className={n > max ? "count over" : "count"}>{n}/{max}</small> : null;
+  const titleId = `org-title-${agent.id}`;
   return (
-    <form className="org-form" data-testid="org-form" onSubmit={(e) => void submit(e)} aria-label={`Team and manager for ${agent.name}`}>
-      <h2>{agent.name}</h2>
-      <label>Team
-        <input data-testid="org-team" value={team} onChange={(e) => setTeam(e.target.value)} />
-        <small className={chars(team) > ORG_LIMITS.team ? "count over" : "count"}>{chars(team)}/{ORG_LIMITS.team}</small>
-      </label>
-      <label>Reports to
-        <select data-testid="org-manager" value={manager} onChange={(e) => setManager(e.target.value)}>
-          <option value="">You</option>
-          {choices.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-        </select>
-      </label>
-      <label>Responsibilities
-        <textarea data-testid="org-responsibilities" rows={4} value={resp} onChange={(e) => setResp(e.target.value)} />
-        <small className={chars(resp) > ORG_LIMITS.responsibilities ? "count over" : "count"}>{chars(resp)}/{ORG_LIMITS.responsibilities}</small>
-      </label>
-      {error ? <p className="error" role="alert" data-testid="org-error">{error}</p> : null}
-      <div className="org-form-actions">
-        <button type="submit" data-testid="org-save" disabled={tooLong || saving}>{saving ? "Saving…" : "Save"}</button>
-        <button type="button" data-testid="org-cancel" onClick={onDone}>Cancel</button>
-      </div>
-    </form>
+    <div className="modal-backdrop" data-testid="org-dialog" onMouseDown={(e) => { if (e.target === e.currentTarget && !saving) onDone(); }}>
+      <form className="modal org-modal" role="dialog" aria-modal="true" aria-labelledby={titleId} data-testid="org-form" onSubmit={(e) => void submit(e)}>
+        <div className="org-modal-head">
+          <Avatar name={agent.name} />
+          <div>
+            <h2 id={titleId}>{agent.name}</h2>
+            <p>Where it sits in your organisation. All optional.</p>
+          </div>
+        </div>
+        <label>Reports to
+          <select ref={first} data-testid="org-manager" value={manager} onChange={(e) => setManager(e.target.value)}>
+            <option value="">You</option>
+            {choices.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+          <span className="field-hint">Its card moves under this agent on the chart.</span>
+        </label>
+        <label>Team
+          <input data-testid="org-team" value={team} onChange={(e) => setTeam(e.target.value)} placeholder="e.g. Engineering" list={teams.length > 0 ? `${titleId}-teams` : undefined} autoComplete="off" />
+          {teams.length > 0 ? <datalist id={`${titleId}-teams`}>{teams.map((t) => <option key={t} value={t} />)}</datalist> : null}
+          {count(chars(team), ORG_LIMITS.team)}
+        </label>
+        <label>Responsibilities
+          <textarea data-testid="org-responsibilities" rows={3} value={resp} onChange={(e) => setResp(e.target.value)} placeholder="e.g. Owns the website and its releases." />
+          {count(chars(resp), ORG_LIMITS.responsibilities)}
+        </label>
+        {error ? <p className="error" role="alert" data-testid="org-error">{error}</p> : null}
+        <div className="modal-actions">
+          <button type="button" data-testid="org-cancel" onClick={onDone} disabled={saving}>Cancel</button>
+          <button type="submit" className="primary" data-testid="org-save" disabled={tooLong || saving || !changed} title={!changed ? "Nothing changed yet" : undefined}>{saving ? "Saving…" : "Save"}</button>
+        </div>
+      </form>
+    </div>
   );
 }
 

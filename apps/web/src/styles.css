@@ -378,7 +378,7 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; fon
 .onode-tag { align-self: flex-start; margin-top: 2px; padding: 0 6px; border: 1px solid var(--line); border-radius: 99px; font-size: 11px; color: var(--muted); }
 /* The card is one unit: its border holds the agent button and, inside its right edge, Edit and ⋯ (both outlined alike). */
 .onode-card { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; min-width: 0; box-sizing: border-box; padding: 4px 8px 4px 0; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
-.onode-card > .onode { flex: 1 1 200px; min-width: 0; }
+.onode-card > .onode { flex: 1 1 auto; min-width: 0; }
 /* Edit and ⋯ wrap as one unit, under the name when the card is narrow, lined up with the name rather than the card's edge. */
 .onode-actions { display: inline-flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
 .org ul ul ul ul ul { margin-left: 4px; padding-left: 12px; }
@@ -1159,3 +1159,19 @@ a.vault-site { color: var(--accent); }
 .hire-plan-note p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .plan-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); flex-wrap: wrap; }
 .plan-bar button { min-height: 44px; }
+
+/* Org chart Edit: a dialog over the page (it was a bare form at the top, far from the card, with browser-grey buttons). */
+.org-modal { width: min(480px, 100%); gap: 14px; }
+.org-modal-head { display: flex; align-items: center; gap: 12px; }
+.org-modal-head h2 { margin: 0; overflow-wrap: anywhere; }
+.org-modal-head p { margin: 2px 0 0; }
+.org-modal label { font-weight: 600; font-size: 13px; }
+.modal.org-modal select, .modal.org-modal textarea, .modal.org-modal input:not([type="checkbox"]) { font: inherit; font-weight: 400; font-size: 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); min-height: 40px; box-sizing: border-box; width: 100%; }
+.org-modal textarea { resize: vertical; min-height: 76px; line-height: 1.45; }
+.org-modal select:focus, .org-modal textarea:focus, .org-modal input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 0; border-color: var(--accent); }
+.org-modal .field-hint { font-weight: 400; font-size: 12px; color: var(--muted); }
+.org-modal .count { align-self: flex-end; font-weight: 400; font-size: 11px; color: var(--muted); }
+.org-modal .count.over { color: var(--bad); }
+.org-modal .modal-actions { margin-top: 4px; }
+.org-modal .modal-actions button { min-width: 88px; font-weight: 600; }
+@media (max-width: 640px) { .org-modal-backdrop, .modal-backdrop:has(.org-modal) { align-items: flex-end; padding: 0; } .org-modal { border-radius: 14px 14px 0 0; padding-bottom: max(20px, env(safe-area-inset-bottom)); } .org-modal .modal-actions button { flex: 1; min-height: 44px; } }
