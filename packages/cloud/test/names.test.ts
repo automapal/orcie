@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { HOLD_S, Names, SIGN_CLAIM, SIGN_LOOKUP, CLAIM_TTL_S } from "../src/names.js";
+import { HOLD_S, Names, SIGN_CLAIM, SIGN_DELETE, SIGN_LOOKUP, CLAIM_TTL_S } from "../src/names.js";
 import { Registry } from "../src/registry.js";
 import { createCloudServer } from "../src/server.js";
 import { makeCloud, rawX, TEST_NOW } from "./helpers.js";
@@ -242,6 +242,31 @@ describe("name routes over HTTP", () => {
   });
 });
 
+describe("Disconnect over HTTP", () => {
+  it("POST /api/v1/instances/delete deletes with a valid signature, then the name is unknown; GET is 405, an oversized body 413", async () => {
+    clock.s = TEST_NOW;
+    const w = world(); const i = w.enroll("o1");
+    w.names.approve(rid(claim(w, i, "alice")), "o1");
+    const { store } = makeCloud();
+    const { server } = createCloudServer({ store, registry: w.registry, names: w.names, nowMs: () => clock.s * 1000 });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const sg = sign(null, Buffer.from(`${SIGN_LOOKUP}alice\n${clock.s}`), relay.privateKey).toString("base64url");
+    const look = () => fetch(`${base}/api/v1/names/alice`, { headers: { "orcie-relay-iat": String(clock.s), "orcie-relay-signature": sg } });
+    try {
+      expect((await look()).status).toBe(200);
+      expect((await fetch(`${base}/api/v1/instances/delete`)).status).toBe(405);
+      expect((await fetch(`${base}/api/v1/instances/delete`, { method: "POST", body: "x".repeat(5000) })).status).toBe(413);
+      const s = signed(i, { instance_id: i.id, nonce: nonce(), iat: clock.s }, SIGN_DELETE);
+      expect((await fetch(`${base}/api/v1/instances/delete`, { method: "POST", body: s.raw, headers: { "orcie-instance-signature": "x".repeat(86) } })).status).toBe(404);
+      const r = await fetch(`${base}/api/v1/instances/delete`, { method: "POST", body: s.raw, headers: { "orcie-instance-signature": s.sig } });
+      expect(r.status).toBe(200);
+      expect(await r.json()).toEqual({ deleted: true });
+      expect((await look()).status).toBe(404);
+    } finally { server.close(); }
+  });
+});
+
 describe("relay rate-limit bucket", () => {
   it("a valid relay signature uses its own bucket; a forged header still counts against the address", async () => {
     clock.s = TEST_NOW;
@@ -261,5 +286,68 @@ describe("relay rate-limit bucket", () => {
       expect(last).toBe(429);
       expect((await fetch(`${base}/api/v1/names/alice`, { headers: hdr(good) })).status).toBe(200); // relay still served
     } finally { server.close(); }
+  });
+});
+
+describe("Disconnect: the instance's own signed delete", () => {
+  const del = (w: ReturnType<typeof world>, i: Inst, o: Record<string, unknown> = {}, label = SIGN_DELETE, key = i.priv) => {
+    const raw = body({ instance_id: i.id, nonce: nonce(), iat: clock.s, ...o });
+    return w.names.deleteInstance(raw, sign(null, Buffer.concat([Buffer.from(label), raw]), key).toString("base64url"));
+  };
+  const named = (w: ReturnType<typeof world>, i: Inst, name: string) => { const c = claim(w, i, name); w.names.approve(rid(c), "o1"); };
+
+  it("removes the instance and frees its name at once: a lookup answers as for a name that never existed, and another instance can claim it", () => {
+    const w = world(); const i = w.enroll("o1"), j = w.enroll("o2");
+    named(w, i, "alice");
+    expect(lookup(w, "alice").status).toBe(200);
+    expect(del(w, i)).toEqual({ status: 200, body: { deleted: true } });
+    expect(lookup(w, "alice")).toEqual(lookup(w, "neverexisted"));
+    expect(w.registry.instanceAny(i.id)).toBeUndefined();
+    expect(claim(w, j, "alice").status).toBe(200); // no 30-day hold on a disconnected name
+  });
+
+  it("the same key can register again afterwards", () => {
+    const w = world(); const i = w.enroll("o1");
+    expect(del(w, i).status).toBe(200);
+    const s = w.registry.start(i.x, "c");
+    if (!s.ok) throw new Error("start");
+    expect(w.registry.approve(s.requestId, "o1")).toMatchObject({ ok: true });
+  });
+
+  it("refuses a time more than 5 minutes off (and takes 4 minutes), and changes nothing when refused", () => {
+    const w = world(); const i = w.enroll("o1");
+    named(w, i, "alice");
+    expect(del(w, i, { iat: clock.s - 301 })).toMatchObject({ status: 400, body: { error: "request_expired" } });
+    expect(del(w, i, { iat: clock.s + 301 })).toMatchObject({ status: 400 });
+    expect(lookup(w, "alice").status).toBe(200);
+    expect(del(w, i, { iat: clock.s - 240 }).status).toBe(200);
+  });
+
+  it("a replay finds nothing: the same signed request twice is a 404 the second time", () => {
+    const w = world(); const i = w.enroll("o1");
+    const raw = body({ instance_id: i.id, nonce: nonce(), iat: clock.s });
+    const sig = sign(null, Buffer.concat([Buffer.from(SIGN_DELETE), raw]), i.priv).toString("base64url");
+    expect(w.names.deleteInstance(raw, sig).status).toBe(200);
+    expect(w.names.deleteInstance(raw, sig).status).toBe(404);
+  });
+
+  it("another key, a claim-domain signature, a repeated nonce and a missing signature delete nothing", () => {
+    const w = world(); const i = w.enroll("o1"), j = w.enroll("o2");
+    named(w, i, "alice");
+    expect(del(w, i, {}, SIGN_DELETE, j.priv).status).toBe(404);
+    expect(del(w, i, {}, SIGN_CLAIM).status).toBe(404); // a signature meant for a claim can't be turned into a delete
+    expect(w.names.deleteInstance(body({ instance_id: i.id, nonce: nonce(), iat: clock.s }), undefined).status).toBe(404);
+    expect(w.registry.instanceAny(i.id)).toBeDefined();
+    expect(lookup(w, "alice").status).toBe(200);
+  });
+
+  it("one instance cannot delete another, and its own name stays", () => {
+    const w = world(); const i = w.enroll("o1"), j = w.enroll("o2");
+    named(w, i, "alice"); named(w, j, "bobby");
+    expect(del(w, j, { instance_id: i.id }).status).toBe(404); // j signs a body naming i
+    expect(lookup(w, "alice").status).toBe(200);
+    expect(del(w, j).status).toBe(200);
+    expect(lookup(w, "alice").status).toBe(200);
+    expect(lookup(w, "bobby").status).toBe(404);
   });
 });
