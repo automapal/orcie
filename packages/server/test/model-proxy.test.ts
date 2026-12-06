@@ -241,9 +241,14 @@ describe("D46 model tunnel, end to end", () => {
   it("when the turn is stopped, the provider call still streaming is cut", async () => {
     const up = await fakeAnthropic((_r, res) => { res.writeHead(200, { "content-type": "text/event-stream" }); res.write("data: going\n\n"); return "handled"; }); // never ends
     const agent = await agentWith([{ path: "/v1/messages" }]);
-    const ac = new AbortController(); setTimeout(() => ac.abort(), 700);
+    // Stopped once the call has reached the provider and is streaming (not on a fixed timer, which a loaded machine can beat),
+    // then the cut is waited for rather than assumed after a fixed pause.
+    const waitFor = async (f: () => boolean) => { for (let t0 = Date.now(); !f() && Date.now() - t0 < 5_000;) await new Promise((r) => setTimeout(r, 10)); };
+    const ac = new AbortController();
+    void waitFor(() => up.seen.length > 0).then(() => setTimeout(() => ac.abort(), 100));
     await turnThrough(agent.port, up.url, [], ac.signal);
-    await new Promise((r) => setTimeout(r, 300));
+    await waitFor(() => up.closed.length > 0);
+    expect(up.seen).toHaveLength(1);
     expect(up.closed).toEqual(["/v1/messages"]);
   });
   it("a call reaches the provider with the real credential only, and its answer reaches the CLI", async () => {
