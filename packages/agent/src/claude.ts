@@ -36,6 +36,25 @@ export function hostOf(url: unknown): string | undefined {
 }
 
 const TOOL_USE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * One safe detail for the owner's activity line, from an allow-list per built-in tool (the owner: tool calls showed no
+ * details). A file tool shows its path (its last three parts), Bash shows the CLI's own one-line description and never the
+ * command (a command can hold a token), Grep and Glob their pattern, a sub-agent its description. Anything else shows
+ * nothing. The server cleans, cuts and redacts it again before anyone sees it.
+ */
+const DETAIL_FIELD: Readonly<Record<string, string>> = {
+  Read: "file_path", Write: "file_path", Edit: "file_path", MultiEdit: "file_path", NotebookEdit: "notebook_path",
+  Bash: "description", Grep: "pattern", Glob: "pattern", Task: "description", Agent: "description",
+};
+const PATH_TOOLS = new Set(["Read", "Write", "Edit", "MultiEdit", "NotebookEdit"]);
+export function toolDetail(name: string, input: unknown): string {
+  const field = Object.prototype.hasOwnProperty.call(DETAIL_FIELD, name) ? DETAIL_FIELD[name] : undefined;
+  if (!field || !isObj(input) || typeof input[field] !== "string") return "";
+  let v = (input[field] as string).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
+  if (PATH_TOOLS.has(name)) { const parts = v.split("/").filter(Boolean); v = (parts.length > 3 ? "…/" : "") + parts.slice(-3).join("/"); }
+  return [...v].length > 100 ? [...v].slice(0, 99).join("") + "…" : v;
+}
 /**
  * The known texts of a refused call (QA): the CLI's permission check, the CLI's answer for a tool the turn's flags disable
  * (measured in hook-ci on 2.1.335: "Error: No such tool available: WebFetch. WebFetch is disabled for this session, …"), and
@@ -64,7 +83,7 @@ export function parseClaudeLine(line: string): TurnLine[] {
       else if (b["type"] === "tool_use" && typeof b["name"] === "string") {
         const host = (b["name"] === "WebFetch" || b["name"] === `${BROWSER_SERVER}__browser_navigate`) && isObj(b["input"]) ? hostOf(b["input"]["url"]) : undefined;
         const id = typeof b["id"] === "string" && TOOL_USE_ID.test(b["id"]) ? b["id"] : undefined;
-        out.push({ type: "tool", name: b["name"], summary: "", ...(host ? { host } : {}), ...(id ? { id } : {}) });
+        out.push({ type: "tool", name: b["name"], summary: toolDetail(b["name"], b["input"]), ...(host ? { host } : {}), ...(id ? { id } : {}) });
       }
     }
   } else if (j["type"] === "user" && isObj(j["message"]) && Array.isArray(j["message"]["content"])) {

@@ -1229,3 +1229,4 @@ a.vault-site { color: var(--accent); }
 .sidebar .row .busy + .badge { margin-left: 6px; }
 :root[data-theme="hoth"] .sidebar .row:not([aria-current="page"]) .busy i { background: #b86e00; }
 @keyframes busy-dot { 0%, 60%, 100% { transform: translateY(0); opacity: .5; } 30% { transform: translateY(-3px); opacity: 1; } }
+.activity-calls .call-detail { color: var(--fg); }
