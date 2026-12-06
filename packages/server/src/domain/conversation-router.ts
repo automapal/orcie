@@ -266,7 +266,10 @@ export function createRouter(d: RouterDeps): Router {
       const saved = d.sessions.get(agentId, conversationId);
       // Not resumed: a session made under another profile, or one that held tainted text when the owner's batch ends the taint.
       const prior = saved?.ref && saved.profileHash === hash && !freshAfterTaint ? saved : undefined;
-      const block = tainted ? "" : buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew: prior === undefined, ...(d.reminders ? { promises: d.reminders.promises({ agentId }, d.clock.now()) } : {}) });
+      // Scenario 35 (spec 04 section 6): where anyone but the owner can read the conversation, the agent's reply could repeat what is in
+      // the block (its notes, promises and what happened in owner-only conversations), so the block is left out, tainted or not.
+      const sharedWithOthers = (d.roster?.(conversationId) ?? []).some((e) => e.role !== "owner");
+      const block = tainted || sharedWithOthers ? "" : buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew: prior === undefined, ...(d.reminders ? { promises: d.reminders.promises({ agentId }, d.clock.now()) } : {}) });
       // The key is a full UUID and the look-back is scoped to this agent and conversation (QA on #63): no other turn's calls.
       const earlier = retry ? (d.activity?.calls(turnKey, agentId, conversationId) ?? []) : [];
       // A turn woken by a reply in a thread answers in that thread: the thread of the last message that isn't a notice.

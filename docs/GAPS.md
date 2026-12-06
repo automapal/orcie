@@ -93,7 +93,7 @@ Filled by QA on 2026-12-05 from the test names on main, not by running each scen
 | 32 deep link opens the right conversation after reload | done | e2e `ui-live.spec.ts`, `smoke.spec.ts`; web `routes.test.ts` | - |
 | 33 markup in message text renders as text | done | e2e `smoke.spec.ts`, `profile-ui.spec.ts` | - |
 | 34 owner message ending taint starts a fresh session | done | `routing.test.ts` (the owner ends it: fresh session) | - |
-| 35 turn in a non-owner-readable conversation: no owner memory block, recall limited | not found | - | orcie-backend-dev (L2.3) + QA |
+| 35 turn in a non-owner-readable conversation: no owner memory block, recall limited | partial: block suppressed (routing.test.ts, scenario 35); recall limits and QA's e2e to do | `routing.test.ts` | orcie-backend-dev + QA |
 | 36 member sees only granted rooms | done | `members-grants.test.ts` (L2.3), `members-scenarios.test.ts` (room joined later) | - |
 | 37 short unasked acknowledgement dropped | done | `routing.test.ts` (acknowledgements only when not asked) | - |
 | 38 retried at most twice; agent told it is a retry | done | e2e `retry.spec.ts` S38; `turn-retry.test.ts` | - |

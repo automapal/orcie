@@ -17,6 +17,7 @@ import type { AiProvider, SessionRef, Store, TurnEvent, ToolHandler } from "../s
 
 const members = [{ id: "ada", name: "Ada" }, { id: "bo", name: "Bo" }, { id: "cy", name: "Cy Young" }];
 
+let rosterFor: (conversationId: string) => Array<{ id: string; name: string; role: "owner" | "member" | "viewer" }> = () => [];
 describe("addressing", () => {
   const ask = (t: string, from: "owner" | "agent" = "owner", o = {}) => [...addressing(t, from, members, o).asked].sort();
   it("owner: whole word, @name, leading name with comma or colon, case-insensitive", () => {
@@ -169,10 +170,10 @@ beforeEach(() => {
     const memory = openSqliteMemory(dir, "w"), sessions = openSqliteSessions(dir, "w"), delivery = openSqliteDelivery(dir, "w");
     handles.push(memory, sessions, delivery);
     tools = createToolHandlers(memory, clock, (a, c, t) => router.post(a, c, t));
-    router = createRouter({ imageData, store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, onError: () => {} });
+    router = createRouter({ roster: (c) => rosterFor(c), imageData, store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, onError: () => {} });
   };
   tools = createToolHandlers(memory, clock, (a, c, t) => router.post(a, c, t));
-  router = createRouter({ imageData, store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, onError: () => {} });
+  router = createRouter({ roster: (c) => rosterFor(c), imageData, store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, onError: () => {} });
 });
 afterEach(() => { for (const h of handles) h.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -716,6 +717,21 @@ describe("taint (D30, spec 04.5)", () => {
     const d = openSqliteDelivery(dir, "w");
     expect(d.unseen("bo", room.id, 10).filter((m) => m.senderRole === "agent").every((m) => m.tainted)).toBe(true); // both replies are tainted
     d.close();
+  });
+  it("scenario 35: where a member can read the conversation, the turn gets no memory block even for an owner message; owner-only conversations still get one", async () => {
+    const { ada, room } = world();
+    owner(ada.dmId, "hello"); await router.idle();
+    tools({ agentId: ada.id, conversationId: ada.dmId, tainted: false })("remember", { text: "OWNER-PRIVATE note" });
+    // Owner-only: the notes are in the block.
+    calls.length = 0; owner(room.id, "Ada, status?"); await router.idle();
+    expect(calls.find((c) => c.agentId === "ada")!.prompt).toContain("OWNER-PRIVATE");
+    // A member can read the room: no block, so no notes and nothing from the DM, though the message is the owner's.
+    rosterFor = () => [{ id: "owner", name: "Owner", role: "owner" }, { id: "p_mia", name: "Mia", role: "member" }];
+    calls.length = 0; owner(room.id, "Ada, status again?"); await router.idle();
+    const p = calls.find((c) => c.agentId === "ada")!.prompt;
+    expect(p).not.toContain("OWNER-PRIVATE"); expect(p).not.toContain("<memory>");
+    expect(p).toContain("[roster:"); expect(p).toContain("p_mia: Mia (member)");
+    rosterFor = () => [];
   });
   it("QA, D63: a member's image (sent with no text) reaches the model only in a tainted turn: no memory block, gated tools refused", async () => {
     const { ada, room } = world();
