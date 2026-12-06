@@ -42,8 +42,8 @@ test.describe("Passwords page (D57)", () => {
       await page.getByTestId("settings-passwords").click();
       await expect(page).toHaveURL(/\/settings\/passwords$/);
       await expect(page.getByTestId("passwords-page")).toBeVisible();
-      // VAULT_ENABLED is still false on main: agents can't use the vault yet, and the page says so.
-      await expect(page.getByTestId("vault-off")).toContainText("Agents can't use passwords yet.");
+      // VAULT_ENABLED is on: the page no longer says agents can't use passwords.
+      await expect(page.getByTestId("vault-off")).toHaveCount(0);
 
       await page.getByTestId("vault-add").click();
       await page.getByTestId("vault-service").fill(service);

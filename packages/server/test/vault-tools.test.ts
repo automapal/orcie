@@ -38,7 +38,7 @@ describe("vault tools while VAULT_ENABLED is off", () => {
   });
   it("the server passes the literal VAULT_ENABLED and nothing else (wiring)", () => {
     const flag = readFileSync(join(__dirname, "../src/vault-flag.ts"), "utf8");
-    expect(flag).toContain("\nexport const VAULT_ENABLED = false;\n");
+    expect(flag).toContain("\nexport const VAULT_ENABLED = true;\n");
     const server = readFileSync(join(__dirname, "../src/adapters/http/server.ts"), "utf8");
     expect(server.match(/createVaultTools\(/g)).toHaveLength(1);
     // The flag is the literal constant, first; V 1c adds the egress hooks after it (serverDecides, onGet), never another "enabled".

@@ -74,7 +74,7 @@ describe("GET /api/session features (frontend's start-up calls)", () => {
     const c = await login();
     const all = (await c.session()).features as { requests: boolean; files: boolean; browser: boolean; vault: boolean };
     expect(Object.keys(all).sort()).toEqual(["browser", "files", "requests", "vault"]);
-    expect(all.vault).toBe(false); // VAULT_ENABLED is off: agents' vault tools are refused; the owner's /api/vault routes still work
+    expect(all.vault).toBe(true); // VAULT_ENABLED is on: agents can use their granted vault entries
     expect(all.browser).toBe(false); // BROWSER_AVAILABLE is off: the browser routes answer 409 browser_off, not 501
     await c.req("POST", "/api/agents", { name: "Brw", providerId: "fake" });
     const off = await c.req("GET", "/api/agents/brw/browser");
