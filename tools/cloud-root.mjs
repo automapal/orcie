@@ -9,6 +9,8 @@
 //   node tools/cloud-root.mjs set-wrapping-key <x>     the cloud's wrapping public key, as `init-wrapping-key` printed it
 //   node tools/cloud-root.mjs sign-lists [--days N]    the daily run (below)
 //   node tools/cloud-root.mjs upload [<cloud url>]     checks the cloud's wrapping key, then sends upload.json
+//   node tools/cloud-root.mjs daily [<cloud url>]      sign-lists, then upload (what the LaunchAgent runs)
+//   node tools/cloud-root.mjs launchagent <cloud url>  prints the LaunchAgent plist (every 6 h); installs nothing
 //   node tools/cloud-root.mjs revoke <kid>             drops one signing key, re-signs at once (current wrapping key)
 //   node tools/cloud-root.mjs revoke --breach <x>      after a break-in: a new wrapping key (made on a fresh VM), every
 //                                                      signing key replaced, re-signs at once; the old wrapping key refused
@@ -24,7 +26,8 @@ import { createPrivateKey, createPublicKey, generateKeyPairSync, sign } from "no
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync, renameSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { join, resolve, relative, isAbsolute } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { newSigningKey, seal, wrappingKeyId } from "./cloud-seal.mjs";
 
 const ISSUER = "https://orcie.automapal.com";
@@ -42,6 +45,8 @@ const statePath = () => join(dir(), "root.version");
 const wrapPath = () => join(dir(), "wrapping.json");
 const schedulePath = () => join(dir(), "keys.json");
 const uploadPath = () => join(dir(), "upload.json");
+const SELF = fileURLToPath(import.meta.url);
+const LAUNCH_LABEL = "com.automapal.cloud-root";
 const DAY = 86400, SPACING = 4 * DAY, LIFE = 7 * DAY;
 
 /** Never inside a git work tree (a commit must not carry the key) or under /data (an agent's container folder). */
@@ -186,6 +191,39 @@ switch (cmd) {
     })();
     break;
   }
+  case "daily": {
+    // What the LaunchAgent runs: sign today's run, then send it. A failed send leaves upload.json for the next run.
+    const url = arg ?? "https://orcie.automapal.com";
+    for (const step of [["sign-lists"], ["upload", url]]) {
+      const r = spawnSync(process.execPath, [SELF, ...step], { stdio: "inherit", env: process.env });
+      if (r.status !== 0) die(`daily: ${step[0]} failed (exit ${r.status})`);
+    }
+    break;
+  }
+  case "launchagent": {
+    // Prints the LaunchAgent; it installs nothing. Every 6 hours, so a Mac asleep at one slot catches up at the next
+    // (each run signs through day +28, so a missed day is harmless).
+    if (!arg) die("usage: launchagent <cloud url>");
+    const u = new URL(arg);
+    if (u.protocol !== "https:") die("the cloud must be https");
+    const esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const str = (t) => `<string>${esc(t)}</string>`;
+    const envVars = process.env.ORCIE_CLOUD_ROOT_DIR ? `  <key>EnvironmentVariables</key><dict><key>ORCIE_CLOUD_ROOT_DIR</key>${str(dir())}</dict>\n` : "";
+    process.stdout.write(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>${str(LAUNCH_LABEL)}
+  <key>ProgramArguments</key><array>${str(process.execPath)}${str(SELF)}${str("daily")}${str(u.origin)}</array>
+  <key>StartCalendarInterval</key><array>${[3, 9, 15, 21].map((h) => `<dict><key>Hour</key><integer>${h}</integer><key>Minute</key><integer>17</integer></dict>`).join("")}</array>
+  <key>RunAtLoad</key><true/>
+${envVars}  <key>StandardOutPath</key>${str(join(dir(), "daily.log"))}
+  <key>StandardErrorPath</key>${str(join(dir(), "daily.log"))}
+</dict>
+</plist>
+`);
+    break;
+  }
   case "revoke": {
     if (arg === "--breach") {
       const x = process.argv[4];
@@ -204,5 +242,5 @@ switch (cmd) {
     break;
   }
   default:
-    die("usage: cloud-root.mjs init | public | set-wrapping-key <x> | sign-lists [--days N] | upload [<url>] | revoke <kid> | revoke --breach <x>");
+    die("usage: cloud-root.mjs init | public | set-wrapping-key <x> | sign-lists [--days N] | upload [<url>] | daily [<url>] | launchagent <url> | revoke <kid> | revoke --breach <x>");
 }

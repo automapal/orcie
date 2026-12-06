@@ -118,6 +118,30 @@ describe("tools/cloud-root.mjs", () => {
     expect((await runAsync("upload", "http://example.com")).status).toBe(1); // https only, except 127.0.0.1
   });
 
+  it("daily signs and sends in one go; launchagent prints a valid plist that runs it every 6 hours", async () => {
+    const { d, store } = setup();
+    const { server } = createCloudServer({ store });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const r = await new Promise<number | null>((res) => require("node:child_process").spawn(process.execPath, [TOOL, "daily", url], { env: { ...process.env, ORCIE_CLOUD_ROOT_DIR: join(d, "mac") }, stdio: "ignore" }).on("close", res));
+      expect(r).toBe(0);
+      expect(store.currentList(now())).toBeDefined();
+    } finally { server.close(); }
+    expect(tool(d, "launchagent", "http://orcie.automapal.com").status).toBe(1); // https only
+    const p = tool(d, "launchagent", "https://orcie.automapal.com/");
+    expect(p.status).toBe(0);
+    expect(p.stdout).toContain("<string>com.automapal.cloud-root</string>");
+    expect(p.stdout).toContain(`<string>${TOOL}</string><string>daily</string><string>https://orcie.automapal.com</string>`);
+    expect(p.stdout.match(/<key>Hour<\/key>/g)).toHaveLength(4);
+    expect(p.stdout).toContain(`<string>${join(d, "mac")}</string>`);
+    if (process.platform === "darwin") {
+      const f = join(d, "agent.plist");
+      require("node:fs").writeFileSync(f, p.stdout);
+      expect(spawnSync("plutil", ["-lint", f], { encoding: "utf8" }).status).toBe(0);
+    }
+  });
+
   it("revoke <kid>: the key is in no new list, the gap is filled, and the run outranks every list signed before", () => {
     const { d, store } = setup();
     tool(d, "sign-lists");

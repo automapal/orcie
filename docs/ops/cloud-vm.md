@@ -48,3 +48,20 @@ are built and tested locally.
   creates it and puts it straight into the VM's renewal config, mode 600. It never goes into chat, git or a container.
 - **The records:** the `*.orcie.automapal.com` record is DNS-only (grey cloud), pointing at the VM's address. The cloud's
   own address, `orcie.automapal.com`, is the official website, and the cloud's pages are routed there (`cloud-connect.md`).
+
+## The Mac side (the root key and the daily run)
+
+Nothing here is done yet: the root key is a credential, made only with the owner's OK, near go-live.
+
+1. `node tools/cloud-root.mjs init`: makes the root key in `~/Library/Application Support/automapal-cloud/` (mode 600,
+   refused inside a git repository) and prints the public key to pin in the release.
+2. `node tools/cloud-root.mjs set-wrapping-key <x>`: the value the cloud printed when its wrapping key was made on the VM.
+3. `node tools/cloud-root.mjs daily https://orcie.automapal.com`: the first run by hand (signs through day +28, checks the
+   cloud's wrapping key, then uploads).
+4. The LaunchAgent, which runs `daily` every 6 hours:
+   ```sh
+   node tools/cloud-root.mjs launchagent https://orcie.automapal.com > ~/Library/LaunchAgents/com.automapal.cloud-root.plist
+   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.automapal.cloud-root.plist
+   ```
+   Its log is `daily.log` in the same folder. A failed upload leaves `upload.json` for the next run; since every run signs
+   through day +28, a few missed runs are harmless.
