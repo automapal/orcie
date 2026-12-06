@@ -1680,7 +1680,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             // Route groups served here. The page calls one only when its flag is on (no 501s at start-up).
             features: { requests: true, files: true, browser: browserAvailable && !!opts.containers, vault: VAULT_ENABLED }, // the same pair the browser routes check
             // The page asks for a lighter live browser stream here (bundle ruling, 2026-12-06).
-            ...(isPub(req) ? { publicAddress: true } : {}),
+            publicAddress: isPub(req),
           };
           return send(res, 200, body);
         }
