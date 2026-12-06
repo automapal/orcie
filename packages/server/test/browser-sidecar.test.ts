@@ -166,14 +166,16 @@ describe("D69 the egress proxy's hold", () => {
     expect(mine.map((s) => s.destroyed)).toEqual([true, true]);
     expect(other.destroyed).toBe(false);
   });
-  it("rule 4: while held, only the held host name, never an address literal; several held entries must all match", () => {
+  it("rule 4: while held, only the held host name, never an address literal; any held host passes (QA, on 7d0bb89)", () => {
     holds.clear(); told.clear();
     egressCommand({ cmd: "hold", addr: SC, hosts: ["login.example"] });
     expect(holdVerdict(SC, "login.example").allow).toBe(true);
     expect(holdVerdict(SC, "LOGIN.example.").allow).toBe(true);
     for (const h of ["evil.example", "login.example.evil.example", "sub.login.example", "93.184.215.14", "[2606:4700::1111]"]) expect(holdVerdict(SC, h).allow, h).toBe(false);
     egressCommand({ cmd: "hold", addr: SC, hosts: ["login.example", "other.example"] });
-    expect(holdVerdict(SC, "login.example").allow).toBe(false);
+    expect(holdVerdict(SC, "login.example").allow).toBe(true);
+    expect(holdVerdict(SC, "other.example").allow).toBe(true);
+    expect(holdVerdict(SC, "evil.example").allow).toBe(false);
     egressCommand({ cmd: "unhold", addr: SC });
     expect(holdVerdict(SC, "evil.example").allow).toBe(true);
   });

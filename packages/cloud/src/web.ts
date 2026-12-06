@@ -30,6 +30,8 @@ export const CODE_TTL_MS = 60_000;
 export const ASSERTION_TTL_S = 120;
 const DRIFT_S = 30;
 const MAX_FLOWS = 10_000;
+/** Flows one client address may hold at once: a flood from some addresses can't push out everyone else's (orcie-backend-dev). */
+const MAX_FLOWS_PER_ADDR = 20;
 const MAX_CODES = 10_000;
 const TOKEN = /^[A-Za-z0-9_-]{16,128}$/;
 const INSTANCE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -39,7 +41,7 @@ type Purpose = "signin" | "link";
 type Flow =
   | { kind: "signin"; instanceId: string; purpose: Purpose; state: string; nonce: string; redirectUri: string }
   | { kind: "approve"; what: "register" | "name"; request: string };
-type Held = Flow & { created: number; googleState: string; googleNonce: string; verifier: string; who?: GoogleIdentity; csrf?: string };
+type Held = Flow & { addr: string; created: number; googleState: string; googleNonce: string; verifier: string; who?: GoogleIdentity; csrf?: string };
 interface Code { instanceId: string; purpose: Purpose; nonce: string; who: { sub: string; email: string; name: string }; exp: number }
 
 export interface WebOptions {
@@ -60,6 +62,8 @@ export interface WebHelpers {
   send(res: ServerResponse, status: number, body: string, type?: string, extra?: Record<string, string>): void;
   json(res: ServerResponse, status: number, v: unknown, extra?: Record<string, string>): void;
   readBody(req: IncomingMessage, max?: number): Promise<Buffer | undefined>;
+  /** The client address the rate limits use (server.ts clientAddress). */
+  address(req: IncomingMessage): string;
 }
 
 const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -124,10 +128,14 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
   };
 
   /** Starts the Google step for a flow: a new flow id in the cookie, PKCE and nonce for Google. */
-  const toGoogle = (res: ServerResponse, f: Flow): void => {
+  const toGoogle = (req: IncomingMessage, res: ServerResponse, f: Flow): void => {
     sweep();
+    // An address over its share loses its own oldest flow, never someone else's.
+    const addr = h.address(req);
+    const mine = [...flows].filter(([, v]) => v.addr === addr);
+    for (let i = 0; i <= mine.length - MAX_FLOWS_PER_ADDR; i++) flows.delete(mine[i]![0]);
     const id = rand(32), verifier = rand(48);
-    const held: Held = { ...f, created: o.nowMs(), googleState: rand(24), googleNonce: rand(24), verifier };
+    const held: Held = { ...f, addr, created: o.nowMs(), googleState: rand(24), googleNonce: rand(24), verifier };
     flows.set(id, held);
     res.writeHead(302, { location: o.google.authorizeUrl({ state: held.googleState, nonce: held.googleNonce, codeChallenge: pkceChallenge(verifier), redirectUri: googleRedirect }), "content-length": 0, "cache-control": "no-store", "referrer-policy": "no-referrer", "set-cookie": setCookie(id, FLOW_TTL_MS / 1000) });
     res.end();
@@ -185,7 +193,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
           refuse(res, 400, "This sign-in link is not valid."); return true;
         }
         if (!o.registry.instance(instanceId) || !redirectOk(instanceId, redirectUri)) { refuse(res, 400, "This sign-in link is not valid."); return true; }
-        toGoogle(res, { kind: "signin", instanceId, purpose, state, nonce, redirectUri });
+        toGoogle(req, res, { kind: "signin", instanceId, purpose, state, nonce, redirectUri });
         return true;
       }
 
@@ -196,7 +204,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         const f = { kind: "approve" as const, what, request };
         const d = describe(f, undefined);
         if (!d.ok) { refuse(res, 404, d.text); return true; }
-        toGoogle(res, f);
+        toGoogle(req, res, f);
         return true;
       }
 

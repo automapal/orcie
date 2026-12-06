@@ -6,7 +6,7 @@ import { PassThrough } from "node:stream";
 import type { AddressInfo, Server } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 // @ts-expect-error plain JS module without types
-import { createEgress, egressCommand, holds, told } from "../../browser/src/egress.mjs";
+import { createEgress, egressCommand, holdVerdict, holds, told } from "../../browser/src/egress.mjs";
 
 const ME = "127.0.0.1";
 let srv: Server | undefined;
@@ -67,5 +67,52 @@ describe("egress: the hold is checked again after the name lookup", () => {
     expect(await tunnel(p.port)).toMatch(/^HTTP\/1\.1 403/);
     expect(p.connect).not.toHaveBeenCalled();
     expect(heldLines()).toHaveLength(1);
+  });
+});
+
+// QA's review of 7d0bb89: the hold keeps the entry's scheme (vault entries are https only), and any held host passes.
+const tunnelTo = (port: number, target: string) => new Promise<string>((done) => {
+  const s = netConnect({ host: ME, port }, () => s.write(`CONNECT ${target} HTTP/1.1\r\nhost: ${target}\r\n\r\n`));
+  let got = ""; s.on("data", (c) => { got += c; if (/^HTTP\/1\.1 200/.test(got)) s.destroy(); }); s.on("close", () => done(got)); s.on("error", () => {});
+});
+const plainTo = (port: number, host: string) => new Promise<{ status?: number; body?: string }>((done) => {
+  const r = httpRequest({ host: ME, port, method: "POST", path: `http://${host}/signin`, headers: { host } }, (res) => {
+    let body = ""; res.on("data", (c) => (body += c)); res.on("end", () => done({ status: res.statusCode, body }));
+  });
+  r.on("error", () => done({})); r.end("password=never-sent");
+});
+
+describe("egress: while held, only https to a held host", () => {
+  it("plain http:// to the held host itself is refused with 403 held, and nothing goes upstream", async () => {
+    egressCommand({ cmd: "hold", addr: ME, hosts: ["login.example"] });
+    const p = await proxy(() => {});
+    const r = await plainTo(p.port, "login.example");
+    expect(r.status).toBe(403);
+    expect(r.body).toMatch(/only https to the login's own site/);
+    expect(p.request).not.toHaveBeenCalled();
+    expect(heldLines()).toEqual([expect.objectContaining({ host: "login.example", port: 80, allowed: false })]);
+  });
+
+  it("CONNECT to the held host is allowed on 443 only", async () => {
+    egressCommand({ cmd: "hold", addr: ME, hosts: ["login.example"] });
+    const p = await proxy(() => {});
+    p.connect.mockImplementation((_o: unknown, cb: () => void) => { const up = new PassThrough(); setImmediate(cb); return up; });
+    expect(await tunnelTo(p.port, "login.example:80")).toMatch(/^HTTP\/1\.1 403/);
+    expect(p.connect).not.toHaveBeenCalled();
+    expect(await tunnelTo(p.port, "login.example:443")).toMatch(/^HTTP\/1\.1 200/);
+    expect(p.connect).toHaveBeenCalledWith(expect.objectContaining({ port: 443 }), expect.any(Function));
+  });
+
+  it("with two hosts held, both are allowed and a third is refused", () => {
+    egressCommand({ cmd: "hold", addr: ME, hosts: ["login.example", "static.example"] });
+    expect(holdVerdict(ME, "login.example").allow).toBe(true);
+    expect(holdVerdict(ME, "STATIC.example.").allow).toBe(true);
+    expect(holdVerdict(ME, "evil.example").allow).toBe(false);
+    expect(holdVerdict(ME, "static.example", { port: 80, tls: false }).allow).toBe(false);
+  });
+
+  it("with no hold, plain http and other ports are left to the usual rules", () => {
+    egressCommand({ cmd: "unhold", addr: ME });
+    expect(holdVerdict(ME, "site.example", { port: 80, tls: false }).allow).toBe(true);
   });
 });
