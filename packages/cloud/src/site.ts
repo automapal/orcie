@@ -15,7 +15,7 @@ const TYPES: Record<string, string> = {
 const MAX_FILE = 2 * 1024 * 1024;
 const MAX_FILES = 200;
 
-/** The site's files by request path (`/` is `index.html`). Hidden files, folders and unknown types are left out. */
+/** The site's files by request path (`/` is `index.html`, `/x` is `x.html`). Hidden files, folders and unknown types are left out. */
 export function loadSite(dir: string): Site {
   const out = new Map<string, SiteFile>();
   for (const name of readdirSync(dir).sort()) {
@@ -29,6 +29,8 @@ export function loadSite(dir: string): Site {
   }
   const index = out.get("/index.html");
   if (index) out.set("/", index);
+  // Old links drop ".html" (Pages served /privacy for /privacy.html), so answer both.
+  for (const [p, f] of [...out]) if (p.endsWith(".html") && p !== "/index.html" && !out.has(p.slice(0, -5))) out.set(p.slice(0, -5), f);
   return out;
 }
 
