@@ -404,9 +404,9 @@ export class Api {
 
   /** Which optional route groups this server serves (GET /api/session `features`). Missing or not `true` reads as off,
    * so the page never calls a route that would answer 501 (and log a console error the page can't silence). */
-  static features(s: SessionBody | undefined): { requests: boolean; files: boolean; browser: boolean; vault: boolean } {
-    const f = (s as { features?: { requests?: unknown; files?: unknown; browser?: unknown; vault?: unknown } } | undefined)?.features;
-    return { requests: f?.requests === true, files: f?.files === true, browser: f?.browser === true, vault: f?.vault === true };
+  static features(s: SessionBody | undefined): { requests: boolean; files: boolean; browser: boolean; vault: boolean; vm: boolean } {
+    const f = (s as { features?: { requests?: unknown; files?: unknown; browser?: unknown; vault?: unknown; vm?: unknown } } | undefined)?.features;
+    return { requests: f?.requests === true, files: f?.files === true, browser: f?.browser === true, vault: f?.vault === true, vm: f?.vm === true };
   }
   /**
    * Which Orcie this is (owner's request: the UI shows the version). GET /api/status, which an owner session may read.

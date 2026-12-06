@@ -11,7 +11,6 @@ export const VM_SLOW_MS = 5 * 60_000;
 
 const gib = (n: number) => `${Math.round(n * 10) / 10} GB`;
 
-/** The plain words for each warning; the free disk goes into the low-disk one. */
 const sameSize = (a: VmSize, b: VmSize) => a.cpus === b.cpus && a.memGiB === b.memGiB && a.diskGiB === b.diskGiB;
 
 /**
@@ -22,6 +21,7 @@ export function startSize(cur: VmSize): VmSize {
   return { cpus: Math.max(1, Math.floor(cur.cpus)), memGiB: Math.max(1, Math.floor(cur.memGiB)), diskGiB: Math.floor(cur.diskGiB) };
 }
 
+/** The plain words for each warning; the free disk goes into the low-disk one. */
 export function vmWarningText(w: VmWarning, s: Pick<VmStatus, "diskFreeGiB">): string {
   if (w === "low_disk") return `The Docker disk is almost full: ${gib(s.diskFreeGiB)} free. Agents can fail to start or to save files. Free some space, or give the VM a bigger disk.`;
   if (w === "mem_near_vm") return "Agents are using nearly all of the Docker VM's memory. They may slow down or be stopped.";
@@ -51,14 +51,15 @@ export function VmWarnings({ status, testId = "vm-warnings" }: { status: VmStatu
 }
 
 function Stepper({ label, unit, value, min, cap, onChange, testId, now }: { label: string; unit: string; value: number; min: number; cap: number; onChange: (n: number) => void; testId: string; now?: number }) {
-  // Up to the recommended maximum, or the size it has now if that is already above it (never raised past either).
+  // Up to the recommended maximum, or the size it has now if that is already above it. Above the maximum the only values are
+  // "as now" and the maximum: − jumps from now to the maximum and + back, so no in-between value can get `bad_size` (QA on a645231).
   const max = Math.max(cap, now ?? 0);
   return (
     <div className="vm-stepper" data-testid={testId}>
       <span className="vm-stepper-label">{label}</span>
-      <button type="button" aria-label={`Less ${label.toLowerCase()}`} data-testid={`${testId}-less`} disabled={value <= min} onClick={() => onChange(value - 1)}>−</button>
+      <button type="button" aria-label={`Less ${label.toLowerCase()}`} data-testid={`${testId}-less`} disabled={value <= min} onClick={() => onChange(value > cap ? cap : value - 1)}>−</button>
       <output data-testid={`${testId}-value`} aria-live="polite">{value} {unit}</output>
-      <button type="button" aria-label={`More ${label.toLowerCase()}`} data-testid={`${testId}-more`} disabled={value >= max} onClick={() => onChange(value + 1)}>+</button>
+      <button type="button" aria-label={`More ${label.toLowerCase()}`} data-testid={`${testId}-more`} disabled={value >= max} onClick={() => onChange(value >= cap && now !== undefined && now > cap ? now : value + 1)}>+</button>
       <span className="admin-sub">up to {cap}</span>
       {now !== undefined && now > cap ? <span className="admin-sub" data-testid={`${testId}-above`}>Now {now}{unit ? ` ${unit}` : ""}, above the recommended maximum of {cap}. It stays as is unless you lower it.</span> : null}
     </div>
@@ -69,7 +70,7 @@ export function VmSection({ api, onSignedOut, onNeedTwoFactor, pollMs = VM_POLL_
   api: Pick<Api, "vmStatus" | "vmResize">; onSignedOut: () => void; onNeedTwoFactor?: (() => void) | undefined; pollMs?: number; slowMs?: number;
 }) {
   const [s, setS] = useState<VmStatus | undefined>(undefined);
-  const [want, setWant] = useState<VmSize | undefined>(undefined);
+  const [picked, setWant] = useState<VmSize | undefined>(undefined);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
@@ -96,8 +97,10 @@ export function VmSection({ api, onSignedOut, onNeedTwoFactor, pollMs = VM_POLL_
 
   // The steppers start at the VM's size, and reset when the size changes (after a resize).
   const cur = s?.detail?.vm;
+  // Until the owner picks, the steppers show the VM's own size (in the same render as the sizes, never a beat later).
+  const want = picked ?? (cur ? startSize(cur) : undefined);
   // Whole numbers inside the allowed range, so an odd size from the runtime (7.8 GB) can't make every resize `bad_size` (QA on ba3b4da).
-  useEffect(() => { if (cur) setWant(startSize(cur)); }, [cur?.cpus, cur?.memGiB, cur?.diskGiB]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setWant(undefined); }, [cur?.cpus, cur?.memGiB, cur?.diskGiB]); // a new size (after a resize) starts the steppers over
 
   const restarting = s?.state === "restarting" || following;
   useEffect(() => {

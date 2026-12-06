@@ -18,7 +18,7 @@ function errorText(e: unknown): string {
  * Owner only (spec 04 section 1, D40): link the owner's Google account. Sign-in with Google goes through the Automapal
  * cloud, so there is nothing to configure here; the button shows only when this instance offers Google sign-in.
  */
-export function SettingsPage({ api, version, onSignedOut, onBack, linkPending, linkFailed = false, onNeedTwoFactor, onProvidersChanged, claudeOpen = false, onClaudeOpened, onOpenPasswords }: { api: Api; version?: AppVersion | null | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean; onNeedTwoFactor?: (() => void) | undefined; onProvidersChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined; onOpenPasswords?: (() => void) | undefined }) {
+export function SettingsPage({ api, vm = false, version, onSignedOut, onBack, linkPending, linkFailed = false, onNeedTwoFactor, onProvidersChanged, claudeOpen = false, onClaudeOpened, onOpenPasswords }: { api: Api; vm?: boolean; version?: AppVersion | null | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean; onNeedTwoFactor?: (() => void) | undefined; onProvidersChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined; onOpenPasswords?: (() => void) | undefined }) {
   const [google, setGoogle] = useState<boolean | undefined>(undefined);
   const [linked, setLinked] = useState<boolean | undefined>(undefined);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
@@ -73,7 +73,7 @@ export function SettingsPage({ api, version, onSignedOut, onBack, linkPending, l
         <h2>Passwords</h2>
         <p>Logins your agents may use for you, and which agent gets each one. <button type="button" className="link" data-testid="settings-passwords" onClick={onOpenPasswords}>Open passwords</button></p>
       </> : null}
-      <VmSection api={api} onSignedOut={onSignedOut} onNeedTwoFactor={onNeedTwoFactor} />
+      {vm ? <VmSection api={api} onSignedOut={onSignedOut} onNeedTwoFactor={onNeedTwoFactor} /> : null}
       <CloudSection api={api} onSignedOut={onSignedOut} onNeedTwoFactor={onNeedTwoFactor} />
       <PairingSection api={api} onSignedOut={onSignedOut} />
       <h2>About</h2>

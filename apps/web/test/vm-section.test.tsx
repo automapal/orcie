@@ -73,22 +73,19 @@ describe("VmSection (D75)", () => {
   });
 
   it("a restart that ends failed says why; one that runs past five minutes says Still restarting with a way to check again", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
-    try {
-      const api = fake([ok(), ok({ state: "restarting" })]);
-      render(<VmSection api={api} onSignedOut={() => undefined} />);
-      await waitFor(() => expect(screen.getByTestId("vm-resize")).toBeInTheDocument());
-      fireEvent.click(screen.getByTestId("vm-cpus-more"));
-      fireEvent.click(screen.getByTestId("vm-resize"));
-      fireEvent.click(screen.getByTestId("vm-resize-now"));
-      await waitFor(() => expect(screen.getByTestId("vm-restarting")).toBeInTheDocument());
-      await act(async () => { vi.advanceTimersByTime(5 * 60_000 + 5_000); });
-      await waitFor(() => expect(screen.getByTestId("vm-restarting").textContent).toContain("Still restarting"));
-      api.vmStatus.mockResolvedValue(ok({ state: "failed", reason: "colima didn't start" }));
-      fireEvent.click(screen.getByTestId("vm-retry"));
-      await act(async () => { vi.advanceTimersByTime(5_000); });
-      await waitFor(() => expect(screen.getByTestId("vm-note").textContent).toBe("Resizing didn't finish: colima didn't start."));
-    } finally { vi.useRealTimers(); }
+    // Real timers at a fast pace (poll 10 ms, "slow" after 60 ms): faking Date and setInterval together made waitFor flaky.
+    const api = fake([ok(), ok({ state: "restarting" })]);
+    render(<VmSection api={api} onSignedOut={() => undefined} pollMs={10} slowMs={60} />);
+    await waitFor(() => expect(screen.getByTestId("vm-resize")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("vm-cpus-more"));
+    fireEvent.click(screen.getByTestId("vm-resize"));
+    fireEvent.click(screen.getByTestId("vm-resize-now"));
+    await waitFor(() => expect(screen.getByTestId("vm-restarting")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("vm-restarting").textContent).toContain("Still restarting"));
+    api.vmStatus.mockResolvedValue(ok({ state: "failed", reason: "colima didn't start" }));
+    fireEvent.click(screen.getByTestId("vm-retry"));
+    await waitFor(() => expect(screen.getByTestId("vm-note").textContent).toBe("Resizing didn't finish: colima didn't start."));
+    expect(screen.queryByTestId("vm-restarting")).toBeNull();
   });
 
   it("an ok from before the restart began isn't reported as done; the page waits for restarting or the new size", async () => {
@@ -122,6 +119,11 @@ describe("VmSection (D75)", () => {
     expect(screen.queryByTestId("vm-mem-above")).toBeNull();
     expect(screen.getByTestId("vm-disk-less")).toBeDisabled();
     expect(screen.getByTestId("vm-resize")).toBeDisabled();
+    // Above the maximum: − goes straight to the maximum and + straight back, never 9.
+    fireEvent.click(screen.getByTestId("vm-cpus-less"));
+    expect(screen.getByTestId("vm-cpus-value").textContent).toBe("8 ");
+    fireEvent.click(screen.getByTestId("vm-cpus-more"));
+    expect(screen.getByTestId("vm-cpus-value").textContent).toBe("10 ");
     fireEvent.click(screen.getByTestId("vm-disk-more"));
     fireEvent.click(screen.getByTestId("vm-resize"));
     fireEvent.click(screen.getByTestId("vm-resize-now"));
@@ -182,5 +184,14 @@ describe("VmHomeBanner (D75)", () => {
     render(<VmHomeBanner api={fake([ok()])} everyMs={0} />);
     await act(async () => { await Promise.resolve(); });
     expect(screen.queryByTestId("vm-home-banner")).toBeNull();
+  });
+});
+
+describe("features.vm (D75)", () => {
+  it("counts only when literally true, so the page never asks a server that doesn't serve the route (no 404 in the console)", async () => {
+    const { Api } = await import("../src/api");
+    expect(Api.features({ features: { vm: "true" } } as never).vm).toBe(false);
+    expect(Api.features({} as never).vm).toBe(false);
+    expect(Api.features({ features: { vm: true } } as never).vm).toBe(true);
   });
 });
