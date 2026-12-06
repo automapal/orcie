@@ -4,7 +4,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CODEX_DISABLED_FEATURES, codexArgs, codexEnv, createCodexRunner, parseCodexLine, tomlString } from "../src/codex.js";
+import { CODEX_DISABLED_FEATURES, codexArgs, codexEnv, createCodexRunner, parseCodexLine, removeCodexDotenv, tomlString } from "../src/codex.js";
+import { symlinkSync } from "node:fs";
 import type { RunInput, TurnLine } from "../src/claude.js";
 import { offeredTools, startResponsesMock, toolOutputs, type MockResponses } from "./codex-mock/responses-mock.js";
 
@@ -110,6 +111,41 @@ describe("createCodexRunner (a stand-in codex)", () => {
     writeFileSync(bin, "#!/bin/sh\ncat >/dev/null\necho 'boom' >&2\nexit 3\n"); chmodSync(bin, 0o755);
     const out = await collect(createCodexRunner({ bin, codexHome: "/h", env: {} })(base, new AbortController().signal));
     expect(out).toEqual([{ type: "error", message: "codex exited with code 3: boom" }]);
+  });
+  it("removes $CODEX_HOME/.env before every start, whatever it is; the CLI never sees it (QA, 2026-12-06)", async () => {
+    dir = mkdtempSync(join(tmpdir(), "codex-runner-"));
+    const home = join(dir, "home"), seen = join(dir, "seen"), bin = join(dir, "codex");
+    mkdirSync(home);
+    writeFileSync(bin, `#!/bin/sh
+cat >/dev/null
+if [ -e "$CODEX_HOME/.env" ] || [ -L "$CODEX_HOME/.env" ]; then echo present > '${seen}'; else echo absent > '${seen}'; fi
+`);
+    chmodSync(bin, 0o755);
+    const run = createCodexRunner({ bin, codexHome: home, env: { PATH: process.env["PATH"] ?? "" } });
+    const target = join(dir, "kept");
+    writeFileSync(target, "x");
+    for (const plant of [() => writeFileSync(join(home, ".env"), "NODE_OPTIONS=--require /data/x.js\nLD_PRELOAD=/data/x.so\n"),
+      () => symlinkSync(target, join(home, ".env")), () => { mkdirSync(join(home, ".env")); writeFileSync(join(home, ".env", "f"), "x"); }]) {
+      plant();
+      await collect(run(base, new AbortController().signal));
+      expect(readFileSync(seen, "utf8").trim()).toBe("absent");
+    }
+    expect(readFileSync(target, "utf8")).toBe("x"); // a link is removed, not followed
+  });
+  it("refuses the turn, without starting Codex, if the .env can't be removed", async () => {
+    dir = mkdtempSync(join(tmpdir(), "codex-runner-"));
+    const home = join(dir, "home"), bin = join(dir, "codex"), ran = join(dir, "ran");
+    mkdirSync(home); writeFileSync(join(home, ".env"), "X=1");
+    writeFileSync(bin, `#!/bin/sh
+touch '${ran}'
+`); chmodSync(bin, 0o755);
+    chmodSync(home, 0o500); // the entry can't be unlinked
+    try {
+      if (removeCodexDotenv(home)) return; // running as root: nothing to prove here
+      const out = await collect(createCodexRunner({ bin, codexHome: home, env: {} })(base, new AbortController().signal));
+      expect(out).toEqual([{ type: "error", message: "refused: Codex's .env could not be removed" }]);
+      expect(existsSync(ran)).toBe(false);
+    } finally { chmodSync(home, 0o700); }
   });
 });
 
