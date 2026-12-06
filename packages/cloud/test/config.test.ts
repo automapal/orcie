@@ -1,0 +1,63 @@
+import { chmodSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { checkDataDir, checkSecretFile, ConfigError, loadConfig } from "../src/config.js";
+import { initWrappingKey } from "../src/main.js";
+import { rawX, writeSecret } from "./helpers.js";
+import { generateKeyPairSync } from "node:crypto";
+
+const tmp = () => mkdtempSync(join(tmpdir(), "orcie-cfg-"));
+const code = (f: () => unknown): string | undefined => { try { f(); } catch (e) { return e instanceof ConfigError ? e.code : "other"; } return undefined; };
+
+describe("secret files and the data directory", () => {
+  it("accepts mode 600 outside a repository and refuses anything else", () => {
+    const d = tmp();
+    expect(code(() => checkSecretFile(writeSecret(d, "ok", "x")))).toBeUndefined();
+    expect(code(() => checkSecretFile(writeSecret(d, "g", "x", 0o640)))).toBe("secret_mode");
+    expect(code(() => checkSecretFile(writeSecret(d, "o", "x", 0o604)))).toBe("secret_mode");
+    expect(code(() => checkSecretFile(join(d, "missing")))).toBe("secret_missing");
+    expect(code(() => checkSecretFile(d))).toBe("secret_not_a_file");
+    const repo = tmp(); mkdirSync(join(repo, ".git"));
+    expect(code(() => checkSecretFile(writeSecret(repo, "k", "x")))).toBe("secret_in_repo");
+  });
+  it("wants the data directory at mode 700 and outside a repository", () => {
+    const d = tmp();
+    chmodSync(d, 0o700);
+    expect(code(() => checkDataDir(d))).toBeUndefined();
+    chmodSync(d, 0o750);
+    expect(code(() => checkDataDir(d))).toBe("data_dir_mode");
+    const repo = tmp(); mkdirSync(join(repo, ".git")); chmodSync(repo, 0o700);
+    expect(code(() => checkDataDir(repo))).toBe("data_dir_in_repo");
+  });
+});
+
+describe("the real entry point", () => {
+  const env = (d: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv => {
+    chmodSync(d, 0o700);
+    return { ORCIE_CLOUD_DATA_DIR: d, ORCIE_CLOUD_WRAPPING_KEY: writeSecret(d, "wrap.pem", "x"), ORCIE_CLOUD_ROOT_PUBLIC: rawX(generateKeyPairSync("ed25519").publicKey), ...extra };
+  };
+  it("refuses to start without a real Google client, and has no switch for a fake one", () => {
+    const d = tmp();
+    expect(code(() => loadConfig(env(d)))).toBe("google_not_configured");
+    expect(code(() => loadConfig(env(d, { ORCIE_CLOUD_FAKE_GOOGLE: "1", ORCIE_TEST_LOGIN: "1", ORCIE_CLOUD_GOOGLE: "fake" })))).toBe("google_not_configured");
+    expect(code(() => loadConfig(env(d, { ORCIE_CLOUD_GOOGLE_CLIENT_ID: "id" })))).toBe("google_not_configured");
+  });
+  it("starts its config only when every secret file is mode 600 and the root public key is valid", () => {
+    const d = tmp();
+    const good = env(d, { ORCIE_CLOUD_GOOGLE_CLIENT_ID: "id", ORCIE_CLOUD_GOOGLE_CLIENT_SECRET_FILE: writeSecret(d, "g.txt", "s") });
+    expect(loadConfig(good).port).toBe(8443);
+    expect(code(() => loadConfig({ ...good, ORCIE_CLOUD_ROOT_PUBLIC: "short" }))).toBe("root_public_invalid");
+    expect(code(() => loadConfig({ ...good, ORCIE_CLOUD_ROOT_PUBLIC: undefined }))).toBe("config_missing");
+    writeFileSync(good["ORCIE_CLOUD_WRAPPING_KEY"]!, "x"); chmodSync(good["ORCIE_CLOUD_WRAPPING_KEY"]!, 0o644);
+    expect(code(() => loadConfig(good))).toBe("secret_mode");
+  });
+  it("makes the wrapping key at mode 600, prints only the public half, and never replaces an existing key", () => {
+    const d = tmp();
+    const p = join(d, "wrap.pem");
+    const r = initWrappingKey(p);
+    expect(r.publicKey).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(statSync(p).mode & 0o777).toBe(0o600);
+    expect(() => initWrappingKey(p)).toThrow();
+  });
+});
