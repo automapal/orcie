@@ -8,7 +8,7 @@
 //             hold the old owner's `__Host-` cookie for it. The same instance may take it back.
 import { randomBytes, verify, type KeyObject } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { checkName } from "@orcie/contract";
+import { checkName, NAME_DOMAIN } from "@orcie/contract";
 import { ed25519FromRaw, REQUEST_ID, type Registry } from "./registry.js";
 
 export const SIGN_CLAIM = "orcie-c1-claim\n";
@@ -139,7 +139,7 @@ export class Names {
   pending(requestId: string): { name: string; address: string; instanceId: string } | undefined {
     const r = this.claimRow(requestId);
     if (!r || r.state !== "pending" || r.created + CLAIM_TTL_S < this.nowS()) return undefined;
-    return { name: r.name, address: `${r.name}.orcie.automapal.com`, instanceId: r.instance_id };
+    return { name: r.name, address: `${r.name}.${NAME_DOMAIN}`, instanceId: r.instance_id };
   }
 
   /**

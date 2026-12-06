@@ -175,7 +175,7 @@ describe("C0 sign-in at the cloud", () => {
       signinUrl(inst, { redirect_uri: "http://127.0.0.1:7821/api/auth/cloud/callback?x=1" }),
       signinUrl(inst, { redirect_uri: "http://127.0.0.1:7821/api/auth/cloud/callback/../../x" }),
       signinUrl(inst, { redirect_uri: "http://user@127.0.0.1:7821/api/auth/cloud/callback" }),
-      signinUrl(inst, { redirect_uri: "https://steven.orcie.automapal.com/api/auth/cloud/callback" }), // not its name (yet)
+      signinUrl(inst, { redirect_uri: "https://steven.user.orcie.automapal.com/api/auth/cloud/callback" }), // not its name (yet)
       `${signinUrl(inst)}&state=${"t".repeat(32)}`, // a repeated parameter
     ];
     for (const u of bad) {
@@ -189,8 +189,8 @@ describe("C0 sign-in at the cloud", () => {
     const rid = claim(t, inst, "steven");
     expect(t.names.approve(rid, "google:google-sub-1")).toEqual({ ok: true, name: "steven" });
     expect(poll(t, inst, rid).status).toBe(200);
-    expect((await get(t, signinUrl(inst, { redirect_uri: "https://steven.orcie.automapal.com/api/auth/cloud/callback" }))).status).toBe(302);
-    expect((await get(t, signinUrl(inst, { redirect_uri: "https://steven.orcie.automapal.com:444/api/auth/cloud/callback" }))).status).toBe(400);
+    expect((await get(t, signinUrl(inst, { redirect_uri: "https://steven.user.orcie.automapal.com/api/auth/cloud/callback" }))).status).toBe(302);
+    expect((await get(t, signinUrl(inst, { redirect_uri: "https://steven.user.orcie.automapal.com:444/api/auth/cloud/callback" }))).status).toBe(400);
     // A revoked instance can't start a sign-in.
     t.registry.revoke(inst.id);
     expect((await get(t, signinUrl(inst))).status).toBe(400);
@@ -343,7 +343,7 @@ describe("C0 /approve at the cloud", () => {
     expect(t.names.pending(rid)).toBeDefined();
     const p = await approvePage(t, `/approve?purpose=name&request=${rid}`);
     expect(p.page.status).toBe(200);
-    expect(await p.page.text()).toContain("https://steven.orcie.automapal.com");
+    expect(await p.page.text()).toContain("https://steven.user.orcie.automapal.com");
     expect((await answer(t, p.cookie, { decision: "approve", csrf: p.csrf! })).status).toBe(200);
     expect(poll(t, inst, rid)).toEqual({ status: 200, body: { name: "steven", name_changed: false } });
     // Denying a second claim: the instance hears 403.
@@ -404,7 +404,7 @@ describe("Google ID token checks", () => {
 const PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 describe("C0 public-name sign-in: the confirmation page", () => {
-  const PUBLIC = "https://steven.orcie.automapal.com/api/auth/cloud/callback";
+  const PUBLIC = "https://steven.user.orcie.automapal.com/api/auth/cloud/callback";
   async function named(t: T) {
     const inst = instance(t);
     const rid = claim(t, inst, "steven");
@@ -427,14 +427,14 @@ describe("C0 public-name sign-in: the confirmation page", () => {
     expect(p.back.status).toBe(200);
     expect(p.back.headers.get("location")).toBeNull();
     expect(t.webSizes().codes).toBe(0);
-    expect(p.html).toContain("https://steven.orcie.automapal.com");
+    expect(p.html).toContain("https://steven.user.orcie.automapal.com");
     expect(p.html).toContain("owner@example.com");
     expect(p.html).toContain("It will see your email and name.");
     expect(p.html.indexOf('value="cancel"')).toBeLessThan(p.html.indexOf('value="continue"'));
     expect(p.html).toMatch(/action="\/signin\/confirm"/);
     // Exactly the pages' CSP, with form-action widened to the one origin the post redirects to (browsers apply form-action to
     // that redirect; with 'self' alone the person is stuck on Sign in: QA on db6d365).
-    expect(p.back.headers.get("content-security-policy")).toBe(`${PAGE_CSP.replace("form-action 'self'", "form-action 'self' https://steven.orcie.automapal.com")}`);
+    expect(p.back.headers.get("content-security-policy")).toBe(`${PAGE_CSP.replace("form-action 'self'", "form-action 'self' https://steven.user.orcie.automapal.com")}`);
     expect(p.back.headers.get("x-frame-options")).toBe("DENY");
     // A form page: same-origin, so the browser's post carries this Origin (no-referrer makes it `Origin: null`, refused).
     expect(p.back.headers.get("referrer-policy")).toBe("same-origin");

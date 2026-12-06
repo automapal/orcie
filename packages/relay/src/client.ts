@@ -20,7 +20,7 @@ export interface TunnelClientOptions {
   readonly key: KeyObject;
   /** Where streams go: the instance's public listener on this machine. */
   readonly target: { readonly host: string; readonly port: number };
-  /** The Host every forwarded request carries: `{name}.orcie.automapal.com`. */
+  /** The Host every forwarded request carries: `{name}.user.orcie.automapal.com`. */
   readonly publicHost: string;
   readonly onState?: (s: TunnelState) => void;
   readonly onNotice?: (n: Record<string, unknown>) => void;

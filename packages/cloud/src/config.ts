@@ -1,5 +1,6 @@
 // Configuration: paths and keys come only from the environment or a file, never from the repo. Secret files must be mode 600
 // (nothing for group or other), and may not sit inside a git repository.
+import { NAME_DOMAIN } from "@orcie/contract";
 import { createPublicKey, type KeyObject } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -54,7 +55,7 @@ export interface CloudConfig {
   readonly relayPublic?: KeyObject;
   /** The cloud's public origin (links it hands out, Google's redirect address). Default https://orcie.automapal.com. */
   readonly publicOrigin: string;
-  /** The domain instance names live under. Default orcie.automapal.com. */
+  /** The domain instance names live under. Default NAME_DOMAIN (user.orcie.automapal.com). */
   readonly nameDomain: string;
   /** D74: the folder the official website is served from (the repo's `site/`, copied to the VM). Absent: no site. */
   readonly siteDir?: string;
@@ -80,7 +81,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): CloudConfig {
   let po: URL;
   try { po = new URL(publicOrigin); } catch { throw new ConfigError("config_invalid", "ORCIE_CLOUD_PUBLIC_ORIGIN"); }
   if (po.protocol !== "https:" || po.origin !== publicOrigin) throw new ConfigError("config_invalid", "ORCIE_CLOUD_PUBLIC_ORIGIN");
-  const nameDomain = env["ORCIE_CLOUD_NAME_DOMAIN"] ?? "orcie.automapal.com";
+  const nameDomain = env["ORCIE_CLOUD_NAME_DOMAIN"] ?? NAME_DOMAIN;
   if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/.test(nameDomain)) throw new ConfigError("config_invalid", "ORCIE_CLOUD_NAME_DOMAIN");
   const siteDir = env["ORCIE_CLOUD_SITE_DIR"] ? resolve(env["ORCIE_CLOUD_SITE_DIR"]) : undefined;
   if (siteDir) { let ok = false; try { ok = statSync(siteDir).isDirectory(); } catch { /* missing */ } if (!ok) throw new ConfigError("config_invalid", "ORCIE_CLOUD_SITE_DIR"); }
