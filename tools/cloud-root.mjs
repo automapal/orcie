@@ -8,6 +8,7 @@
 //   node tools/cloud-root.mjs public                   prints the root public key (base64url raw Ed25519, as pinned)
 //   node tools/cloud-root.mjs set-wrapping-key <x>     the cloud's wrapping public key, as `init-wrapping-key` printed it
 //   node tools/cloud-root.mjs sign-lists [--days N]    the daily run (below)
+//   node tools/cloud-root.mjs upload [<cloud url>]     checks the cloud's wrapping key, then sends upload.json
 //   node tools/cloud-root.mjs revoke <kid>             drops one signing key, re-signs at once (current wrapping key)
 //   node tools/cloud-root.mjs revoke --breach <x>      after a break-in: a new wrapping key (made on a fresh VM), every
 //                                                      signing key replaced, re-signs at once; the old wrapping key refused
@@ -54,6 +55,15 @@ function checkPlace(d) {
   } catch { /* not in a repository: fine */ }
 }
 
+/** An existing key folder must be ours and writable by nobody else (QA). */
+function checkDir(d) {
+  if (!existsSync(d)) return;
+  const st = lstatSync(d);
+  if (!st.isDirectory() || st.isSymbolicLink()) die(`${d} is not a plain folder`);
+  if (typeof process.getuid === "function" && st.uid !== process.getuid()) die(`${d} is not owned by this user`);
+  if (st.mode & 0o022) die(`${d} is writable by group or others; it must be mode 700`);
+}
+
 /** The key file must be a plain file of ours, mode 600. */
 function checkFile(f) {
   const st = lstatSync(f);
@@ -64,7 +74,7 @@ function checkFile(f) {
 
 const rawX = (pub) => pub.export({ format: "jwk" }).x;
 const b64u = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
-const loadKey = () => { const f = keyPath(); if (!existsSync(f)) die(`no root key at ${f}; run init`); checkFile(f); return createPrivateKey(readFileSync(f)); };
+const loadKey = () => { checkDir(dir()); const f = keyPath(); if (!existsSync(f)) die(`no root key at ${f}; run init`); checkFile(f); return createPrivateKey(readFileSync(f)); };
 
 function writeAtomic(f, text) { writeFileSync(`${f}.tmp`, text, { mode: 0o600 }); renameSync(`${f}.tmp`, f); }
 function loadWrap() {
@@ -89,9 +99,11 @@ function run({ drop, why }) {
   const root = loadKey();
   const wrap = loadWrap();
   const now = Math.floor(Date.now() / 1000);
-  const keys = readSchedule().filter((k) => k.exp > now && !drop(k));
-  const fresh = [];
-  const add = (exp) => { const k = newSigningKey(); fresh.push({ kid: k.kid, x: k.x, exp, sealed: seal({ seed: k.seed, kid: k.kid, exp, wrapPub: wrap.x }) }); k.seed.fill(0); keys.push({ kid: k.kid, x: k.x, exp }); };
+  // keys.json keeps each key's sealed blob too (ciphertext only the cloud can open), so every upload carries every live key:
+  // a day whose upload never reached the cloud is repaired by the next one (QA).
+  const keys = readSchedule().filter((k) => k.exp > now && !drop(k) && k.sealed?.wkid === wrap.id);
+  let made = 0;
+  const add = (exp) => { const k = newSigningKey(); keys.push({ kid: k.kid, x: k.x, exp, sealed: seal({ seed: k.seed, kid: k.kid, exp, wrapPub: wrap.x }) }); k.seed.fill(0); made++; };
   // A new key about every 4 days, each live 7, to the end of the last list, so two overlap during each rotation...
   for (let next = keys.length ? Math.max(...keys.map((k) => k.exp)) + SPACING : now + LIFE; next <= now + days * DAY + LIFE; next += SPACING) add(next);
   // ...then any day still without a key that's live at its iat and expires within 8 days of it (a gap a revocation left)
@@ -110,18 +122,18 @@ function run({ drop, why }) {
     const body = b64u({ iss: ISSUER, version: base + d, iat, keys: live });
     lists.push(`${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), root).toString("base64url")}`);
   }
-  writeAtomic(uploadPath(), JSON.stringify({ wrapping_key_id: wrap.id, keys: fresh, lists }));
-  writeAtomic(schedulePath(), JSON.stringify(keys.map(({ kid, x, exp }) => ({ kid, x, exp }))));
+  writeAtomic(uploadPath(), JSON.stringify({ wrapping_key_id: wrap.id, keys: keys.map(({ kid, x, exp, sealed }) => ({ kid, x, exp, sealed })), lists }));
+  writeAtomic(schedulePath(), JSON.stringify(keys.map(({ kid, x, exp, sealed }) => ({ kid, x, exp, sealed }))));
   writeAtomic(statePath(), `${base + days}\n`);
   console.log(uploadPath());
-  console.error(`signed ${lists.length} lists (versions ${base}..${base + days}), ${fresh.length} new key(s) sealed to wrapping key ${wrap.id}${why ? `; ${why}` : ""}`);
+  console.error(`signed ${lists.length} lists (versions ${base}..${base + days}), ${made} new key(s) sealed to wrapping key ${wrap.id}${why ? `; ${why}` : ""}`);
   if (why) console.error(`release minimum after this revocation: ${base} (the next release must carry it)`);
 }
 
 const [cmd, arg] = process.argv.slice(2);
 switch (cmd) {
   case "init": {
-    const d = dir(); checkPlace(d);
+    const d = dir(); checkPlace(d); checkDir(d);
     if (existsSync(keyPath())) die(`a root key already exists at ${keyPath()}; it is never replaced by this tool (a new root means a new release)`);
     mkdirSync(d, { recursive: true, mode: 0o700 });
     const { privateKey, publicKey } = generateKeyPairSync("ed25519");
@@ -141,13 +153,37 @@ switch (cmd) {
     let id;
     try { id = wrappingKeyId(arg); } catch { die("the wrapping key must be a raw X25519 public key, 32 bytes, base64url"); }
     if (existsSync(wrapPath())) die(`a wrapping key is already set (${wrapPath()}); after a break-in use revoke --breach`);
-    checkPlace(dir()); mkdirSync(dir(), { recursive: true, mode: 0o700 });
+    checkPlace(dir()); checkDir(dir()); mkdirSync(dir(), { recursive: true, mode: 0o700 });
     writeFileSync(wrapPath(), JSON.stringify({ id, x: arg, retired: [] }), { mode: 0o600, flag: "wx" });
     console.log(`wrapping key set: id ${id}`);
     break;
   }
   case "sign-lists": {
     run({ drop: () => false });
+    break;
+  }
+  case "upload": {
+    // The sending step (QA): checks the cloud's wrapping key against the configured one first, then PUTs upload.json.
+    const base = (arg ?? "https://orcie.automapal.com").replace(/\/+$/, "");
+    const u = new URL(base);
+    if (!(u.protocol === "https:" || (u.protocol === "http:" && u.hostname === "127.0.0.1"))) die("the cloud must be https (http only on 127.0.0.1, for tests)");
+    const wrap = loadWrap();
+    if (!existsSync(uploadPath())) die(`nothing to upload (${uploadPath()}); run sign-lists first`);
+    checkFile(uploadPath());
+    const body = readFileSync(uploadPath());
+    if (JSON.parse(body.toString("utf8")).wrapping_key_id !== wrap.id) die("upload.json was sealed to another wrapping key; run sign-lists again");
+    (async () => {
+      let w;
+      try { const r = await fetch(`${base}/api/v1/wrapping-key`, { redirect: "error", signal: AbortSignal.timeout(20_000) }); if (!r.ok) throw new Error(`HTTP ${r.status}`); w = await r.json(); }
+      catch (e) { die(`could not read the cloud's wrapping key: ${e instanceof Error ? e.message : e}`); }
+      if (w?.id !== wrap.id || w?.x !== wrap.x) die(`the cloud's wrapping key (${String(w?.id).slice(0, 40)}) is not the configured one (${wrap.id}); nothing sent`);
+      let r;
+      try { r = await fetch(`${base}/api/v1/keys/lists`, { method: "PUT", headers: { "content-type": "application/json" }, body, redirect: "error", signal: AbortSignal.timeout(60_000) }); }
+      catch (e) { die(`the upload failed: ${e instanceof Error ? e.message : e}`); }
+      const t = await r.text();
+      if (!r.ok) die(`the cloud refused the upload: HTTP ${r.status} ${t.slice(0, 200)}`);
+      console.log(`uploaded: ${t.slice(0, 200)}`);
+    })();
     break;
   }
   case "revoke": {
@@ -168,5 +204,5 @@ switch (cmd) {
     break;
   }
   default:
-    die("usage: cloud-root.mjs init | public | set-wrapping-key <x> | sign-lists [--days N] | revoke <kid> | revoke --breach <x>");
+    die("usage: cloud-root.mjs init | public | set-wrapping-key <x> | sign-lists [--days N] | upload [<url>] | revoke <kid> | revoke --breach <x>");
 }

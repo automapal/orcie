@@ -10,6 +10,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { verifyKeyList } from "../src/domain/cloud-signin.js";
 import { KeyStore } from "../../cloud/src/keystore.js";
 import { newWrappingKey } from "../../cloud/src/seal.js";
+import { createCloudServer } from "../../cloud/src/server.js";
+import type { AddressInfo } from "node:net";
 import { SEAL_VECTOR } from "../../contract/src/seal-vector.js";
 // @ts-expect-error: a plain .mjs tool, no types
 import { seal } from "../../../tools/cloud-seal.mjs";
@@ -68,6 +70,54 @@ describe("tools/cloud-root.mjs", () => {
     expect(store.importRun(upload(d)).ok).toBe(true);
   });
 
+  it("a day whose upload never reached the cloud is repaired by the next run (QA)", () => {
+    const { d, store } = setup();
+    tool(d, "sign-lists"); // never sent
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100);
+    tool(d, "sign-lists");
+    expect(store.importRun(upload(d)).ok).toBe(true);
+  });
+
+  it("upload: checks the cloud's wrapping key first, then sends; a cloud with another wrapping key gets nothing", async () => {
+    const { d, store, root } = setup();
+    tool(d, "sign-lists");
+    const serve = async (st: KeyStore) => { const { server } = createCloudServer({ store: st }); await new Promise<void>((r) => server.listen(0, "127.0.0.1", r)); return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` }; };
+    const runAsync = (...args: string[]) => new Promise<{ status: number | null; stdout: string; stderr: string }>((res) => {
+      const p = require("node:child_process").spawn(process.execPath, [TOOL, ...args], { env: { ...process.env, ORCIE_CLOUD_ROOT_DIR: join(d, "mac") } });
+      let stdout = "", stderr = "";
+      p.stdout.on("data", (b: Buffer) => (stdout += b)); p.stderr.on("data", (b: Buffer) => (stderr += b));
+      p.on("close", (status: number | null) => res({ status, stdout, stderr }));
+    });
+    // A PUT that fails (the cloud is down) keeps upload.json as it was, so the retry sends the same body (QA).
+    const sent = readFileSync(join(d, "mac", "upload.json"), "utf8");
+    const down = await serve(store); const downUrl = down.url; await new Promise<void>((r) => down.server.close(() => r()));
+    const failed = await runAsync("upload", downUrl);
+    expect(failed.status).toBe(1);
+    expect(failed.stderr).toMatch(/could not read the cloud's wrapping key/);
+    expect(readFileSync(join(d, "mac", "upload.json"), "utf8")).toBe(sent);
+    const good = await serve(store);
+    try {
+      const r = await runAsync("upload", good.url);
+      expect(r.status).toBe(0);
+      expect(store.currentList(now())).toBeDefined();
+      // A PUT the cloud refuses (the same run again: versions not higher) fails loudly and leaves upload.json alone.
+      const again = await runAsync("upload", good.url);
+      expect(again.status).toBe(1);
+      expect(again.stderr).toMatch(/refused the upload: HTTP 409/);
+      expect(readFileSync(join(d, "mac", "upload.json"), "utf8")).toBe(sent);
+    } finally { good.server.close(); }
+    const other = newWrappingKey();
+    const otherStore = new KeyStore({ dbPath: join(d, "cloud", "other.db"), wrappingPrivatePem: other.privatePem, root });
+    const bad = await serve(otherStore);
+    try {
+      const r = await runAsync("upload", bad.url);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toMatch(/is not the configured one \(.*\); nothing sent/);
+      expect(otherStore.highestVersion()).toBe(0);
+    } finally { bad.server.close(); }
+    expect((await runAsync("upload", "http://example.com")).status).toBe(1); // https only, except 127.0.0.1
+  });
+
   it("revoke <kid>: the key is in no new list, the gap is filled, and the run outranks every list signed before", () => {
     const { d, store } = setup();
     tool(d, "sign-lists");
@@ -115,6 +165,12 @@ describe("tools/cloud-root.mjs", () => {
     expect(tool(d, "set-wrapping-key", "short").status).toBe(1);
     chmodSync(join(d, "mac", "root.key"), 0o644);
     expect(tool(d, "sign-lists").stderr).toMatch(/mode 600/);
+    chmodSync(join(d, "mac", "root.key"), 0o600);
+    chmodSync(join(d, "mac"), 0o777); // a folder others can write to (QA)
+    expect(tool(d, "sign-lists").stderr).toMatch(/writable by group or others/);
+    chmodSync(join(d, "mac"), 0o700);
+    const pre = fresh(); mkdirSync(join(pre, "mac"), { mode: 0o777 }); chmodSync(join(pre, "mac"), 0o777);
+    expect(tool(pre, "init").stderr).toMatch(/writable by group or others/);
     const g = fresh();
     execFileSync("git", ["init", "-q", g]);
     const r = spawnSync(process.execPath, [TOOL, "init"], { env: { ...process.env, ORCIE_CLOUD_ROOT_DIR: join(g, "mac") }, encoding: "utf8" });
