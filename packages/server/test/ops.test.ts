@@ -56,7 +56,7 @@ describe("setup", () => {
     const s = readSettings(w.deps)!;
     expect(s).toMatchObject({ mode: "fake", port: 8088 });
     expect(statSync(join(dataDir, "settings.json")).mode & 0o777).toBe(0o600);
-    expect(w.ran.filter((c) => c.startsWith("npm run build"))).toEqual(["npm run build -w @orcie/contract", "npm run build -w @orcie/web", "npm run build -w @orcie/server"]);
+    expect(w.ran.filter((c) => c.startsWith("npm run build"))).toEqual(["npm run build -w @orcie/contract", "npm run build -w @orcie/relay", "npm run build -w @orcie/web", "npm run build -w @orcie/server"]);
     expect(w.ran.some((c) => c.startsWith("docker"))).toBe(false);
     expect(w.spawned[0]).toMatchObject({ ORCIE_HOST: "127.0.0.1", ORCIE_PORT: "8088" });
     expect(w.spawned[0]!["ORCIE_AGENT_IMAGE"]).toBeUndefined();

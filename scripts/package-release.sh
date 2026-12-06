@@ -8,6 +8,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 npm ci --ignore-scripts --no-audit --no-fund --loglevel=error
 npm run --silent build -w @orcie/contract
+npm run --silent build -w @orcie/relay
 npm run --silent build -w @orcie/server
 npm run --silent build -w @orcie/web
 
