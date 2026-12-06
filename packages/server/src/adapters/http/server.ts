@@ -30,6 +30,7 @@ import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
 import { sanitizeDisplayName } from "../../domain/display-name.js";
 import type { RosterEntry } from "../../domain/turns.js";
+import { createFileTools } from "../../domain/file-tools.js";
 import { cleanFileName, contentDisposition, detectType, isInlineImage, UNATTACHED_TTL_MS, UPLOAD_DRAIN_BYTES, UPLOAD_DRAIN_MS, uploadBudget } from "../../domain/files.js";
 import { openFileDisk } from "../file-disk.js";
 import { SEARCH_LIMITS, FILE_LIMITS, FILE_NAME_HEADER, fileUrl, type UploadedFile, DISK_HEADROOM_GB } from "@orcie/contract";
@@ -621,8 +622,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       return JSON.stringify({ used: true });
     },
   };
+  // D63: fetch_file and share_file. The secret check is the redactor's list (every vault secret, granted or not) and live tokens.
+  const fileTools = createFileTools({
+    clock, audit, disk: fileDisk, store, uploads,
+    isMember: (agentId, cid) => delivery.members(cid).some((a) => a.id === agentId),
+    holdsSecret: (agentId, text) => (vault?.redactionSecrets(agentId) ?? []).some((v) => v.secret.length >= 4 && text.includes(v.secret)) || external.containsLiveToken(text),
+    post: (agentId, cid, text, tainted, fileId) => router.post(agentId, cid, text, tainted, [fileId]),
+  });
   const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring, reminders, browserHelp, requestTools, vaultTools,
-    agentPairResolver(store, EXTERNAL_PROVIDER));
+    agentPairResolver(store, EXTERNAL_PROVIDER), fileTools);
   // An agent as the API shows it: its live status from the router and the time of its last reply.
   /** D58(d), D62: the agent's browser as the page shows it (contract AgentBrowserStatus). */
   const browserStatusOf = (a: AgentRow): AgentBrowserStatus | undefined => {
@@ -801,12 +809,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     return { ...s, key, person };
   };
   /** The client address for the 2FA lockout: the socket's, or the trusted tunnel's header when one is configured. */
-  const clientAddress = (req: IncomingMessage) => {
-    // Only on the public listener, where the relay sets it; on the local one anyone could send it.
-    const h = isPub(req) ? req.headers[(opts.clientAddressHeader ?? "CF-Connecting-IP").toLowerCase()] : undefined;
+  /** The relay's client address on a public request, when it sent a well-formed one. */
+  const relayClient = (req: IncomingMessage): string | undefined => {
+    const h = req.headers[(opts.clientAddressHeader ?? "CF-Connecting-IP").toLowerCase()];
     const v = typeof h === "string" ? h.split(",")[0]!.trim() : "";
-    return /^[0-9A-Fa-f:.]{2,45}$/.test(v) ? v : (req.socket.remoteAddress ?? "unknown");
+    return /^[0-9A-Fa-f:.]{2,45}$/.test(v) ? v : undefined;
   };
+  // Only on the public listener, where the relay sets it (and every request there has one); on the local one anyone could send it.
+  const clientAddress = (req: IncomingMessage) => (isPub(req) ? relayClient(req) : undefined) ?? req.socket.remoteAddress ?? "unknown";
   // 2FA refusals are the contract's TwoFactorRefusal / TooManyAttempts shapes: the code alone, no text (spec 04 section 2).
   const TWOFA_STATUS: Record<TwoFactorRefusalCode, number> = { bad_code: 400, too_many_attempts: 429, not_enrolled: 409, already_enrolled: 409, "2fa_key_unavailable": 503 };
   const twofaRefuse = (res: ServerResponse, r: TwoFactorRefusalCode) => {
@@ -984,6 +994,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (pub) {
         // The public listener (L2.5): exactly one Host, equal to the public name; never a loopback name.
         if (!target.startsWith("/") || target.startsWith("//") || hostCount(req.rawHeaders) !== 1 || hostHeader.toLowerCase() !== publicHost) return send(res, 421, { error: "bad_host" });
+        // HTTPS ends at the tunnel; browsers keep to it from then on.
+        res.setHeader("Strict-Transport-Security", "max-age=31536000");
+        // Every public request carries the relay's client address. Without it, everyone would share one rate-limit bucket
+        // (the tunnel's own loopback address), and one person's failed tries would lock out the owner too (QA).
+        if (!relayClient(req)) { req.resume(); return send(res, 400, { error: "no client address from the relay", code: "no_client_address" }); }
         if (req.method !== "GET" && req.method !== "HEAD" && req.headers.origin === undefined) return send(res, 403, { error: "bad_origin" });
       } else if (!target.startsWith("/") || target.startsWith("//") || !LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, ""))) return send(res, 421, { error: "bad_host" });
       // The path used for the policy lookup is the exact path used for dispatch. URL.pathname would
@@ -2379,6 +2394,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const hostHeader = req.headers.host ?? "";
       const pub = isPub(req);
       if (pub ? hostCount(req.rawHeaders) !== 1 || hostHeader.toLowerCase() !== publicHost : !LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, ""))) return refuseUpgrade(sock, 421);
+      if (pub && !relayClient(req)) return refuseUpgrade(sock, 400);
       const m = /^\/api\/agents\/([^/?#]+)\/browser\/live$/.exec(target);
       if (!m || !isValidId(m[1]!)) return refuseUpgrade(sock, 404);
       if (req.headers.origin !== (pub ? `https://${publicHost}` : `http://${hostHeader}`)) return refuseUpgrade(sock, 403);

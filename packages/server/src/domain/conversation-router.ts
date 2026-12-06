@@ -2,7 +2,7 @@ import type { ActivityEndReason, NoticeCode, ReminderView } from "@orcie/contrac
 import type { VaultEgress } from "./vault-egress.js";
 import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js";
 import { ProviderTurnError } from "../ports.js";
-import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, MemoryStore, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
+import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, FileIO, MemoryStore, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
 import type { AgentContainers } from "./agent-containers.js";
 import { wakeTargets } from "./addressing.js";
 import { buildMemoryBlock } from "./memory-block.js";
@@ -75,7 +75,8 @@ export interface Router {
   /** Call for every stored message: decides who is woken, applies the loop guard. */
   onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; addressable?: readonly string[] }): void;
   /** An agent posts into a conversation it takes part in (the send tool). */
-  post(agentId: string, conversationId: string, text: string, tainted?: boolean): boolean;
+  /** D63: `attachmentIds` are files the agent shared (share_file), stored for this conversation and not yet attached. */
+  post(agentId: string, conversationId: string, text: string, tainted?: boolean, attachmentIds?: readonly string[]): boolean;
   idle(): Promise<void>;
   /**
    * Stop (spec 01.9): cancels the agent's running turns and clears its queued ones. Nothing from a cancelled turn is posted, and its
@@ -384,6 +385,7 @@ export function createRouter(d: RouterDeps): Router {
         taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 0) + 1);
         d.turns?.update(turnKey, { tainted: true }); // stored before the next tool call runs, so a kill now keeps it
       };
+      ctx.taint = taintNow; // D63: fetch_file of a file the owner didn't upload
       const endItem = (id: string | undefined, ok: boolean, reason?: ActivityEndReason) => {
         if (id === undefined || !openItems.delete(id)) return;
         d.store.publishEvent({ type: "activity", conversationId, agentId, update: { id, ok, ...(!ok && reason ? { reason } : {}), endedAt: d.clock.now().toISOString() } });
@@ -407,7 +409,7 @@ export function createRouter(d: RouterDeps): Router {
           webNow: () => d.store.agent(agentId)?.web === true,
           decide,
           ...(handler ? {
-            onToolCall: async (n: string, raw: unknown) => {
+            onToolCall: async (n: string, raw: unknown, io?: FileIO) => {
               const a = redactDeep(redactor, raw);
               usedTools = true;
               const dec = decide(n, a);
@@ -420,7 +422,7 @@ export function createRouter(d: RouterDeps): Router {
               }
               if (!takeAction()) throw new Error("the daily action limit was reached; this turn is cancelled");
               const id = startItem(n, a, undefined, argsHash);
-              try { const r = await handler(n, a); endItem(id, true); return r; } catch (e) { endItem(id, false); throw e; }
+              try { const r = await handler(n, a, io); endItem(id, true); return r; } catch (e) { endItem(id, false); throw e; }
             },
           } : {}),
         });
@@ -527,7 +529,7 @@ export function createRouter(d: RouterDeps): Router {
     notice(conversationId, why ? `${agent.name} could not answer: ${why}` : `${agent.name} could not answer. Send the message again or try later.`, undefined, true);
   });
 
-  function post(agentId: string, conversationId: string, text: string, tainted: boolean, agent = d.store.agent(agentId), onSeq?: (seq: number) => void, direct = false, parentSeq?: number): boolean {
+  function post(agentId: string, conversationId: string, text: string, tainted: boolean, agent = d.store.agent(agentId), onSeq?: (seq: number) => void, direct = false, parentSeq?: number, attachmentIds?: readonly string[]): boolean {
     if (!agent || d.control?.paused() || held.has(agentId) || blocked(agentId) === "paused") return false;
     if (!d.delivery.members(conversationId).some((a) => a.id === agentId)) return false; // laid off, removed, or the room was archived mid-turn
     if (d.containsLiveToken?.(text)) {
@@ -535,7 +537,7 @@ export function createRouter(d: RouterDeps): Router {
       return false;
     }
     // A message written while handling tainted input is itself tainted, in this turn or any other turn of the agent (spec 04.5).
-    const r = d.store.append({ conversationId, senderId: agent.id, senderName: agent.name, senderRole: "agent", text, tainted: tainted || agentTainted(agentId), ...(parentSeq !== undefined ? { parentSeq } : {}) });
+    const r = d.store.append({ conversationId, senderId: agent.id, senderName: agent.name, senderRole: "agent", text, tainted: tainted || agentTainted(agentId), ...(parentSeq !== undefined ? { parentSeq } : {}), ...(attachmentIds && attachmentIds.length > 0 ? { attachmentIds } : {}) });
     if (r.status !== "created") return false;
     onSeq?.(r.message.seq);
     onMessage(conversationId, { senderId: agent.id, senderRole: "agent", text, direct });
@@ -610,9 +612,9 @@ export function createRouter(d: RouterDeps): Router {
     workingIn,
     agentTainted,
     onMessage,
-    post(agentId, conversationId, text, tainted = false) {
+    post(agentId, conversationId, text, tainted = false, attachmentIds) {
       if (!d.delivery.members(conversationId).some((a) => a.id === agentId)) return false;
-      return post(agentId, conversationId, text, tainted, undefined, undefined, true);
+      return post(agentId, conversationId, text, tainted, undefined, undefined, true, undefined, attachmentIds);
     },
     idle: () => scheduler.idle(),
     pauseAll() {

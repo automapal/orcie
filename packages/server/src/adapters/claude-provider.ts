@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
+import { Readable } from "node:stream";
 import { safeHost } from "../domain/activity.js";
 import { anthropicRules, createModelLimiter, proxyModelCall, type ModelLimiter, type ModelRules } from "./model-proxy.js";
 import { CLAUDE_TOKEN_HINT, isClaudeToken, normalizeClaudeToken } from "@orcie/contract";
-import { ProviderTurnError, type AiProvider, type ContainerRuntime, type CredentialStore, type LoginState, type SessionRef, type TurnEvent } from "../ports.js";
+import { ProviderTurnError, type AiProvider, type ContainerRuntime, type CredentialStore, type FileIO, type LoginState, type SessionRef, type TurnEvent } from "../ports.js";
 
 /** A tool_use id as the CLI makes them; anything else from the container is dropped. */
 const TOOL_USE_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -153,10 +154,30 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
         }, { id, provider: String(l["provider"]), method: String(l["method"]), path: String(l["path"]), headers: l["headers"], length: l["length"] }, signal)
           .catch(() => undefined).finally(() => modelCalls.delete(id));
       };
+      // D63: file bytes go host to container on the agent token; the container never reaches the server.
+      const auth = { Authorization: `Bearer ${token}` };
+      const io: FileIO = {
+        async push(id, name, bytes) {
+          const r = await t.fetch(`${base}/files/in/${encodeURIComponent(id)}?name=${encodeURIComponent(name)}`, { method: "PUT", headers: { ...auth, "Content-Type": "application/octet-stream" }, body: new Uint8Array(bytes), signal: abort.signal });
+          const j = (await r.json().catch(() => ({}))) as { path?: unknown; error?: unknown };
+          if (r.status !== 200 || typeof j.path !== "string") throw new Error(typeof j.error === "string" ? j.error.slice(0, 200) : "the file could not be saved in your storage");
+          return j.path.slice(0, 400);
+        },
+        async pull(path, maxBytes) {
+          const r = await t.fetch(`${base}/files/out?path=${encodeURIComponent(path)}&max=${maxBytes}`, { headers: auth, signal: abort.signal });
+          if (r.status !== 200 || !r.body) {
+            const j = (await r.json().catch(() => ({}))) as { error?: unknown };
+            throw new Error(typeof j.error === "string" ? j.error.slice(0, 200) : "the file could not be read");
+          }
+          const raw = r.headers.get("x-orcie-file-name") ?? "";
+          let name = "file"; try { name = decodeURIComponent(raw) || "file"; } catch { /* keep "file" */ }
+          return { name, body: Readable.fromWeb(r.body as import("node:stream/web").ReadableStream<Uint8Array>) };
+        },
+      };
       // A tool call runs beside the stream (the CLI waits for the answer while the stream stays open); it is refused unless the caller gave a handler.
       const runCall = (id: string, name: string, args: unknown) => {
         if (!input.onToolCall) { void answer(id, { ok: false, error: "tools are not available" }); return; }
-        input.onToolCall(name, args).then((result) => answer(id, { ok: true, result }), (e: unknown) => answer(id, { ok: false, error: e instanceof Error ? e.message.slice(0, 300) : "tool failed" }));
+        input.onToolCall(name, args, io).then((result) => answer(id, { ok: true, result }), (e: unknown) => answer(id, { ok: false, error: e instanceof Error ? e.message.slice(0, 300) : "tool failed" }));
       };
       // D37 rule 1: every call the CLI's PreToolUse hook passes on is decided here. No decide function means no rule beyond the
       // agent service's own (no vault in this turn). An answer that fails to arrive leaves the hook to refuse on its own timeout.

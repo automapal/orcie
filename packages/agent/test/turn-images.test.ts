@@ -34,7 +34,7 @@ describe("images in a turn (D63)", () => {
   it("are saved in the agent's storage by id and passed to the runner as paths", async () => {
     const s = await start();
     expect(await s.post({ prompt: "whats this", model: "m", images: [{ id: ID, contentType: "image/png", data: png.toString("base64") }] })).toBe(200);
-    const p = join(s.files, `${ID}.png`);
+    const p = join(s.files, `${ID}-image.png`);
     expect(s.got[0]!.images).toEqual([p]);
     expect(readFileSync(p)).toEqual(png);
   });

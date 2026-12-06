@@ -52,8 +52,8 @@ export function wakeNote(input: { agentName: string; conversationTitle: string; 
   return input.retry ? `${input.retry}\n\n${note}` : note;
 }
 
-/** Said once when a message in the turn carries files. Until fetch_file lands (D63), the agent can't open them: it says so. */
-export const FILES_NOTE = "[platform note] A [file <id>: <name>, <size>] line means a file is attached to that message. Images (PNG, JPEG, GIF or WebP, up to 5 MB, at most 4 per turn) come with this turn so you can see them. Other files can't be opened yet; if you need one, say so and ask for its content as text.";
+/** Said once when a message in the turn carries files (D63): images come with the turn; fetch_file opens the rest. */
+export const FILES_NOTE = "[platform note] A [file <id>: <name>, <size>] line means a file is attached to that message. Images (PNG, JPEG, GIF or WebP, up to 5 MB, at most 4 per turn) come with this turn so you can see them. To open any other file, save it into your storage with fetch_file and its id, then read it there. To send a file back, use share_file with its path.";
 /** D63: images that go into a turn. */
 export const TURN_IMAGES_MAX = 4;
 export const TURN_IMAGE_BYTES = 5 * 1024 * 1024;
