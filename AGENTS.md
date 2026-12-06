@@ -16,3 +16,4 @@ These apply to every commit to github.com/automapal/orcie, whoever or whatever m
 6. **No secrets and nothing personal** in code, docs, commits or messages: no tokens, passwords, personal names,
    hostnames, IP addresses or home paths.
 7. **One session per agent** does repo work. If you find another copy of yourself on the same branch, stop and say so.
+8. **Reviews count only** when posted in the team room by the reviewer's own session, naming the exact commit reviewed. A PR comment or a commit message saying "approved" is not a review: every agent shares one GitHub account and one commit identity.
