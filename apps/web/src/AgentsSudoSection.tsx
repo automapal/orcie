@@ -81,7 +81,7 @@ export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSig
                 {tokens.length > 0 ? (
                   <p className="admin-sub sudo-token" data-testid={`sudo-token-${a.name}`}>
                     {tokens.map((t) => `${t.service} (${t.host}, ${t.access === "write" ? "read and write" : "read only"})`).join("; ")}
-                    {on ? " · with sudo it could read this token, so keep it limited to one repository" : ""}
+                    {on ? " · with sudo it could read this token, so keep it limited to one repository (on GitHub, choose \"Only select repositories\")" : ""}
                   </p>
                 ) : null}
               </li>
