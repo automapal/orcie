@@ -7,7 +7,7 @@ import { ApiError, SignedOutError, isVaultService, isVaultUrl, type Api } from "
 import { codeHostSecretOk, CODE_HOST_DEFAULT_ACCOUNT, VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView } from "./contract";
 import { SecretInput, clearSecret } from "./SecretInput";
 
-/** `hr`: the HR agent, never given a code-host token (D66). `sudo` (D71): the agent has sudo in its container, so it can't be given a password or a code-host token. */
+/** `hr`: the HR agent, never given a code-host token (D66). `sudo` (D71): the agent has sudo in its container, so it can't be given a password; it can be given a code-host token (owner, #59), with a warning. */
 export interface VaultAgent { readonly id: string; readonly name: string; readonly external: boolean; readonly hr?: boolean; readonly sudo?: boolean }
 
 const ACCOUNT_MAX = 512;
@@ -355,7 +355,7 @@ function CodeHostForm({ entry, busy, onSave, onCancel }: {
         github_pat_). Create it on GitHub under Settings, Developer settings, Fine-grained tokens, limited to only the repositories
         these agents need, with Contents read-only for “read”, or read and write for “write”. Orcie can't narrow what a token may do;
         its permissions on GitHub are what count. Agents you choose get it for git over https from inside their own container; it never
-        shows in their chat, tools or files. The HR agent, agents on other computers and agents with sudo never get it.
+        shows in their chat, tools or files. The HR agent and agents on other computers never get it. An agent with sudo does get it, but as root it could read the token, so give it only a token you can revoke that covers just the repositories it needs.
       </p>
       {adding ? (
         <>
@@ -397,8 +397,8 @@ function CodeHostShareForm({ entry, agents, busy, onSave, onCancel }: {
   entry: VaultEntryView; agents: readonly VaultAgent[]; busy: boolean;
   onSave: (ids: readonly string[], prefixes: { grantPrefixes: readonly string[]; excludePrefixes: readonly string[] }) => Promise<boolean>; onCancel: () => void;
 }) {
-  // D71: an agent with sudo is offered only to take away a grant it already has (it doesn't work while it has sudo).
-  const offered = agents.filter((a) => !a.external && a.hr !== true && (a.sudo !== true || entry.grantedTo.includes(a.id)));
+  // Owner, #59: an agent with sudo may be given a code-host token; it's marked, since root in its container can read the token.
+  const offered = agents.filter((a) => !a.external && a.hr !== true);
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set(entry.grantedTo.filter((id) => offered.some((a) => a.id === id))));
   const [grantText, setGrantText] = useState(entry.grantPrefixes.join(", "));
   const [excludeText, setExcludeText] = useState(entry.excludePrefixes.join(", "));
@@ -422,6 +422,7 @@ function CodeHostShareForm({ entry, agents, busy, onSave, onCancel }: {
             <label key={a.id} className="vault-agent">
               <input type="checkbox" data-testid={`vault-grant-${entry.service}-${a.name}`} checked={picked.has(a.id)} onChange={() => toggle(a.id)} /> {a.name}
               {excluded(a.name) ? <span className="admin-sub" data-testid={`vault-excluded-${entry.service}-${a.name}`}> (excluded)</span> : null}
+              {a.sudo ? <span className="admin-sub" data-testid={`codehost-sudo-${entry.service}-${a.name}`}> (has sudo: it could read this token)</span> : null}
             </label>
           ))}
         </fieldset>
@@ -434,7 +435,7 @@ function CodeHostShareForm({ entry, agents, busy, onSave, onCancel }: {
         <input data-testid={`codehost-exclude-${entry.service}`} value={excludeText} autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder="intern-"
           disabled={busy} onChange={(e) => setExcludeText(e.target.value)} />
       </label>
-      <p className="admin-sub">Separate several with commas; case doesn't matter. An exclusion wins over everything above. The HR agent, agents on other computers and agents with sudo never get it.</p>
+      <p className="admin-sub">Separate several with commas; case doesn't matter. An exclusion wins over everything above. The HR agent and agents on other computers never get it. An agent with sudo gets it but could read it.</p>
       {problem ? <p className="error" role="alert" data-testid={`codehost-share-problem-${entry.service}`}>{problem}</p> : null}
       <div className="row">
         <button type="button" className="primary" data-testid={`vault-share-save-${entry.service}`} disabled={busy} onClick={save}>{busy ? "Saving…" : "Save"}</button>
