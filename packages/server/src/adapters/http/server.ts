@@ -424,7 +424,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // sidecar starts, stops or restarts and whenever control changes hands, so the owner never sees a frame from before.
   const THUMB_CACHE_MS = 2_000;
   const thumbCache = new Map<string, { at: number; jpg: Buffer }>();
-  const thumbFlight = new Map<string, Promise<Buffer | undefined>>();
+  type ThumbShot = { kind: "ok"; jpg: Buffer } | { kind: "down" } | { kind: "bad" } | { kind: "stale" };
+  const thumbFlight = new Map<string, Promise<ThumbShot>>();
   const thumbGen = new Map<string, number>();
   const dropThumbs = (agentId: string) => {
     thumbGen.set(agentId, (thumbGen.get(agentId) ?? 0) + 1);
@@ -2396,17 +2397,24 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
                   let flight = thumbFlight.get(ck);
                   if (!flight) {
                     const gen = thumbGen.get(a.id) ?? 0;
-                    flight = ctl({ cmd: "screenshot", width: w }).then((r) => {
+                    flight = ctl({ cmd: "screenshot", width: w }).then((r): ThumbShot => {
+                      if (r === undefined) return { kind: "down" };
                       const got = thumbnailOf(r);
-                      // A stop, restart or change of control while capturing: the frame may be from before, so it isn't kept.
-                      if (got && (thumbGen.get(a.id) ?? 0) === gen) thumbCache.set(ck, { at: clock.now().getTime(), jpg: got });
-                      return got;
+                      if (!got) return { kind: "bad" };
+                      // A stop, restart or change of control while capturing: the frame may be from before, so it is neither
+                      // kept nor shown (QA on #126); the page asks again on its next poll.
+                      if ((thumbGen.get(a.id) ?? 0) !== gen) return { kind: "stale" };
+                      thumbCache.set(ck, { at: clock.now().getTime(), jpg: got });
+                      return { kind: "ok", jpg: got };
                     }).finally(() => { if (thumbFlight.get(ck) === flight) thumbFlight.delete(ck); });
                     thumbFlight.set(ck, flight);
                   }
-                  jpg = await flight;
+                  const shot = await flight;
+                  // The same answer as the PNG route when the sidecar isn't answering (503 browser_down), QA on #126.
+                  if (shot.kind === "down" || shot.kind === "stale") return down();
+                  if (shot.kind === "bad") return send(res, 502, { error: "the agent's browser sent a bad picture", code: "bad_screenshot" });
+                  jpg = shot.jpg;
                 }
-                if (!jpg) return send(res, 502, { error: "the agent's browser sent a bad picture", code: "bad_screenshot" });
                 res.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": jpg.length, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
                 return res.end(jpg);
               }
