@@ -113,12 +113,19 @@ export function holdVerdict(from, host) {
 /** Rules 1 and 2: set or lift the hold for one sidecar; setting it cuts its open connections. */
 export function setHold(addr, hosts) {
   told.add(addr);
-  if (hosts === null) { holds.delete(addr); return { held: false }; }
+  if (hosts === null) { holds.delete(addr); logHold(addr, null, 0); return { held: false }; }
   holds.set(addr, hosts);
-  for (const s of open.get(addr) ?? []) s.destroy();
+  const cut = [...(open.get(addr) ?? [])];
+  for (const s of cut) s.destroy();
   open.get(addr)?.clear();
+  logHold(addr, hosts, cut.length);
   return { held: true, cut: true };
 }
+/** One line per hold change, so a run is provable from the log alone: held (with its hosts and how many sockets it cut) or open. */
+export function holdLine(from, hosts, cut) {
+  return JSON.stringify({ t: new Date().toISOString(), from, hold: hosts ? "held" : "open", ...(hosts ? { hosts: hosts.map((h) => hostName(h).slice(0, 253)), cut } : {}) });
+}
+const logHold = (...a) => { try { console.log(holdLine(...a)); } catch { /* never stops the proxy */ } };
 /** Rule 5: one line per connection; the path never. */
 export function logLine(from, host, port, allowed, why) {
   return JSON.stringify({ t: new Date().toISOString(), from, host: hostName(host).slice(0, 253), port, allowed, ...(why ? { why } : {}) });
