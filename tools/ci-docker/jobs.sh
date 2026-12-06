@@ -147,6 +147,11 @@ grep -qiE "skipped" /tmp/codex-syshook.log && fail "a system-hook case was skipp
 step "codex-image (builds; uid 1000 can't change the hook, its script, Codex or PATH)"
 docker build -q -f packages/agent/Dockerfile.codex -t orcie-agent-codex:ci . >/dev/null
 packages/agent/test/codex-image-check.sh orcie-agent-codex:ci
+packages/agent/test/dev-tools-check.sh orcie-agent-codex:ci
+
+step "claude-image (builds; the developer tools run as uid 1000)"
+docker build -q -f packages/agent/Dockerfile -t orcie-agent-claude:ci . >/dev/null
+packages/agent/test/dev-tools-check.sh orcie-agent-claude:ci
 
 step "release-package"
 scripts/package-release.sh 0.0.0-ci "$RUNNER_TEMP/pkg"
