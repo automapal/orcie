@@ -93,11 +93,20 @@ export function contentRefusal(v: unknown, depth = 0, toolNames: ReadonlySet<str
 /** A tool is a plain client tool (no type, or custom), or Anthropic's web search, which Claude Code's WebSearch uses. */
 const WEB_SEARCH_TOOL = /^web_search_\d{8}$/;
 
-/** Every beta must be on CLIENT_BETAS. Returns why not, or undefined. */
+/**
+ * Betas dropped, never forwarded and never refused (2026-12-05): the CLI turned on `fallback-credit-2026-06-01` remotely, and
+ * every turn was refused. Its name says it lets a call fall back to paid credit at the subscription limit; the owner said no
+ * spending, so the proxy doesn't opt in on the owner's behalf. Without it, a call at the limit fails with Anthropic's own
+ * limit error. Any other unknown beta is still refused.
+ */
+export const DROPPED_BETAS: readonly RegExp[] = [/^fallback-credit-\d{4}-\d{2}-\d{2}$/];
+const dropped = (b: string) => DROPPED_BETAS.some((r) => r.test(b));
+
+/** Every beta must be on CLIENT_BETAS or dropped (DROPPED_BETAS). Returns why not, or undefined. */
 export function betaRefusal(header: unknown): string | undefined {
   if (header === undefined) return undefined;
   if (typeof header !== "string") return "bad anthropic-beta";
-  for (const b of header.split(",").map((x) => x.trim()).filter(Boolean)) if (!CLIENT_BETAS.includes(b)) return `beta ${b.slice(0, 60)} is not allowed through the platform`;
+  for (const b of header.split(",").map((x) => x.trim()).filter(Boolean)) if (!CLIENT_BETAS.includes(b) && !dropped(b)) return `beta ${b.slice(0, 60)} is not allowed through the platform`;
   return undefined;
 }
 
@@ -155,6 +164,10 @@ export function upstreamHeaders(client: unknown, credential: string): Record<str
   const out: Record<string, string> = {};
   const c = (typeof client === "object" && client !== null ? client : {}) as Record<string, unknown>;
   for (const h of FORWARD_HEADERS) { const v = c[h]; if (typeof v === "string" && v.length <= 2000 && !/[\r\n\0]/.test(v)) out[h] = v; }
+  if (out["anthropic-beta"] !== undefined) {
+    const kept = out["anthropic-beta"].split(",").map((s) => s.trim()).filter((b) => b && !dropped(b));
+    if (kept.length) out["anthropic-beta"] = kept.join(","); else delete out["anthropic-beta"];
+  }
   if (credential.startsWith("sk-ant-oat")) {
     out["authorization"] = `Bearer ${credential}`;
     const betas = (out["anthropic-beta"] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
