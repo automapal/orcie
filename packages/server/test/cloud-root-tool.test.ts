@@ -1,98 +1,124 @@
-// tools/cloud-root.mjs (D70, operations): the list it signs passes the instance's own check (verifyKeyList), versions only
-// go up, bad lists are refused, the private key never reaches stdout, and an unsafe key file or place is refused.
+// tools/cloud-root.mjs (D70, operations): the Mac makes the signing keys, seals them to the cloud's wrapping key and signs a
+// list per day. Checked end to end against the real cloud: the upload body goes into packages/cloud's KeyStore.importRun,
+// and every list passes the instance's own verifyKeyList. Seeds never reach stdout, stderr or the Mac's files.
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { generateKeyPairSync, createPublicKey } from "node:crypto";
+import { createPrivateKey, createPublicKey } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { verifyKeyList } from "../src/domain/cloud-signin.js";
+import { KeyStore } from "../../cloud/src/keystore.js";
+import { newWrappingKey } from "../../cloud/src/seal.js";
+import { SEAL_VECTOR } from "../../contract/src/seal-vector.js";
+// @ts-expect-error: a plain .mjs tool, no types
+import { seal } from "../../../tools/cloud-seal.mjs";
 
 const TOOL = resolve(__dirname, "../../../tools/cloud-root.mjs");
-let dir = "";
-afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; });
-const fresh = () => (dir = realpathSync(mkdtempSync(join(tmpdir(), "orcie-root-"))));
-const run = (d: string, ...args: string[]) => spawnSync(process.execPath, [TOOL, ...args], { env: { ...process.env, ORCIE_CLOUD_ROOT_DIR: join(d, "cloud") }, encoding: "utf8" });
+const DAY = 86400;
+let dirs: string[] = [];
+afterEach(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); dirs = []; });
+const fresh = () => { const d = realpathSync(mkdtempSync(join(tmpdir(), "orcie-root-"))); dirs.push(d); return d; };
+const tool = (d: string, ...args: string[]) => spawnSync(process.execPath, [TOOL, ...args], { env: { ...process.env, ORCIE_CLOUD_ROOT_DIR: join(d, "mac") }, encoding: "utf8" });
 const now = () => Math.floor(Date.now() / 1000);
-const sk = () => createPublicKey(generateKeyPairSync("ed25519").privateKey).export({ format: "jwk" }).x as string;
+
+/** A Mac with its root key and the cloud's wrapping key set, and a cloud KeyStore pinned to that root. */
+function setup() {
+  const d = fresh();
+  const i = tool(d, "init");
+  expect(i.status).toBe(0);
+  const rootX = /public key \(pin this in the release\): (\S+)/.exec(i.stdout)![1]!;
+  const root = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: rootX }, format: "jwk" });
+  const wrap = newWrappingKey();
+  expect(tool(d, "set-wrapping-key", wrap.publicRaw).status).toBe(0);
+  mkdirSync(join(d, "cloud"));
+  const store = new KeyStore({ dbPath: join(d, "cloud", "keys.db"), wrappingPrivatePem: wrap.privatePem, root });
+  return { d, root, wrap, store };
+}
+const upload = (d: string) => JSON.parse(readFileSync(join(d, "mac", "upload.json"), "utf8")) as { wrapping_key_id: string; keys: { kid: string; x: string; exp: number; sealed: unknown }[]; lists: string[] };
+const payload = (t: string) => JSON.parse(Buffer.from(t.split(".")[1]!, "base64url").toString()) as { version: number; iat: number; keys: { kid: string; exp: number }[] };
 
 describe("tools/cloud-root.mjs", () => {
-  const keysAhead = (n: number, leaked?: string) => Array.from({ length: n }, (_, i) => ({ kid: i === 0 && leaked ? leaked : `k${i}`, x: sk(), exp: now() + (i + 1) * 4 * 86400 - 60 })); // a new key every 4 days, each live 7: two overlap
-  const parse = (out: string) => JSON.parse(out) as { iat: number; version: number; token: string }[];
+  it("seals exactly as the shared vector says (byte for byte with the cloud's seal.ts)", () => {
+    const wrapPub = createPublicKey(createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b656e04220420", "hex"), Buffer.from(SEAL_VECTOR.wrappingPrivateSeed, "base64url")]), format: "der", type: "pkcs8" })).export({ format: "jwk" }).x;
+    const out = seal({ seed: Buffer.from(SEAL_VECTOR.seed, "base64url"), kid: SEAL_VECTOR.kid, exp: SEAL_VECTOR.exp, wrapPub, fixed: { ephPriv: SEAL_VECTOR.ephemeralPrivateSeed, nonce: SEAL_VECTOR.nonce } });
+    expect(out).toEqual(SEAL_VECTOR.sealed);
+  });
 
-  it("init, then sign-lists: 29 daily lists, each passing the instance's own check at its iat, versions only going up", () => {
-    const d = fresh();
-    const i = run(d, "init");
-    expect(i.status).toBe(0);
-    const x = /public key \(pin this in the release\): (\S+)/.exec(i.stdout)![1]!;
-    expect(i.stdout).not.toContain("PRIVATE");
-    expect(readFileSync(join(d, "cloud", "root.key"), "utf8")).toContain("PRIVATE KEY");
-    expect(run(d, "public").stdout.trim()).toBe(x);
-    const root = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x }, format: "jwk" });
-    const f = join(d, "keys.json");
-    writeFileSync(f, JSON.stringify(keysAhead(10)));
-    const s = run(d, "sign-lists", f);
-    expect(s.status).toBe(0);
-    expect(s.stdout).not.toContain("PRIVATE");
-    const lists = parse(s.stdout);
-    expect(lists).toHaveLength(29);
-    const v0 = lists[0]!.version;
-    expect(v0).toBeGreaterThanOrEqual(now() * 100 - 6000); // from the signing time, not a counter
-    expect(lists.map((l) => l.version)).toEqual(Array.from({ length: 29 }, (_, k) => v0 + k));
-    for (const l of lists) {
-      const r = verifyKeyList(l.token, root, l.iat);
-      expect(r.ok).toBe(true);
-      // An instance refuses a list from the future (iat ahead of its clock): only the current one can be served.
-      if (l.iat > now() + 60) expect(verifyKeyList(l.token, root, now()).ok).toBe(false);
+  it("the daily run: the cloud imports it, serves today's list, and every list passes the instance's check at its iat", () => {
+    const { d, root, store } = setup();
+    const r = tool(d, "sign-lists");
+    expect(r.status).toBe(0);
+    const body = upload(d);
+    expect(body.lists).toHaveLength(29);
+    expect(store.importRun(body)).toEqual({ ok: true, lists: 29, keys: body.keys.length });
+    expect(verifyKeyList(store.currentList(now())!.token, root, now()).ok).toBe(true);
+    for (const t of body.lists) {
+      const p = payload(t);
+      expect(verifyKeyList(t, root, p.iat).ok).toBe(true);
+      expect(p.keys.length).toBeGreaterThanOrEqual(1);
     }
+    // Most days hold two keys, so a rotation never leaves an instance without one.
+    expect(body.lists.filter((t) => payload(t).keys.length >= 2).length).toBeGreaterThan(20);
+    // No seed anywhere on the Mac: its files hold only public halves and sealed keys.
+    for (const f of readdirSync(join(d, "mac"))) expect(readFileSync(join(d, "mac", f), "utf8")).not.toMatch(/"(d|seed)"\s*:/);
+    // The next day's run adds no key it doesn't need, and the cloud accepts it (versions only go up).
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100);
+    expect(tool(d, "sign-lists").status).toBe(0);
+    expect(store.importRun(upload(d)).ok).toBe(true);
   });
 
-  it("revoking a key: a run without it outranks every pre-signed list that still holds it (QA)", () => {
-    const d = fresh();
-    expect(run(d, "init").status).toBe(0);
-    const f = join(d, "keys.json");
-    const keys = keysAhead(10, "leaked");
-    writeFileSync(f, JSON.stringify(keys));
-    const before = parse(run(d, "sign-lists", f).stdout);
-    writeFileSync(f, JSON.stringify(keys.filter((k) => k.kid !== "leaked")));
-    const after = parse(run(d, "sign-lists", f).stdout);
-    const highestBefore = Math.max(...before.map((l) => l.version));
-    expect(Math.min(...after.map((l) => l.version))).toBeGreaterThan(highestBefore);
-    for (const l of after) expect(Buffer.from(l.token.split(".")[1]!, "base64url").toString()).not.toContain('"leaked"');
-    // A Mac restored without its state file still outranks what it signed before (versions come from the time).
-    rmSync(join(d, "cloud", "root.version"));
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100); // a later run: versions step 100 per second
-    const restored = parse(run(d, "sign-lists", f).stdout);
-    expect(Math.min(...restored.map((l) => l.version))).toBeGreaterThan(Math.max(...before.map((l) => l.version)));
+  it("revoke <kid>: the key is in no new list, the gap is filled, and the run outranks every list signed before", () => {
+    const { d, store } = setup();
+    tool(d, "sign-lists");
+    const first = upload(d);
+    expect(store.importRun(first).ok).toBe(true);
+    const leaked = payload(first.lists[0]!).keys[0]!.kid;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100);
+    const r = tool(d, "revoke", leaked);
+    expect(r.status).toBe(0);
+    expect(r.stderr).toMatch(/release minimum after this revocation: \d+/);
+    const second = upload(d);
+    for (const t of second.lists) expect(payload(t).keys.map((k) => k.kid)).not.toContain(leaked);
+    expect(Math.min(...second.lists.map((t) => payload(t).version))).toBeGreaterThan(Math.max(...first.lists.map((t) => payload(t).version)));
+    expect(store.importRun(second).ok).toBe(true);
+    expect(payload(store.currentList(now())!.token).keys.map((k) => k.kid)).not.toContain(leaked);
   });
 
-  it("refuses a second init, bad key files and lists the instance would refuse, and an unsafe key file", () => {
+  it("revoke --breach: needs a new wrapping key, refuses the old one, replaces every signing key; the old cloud can't import it", () => {
+    const { d, wrap, store } = setup();
+    tool(d, "sign-lists");
+    const before = upload(d);
+    expect(tool(d, "revoke", "--breach", wrap.publicRaw).status).toBe(1); // the current wrapping key
+    const fresh2 = newWrappingKey();
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100);
+    expect(tool(d, "revoke", "--breach", fresh2.publicRaw).status).toBe(0);
+    const after = upload(d);
+    expect(after.wrapping_key_id).not.toBe(before.wrapping_key_id);
+    const oldKids = new Set(before.keys.map((k) => k.kid));
+    for (const t of after.lists) for (const k of payload(t).keys) expect(oldKids.has(k.kid)).toBe(false);
+    expect(store.importRun(after)).toEqual({ ok: false, code: "wrapping_key_retired" }); // sealed to the new VM's key only
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100);
+    expect(tool(d, "revoke", "--breach", wrap.publicRaw).status).toBe(1); // a retired wrapping key is never taken back
+  });
+
+  it("refuses to run without the wrapping key, a second init or wrapping key, an unsafe key file, and a folder in a git repo", () => {
     const d = fresh();
-    expect(run(d, "init").status).toBe(0);
-    expect(run(d, "init").status).toBe(1);
-    const f = join(d, "keys.json");
-    const bad = [
-      [{ kid: "k1", x: sk(), exp: now() + 2 * 86400 }], // no key live for days 2 to 28
-      [{ kid: "k1", x: "short", exp: now() + 60 }],
-      [{ kid: "k1", x: sk(), exp: now() + 60 }, { kid: "k1", x: sk(), exp: now() + 60 }],
-      [{ kid: "k1", x: sk(), exp: now() + 60, d: "private?" }],
-      [],
-    ];
-    for (const b of bad) { writeFileSync(f, JSON.stringify(b)); expect(run(d, "sign-lists", f).status).toBe(1); }
-    expect(run(d, "sign-lists", f, "--days", "99").status).toBe(1);
-    chmodSync(join(d, "cloud", "root.key"), 0o644);
-    writeFileSync(f, JSON.stringify(keysAhead(10)));
-    const s = run(d, "sign-lists", f);
+    expect(tool(d, "init").status).toBe(0);
+    expect(tool(d, "init").status).toBe(1);
+    const s = tool(d, "sign-lists");
     expect(s.status).toBe(1);
-    expect(s.stderr).toMatch(/mode 600/);
-  });
-
-  it("refuses a key folder inside a git repository", () => {
-    const d = fresh();
-    execFileSync("git", ["init", "-q", d]);
-    mkdirSync(join(d, "cloud"));
-    const i = run(d, "init");
-    expect(i.status).toBe(1);
-    expect(i.stderr).toMatch(/inside the git repository/);
+    expect(s.stderr).toMatch(/no wrapping key set/);
+    const w = newWrappingKey();
+    expect(tool(d, "set-wrapping-key", w.publicRaw).status).toBe(0);
+    expect(tool(d, "set-wrapping-key", newWrappingKey().publicRaw).status).toBe(1);
+    expect(tool(d, "set-wrapping-key", "short").status).toBe(1);
+    chmodSync(join(d, "mac", "root.key"), 0o644);
+    expect(tool(d, "sign-lists").stderr).toMatch(/mode 600/);
+    const g = fresh();
+    execFileSync("git", ["init", "-q", g]);
+    const r = spawnSync(process.execPath, [TOOL, "init"], { env: { ...process.env, ORCIE_CLOUD_ROOT_DIR: join(g, "mac") }, encoding: "utf8" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/inside the git repository/);
   });
 });

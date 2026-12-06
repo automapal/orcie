@@ -13,6 +13,7 @@ import { createServer as netServer } from "node:net";
 export { publicAddress } from "./egress.mjs";
 import { upgrade } from "./ws-lite.mjs";
 import { FILL_FN } from "./fill.mjs";
+import { holdAllows, holdHosts } from "./hold.mjs";
 
 const DISPLAY = ":99", PROXY = 9223;
 /** The egress proxy container, the only thing this sidecar's network reaches (set by the server; host:port). */
@@ -40,6 +41,12 @@ const waiters = [];
 const settle = () => { if (control.holder === "agent" && !control.pending) while (waiters.length) waiters.shift()(); };
 const session = { id: 0, since: 0, lastCmd: 0, clients: 0 };
 const lastHost = { host: null };
+/**
+ * D69: the held entries' hosts while a turn of the agent holds a password, null when none does (set and lifted by the server).
+ * Starts as [] (closed: every browser tool refused) until the server says which, so a sidecar started or restarted during a
+ * hold is never open.
+ */
+const hold = { hosts: [] };
 
 // CDP methods that are housekeeping, not the agent doing something on a page (they do not make the session "active").
 const isSetup = (m) => /\.(enable|disable)$/.test(m) || /^(Target\.(setAutoAttach|setDiscoverTargets|getBrowserContexts|getTargets|getTargetInfo|attachToTarget|detachFromTarget|attachToBrowserTarget)|Browser\.(getVersion|setDownloadBehavior)|Runtime\.(runIfWaitingForDebugger|addBinding)|Page\.(setLifecycleEventsEnabled|addScriptToEvaluateOnNewDocument|getFrameTree|createIsolatedWorld)|Emulation\.|Network\.(setCacheDisabled|setExtraHTTPHeaders)|Log\.|Security\.|Inspector\.|Performance\.|Fetch\.)/.test(m);
@@ -236,6 +243,22 @@ async function pageSessionId() {
   return sessionId;
 }
 
+/**
+ * One line from the agent to the MCP server: forward it, answer it here with an error, or close the connection. Only the listed
+ * tools (tools/list is filtered on the way back). One JSON-RPC message per line only: a batch (an array) or anything unparsed
+ * would carry a tools/call past these checks. D69: while a password is held (`hosts`), the hold is checked here as well as in
+ * the server's hook decision, so a call sent straight to the socket from the agent's container is held to it too.
+ */
+export function bridgeLine(line, hosts) {
+  let j; try { j = JSON.parse(line); } catch { return { close: true }; }
+  if (j === null || typeof j !== "object" || Array.isArray(j)) return { close: true };
+  if (j.method !== "tools/call") return { forward: true };
+  const name = String(j.params?.name ?? "");
+  if (!BROWSER_TOOLS.includes(name)) return { reply: { jsonrpc: "2.0", id: j.id ?? null, error: { code: -32601, message: "that browser tool is not available" } } };
+  const v = holdAllows(hosts, name, j.params?.arguments);
+  return v.allow ? { forward: true } : { reply: { jsonrpc: "2.0", id: j.id ?? null, error: { code: -32600, message: v.reason } } };
+}
+
 // ---- the MCP server, one process per connection on the shared socket ----
 function startMcpBridge() {
   let open = 0;
@@ -246,17 +269,15 @@ function startMcpBridge() {
     const child = spawn(process.execPath, [MCP_CLI, "--cdp-endpoint", `http://127.0.0.1:${PROXY}`, "--output-dir", DOWNLOADS], {
       stdio: ["pipe", "pipe", "ignore"], env: { PATH: process.env.PATH, HOME: "/tmp", DISPLAY },
     });
-    // Only the listed tools: tools/list is filtered and a call to any other tool is answered with an error here.
     let inBuf = "", outBuf = "";
     sock.on("data", (d) => {
       inBuf += d.toString();
       let nl; while ((nl = inBuf.indexOf("\n")) >= 0) {
         const line = inBuf.slice(0, nl); inBuf = inBuf.slice(nl + 1);
-        let j; try { j = JSON.parse(line); } catch { j = undefined; }
-        if (j?.method === "tools/call" && !BROWSER_TOOLS.includes(String(j.params?.name ?? ""))) {
-          sock.write(`${JSON.stringify({ jsonrpc: "2.0", id: j.id, error: { code: -32601, message: "that browser tool is not available" } })}\n`);
-          continue;
-        }
+        if (line.trim() === "") continue;
+        const v = bridgeLine(line, hold.hosts);
+        if (v.close) { sock.destroy(); return; }
+        if (v.reply) { sock.write(`${JSON.stringify(v.reply)}\n`); continue; }
         child.stdin.write(`${line}\n`);
       }
     });
@@ -290,7 +311,7 @@ async function pageInfo() {
 const view = () => ({ ...control });
 async function command(c) {
   switch (c.cmd) {
-    case "state": { const a = isActive(); return { ...(await pageInfo()), control: view(), active: a.active, reason: a.reason, session: session.id, since: session.since, lastCommandAt: session.lastCmd || null }; }
+    case "state": { const a = isActive(); return { ...(await pageInfo()), held: hold.hosts !== null, control: view(), active: a.active, reason: a.reason, session: session.id, since: session.since, lastCommandAt: session.lastCmd || null }; }
     case "request": startIfIdle(); Object.assign(control, { pending: true, reason: String(c.reason ?? "").slice(0, 500) || null, note: null }); return view(); // D45: no reason from a tainted turn
     case "wait": {
       if (control.holder === "agent" && !control.pending) return view();
@@ -300,6 +321,8 @@ async function command(c) {
     }
     case "take": startIfIdle(); Object.assign(control, { holder: "human", since: Date.now(), pending: false }); return view();
     case "release": Object.assign(control, { holder: "agent", since: Date.now(), pending: false, note: String(c.note ?? "").slice(0, 1000) || null }); settle(); return view();
+    case "hold": { const h = holdHosts(c.hosts); if (!h) return { error: "bad hosts" }; hold.hosts = h; return { held: true }; }
+    case "unhold": hold.hosts = null; return { held: false };
     case "cancel": Object.assign(control, { pending: false, reason: null }); settle(); return view();
     case "type": {
       if (control.holder !== "human") return { error: "take control first" };

@@ -4,22 +4,27 @@
 // on the owner's Mac, in the config folder, outside the repository and any agent's container, mode 600. This tool never
 // prints or exports the private key.
 //
-//   node tools/cloud-root.mjs init                      make the key (refuses if one exists); prints the public key
-//   node tools/cloud-root.mjs public                    prints the public key (base64url raw Ed25519, as pinned)
-//   node tools/cloud-root.mjs sign-lists <keys.json> [--days N]
-//       The daily run (lead, 2026-12-05): signs one list per day for today through day +N (default 28), each with its own
-//       iat (now + d days) and only the keys of keys.json ([{kid, x, exp}], the cloud's keys for the next weeks) that
-//       are live at that iat and expire within 8 days of it. Prints a JSON array [{iat, version, token}].
+//   node tools/cloud-root.mjs init                     make the root key (refuses if one exists); prints the public key
+//   node tools/cloud-root.mjs public                   prints the root public key (base64url raw Ed25519, as pinned)
+//   node tools/cloud-root.mjs set-wrapping-key <x>     the cloud's wrapping public key, as `init-wrapping-key` printed it
+//   node tools/cloud-root.mjs sign-lists [--days N]    the daily run (below)
+//   node tools/cloud-root.mjs revoke <kid>             drops one signing key, re-signs at once (current wrapping key)
+//   node tools/cloud-root.mjs revoke --breach <x>      after a break-in: a new wrapping key (made on a fresh VM), every
+//                                                      signing key replaced, re-signs at once; the old wrapping key refused
 //
-// ORCIE_CLOUD_ROOT_DIR overrides the folder (tests only). Versions only go up across every run: each is the run's unix time
-// x 100 + the day index (and above the highest ever signed, kept beside the key), so each run's lists outrank every list
-// signed before, without relying on saved state. That is also how a key is revoked: run
-// again without it, and the new lists outrank every pre-signed list that still holds it (QA, 2026-12-05).
+// The daily run (lead and QA, 2026-12-05; cloud-connect.md C0 "Key upload"): the Mac makes the signing keys. It keeps only
+// their public halves {kid, x, exp} (keys.json); it makes new ones so a key is live every day through day +N (default 28),
+// one about every 4 days, each live 7, seals each new seed to the cloud's wrapping key (tools/cloud-seal.mjs, checked
+// against packages/contract's SEAL_VECTOR) and forgets the seed. It signs one list per day, each with its own future iat
+// and only the keys live then, and writes the upload body {wrapping_key_id, keys: [{kid, x, exp, sealed}], lists} to
+// upload.json for `PUT /api/v1/keys/lists`. Nothing runs without the configured wrapping key (never pinned on first use).
+//
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync, renameSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { join, resolve, relative, isAbsolute } from "node:path";
 import { execFileSync } from "node:child_process";
+import { newSigningKey, seal, wrappingKeyId } from "./cloud-seal.mjs";
 
 const ISSUER = "https://orcie.automapal.com";
 const MAX_LIFE_S = 8 * 24 * 3600; // instances refuse a key valid more than 8 days after the list was signed
@@ -33,6 +38,10 @@ const dir = () => {
 };
 const keyPath = () => join(dir(), "root.key");
 const statePath = () => join(dir(), "root.version");
+const wrapPath = () => join(dir(), "wrapping.json");
+const schedulePath = () => join(dir(), "keys.json");
+const uploadPath = () => join(dir(), "upload.json");
+const DAY = 86400, SPACING = 4 * DAY, LIFE = 7 * DAY;
 
 /** Never inside a git work tree (a commit must not carry the key) or under /data (an agent's container folder). */
 function checkPlace(d) {
@@ -57,6 +66,58 @@ const rawX = (pub) => pub.export({ format: "jwk" }).x;
 const b64u = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
 const loadKey = () => { const f = keyPath(); if (!existsSync(f)) die(`no root key at ${f}; run init`); checkFile(f); return createPrivateKey(readFileSync(f)); };
 
+function writeAtomic(f, text) { writeFileSync(`${f}.tmp`, text, { mode: 0o600 }); renameSync(`${f}.tmp`, f); }
+function loadWrap() {
+  const f = wrapPath();
+  if (!existsSync(f)) die(`no wrapping key set (${f}); run set-wrapping-key with the value the cloud printed`);
+  checkFile(f);
+  const w = JSON.parse(readFileSync(f, "utf8"));
+  if (wrappingKeyId(w.x) !== w.id) die(`${f} is damaged (id does not match the key)`);
+  return w;
+}
+function readSchedule() {
+  if (!existsSync(schedulePath())) return [];
+  checkFile(schedulePath());
+  return JSON.parse(readFileSync(schedulePath(), "utf8"));
+}
+
+/** Makes keys as needed, seals the new ones, signs the lists and writes upload.json. `drop` removes keys first. */
+function run({ drop, why }) {
+  const di = process.argv.indexOf("--days");
+  const days = di > 0 ? Number(process.argv[di + 1]) : 28;
+  if (!Number.isInteger(days) || days < 0 || days > 35) die("--days must be 0 to 35");
+  const root = loadKey();
+  const wrap = loadWrap();
+  const now = Math.floor(Date.now() / 1000);
+  const keys = readSchedule().filter((k) => k.exp > now && !drop(k));
+  const fresh = [];
+  const add = (exp) => { const k = newSigningKey(); fresh.push({ kid: k.kid, x: k.x, exp, sealed: seal({ seed: k.seed, kid: k.kid, exp, wrapPub: wrap.x }) }); k.seed.fill(0); keys.push({ kid: k.kid, x: k.x, exp }); };
+  // A new key about every 4 days, each live 7, to the end of the last list, so two overlap during each rotation...
+  for (let next = keys.length ? Math.max(...keys.map((k) => k.exp)) + SPACING : now + LIFE; next <= now + days * DAY + LIFE; next += SPACING) add(next);
+  // ...then any day still without a key that's live at its iat and expires within 8 days of it (a gap a revocation left)
+  // gets one live 7 days from that day.
+  const liveAt = (iat) => keys.filter((k) => k.exp > iat && k.exp <= iat + MAX_LIFE_S);
+  for (let d = 0; d <= days; d++) { const iat = now + d * DAY; if (liveAt(iat).length === 0) add(iat + LIFE); }
+  const last = existsSync(statePath()) ? Number(readFileSync(statePath(), "utf8").trim()) : 0;
+  if (!Number.isInteger(last) || last < 0) die(`${statePath()} is damaged`);
+  const base = Math.max(now * 100, last + 1);
+  const head = b64u({ alg: "EdDSA", typ: "orcie-keys+jwt" });
+  const lists = [];
+  for (let d = 0; d <= days; d++) {
+    const iat = now + d * DAY;
+    const live = liveAt(iat).map(({ kid, x, exp }) => ({ kid, x, exp }));
+    if (live.length > 10) die(`more than 10 keys are live on day ${d}`);
+    const body = b64u({ iss: ISSUER, version: base + d, iat, keys: live });
+    lists.push(`${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), root).toString("base64url")}`);
+  }
+  writeAtomic(uploadPath(), JSON.stringify({ wrapping_key_id: wrap.id, keys: fresh, lists }));
+  writeAtomic(schedulePath(), JSON.stringify(keys.map(({ kid, x, exp }) => ({ kid, x, exp }))));
+  writeAtomic(statePath(), `${base + days}\n`);
+  console.log(uploadPath());
+  console.error(`signed ${lists.length} lists (versions ${base}..${base + days}), ${fresh.length} new key(s) sealed to wrapping key ${wrap.id}${why ? `; ${why}` : ""}`);
+  if (why) console.error(`release minimum after this revocation: ${base} (the next release must carry it)`);
+}
+
 const [cmd, arg] = process.argv.slice(2);
 switch (cmd) {
   case "init": {
@@ -75,47 +136,37 @@ switch (cmd) {
     console.log(rawX(createPublicKey(loadKey())));
     break;
   }
+  case "set-wrapping-key": {
+    if (!arg) die("usage: set-wrapping-key <x>");
+    let id;
+    try { id = wrappingKeyId(arg); } catch { die("the wrapping key must be a raw X25519 public key, 32 bytes, base64url"); }
+    if (existsSync(wrapPath())) die(`a wrapping key is already set (${wrapPath()}); after a break-in use revoke --breach`);
+    checkPlace(dir()); mkdirSync(dir(), { recursive: true, mode: 0o700 });
+    writeFileSync(wrapPath(), JSON.stringify({ id, x: arg, retired: [] }), { mode: 0o600, flag: "wx" });
+    console.log(`wrapping key set: id ${id}`);
+    break;
+  }
   case "sign-lists": {
-    if (!arg) die("usage: sign-lists <keys.json> [--days N]");
-    const di = process.argv.indexOf("--days");
-    const days = di > 0 ? Number(process.argv[di + 1]) : 28;
-    if (!Number.isInteger(days) || days < 0 || days > 35) die("--days must be 0 to 35");
-    const key = loadKey();
-    let keys;
-    try { keys = JSON.parse(readFileSync(arg, "utf8")); } catch { die("keys.json is not readable JSON"); }
-    const now = Math.floor(Date.now() / 1000);
-    if (!Array.isArray(keys) || keys.length === 0) die("keys must be a non-empty list");
-    const seen = new Set();
-    for (const k of keys) {
-      if (!k || typeof k !== "object" || Object.keys(k).sort().join() !== "exp,kid,x") die("each key is exactly {kid, x, exp}");
-      if (typeof k.kid !== "string" || !KID.test(k.kid) || seen.has(k.kid)) die(`bad or repeated kid: ${String(k.kid)}`);
-      seen.add(k.kid);
-      if (typeof k.x !== "string" || Buffer.from(k.x, "base64url").length !== 32 || Buffer.from(k.x, "base64url").toString("base64url") !== k.x) die(`key ${k.kid}: x must be a raw Ed25519 public key, base64url`);
-      if (!Number.isInteger(k.exp)) die(`key ${k.kid}: exp must be a unix time`);
+    run({ drop: () => false });
+    break;
+  }
+  case "revoke": {
+    if (arg === "--breach") {
+      const x = process.argv[4];
+      if (!x) die("usage: revoke --breach <new wrapping key x>");
+      const w = loadWrap();
+      let id;
+      try { id = wrappingKeyId(x); } catch { die("the new wrapping key must be a raw X25519 public key, 32 bytes, base64url"); }
+      if (id === w.id || (w.retired ?? []).includes(id)) die("that wrapping key is the current or a retired one; a breach needs a new wrapping key made on a fresh VM");
+      writeAtomic(wrapPath(), JSON.stringify({ id, x, retired: [...(w.retired ?? []), w.id] }));
+      run({ drop: () => true, why: "breach: every signing key replaced, the old wrapping key retired" });
+    } else {
+      if (!arg || !KID.test(arg)) die("usage: revoke <kid> | revoke --breach <x>");
+      if (!readSchedule().some((k) => k.kid === arg)) die(`no signing key ${arg} in ${schedulePath()}`);
+      run({ drop: (k) => k.kid === arg, why: `revoked ${arg}` });
     }
-    const last = existsSync(statePath()) ? Number(readFileSync(statePath(), "utf8").trim()) : 0;
-    if (!Number.isInteger(last) || last < 0) die(`${statePath()} is damaged`);
-    // Versions come from the signing time (lead): run time x 100 + day index, so they keep going up even if the Mac is
-    // restored or replaced and the state file is lost. The state file is only an extra check (a clock set back).
-    const base = Math.max(now * 100, last + 1);
-    const head = b64u({ alg: "EdDSA", typ: "orcie-keys+jwt" });
-    const out = [];
-    for (let d = 0; d <= days; d++) {
-      const iat = now + d * 86400;
-      const live = keys.filter((k) => k.exp > iat && k.exp <= iat + MAX_LIFE_S);
-      if (live.length === 0) die(`no key is live on day ${d} (iat ${iat}); the cloud must make keys 4 weeks ahead`);
-      if (live.length > 10) die(`more than 10 keys are live on day ${d}`);
-      const version = base + d;
-      const body = b64u({ iss: ISSUER, version, iat, keys: live });
-      out.push({ iat, version, token: `${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), key).toString("base64url")}` });
-    }
-    writeFileSync(`${statePath()}.tmp`, `${base + days}\n`, { mode: 0o600 });
-    renameSync(`${statePath()}.tmp`, statePath());
-    console.log(JSON.stringify(out));
-    // After a revocation, the next release must carry this as its minimum list version (QA, lead).
-    console.error(`release minimum after a revocation: ${base} (the version of today's list)`);
     break;
   }
   default:
-    die("usage: cloud-root.mjs init | public | sign-lists <keys.json> [--days N]");
+    die("usage: cloud-root.mjs init | public | set-wrapping-key <x> | sign-lists [--days N] | revoke <kid> | revoke --breach <x>");
 }

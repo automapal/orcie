@@ -74,7 +74,7 @@ describe("D71: the owner's switch and the vault", () => {
     const entry = async (service: string) => (await call("POST", "/api/vault", { service, account: "me@example.com", secret: "Canary-D71-long-secret", url: "https://login.example/" })).body as { id: string };
     const vaultGet = async (a: { dmId: string }, service: string) => {
       fake.script([{ tools: [{ name: "vault_get", args: { service } }] }]);
-      expect((await call("POST", `/api/conversations/${a.dmId}/messages`, { text: "sign in", clientMessageId: `m-${Math.random()}` })).status).toBe(201);
+      expect((await call("POST", `/api/conversations/${a.dmId}/messages`, { text: "sign in", clientMessageId: `m-${Math.random().toString(36).slice(2)}` })).status).toBe(201);
       await srv!.idle();
       return fake.turns.at(-1)!.toolResults[0]!;
     };

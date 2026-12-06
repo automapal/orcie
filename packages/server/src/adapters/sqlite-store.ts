@@ -237,7 +237,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
         throw e;
       }
       q("UPDATE agents SET browser_on=?, browser_set_by=? WHERE workspace_id=? AND id=?").run(browser ? 1 : 0, setBy, workspaceId, id);
-      return { id, name, providerId, model, dmId, role, cpus, memoryMb, profile: prof, web, browser, org: { team: "", manager: "", responsibilities: "" } };
+      return { id, name, providerId, model, dmId, role, cpus, memoryMb, profile: prof, web, browser, sudo: false, org: { team: "", manager: "", responsibilities: "" } };
     },
     retire(agentId) {
       const r = q("UPDATE agents SET retired=1 WHERE workspace_id=? AND id=? AND retired=0").run(workspaceId, agentId);

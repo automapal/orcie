@@ -568,11 +568,31 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   });
   // The agent's vault tools. `enabled` is the literal VAULT_ENABLED and nothing else (vault-wiring test): off, both are refused.
   // D37: one decision point for every tool call; after a vault get the egress rules apply agent-wide while that turn runs.
-  const egress = createVaultEgress();
+  const egress = createVaultEgress({ onClear: (agentId) => { if (sidecars.running().includes(agentId)) void syncBrowserHold(agentId); } });
+  // D69 (the part that ships alone): the browser sidecar's own MCP bridge enforces the hold too, so a call sent straight to the
+  // socket from the agent's container is held. The sidecar starts closed (every browser tool refused) until told; it is told the
+  // hold as it is now when a vault_get sets it (before the secret leaves, or the get is refused), when the last holding turn ends,
+  // and on every turn's lease (so a sidecar started or restarted meanwhile gets it). One call at a time per agent, each sending
+  // the state at the moment it runs, so a late lift never overtakes a newer hold.
+  const holdChain = new Map<string, Promise<boolean>>();
+  const syncBrowserHold = (agentId: string): Promise<boolean> => {
+    const next = (holdChain.get(agentId) ?? Promise.resolve(true)).catch(() => false).then(async () => {
+      const hosts = egress.hosts(agentId);
+      const r = await (opts.containers?.browserControl?.(agentId, hosts.length > 0 ? { cmd: "hold", hosts } : { cmd: "unhold" }, 10_000) ?? Promise.resolve(undefined)).catch(() => undefined);
+      return r?.["held"] === (hosts.length > 0);
+    });
+    holdChain.set(agentId, next);
+    void next.finally(() => { if (holdChain.get(agentId) === next) holdChain.delete(agentId); });
+    return next;
+  };
   const vaultTools = createVaultTools({ enabled: VAULT_ENABLED, fillEnabled: VAULT_FILL_ENABLED, vault: () => vault, audit, clock,
     serverDecides: (agentId) => { const p = store.agent(agentId)?.providerId; return p === "claude" || p === "fake"; },
     sudo: (agentId) => store.agent(agentId)?.sudo === true,
-    onGet: (ctx, held) => { if (ctx.turnKey) egress.hold(ctx.agentId, ctx.turnKey, held); },
+    onGet: async (ctx, held) => {
+      if (ctx.turnKey) egress.hold(ctx.agentId, ctx.turnKey, held);
+      // A sidecar not running now gets the hold at its next lease (a start in progress too: its lease syncs after the start).
+      if (sidecars.running().includes(ctx.agentId) && !(await syncBrowserHold(ctx.agentId))) throw new Error("refused: your browser could not be held to the login's site; try again");
+    },
     // D67: only to the agent's own running sidecar, over docker exec stdin; nothing of it is logged.
     ...(opts.containers ? { fill: (agentId: string, cmd: { cmd: "fill"; origin: string; account: string; secret: string }) => opts.containers!.browserControl(agentId, cmd, 15_000) } : {}),
   });
@@ -727,7 +747,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     for await (const c of f.stream) parts.push(c as Buffer);
     return Buffer.concat(parts).toString("base64");
   };
-  const router = createRouter({ roster: (cid) => rosterOf(cid), memberCharge: (pid, t) => people.addUsage(pid, utcDay(clock.now()), 0, t), imageData, egress, store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? (agentId) => (opts.containers!.hasBrowser?.(agentId) === false ? Promise.resolve({ ok: false, release: () => undefined }) : sidecars.lease(agentId)) : undefined, reminders, control, activity, turns, providerSignedOut,
+  const router = createRouter({ roster: (cid) => rosterOf(cid), memberCharge: (pid, t) => people.addUsage(pid, utcDay(clock.now()), 0, t), imageData, egress, store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
+    if (opts.containers!.hasBrowser?.(agentId) === false) return { ok: false, release: () => undefined };
+    const l = await sidecars.lease(agentId);
+    if (!l.ok || await syncBrowserHold(agentId)) return l;
+    l.release(); return { ok: false, release: () => undefined }; // D69: a sidecar that can't be told the hold stays closed; no browser
+  } : undefined, reminders, control, activity, turns, providerSignedOut,
     // V 1b (07.3): every grantable secret, opened as each turn starts; a vault error fails the turn rather than skip redaction.
     redactionFor: (id) => vault?.redactionSecrets(id) ?? [],
     containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });

@@ -2,7 +2,9 @@
 // as the Claude runner. Everything that decides what Codex may do is on this command line or in the image's config, never in
 // anything the model can influence: the prompt goes through stdin, the profile is the owner's text.
 import { spawn } from "node:child_process";
-import { ALLOWED_TOOLS, VAULT_TOOL_NAMES, MCP_SERVER_PATH, withDecide, validModel, validSession, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
+import { lstatSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { agentPath, NODE_BIN, ALLOWED_TOOLS, VAULT_TOOL_NAMES, MCP_SERVER_PATH, withDecide, validModel, validSession, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -63,7 +65,7 @@ export function codexArgs(input: RunInput, opts: { reaper?: string | undefined; 
     // D46: the model is reached only through this turn's tunnel, with the turn's model key.
     ...c('model_provider="orcie"'),
     ...c(`model_providers.orcie={name="orcie",base_url=${tomlString(`${input.modelAccess.root}/openai/v1`)},wire_api="responses",env_key="ORCIE_MODEL_KEY"}`),
-    ...c(`mcp_servers.orcie={command="node",args=[${tomlString(opts.mcpPath ?? MCP_SERVER_PATH)}],env={${env}}}`),
+    ...c(`mcp_servers.orcie={command=${tomlString(NODE_BIN)},args=[${tomlString(opts.mcpPath ?? MCP_SERVER_PATH)}],env={${env}}}`),
     ...(input.system !== undefined ? c(`developer_instructions=${tomlString(input.system)}`) : []),
     "-m", input.model,
     // D63: the turn's images, given to the model as image input (view_image stays off).
@@ -76,6 +78,7 @@ export function codexArgs(input: RunInput, opts: { reaper?: string | undefined; 
 export function codexEnv(src: NodeJS.ProcessEnv, codexHome: string, hook?: HookAccess, model?: ModelAccess): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const k of ["PATH", "HOME", "LANG", "TERM"]) if (src[k] !== undefined) env[k] = src[k];
+  if (env["PATH"] !== undefined) env["PATH"] = agentPath(env["PATH"]);
   env["CODEX_HOME"] = codexHome;
   if (hook) { env["AGENT_PORT"] = String(hook.port); env["ORCIE_HOOK_TOKEN"] = hook.token; }
   if (model) env["ORCIE_MODEL_KEY"] = model.key;
@@ -102,12 +105,26 @@ export function parseCodexLine(line: string): TurnLine[] {
 }
 
 /**
+ * Codex loads `$CODEX_HOME/.env` into its own environment at start, even with --ignore-user-config (QA, measured on 0.174), and
+ * its PreToolUse hook inherits that environment. The agent can write `$CODEX_HOME`, so a planted `.env` could set
+ * NODE_OPTIONS, LD_PRELOAD or a proxy for the hook and for Codex's own traffic. It is removed before every start, whatever it
+ * is (file, link or folder); if it can't be, the turn is refused. The end-of-turn sweep has already ended the agent's own
+ * processes, so nothing puts it back in between.
+ */
+export function removeCodexDotenv(codexHome: string): boolean {
+  const p = join(codexHome, ".env");
+  try { rmSync(p, { recursive: true, force: true }); } catch { /* checked below */ }
+  try { lstatSync(p); return false; } catch (e) { return (e as NodeJS.ErrnoException).code === "ENOENT"; }
+}
+
+/**
  * `codexHome` is Codex's state directory (sessions, and the image's pre-trusted hook config); `reaper` and `execCwd` go to the
  * MCP server's exec tool. Like the Claude runner, the CLI's pid goes to the service (`hook.onPid`), so the end-of-turn sweep
  * spares a Codex CLI whose turn is still running.
  */
 export function createCodexRunner(opts: { bin?: string; cwd?: string; codexHome: string; reaper?: string; env?: NodeJS.ProcessEnv; mcpPath?: string }): Runner {
   return withDecide(async function* (input, signal) {
+    if (!removeCodexDotenv(opts.codexHome)) { yield { type: "error", message: "refused: Codex's .env could not be removed" }; return; }
     const child = spawn(opts.bin ?? "codex", codexArgs(input, { reaper: opts.reaper, execCwd: opts.cwd, mcpPath: opts.mcpPath }), { cwd: opts.cwd, env: codexEnv(opts.env ?? process.env, opts.codexHome, input.hook, input.modelAccess), stdio: ["pipe", "pipe", "pipe"] });
     if (child.pid !== undefined) input.hook?.onPid?.(child.pid);
     const kill = () => child.kill("SIGTERM");

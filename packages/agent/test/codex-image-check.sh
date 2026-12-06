@@ -12,17 +12,22 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 [ "$(id -u)" = 1000 ] || fail "runs as $(id -u), not 1000"
 codex --version | grep -q "^codex-cli " || fail "codex missing"
 [ "$(stat -c "%U:%G %a" /etc/codex/requirements.toml)" = "root:root 644" ] || fail "requirements.toml is not root:root 0644"
-grep -q "^command = \"node /app/dist/pretool-hook.js || exit 2\"$" /etc/codex/requirements.toml || fail "hook command"
+grep -qF "command = \"/usr/bin/env -u NODE_OPTIONS -u NODE_PATH -u LD_PRELOAD -u LD_LIBRARY_PATH /usr/local/bin/node /app/dist/pretool-hook.js || exit 2\"" /etc/codex/requirements.toml || fail "hook command"
 for p in /etc/codex /etc/codex/requirements.toml /app /app/dist /app/dist/pretool-hook.js /app/dist/mcp.js /app/dist/main-codex.js /app/bin/exec-reaper /usr/local/bin/codex; do
   [ "$(stat -c %U "$p")" = root ] || fail "$p is not root-owned"
   [ -w "$p" ] && fail "$p is writable by uid 1000"
 done
-# Every PATH entry (resolved) is root-owned and not writable by uid 1000, so the hook'"'"'s node can'"'"'t be swapped.
+# Every PATH entry before the agent'"'"'s own install folders (D71: under /data, last) is root-owned and not writable by
+# uid 1000, so the hook'"'"'s node can'"'"'t be swapped; after the first /data folder, only /data folders.
+seen_data=0
 for d in $(echo "$PATH" | tr : " "); do
+  case "$d" in /data/*) seen_data=1; continue ;; esac
+  [ "$seen_data" = 0 ] || fail "PATH entry $d comes after an agent folder"
   [ -e "$d" ] || continue
   [ "$(stat -L -c %U "$d")" = root ] || fail "PATH entry $d is not root-owned"
   [ -w "$d" ] && fail "PATH entry $d is writable by uid 1000"
 done
+[ -x /usr/local/bin/node ] || fail "the hooks'"'"' /usr/local/bin/node is missing"
 [ "$(command -v node)" = /usr/local/bin/node ] || fail "node resolves to $(command -v node)"
 touch /etc/codex/hooks.json 2>/dev/null && fail "/etc/codex is writable"
 # Only the one enforced layer: no second hook source a later Dockerfile edit could add quietly (qa-security on PR #16).

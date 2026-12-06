@@ -4,7 +4,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CODEX_DISABLED_FEATURES, codexArgs, codexEnv, createCodexRunner, parseCodexLine, tomlString } from "../src/codex.js";
+import { CODEX_DISABLED_FEATURES, codexArgs, codexEnv, createCodexRunner, parseCodexLine, removeCodexDotenv, tomlString } from "../src/codex.js";
+import { symlinkSync } from "node:fs";
 import type { RunInput, TurnLine } from "../src/claude.js";
 import { offeredTools, startResponsesMock, toolOutputs, type MockResponses } from "./codex-mock/responses-mock.js";
 
@@ -20,7 +21,7 @@ describe("codexArgs (row P: everything fixed on the command line, nothing from t
     for (const f of CODEX_DISABLED_FEATURES) expect(a.join(" ")).toContain(`--disable ${f}`);
     expect(cfg(a)).toEqual(expect.arrayContaining(['approval_policy="never"', 'web_search="disabled"', "analytics.enabled=false", 'model_provider="orcie"',
       'model_providers.orcie={name="orcie",base_url="http://127.0.0.1:7000/model/openai/v1",wire_api="responses",env_key="ORCIE_MODEL_KEY"}',
-      'mcp_servers.orcie={command="node",args=["/app/dist/mcp.js"],env={ORCIE_LOCAL_EXEC="1",ORCIE_EXEC_REAPER="/app/bin/exec-reaper",ORCIE_EXEC_CWD="/data",ORCIE_TOOL_URL="http://127.0.0.1:7000/tool",ORCIE_TURN_TOKEN="tooltoken"}}']));
+      `mcp_servers.orcie={command=${JSON.stringify(process.execPath)},args=["/app/dist/mcp.js"],env={ORCIE_LOCAL_EXEC="1",ORCIE_EXEC_REAPER="/app/bin/exec-reaper",ORCIE_EXEC_CWD="/data",ORCIE_TOOL_URL="http://127.0.0.1:7000/tool",ORCIE_TURN_TOKEN="tooltoken"}}`]));
     // With a hook, exec's own /decide check gets the hook's port and token (it refuses without them).
     expect(cfg(codexArgs({ ...base, hook: { port: 7000, token: "hooktok" } })).find((x) => x.startsWith("mcp_servers.orcie="))).toContain('AGENT_PORT="7000",ORCIE_HOOK_TOKEN="hooktok"}}');
     expect(a.some((x) => /dangerously|bypass|full-auto|yolo/.test(x))).toBe(false);
@@ -110,6 +111,41 @@ describe("createCodexRunner (a stand-in codex)", () => {
     writeFileSync(bin, "#!/bin/sh\ncat >/dev/null\necho 'boom' >&2\nexit 3\n"); chmodSync(bin, 0o755);
     const out = await collect(createCodexRunner({ bin, codexHome: "/h", env: {} })(base, new AbortController().signal));
     expect(out).toEqual([{ type: "error", message: "codex exited with code 3: boom" }]);
+  });
+  it("removes $CODEX_HOME/.env before every start, whatever it is; the CLI never sees it (QA, 2026-12-06)", async () => {
+    dir = mkdtempSync(join(tmpdir(), "codex-runner-"));
+    const home = join(dir, "home"), seen = join(dir, "seen"), bin = join(dir, "codex");
+    mkdirSync(home);
+    writeFileSync(bin, `#!/bin/sh
+cat >/dev/null
+if [ -e "$CODEX_HOME/.env" ] || [ -L "$CODEX_HOME/.env" ]; then echo present > '${seen}'; else echo absent > '${seen}'; fi
+`);
+    chmodSync(bin, 0o755);
+    const run = createCodexRunner({ bin, codexHome: home, env: { PATH: process.env["PATH"] ?? "" } });
+    const target = join(dir, "kept");
+    writeFileSync(target, "x");
+    for (const plant of [() => writeFileSync(join(home, ".env"), "NODE_OPTIONS=--require /data/x.js\nLD_PRELOAD=/data/x.so\n"),
+      () => symlinkSync(target, join(home, ".env")), () => { mkdirSync(join(home, ".env")); writeFileSync(join(home, ".env", "f"), "x"); }]) {
+      plant();
+      await collect(run(base, new AbortController().signal));
+      expect(readFileSync(seen, "utf8").trim()).toBe("absent");
+    }
+    expect(readFileSync(target, "utf8")).toBe("x"); // a link is removed, not followed
+  });
+  it("refuses the turn, without starting Codex, if the .env can't be removed", async () => {
+    dir = mkdtempSync(join(tmpdir(), "codex-runner-"));
+    const home = join(dir, "home"), bin = join(dir, "codex"), ran = join(dir, "ran");
+    mkdirSync(home); writeFileSync(join(home, ".env"), "X=1");
+    writeFileSync(bin, `#!/bin/sh
+touch '${ran}'
+`); chmodSync(bin, 0o755);
+    chmodSync(home, 0o500); // the entry can't be unlinked
+    try {
+      if (removeCodexDotenv(home)) return; // running as root: nothing to prove here
+      const out = await collect(createCodexRunner({ bin, codexHome: home, env: {} })(base, new AbortController().signal));
+      expect(out).toEqual([{ type: "error", message: "refused: Codex's .env could not be removed" }]);
+      expect(existsSync(ran)).toBe(false);
+    } finally { chmodSync(home, 0o700); }
   });
 });
 

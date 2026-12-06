@@ -1,0 +1,84 @@
+// The cloud's HTTP surface. Slice 1: the key list, the wrapping public key, the run upload and a data-free health check.
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { KeyStore } from "./keystore.js";
+
+export interface CloudServerOptions {
+  readonly store: KeyStore;
+  readonly nowMs?: () => number;
+  /** Requests per client address per minute on every route. */
+  readonly ratePerMinute?: number;
+}
+
+const MAX_BODY = 256 * 1024;
+
+/** A fixed-window counter per client address; windows are dropped when they end, so memory stays bounded. */
+function limiter(perMinute: number, nowMs: () => number): (ip: string) => number {
+  const hits = new Map<string, { start: number; n: number }>();
+  return (ip) => {
+    const now = nowMs();
+    if (hits.size > 10_000) for (const [k, v] of hits) if (now - v.start >= 60_000) hits.delete(k);
+    const h = hits.get(ip);
+    if (!h || now - h.start >= 60_000) { hits.set(ip, { start: now, n: 1 }); return 0; }
+    h.n++;
+    return h.n > perMinute ? Math.max(1, Math.ceil((60_000 - (now - h.start)) / 1000)) : 0;
+  };
+}
+
+export function createCloudServer(o: CloudServerOptions): { server: Server; bytesOut(): number } {
+  const nowMs = o.nowMs ?? Date.now;
+  const limit = limiter(o.ratePerMinute ?? 60, nowMs);
+  let bytesOut = 0;
+
+  const send = (res: ServerResponse, status: number, body: string, type = "application/json", extra: Record<string, string> = {}): void => {
+    bytesOut += Buffer.byteLength(body);
+    res.writeHead(status, { "content-type": type, "content-length": Buffer.byteLength(body), "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; frame-ancestors 'none'", "referrer-policy": "no-referrer", ...extra });
+    res.end(body);
+  };
+  const json = (res: ServerResponse, status: number, v: unknown, extra: Record<string, string> = {}): void => send(res, status, JSON.stringify(v), "application/json", { "cache-control": "no-store", ...extra });
+
+  const readBody = (req: IncomingMessage): Promise<Buffer | undefined> => new Promise((done) => {
+    const chunks: Buffer[] = [];
+    let n = 0;
+    let over = false;
+    // Past the cap the rest is read and thrown away, so the 413 reaches the client instead of a reset connection.
+    req.on("data", (c: Buffer) => { n += c.length; if (over) return; if (n > MAX_BODY) { over = true; chunks.length = 0; done(undefined); } else chunks.push(c); });
+    req.on("end", () => done(over ? undefined : Buffer.concat(chunks)));
+    req.on("error", () => done(undefined));
+  });
+
+  const server = createServer((req, res) => {
+    void (async () => {
+      const wait = limit(req.socket.remoteAddress ?? "unknown");
+      if (wait > 0) return json(res, 429, { error: "rate_limited" }, { "retry-after": String(wait) });
+      const url = new URL(req.url ?? "/", "http://cloud.invalid");
+      const path = url.pathname;
+      const m = req.method ?? "GET";
+      const nowS = Math.floor(nowMs() / 1000);
+
+      if (path === "/healthz") return m === "GET" ? json(res, 200, { ok: true, bytes_out: bytesOut }) : json(res, 405, { error: "method" });
+      if (path === "/api/v1/keys") {
+        if (m !== "GET") return json(res, 405, { error: "method" });
+        const cur = o.store.currentList(nowS);
+        if (!cur) return json(res, 503, { error: "no_key_list" });
+        return send(res, 200, cur.token, "application/jose", { "cache-control": "public, max-age=60" });
+      }
+      if (path === "/api/v1/wrapping-key") {
+        if (m !== "GET") return json(res, 405, { error: "method" });
+        return json(res, 200, { id: o.store.wrappingId, x: o.store.wrappingPublic });
+      }
+      if (path === "/api/v1/keys/lists") {
+        if (m !== "PUT") return json(res, 405, { error: "method" });
+        const raw = await readBody(req);
+        if (!raw) return json(res, 413, { error: "too_large" }, { connection: "close" });
+        let body: unknown;
+        try { body = JSON.parse(raw.toString("utf8")); } catch { return json(res, 400, { error: "malformed" }); }
+        const r = o.store.importRun(body);
+        return r.ok ? json(res, 200, { lists: r.lists, keys: r.keys }) : json(res, r.code === "version_not_higher" || r.code === "key_conflict" ? 409 : 400, { error: r.code });
+      }
+      return json(res, 404, { error: "not_found" });
+    })().catch(() => { if (!res.headersSent) json(res, 500, { error: "internal" }); else res.destroy(); });
+  });
+  server.requestTimeout = 15_000;
+  server.headersTimeout = 10_000;
+  return { server, bytesOut: () => bytesOut };
+}

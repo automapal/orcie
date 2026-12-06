@@ -32,8 +32,11 @@ export function createVaultTools(o: {
   serverDecides?: (agentId: string) => boolean;
   /** D71: whether the agent has sudo in its container; such an agent gets no secret (vault_get and vault_fill: `vault_sudo`). */
   sudo?: (agentId: string) => boolean;
-  /** Called after a successful get, before the secret is returned: the D37 egress rules start here. */
-  onGet?: (ctx: ToolContext, held: Held) => void;
+  /**
+   * Called after a successful get, before the secret is returned: the D37 egress rules start here, and (D69) the agent's browser
+   * sidecar is held. A throw or a rejection refuses the get: the secret is not returned.
+   */
+  onGet?: (ctx: ToolContext, held: Held) => void | Promise<void>;
   /** D67: the agent's browser sidecar puts a login into its open page (`fill` control command); undefined: no browser. */
   fill?: (agentId: string, cmd: { cmd: "fill"; origin: string; account: string; secret: string }) => Promise<Record<string, unknown> | undefined>;
 }): VaultTools {
@@ -101,9 +104,14 @@ export function createVaultTools(o: {
       const host = httpsHost(e.url);
       if (!host) { record(ctx, "vault.get", `${e.id} ${e.service} no_site`); throw new Error("no_site: this entry has no sign-in site; ask the owner to set its Site in Passwords"); }
       const out: VaultToolGet = { service: e.service, account: e.account, secret: v.secretFor(e.id), ...(e.url ? { url: e.url } : {}) };
-      o.onGet?.(ctx, { service: e.service, secret: out.secret, host }); // before the secret leaves
-      record(ctx, "vault.get", `${e.id} ${e.service}`); // never the value
-      return JSON.stringify(out);
+      const refused = (err: unknown): never => {
+        record(ctx, "vault.get", `${e.id} ${e.service} hold_failed`);
+        throw new Error(err instanceof Error && /^refused: /.test(err.message) ? err.message.slice(0, 200) : "refused: the password could not be held to its site; try again");
+      };
+      const give = () => { record(ctx, "vault.get", `${e.id} ${e.service}`); return JSON.stringify(out); }; // never the value
+      let pending: void | Promise<void>;
+      try { pending = o.onGet?.(ctx, { service: e.service, secret: out.secret, host }); } catch (err) { return refused(err); } // before the secret leaves
+      return pending instanceof Promise ? pending.then(give, refused) : give();
     }) as VaultTools["call"],
   };
 }
