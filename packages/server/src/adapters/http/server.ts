@@ -1029,6 +1029,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!memberOk) { req.resume(); return send(res, 404, { error: "not_found" }); }
         }
       }
+      // Public listener: only the owner, until members have two-step there (QA). A member's session gets nothing but sign-out.
+      if (pub && session && session.person.role !== "owner" && !(method === "POST" && hit?.policy.pattern === "/api/session/logout")) { req.resume(); return notFound(res); }
       // Public listener: two-step sign-in is required, and enrolling happens only on this computer's own page.
       if (pub && session && session.person.role === "owner") {
         const pat = hit?.policy.pattern ?? "";
@@ -1252,7 +1254,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const client0 = clientAddress(req);
           if (!linking && limited(`start:${client0}`, 10, 5 * 60_000, true)) return redirect("/?signin=rate_limited");
           if (!client) return redirect(linking ? "/settings?link=failed" : "/?signin=failed");
-          const redirectUri = `http://${linkHost()}/api/auth/google/callback`;
+          // Google sends the browser back to the address it started from: the public name over https, or this machine.
+          const redirectUri = isPub(req) ? `https://${publicHost}/api/auth/google/callback` : `http://${linkHost()}/api/auth/google/callback`;
           if (linking) {
             // Tied to this owner session, which must complete the link itself after the callback (QA, lead).
             const { state, flow } = newFlow({ kind: "link", sessionKey: session!.key, redirectUri });
@@ -1317,11 +1320,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
               audit.record({ kind: "google.owner_bound", detail: "by the configured owner email" }, clock.now());
               person = people.get(OWNER_ID)!;
             } else {
+              // Public listener: only the owner signs in there until members have two-step there too (QA on L2.5).
+              if (pub) { audit.record({ kind: "google.signin_refused", detail: "not the owner, on the public address" }, clock.now()); return land("/?signin=owner_only"); }
               person = people.create({ displayName: claims.name, email: claims.email, googleSub: claims.sub }, clock.now());
               audit.record({ kind: "person.signed_up", detail: person.id }, clock.now());
             }
           }
           if (person.state === "disabled") { audit.record({ kind: "google.signin_refused", detail: `${person.id} is disabled` }, clock.now()); return land("/?signin=disabled"); }
+          if (pub && person.role !== "owner") { audit.record({ kind: "google.signin_refused", detail: `${person.id}: not the owner, on the public address` }, clock.now()); return land("/?signin=owner_only"); }
           const sid = randomBytes(32).toString("base64url");
           addSession(sid, randomBytes(24).toString("base64url"), false, person.id);
           audit.record({ kind: "person.signed_in", detail: `${person.id} with Google` }, clock.now());
