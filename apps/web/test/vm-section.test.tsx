@@ -110,15 +110,35 @@ describe("VmSection (D75)", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it("odd sizes from the runtime start as whole numbers in range, and a size above the maximum says so", async () => {
-    const odd = { ...detail, vm: { ...detail.vm, cpus: 10, memGiB: 7.8, diskGiB: 99.5 } };
-    render(<VmSection api={fake([ok({ detail: odd })])} onSignedOut={() => undefined} pollMs={0} />);
-    await waitFor(() => expect(screen.getByTestId("vm-cpus-value").textContent).toBe("8 "));
-    expect(screen.getByTestId("vm-mem-value").textContent).toBe("8 GB");
-    expect(screen.getByTestId("vm-disk-value").textContent).toBe("100 GB");
-    expect(screen.getByTestId("vm-cpus-above").textContent).toBe("Now 10, above the recommended maximum; resizing sets it to 8.");
+  it("odd sizes start rounded down like the server reads them; a size above the maximum stays unless lowered, so a disk-only grow keeps it", async () => {
+    const odd = { ...detail, vm: { ...detail.vm, cpus: 10, memGiB: 7.8, diskGiB: 99.6 } };
+    const api = fake([ok({ detail: odd })]);
+    render(<VmSection api={api} onSignedOut={() => undefined} pollMs={0} />);
+    await waitFor(() => expect(screen.getByTestId("vm-cpus-value").textContent).toBe("10 "));
+    expect(screen.getByTestId("vm-mem-value").textContent).toBe("7 GB");
+    expect(screen.getByTestId("vm-disk-value").textContent).toBe("99 GB");
+    expect(screen.getByTestId("vm-cpus-above").textContent).toBe("Now 10, above the recommended maximum of 8. It stays as is unless you lower it.");
+    expect(screen.getByTestId("vm-cpus-more")).toBeDisabled();
     expect(screen.queryByTestId("vm-mem-above")).toBeNull();
     expect(screen.getByTestId("vm-disk-less")).toBeDisabled();
+    expect(screen.getByTestId("vm-resize")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("vm-disk-more"));
+    fireEvent.click(screen.getByTestId("vm-resize"));
+    fireEvent.click(screen.getByTestId("vm-resize-now"));
+    await waitFor(() => expect(api.vmResize).toHaveBeenCalledWith({ cpus: 10, memGiB: 7, diskGiB: 100 }));
+  });
+
+  it("no_change: says the VM already has this size and loads it again", async () => {
+    const api = fake([ok()], async () => { throw new ApiError(409, "no_change"); });
+    render(<VmSection api={api} onSignedOut={() => undefined} pollMs={0} />);
+    await waitFor(() => expect(screen.getByTestId("vm-resize")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("vm-cpus-more"));
+    fireEvent.click(screen.getByTestId("vm-resize"));
+    const calls = api.vmStatus.mock.calls.length;
+    fireEvent.click(screen.getByTestId("vm-resize-now"));
+    await waitFor(() => expect(screen.getByTestId("vm-note").textContent).toBe("The VM already has this size. The page has been refreshed."));
+    expect(api.vmStatus.mock.calls.length).toBe(calls + 1);
+    expect(screen.queryByTestId("vm-confirm")).toBeNull();
   });
 
   it("a refused resize says why in plain words and doesn't start following", async () => {

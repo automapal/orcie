@@ -13,11 +13,13 @@ const gib = (n: number) => `${Math.round(n * 10) / 10} GB`;
 
 /** The plain words for each warning; the free disk goes into the low-disk one. */
 const sameSize = (a: VmSize, b: VmSize) => a.cpus === b.cpus && a.memGiB === b.memGiB && a.diskGiB === b.diskGiB;
-const clamp = (n: number, lo: number, hi: number) => Math.min(Math.max(n, lo), Math.max(lo, hi));
 
-/** Where the steppers start: the VM's size in whole numbers, CPUs and memory within 1..recommendedMax, the disk never below now. */
-export function startSize(cur: VmSize, max: VmSize): VmSize {
-  return { cpus: clamp(Math.round(cur.cpus), 1, Math.floor(max.cpus)), memGiB: clamp(Math.round(cur.memGiB), 1, Math.floor(max.memGiB)), diskGiB: Math.ceil(cur.diskGiB) };
+/**
+ * Where the steppers start: the VM's size rounded down to whole numbers, as the server reads them (a value equal to the rounded-down
+ * size means "keep as is"). A size above recommendedMax starts where it is, so a disk-only change keeps it (backend, D75).
+ */
+export function startSize(cur: VmSize): VmSize {
+  return { cpus: Math.max(1, Math.floor(cur.cpus)), memGiB: Math.max(1, Math.floor(cur.memGiB)), diskGiB: Math.floor(cur.diskGiB) };
 }
 
 export function vmWarningText(w: VmWarning, s: Pick<VmStatus, "diskFreeGiB">): string {
@@ -29,6 +31,7 @@ export function vmWarningText(w: VmWarning, s: Pick<VmStatus, "diskFreeGiB">): s
 function refusal(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "twofa_required") return "Turn on two-step sign-in to resize the VM.";
+    if (e.code === "no_change") return "The VM already has this size. The page has been refreshed.";
     if (e.code === "busy") return "A resize is already running. Wait for it to finish.";
     if (e.code === "not_resizable") return "Orcie can only resize a Colima VM. Resize this one in your Docker app.";
     if (e.code === "disk_shrink") return "The disk can only grow, not shrink.";
@@ -47,15 +50,17 @@ export function VmWarnings({ status, testId = "vm-warnings" }: { status: VmStatu
   );
 }
 
-function Stepper({ label, unit, value, min, max, onChange, testId, now }: { label: string; unit: string; value: number; min: number; max: number; onChange: (n: number) => void; testId: string; now?: number }) {
+function Stepper({ label, unit, value, min, cap, onChange, testId, now }: { label: string; unit: string; value: number; min: number; cap: number; onChange: (n: number) => void; testId: string; now?: number }) {
+  // Up to the recommended maximum, or the size it has now if that is already above it (never raised past either).
+  const max = Math.max(cap, now ?? 0);
   return (
     <div className="vm-stepper" data-testid={testId}>
       <span className="vm-stepper-label">{label}</span>
       <button type="button" aria-label={`Less ${label.toLowerCase()}`} data-testid={`${testId}-less`} disabled={value <= min} onClick={() => onChange(value - 1)}>−</button>
       <output data-testid={`${testId}-value`} aria-live="polite">{value} {unit}</output>
       <button type="button" aria-label={`More ${label.toLowerCase()}`} data-testid={`${testId}-more`} disabled={value >= max} onClick={() => onChange(value + 1)}>+</button>
-      <span className="admin-sub">up to {max}</span>
-      {now !== undefined && now > max ? <span className="admin-sub" data-testid={`${testId}-above`}>Now {now}{unit ? ` ${unit}` : ""}, above the recommended maximum; resizing sets it to {value}{unit ? ` ${unit}` : ""}.</span> : null}
+      <span className="admin-sub">up to {cap}</span>
+      {now !== undefined && now > cap ? <span className="admin-sub" data-testid={`${testId}-above`}>Now {now}{unit ? ` ${unit}` : ""}, above the recommended maximum of {cap}. It stays as is unless you lower it.</span> : null}
     </div>
   );
 }
@@ -92,8 +97,7 @@ export function VmSection({ api, onSignedOut, onNeedTwoFactor, pollMs = VM_POLL_
   // The steppers start at the VM's size, and reset when the size changes (after a resize).
   const cur = s?.detail?.vm;
   // Whole numbers inside the allowed range, so an odd size from the runtime (7.8 GB) can't make every resize `bad_size` (QA on ba3b4da).
-  const max = s?.detail?.recommendedMax;
-  useEffect(() => { if (cur && max) setWant(startSize(cur, max)); }, [cur?.cpus, cur?.memGiB, cur?.diskGiB, max?.cpus, max?.memGiB, max?.diskGiB]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (cur) setWant(startSize(cur)); }, [cur?.cpus, cur?.memGiB, cur?.diskGiB]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const restarting = s?.state === "restarting" || following;
   useEffect(() => {
@@ -121,13 +125,17 @@ export function VmSection({ api, onSignedOut, onNeedTwoFactor, pollMs = VM_POLL_
       setS((o) => (o ? { ...o, state: "restarting" } : o));
     } catch (e) {
       if (e instanceof SignedOutError) onSignedOut();
-      else setNote({ ok: false, text: refusal(e) });
+      else {
+        setNote({ ok: false, text: refusal(e) });
+        // The size changed under the owner: show what it is now.
+        if (e instanceof ApiError && e.code === "no_change") { setConfirming(false); void load(); }
+      }
     } finally { setBusy(false); }
   }
 
   if (!s) return null;
   const d = s.detail;
-  const changed = d !== undefined && want !== undefined && (want.cpus !== d.vm.cpus || want.memGiB !== d.vm.memGiB || want.diskGiB !== d.vm.diskGiB);
+  const changed = d !== undefined && want !== undefined && !sameSize(want, startSize(d.vm));
   return (
     <div className="pair-section" data-testid="vm-section">
       <h2>Docker VM</h2>
@@ -151,9 +159,9 @@ export function VmSection({ api, onSignedOut, onNeedTwoFactor, pollMs = VM_POLL_
           </dl>
           {s.runtime !== "colima" ? <p className="admin-sub" data-testid="vm-not-colima">Orcie can only resize a Colima VM. Resize this one in your Docker app.</p> : want ? (
             <>
-              <Stepper label="CPUs" unit="" value={want.cpus} min={1} max={Math.floor(d.recommendedMax.cpus)} now={d.vm.cpus} onChange={(cpus) => setWant({ ...want, cpus })} testId="vm-cpus" />
-              <Stepper label="Memory" unit="GB" value={want.memGiB} min={1} max={Math.floor(d.recommendedMax.memGiB)} now={d.vm.memGiB} onChange={(memGiB) => setWant({ ...want, memGiB })} testId="vm-mem" />
-              <Stepper label="Disk" unit="GB" value={want.diskGiB} min={Math.ceil(d.vm.diskGiB)} max={Math.max(Math.ceil(d.vm.diskGiB), Math.floor(d.recommendedMax.diskGiB))} onChange={(diskGiB) => setWant({ ...want, diskGiB })} testId="vm-disk" />
+              <Stepper label="CPUs" unit="" value={want.cpus} min={1} cap={Math.floor(d.recommendedMax.cpus)} now={Math.floor(d.vm.cpus)} onChange={(cpus) => setWant({ ...want, cpus })} testId="vm-cpus" />
+              <Stepper label="Memory" unit="GB" value={want.memGiB} min={1} cap={Math.floor(d.recommendedMax.memGiB)} now={Math.floor(d.vm.memGiB)} onChange={(memGiB) => setWant({ ...want, memGiB })} testId="vm-mem" />
+              <Stepper label="Disk" unit="GB" value={want.diskGiB} min={Math.floor(d.vm.diskGiB)} cap={Math.floor(d.recommendedMax.diskGiB)} now={Math.floor(d.vm.diskGiB)} onChange={(diskGiB) => setWant({ ...want, diskGiB })} testId="vm-disk" />
               <p className="admin-sub">Suggested for this Mac: {d.defaults.cpus} CPUs, {d.defaults.memGiB} GB memory, {d.defaults.diskGiB} GB disk. The disk can only grow.</p>
               {confirming ? (
                 <div className="error" role="alert" data-testid="vm-confirm">
