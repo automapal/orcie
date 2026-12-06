@@ -4,6 +4,7 @@ import { PairingSection } from "./Pairing";
 import { CloudSection } from "./CloudSection";
 import { ProvidersSection } from "./Providers";
 import { AgentsSudoSection } from "./AgentsSudoSection";
+import { VmSection } from "./VmSection";
 
 function errorText(e: unknown): string {
   if (e instanceof ApiError) {
@@ -72,6 +73,7 @@ export function SettingsPage({ api, version, onSignedOut, onBack, linkPending, l
         <h2>Passwords</h2>
         <p>Logins your agents may use for you, and which agent gets each one. <button type="button" className="link" data-testid="settings-passwords" onClick={onOpenPasswords}>Open passwords</button></p>
       </> : null}
+      <VmSection api={api} onSignedOut={onSignedOut} onNeedTwoFactor={onNeedTwoFactor} />
       <CloudSection api={api} onSignedOut={onSignedOut} onNeedTwoFactor={onNeedTwoFactor} />
       <PairingSection api={api} onSignedOut={onSignedOut} />
       <h2>About</h2>

@@ -14,6 +14,7 @@ import { AgentMenu } from "./AgentMenu";
 import { AuditPage } from "./AuditPage";
 import { RemindersPage } from "./RemindersPage";
 import { PauseBanner, PauseButton } from "./PauseControls";
+import { VmHomeBanner } from "./VmSection";
 import { HireForm } from "./HireForm";
 import { AddExternalDialog } from "./ExternalAgent";
 import { NeedsPage } from "./NeedsPage";
@@ -858,6 +859,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
         ) : null}
         {showClaudeBanner ? claudeBanner("claude-banner") : null}
         {flash ? <p className="notice flash" role="status" data-testid="flash">{flash} <button type="button" className="gs-link" onClick={() => setFlash(undefined)}>Dismiss</button></p> : null}
+        {panel === "none" && location.kind === "home" && isOwner ? <VmHomeBanner api={api} onOpenSettings={ownerPages ? () => openPage("settings") : undefined} /> : null}
         {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} onBack={homeOnPhone ? () => setHomeOnPhone(false) : undefined} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
         {panel === "none" && location.kind === "reminders" && isOwner ? <RemindersPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} agentId={location.agentId}
           onPickAgent={(id) => { const loc = { kind: "reminders" as const, agentId: id }; window.history.replaceState({}, "", formatLocation(loc)); setLocation(loc); }} onSignedOut={goSignedOut} onBack={goHome} /> : null}

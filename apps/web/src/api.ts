@@ -5,6 +5,8 @@ import { isAgentBrowserStatus } from "./browser-status";
 import { isClaudeToken, normalizeClaudeToken } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentBrowserStatus } from "./contract";
+import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
+import { normalizeVmAccepted, normalizeVmStatus } from "./vm";
 import { endReason } from "./activity-reason";
 import {
   AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView, type TaskView, TASK_LIMITS,
@@ -735,6 +737,16 @@ export class Api {
     const url = safeHttpsUrl(r.approveUrl);
     if (!url) throw new ApiError(502, "cloud_unreachable");
     return url;
+  }
+  /** D75: the Docker VM's warnings and free disk (any owner session); `detail` only with two-step sign-in. */
+  async vmStatus(): Promise<VmStatus> {
+    const v = normalizeVmStatus(await this.call<unknown>("GET", "/api/system/vm"));
+    if (!v) throw new ApiError(502, "bad_answer");
+    return v;
+  }
+  /** D75: resize the VM (restarts it). Throws ApiError with bad_size, disk_shrink, confirm_needed, twofa_required, not_resizable or busy. */
+  async vmResize(size: VmSize): Promise<VmResizeAccepted> {
+    return normalizeVmAccepted(await this.call<unknown>("PUT", "/api/system/vm", { cpus: size.cpus, memGiB: size.memGiB, diskGiB: size.diskGiB, confirm: true }));
   }
   /** HR's latest proposed plan in its DM, or undefined when there is none (404). */
   async hirePlan(conversationId: string): Promise<HirePlanView | undefined> {

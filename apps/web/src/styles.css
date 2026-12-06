@@ -1257,3 +1257,15 @@ a.vault-site { color: var(--accent); }
 :root[data-theme="hoth"] .sidebar .row:not([aria-current="page"]) .busy i { background: #b86e00; }
 @keyframes busy-dot { 0%, 60%, 100% { transform: translateY(0); opacity: .5; } 30% { transform: translateY(-3px); opacity: 1; } }
 .activity-calls .call-detail { color: var(--fg); }
+/* D75: the Docker VM section and its warnings. */
+.vm-warnings { margin: 8px 0; }
+.vm-warning { margin: 0 0 6px; padding: 8px 12px; border-radius: 6px; background: color-mix(in srgb, var(--warn) 18%, var(--bg)); border: 1px solid color-mix(in srgb, var(--warn) 50%, var(--line)); }
+.vm-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 8px 0 12px; }
+.vm-facts dt { font-weight: 600; }
+.vm-facts dd { margin: 0; overflow-wrap: anywhere; }
+.vm-stepper { display: flex; align-items: center; gap: 8px; margin: 6px 0; flex-wrap: wrap; }
+.vm-stepper-label { min-width: 64px; font-weight: 600; }
+.vm-stepper output { min-width: 56px; text-align: center; }
+.vm-stepper button { min-width: 36px; }
+@media (max-width: 560px) { .vm-facts { grid-template-columns: 1fr; } .vm-facts dd { margin-bottom: 6px; } }
+.notice.vm-home { margin: 8px 16px; font-style: normal; }
