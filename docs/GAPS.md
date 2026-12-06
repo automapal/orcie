@@ -40,7 +40,7 @@ and add the commit in the same push. Take the next open row in your own area wit
 | People | Owner sign-in with 2FA | done | - |
 | People | Member accounts, roles, grants (L2.3 done; L2.4 partial: post limits and display names done; member budget, roster block, member threads/search to do) | partial | orcie-backend-dev |
 | Security | Taint rule, approvals, audit log, per-agent tokens, request guard | done | - |
-| Security | Vault with redaction, switched on for agents (V1c, `VAULT_ENABLED`) | done in code (V1c `6a08fe3`, flag on in this branch); releases hold until the Docker hook test and the Mac hook run pass | lead, commander |
+| Security | Vault with redaction, switched on for agents (V1c, `VAULT_ENABLED`) | done (V1c `6a08fe3`, flag on `d6052a3`); releases hold until the Docker hook test and the Mac hook run pass | lead, commander |
 | Security | Code-hosting credential per agent or group, repo-scoped, read-only by default, exclusions (spec 02, scenario 29) | missing | lead |
 | Autonomy | Reminders and promises | done | - |
 | Autonomy | Automatic follow-up when an agent says work is still running | missing | automapal-backend-dev |
