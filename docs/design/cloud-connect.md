@@ -61,6 +61,10 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
        `POST /api/v1/instances/{request_id}/complete {signature}`, which returns `{instance_id}`.
 
     The instance key is the existing C2 peer identity key.
+  - **What the instance key signs is labelled** (QA on C0): the exchange signature is over `orcie-c0-exchange\n` followed by
+    the raw body, and the registration signature over `orcie-c0-register\n` followed by the challenge string. The cloud checks
+    the same prefixes, so a signature made for one purpose (or for the C2 certificate) is never valid for another.
+  - On the instance, a cloud `sub` is stored as `cloud:<sub>`, apart from a direct Google `sub`.
 - **Tests without the cloud:** `ORCIE_TEST_LOGIN=1` produces the same signed assertion, so e2e runs without the cloud.
 - **Removed:** the bring-your-own Google OAuth client (`GET` and `PUT /api/settings/google` and its Settings screen).
 

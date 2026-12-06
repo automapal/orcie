@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
 import { ownerSession } from "./browser-auth.js";
+import { openSqlitePeople } from "../src/adapters/sqlite-people.js";
 
 let dir = "", srv: RunningServer | undefined, now = 0;
 const clock = { now: () => new Date(now) };
@@ -60,6 +61,11 @@ describe("C0: Google through the cloud", () => {
     expect(r.headers.get("location")).toBe("/");
     const me = (await (await get("/api/session", cookieFrom(r, "sid"))).json()) as { role: string; personState: string };
     expect(me).toMatchObject({ role: "member", personState: "pending" });
+    // Stored as cloud:<sub>, apart from a direct Google sub with the same text (QA on C0).
+    const ppl = openSqlitePeople(dir, "default", new Date(now));
+    expect(ppl.bySub("cloud:pairwise-ada")).toBeDefined();
+    expect(ppl.bySub("pairwise-ada")).toBeUndefined();
+    ppl.close();
     expect((await get(cb, s.pre)).headers.get("location")).toBe("/?signin=failed"); // the state is used
   });
 
