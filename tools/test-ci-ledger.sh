@@ -24,4 +24,23 @@ tools/ci-ledger.sh lookup "$sha" 20000 >/dev/null || fail "the window argument i
 # Another environment (a different Node): never used.
 printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" now "$sha" "$(uname -s)-$(uname -r)-$(uname -m)" v0.0.0 x y "local CI passed $sha (with e2e)" > "$ORCIE_CI_LEDGER"
 tools/ci-ledger.sh lookup "$sha" && fail "a pass from another environment was used"
+# QA: a file looser than 600, or not owned by this user, is ignored as a whole.
+good="$(printf '%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$sha" "$(tools/ci-ledger.sh env "$sha")" "local CI passed $sha (with e2e)")"
+printf '%s\n' "$good" > "$ORCIE_CI_LEDGER"; chmod 600 "$ORCIE_CI_LEDGER"
+tools/ci-ledger.sh lookup "$sha" >/dev/null || fail "a well-formed line was not found"
+chmod 644 "$ORCIE_CI_LEDGER"; tools/ci-ledger.sh lookup "$sha" && fail "a ledger with mode 644 was used"
+chmod 600 "$ORCIE_CI_LEDGER"
+ln -s "$ORCIE_CI_LEDGER" "$t/link"; ORCIE_CI_LEDGER="$t/link" tools/ci-ledger.sh lookup "$sha" && fail "a ledger reached through a symlink was used"
+[ -f /etc/hosts ] && [ ! -O /etc/hosts ] && { ORCIE_CI_LEDGER=/etc/hosts tools/ci-ledger.sh lookup "$sha" && fail "a ledger owned by another user was used"; }
+# QA: a line with the right sha but not in local-ci.sh's exact format is ignored.
+for bad in \
+  "$(printf '%s' "$good" | sed 's/ (with e2e)$//')" \
+  "$(printf '%s' "$good" | sed 's/ (with e2e)$/ (with e2e, extra)/')" \
+  "$(printf '%s' "$good" | awk -F'\t' -v OFS='\t' '{ $5 = ""; print }')" \
+  "$(printf '%s' "$good" | awk -F'\t' -v OFS='\t' '{ print $1, $2, $3, $4, $5, $6, $8 }')" \
+  "$(printf '%s' "$good" | awk -F'\t' -v OFS='\t' '{ $1 = "soon"; print }')" \
+  "$(printf '%s' "$good" | awk -F'\t' -v OFS='\t' '{ $1 = $1 + 600; print }')"; do
+  printf '%s\n' "$bad" > "$ORCIE_CI_LEDGER"; chmod 600 "$ORCIE_CI_LEDGER"
+  tools/ci-ledger.sh lookup "$sha" && fail "a malformed line was used: $bad"
+done
 echo "ci-ledger tests passed"

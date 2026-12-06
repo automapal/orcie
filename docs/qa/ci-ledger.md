@@ -13,6 +13,9 @@ just passed it on the same Mac. The lead and QA agreed to reuse such a pass, on 
   SHA-256 of that commit's `package-lock.json` and `tools/versions.env`.
 - **When the release uses it:** `scripts/release-brew.sh` accepts a line only for exactly the commit it releases, recorded
   within 2 hours, with today's environment equal to the recorded one. Otherwise it runs local CI fresh, as before.
+- **What is ignored (QA):** the whole file unless it is a plain file (not a link) owned by this user with mode exactly 600;
+  any line not in the exact format `local-ci.sh` writes (8 tab-separated fields, a numeric time not in the future, the
+  pass line exactly `local CI passed <sha> (with e2e)`).
 - **The Docker job always runs fresh**, side by side with the local one. Both pass lines are read by the same
   `tools/check-pass-lines.sh`.
 - **Traceable:** the release prints `[local: fresh run]` or `[local: ledger, recorded <time>]`, and writes the same into

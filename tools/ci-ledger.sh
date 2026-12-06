@@ -24,10 +24,13 @@ case "${1:-}" in
     printf '%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$sha" "$(envof "$sha")" "$line" >> "$LEDGER" ;;
   lookup)
     sha="$2"; win="${3:-7200}"; now=$(date +%s); want="$(envof "$sha")"
-    [ "$(uname -s)" = Darwin ] && [ -f "$LEDGER" ] && [ -O "$LEDGER" ] || exit 1
+    # The whole file is ignored unless it is a plain file owned by this user with mode exactly 600 (QA).
+    [ "$(uname -s)" = Darwin ] && [ -f "$LEDGER" ] && [ ! -L "$LEDGER" ] && [ -O "$LEDGER" ] || exit 1
+    [ "$(stat -f %Lp "$LEDGER")" = 600 ] || exit 1
     # newest first; fields: epoch iso sha os node lock versions line
     found="$(tail -r "$LEDGER" | awk -F'\t' -v s="$sha" -v n="$now" -v w="$win" -v e="$want" \
-      '$3==s && (n-$1)<=w && ($4"\t"$5"\t"$6"\t"$7)==e { print $2 "\t" $8; exit }')"
+      -v l="local CI passed $sha (with e2e)" \
+      'NF==8 && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$/ && $3==s && $8==l && (n-$1)<=w && (n-$1)>=0 && ($4"\t"$5"\t"$6"\t"$7)==e { print $2 "\t" $8; exit }')"
     [ -n "$found" ] || exit 1
     printf '%s\n' "$found" ;;
   *) echo "usage: tools/ci-ledger.sh env <sha> | record <sha> <line> | lookup <sha> [<secs>]" >&2; exit 2 ;;
