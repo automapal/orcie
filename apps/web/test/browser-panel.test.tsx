@@ -136,6 +136,45 @@ describe("BrowserPanel (B3)", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("a browser that comes back without a Restart here clears the down head on the next good screenshot", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const noLive: LiveDeps = { loadRfb: () => Promise.reject(new Error("no")), openSocket: () => { throw new Error("unused"); } };
+      const { api } = setup({ liveDeps: noLive }, view(), new ApiError(503, "browser_down"));
+      await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Browser not running"));
+      const shot = await waitFor(() => screen.getByTestId("browser-shot"));
+      const calls = api.browserView.mock.calls.length;
+      fireEvent.load(shot);
+      await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Ada has control"));
+      expect(api.browserView.mock.calls.length).toBe(calls + 1);
+      expect(screen.queryByTestId("browser-head-restart")).toBeNull();
+      // Back at the normal pace: a new screenshot after a few seconds, not 15.
+      const src = screen.getByTestId("browser-shot").getAttribute("src");
+      act(() => { vi.advanceTimersByTime(BROWSER_LIMITS.screenshotEveryMs + 100); });
+      expect(screen.getByTestId("browser-shot").getAttribute("src")).not.toBe(src);
+      // A good screenshot while not down fetches nothing more.
+      fireEvent.load(screen.getByTestId("browser-shot"));
+      expect(api.browserView.mock.calls.length).toBe(calls + 1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("down before any screenshot poll started: the view is asked for again every 15 s until it answers", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const { api } = setup({}, view(), new ApiError(503, "browser_down"));
+      await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Browser not running"));
+      expect(screen.queryByTestId("browser-shot")).toBeNull();
+      expect(api.browserView).toHaveBeenCalledTimes(1);
+      act(() => { vi.advanceTimersByTime(DOWN_RETRY_MS - 100); });
+      expect(api.browserView).toHaveBeenCalledTimes(1);
+      act(() => { vi.advanceTimersByTime(200); });
+      await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Ada has control"));
+      expect(api.browserView).toHaveBeenCalledTimes(2);
+      act(() => { vi.advanceTimersByTime(DOWN_RETRY_MS * 2); });
+      expect(api.browserView).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("a browser that is off says so in the head, with no Restart there", async () => {
     setup({}, view(), new ApiError(409, "browser_off"));
     await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Browser is off"));
