@@ -10,7 +10,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { TrafficCap, type CapConfig } from "../src/cap.js";
 import { openTunnel, type TunnelState } from "../src/client.js";
 import type { Lookup, Lookups } from "../src/lookup.js";
-import { createRelay, type Relay } from "../src/relay.js";
+import { encode, FRAME } from "../src/frames.js";
+import { createRelay, HANDSHAKES_PER_IP, PRE_SESSION_STREAMS_PER_IP, type Relay } from "../src/relay.js";
 
 const DOMAIN = "orcie.automapal.com";
 const TUNNEL_HOST = "relay.orcie.automapal.com";
@@ -22,16 +23,16 @@ interface Ctx {
   relay: Relay; port: number; inst: Server; instPort: number; dir: string; cap: TrafficCap;
   names: Map<string, Lookup>; seen: IncomingMessage[]; states: TunnelState[]; notices: Record<string, unknown>[];
   key: { publicKey: KeyObject; privateKey: KeyObject }; closers: (() => void)[]; unreachable: boolean;
-  instBytes: number; upgradeExtra: number; newNamesLeft: number;
+  instBytes: number; upgradeExtra: number; newNamesLeft: number; gets: number;
 }
 let c: Ctx;
 
 async function setup(cfg?: Partial<CapConfig>) {
   const dir = mkdtempSync(join(tmpdir(), "relay-"));
   const names = new Map<string, Lookup>();
-  const ctx = { names, unreachable: false, instBytes: 0, upgradeExtra: 0, newNamesLeft: Infinity } as Ctx;
+  const ctx = { names, unreachable: false, instBytes: 0, upgradeExtra: 0, newNamesLeft: Infinity, gets: 0 } as Ctx;
   // Every name counts as cached unless a test limits new names (newNamesLeft), as createLookups does for a visitor's address.
-  const lookups: Lookups = { get: async (n) => (ctx.unreachable ? { kind: "unreachable" } : names.get(n) ?? { kind: "unknown" }), forget: () => undefined,
+  const lookups: Lookups = { get: async (n) => (ctx.gets++, ctx.unreachable ? { kind: "unreachable" } : names.get(n) ?? { kind: "unknown" }), forget: () => undefined,
     cached: () => ctx.newNamesLeft === Infinity, allowNew: () => ctx.newNamesLeft-- > 0 };
   const cap = new TrafficCap({ file: join(dir, "cap.json"), readIface: () => undefined, cfg: { globalBytes: 900e6, perNameBytes: 300e6, unauthNameBytes: 50e6, unauthPerMinute: 30, unauthResponseBytes: 256 * 1024, ...cfg } });
   const relay = createRelay({ tunnelHost: TUNNEL_HOST, lookups, cap, domain: DOMAIN, log: () => undefined, recheckMs: 50, preSessionWaitMs: 300 });
@@ -220,6 +221,61 @@ describe("C1 relay: request bodies (QA finding 1)", () => {
     const r = await get(`ann.${DOMAIN}`, "/len", { method: "POST", body: "z".repeat(1024 * 1024), headers: { expect: "100-continue", "content-length": String(1024 * 1024) } });
     expect(r.status === 413 || r.aborted).toBe(true);
     expect(c.instBytes).toBeLessThanOrEqual(256 * 1024 + 64 * 1024);
+  });
+});
+
+describe("C1 relay: parallel bodies without a session (QA, #124 at 2bee8b7, gap 1)", () => {
+  it("40 parallel 200 KB POSTs from one IP: the per-IP and per-name limits hold, and the extra requests get 429", async () => {
+    for (const f of c.closers) f(); c.relay.close(); c.inst.close(); c.inst.closeAllConnections(); rmSync(c.dir, { recursive: true, force: true });
+    await setup({ unauthNameBytes: 2 * 1024 * 1024 });
+    await up("ann");
+    const rs = await Promise.all(Array.from({ length: 40 }, () => get(`ann.${DOMAIN}`, "/len", { method: "POST", body: "p".repeat(200 * 1024) })));
+    await new Promise((res) => setTimeout(res, 100));
+    const refused = rs.filter((r) => r.status === 429 || r.status === 503 || r.status === 413 || r.aborted).length;
+    expect(rs.filter((r) => r.status === 429).length).toBeGreaterThan(0);
+    // Without the limits all 40 bodies (8 MB) went down the tunnel; now at most the name's 2 MB plus one chunk per open stream.
+    expect(c.instBytes).toBeLessThan(2 * 1024 * 1024 + PRE_SESSION_STREAMS_PER_IP * 64 * 1024);
+    expect(refused).toBeGreaterThanOrEqual(10);
+  });
+  it("a signed-in session's upload still goes through once the name's budget without a session is used up", async () => {
+    for (const f of c.closers) f(); c.relay.close(); c.inst.close(); c.inst.closeAllConnections(); rmSync(c.dir, { recursive: true, force: true });
+    await setup({ unauthNameBytes: 1 });
+    await up("ann");
+    c.cap.add("ann", 10, false);
+    const r = await get(`ann.${DOMAIN}`, "/len", { method: "POST", body: "y".repeat(300 * 1024), headers: { cookie: "s=1", "content-length": String(300 * 1024) } });
+    expect([r.status, r.body]).toEqual([200, String(300 * 1024)]);
+  });
+});
+
+/** A raw tunnel connection that sends one HELLO for `name` and resolves when the relay closes it (or with the refusal status). */
+function hello(name: string, send = true) {
+  return new Promise<{ status: string; sock: ReturnType<typeof connect> }>((resolve) => {
+    const sock = connect(c.port, "127.0.0.1", () => sock.write(`GET /tunnel HTTP/1.1\r\nhost: ${TUNNEL_HOST}\r\nupgrade: orcie-tunnel\r\nconnection: Upgrade\r\n\r\n`));
+    let buf = "";
+    sock.on("data", (d: Buffer) => {
+      buf += d.toString("latin1");
+      const st = /^HTTP\/1\.1 (\d+)/.exec(buf)?.[1];
+      if (st && st !== "101") { resolve({ status: st, sock }); return; }
+      if (st === "101" && !send) { resolve({ status: st, sock }); return; }
+      if (st === "101" && send && buf.includes("challenge")) { send = false; sock.write(encode(FRAME.HELLO, 0, { name, instance_id: "inst_x", signature: "x" })); }
+    });
+    sock.on("close", () => resolve({ status: "closed", sock }));
+    sock.on("error", () => undefined);
+  });
+}
+
+describe("C1 relay: tunnel handshakes (QA, #124 at 2bee8b7, gap 2)", () => {
+  it("30 HELLOs with random names from one IP: the 21st and later are refused without reaching the cloud", async () => {
+    c.newNamesLeft = 20;
+    for (let i = 0; i < 30; i++) await hello(`rnd${i}x`);
+    expect(c.gets).toBe(20);
+  });
+  it(`at most ${HANDSHAKES_PER_IP} unfinished handshakes per IP; the next gets 429`, async () => {
+    const open = await Promise.all(Array.from({ length: HANDSHAKES_PER_IP }, () => hello("ann", false)));
+    expect(open.every((o) => o.status === "101")).toBe(true);
+    const extra = await hello("ann", false);
+    expect(extra.status).toBe("429");
+    for (const o of open) o.sock.destroy();
   });
 });
 

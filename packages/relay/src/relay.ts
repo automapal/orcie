@@ -43,19 +43,23 @@ const pass = (h: IncomingHttpHeaders | Record<string, unknown>): Record<string, 
 };
 const hostCount = (raw: string[]) => raw.filter((_, i) => i % 2 === 0 && raw[i]!.toLowerCase() === "host").length;
 
-type HttpStream = { kind: "http"; res: ServerResponse; ip: string; path: string; session?: boolean; bodyOk: boolean; answered: boolean; pre: number; sent: number; limit: number; stop?: () => void; release?: () => void };
+type HttpStream = { kind: "http"; res: ServerResponse; ip: string; path: string; session?: boolean; bodyOk: boolean; answered: boolean; pre: number; preMax: number; charged: boolean; sent: number; limit: number; stop?: () => void; release?: () => void };
 type UpStream = { kind: "up"; sock: Duplex; head: Buffer | undefined; pending: Buffer[]; pendingBytes: number };
 /** Bytes of a visitor's body (or, for an upgrade, of what it sends before the 101) let through before the instance says it is a session's. */
 export const PRE_SESSION_BODY = 256 * 1024;
 export const PRE_SESSION_UPGRADE = 16 * 1024;
 /** How long a body held at PRE_SESSION_BODY waits for the instance to say it is a session's before it is refused. */
 export const PRE_SESSION_WAIT_MS = 10_000;
+/** Requests from one address whose session isn't known yet, open at once; more are refused (429). */
+export const PRE_SESSION_STREAMS_PER_IP = 8;
+/** Tunnel connections from one address that haven't finished their handshake, open at once. */
+export const HANDSHAKES_PER_IP = 8;
 type Stream = HttpStream | UpStream;
 
 class Tunnel {
   readonly streams = new Map<number, Stream>();
   private next = 1;
-  name = ""; instanceId = ""; key = ""; ready = false;
+  name = ""; instanceId = ""; key = ""; ready = false; ip = ""; shaken: () => void = () => {};
   constructor(readonly sock: Duplex, readonly challenge: string) {}
   send(type: number, stream: number, payload?: Buffer | string | object) { if (!this.sock.destroyed) this.sock.write(encode(type, stream, payload)); }
   data(stream: number, b: Buffer) { for (let i = 0; i < b.length; i += DATA_CHUNK) this.send(FRAME.DATA, stream, b.subarray(i, i + DATA_CHUNK)); }
@@ -74,6 +78,11 @@ export function createRelay(o: RelayOptions): Relay {
   const domain = o.domain ?? NAME_DOMAIN;
   const log = o.log ?? ((l) => console.log(JSON.stringify({ t: new Date().toISOString(), ...l })));
   const tunnels = new Map<string, Tunnel>();
+  // Per-address counters of things still open: requests not yet known to be a session's, and unfinished tunnel handshakes.
+  const preOpen = new Map<string, number>();
+  const shakes = new Map<string, number>();
+  const bump = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) ?? 0) + 1);
+  const drop = (m: Map<string, number>, k: string) => { const n = (m.get(k) ?? 0) - 1; if (n > 0) m.set(k, n); else m.delete(k); };
   const page = (res: ServerResponse, code: RelayError) => { const p = errorPage(code); if (!res.headersSent) res.writeHead(p.status, p.headers); res.end(p.body); };
   const rawPage = (sock: Duplex, code: RelayError) => {
     const p = errorPage(code);
@@ -124,7 +133,13 @@ export function createRelay(o: RelayOptions): Relay {
     if (typeof r === "string") { stopReading(req, res); return page(res, r); }
     const { t } = r;
     const path = req.url ?? "/";
-    const s: HttpStream = { kind: "http", res, ip, path, bodyOk: false, answered: false, pre: 0, sent: 0, limit: Infinity };
+    // Parallel requests from one address, each sending a body before the instance has answered, would get past the per-address
+    // and per-name limits for traffic without a session: only a few may be open at once.
+    if ((preOpen.get(ip) ?? 0) >= PRE_SESSION_STREAMS_PER_IP) { stopReading(req, res); return page(res, "rate_limited"); }
+    bump(preOpen, ip);
+    let pending = true;
+    const settle = () => { if (pending) { pending = false; drop(preOpen, ip); } };
+    const s: HttpStream = { kind: "http", res, ip, path, bodyOk: false, answered: false, pre: 0, preMax: PRE_SESSION_BODY, charged: false, sent: 0, limit: Infinity };
     const id = t.open(s);
     // The visitor's address goes in the frame, never as a header the visitor could have set (pass() drops orcie-client-ip).
     t.send(FRAME.REQUEST, id, { method: req.method, path, headers: pass(req.headers), ip: s.ip });
@@ -133,7 +148,16 @@ export function createRelay(o: RelayOptions): Relay {
     // Past it the relay stops reading (the visitor waits) until the instance says so, or refuses after PRE_SESSION_WAIT_MS.
     let held: Buffer | undefined;
     let wait: NodeJS.Timeout | undefined;
-    const count = (c: Buffer) => { o.cap.add(t.name, c.length, s.bodyOk); afterCount(t.name); };
+    let why: RelayError = "too_large";
+    const count = (c: Buffer) => {
+      if (!s.bodyOk) {
+        // The first body byte before a session costs one request without a session from this address, and needs the name's
+        // budget for such traffic. Refused: nothing more goes down until the instance says the request is a session's.
+        if (!s.charged) { s.charged = true; if (!o.cap.allowUnauthRequest(s.ip)) { s.preMax = 0; why = "rate_limited"; } }
+        if (!o.cap.openUnauth(t.name) && s.preMax > s.pre) { s.preMax = s.pre; why = "cap_reached"; }
+      }
+      o.cap.add(t.name, c.length, s.bodyOk); afterCount(t.name);
+    };
     const forward = (c: Buffer) => { if (!s.bodyOk) s.pre += c.length; t.data(id, c); };
     s.release = () => {
       clearTimeout(wait); wait = undefined;
@@ -144,22 +168,24 @@ export function createRelay(o: RelayOptions): Relay {
     req.on("data", (c: Buffer) => {
       if (s.answered && !s.bodyOk) return;
       count(c); // as it arrives, whether it goes on or not
-      if (!s.bodyOk && s.pre + c.length > PRE_SESSION_BODY) {
-        const room = PRE_SESSION_BODY - s.pre;
+      if (!s.bodyOk && s.pre + c.length > s.preMax) {
+        if (held) { held = Buffer.concat([held, c]); req.pause(); return; }
+        const room = s.preMax - s.pre;
         if (room > 0) forward(c.subarray(0, room));
         held = c.subarray(Math.max(room, 0));
         req.pause();
         wait = setTimeout(() => {
           held = undefined;
           if (t.streams.delete(id)) t.send(FRAME.RESET, id);
-          stopReading(req, res); page(res, "too_large");
+          stopReading(req, res); page(res, why);
         }, o.preSessionWaitMs ?? PRE_SESSION_WAIT_MS);
         wait.unref();
         return;
       }
       forward(c);
     });
-    res.on("close", () => clearTimeout(wait));
+    res.on("close", () => { clearTimeout(wait); settle(); });
+    s.release = ((rel) => () => { settle(); rel(); })(s.release);
     let ended = false;
     const endIfDone = () => { if (ended && !held && t.streams.has(id)) t.send(FRAME.END, id); };
     req.on("end", () => { ended = true; endIfDone(); });
@@ -182,7 +208,8 @@ export function createRelay(o: RelayOptions): Relay {
       // Answered without a session: the rest of the visitor's body is not read, nor sent on.
       else s.stop?.();
       if (!s.session) {
-        const refuse = !o.cap.allowUnauthRequest(s.ip) ? "rate_limited" : !o.cap.openUnauth(t.name) ? "cap_reached" : undefined;
+        // A request already charged for its body isn't charged again.
+        const refuse = !s.charged && !o.cap.allowUnauthRequest(s.ip) ? "rate_limited" : !o.cap.openUnauth(t.name) ? "cap_reached" : undefined;
         if (refuse) { t.streams.delete(f.stream); t.send(FRAME.RESET, f.stream); return page(res, refuse); }
         s.limit = hashedAsset(s.path) ? Infinity : o.cap.cfg.unauthResponseBytes;
         const cl = Number(headers["content-length"]);
@@ -262,8 +289,15 @@ export function createRelay(o: RelayOptions): Relay {
   function onTunnel(req: IncomingMessage, sock: Duplex) {
     sock.on("error", () => {});
     if (req.url !== "/tunnel" || String(req.headers.upgrade ?? "").toLowerCase() !== "orcie-tunnel") { sock.end("HTTP/1.1 404 Not Found\r\nconnection: close\r\n\r\n"); return; }
+    const ip = req.socket.remoteAddress ?? "";
+    // Unfinished handshakes from one address are few at a time: each HELLO may cost a lookup at the cloud.
+    if ((shakes.get(ip) ?? 0) >= HANDSHAKES_PER_IP) return rawPage(sock, "rate_limited");
+    bump(shakes, ip);
+    let shaking = true;
+    const shaken = () => { if (shaking) { shaking = false; drop(shakes, ip); } };
     sock.write("HTTP/1.1 101 Switching Protocols\r\nupgrade: orcie-tunnel\r\nconnection: Upgrade\r\n\r\n");
     const t = new Tunnel(sock, randomBytes(32).toString("base64url"));
+    t.ip = ip; t.shaken = shaken;
     const dec = new Decoder();
     const timer = setTimeout(() => { if (!t.ready) sock.destroy(); }, o.handshakeMs ?? 10_000);
     t.send(FRAME.CHALLENGE, 0, { challenge: t.challenge });
@@ -273,7 +307,7 @@ export function createRelay(o: RelayOptions): Relay {
       for (const f of frames) void onTunnelFrame(t, f, timer);
     });
     sock.on("close", () => {
-      clearTimeout(timer);
+      clearTimeout(timer); shaken();
       if (t.ready && tunnels.get(t.name) === t) { tunnels.delete(t.name); log({ ev: "tunnel_gone", name: t.name }); }
       for (const [, s] of t.streams) { if (s.kind === "http") { if (!s.res.headersSent) page(s.res, "instance_offline"); else s.res.destroy(); } else s.sock.destroy(); }
       t.streams.clear();
@@ -289,13 +323,15 @@ export function createRelay(o: RelayOptions): Relay {
       t.name = typeof name === "string" ? name : "-";
       const no = (why: string) => { log({ ev: "tunnel_refused", name: typeof name === "string" ? name.slice(0, 40) : "", why }); t.send(FRAME.NOTICE, 0, { kind: "refused", why }); t.sock.end(); };
       if (typeof name !== "string" || checkName(name) !== "ok" || typeof instanceId !== "string") return no("bad_hello");
+      // Same rule as a visitor's request: a name not in the cache costs the cloud a lookup, a few a minute per address.
+      if (!o.lookups.cached(name) && !o.lookups.allowNew(t.ip)) return no("rate_limited");
       const l = await o.lookups.get(name);
       if (l.kind === "unreachable") return no("cloud_unreachable");
       if (l.kind === "unknown") return no("name_unknown");
       // A claim stored at the cloud is not enough: the instance proves it holds that exact key, over this connection's challenge.
       if (l.rec.instanceId !== instanceId || !verifyWith(l.rec.publicKey, tunnelMessage(t.challenge), h?.["signature"])) return no("bad_proof");
       if (!o.cap.open(name)) return no("cap_reached");
-      clearTimeout(timer);
+      clearTimeout(timer); t.shaken();
       Object.assign(t, { instanceId, key: rawOf(l.rec.publicKey), ready: true });
       const old = tunnels.get(name);
       if (old) { tunnels.delete(name); old.send(FRAME.NOTICE, 0, { kind: "closed", why: "replaced" }); old.sock.end(); log({ ev: "tunnel_replaced", name }); }
