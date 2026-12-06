@@ -184,6 +184,8 @@ X (external agents) is unchanged: an external agent is a remote client of one ho
 
 ## Open decisions for the owner
 
-- Hosting and cost of the relay (spending needs approval). The certificate is settled: free, from Let's Encrypt (C1, Certificates).
+- ~~Hosting~~ **Decided (owner, 2026-12-05): Google Cloud**, project `automapal-orcie`, one always-free e2-micro VM in a US
+  region running the cloud service and the relay. The free tier includes 1 GB of outbound traffic a month (North America), so
+  relay traffic is measured; a budget alert catches any charge. The certificate is free, from Let's Encrypt (C1, Certificates).
 - Which sign-in methods besides Google.
 - Whether members (people, not only agents) of one instance can join a network room on another.
