@@ -181,8 +181,23 @@ describe("conversations and messages", () => {
   it("refuses a reply whose parent is not in the conversation, storing nothing", async () => {
     const s = await login();
     const r = await post("/api/conversations/general/messages", { text: "x", clientMessageId: "o", parentSeq: 99 }, s);
-    expect(r.status).toBe(404);
+    expect(r.status).toBe(400);
+    expect((await j(r)).code).toBe("bad_parent");
     const msgs = await j(await fetch(`${srv.url}/api/conversations/general/messages`, { headers: { cookie: s.cookie } }));
+    expect(msgs.messages).toHaveLength(0);
+  });
+
+  it("refuses a reply whose parent is a message of another room, storing nothing and waking nobody", async () => {
+    const s = await login();
+    await post("/api/agents", { name: "Pia", providerId: "fake" }, s);
+    const a = await j(await post("/api/rooms", { title: "A", agentIds: ["echo"] }, s));
+    const b = await j(await post("/api/rooms", { title: "B", agentIds: ["echo", "pia"] }, s));
+    const root = await j(await post(`/api/conversations/${a.id}/messages`, { text: "root in A", clientMessageId: "xa" }, s));
+    await srv.idle();
+    const r = await post(`/api/conversations/${b.id}/messages`, { text: "reply pointing into A", clientMessageId: "xb", parentSeq: root.message.seq }, s);
+    expect(r.status).toBe(400);
+    await srv.idle();
+    const msgs = await j(await fetch(`${srv.url}/api/conversations/${b.id}/messages`, { headers: { cookie: s.cookie } }));
     expect(msgs.messages).toHaveLength(0);
   });
 
