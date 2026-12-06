@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { createFakeIdp, type IdentityProvider } from "../src/adapters/google-idp.js";
+import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { base32Decode, codeAt } from "../src/domain/totp.js";
 
 const HOST = "app.example.com";
@@ -217,5 +219,39 @@ describe("the relay's client address", () => {
     // Local: the header is never used (the sign-in rate limit's client is the socket's own address).
     const r = await raw(srv!.url, "GET", "/api/health", [["Host", "127.0.0.1"], ["CF-Connecting-IP", "198.51.100.9"]]);
     expect(r.status).toBe(200);
+  });
+});
+
+describe("Google sign-in on the public address", () => {
+  /** The fake issuer, recording what each authorize request asked for, so the test can play the user at Google. */
+  async function startWithGoogle() {
+    const fake = createFakeIdp({ now: () => new Date() });
+    const asked = new Map<string, { clientId: string; redirectUri: string; nonce: string; codeChallenge: string }>();
+    const idp: IdentityProvider = { ...fake, authorizeUrl: (p) => { asked.set(p.state, p); return fake.authorizeUrl(p); } };
+    const c = openFileCredentials(dir, "default");
+    c.put("signin", "google-client-id", "123-abc.apps.googleusercontent.com"); c.put("signin", "google-client-secret", "GOCSPX-secretvalue");
+    srv = await startServer({ port: 0, dataDir: dir, serverKeyPath: join(keyDir, "automapal-orcie", "server.key"), publicHost: HOST, publicPort: 0, googleIdp: idp });
+    /** Starts on the public listener and comes back from "Google" as this person; returns the callback's response. */
+    const signIn = async (sub: string, email: string) => {
+      const st = await pub("GET", "/api/auth/google/start");
+      expect(st.status).toBe(302);
+      const pre = String([st.headers["set-cookie"]].flat().find((x) => String(x).startsWith("__Host-orcie_pre=")) ?? "").split(";")[0]!;
+      expect(pre).not.toBe("");
+      const state = new URL(String(st.headers["location"]), ORIGIN).searchParams.get("state")!;
+      const a = asked.get(state)!;
+      expect(a.redirectUri).toBe(`${ORIGIN}/api/auth/google/callback`);
+      const code = fake.issue({ clientId: a.clientId, redirectUri: a.redirectUri, challenge: a.codeChallenge, nonce: a.nonce, sub, email, verified: true });
+      return pub("GET", `/api/auth/google/callback?${new URLSearchParams({ code, state })}`, [["Cookie", pre]]);
+    };
+    return { signIn };
+  }
+  it("a person who isn't the owner is refused there, gets no session and is not signed up", async () => {
+    const { signIn } = await startWithGoogle();
+    const r = await signIn("member-sub-1", "ada@example.com");
+    expect(r.status).toBe(302);
+    expect(r.headers["location"]).toBe("/?signin=owner_only");
+    expect([r.headers["set-cookie"]].flat().some((x) => String(x).startsWith("__Host-sid="))).toBe(false);
+    const files = ["orcie.db", "orcie.db-wal"].map((f) => { try { return readFileSync(join(dir, f)); } catch { return Buffer.alloc(0); } });
+    expect(files.some((f) => f.includes(Buffer.from("ada@example.com")))).toBe(false);
   });
 });
