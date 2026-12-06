@@ -167,13 +167,27 @@ export type Runner = TurnFn & { readonly decide: Decide };
 export const withDecide = (fn: TurnFn, decide: Decide): Runner => Object.assign(fn, { decide });
 
 /**
- * The environment the CLI gets: PATH, HOME, LANG, TERM and GIT_TERMINAL_PROMPT (D66), the hook's port and per-turn token, and (D46) the tunnel's base URL
+ * D71: PATH with every folder the agent can write (its storage /data, /tmp, anything relative) moved after the system folders,
+ * so a `node`, `sh` or `git` it installs there (with or without sudo) never comes before the image's own. Order kept otherwise.
+ */
+export function agentPath(path: string | undefined): string | undefined {
+  if (path === undefined) return undefined;
+  const parts = path.split(":").filter((p) => p !== "");
+  const agents = (p: string) => !p.startsWith("/") || /^\/(data|tmp|home|root|var\/tmp|dev\/shm)(\/|$)/.test(p);
+  return [...parts.filter((p) => !agents(p)), ...parts.filter(agents)].join(":");
+}
+/** The image's node, for the MCP servers the CLI starts (never looked up on PATH): the service's own. */
+export const NODE_BIN = process.execPath;
+
+/**
+ * The environment the CLI gets: PATH (agentPath), HOME, LANG, TERM and GIT_TERMINAL_PROMPT (D66), the hook's port and per-turn token, and (D46) the tunnel's base URL
  * with the turn's model key. No provider credential is ever passed on: the container has none, and any key or token in the
  * service's own environment is dropped.
  */
 export function claudeEnv(src: NodeJS.ProcessEnv, hook?: HookAccess, model?: ModelAccess): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const k of ["PATH", "HOME", "LANG", "TERM", "GIT_TERMINAL_PROMPT"]) if (src[k] !== undefined) env[k] = src[k];
+  if (env["PATH"] !== undefined) env["PATH"] = agentPath(env["PATH"]);
   if (hook) { env["AGENT_PORT"] = String(hook.port); env["ORCIE_HOOK_TOKEN"] = hook.token; }
   if (model) { env["ANTHROPIC_BASE_URL"] = `${model.root}/anthropic`; env["ANTHROPIC_API_KEY"] = model.key; }
   return env;
@@ -189,8 +203,8 @@ export function claudeArgs(input: RunInput): string[] {
   const browser = input.web === true && input.browser === true;
   const denied = [...(input.web === true ? [] : WEB_TOOLS), ...(browser ? BROWSER_DENIED : [BROWSER_SERVER])];
   const servers: Record<string, unknown> = {
-    ...(input.tools ? { orcie: { command: "node", args: [MCP_SERVER_PATH], env: { ORCIE_TOOL_URL: input.tools.url, ORCIE_TURN_TOKEN: input.tools.token } } } : {}),
-    ...(browser ? { browser: { command: "node", args: [BROWSER_PIPE_PATH] } } : {}),
+    ...(input.tools ? { orcie: { command: NODE_BIN, args: [MCP_SERVER_PATH], env: { ORCIE_TOOL_URL: input.tools.url, ORCIE_TURN_TOKEN: input.tools.token } } } : {}),
+    ...(browser ? { browser: { command: NODE_BIN, args: [BROWSER_PIPE_PATH] } } : {}),
   };
   return ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--allowedTools", [...ALLOWED_TOOLS, ...(input.web === true ? WEB_TOOLS : []), ...(browser ? [...BROWSER_TOOLS, BROWSER_HELP_TOOL] : [])].join(","),
     ...(denied.length ? ["--disallowedTools", denied.join(",")] : []), "--model", input.model,

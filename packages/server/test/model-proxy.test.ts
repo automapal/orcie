@@ -183,10 +183,13 @@ describe("D46 model tunnel, end to end", () => {
   });
   it("a turn whose CLI sends fallback-credit goes through, and the provider never sees that beta", async () => {
     const up = await fakeAnthropic(() => ({ status: 200, body: "{}" }));
-    const agent = await agentWith([{ path: "/v1/messages", headers: { "anthropic-beta": "claude-code-20250219,fallback-credit-2026-06-01" }, body: MSG() }]);
-    await turnThrough(agent.port, up.url);
-    expect(agent.got.map((g) => g.status)).toEqual([200]);
-    expect(up.seen).toHaveLength(1);
+    const agent = await agentWith([{ path: "/v1/messages", headers: { "anthropic-beta": "claude-code-20250219,fallback-credit-2026-06-01" }, body: MSG() }, { path: "/v1/messages", body: MSG() }]);
+    const audit = await turnThrough(agent.port, up.url);
+    expect(agent.got.map((g) => g.status)).toEqual([200, 200]);
+    // Each call that carried it says so in the audit (QA), and a call without it doesn't.
+    expect(audit.filter((a) => a.includes("(dropped beta fallback-credit-2026-06-01)"))).toHaveLength(1);
+    expect(audit.filter((a) => /POST \/v1\/messages 200/.test(a))).toHaveLength(2);
+    expect(up.seen).toHaveLength(2);
     expect(String(up.seen[0]!.headers["anthropic-beta"])).not.toContain("fallback-credit");
   });
   it("web search reaches the provider only in a turn with web on", async () => {

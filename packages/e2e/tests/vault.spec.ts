@@ -24,8 +24,13 @@ async function agent(r: APIRequestContext, web = true) {
   if (web) expect((await r.patch(`/api/agents/${a.id}`, { data: { web: true }, headers: { [CSRF]: csrf } })).status()).toBe(200);
   return a as { id: string; name: string; dmId: string };
 }
-async function entry(r: APIRequestContext, secret: string, url?: string, service = `svc${uniq()}`) {
-  const res = await r.post("/api/vault", { data: { service, account: "qa@example.com", secret, ...(url ? { url } : {}) }, headers: { [CSRF]: csrf } });
+/** D69: a site is required, so `url` defaults to https://login.example/; null makes a legacy entry with none (test-only route). */
+async function entry(r: APIRequestContext, secret: string, url: string | null = "https://login.example/", service = `svc${uniq()}`) {
+  if (url === null) {
+    const c = await control("POST", "/api/test/vault/legacy-entry", { service, account: "qa@example.com", secret });
+    return { res: { status: () => c.status }, body: JSON.parse(c.body), service };
+  }
+  const res = await r.post("/api/vault", { data: { service, account: "qa@example.com", secret, url }, headers: { [CSRF]: csrf } });
   return { res, body: await res.json().catch(() => undefined), service };
 }
 const grant = (r: APIRequestContext, id: string, agentIds: string[]) => r.put(`/api/vault/${id}/grants`, { data: { agentIds }, headers: { [CSRF]: csrf } });
@@ -39,7 +44,7 @@ async function turn(r: APIRequestContext, conversationId: string, n: number, tex
 async function setup(r: APIRequestContext, url: string | null = "https://login.example/signin") {
   const canary = `Canary${uniq()}${uniq()}`;
   const a = await agent(r);
-  const e = await entry(r, canary, url ?? undefined);
+  const e = await entry(r, canary, url);
   expect(e.res.status()).toBe(201);
   expect((await grant(r, e.body.id, [a.id])).status()).toBe(200);
   return { a, canary, service: e.service, id: e.body.id as string };
@@ -66,6 +71,7 @@ test.describe("vault, D37", () => {
     expect(JSON.stringify(e.body)).not.toContain(canary);
     expect(JSON.stringify(await (await request.get("/api/vault")).json())).not.toContain(canary);
     expect((await entry(request, "another-long-one", undefined, e.service)).body).toEqual({ error: "duplicate_service" });
+    expect((await request.post("/api/vault", { data: { service: `n${uniq()}`, account: "a", secret: "another-long-one" }, headers: { [CSRF]: csrf } })).status(), "D69: site_required").toBe(400);
     expect((await entry(request, "another-long-one", "http://login.example/")).res.status()).toBe(400);
     expect((await entry(request, "another-long-one", "https://user:pass@evil.example/")).res.status(), "user-info would hide the real host").toBe(400);
     expect((await request.post("/api/vault", { data: { service: `s${uniq()}`, account: "a", secret: "long-enough-1" } })).status(), "no CSRF token").toBe(403);

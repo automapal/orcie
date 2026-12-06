@@ -1030,7 +1030,7 @@ describe("the agent's browser switch (browser-flag.ts)", () => {
     const d = dir + "-browser-held";
     const ensured: string[] = [];
     let browserFor: (id: string) => boolean = () => false;
-    const containers = { useBrowser: (fn: (id: string) => boolean) => { browserFor = fn; }, useLimits: () => undefined, useProvider: () => undefined, ensure: async (id: string) => { ensured.push(id); } } as unknown as AgentContainers;
+    const containers = { useBrowser: (fn: (id: string) => boolean) => { browserFor = fn; }, useLimits: () => undefined, useProvider: () => undefined, ensure: async (id: string) => { ensured.push(id); }, egressHold: async () => true } as unknown as AgentContainers;
     const s3 = await startServer({ port: 0, dataDir: d, testLogin: true, containers, browserAvailable: false });
     const tok = readFileSync(join(d, "service-token"), "utf8").trim();
     const l = await fetch(`${s3.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tok}` }, body: JSON.stringify({ as: "owner" }) });

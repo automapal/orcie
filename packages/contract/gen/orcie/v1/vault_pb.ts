@@ -11,7 +11,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file orcie/v1/vault.proto.
  */
 export const file_orcie_v1_vault: GenFile = /*@__PURE__*/
-  fileDesc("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", [file_orcie_v1_options]);
+  fileDesc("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", [file_orcie_v1_options]);
 
 /**
  * One entry as the owner sees it. No secret, no secret length.
@@ -234,7 +234,7 @@ export const VaultListSchema: GenMessage<VaultList, {jsonType: VaultListJson}> =
   messageDesc(file_orcie_v1_vault, 1);
 
 /**
- * POST /api/vault. Closed body.
+ * POST /api/vault. Closed body. D69: the sign-in site is required (an https URL); without one, site_required.
  *
  * @generated from message orcie.v1.VaultEntryCreate
  */
@@ -255,6 +255,8 @@ export type VaultEntryCreate = Message<"orcie.v1.VaultEntryCreate"> & {
   secret: string;
 
   /**
+   * Required for a login entry (site_required, D69); a code_host entry has none.
+   *
    * @generated from field: optional string url = 4;
    */
   url?: string | undefined;
@@ -279,7 +281,7 @@ export type VaultEntryCreate = Message<"orcie.v1.VaultEntryCreate"> & {
 };
 
 /**
- * POST /api/vault. Closed body.
+ * POST /api/vault. Closed body. D69: the sign-in site is required (an https URL); without one, site_required.
  *
  * @generated from message orcie.v1.VaultEntryCreate
  */
@@ -300,6 +302,8 @@ export type VaultEntryCreateJson = {
   secret?: string;
 
   /**
+   * Required for a login entry (site_required, D69); a code_host entry has none.
+   *
    * @generated from field: optional string url = 4;
    */
   url?: string;
@@ -332,7 +336,8 @@ export const VaultEntryCreateSchema: GenMessage<VaultEntryCreate, {jsonType: Vau
 
 /**
  * PATCH /api/vault/:id. Any of the fields; a field left out is unchanged. Making a granted secret
- * shorter than 8 characters is refused with secret_too_short: remove the grants first.
+ * shorter than 8 characters is refused with secret_too_short: remove the grants first. D69: the site can be
+ * changed but not cleared ("" is refused with site_required).
  *
  * @generated from message orcie.v1.VaultEntryUpdate
  */
@@ -362,7 +367,8 @@ export type VaultEntryUpdate = Message<"orcie.v1.VaultEntryUpdate"> & {
 
 /**
  * PATCH /api/vault/:id. Any of the fields; a field left out is unchanged. Making a granted secret
- * shorter than 8 characters is refused with secret_too_short: remove the grants first.
+ * shorter than 8 characters is refused with secret_too_short: remove the grants first. D69: the site can be
+ * changed but not cleared ("" is refused with site_required).
  *
  * @generated from message orcie.v1.VaultEntryUpdate
  */
@@ -456,6 +462,7 @@ export const VaultGrantsSchema: GenMessage<VaultGrants, {jsonType: VaultGrantsJs
  * Refusals on the vault routes, as {error}.
  * - secret_too_short (400): granting a secret under 8 characters, or shortening a granted one.
  * - duplicate_service (409): another entry has this service name.
+ * - site_required (400, D69): a new entry without a sign-in site, or a change that clears it.
  * - not_found (404), bad_request (400).
  * - not_a_token (400): a code_host entry for github.com whose secret is not a GitHub token (github_pat_ or
  *   ghp_). git over https needs a token there, never the account password (D66).
@@ -484,6 +491,7 @@ export type VaultRefusal = Message<"orcie.v1.VaultRefusal"> & {
  * Refusals on the vault routes, as {error}.
  * - secret_too_short (400): granting a secret under 8 characters, or shortening a granted one.
  * - duplicate_service (409): another entry has this service name.
+ * - site_required (400, D69): a new entry without a sign-in site, or a change that clears it.
  * - not_found (404), bad_request (400).
  * - not_a_token (400): a code_host entry for github.com whose secret is not a GitHub token (github_pat_ or
  *   ghp_). git over https needs a token there, never the account password (D66).

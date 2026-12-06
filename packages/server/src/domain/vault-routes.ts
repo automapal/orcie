@@ -2,7 +2,8 @@
 import { isAgentPrefix, isCodeHost } from "@orcie/contract";
 import type { VaultEntryInput, VaultEntryPatch, VaultPrefixes } from "../adapters/sqlite-vault.js";
 
-export type Parsed<T> = { ok: true; value: T } | { ok: false };
+/** `site_required` (D69): the body is fine except that it has no sign-in site, or clears it. */
+export type Parsed<T> = { ok: true; value: T } | { ok: false; code?: "site_required" };
 
 const closed = (raw: unknown, allowed: readonly string[]): Record<string, unknown> | undefined => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
@@ -24,8 +25,10 @@ export function vaultUrlOk(v: unknown): v is string {
 const accessOk = (v: unknown): v is "read" | "write" => v === "read" || v === "write";
 
 /**
- * POST /api/vault: {service, account, secret, url?} for a login; {kind: "code_host", service, host, secret, account?, access?}
- * for a code-host token (D66): no url, and the account may be left out.
+ * POST /api/vault: {service, account, secret, url} for a login. D69: the url (the sign-in site) is required: after a vault_get the
+ * agent may reach only that host, so an entry without one could never be used. Missing or "": site_required; not an https URL:
+ * bad_request. {kind: "code_host", service, host, secret, account?, access?} for a code-host token (D66): no url, the account
+ * may be left out.
  */
 export function parseVaultCreate(raw: unknown): Parsed<VaultEntryInput> {
   const b = closed(raw, ["service", "account", "secret", "url", "kind", "host", "access"]);
@@ -37,16 +40,18 @@ export function parseVaultCreate(raw: unknown): Parsed<VaultEntryInput> {
   }
   if ((b["kind"] !== undefined && b["kind"] !== "login") || b["host"] !== undefined || b["access"] !== undefined) return { ok: false };
   if (typeof b["account"] !== "string") return { ok: false };
-  if (b["url"] !== undefined && !vaultUrlOk(b["url"])) return { ok: false };
-  return { ok: true, value: { service: b["service"], account: b["account"], secret: b["secret"], ...(b["url"] !== undefined ? { url: b["url"] as string } : {}) } };
+  if (b["url"] === undefined || b["url"] === "") return { ok: false, code: "site_required" };
+  if (!vaultUrlOk(b["url"])) return { ok: false };
+  return { ok: true, value: { service: b["service"], account: b["account"], secret: b["secret"], url: b["url"] } };
 }
 
-/** PATCH /api/vault/:id: any of {account, secret, url, access}; url "" clears it; access is for code-host entries. At least one field. */
+/** PATCH /api/vault/:id: any of {account, secret, url, access}; access is for code-host entries. At least one field. D69: url "" (clearing the site) is site_required. */
 export function parseVaultUpdate(raw: unknown): Parsed<VaultEntryPatch> {
   const b = closed(raw, ["account", "secret", "url", "access"]);
   if (!b || Object.keys(b).length === 0) return { ok: false };
   for (const k of ["account", "secret", "url"] as const) if (b[k] !== undefined && typeof b[k] !== "string") return { ok: false };
-  if (typeof b["url"] === "string" && b["url"] !== "" && !vaultUrlOk(b["url"])) return { ok: false };
+  if (b["url"] === "") return { ok: false, code: "site_required" };
+  if (typeof b["url"] === "string" && !vaultUrlOk(b["url"])) return { ok: false };
   if (b["access"] !== undefined && !accessOk(b["access"])) return { ok: false };
   const value: VaultEntryPatch = {};
   if (b["access"] !== undefined) value.access = b["access"] as "read" | "write";

@@ -25,7 +25,7 @@ VaultEntryViewAccess = Literal["read", "write"]
 VaultEntryCreateKind = Literal["login", "code_host"]
 VaultEntryCreateAccess = Literal["read", "write"]
 VaultEntryUpdateAccess = Literal["read", "write"]
-VaultRefusalError = Literal["secret_too_short", "duplicate_service", "not_found", "bad_request", "vault_unavailable", "not_a_token"]
+VaultRefusalError = Literal["secret_too_short", "duplicate_service", "site_required", "not_found", "bad_request", "vault_unavailable", "not_a_token"]
 
 RULES = {
   "orcie.v1.ConversationView": {
@@ -770,7 +770,7 @@ RULES = {
     },
     "url": {
       "kind": "string",
-      "pattern": "^(https://[^\\s/]{1,253}(/.*)?)?$"
+      "pattern": "^https://[^\\s/]{1,253}(/.*)?$"
     },
     "access": {
       "kind": "string",
@@ -800,6 +800,7 @@ RULES = {
       "allowed": [
         "secret_too_short",
         "duplicate_service",
+        "site_required",
         "not_found",
         "bad_request",
         "vault_unavailable",

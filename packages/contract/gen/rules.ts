@@ -24,7 +24,7 @@ export type VaultEntryViewAccess = "read" | "write";
 export type VaultEntryCreateKind = "login" | "code_host";
 export type VaultEntryCreateAccess = "read" | "write";
 export type VaultEntryUpdateAccess = "read" | "write";
-export type VaultRefusalError = "secret_too_short" | "duplicate_service" | "not_found" | "bad_request" | "vault_unavailable" | "not_a_token";
+export type VaultRefusalError = "secret_too_short" | "duplicate_service" | "site_required" | "not_found" | "bad_request" | "vault_unavailable" | "not_a_token";
 
 export const RULES = {
   "orcie.v1.ConversationView": {
@@ -769,7 +769,7 @@ export const RULES = {
     },
     "url": {
       "kind": "string",
-      "pattern": "^(https://[^\\s/]{1,253}(/.*)?)?$"
+      "pattern": "^https://[^\\s/]{1,253}(/.*)?$"
     },
     "access": {
       "kind": "string",
@@ -799,6 +799,7 @@ export const RULES = {
       "allowed": [
         "secret_too_short",
         "duplicate_service",
+        "site_required",
         "not_found",
         "bad_request",
         "vault_unavailable",

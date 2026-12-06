@@ -4,7 +4,7 @@
 import { spawn } from "node:child_process";
 import { lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { ALLOWED_TOOLS, VAULT_TOOL_NAMES, MCP_SERVER_PATH, withDecide, validModel, validSession, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
+import { agentPath, NODE_BIN, ALLOWED_TOOLS, VAULT_TOOL_NAMES, MCP_SERVER_PATH, withDecide, validModel, validSession, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -65,7 +65,7 @@ export function codexArgs(input: RunInput, opts: { reaper?: string | undefined; 
     // D46: the model is reached only through this turn's tunnel, with the turn's model key.
     ...c('model_provider="orcie"'),
     ...c(`model_providers.orcie={name="orcie",base_url=${tomlString(`${input.modelAccess.root}/openai/v1`)},wire_api="responses",env_key="ORCIE_MODEL_KEY"}`),
-    ...c(`mcp_servers.orcie={command="node",args=[${tomlString(opts.mcpPath ?? MCP_SERVER_PATH)}],env={${env}}}`),
+    ...c(`mcp_servers.orcie={command=${tomlString(NODE_BIN)},args=[${tomlString(opts.mcpPath ?? MCP_SERVER_PATH)}],env={${env}}}`),
     ...(input.system !== undefined ? c(`developer_instructions=${tomlString(input.system)}`) : []),
     "-m", input.model,
     // D63: the turn's images, given to the model as image input (view_image stays off).
@@ -78,6 +78,7 @@ export function codexArgs(input: RunInput, opts: { reaper?: string | undefined; 
 export function codexEnv(src: NodeJS.ProcessEnv, codexHome: string, hook?: HookAccess, model?: ModelAccess): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const k of ["PATH", "HOME", "LANG", "TERM"]) if (src[k] !== undefined) env[k] = src[k];
+  if (env["PATH"] !== undefined) env["PATH"] = agentPath(env["PATH"]);
   env["CODEX_HOME"] = codexHome;
   if (hook) { env["AGENT_PORT"] = String(hook.port); env["ORCIE_HOOK_TOKEN"] = hook.token; }
   if (model) env["ORCIE_MODEL_KEY"] = model.key;

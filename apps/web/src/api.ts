@@ -73,7 +73,7 @@ const TWO_FACTOR_CODES = ["bad_code", "not_enrolled", "already_enrolled", "2fa_k
   // People and sessions (L2.2) use the same {error: code} shape.
   "pending", "not_found", "owner_record", "bad_request",
   // The vault's refusals (contract vault.ts) are {error: code} too.
-  "secret_too_short", "duplicate_service", "vault_unavailable", "not_a_token"] as const satisfies readonly (TwoFactorRefusal | PeopleRefusal | VaultRefusal)[];
+  "secret_too_short", "duplicate_service", "site_required", "vault_unavailable", "not_a_token"] as const satisfies readonly (TwoFactorRefusal | PeopleRefusal | VaultRefusal)[];
 
 const PROFILE_FIELDS: readonly (keyof AgentProfile)[] = ["role", "description", "instructions", "skills", "startingMemory"];
 
@@ -113,6 +113,7 @@ export function normalizeAgent(a: AgentView): AgentView {
     profile: { role: str(p.role), description: str(p.description), instructions: str(p.instructions), skills: str(p.skills), startingMemory: str(p.startingMemory) },
     web: (a as { web?: unknown }).web === true,
     browser: (a as { browser?: unknown }).browser === true,
+    sudo: (a as { sudo?: unknown }).sudo === true ? true : undefined,
     org: normalizeOrg((a as { org?: unknown }).org),
     autonomy: normalizeAutonomy((a as { autonomy?: unknown }).autonomy),
     workingIn: Array.isArray(w) ? w.filter((x): x is string => typeof x === "string" && isValidId(x)) : [],
@@ -747,6 +748,13 @@ export class Api {
   async setAutonomy(agentId: string, level: AutonomyLevel): Promise<void> {
     if (level !== "off" && level !== "supervised" && level !== "autonomous") throw new Error("invalid level");
     await this.call("PUT", `/api/agents/${Api.id(agentId)}/autonomy`, { level });
+  }
+  /**
+   * D71: the owner's sudo switch for one agent. Turning it on for an agent holding password grants is refused with
+   * ApiError code `sudo_has_grants` until sent again with `confirm`.
+   */
+  async setAgentSudo(agentId: string, on: boolean, confirm = false): Promise<AgentView> {
+    return normalizeAgent(await this.call<AgentView>("PUT", `/api/agents/${Api.id(agentId)}/sudo`, confirm ? { on, confirm: true } : { on }));
   }
   /** Owner only (spec 06.2): the agent's pause, daily limits and today's usage. */
   async agentLimits(agentId: string): Promise<AgentLimitsView> {

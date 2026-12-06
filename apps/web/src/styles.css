@@ -1134,7 +1134,8 @@ a.vault-site { color: var(--accent); }
 /* Code blocks: a Copy button in the top-right corner; 44px tap target on a phone. */
 .code-block { position: relative; }
 .code-block pre { margin: 0; overflow-x: auto; }
-.code-copy { position: absolute; top: 4px; right: 4px; font-size: 12px; padding: 2px 8px; opacity: .85; }
+.code-copy { position: absolute; top: 4px; right: 4px; font-size: 12px; padding: 2px 8px; opacity: .85; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); cursor: pointer; }
+.code-copy:hover { opacity: 1; }
 @media (max-width: 600px) { .code-copy { min-height: 44px; min-width: 44px; } }
 /* The HR onboarding window: HR's chat in the middle, the agent plan in the side column (a full overlay below 900px). */
 .hire-plan { width: 400px; overflow-y: auto; background: var(--bg); }
@@ -1181,3 +1182,19 @@ a.vault-site { color: var(--accent); }
 .org-modal .modal-actions { margin-top: 4px; }
 .org-modal .modal-actions button { min-width: 88px; font-weight: 600; }
 @media (max-width: 640px) { .org-modal-backdrop, .modal-backdrop:has(.org-modal) { align-items: flex-end; padding: 0; } .org-modal { border-radius: 14px 14px 0 0; padding-bottom: max(20px, env(safe-area-inset-bottom)); } .org-modal .modal-actions button { flex: 1; min-height: 44px; } }
+
+/* @mention chip in message text (owner request): a pill in the mentioned name's own hue, like its avatar and sender name. */
+.at { display: inline-block; padding: 0 6px; border-radius: 10px; font-weight: 600; background: hsl(var(--h) 70% 92%); color: hsl(var(--h) 62% 28%); }
+@media (prefers-color-scheme: dark) { .at { background: hsl(var(--h) 40% 22%); color: hsl(var(--h) 70% 82%); } }
+.at-hue-0 { --h: 0; }
+.at-hue-1 { --h: 30; }
+.at-hue-2 { --h: 60; }
+.at-hue-3 { --h: 90; }
+.at-hue-4 { --h: 120; }
+.at-hue-5 { --h: 150; }
+.at-hue-6 { --h: 180; }
+.at-hue-7 { --h: 210; }
+.at-hue-8 { --h: 240; }
+.at-hue-9 { --h: 270; }
+.at-hue-10 { --h: 300; }
+.at-hue-11 { --h: 330; }

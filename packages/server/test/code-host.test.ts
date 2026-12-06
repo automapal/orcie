@@ -20,7 +20,7 @@ const AT = "2026-12-06T10:00:00.000Z";
 const view = (over: Partial<VaultEntryView>): VaultEntryView => ({ id: "v_aaaaaaaaaaaa", service: "gh", account: "x-access-token", grantedTo: [], short: false, createdAt: AT, updatedAt: AT,
   kind: "code_host", host: "github.com", access: "read", grantPrefixes: [], excludePrefixes: [], ...over });
 const agent = (over: Partial<AgentRow>): AgentRow => ({ id: "dev-ada", name: "dev-ada", providerId: "claude", model: "m", dmId: "dm-dev-ada", role: "worker", cpus: 1, memoryMb: 512,
-  profile: {} as AgentRow["profile"], web: false, browser: false, org: {} as AgentRow["org"], ...over });
+  profile: {} as AgentRow["profile"], web: false, browser: false, org: {} as AgentRow["org"], ...over }) as AgentRow;
 
 describe("who gets a code-host entry (D66)", () => {
   it("by id or name prefix (case-insensitive); an exclusion beats both", () => {
@@ -176,6 +176,24 @@ describe("code-host credential through the server (D66, scenario 29)", () => {
     expect(details).toEqual(expect.arrayContaining([`${dev.id} ${e.id} github.com given read`, `${intern.id} github.com refused not_granted`, `${qa.id} github.com refused not_granted`,
       "hr github.com refused hr", `${dev.id} gitlab.com refused not_granted`]));
     expect(JSON.stringify(rows)).not.toContain(TOKEN);
+  });
+
+  it("D71: an agent with sudo is refused a code-host grant, and one it got by prefix or before gives nothing", async () => {
+    const s = await ownerSession(srv.url, dir, true);
+    const e = await j(await createToken(s));
+    const dev = await hire(s, "dev-root"), old = await hire(s, "dev-old");
+    expect((await call(s, "PUT", `/api/vault/${e.id}/grants`, { agentIds: [old.id], grantPrefixes: ["dev-"] })).status).toBe(200);
+    expect((await call(s, "PUT", `/api/agents/${dev.id}/sudo`, { on: true })).status).toBe(200);
+    const g = await call(s, "PUT", `/api/vault/${e.id}/grants`, { agentIds: [old.id, dev.id], grantPrefixes: ["dev-"] });
+    expect([g.status, (await j(g)).code]).toEqual([400, "grant_sudo"]);
+    expect(await gitCredential(s, dev)).toEqual({ name: "git_credential", ok: false, out: "no credential" }); // "dev-" matches it: refused at use
+    // Turning sudo on for an agent with a code-host grant warns first, naming it; confirmed, the grant stays but gives nothing.
+    const warn = await call(s, "PUT", `/api/agents/${old.id}/sudo`, { on: true });
+    expect([warn.status, (await j(warn)).grants]).toEqual([409, ["gh-read"]]);
+    expect((await call(s, "PUT", `/api/agents/${old.id}/sudo`, { on: true, confirm: true })).status).toBe(200);
+    expect(await gitCredential(s, old)).toMatchObject({ ok: false });
+    const rows = (await j(await call(s, "GET", "/api/audit?kind=codehost.use"))).entries as any[];
+    expect(rows.map((r) => `${r.agentId} ${r.detail}`)).toContain(`${dev.id} github.com refused sudo`);
   });
 
   it("vault_list and vault_get never show or return a code-host token, even to its grantee", async () => {
