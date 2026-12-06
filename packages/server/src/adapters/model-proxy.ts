@@ -99,7 +99,7 @@ const WEB_SEARCH_TOOL = /^web_search_\d{8}$/;
  * spending, so the proxy doesn't opt in on the owner's behalf. Without it, a call at the limit fails with Anthropic's own
  * limit error. Any other unknown beta is still refused.
  */
-export const DROPPED_BETAS: readonly RegExp[] = [/^fallback-credit-\d{4}-\d{2}-\d{2}$/];
+export const DROPPED_BETAS: readonly RegExp[] = [/^fallback-credit-\d{4}-\d{2}-\d{2}$/i]; // any letter case (QA)
 const dropped = (b: string) => DROPPED_BETAS.some((r) => r.test(b));
 
 /** Every beta must be on CLIENT_BETAS or dropped (DROPPED_BETAS). Returns why not, or undefined. */

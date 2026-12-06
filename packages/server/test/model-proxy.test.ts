@@ -142,6 +142,17 @@ describe("D46 model lock (QA and lead on c6bd3de)", () => {
     const oauth = upstreamHeaders({ "anthropic-beta": "fallback-credit-2026-06-01,claude-code-20250219" }, "sk-ant-oat-x");
     expect(oauth["anthropic-beta"]).not.toContain("fallback-credit");
     expect(oauth["anthropic-beta"]).toContain("claude-code-20250219");
+    // QA's variants: letter case, spaces around commas, and a second anthropic-beta header (Node joins repeated headers into
+    // one "a, b" string; an array is never forwarded and refuses).
+    for (const v of ["claude-code-20250219,FALLBACK-CREDIT-2026-06-01", "claude-code-20250219 ,  Fallback-Credit-2026-06-01 ", "claude-code-20250219, fallback-credit-2026-06-01"]) {
+      expect(betaRefusal(v), v).toBeUndefined();
+      const h = upstreamHeaders({ "anthropic-beta": v }, "sk-ant-api-x")["anthropic-beta"];
+      expect(h, v).toBe("claude-code-20250219");
+      expect(upstreamHeaders({ "anthropic-beta": v }, "sk-ant-oat-x")["anthropic-beta"]!.toLowerCase(), v).not.toContain("fallback-credit");
+    }
+    const two = ["claude-code-20250219", "fallback-credit-2026-06-01"];
+    expect(betaRefusal(two)).toBeDefined();
+    expect(upstreamHeaders({ "anthropic-beta": two }, "sk-ant-api-x")["anthropic-beta"]).toBeUndefined();
   });
 });
 
