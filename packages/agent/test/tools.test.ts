@@ -24,6 +24,12 @@ describe("tool catalogue", () => {
     expect(entries.sort()).toEqual(TOOLS.map((t) => t.name).filter((n) => n !== "request_browser_help").sort());
     expect(ALLOWED_TOOLS).not.toContain("mcp__orcie__dm_agent");
   });
+  it("hire_agent's profile takes every profile field, with the server's limits (skills, starting memory)", () => {
+    const hire = TOOLS.find((t) => t.name === "hire_agent")!;
+    const profile = (hire.inputSchema as { properties: { profile: { properties: Record<string, { maxLength: number }> } } }).properties.profile.properties;
+    expect(Object.fromEntries(Object.entries(profile).map(([k, v]) => [k, v.maxLength])))
+      .toEqual({ role: 60, description: 200, instructions: 4000, skills: 300, startingMemory: 4000 });
+  });
   it("is passed to the CLI as an mcp config with the per-turn token", () => {
     const args = claudeArgs({ prompt: "p", model: "m", tools: { url: "http://127.0.0.1:7000/tool", token: "turn-tok" } });
     const cfg = JSON.parse(args[args.indexOf("--mcp-config") + 1]!);

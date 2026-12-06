@@ -1328,6 +1328,50 @@ describe("idle wake (QA rules 1-5)", () => {
     expect(wakes(dm(ada))).toHaveLength(0);
   });
 
+  it("QA: still_working is refused outside the agent's own owner DM, and for minutes outside 5-120 or not whole", async () => {
+    const { ada, room } = world();
+    script = () => ({ text: "ok", tools: [], after: [["still_working", { minutes: 10 }]] });
+    owner(room.id, "@Ada go"); await router.idle();
+    for (const m of [4, 121, 7.5, "10"]) {
+      script = () => ({ text: "ok", tools: [], after: [["still_working", { minutes: m }]] });
+      owner(dm(ada), `try ${String(m)}`); await router.idle();
+    }
+    expect(toolOut).toHaveLength(5);
+    expect(toolOut[0]).toMatch(/^still_working:refused:only in your direct message/);
+    for (const o of toolOut.slice(1)) expect(o).toMatch(/^still_working:refused:minutes must be a whole number from 5 to 120/);
+    n += 8000; router.tick(); await router.idle();
+    expect(wakes(dm(ada))).toHaveLength(0);
+    expect(wakes(room.id)).toHaveLength(0);
+  });
+
+  it("QA: at most 48 wakes a day even when the owner answers between them; one notice, and the next UTC day wakes again", async () => {
+    const { ada } = world();
+    script = () => ({ text: "Still running.", tools: [["still_working", { minutes: 5 }]] });
+    const all = () => store.messages(dm(ada), { limit: 1000 }) ?? [];
+    const capNotices = () => all().filter((m) => m.text.includes("the most it can today"));
+    const wakeCount = () => all().filter((m) => m.senderId === "wake").length;
+    for (let round = 0; round < 17; round++) {
+      owner(dm(ada), `round ${round}`); await router.idle();
+      for (let i = 0; i < 3; i++) { n += 400; router.tick(); await router.idle(); }
+    }
+    expect(wakeCount()).toBe(48); // 16 rounds of 3; the 17th round wakes nothing
+    expect(capNotices()).toHaveLength(1);
+    expect(audit.recent(500).filter((e) => e.kind === "agent.wake")).toHaveLength(48);
+    // Past midnight UTC the day count starts again (the in-a-row count was reset by the owner's last message).
+    n = 13 * 3600 + 60; owner(dm(ada), "new day"); await router.idle();
+    n += 400; router.tick(); await router.idle();
+    expect(wakeCount()).toBe(49);
+  });
+
+  it("QA: no wake while the DM is near its loop limit (the wake would only end in the paused notice)", async () => {
+    const { ada } = world();
+    script = () => ({ text: "Still running.", tools: [["still_working", { minutes: 10 }]] });
+    owner(dm(ada), "go"); await router.idle();
+    for (let i = 0; i < LOOP_LIMITS["owner-dm"]; i++) store.append({ conversationId: dm(ada), senderId: ada.id, senderName: "Ada", senderRole: "agent", text: `note ${i}` });
+    n += 700; router.tick(); await router.idle();
+    expect(wakes(dm(ada))).toHaveLength(0);
+  });
+
   it("a real owner message before the delay cancels the pending wake", async () => {
     const { ada } = world();
     script = () => ({ text: "Still running, will report when done.", tools: [["still_working", { minutes: 10 }]] });
