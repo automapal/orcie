@@ -100,6 +100,9 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   const [location, setLocation] = useState(() => parseLocation(window.location.pathname));
   const [, bump] = useState(0);
   const [panel, setPanel] = useState<"none" | "room" | "profile" | "hire">("none");
+  // The plan window can step aside for HR's chat (on a phone it covers the screen) and come back with its draft intact.
+  const [planHidden, setPlanHidden] = useState(false);
+  useEffect(() => { if (panel !== "hire") setPlanHidden(false); }, [panel]);
   // Two-factor set-up the owner chose opens as a page in the app, sidebar and all; only a required one takes the whole screen.
   // Two-factor set-up is a page with its own address (/settings/two-factor). Once the recovery codes are on screen, `codesUp`
   // keeps that page mounted (covering the window) whatever the address does next, until the owner presses Continue.
@@ -541,26 +544,41 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
     openById(hr.dmId);
     setPanel("hire");
   }
-  // HR's proposed plan (propose_plan): the live event, or the latest one read when the window opens (after a reload).
+  // HR's proposed plan (propose_plan): the live event, or the latest one read from the server. It is read when the window
+  // opens (after a reload), and in HR's chat each time HR writes, so a plan whose live event was missed (the stream was
+  // reconnecting) still arrives. The first plan read in this page is the baseline: one HR made before then doesn't open the
+  // window by itself.
   const [readPlan, setReadPlan] = useState<HirePlanView | undefined>(undefined);
+  const planBaseline = useRef<string | undefined>(undefined);
+  const hrReplies = hrDmId ? (state.messages[hrDmId] ?? []).filter((m) => m.senderRole === "agent").length : 0;
+  const inHrChat = selectedId !== undefined && selectedId === hrDmId;
   useEffect(() => {
-    if (panel !== "hire" || !hrDmId || !isOwner) return;
+    if ((panel !== "hire" && !inHrChat) || !hrDmId || !isOwner) return;
     let live = true;
-    api.hirePlan(hrDmId).then((p) => { if (live) setReadPlan(p); }, () => undefined);
+    api.hirePlan(hrDmId).then((p) => {
+      if (!live) return;
+      if (planBaseline.current === undefined) planBaseline.current = p?.at ?? "";
+      setReadPlan(p);
+    }, () => undefined);
     return () => { live = false; };
-  }, [panel, hrDmId, isOwner, api]);
+  }, [panel, inHrChat, hrReplies, hrDmId, isOwner, api]);
   const livePlan = hrDmId ? state.hirePlans?.[hrDmId] : undefined;
-  const hirePlan = livePlan && (!readPlan || Date.parse(livePlan.at) >= Date.parse(readPlan.at)) ? livePlan : readPlan;
+  // A plan the owner already sent to HR doesn't fill the window again (the server keeps HR's last plan until a restart).
+  const [sentPlanAt, setSentPlanAt] = useState<string | undefined>(undefined);
+  const newest = livePlan && (!readPlan || Date.parse(livePlan.at) >= Date.parse(readPlan.at)) ? livePlan : readPlan;
+  const hirePlan = newest && (!sentPlanAt || Date.parse(newest.at) > Date.parse(sentPlanAt)) ? newest : undefined;
   // A new plan from HR while the owner is in HR's chat opens the plan beside it (once per plan; closing it keeps it closed).
   const shownPlan = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!livePlan || shownPlan.current === livePlan.at) return;
-    shownPlan.current = livePlan.at;
-    if (selectedId === hrDmId && panel === "none") setPanel("hire");
-  }, [livePlan, selectedId, hrDmId, panel]);
+    if (!hirePlan || shownPlan.current === hirePlan.at || planBaseline.current === hirePlan.at) return;
+    shownPlan.current = hirePlan.at;
+    if (inHrChat && panel === "none") setPanel("hire");
+    else if (inHrChat && panel === "hire") setPlanHidden(false);
+  }, [hirePlan, inHrChat, panel]);
   async function sendPlan(text: string) {
     const hr = allAgents.find((a) => agentRole(a) === "hr");
     if (!hr) return;
+    if (hirePlan) setSentPlanAt(hirePlan.at);
     await sendMessage(api, outbox.current, hr.dmId, text, undefined, undefined);
     bump((n) => n + 1);
     if (outbox.current.isFrozen()) goSignedOut();
@@ -880,13 +898,18 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
               emptyText={selected.kind === "room" ? (roomMembers && roomMembers.length === 0
                 ? `No agents in #${selected.title} yet. Use + Add agents at the top to bring some in; then a message that names no agent goes to all of them, and @name asks just one.`
                 : `This is the start of #${selected.title}. A message that names no agent goes to every agent here; start with @name to ask just one.`) : `This is the start of your direct message with ${openAgent?.name ?? selected.title}. Say hello to get started.`} />
+            {panel === "hire" && planHidden && selected.id === hrDmId ? (
+              <div className="plan-bar" data-testid="plan-bar"><span>{hirePlan ? "HR's agent plan is ready." : "Your agent plan is open."}</span>
+                <button type="button" className="primary" data-testid="plan-open" onClick={() => setPlanHidden(false)}>Open the plan</button></div>
+            ) : null}
             {workingAgents.length > 0 ? <ActivityRow working={workingAgents} /> : <TypingIndicator agentIds={typingNow} names={agentNames} />}
             <MessageBox onSend={(t, ids) => void send(t, undefined, ids)}
               onUpload={filesOk && isOwner ? (f) => api.uploadFile(selected.id, f, f.name) : undefined} mentionables={mentionables} draftKey={selected.id} disabled={(selected as { archived?: boolean }).archived === true} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={(selected as { archived?: boolean }).archived ? "This room is archived" : `Message ${selected.kind === "room" ? "#" : ""}${selected.title}`} />
           </>
         ) : null}
       </main>
-      {panel === "hire" ? <aside className="thread hire-plan" data-testid="hire-plan" aria-label="Agent plan"><HireForm side agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name }))} takenNames={allAgents.map((a) => a.name)}
+      {panel === "hire" ? <aside className="thread hire-plan" data-testid="hire-plan" aria-label="Agent plan" hidden={planHidden}>
+        <div className="hire-plan-top"><button type="button" className="link" data-testid="plan-back" onClick={() => setPlanHidden(true)}>‹ Back to the chat</button></div><HireForm side agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name }))} takenNames={allAgents.map((a) => a.name)}
           loadProviders={() => api.modelsByProvider()} onOpenSettings={() => openPage("settings")}
           proposal={hirePlan} onDone={(t) => void sendPlan(t)} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} /></aside> : null}
       {panel === "none" && selected && thread && messages.find((x) => x.seq === thread.seq) ? (

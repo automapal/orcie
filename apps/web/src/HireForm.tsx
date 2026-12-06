@@ -89,7 +89,6 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
       ...(p.purpose !== undefined ? { purpose: p.purpose } : {}), ...(p.team !== undefined ? { team: p.team } : {}),
       ...(manager !== undefined ? { managerName: manager } : {}), ...(p.size !== undefined ? { size: p.size } : {}),
       ...(p.skills !== undefined ? { skills: p.skills } : {}), ...(p.startingMemory !== undefined ? { startingMemory: p.startingMemory } : {}),
-      ...(p.notes !== undefined ? { notes: p.notes } : {}),
     }));
     if (p.providerId !== undefined || p.model !== undefined) setWantAi({ providerId: p.providerId, model: p.model });
   }, [proposal, applied, agents]);
@@ -119,6 +118,7 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
         ? "Fill in the plan and send it to HR, in the chat beside it. HR asks about anything missing, then hires. You can also just tell HR what you need in the chat."
         : "HR does the hiring. Fill this in and HR gets a clear request: you'll see it in HR's message box to check before you send it."}</p>
       {proposal ? <p className="notice" role="status" data-testid="hire-plan-from-hr">HR filled this in at {clock(proposal.at)}. Change anything before you send it.</p> : null}
+      {proposal?.plan.notes ? <div className="hire-plan-note" data-testid="hire-plan-note"><span className="label-text">HR's note</span><p>{proposal.plan.notes}</p></div> : null}
       {proposal?.tainted ? <p className="notice warn" role="status" data-testid="hire-plan-tainted">HR wrote this plan after reading something from outside (a web page, a file or someone else's message). Check every field, especially the starting memory, before you send it.</p> : null}
       <label><span className="label-text">Name <span className="req">(required)</span></span>
         <input data-testid="hire-name" value={d.name} maxLength={LIMITS.name} autoComplete="off" placeholder="e.g. Ada" aria-invalid={nameBad || taken} onChange={(e) => set("name", e.target.value)} />
