@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { TrafficCap } from "../../relay/src/cap.js";
 import type { Lookups } from "../../relay/src/lookup.js";
-import { CLOUD_BODY_MAX, createRelay, HEADERS_MS, PRE_SESSION_STREAMS_PER_IP, type Relay } from "../../relay/src/relay.js";
+import { CLOUD_BODY_MAX, CLOUD_STREAMS_PER_IP, createRelay, HEADERS_MS, type Relay } from "../../relay/src/relay.js";
 import { createGoogleClient } from "../src/google.js";
 import { Names, SIGN_CLAIM } from "../src/names.js";
 import { Registry } from "../src/registry.js";
@@ -193,8 +193,17 @@ describe("D74: the cloud's own host through the relay", () => {
     const t = await boot();
     const big = await visit(t, HOST, "/api/v1/names", { method: "POST", headers: { "content-length": String(CLOUD_BODY_MAX + 1) } });
     expect([big.status, big.headers["x-orcie-relay-error"]]).toEqual([413, "too_large"]);
-    const streamed = await visit(t, HOST, "/api/v1/keys/lists", { method: "PUT", headers: { "transfer-encoding": "chunked" }, body: Buffer.alloc(CLOUD_BODY_MAX * 3, 97) });
-    expect([0, 413]).toContain(streamed.status);
+    // Streamed past the cap with no length declared: the visitor gets a 413 page, not a reset connection.
+    const streamed = await new Promise<string>((res) => {
+      const sock = connect(t.port, "127.0.0.1", () => {
+        sock.write(`PUT /api/v1/keys/lists HTTP/1.1\r\nhost: ${HOST}\r\ntransfer-encoding: chunked\r\n\r\n`);
+        const chunk = Buffer.alloc(64 * 1024, 97);
+        for (let i = 0; i < 5; i++) sock.write(`${chunk.length.toString(16)}\r\n${chunk.toString()}\r\n`);
+      });
+      let b = ""; sock.on("data", (d) => { b += d; }); sock.on("close", () => res(b)); sock.on("error", () => res(b));
+    });
+    expect(streamed).toMatch(/^HTTP\/1.1 413 /);
+    expect(streamed).toContain("x-orcie-relay-error: too_large");
     expect(t.relay.server.headersTimeout).toBe(HEADERS_MS);
   });
 
@@ -225,15 +234,15 @@ describe("D74: the cloud's own host through the relay", () => {
     expect([r.status, r.headers["x-orcie-relay-error"]]).toEqual([503, "cloud_unreachable"]);
   });
 
-  it(`at most ${PRE_SESSION_STREAMS_PER_IP} requests open at once from one address`, async () => {
+  it(`at most ${CLOUD_STREAMS_PER_IP} requests open at once from one address`, async () => {
     const t = await boot();
     // Requests whose bodies never finish stay open at the cloud.
-    const socks = Array.from({ length: PRE_SESSION_STREAMS_PER_IP }, () => connect(t.port, "127.0.0.1", function (this: ReturnType<typeof connect>) {
+    const socks = Array.from({ length: CLOUD_STREAMS_PER_IP }, () => connect(t.port, "127.0.0.1", function (this: ReturnType<typeof connect>) {
       this.write(`POST /api/v1/names HTTP/1.1\r\nhost: ${HOST}\r\ncontent-length: 100\r\n\r\n{`);
     }));
     closers.push(() => { for (const s of socks) s.destroy(); });
     const until = async (f: () => boolean) => { const s = Date.now(); while (!f()) { if (Date.now() - s > 3000) throw new Error("timed out"); await new Promise((r) => setTimeout(r, 10)); } };
-    await until(() => t.seen.length === PRE_SESSION_STREAMS_PER_IP);
+    await until(() => t.seen.length === CLOUD_STREAMS_PER_IP);
     const r = await visit(t, HOST, "/");
     expect([r.status, r.headers["x-orcie-relay-error"]]).toEqual([429, "rate_limited"]);
     expect((await visit(t, HOST, "/", { from: "::1" })).status).toBe(200);

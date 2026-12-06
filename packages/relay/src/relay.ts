@@ -57,6 +57,8 @@ const plainAddress = (ip: string) => (/^::ffff:\d+\.\d+\.\d+\.\d+$/i.test(ip) ? 
 const RELAY_OWN = ["orcie-client-ip", "orcie-auth", "orcie-relay-iat", "orcie-relay-signature"];
 /** The relay's signed name lookup at the cloud: never reachable through the cloud's own host. */
 const LOOKUP_PATH = /^\/api\/v1\/names\/[^/]+\/?$/;
+/** Requests to the cloud's own host from one address, open at once; more are refused (429). */
+export const CLOUD_STREAMS_PER_IP = 16;
 /** The cloud's own bodies are small (its own cap is 256 KB); a request for its host is cut past this. */
 export const CLOUD_BODY_MAX = 256 * 1024;
 /** One request for the cloud's own host, start to finish. */
@@ -109,6 +111,7 @@ export function createRelay(o: RelayOptions): Relay {
   // Per-address counters of things still open: requests not yet known to be a session's, and unfinished tunnel handshakes.
   const preOpen = new Map<string, number>();
   const shakes = new Map<string, number>();
+  const cloudOpen = new Map<string, number>();
   const bump = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) ?? 0) + 1);
   const drop = (m: Map<string, number>, k: string) => { const n = (m.get(k) ?? 0) - 1; if (n > 0) m.set(k, n); else m.delete(k); };
   const page = (res: ServerResponse, code: RelayError) => { const p = errorPage(code); if (!res.headersSent) res.writeHead(p.status, p.headers); res.end(p.body); };
@@ -170,11 +173,12 @@ export function createRelay(o: RelayOptions): Relay {
     if (LOOKUP_PATH.test(path)) return refuse("not_found");
     const declared = Number(req.headers["content-length"] ?? 0);
     if (!Number.isFinite(declared) || declared > CLOUD_BODY_MAX) return refuse("too_large");
-    // The same bound on requests open at once from one address as for a name before its session is known.
-    if ((preOpen.get(ip) ?? 0) >= PRE_SESSION_STREAMS_PER_IP) return refuse("rate_limited");
-    bump(preOpen, ip);
+    // Requests open at once from one address to the cloud: their own count, apart from names' streams (a page's parallel loads
+    // there never eat into a visitor's budget at an instance, nor the other way round).
+    if ((cloudOpen.get(ip) ?? 0) >= CLOUD_STREAMS_PER_IP) return refuse("rate_limited");
+    bump(cloudOpen, ip);
     let open = true;
-    const settle = () => { if (open) { open = false; drop(preOpen, ip); } };
+    const settle = () => { if (open) { open = false; drop(cloudOpen, ip); } };
     const headers = pass(req.headers);
     for (const k of Object.keys(headers)) if (CLAIMED_ADDRESS.includes(k) || RELAY_OWN.includes(k)) delete headers[k];
     headers["host"] = api.host;
