@@ -62,7 +62,8 @@ describe("C0: Google through the cloud", () => {
 
   it("refuses an assertion that fails a check, with an audit row and no session; never falls back", async () => {
     await boot(); await register();
-    for (const over of [{ aud: "inst_other" }, { purpose: "link" }, { nonce: "x".repeat(32) }, { exp: String(Math.floor(now / 1000) + 600) }]) {
+    const overs: Array<Record<string, string>> = [{ aud: "inst_other" }, { purpose: "link" }, { nonce: "x".repeat(32) }, { exp: String(Math.floor(now / 1000) + 600) }];
+    for (const over of overs) {
       const s = await start();
       const r = await get(await authorize(s.state, "pairwise-eve", "eve@example.com", over), s.pre);
       expect(r.headers.get("location"), JSON.stringify(over)).toBe("/?signin=failed");
