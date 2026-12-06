@@ -73,6 +73,7 @@ fi
 tools/test-check-pass-lines.sh || fail "the pass-line check's own tests failed"
 tools/test-check-content.sh || fail "the content check's own tests failed"
 tools/test-ci-ledger.sh || fail "the CI ledger's own tests failed"
+tools/test-check-vm-units.sh || fail "the VM unit check or its tests failed"
 
 if [ "${ORCIE_CI_E2E:-0}" = "1" ]; then
   (cd packages/e2e && ORCIE_E2E_STRICT=1 ORCIE_E2E_ALLOW_SKIP=containers,browser npx playwright test)
