@@ -57,7 +57,7 @@ export function raw(method: string, path: string, headers: Record<string, string
       },
     );
     req.on("error", reject);
-    req.setTimeout(5000, () => req.destroy(new Error("timeout")));
+    req.setTimeout(20_000, () => req.destroy(new Error("timeout"))); // a deadline for a loaded machine, not a speed claim
     if (body) req.write(body);
     req.end();
   });

@@ -9,7 +9,11 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   retries: 0,
-  timeout: 30_000,
+  timeout: 60_000,
+  // QA, lead's ask: the 5 s default for expect and expect.poll failed four different specs only when another CI run shared the
+  // machine (each passes alone). These are deadlines, not speeds: a passing check returns as soon as it holds. A spec that
+  // claims a speed sets its own timeout.
+  expect: { timeout: 15_000 },
   reporter: [["list"]],
   use: { baseURL: `http://127.0.0.1:${port}`, trace: "retain-on-failure" },
   webServer: {
