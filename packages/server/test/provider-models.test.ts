@@ -30,6 +30,19 @@ describe("provider models (unit)", () => {
     expect(crossProviderModels(agents, LISTS)).toEqual([{ agentId: "a", from: "gpt-a", to: "sonnet" }, { agentId: "d", from: "opus", to: "gpt-a" }]);
     expect(crossProviderModels(agents.map((a) => ({ ...a })), {})).toEqual([]);
   });
+
+  it("an agent on a retired model moves to its provider's default; one the owner chose outside every list stays", () => {
+    const lists = { ...LISTS, openai: { name: "OpenAI", models: ["gpt-new"], retired: ["gpt-old"] } };
+    const agents = [{ id: "o", providerId: "openai", model: "gpt-old" }, { id: "p", providerId: "openai", model: "gpt-new" }, { id: "q", providerId: "openai", model: "gpt-custom" }];
+    expect(crossProviderModels(agents, lists)).toEqual([{ agentId: "o", from: "gpt-old", to: "gpt-new", retired: true }]);
+  });
+
+  it("the shipped OpenAI list no longer offers gpt-5.5 and retires it (refused for Codex on a ChatGPT login)", async () => {
+    const { PROVIDERS } = await import("@orcie/contract");
+    expect(PROVIDERS["openai"]!.models).not.toContain("gpt-5.5");
+    expect(PROVIDERS["openai"]!.retired).toEqual(expect.arrayContaining(["gpt-5.5", "gpt-6-sol"]));
+    expect(PROVIDERS["openai"]!.models[0]).toBe("gpt-6-luna");
+  });
 });
 
 let dir = ""; let srv: RunningServer | undefined;

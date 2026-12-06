@@ -30,7 +30,7 @@ export const CODEX_EXEC_TOOL = "mcp__orcie__exec";
 export const CODEX_ALLOWED_TOOLS: readonly string[] = [...ALLOWED_TOOLS.filter((t) => t.startsWith("mcp__orcie__") && !VAULT_TOOL_NAMES.includes(t)), CODEX_EXEC_TOOL];
 export const codexToolAllowed = (tool: string, _web = false, _browser = false) => CODEX_ALLOWED_TOOLS.includes(tool);
 /** P1 starts with this model only: every other current model is code-mode-only, which needs its own review. */
-export const CODEX_MODELS: readonly string[] = ["gpt-5.5"];
+export const CODEX_MODELS: readonly string[] = ["gpt-6-luna", "gpt-5.6-luna"];
 
 /**
  * A TOML basic string. JSON's escapes are TOML's, except that TOML also refuses a raw DEL and has no lone surrogates: DEL

@@ -41,17 +41,17 @@ describe("hiring a Codex agent (P1)", () => {
     it(`${label}: refused with provider_not_signed_in; no agent, no container, never the Claude image`, async () => {
       const { hire, models, runtime } = await server(o);
       expect((await models()).find((p) => p.id === "openai")).toMatchObject({ signedIn: false });
-      const r = await hire({ name: "Cody", providerId: "openai", model: "gpt-5.5" });
+      const r = await hire({ name: "Cody", providerId: "openai", model: "gpt-6-luna" });
       expect(r.status).toBe(400);
       expect(await r.json()).toMatchObject({ code: "provider_not_signed_in" });
       await settle();
       expect([...runtime.specs.values()].filter((sp) => sp.agentId !== "hr").map((sp) => sp.image)).toEqual([]);
     });
   }
-  it("signed in with its image: hired on gpt-5.5, in the Codex image", async () => {
+  it("signed in with its image: hired on gpt-6-luna, in the Codex image", async () => {
     const { hire, models, runtime } = await server({ signedIn: true, image: true });
     expect((await models()).find((p) => p.id === "openai")).toMatchObject({ signedIn: true });
-    const r = await hire({ name: "Cody", providerId: "openai", model: "gpt-5.5" });
+    const r = await hire({ name: "Cody", providerId: "openai", model: "gpt-6-luna" });
     expect(r.status).toBe(201);
     const id = ((await r.json()) as { id: string }).id;
     await settle();

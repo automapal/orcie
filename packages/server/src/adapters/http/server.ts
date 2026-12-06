@@ -2275,8 +2275,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const a = store.agent(r.agentId);
     if (!a) continue;
     store.setResources(a.id, { cpus: a.cpus, memoryMb: a.memoryMb, model: r.to });
-    audit.record({ kind: "agent.model_reset", agentId: a.id, detail: `${r.from} -> ${r.to}: not a ${PROVIDERS[a.providerId]?.name ?? a.providerId} model` }, clock.now());
-    store.append({ conversationId: a.dmId, senderId: "system", senderName: "System", senderRole: "system", text: `${a.name}'s model "${r.from}" belongs to another provider, so it now uses ${PROVIDERS[a.providerId]?.name ?? a.providerId}'s default model, ${r.to}. You can pick another of its models in Resources.` });
+    audit.record({ kind: "agent.model_reset", agentId: a.id, detail: `${r.from} -> ${r.to}: ${r.retired ? "retired" : `not a ${PROVIDERS[a.providerId]?.name ?? a.providerId} model`}` }, clock.now());
+    store.append({ conversationId: a.dmId, senderId: "system", senderName: "System", senderRole: "system", text: r.retired ? `${a.name}'s model "${r.from}" is no longer accepted by ${PROVIDERS[a.providerId]?.name ?? a.providerId}, so it now uses ${r.to}. You can pick another of its models in Resources.` : `${a.name}'s model "${r.from}" belongs to another provider, so it now uses ${PROVIDERS[a.providerId]?.name ?? a.providerId}'s default model, ${r.to}. You can pick another of its models in Resources.` });
   }
 
   // The owner's live view of an agent's browser (B3): a WebSocket relaying raw RFB to the sidecar's VNC socket over

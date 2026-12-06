@@ -25,6 +25,8 @@ export interface ProviderInfo {
   readonly name: string;
   /** Built into this release; the first is the default. */
   readonly models: readonly string[];
+  /** Models this provider used to offer and now refuses; agents still on one move to the default at start-up. */
+  readonly retired?: readonly string[];
 }
 
 /**
@@ -33,7 +35,9 @@ export interface ProviderInfo {
  */
 export const PROVIDERS: Readonly<Record<string, ProviderInfo>> = {
   claude: { name: "Claude", models: ["sonnet", "opus", "haiku"] },
-  openai: { name: "OpenAI", models: ["gpt-5.5"] },
+  // gpt-5.5 is refused for Codex on a ChatGPT login; the ChatGPT /codex/models list for the owner offers gpt-6-luna and
+  // gpt-5.6-luna (not gpt-6-sol, the CLI default). Next: read that list per account.
+  openai: { name: "OpenAI", models: ["gpt-6-luna", "gpt-5.6-luna"], retired: ["gpt-5.5", "gpt-6-sol"] },
 };
 
 export const defaultModel = (providerId: string): string | undefined => PROVIDERS[providerId]?.models[0];
