@@ -205,12 +205,29 @@ export class Names {
    * `GET /api/v1/names/{name}` for the relay. Signed by the relay's pinned key; every failure is the same bare 404 (so a probe
    * learns nothing), and with no relay key configured the route is closed.
    */
-  lookup(name: string, iatHeader: unknown, sigHeader: unknown): Reply {
+  /** How many Ed25519 verifies the lookup path has done (tests check that junk is refused before this). */
+  verifyCalls = 0;
+
+  /**
+   * What a lookup request's relay headers amount to. `none`: not a relay request (key unset, a header missing, or not a name that
+   * could exist) and gets the bare 404. `bad`: it claims to be the relay but fails (malformed, stale or future `iat`, wrong
+   * signature) and gets 401 `relay_auth`: only the relay can send a valid signature, so that tells a stranger nothing about
+   * names, and the relay can tell a wrong key or clock from a name that is gone. Cheap tests run before the signature check.
+   */
+  relayCheck(name: string, iatHeader: unknown, sigHeader: unknown): "ok" | "bad" | "none" {
     const key = this.o.relayPublic;
-    if (!key || checkName(name) !== "ok" || typeof iatHeader !== "string" || !/^\d{1,12}$/.test(iatHeader) || typeof sigHeader !== "string" || !B64U.test(sigHeader)) return NOT_FOUND;
-    if (Math.abs(this.nowS() - Number(iatHeader)) > SKEW_S) return NOT_FOUND;
+    if (!key || iatHeader === undefined || sigHeader === undefined || checkName(name) !== "ok") return "none";
+    if (typeof iatHeader !== "string" || !/^\d{1,12}$/.test(iatHeader) || typeof sigHeader !== "string" || sigHeader.length !== 86 || !B64U.test(sigHeader)) return "bad";
+    if (Math.abs(this.nowS() - Number(iatHeader)) > SKEW_S) return "bad";
     const sig = Buffer.from(sigHeader, "base64url");
-    if (sig.length !== 64 || !verify(null, Buffer.from(`${SIGN_LOOKUP}${name}\n${iatHeader}`), key, sig)) return NOT_FOUND;
+    if (sig.length !== 64) return "bad";
+    this.verifyCalls++;
+    return verify(null, Buffer.from(`${SIGN_LOOKUP}${name}\n${iatHeader}`), key, sig) ? "ok" : "bad";
+  }
+
+  lookup(name: string, iatHeader: unknown, sigHeader: unknown, checked = this.relayCheck(name, iatHeader, sigHeader)): Reply {
+    if (checked === "bad") return reply(401, { error: "relay_auth" });
+    if (checked !== "ok") return NOT_FOUND;
     const row = this.db.prepare("SELECT instance_id FROM names WHERE name = ?").get(name) as { instance_id: string } | undefined;
     const inst = row ? this.o.registry.instanceAny(row.instance_id) : undefined;
     if (!row || !inst) return NOT_FOUND;

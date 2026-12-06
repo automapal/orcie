@@ -16,6 +16,8 @@ export interface CloudServerOptions {
   readonly ratePerMinute?: number;
   /** Uploads per client address per minute: its own, tighter bucket, so strangers can't push out the Mac's daily run. */
   readonly uploadsPerMinute?: number;
+  /** Lookups signed by the relay (checked first) use their own bucket, so strangers can't spend it and the relay's own checks aren't throttled by them. */
+  readonly relayPerMinute?: number;
 }
 
 const MAX_BODY = 256 * 1024;
@@ -50,6 +52,7 @@ function limiter(perMinute: number, nowMs: () => number): (ip: string) => number
 export function createCloudServer(o: CloudServerOptions): { server: Server; bytesOut(): number } {
   const nowMs = o.nowMs ?? Date.now;
   const limit = limiter(o.ratePerMinute ?? 60, nowMs);
+  const limitRelay = limiter(o.relayPerMinute ?? 600, nowMs);
   const limitUpload = limiter(o.uploadsPerMinute ?? 10, nowMs);
   let bytesOut = 0;
 
@@ -81,10 +84,10 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
       const url = new URL(req.url ?? "/", "http://cloud.invalid");
       const path = url.pathname;
       const m = req.method ?? "GET";
-      // The relay's lookups come from one address for every name; they are signed (checked in Names.lookup), so they skip the
-      // per-address limit rather than starve each other.
-      const relayLookup = m === "GET" && path.startsWith("/api/v1/names/") && req.headers["orcie-relay-signature"] !== undefined;
-      const wait = relayLookup ? 0 : (path === "/api/v1/keys/lists" && m === "PUT" ? limitUpload : limit)(clientAddress(req));
+      const lk = /^\/api\/v1\/names\/([a-z0-9-]{1,64})$/.exec(path);
+      const relayCheck = o.names && lk && m === "GET" ? o.names.relayCheck(lk[1]!, req.headers["orcie-relay-iat"], req.headers["orcie-relay-signature"]) : "none";
+      const fromRelay = relayCheck === "ok";
+      const wait = fromRelay ? limitRelay("relay") : (path === "/api/v1/keys/lists" && m === "PUT" ? limitUpload : limit)(clientAddress(req));
       if (wait > 0) return json(res, 429, { error: "rate_limited" }, { "retry-after": String(wait) });
       const nowS = Math.floor(nowMs() / 1000);
 
@@ -150,7 +153,7 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
       const look = /^\/api\/v1\/names\/([a-z0-9-]{1,64})$/.exec(path);
       if (nm && look) {
         if (m !== "GET") return json(res, 405, { error: "method" });
-        const r = nm.lookup(look[1]!, req.headers["orcie-relay-iat"], req.headers["orcie-relay-signature"]);
+        const r = nm.lookup(look[1]!, req.headers["orcie-relay-iat"], req.headers["orcie-relay-signature"], relayCheck);
         return json(res, r.status, r.body);
       }
       return json(res, 404, { error: "not_found" });

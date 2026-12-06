@@ -232,6 +232,8 @@ labels are `orcie-c0-register\n`, `orcie-c0-exchange\n`, `orcie-c1-claim\n`, `or
 - At most 3 pending claims per instance and 5,000 in all (`429 rate_limited`); a claim lapses after 10 minutes (`410`).
 - Availability is checked at claim and again at approval (another instance may have taken or been given the name meanwhile). A rename or release puts the old name on hold for 30 days; the same instance may reclaim it. `name_changed: true` is returned once, on the first `/complete` after the change.
 - The lookup route is closed (always 404) unless a relay public key is configured (`ORCIE_CLOUD_RELAY_PUBLIC` or `_FILE`, raw Ed25519 base64url, never fetched).
+- Lookup failures: a lookup that carries relay headers but fails (malformed, `iat` more than 30 s off, wrong signature) gets `401 {error:"relay_auth"}`, so the relay can tell a wrong key or clock from a name that is gone and log it instead of closing every tunnel. An unknown name, an invalid name, missing headers, or no relay key configured stay the bare 404. Cheap checks (header format, signature length, `iat` window, name rules) run before the Ed25519 verify.
+- Rate limit: the relay signature is verified before any limit is applied. A valid one counts against the relay's own bucket (600 a minute); everything else, forged headers included, stays on the per-address limit (60 a minute).
 - `/approve` calls `Names.pending(request_id)` to show the address and `Names.approve(request_id, owner)` / `deny` after Google sign-in; until that step exists nothing calls them, so no name can be approved.
 
 ### C1 on the instance (built)
