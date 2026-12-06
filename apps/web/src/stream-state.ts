@@ -3,6 +3,8 @@ import type { AgentBrowserStatus } from "./contract";
 import { endReason } from "./activity-reason";
 import { normalizePauseEvent } from "./pause-state";
 import { normalizeBrowserState } from "./browser/state";
+import { normalizeHirePlan } from "./hire-plan";
+import type { HirePlanView } from "./contract";
 import type { BrowserState } from "./contract";
 import { assertNever, isValidId, type ActivityEndReason, type AgentStatus, type MessageView, type StreamEvent, type ThreadSummary } from "./contract";
 
@@ -31,6 +33,8 @@ export interface StreamState {
   readonly needs?: { readonly openCount: number; readonly changes: number } | undefined;
   /** Each agent's browser (B3), from the owner-only `browser` event, sent whenever it changes. */
   readonly browsers?: Readonly<Record<string, BrowserState>> | undefined;
+  /** HR's latest proposed plan per HR DM (owner only), for the onboarding window. */
+  readonly hirePlans?: Readonly<Record<string, HirePlanView>> | undefined;
 }
 
 export interface ActivityCall {
@@ -125,9 +129,14 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
       if (!b || typeof ev.agentId !== "string" || !isValidId(ev.agentId)) return base;
       return { ...base, browsers: { ...(state.browsers ?? {}), [ev.agentId]: b } };
     }
-    case "hire_plan":
-      // HR's proposed plan (propose_plan): the onboarding window reads it; nothing in the stream state changes yet.
-      return base;
+    case "hire_plan": {
+      // HR's proposed plan (propose_plan): the onboarding window fills its fields from the latest one per HR DM.
+      const hp = normalizeHirePlan(ev.plan);
+      if (!hp) return base;
+      const had = state.hirePlans?.[hp.conversationId];
+      if (had && Date.parse(had.at) > Date.parse(hp.at)) return base;
+      return { ...base, hirePlans: { ...(state.hirePlans ?? {}), [hp.conversationId]: hp } };
+    }
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.
       return assertNever(ev);

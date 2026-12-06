@@ -4,18 +4,21 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { ProviderModels } from "./api";
 import { modelLabel } from "./ResourcesDialog";
-import { AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS } from "./contract";
+import { AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS, type HirePlanView } from "./contract";
 
 export interface HireDraft {
   name: string; role: string; purpose: string; team: string; managerName: string;
   size: "small" | "standard" | "large"; notes: string;
+  /** Profile (optional): what it is good at, and background notes it starts with. */
+  skills?: string; startingMemory?: string;
   /** P0: the AI provider and one of its models. Left out when the providers couldn't be read; HR then uses its defaults. */
   provider?: { id: string; name: string } | undefined; model?: string | undefined;
 }
 export const SIZES = { small: "Small · 1 CPU, 2 GB", standard: "Standard · 2 CPUs, 4 GB", large: "Large · 4 CPUs, 8 GB" } as const;
 // The contract limits exactly (QA on b10b5cd), so anything HR would refuse is caught here: role as the profile role, team as
 // the org team, and what it is for as the org responsibilities.
-const LIMITS = { name: 40, role: PROFILE_LIMITS.role, purpose: ORG_LIMITS.responsibilities, team: ORG_LIMITS.team, notes: 1000 } as const;
+const LIMITS = { name: 40, role: PROFILE_LIMITS.role, purpose: ORG_LIMITS.responsibilities, team: ORG_LIMITS.team, notes: 1000,
+  skills: PROFILE_LIMITS.skills, startingMemory: PROFILE_LIMITS.startingMemory } as const;
 
 /** The request HR reads. One field per line, so HR can map each to the hire it makes. */
 export function hirePrompt(d: HireDraft): string {
@@ -29,6 +32,8 @@ export function hirePrompt(d: HireDraft): string {
     d.provider ? `AI provider: ${d.provider.name} (${d.provider.id})` : "",
     d.provider && d.model ? `Model: ${d.model}` : "",
     `Size: ${SIZES[d.size]}`,
+    line("Skills", d.skills ?? ""),
+    line("Starting memory", d.startingMemory ?? ""),
     line("Anything else", d.notes),
   ].filter(Boolean).join("\n");
 }
@@ -36,7 +41,12 @@ export function hirePrompt(d: HireDraft): string {
 /** The providers a hire may use: signed in, with at least one model (P0). */
 export const hireProviders = (all: readonly ProviderModels[]): ProviderModels[] => all.filter((p) => p.signedIn && p.models.length > 0);
 
-export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, onDone, onSkip, onCancel, side = false }: {
+/** The time of a plan, for "HR filled this in at 10:42". */
+const clock = (at: string) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, onDone, onSkip, onCancel, side = false, proposal }: {
+  /** HR's latest proposed plan (propose_plan). Each new one fills the fields HR gave; the owner can still edit them all. */
+  proposal?: HirePlanView | undefined;
   /** The onboarding window (legacy parity): the plan sits beside HR's chat and Send posts it to HR straight away. */
   side?: boolean;
   agents: readonly { id: string; name: string }[];
@@ -64,13 +74,39 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
     // Read once when the form opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // HR's plan: apply each new one (by time) once. Its provider and model wait until the providers are read, and count only
+  // if signed in and known; its "reports to" only if it names an agent here.
+  const [applied, setApplied] = useState<string | undefined>(undefined);
+  const [wantAi, setWantAi] = useState<{ providerId?: string | undefined; model?: string | undefined } | undefined>(undefined);
+  useEffect(() => {
+    if (!proposal || proposal.at === applied) return;
+    setApplied(proposal.at);
+    const p = proposal.plan;
+    const manager = p.reportsTo === undefined ? undefined : agents.find((a) => a.name.toLowerCase() === p.reportsTo!.trim().toLowerCase())?.name;
+    setD((o) => ({
+      ...o,
+      ...(p.name !== undefined ? { name: p.name } : {}), ...(p.role !== undefined ? { role: p.role } : {}),
+      ...(p.purpose !== undefined ? { purpose: p.purpose } : {}), ...(p.team !== undefined ? { team: p.team } : {}),
+      ...(manager !== undefined ? { managerName: manager } : {}), ...(p.size !== undefined ? { size: p.size } : {}),
+      ...(p.skills !== undefined ? { skills: p.skills } : {}), ...(p.startingMemory !== undefined ? { startingMemory: p.startingMemory } : {}),
+      ...(p.notes !== undefined ? { notes: p.notes } : {}),
+    }));
+    if (p.providerId !== undefined || p.model !== undefined) setWantAi({ providerId: p.providerId, model: p.model });
+  }, [proposal, applied, agents]);
+  useEffect(() => {
+    if (!wantAi || !providers) return;
+    const prov = providers.find((x) => x.id === (wantAi.providerId ?? d.provider?.id));
+    if (prov) setD((o) => ({ ...o, provider: { id: prov.id, name: prov.name }, model: wantAi.model !== undefined && prov.models.includes(wantAi.model) ? wantAi.model : prov.defaultModel }));
+    setWantAi(undefined);
+  }, [wantAi, providers, d.provider?.id]);
   const chosen = providers?.find((p) => p.id === d.provider?.id);
   const noProvider = providers !== undefined && providers.length === 0;
   const name = d.name.trim();
   const nameBad = name !== "" && !AGENT_NAME_PATTERN.test(name);
   const taken = name !== "" && takenNames.some((n) => n.toLowerCase() === name.toLowerCase());
   const valid = name !== "" && !nameBad && !taken && d.role.trim() !== "" && d.role.length <= LIMITS.role && d.purpose.length <= LIMITS.purpose
-    && d.team.length <= LIMITS.team && d.notes.length <= LIMITS.notes;
+    && d.team.length <= LIMITS.team && d.notes.length <= LIMITS.notes
+    && (d.skills ?? "").length <= LIMITS.skills && (d.startingMemory ?? "").length <= LIMITS.startingMemory;
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -82,6 +118,8 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
       <p className="hint">{side
         ? "Fill in the plan and send it to HR, in the chat beside it. HR asks about anything missing, then hires. You can also just tell HR what you need in the chat."
         : "HR does the hiring. Fill this in and HR gets a clear request: you'll see it in HR's message box to check before you send it."}</p>
+      {proposal ? <p className="notice" role="status" data-testid="hire-plan-from-hr">HR filled this in at {clock(proposal.at)}. Change anything before you send it.</p> : null}
+      {proposal?.tainted ? <p className="notice warn" role="status" data-testid="hire-plan-tainted">HR wrote this plan after reading something from outside (a web page, a file or someone else's message). Check every field, especially the starting memory, before you send it.</p> : null}
       <label><span className="label-text">Name <span className="req">(required)</span></span>
         <input data-testid="hire-name" value={d.name} maxLength={LIMITS.name} autoComplete="off" placeholder="e.g. Ada" aria-invalid={nameBad || taken} onChange={(e) => set("name", e.target.value)} />
         {nameBad ? <span className="field-error" data-testid="hire-name-error">Use letters, digits, spaces, - and _ only, up to 40.</span> : null}
@@ -140,6 +178,13 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
         {/* HR can't set web access or the browser (B1/B2, D62), so the form doesn't ask: the owner switches them in Profile. */}
         <p className="hint" data-testid="hire-web-note">Web access and its own browser are yours to switch, in its Profile after the hire.</p>
       </div>
+      <label>Skills
+        <input data-testid="hire-skills" value={d.skills ?? ""} maxLength={LIMITS.skills} placeholder="optional, e.g. TypeScript, code review" onChange={(e) => set("skills", e.target.value)} />
+      </label>
+      <label>Starting memory
+        <textarea data-testid="hire-memory" rows={3} value={d.startingMemory ?? ""} maxLength={LIMITS.startingMemory} placeholder="optional: background it should know from day one (people, projects, how you like things)" onChange={(e) => set("startingMemory", e.target.value)} />
+        <span className="counter">{(d.startingMemory ?? "").length}/{LIMITS.startingMemory}</span>
+      </label>
       <label>Anything else
         <textarea data-testid="hire-notes" rows={2} value={d.notes} maxLength={LIMITS.notes} placeholder="optional: tools, skills, people it works with" onChange={(e) => set("notes", e.target.value)} />
       </label>

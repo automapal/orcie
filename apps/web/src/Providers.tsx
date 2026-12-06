@@ -225,7 +225,13 @@ export function ProvidersSection({ api, onSignedOut, onNeedTwoFactor, onChanged,
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const fail = useCallback((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: "The providers could not be read. Try again." }); }, [onSignedOut]);
-  const load = useCallback(async () => { try { setProviders(await api.providers()); } catch (e) { fail(e); } }, [api, fail]);
+  // Only the newest list counts: a slow answer to an earlier load (e.g. the one after signing in) must not land after the one
+  // that follows a sign-out and show the provider as signed in again (QA: seen in CI under load).
+  const loadSeq = useRef(0);
+  const load = useCallback(async () => {
+    const mine = ++loadSeq.current;
+    try { const list = await api.providers(); if (mine === loadSeq.current) setProviders(list); } catch (e) { if (mine === loadSeq.current) fail(e); }
+  }, [api, fail]);
   useEffect(() => { void load(); }, [load]);
 
   // Signing out stops every agent on that provider until the owner signs in again, so it asks first (commander, QA on #115).
