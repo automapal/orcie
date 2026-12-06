@@ -19,9 +19,7 @@ test("a failed turn's own words reach the owner, never the placeholder 'A system
   await expect(list).not.toContainText("A system notice.");
 });
 
-// Fails until backend's a9e6899 (a thread reply wakes the agent and the answer goes to the same thread) is on main: then drop test.fail.
 test("a reply in the thread panel wakes the agent, and its answer shows in the panel, not in the main list", async ({ page, context }) => {
-  test.fail(true, "a thread reply doesn't wake the agent yet (backend a9e6899)");
   const s = await signInAsOwner(context.request);
   // The parent, posted over the API, and its echo answer.
   const post = (data: object) => context.request.post(`/api/conversations/${ECHO_DM}/messages`, { data, headers: { [CSRF]: s.csrfToken } });
