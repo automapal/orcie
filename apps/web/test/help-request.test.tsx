@@ -16,7 +16,7 @@ const base = { personId: "owner", displayName: "Owner", role: "owner", secondFac
 const T0 = "2026-12-05T10:00:00.000Z";
 const idle = { agentId: "a_echo", running: true, active: false, holder: "agent", since: T0, helpPending: false, session: 1 };
 
-function fakeApi(view: unknown, browser = true) {
+function fakeApi(view: unknown, browser = true, browserStatus = "running") {
   return {
     session: vi.fn(async () => ({ ...base, features: { requests: false, files: false, browser } })),
     conversations: vi.fn(async () => [
@@ -24,7 +24,7 @@ function fakeApi(view: unknown, browser = true) {
       { id: "r-team", kind: "room", title: "team", unread: 0, lastSeq: 0, lastMessageAt: null, memberIds: [] },
     ]),
     messages: vi.fn(async () => []),
-    agents: vi.fn(async () => [{ id: "a_echo", name: "echo", kind: "container", providerId: "fake", model: "m", status: "idle", dmId: "dm-echo", browser: true }]),
+    agents: vi.fn(async () => [{ id: "a_echo", name: "echo", kind: "container", providerId: "fake", model: "m", status: "idle", dmId: "dm-echo", browser: true, browserStatus }]),
     browserView: vi.fn(async () => view),
     people: vi.fn(async () => []),
     pauseState: vi.fn(async () => ({ paused: false })),
@@ -71,6 +71,18 @@ describe("browser help request", () => {
     ev(2, false);
     await waitFor(() => expect(screen.queryByTestId("browser-help-notice")).toBeNull());
     expect(screen.queryByTestId("help-tag")).toBeNull();
+  });
+
+  it("never asks a stopped browser for its state (an idle agent's would answer 503), and asks once it runs", async () => {
+    window.history.pushState({}, "", "/c/r-team");
+    const api = fakeApi({ ...idle, helpPending: true, helpReason: "x" }, true, "stopped");
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} twoFactor={{ enrolled: true }} />);
+    await waitFor(() => expect(api.agents).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 30));
+    expect(api.browserView).not.toHaveBeenCalled();
+    FakeES.last.emit({ id: 1, type: "agent", agentId: "a_echo", status: "working", workingIn: [], browserStatus: "running" });
+    await waitFor(() => expect(api.browserView).toHaveBeenCalledWith("a_echo"));
+    expect(await screen.findByTestId("browser-help-notice")).toBeTruthy();
   });
 
   it("nothing while the server has no browser", async () => {
