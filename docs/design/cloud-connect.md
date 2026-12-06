@@ -113,6 +113,12 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
     `wrapping_key_retired`, `key_invalid`, `key_conflict`, `list_invalid`, `list_key_unknown`, `version_not_higher`.
   - `GET /api/v1/keys` serves the highest version whose `iat` has come, never a future one. `GET /api/v1/wrapping-key` returns
     `{id, x}` only so the Mac can check it against the value the owner configured; nothing is pinned on first use.
+  - **Order of checks in an upload:** shapes, then every list's root signature and the version rule, then that each key a list
+    names is uploaded or already held, and only then the seals are opened (one key exchange each). A junk body opens none.
+  - **Rate limits:** per client address, 60 requests a minute on the public routes and, in a separate bucket, 10 uploads a
+    minute on `PUT /api/v1/keys/lists`, so neither a full public bucket nor junk uploads from elsewhere stop the Mac's run.
+    A proxy on the same machine (the relay) names the client in `orcie-client-ip`; the cloud believes it only from a
+    loopback connection and only if it is exactly one valid IP. From any other peer it is ignored.
   - Startup: the wrapping key, the data directory and the Google secret must be mode 600 / 700 and outside any git
     repository, or the cloud refuses to start. There is no environment switch for a fake Google.
 - **Tests without the cloud:** `ORCIE_TEST_LOGIN=1` produces the same signed assertion, so e2e runs without the cloud.

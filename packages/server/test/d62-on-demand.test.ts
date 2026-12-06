@@ -32,6 +32,8 @@ class BrowserFake extends FakeRuntime {
   sidecars = new Set<string>();
   freeMb: number | undefined = 64 * 1024;
   stateDelayMs = 0;
+  told: string[] = []; // D69: hold and unhold commands, in order
+  holdBroken = false; // D69: the sidecar doesn't answer hold or unhold
   startError: ((agentId: string) => Error | undefined) | undefined;
   private gate: Promise<void> | undefined;
   private release: (() => void) | undefined;
@@ -50,6 +52,10 @@ class BrowserFake extends FakeRuntime {
   async freeMemoryMb() { return this.freeMb; }
   async browserControl(agentId: string, command: Record<string, unknown>) {
     if (!this.sidecars.has(agentId)) return undefined;
+    if (command["cmd"] === "unhold" || command["cmd"] === "hold") { // D69: the server tells every leased sidecar the hold as it is
+      this.told.push(String(command["cmd"]));
+      return this.holdBroken ? undefined : { held: command["cmd"] === "hold" };
+    }
     if (command["cmd"] === "state" && this.stateDelayMs) await new Promise((r) => setTimeout(r, this.stateDelayMs));
     return { running: true, url: "about:blank", title: "", holder: "agent" };
   }
@@ -67,7 +73,8 @@ async function stack(opts: { browserMax?: number; browserIdleMs?: number; browse
   const clock = { now: () => now };
   const containers = createAgentContainers({ runtime, credentials, image: "orcie-agent:1", dataDir: dir, browser: { image: "orcie-browser:1", seccompProfile: "/opt/x/chromium.json" } });
   const providers = createProviderRegistry();
-  const turnFetch = (async () => { if (opts.turnMs) await new Promise((r) => setTimeout(r, opts.turnMs)); return ndjson({ type: "session", id: "s-1" }, { type: "text", text: "done" }); }) as unknown as typeof fetch;
+  const bodies: Array<Record<string, unknown>> = [];
+  const turnFetch = (async (_u: unknown, init?: { body?: unknown }) => { try { bodies.push(JSON.parse(String(init?.body ?? "{}"))); } catch { /* not a turn */ } if (opts.turnMs) await new Promise((r) => setTimeout(r, opts.turnMs)); return ndjson({ type: "session", id: "s-1" }, { type: "text", text: "done" }); }) as unknown as typeof fetch;
   providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token, fetch: turnFetch }));
   srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, containers, browserAvailable: true, clock,
     ...({ browserMax: opts.browserMax ?? 10, browserIdleMs: opts.browserIdleMs ?? 10 * 60_000, browserReadyMs: opts.browserReadyMs ?? 20_000 } as object) });
@@ -86,7 +93,7 @@ async function stack(opts: { browserMax?: number; browserIdleMs?: number; browse
   const agentView = async (id: string) => ((await (await call("GET", "/api/agents")).json()) as { agents: Array<{ id: string; browserStatus?: string }> }).agents.find((a) => a.id === id);
   const messages = async (dmId: string) => ((await (await call("GET", `/api/conversations/${dmId}/messages`)).json()) as { messages: Array<{ senderRole: string; text: string }> }).messages;
   const advance = (ms: number) => { now = new Date(now.getTime() + ms); };
-  return { runtime, call, hire, say, agentView, messages, advance, srv: srv!, dir };
+  return { runtime, call, hire, say, agentView, messages, advance, srv: srv!, dir, bodies };
 }
 
 // Probe: part 2 adds srv.browserSweep(). Without it the whole file is skipped (tests first, D62 part 2 not built yet).
@@ -102,6 +109,19 @@ describe.skipIf(!PART2)("D62 part 2: the sidecar starts per turn and stops when 
     await s.hire("Quiet");
     await s.srv.idle();
     expect(s.runtime.starts).toEqual([]);
+  });
+
+  it("D69: every lease tells the sidecar the hold as it is now; a sidecar that can't be told is not used for the turn", async () => {
+    const s = await stack();
+    const a = await s.hire("Held");
+    await s.say(a.dmId); await s.srv.idle();
+    expect(s.runtime.told).toEqual(["unhold"]);
+    expect(s.bodies.at(-1)?.["browser"]).toBe(true);
+    s.runtime.holdBroken = true;
+    await s.say(a.dmId, "again"); await s.srv.idle();
+    expect(s.runtime.told).toEqual(["unhold", "unhold"]);
+    expect(s.bodies.at(-1)?.["browser"], "no browser for this turn").not.toBe(true);
+    expect((await s.messages(a.dmId)).filter((m) => m.text === "done")).toHaveLength(2);
   });
 
   it("a turn starts the sidecar; the next turn reuses it", async () => {

@@ -3,6 +3,7 @@ import { timingSafeEqual, createHash, randomBytes } from "node:crypto";
 import { FETCH_MAX_BYTES, openShared, writeFetched } from "./files.js";
 import { validModel, validSession, validSystem, type Runner } from "./claude.js";
 import { createModelTunnel } from "./model-tunnel.js";
+import type { ProcId } from "./sweep.js";
 
 /** The server's id for this container's start (docker-runtime's readiness wait); only shapes like a hex id are echoed. */
 const RUN_ID = /^[a-f0-9]{16,64}$/.test(process.env["ORCIE_RUN_ID"] ?? "") ? process.env["ORCIE_RUN_ID"] : undefined;
@@ -86,7 +87,13 @@ function saveImages(dir: string, images: TurnImage[]): string[] {
   return images.map((im) => writeFetched(dir, im.id, `image.${IMAGE_EXT[im.contentType]}`, im.bytes));
 }
 
-export function createAgentService(opts: { token: string; runner: Runner; filesDir?: string; storageRoot?: string; toolUrl?: string; toolTimeoutMs?: number; maxTurns?: number; maxQueued?: number; pingMs?: number; port?: number; sweep?: (keep: number[]) => void }): Server {
+/**
+ * D69: what the service needs to empty the container at a vault_get (sweep.ts; main.ts gives it only inside the container).
+ * `snapshot`: the CLI and its descendants now, by pid and start time. `kill`: kills everything but those; true when none is left.
+ */
+export interface VaultKill { snapshot(cliPid: number): ProcId[]; kill(keep: ProcId[]): Promise<boolean> }
+
+export function createAgentService(opts: { token: string; runner: Runner; filesDir?: string; storageRoot?: string; toolUrl?: string; toolTimeoutMs?: number; maxTurns?: number; maxQueued?: number; pingMs?: number; port?: number; sweep?: (keep: number[]) => void; vaultKill?: VaultKill }): Server {
   if (opts.token.length < 16) throw new Error("agent token too short");
   if (typeof opts.runner.decide !== "function") throw new Error("the runner has no tool rule");
   let active = 0;
@@ -96,7 +103,7 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
   const release = () => { active--; const next = queue.shift(); if (next) { active++; next(); } };
   // Tool calls: the MCP process in this container posts a call here with its per-turn token; the call goes out on that turn's
   // stream, the server runs it and posts the answer back to /toolresult (agent token). No listener on the host is needed.
-  const turns = new Map<string, { emit: (line: object) => void; pending: Set<string> }>();
+  const turns = new Map<string, { emit: (line: object) => void; pending: Set<string>; hookToken: string }>();
   const pending = new Map<string, { resolve: (r: { ok: boolean; result?: unknown; error?: string }) => void }>();
   // Hook calls (D39): per-turn hook token -> the turn's web switch and the tool calls the hook allowed that have not finished.
   // A call finishes at the first of its PostToolUse, its tool_result in the stream, or the end of the turn's CLI.
@@ -107,6 +114,13 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
   const credentials = new Map<string, (c: { username: string; password: string } | undefined) => void>();
   const decisions = new Map<string, (d: { allow: boolean; reason?: string }) => void>();
   const cliPids = new Map<string, number>(); // hook token -> the turn's CLI pid, spared by the sweep while the turn runs
+  // D69: hook token -> the CLI and the processes it was started with, recorded at the turn's first hook call (before any tool ran).
+  const startup = new Map<string, ProcId[]>();
+  const recordStartup = (hookToken: string) => {
+    const pid = cliPids.get(hookToken);
+    if (!opts.vaultKill || startup.has(hookToken) || pid === undefined) return;
+    try { startup.set(hookToken, opts.vaultKill.snapshot(pid)); } catch { /* none recorded: a vault_get is then refused */ }
+  };
   const tunnel = createModelTunnel(); // D46: model calls go out over the turn's stream; the container holds no credential
   return createServer(async (req, res) => {
     const json = (code: number, body: object) => { res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }); res.end(JSON.stringify(body)); };
@@ -134,6 +148,13 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
       turn.emit({ type: "toolcall", id, name: b["name"], args: b["args"] ?? {} });
       const r = await answer;
       pending.delete(id); turn.pending.delete(id);
+      // D69: before the secret goes to the CLI, nothing started in this container may be left to read it: everything but the
+      // CLI and what it was started with is killed. If that can't be done, or the turn has no record of them, nothing is returned.
+      if (b["name"] === "vault_get" && r.ok && opts.vaultKill) {
+        const keep = startup.get(turn.hookToken);
+        const killed = keep !== undefined && keep.length > 0 && await opts.vaultKill.kill(keep).catch(() => false);
+        if (!killed || !turns.has(m![1]!)) return json(200, { ok: false, error: "refused: the container could not be cleared for the password; nothing was handed out" });
+      }
       return json(200, r);
     }
     // D66: git's credential helper (bin/git-credential-orcie) with the turn's hook token: the server decides on the turn's stream.
@@ -158,6 +179,7 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
       let b: Record<string, unknown> = {};
       try { b = JSON.parse(raw ?? "") as Record<string, unknown>; } catch { return json(400, { error: "bad json" }); }
       const id = typeof b["id"] === "string" && b["id"].length <= 200 ? b["id"] : undefined;
+      recordStartup(m![1]!); // the first hook call of the turn comes before its first tool runs
       if (path === "/posttool") { if (id) ht.inFlight.delete(id); return json(200, { ok: true }); }
       if (typeof b["tool"] !== "string") return json(400, { error: "bad request" });
       if (!opts.runner.decide(b["tool"], ht.web, ht.browser)) return json(200, { allow: false, reason: `${b["tool"].slice(0, 80)} is not allowed for this agent` });
@@ -257,9 +279,9 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
       if (gone) { clearInterval(ping); if (handedOver) release(); res.end(); return; } // left while waiting: give a handed-over slot straight back
     } else active++;
     const turnToken = randomBytes(24).toString("hex");
-    const mine = { emit: (line: object) => { if (!res.writableEnded) res.write(`${JSON.stringify(line)}\n`); }, pending: new Set<string>() };
-    turns.set(turnToken, mine);
     const hookToken = randomBytes(24).toString("hex"); // separate from the tool token: the hook can ask for decisions, not run tools
+    const mine = { emit: (line: object) => { if (!res.writableEnded) res.write(`${JSON.stringify(line)}\n`); }, pending: new Set<string>(), hookToken };
+    turns.set(turnToken, mine);
     const asked = new Set<string>(); // this turn's open decisions, refused when the turn ends
     const ask = (tool: string, input: unknown) => new Promise<{ allow: boolean; reason?: string }>((resolve) => {
       const rid = randomBytes(12).toString("hex");
@@ -290,7 +312,7 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
     } finally {
       turns.delete(turnToken);
       if (modelKey) tunnel.close(modelKey);
-      hookTurns.delete(hookToken); cliPids.delete(hookToken); // the CLI has exited: its calls count as finished
+      hookTurns.delete(hookToken); cliPids.delete(hookToken); startup.delete(hookToken); // the CLI has exited: its calls count as finished
       if (opts.sweep) { try { opts.sweep([...cliPids.values()]); } catch { /* a failed sweep must not break the reply */ } }
       for (const id of mine.pending) { pending.get(id)?.resolve({ ok: false, error: "turn ended" }); pending.delete(id); }
       clearInterval(ping);

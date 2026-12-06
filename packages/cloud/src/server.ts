@@ -1,15 +1,31 @@
 // The cloud's HTTP surface. Slice 1: the key list, the wrapping public key, the run upload and a data-free health check.
+import { isIP } from "node:net";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { KeyStore } from "./keystore.js";
 
 export interface CloudServerOptions {
   readonly store: KeyStore;
   readonly nowMs?: () => number;
-  /** Requests per client address per minute on every route. */
+  /** Requests per client address per minute on the public routes. */
   readonly ratePerMinute?: number;
+  /** Uploads per client address per minute: its own, tighter bucket, so strangers can't push out the Mac's daily run. */
+  readonly uploadsPerMinute?: number;
 }
 
 const MAX_BODY = 256 * 1024;
+const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+
+/**
+ * The client's address for rate limits. A proxy on the same machine (the relay) says who the client is in `orcie-client-ip`;
+ * that header is believed only when the connection itself comes from loopback, and only if it is exactly one valid IP.
+ * From any other peer it is ignored, so nobody can pick their own bucket.
+ */
+export function clientAddress(req: IncomingMessage): string {
+  const peer = req.socket.remoteAddress ?? "unknown";
+  const h = req.headers["orcie-client-ip"];
+  if (LOOPBACK.has(peer) && typeof h === "string" && isIP(h) !== 0) return h.toLowerCase();
+  return peer;
+}
 
 /** A fixed-window counter per client address; windows are dropped when they end, so memory stays bounded. */
 function limiter(perMinute: number, nowMs: () => number): (ip: string) => number {
@@ -27,6 +43,7 @@ function limiter(perMinute: number, nowMs: () => number): (ip: string) => number
 export function createCloudServer(o: CloudServerOptions): { server: Server; bytesOut(): number } {
   const nowMs = o.nowMs ?? Date.now;
   const limit = limiter(o.ratePerMinute ?? 60, nowMs);
+  const limitUpload = limiter(o.uploadsPerMinute ?? 10, nowMs);
   let bytesOut = 0;
 
   const send = (res: ServerResponse, status: number, body: string, type = "application/json", extra: Record<string, string> = {}): void => {
@@ -48,11 +65,11 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
 
   const server = createServer((req, res) => {
     void (async () => {
-      const wait = limit(req.socket.remoteAddress ?? "unknown");
-      if (wait > 0) return json(res, 429, { error: "rate_limited" }, { "retry-after": String(wait) });
       const url = new URL(req.url ?? "/", "http://cloud.invalid");
       const path = url.pathname;
       const m = req.method ?? "GET";
+      const wait = (path === "/api/v1/keys/lists" && m === "PUT" ? limitUpload : limit)(clientAddress(req));
+      if (wait > 0) return json(res, 429, { error: "rate_limited" }, { "retry-after": String(wait) });
       const nowS = Math.floor(nowMs() / 1000);
 
       if (path === "/healthz") return m === "GET" ? json(res, 200, { ok: true, bytes_out: bytesOut }) : json(res, 405, { error: "method" });

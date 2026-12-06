@@ -117,6 +117,23 @@ describe("key store import", () => {
     expect(c.store.signingKey(NOW)).toBeUndefined();
   });
 
+  it("checks the root's signatures before opening any seal: a junk upload opens none", () => {
+    const c = makeCloud();
+    const many = Array.from({ length: 64 }, (_, i) => macKey(c.wrappingPub, `k${i}`, NOW + 5 * DAY));
+    const other = makeRoot();
+    const badList = other.signList({ version: 1, iat: NOW, keys: [{ kid: "k0", x: many[0]!.x, exp: many[0]!.exp }] });
+    expect(c.store.importRun({ wrapping_key_id: c.wrap.id, keys: many, lists: [badList] })).toEqual({ ok: false, code: "list_invalid" });
+    expect(c.store.unsealCalls).toBe(0);
+    // A list naming a key nobody uploaded is refused before any seal too, and so is a version that isn't higher.
+    const unnamed = c.root.signList({ version: 2, iat: NOW, keys: [{ kid: "ghost", x: many[0]!.x, exp: many[0]!.exp }] });
+    expect(c.store.importRun({ wrapping_key_id: c.wrap.id, keys: many, lists: [unnamed] })).toEqual({ ok: false, code: "list_key_unknown" });
+    expect(c.store.unsealCalls).toBe(0);
+    expect(c.store.importRun(run(c, 5, NOW, [many[0]!])).ok).toBe(true);
+    expect(c.store.unsealCalls).toBe(1); // only the one uploaded key
+    expect(c.store.importRun({ wrapping_key_id: c.wrap.id, keys: many.slice(1), lists: [c.root.signList({ version: 5, iat: NOW, keys: [{ kid: "k1", x: many[1]!.x, exp: many[1]!.exp }] })] })).toEqual({ ok: false, code: "version_not_higher" });
+    expect(c.store.unsealCalls).toBe(1);
+  });
+
   it("refuses a retired wrapping key", () => {
     const c = makeCloud();
     const k = macKey(c.wrappingPub, "k1", NOW + 5 * DAY);
