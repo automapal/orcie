@@ -13,7 +13,7 @@ import { createServer as netServer } from "node:net";
 export { publicAddress } from "./egress.mjs";
 import { upgrade } from "./ws-lite.mjs";
 import { FILL_FN } from "./fill.mjs";
-import { holdAllows, holdHosts } from "./hold.mjs";
+import { holdAllows, holdHosts, navigateAllowed } from "./hold.mjs";
 import { COVERED, createCacheHold } from "./nocache.mjs";
 import { createFillGuard } from "./fillguard.mjs";
 
@@ -314,6 +314,8 @@ export function bridgeLine(line, hosts) {
   if (j.method !== "tools/call") return { forward: true };
   const name = String(j.params?.name ?? "");
   if (!BROWSER_TOOLS.includes(name)) return { reply: { jsonrpc: "2.0", id: j.id ?? null, error: { code: -32601, message: "that browser tool is not available" } } };
+  const n = name === "browser_navigate" ? navigateAllowed(j.params?.arguments) : { allow: true };
+  if (!n.allow) return { reply: { jsonrpc: "2.0", id: j.id ?? null, error: { code: -32600, message: n.reason } } };
   const v = holdAllows(hosts, name, j.params?.arguments);
   return v.allow ? { forward: true } : { reply: { jsonrpc: "2.0", id: j.id ?? null, error: { code: -32600, message: v.reason } } };
 }

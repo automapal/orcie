@@ -14,6 +14,11 @@
 // Rule 3 (the network held to the entry's host) is D69's proxy hold. Rule 4 (a real Chromium) is the e2e spec d67-fill-guard.
 
 export const SCRIPT_TOOLS = ["browser_evaluate"];
+/**
+ * Tools that show the page as an image (QA on b0c64b2). Blanking can't reach pixels: after a fill the agent could click the
+ * page's "Show password" control and take a screenshot, so a screenshot is refused while a filled document is open.
+ */
+export const IMAGE_TOOLS = ["browser_take_screenshot"];
 export const BLANK = "[password]";
 
 /** Each form a value takes in page text, a URL or form body, or JSON, longest first so a longer form is replaced whole. */
@@ -22,6 +27,13 @@ export function valueForms(v) {
   const enc = encodeURIComponent(v);
   const html = v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   const forms = new Set([v, enc, enc.replace(/%20/g, "+"), JSON.stringify(v).slice(1, -1), html, encodeURI(v)]);
+  // Base64 (HTTP Basic auth, a base64 form field), standard and URL-safe, padded and not. Not for a value under 4 characters,
+  // whose base64 is short enough to blank unrelated text.
+  if (v.length >= 4) {
+    const b = Buffer.from(v, "utf8").toString("base64");
+    const u = b.replace(/\+/g, "-").replace(/\//g, "_");
+    for (const f of [b, u]) { forms.add(f); forms.add(f.replace(/=+$/, "")); }
+  }
   // Percent-encoding is case-insensitive (%2f and %2F): both.
   for (const f of [...forms]) if (/%[0-9A-F]{2}/.test(f)) forms.add(f.replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase()));
   return [...forms].sort((a, b) => b.length - a.length);
@@ -64,14 +76,20 @@ export function createFillGuard(store = { load: () => [], save: () => {} }) {
     /** Before a tools/call is forwarded. A refusal is {allow:false, reason}. */
     async before(name, args, page) {
       if (values.size > 0 && hasFileArg(args)) return { allow: false, reason: "saving browser output to a file is refused after vault_fill" };
-      if (!SCRIPT_TOOLS.includes(name)) return { allow: true };
+      const image = IMAGE_TOOLS.includes(name);
+      if (!SCRIPT_TOOLS.includes(name) && !image) return { allow: true };
       for (const [tid, lid] of [...filledDocs]) {
         let cur;
         try { cur = await page.loaderOf(tid); } catch { return { allow: false, reason: "the browser could not be checked; try again" }; }
         if (cur === undefined) { filledDocs.delete(tid); continue; }
-        if (cur === lid) return { allow: false, reason: "page scripts are refused while a page vault_fill filled is open; navigate that tab to another page first" };
+        if (cur === lid) {
+          return { allow: false, reason: image
+            ? "screenshots are refused while a page vault_fill filled is open; navigate that tab to another page first"
+            : "page scripts are refused while a page vault_fill filled is open; navigate that tab to another page first" };
+        }
         filledDocs.delete(tid); // that tab moved on
       }
+      if (image) return { allow: true };
       // Counted before it runs: whatever it leaves behind is there from now on.
       await noteOrigins(page);
       return { allow: true };
@@ -83,8 +101,12 @@ export function createFillGuard(store = { load: () => [], save: () => {} }) {
     /** A fill went in: that document is closed to scripts, and its values are blanked from now on. */
     filled(targetId, loaderId, secret, account) {
       if (typeof targetId === "string" && typeof loaderId === "string") filledDocs.set(targetId, loaderId);
-      if (typeof secret === "string" && secret.length > 0) values.add(secret);
-      void account; // the account isn't secret: the owner's own address, shown on the page anyway
+      if (typeof secret === "string" && secret.length > 0) {
+        values.add(secret);
+        // The account isn't secret (the owner's own address, shown on the page anyway), but HTTP Basic auth carries
+        // base64(account:secret), which only matches as a whole.
+        if (typeof account === "string" && account.length > 0) values.add(`${account}:${secret}`);
+      }
     },
     /** One line from the MCP server to the agent, blanked if a filled value is held. */
     outLine(line) {

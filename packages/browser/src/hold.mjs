@@ -33,6 +33,19 @@ export function holdAllows(hosts, name, args) {
   return { allow: false, reason: `${step.slice(0, 60)} is not allowed after vault_get (a password is in use)` };
 }
 
+/**
+ * browser_navigate goes to an http(s) URL or about:blank only, with or without a hold (QA on b0c64b2). A `javascript:` URL would
+ * run a script in the page without passing D67's page-script check, and data:, file:, blob: or chrome: pages are not the
+ * agent's to open either.
+ */
+export function navigateAllowed(args) {
+  const url = args && typeof args === "object" ? args.url : undefined;
+  if (typeof url !== "string") return { allow: false, reason: "browser_navigate needs a url" };
+  if (url.trim() === "about:blank") return { allow: true };
+  let u; try { u = new URL(url.trim()); } catch { return { allow: false, reason: "browser_navigate needs a full http or https URL" }; }
+  return u.protocol === "https:" || u.protocol === "http:" ? { allow: true } : { allow: false, reason: "browser_navigate opens http and https pages only" };
+}
+
 /** The hosts of a `hold` control command: 1 to 8 lower-case host names, or undefined if malformed. */
 export function holdHosts(v) {
   if (!Array.isArray(v) || v.length < 1 || v.length > 8) return undefined;
