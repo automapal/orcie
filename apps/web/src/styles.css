@@ -121,7 +121,7 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .chat-heading { min-width: 0; flex: 1; }
 .chat-header .chat-title { border: 0; padding: 0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-status { margin: 2px 0 0; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; min-height: 16px; }
-.chat-status .agent-resources { margin-left: 6px; }
+.chat-status .agent-resources { margin-left: 0; white-space: nowrap; }
 .back { display: none; border: 0; background: none; color: inherit; font-size: 26px; line-height: 1; padding: 0 6px 0 0; cursor: pointer; }
 
 @media (max-width: 640px) {
@@ -162,6 +162,23 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .post-table table { border-collapse: collapse; font-size: 14px; width: max-content; min-width: 100%; }
 .post-table th, .post-table td { border: 1px solid color-mix(in srgb, var(--fg) 18%, var(--bg)); padding: 4px 8px; text-align: left; vertical-align: top; min-width: 5em; max-width: 20em; overflow-wrap: break-word; }
 .post-table th { background: color-mix(in srgb, var(--fg) 6%, var(--bg)); font-weight: 600; }
+/* Message text: code, lists, quotes and headings look like what they are (they rendered as plain text before). */
+.post-body { overflow-wrap: anywhere; line-height: 1.45; }
+.post-body ul, .post-body ol { margin: 4px 0; padding-left: 22px; }
+.post-body ul { list-style: disc; }
+.post-body ul ul { list-style: circle; }
+.post-body ol { list-style: decimal; }
+.post-body li { margin: 1px 0; }
+.post-body code { padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; background: color-mix(in srgb, var(--fg) 5%, var(--bg));
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .88em; color: color-mix(in srgb, #e01e5a 75%, var(--fg)); }
+.post-body pre { margin: 6px 0; padding: 10px 12px; max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px;
+  background: color-mix(in srgb, var(--fg) 4%, var(--bg)); line-height: 1.5; }
+.post-body pre code { padding: 0; border: 0; background: none; color: var(--fg); font-size: 13px; white-space: pre; }
+.post-body blockquote { margin: 4px 0; padding: 2px 0 2px 12px; border-left: 3px solid var(--line); color: var(--muted); }
+.post-body h1, .post-body h2, .post-body h3, .post-body h4 { margin: 8px 0 4px; font-size: 15px; line-height: 1.3; }
+.post-body h1 { font-size: 17px; }
+.post-body a { color: var(--accent); }
+.post-body hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
 .post-plain { white-space: pre-wrap; }
 .post-notice { margin: 2px 0; color: var(--muted); font-style: italic; }
 .from-system { grid-template-columns: 44px 1fr; }
@@ -201,7 +218,7 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 /* The working bar (owner's request): a light surface tinted from the page colours, never the sidebar's theme colour (it was
    var(--side), which the sidebar themes turn dark aubergine under dark text). In dark mode the same mix gives a slightly
    raised dark surface with the page's light text. Several agents at once: one row each, with space and a hairline between. */
-.activity { margin: 0 16px 10px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--fg) 4%, var(--bg)); color: var(--fg); font-size: 13px; display: flex; flex-direction: column; }
+.activity { margin: 10px 16px 10px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--fg) 4%, var(--bg)); color: var(--fg); font-size: 13px; display: flex; flex-direction: column; }
 .activity-agent { padding: 6px 0; }
 .activity-agent + .activity-agent { border-top: 1px solid var(--line); }
 .activity-agent summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; min-width: 0; }
@@ -290,7 +307,9 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .admin-actions, .admin-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
 .admin-actions button { padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
 .admin-actions button.danger { border-color: #c0392b; color: #c0392b; }
-.admin-note { padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 10%, transparent); }
+/* A state line ("Nothing needs you right now", "Saved"): quiet, in a dashed box, so it never looks like the page's
+   explanation (that is plain text under the title, .page-lead) or like an alert. */
+.admin-note { padding: 12px 14px; border: 1px dashed var(--line); border-radius: 8px; background: transparent; color: var(--muted); }
 .admin-ok { color: #1e7e34; }
 .admin-code { display: block; padding: 8px; margin: 6px 0 12px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 6%, transparent); overflow-wrap: anywhere; }
 .admin-form { padding: 0; }
@@ -494,7 +513,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .sidebar-error { color: #ffb4a8; font-size: 12px; }
 .agent-menu-group { display: flex; flex-direction: column; border-bottom: 1px solid var(--line); margin-bottom: 4px; padding-bottom: 4px; }
 .agent-menu-label { font-size: 11px; color: var(--muted); padding: 4px 10px 2px; text-transform: uppercase; letter-spacing: .04em; }
-.agent-menu-list { min-width: 260px; }
+.agent-menu-list { min-width: 260px; z-index: 1000; overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box; }
 .agent-menu-list button:disabled { color: var(--muted); cursor: default; }
 /* The one grid row is the window's height: a long conversation scrolls inside its list instead of growing the row (it grew
    to the whole history before, pushing the composer and the sidebar footer below the window). Banners above keep their size. */
@@ -751,7 +770,12 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .chat-heading { min-width: 0; }
 /* On phones the header's Profile becomes an icon so the agent's name has room (commander, X review). */
 .edit-profile .ic { display: none; }
+/* On phones Manage becomes "⋯" too, so the name and its status line are not cut to two letters. */
+.agent-menu-button .manage-dots { display: none; }
 @media (max-width: 640px) {
+  .agent-menu-button .manage-word { display: none; }
+  .agent-menu-button .manage-dots { display: inline; font-size: 18px; line-height: 1; }
+  .chat-header { gap: 8px; }
   .edit-profile .edit-profile-word { display: none; }
   .edit-profile .ic { display: inline-block; }
 }
@@ -1110,3 +1134,7 @@ a.vault-site { color: var(--accent); }
 .hire-preview { font-size: 13px; color: var(--muted); }
 .hire-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; padding: 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; }
 @media (max-width: 900px) { .hire-plan { width: auto; } }
+/* The sidebar's scrollbar takes the sidebar's colours instead of the browser's grey bar. */
+.sidebar, .sidebar * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--side-fg, #fff) 35%, transparent) transparent; }
+/* Thin scrollbars everywhere (the message list's full-width grey bar was heavy on a phone). */
+* { scrollbar-width: thin; }

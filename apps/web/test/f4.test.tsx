@@ -61,13 +61,13 @@ describe("ActivityRow", () => {
     ] }]} />);
     const row = screen.getByTestId("activity-row");
     expect(row).toHaveTextContent("ada");
-    expect(row).toHaveTextContent("Running web_search");
+    expect(row).toHaveTextContent("is running web_search");
     expect(row).toHaveTextContent("best grinder");
     expect(row).toHaveTextContent("2 tool calls");
   });
   it("says Thinking when no call is running", () => {
     render(<ActivityRow working={[{ agentId: "ada", name: "ada", calls: [] }]} />);
-    expect(screen.getByTestId("activity-row")).toHaveTextContent("Thinking");
+    expect(screen.getByTestId("activity-row")).toHaveTextContent("is thinking");
   });
   it("renders summaries as plain text", () => {
     render(<ActivityRow working={[{ agentId: "ada", name: "ada", calls: [{ id: "c", tool: "t", summary: "<img src=x onerror=alert(1)>", startedAt: "", done: false }] }]} />);

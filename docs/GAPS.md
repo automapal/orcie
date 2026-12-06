@@ -40,7 +40,7 @@ and add the commit in the same push. Take the next open row in your own area wit
 | People | Owner sign-in with 2FA | done | - |
 | People | Member accounts, roles, grants (L2.3 done; L2.4 partial: post limits and display names done; member budget, roster block, member threads/search to do) | partial | orcie-backend-dev |
 | Security | Taint rule, approvals, audit log, per-agent tokens, request guard | done | - |
-| Security | Vault with redaction, switched on for agents (V1c, `VAULT_ENABLED`) | done (V1c `6a08fe3`, flag on `d6052a3`); Docker hook test passed on `30744ee`; Mac hook run (real Claude login, acceptance `e9df5f2`) passed: after `vault_get`, Bash, Write, remember and another host refused, the login's own host allowed, no secret in chat or log | lead, commander |
+| Security | Vault with redaction, switched on for agents (V1c, `VAULT_ENABLED`) | done (V1c `6a08fe3`, flag on `d6052a3`); Docker hook test passed on `30744ee`; Mac hook run (real Claude login) passed on acceptance `e9df5f2`, again on `9553625` after D63 images and D65: after `vault_get`, Bash, Write, remember and another host refused, the login's own host allowed, no secret in chat or log | lead, commander |
 | Security | Code-hosting credential per agent or group, repo-scoped, read-only by default, exclusions (spec 02, scenario 29) | missing | lead |
 | Autonomy | Reminders and promises | done | - |
 | Autonomy | Automatic follow-up when an agent says work is still running | missing | automapal-backend-dev |

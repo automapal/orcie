@@ -117,7 +117,7 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
         </div>
       ) : null}
       {tab === "calls" && toolCalls ? toolCalls : <>
-      <p className="admin-note">Everything that changed who can do what: hiring, lay-offs, rooms, sign-ins, two-factor, and tool calls the platform refused. Newest first.</p>
+      <p className="admin-sub page-lead">Everything that changed who can do what: hiring, lay-offs, rooms, sign-ins, two-factor, and tool calls the platform refused. Newest first.</p>
       <div className="audit-filters" role="group" aria-label="Show">
         {AUDIT_AREAS.map((a) => (
           <button key={a.id || "all"} type="button" className="chip" data-testid="audit-filter" data-area={a.id} aria-pressed={area === a.id} onClick={() => setArea(a.id)}>{a.label}</button>
@@ -136,7 +136,7 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
                 <b>{auditWords(e.kind)}</b>
                 {agent ? <span className="audit-agent"> · {agent}</span> : null}
                 {e.conversationId && conv ? <> · <button type="button" className="gs-link" data-testid="audit-conversation" onClick={() => onOpenConversation(e.conversationId!)}>{conv}</button></> : null}
-                {e.detail ? <small>{e.detail}</small> : null}
+                {e.detail ? <small>{detailWords(e.kind, e.detail)}</small> : null}
               </span>
             </li>
           );
@@ -151,4 +151,16 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
       </>}
     </section>
   );
+}
+
+// Profile changes arrive as "fields: role, org.team, …" (server field names); the page says them the way the forms do.
+const FIELD_WORDS: Readonly<Record<string, string>> = {
+  role: "role", description: "short description", instructions: "standing instructions",
+  "org.team": "team", "org.manager": "manager", "org.responsibilities": "responsibilities",
+  "web=true": "web access on", "web=false": "web access off", "browser=true": "browser on", "browser=false": "browser off",
+};
+export function detailWords(kind: string, detail: string): string {
+  if (kind !== "agent.profile_changed" || !detail.startsWith("fields: ")) return detail;
+  const names = detail.slice("fields: ".length).split(",").map((f) => f.trim()).filter((f) => f && f !== "none");
+  return names.length === 0 ? "Nothing changed" : `Changed: ${names.map((f) => FIELD_WORDS[f] ?? f).join(", ")}`;
 }

@@ -317,7 +317,7 @@ describe("App typing indicators", () => {
     await screen.findByText("hello there");
     FakeES.last.emit({ id: 1, type: "typing", conversationId: "dm-echo", agentId: "echo", on: true });
     expect(await screen.findByTestId("activity-row")).toHaveTextContent("echo");
-    expect(screen.getByTestId("activity-row")).toHaveTextContent("Thinking");
+    expect(screen.getByTestId("activity-row")).toHaveTextContent("is thinking");
     FakeES.last.emit({ id: 2, type: "typing", conversationId: "dm-echo", agentId: "echo", on: false });
     await waitFor(() => expect(screen.queryByTestId("activity-row")).toBeNull());
   });
@@ -448,7 +448,7 @@ describe("App F4: live activity, Stop, reconnect", () => {
     await screen.findByText("hello there");
     FakeES.last.emit({ id: 1, type: "typing", conversationId: "dm-echo", agentId: "echo", on: true });
     FakeES.last.emit({ id: 2, type: "activity", conversationId: "dm-echo", agentId: "echo", item: { id: "c1", tool: "web_search", summary: "grinders", startedAt: "x" } });
-    expect(await screen.findByTestId("activity-row")).toHaveTextContent("Running web_search");
+    expect(await screen.findByTestId("activity-row")).toHaveTextContent("is running web_search");
     expect(screen.getByTestId("conversation-status")).toHaveTextContent("Working…");
     FakeES.last.emit({ id: 3, type: "typing", conversationId: "dm-echo", agentId: "echo", on: false });
     await waitFor(() => expect(screen.queryByTestId("activity-row")).toBeNull());
@@ -495,7 +495,7 @@ describe("App: working state from status after a reload (no typing replayed)", (
     render(<App api={fakeApi({ agents: vi.fn(async () => [bo]), stopAgent })} EventSourceImpl={FakeES as never} pollMs={0} />);
     await screen.findByText("hello there");
     await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("Working…"));
-    expect(screen.getByTestId("activity-row")).toHaveTextContent("Thinking");
+    expect(screen.getByTestId("activity-row")).toHaveTextContent("is thinking");
     const row = screen.getAllByTestId("conversation-item").find((i) => i.getAttribute("data-id") === "dm-echo")!;
     expect(row).toHaveAttribute("data-working", "true");
     fireEvent.click(screen.getByTestId("stop"));
