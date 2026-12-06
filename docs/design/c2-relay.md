@@ -29,6 +29,13 @@ What the relay can see in (b): the peer's IP, the target name, the time and the 
 4. **Inside the stream** the instance hands the socket to the existing C2 peer listener code: TLS 1.3, mutual, pinned keys, then D44 (1b)'s HMAC over `exportKeyingMaterial`, sequence and timestamp checks. One code path for LAN and relay; only the transport differs.
 5. **The public listener** routes `/.orcie/peer` upgrades only to the peer code, never to the web app or the API. `PUBLIC_DENY` is unchanged; the peer route is not a browser route and sets no cookie.
 
+## The lead's four points (2026-12-06)
+
+1. **Public-listener rules.** `/.orcie/peer` is the only public route that skips the browser Origin check: a peer is not a browser and sends no Origin. It never reads or sets a cookie: a request to it with a session cookie is handled exactly as without one (the cookie is ignored, never refreshed), and a test pins that no `set-cookie` is ever sent on it. Every other public route keeps the Origin check unchanged.
+2. **First-contact guessing.** The pairing secret is 32 random bytes, expires after 10 minutes and works once. Failed first-contact HMACs are counted per pairing code, across all addresses: after 5 failures the code is dead, every further first contact for it is a 404, and the owner sees "This pairing code was tried with a wrong secret; make a new one" and must issue a new code. This is what stops a slow guess spread over many addresses, which the relay's per-address limit does not.
+3. **One identity key.** The key that signs `orcie-peer-auth` (`key.` form) is the same Ed25519 key the inner mutual TLS pins: the C2 peer identity in `peer-key.pem` in the data folder (mode 600, `adapters/peer-identity.ts`). It is not the cloud instance key (`cloud_state`), so Disconnect, re-register and a rename never change who a peer is; only cutting the pairing does.
+4. **Disconnect and rename.** Disconnect closes every relay peer stream along with the tunnel. A peer whose dial then fails (the name is unknown or offline) shows the pairing as "This Orcie is offline" and redials with backoff (10 s, doubling, capped at 10 minutes), never an error loop or a stream of errors in the UI. On a rename, before the old tunnel closes, the instance sends each live peer an `address` message over the inner TLS, signed by its identity key: `{ address: "relay:<new name>", ts }`. The peer verifies the signature against the pinned key, stores the new address, and dials it from then on. A peer that was offline during the rename finds it at the next pairing exchange, or the owner re-pairs.
+
 ## Limits and abuse
 
 - At most 4 live peer streams per paired instance, 32 in all; a fifth replaces the oldest from the same peer.
@@ -43,6 +50,10 @@ What the relay can see in (b): the peer's IP, the target name, the time and the 
 - Bad, replayed or stale `orcie-peer-auth`: 404, no 101, no bytes reach the peer code.
 - A cut pairing: its open stream closes and a redial is refused.
 - `/.orcie/peer` with a browser session cookie but no peer auth: 404.
+- `/.orcie/peer` with a valid peer auth and a session cookie: the cookie is ignored, and no response on the route has `set-cookie`.
+- Five wrong first-contact HMACs from five different addresses: the code is dead, and the sixth (even correct) is a 404.
+- Disconnect: the peer shows "offline", and its redials back off (no more than one try in 10 s at first).
+- Rename: the peer gets the signed address and dials the new name; an address message with a bad signature is ignored.
 
 ## Out of scope here
 
