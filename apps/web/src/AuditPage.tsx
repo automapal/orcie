@@ -19,6 +19,14 @@ export const AUDIT_AREAS: readonly { id: string; label: string }[] = [
   { id: "session.", label: "Sessions" },
   { id: "2fa.", label: "Two-factor" },
   { id: "google.", label: "Google sign-in" },
+  { id: "vault.", label: "Passwords" },
+  { id: "codehost.", label: "Code host" },
+  { id: "task.", label: "Tasks" },
+  { id: "request.", label: "Requests" },
+  { id: "browser.", label: "Browser" },
+  { id: "file.", label: "Files" },
+  { id: "external.", label: "External agents" },
+  { id: "cloud.", label: "Cloud" },
 ];
 
 const WORDS: Readonly<Record<string, string>> = {
@@ -62,7 +70,85 @@ const WORDS: Readonly<Record<string, string>> = {
   "agent.resume": "Agent resumed",
   "agent.limits": "Agent daily limits changed",
   "agent.sudo": "Agent sudo switched",
-  "vault.refused": "Password refused to an agent",
+  "agent.contains_token": "Agent post held a live token (refused)",
+  "agent.empty_turn": "Agent turn ended with no answer",
+  "agent.model_reset": "Agent model reset (model not found)",
+  "agent.wake": "Agent woken",
+  "approval.refused": "Approval refused",
+  "approval.used": "Approval used",
+  "browser.help": "Agent asked for help with the browser",
+  "browser.live_refused": "Live browser view refused",
+  "browser.no_capacity": "No room for another browser",
+  "browser.off": "Browser turned off",
+  "browser.release": "Browser handed back to the agent",
+  "browser.type": "Owner typed in the agent's browser",
+  "cloud.keys_refused": "Cloud key list refused",
+  "cloud.name_active": "Cloud address active",
+  "cloud.name_changed": "Cloud address changed",
+  "cloud.name_claimed": "Cloud address claimed",
+  "cloud.name_refused": "Cloud address refused",
+  "cloud.register_failed": "Cloud connection failed",
+  "cloud.register_started": "Cloud connection started",
+  "cloud.registered": "Connected to the cloud",
+  "cloud.traffic_warning": "Cloud traffic warning",
+  "cloud.tunnel_up": "Cloud tunnel up",
+  "codehost.use": "Code-host token asked for",
+  "disk.attach": "Agent disk attached",
+  "disk.migrate": "Agent disk moved",
+  "disk.resize": "Agent disk resized",
+  "external.created": "External agent created",
+  "external.deny": "External agent's denied list changed",
+  "external.refused": "External agent refused",
+  "external.reply": "External agent replied",
+  "external.send": "Message sent to an external agent",
+  "external.token_issued": "External agent token issued",
+  "external.token_revoked": "External agent token revoked",
+  "file.fetched": "Agent opened a file",
+  "file.refused": "File refused to an agent",
+  "file.shared": "Agent shared a file",
+  "hr.plan": "HR proposed a plan",
+  "member.budget_exhausted": "Member's daily budget used up",
+  "member.posted": "Member posted",
+  "member.rate_limited": "Member slowed down (too many posts)",
+  "member.send_refused": "Member post refused",
+  "model.call": "Model call",
+  "person.access": "Person's access changed",
+  "provider.signed_in": "Provider signed in",
+  "provider.signed_out": "Provider signed out",
+  "provider.signin_failed": "Provider sign-in failed",
+  "provider.signin_started": "Provider sign-in started",
+  "reminder.cancelled": "Reminder cancelled",
+  "request.answered": "Request answered",
+  "request.asked": "Agent asked the owner",
+  "request.dismissed": "Request dismissed",
+  "request.expired": "Request expired",
+  "request.refused": "Request refused",
+  "request.snoozed": "Request snoozed",
+  "request.tainted": "Request asked again from an untrusted turn",
+  "signin.public": "Signed in from the public address",
+  "signin.public_link": "One-time public sign-in link made",
+  "task.created": "Task added",
+  "task.refused": "Task refused (autonomy off)",
+  "task.started": "Task started",
+  "task.cancel": "Task cancelled by the owner",
+  "task.approve": "Task approved by the owner",
+  "task.retry": "Task retried by the owner",
+  "turn.abandoned": "Agent turn given up",
+  "turn.retry": "Agent turn retried",
+  "vault.created": "Password added",
+  "vault.egress_refused": "Tool refused: password in reach",
+  "vault.fill": "Agent signed in with a password",
+  "vault.get": "Agent read a password",
+  "vault.grants": "Password sharing changed",
+  "vault.grants_removed": "Password sharing removed on lay-off",
+  "vault.list": "Agent listed its passwords",
+  "vault.off": "Passwords closed to an agent",
+  "vault.redacted": "Password hidden from a reply",
+  "vault.redacted_ungranted": "Unshared password hidden from a reply",
+  "vault.removed": "Password removed",
+  "vault.turn_stopped": "Agent turn stopped (another signed in)",
+  "vault.updated": "Password changed",
+  "vault.refused": "Password action refused",
 };
 
 /** Plain words for a kind; an unknown kind is shown as it is, so nothing is hidden. */
@@ -72,7 +158,7 @@ export function auditWords(kind: string): string {
 
 /** Problems stand out: refusals, failures and locks. */
 export function isWarning(kind: string): boolean {
-  return /(refused|failed|locked|unavailable)/.test(kind);
+  return /(refused|failed|locked|unavailable|abandoned|exhausted|rate_limited|contains_token|traffic_warning)/.test(kind);
 }
 
 export function AuditPage({ api, agentName, conversationTitle, onOpenConversation, onSignedOut, onBack, toolCalls }: {
@@ -119,7 +205,7 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
         </div>
       ) : null}
       {tab === "calls" && toolCalls ? toolCalls : <>
-      <p className="admin-sub page-lead">Everything that changed who can do what: hiring, lay-offs, rooms, sign-ins, two-factor, and tool calls the platform refused. Newest first.</p>
+      <p className="admin-sub page-lead">Everything that changed who can do what: hiring, lay-offs, rooms, sign-ins, two-factor, passwords, tasks, requests, and tool calls the platform refused. Newest first.</p>
       <div className="audit-filters" role="group" aria-label="Show">
         {AUDIT_AREAS.map((a) => (
           <button key={a.id || "all"} type="button" className="chip" data-testid="audit-filter" data-area={a.id} aria-pressed={area === a.id} onClick={() => setArea(a.id)}>{a.label}</button>

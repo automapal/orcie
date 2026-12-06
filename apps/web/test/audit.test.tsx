@@ -1,7 +1,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { readFileSync, readdirSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { normalizeAudit, type Api } from "../src/api";
-import { AuditPage, auditWords, isWarning } from "../src/AuditPage";
+import { AUDIT_AREAS, AuditPage, auditWords, isWarning } from "../src/AuditPage";
 import { formatLocation, parseLocation } from "../src/routes";
 import type { AuditEntry } from "../src/contract";
 
@@ -23,6 +25,31 @@ describe("audit data", () => {
     expect(auditWords("vault.granted")).toBe("vault.granted");
     expect(isWarning("tool.refused")).toBe(true);
     expect(isWarning("agent.restarted")).toBe(false);
+  });
+  it("has plain words for every kind the server records, and a filter for each area with more than a couple of kinds", () => {
+    // Owner (UI review 2): rows read "task.created" and other raw codes. Every literal kind in the server's source is worded,
+    // plus the task verbs the task routes build as `task.${verb}`; a new kind without words fails here.
+    const root = process.cwd().endsWith("apps/web") ? resolve(process.cwd(), "../..") : process.cwd();
+    const kinds = new Set(["task.cancel", "task.approve", "task.retry"]);
+    const walk = (d: string) => {
+      for (const f of readdirSync(d, { withFileTypes: true })) {
+        const p = join(d, f.name);
+        if (f.isDirectory()) walk(p);
+        else if (p.endsWith(".ts")) {
+          const src = readFileSync(p, "utf8");
+          for (const m of src.matchAll(/kind: ?"([a-z0-9_]+\.[a-z0-9_.]+)"/g)) kinds.add(m[1]!);
+          for (const m of src.matchAll(/record\(ctx, "([a-z0-9_]+\.[a-z0-9_.]+)"/g)) kinds.add(m[1]!);
+        }
+      }
+    };
+    walk(join(root, "packages/server/src"));
+    expect(kinds.size).toBeGreaterThan(80);
+    expect([...kinds].filter((k) => auditWords(k) === k).sort()).toEqual([]);
+    const byArea = new Map<string, number>();
+    for (const k of kinds) { const a = `${k.split(".")[0]}.`; byArea.set(a, (byArea.get(a) ?? 0) + 1); }
+    const filtered = new Set(AUDIT_AREAS.map((a) => a.id));
+    // Areas with only a few, rare rows (disk, member, provider, ...) show under Everything.
+    expect([...byArea].filter(([a, n]) => n >= 5 && !filtered.has(a)).map(([a]) => a).sort()).toEqual([]);
   });
   it("routes /audit", () => {
     expect(parseLocation("/audit")).toEqual({ kind: "audit" });
