@@ -24,7 +24,7 @@ export { AGENT_MODELS, AGENT_LIMIT_BOUNDS, AGENT_LIMIT_DEFAULTS } from "@orcie/c
 export type { AgentLimitsView } from "@orcie/contract";
 export { EXTERNAL_BASE } from "@orcie/contract";
 export type { PeerView, PeerState, PeersView, PendingCodeView, CodeStateView, PairingCodeCreated, PeerRefusal, PairingCodeBody } from "@orcie/contract";
-export { PEER_LIMITS, decodePairingCode } from "@orcie/contract";
+export { PEER_LIMITS, decodePairingCode, parseRelayAddress } from "@orcie/contract";
 export { PROVIDERS } from "@orcie/contract";
 export type { ProviderRefusal, ProviderCredentialRefusal, ProviderModelsView } from "@orcie/contract";
 export type { BrowserState, BrowserView, BrowserHolder, BrowserRefusal } from "@orcie/contract";

@@ -30,7 +30,8 @@ export function vmWarningText(w: VmWarning, s: Pick<VmStatus, "diskFreeGiB">): s
 
 function refusal(e: unknown): string {
   if (e instanceof ApiError) {
-    if (e.code === "twofa_required") return "Turn on two-step sign-in to resize the VM.";
+    // The server sends 2fa_required everywhere (QA); the older contract spelling is kept until the contract changes with it.
+    if (e.code === "2fa_required" || e.code === "twofa_required") return "Turn on two-step sign-in to resize the VM.";
     if (e.code === "no_change") return "The VM already has this size. The page has been refreshed.";
     if (e.code === "busy") return "A resize is already running. Wait for it to finish.";
     if (e.code === "not_resizable") return "Orcie can only resize a Colima VM. Resize this one in your Docker app.";

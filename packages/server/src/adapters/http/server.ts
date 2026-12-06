@@ -6,6 +6,7 @@ import type { Duplex } from "node:stream";
 import { browserStateOf, createBrowserHelp, screenshotOf, thumbnailOf, thumbWidthOf } from "../../domain/browser-state.js";
 import { execFile } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { openPeerRelay } from "../peer-relay-open.js";
 import { keepAlive } from "./keep-alive.js";
 import { isHashedAsset, pickEncoding, precompressed, staticCacheControl } from "./static-files.js";
 import { createHash, createPrivateKey, randomBytes, timingSafeEqual } from "node:crypto";
@@ -51,7 +52,7 @@ import { createPeerLink, type PeerLink } from "../peer-link.js";
 import { allowedExternalHost, startExternalApi, type ExternalApi } from "./external-api.js";
 import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
 import { codeHostSudoScopeOk } from "@orcie/contract";
-import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, defaultModel, checkName, NAME_DOMAIN } from "@orcie/contract";
+import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, defaultModel, checkName, NAME_DOMAIN, PEER_RELAY_AUTH_HEADER, PEER_RELAY_PATH } from "@orcie/contract";
 
 /** C1: the owner's words for the cloud's name refusals. */
 const NAME_TEXT: Partial<Record<NameClaimRefusal, string>> = {
@@ -199,6 +200,8 @@ export interface RunningServer {
   /** The public listener's loopback address (L2.5), when public mode is on: where the tunnel points. */
   readonly publicListenUrl?: string | undefined;
   /** Test login only: the in-process cloud's C1 names (hold claims, look a name up as the relay does, revoke). */
+  /** Test login only: drive the peer link directly. */
+  readonly peersForTest?: { reconnectNow(): Promise<void>; dropSessions(): Promise<void>; openGate(): Promise<void> };
   readonly testCloudNames?: { hold(on: boolean): void; failDelete(on: boolean): void; oldCloud(on: boolean): void; lookup(name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined; revoke(name: string): void };
   readonly store: Store;
   /** Test seam: link tokens that are still pending. */
@@ -268,6 +271,9 @@ const PUBLIC_ACCESS = new Set(["health", "public", "session", "viewer", "member"
 const PUBLIC_DENY = ["/api/peers", "/api/external", "/api/2fa/enroll", "/api/2fa/confirm", "/api/2fa/reset", "/api/local-signin", "/api/fleet", "/api/test", "/api/status"];
 const publicRouteAllowed = (p: RoutePolicy) => PUBLIC_ACCESS.has(p.access) && !PUBLIC_DENY.some((d) => p.pattern === d || p.pattern.startsWith(`${d}/`));
 const MAX_PENDING_LINKS = 20;
+/** 0.0.102: for this long after a name is approved, a tunnel refused with name_unknown is retried every C1_FRESH_RETRY_MS. */
+export const C1_FRESH_CLAIM_MS = 60_000;
+export const C1_FRESH_RETRY_MS = 10_000;
 const MAX_SESSIONS = 10; // spec 04 section 1: the oldest end first
 const DEFAULT_SESSION_IDLE_MS = 14 * 24 * 3600_000; // D33 (lead): configurable defaults, 00.4.9
 const DEFAULT_SESSION_MAX_MS = 30 * 24 * 3600_000;
@@ -2842,6 +2848,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const pub = isPub(req);
       if (pub ? hostCount(req.rawHeaders) !== 1 || hostHeader.toLowerCase() !== publicHost : !LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, ""))) return refuseUpgrade(sock, 421);
       if (pub && !relayClient(req)) return refuseUpgrade(sock, 400);
+      // D80: a paired (or pairing) Orcie through the relay. Not a browser: no Origin check, no cookie read or set. A bad or
+      // missing orcie-peer-auth gets exactly what any unknown upgrade path gets, below.
+      if (pub && target === PEER_RELAY_PATH && peers?.relayUpgrade(req.headers.upgrade, req.headers[PEER_RELAY_AUTH_HEADER], sock, head)) return;
       const m = /^\/api\/agents\/([^/?#]+)\/browser\/live$/.exec(target);
       if (!m || !isValidId(m[1]!)) return refuseUpgrade(sock, 404);
       if (req.headers.origin !== (pub ? `https://${publicHost}` : `http://${hostHeader}`)) return refuseUpgrade(sock, 403);
@@ -2933,6 +2942,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   let c1Why = "";
   let c1Traffic: Record<string, unknown> | undefined;
   let c1Backoff = 1000;
+  /** When the cloud last approved a name (ms, this server's clock). For a minute after it, name_unknown is retried quickly. */
+  let c1ApprovedAt = -Infinity;
   let c1Timer: NodeJS.Timeout | undefined;
   let c1Stopped = false;
   let c1Polling = false;
@@ -2965,8 +2976,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (c1Tunnel !== t) return;
     c1Tunnel = undefined;
     if (end.kind === "closed") { c1Tunnel_state = "offline"; if (!c1Why) c1Why = end.why.slice(0, 40); }
-    // Reconnect with a backoff: 1 s doubling to a minute; a refusal (cap reached, name not known) waits 5 minutes.
-    c1Again(end.kind === "refused" || c1Why === "cap_reached" ? 5 * 60_000 : c1Backoff);
+    // Reconnect with a backoff: 1 s doubling to a minute; a refusal (cap reached, name not known) waits 5 minutes. Except
+    // name_unknown in the first minute after the approve: the cloud and relay may not have caught up yet, so retry in 10 s
+    // (0.0.102: one refusal 2 s after the approve used to cost the owner 5 minutes).
+    const fresh = end.kind === "refused" && c1Why === "name_unknown" && clock.now().getTime() - c1ApprovedAt < C1_FRESH_CLAIM_MS;
+    c1Again(fresh ? C1_FRESH_RETRY_MS : end.kind === "refused" || c1Why === "cap_reached" ? 5 * 60_000 : c1Backoff);
     c1Backoff = Math.min(c1Backoff * 2, 60_000);
   };
   /** Disconnect step 4: the signed delete for the instance id kept in `pendingDelete`. Cleared once the cloud says deleted or unknown. */
@@ -3005,6 +3019,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         if (r.kind === "approved") {
           const changed = r.changed || (st.active !== undefined && st.active !== r.name);
           cloudStore.setNameState({ active: r.name });
+          c1ApprovedAt = clock.now().getTime();
           publicHost = c1PublicHost(r.name);
           audit.record({ kind: "cloud.name_active", detail: changed ? `${st.active ?? ""} -> ${r.name}` : r.name }, clock.now());
           // QA: renaming ends every session on this instance, the owner's own included.
@@ -3037,13 +3052,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   c1Stop = () => { c1Stopped = true; clearTimeout(c1Timer); clearTimeout(c1DelTimer); c1Reset(); };
 
   peers = createPeerLink({ identity: loadPeerIdentity(opts.dataDir), name: (opts.instanceName ?? "Orcie").slice(0, PEER_LIMITS.nameMax), store: peerStore, audit, clock,
-    ...(opts.peer ? { listen: opts.peer } : {}), uiPort, ...(opts.peerTimers === false ? { timers: false } : {}) });
+    ...(opts.peer ? { listen: opts.peer } : {}), uiPort, ...(opts.peerTimers === false ? { timers: false } : {}),
+    ...(opts.relay ? { relay: { name: () => (c1Tunnel_state === "ready" ? cloudStore.nameState().active : undefined), open: (name: string, auth: string) => openPeerRelay(opts.relay!, name, auth) } } : {}) });
   try { await syncExternal(); } catch (e) { server.closeAllConnections(); await new Promise<void>((ok) => server.close(() => ok())); throw e; }
   return {
     url: `http://${urlHost}:${addr.port}`,
     get externalUrl() { return externalUrlOf(); },
     get publicListenUrl() { return publicPortBound !== undefined ? `http://${publicServer === undefined || staticPublic ? urlHost : "127.0.0.1"}:${publicPortBound}` : undefined; },
     ...(testCloud ? { testCloudNames: testCloud.names } : {}),
+    ...(opts.testLogin ? { peersForTest: { reconnectNow: () => peers!.reconnectNow(), dropSessions: async () => peers!.dropSessions(), openGate: async () => peers!.openGateForTest() } } : {}),
     get peers() { return peers!; },
     store,
     newSignInLink: () => mintSignInLink(),

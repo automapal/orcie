@@ -212,8 +212,9 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
     - **Persistence:** the counter is kept on disk, so it survives a restart. It resets on the 1st of each month, UTC.
     - **A share per name:** each name gets its own monthly share, a third of the global cap by default and set in
       config. One name can't use up the cap for everyone.
-    - **Traffic without a session:** it gets 30 requests a minute per IP and 256 KB per response, except hashed static
-      assets, plus a 50 MB monthly budget per name. The instance marks a valid session with `orcie-auth: session`, and the
+    - **Traffic without a session:** it gets 30 API requests a minute per IP and 256 KB per response, except hashed static
+      assets, plus a 50 MB monthly budget per name. Page loads (GET or HEAD outside `/api`: the app shell, its assets,
+      the icon) have their own 120 a minute per IP, so loading the sign-in page can't use up the API's 30 (0.0.102). The instance marks a valid session with `orcie-auth: session`, and the
       relay limits every response without it and strips the header in both directions.
     - **Request bodies and upgrades:** every byte a visitor sends is counted as it arrives. Until the instance says the
       request is a session's, it counts as traffic without a session and at most 256 KB of a body goes down the tunnel;
@@ -224,7 +225,10 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
       101 is held at the relay, never sent on.
     - **Name lookups:** a name not in the relay's cache costs a request to the cloud, so each visitor address gets 20
       new names a minute (`rate_limited`). The cache is capped at 10,000 answers, found and not found, least recently
-      used out first. A `401 relay_auth` from the cloud (a wrong pinned key, or the clock off) counts as unreachable:
+      used out first. A tunnel's HELLO never trusts a held "not found": it drops it and asks the cloud again (still within
+      the 20 new names a minute), so a name claimed seconds after a visitor saw `name_unknown` connects at once. On the
+      instance, `name_unknown` in the first minute after the approve is retried every 10 s instead of after 5 minutes
+      (0.0.102). A `401 relay_auth` from the cloud (a wrong pinned key, or the clock off) counts as unreachable:
       `cloud_unreachable`, open tunnels stay, and the relay logs `relay_auth` once a minute.
   - **What this means for the owner:** the free tier suits a trial or light use. Normal use (chat, screenshots, shared
     files) could reach 900 MB within days. Once the C2 run on two machines gives real numbers, the owner decides between

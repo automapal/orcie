@@ -2,7 +2,7 @@
 // everywhere: ids are validated before they reach a path, writes carry the anti-forgery token
 // (from the session body, never a URL), and a 401 anywhere means signed out.
 import { isAgentBrowserStatus } from "./browser-status";
-import { isClaudeToken, normalizeClaudeToken } from "./contract";
+import { isClaudeToken, normalizeClaudeToken, parseRelayAddress } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentBrowserStatus } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
@@ -44,7 +44,7 @@ export function normalizePeer(p: unknown): PeerView | undefined {
     confirmedByMe: o["confirmedByMe"] === true, confirmedByPeer: o["confirmedByPeer"] === true, connected: o["connected"] === true,
     ...(isIso(o["lastSeenAt"]) ? { lastSeenAt: o["lastSeenAt"] } : {}),
     via: o["via"] === "tunnel" ? "tunnel" : "direct",
-    address: typeof o["address"] === "string" && /^[0-9A-Fa-f.:[\]]{0,60}$/.test(o["address"]) ? o["address"] : "",
+    address: typeof o["address"] === "string" && (/^[0-9A-Fa-f.:[\]]{0,60}$/.test(o["address"]) || parseRelayAddress(o["address"]) !== undefined) ? o["address"] : "",
     createdAt: isIso(o["createdAt"]) ? o["createdAt"] : "",
   };
 }
