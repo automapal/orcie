@@ -21,6 +21,8 @@ export interface AgentContainers {
   useProvider(providerFor: (agentId: string) => string | undefined): void;
   /** Whether the agent has its browser on (agent-browser B2), asked at every start. */
   useBrowser(browserFor: (agentId: string) => boolean): void;
+  /** D71: whether the agent's container gets sudo (the owner's switch). */
+  useSudo?(sudoFor: (agentId: string) => boolean): void;
   /** Told at each start whether the agent's browser had to stay off (D58(d)), so the server can audit it and say so once. */
   useBrowserOff?(fn: (agentId: string, off: BrowserOff | undefined) => void): void;
   /** Stops the agent's browser only (pause): no live Chromium with logged-in sites while paused. The next turn's ensure starts it. */
@@ -109,6 +111,7 @@ export function createAgentContainers(opts: {
   const token = (agentId: string) => opts.credentials.get("agent", agentId);
   let limitsFor: (agentId: string) => { cpus: number; memoryMb: number } | undefined = () => undefined;
   let browserFor: (agentId: string) => boolean = () => false;
+  let sudoFor: (agentId: string) => boolean = () => false;
   let browserOffFor: ((agentId: string, off: BrowserOff | undefined) => void) | undefined;
   let providerFor: (agentId: string) => string | undefined = () => undefined;
   const imageFor = (providerId: string): string => {
@@ -120,6 +123,7 @@ export function createAgentContainers(opts: {
   const api: AgentContainers = {
     token,
     useLimits(fn) { limitsFor = fn; },
+    useSudo(fn) { sudoFor = fn; },
     useKnown(fn) { opts.knownAgents?.(fn); },
     useDiskSize(fn) { diskSizeFor = fn; },
     diskInfo(agentId) {
@@ -238,6 +242,7 @@ export function createAgentContainers(opts: {
         ...(limitsFor(agentId) ?? { cpus: opts.cpus ?? 1, memoryMb: opts.memoryMb ?? 2048 }), servicePort: 7000,
         ...(opts.user ? { user: opts.user } : {}),
         ...diskOf(dataGbOf(agentId)),
+        ...(sudoFor(agentId) ? { sudo: true } : {}),
       });
       // D62: the sidecar starts per turn (browser-sidecars.ts), so a start here no longer says anything about the browser.
       if (browser && info.browserOff) browserOffFor?.(agentId, info.browserOff);

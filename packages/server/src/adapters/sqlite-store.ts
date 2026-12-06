@@ -88,6 +88,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   if (!agentCols.includes("web_on")) db.exec("ALTER TABLE agents ADD COLUMN web_on INTEGER NOT NULL DEFAULT 0");
   // The agent's own browser (agent-browser B2): off until the owner turns it on.
   if (!agentCols.includes("browser_on")) db.exec("ALTER TABLE agents ADD COLUMN browser_on INTEGER NOT NULL DEFAULT 0");
+  if (!agentCols.includes("sudo_on")) db.exec("ALTER TABLE agents ADD COLUMN sudo_on INTEGER NOT NULL DEFAULT 0"); // D71: off for every agent
   // D62 (owner, 2026-12-05): web and the browser are on by default for every container agent, existing ones included, HR too.
   // `browser_set_by` is 'owner' once the owner has set either switch, NULL while it was never set, so the switch-on below can
   // tell an owner's explicit off from the old default. Run once, when the column is added: before it, the only record of an
@@ -191,7 +192,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
 
   const agentRow = (r: any): AgentRow => ({ id: r.id, name: r.name, providerId: r.provider_id, model: r.model, dmId: r.dm_id, role: r.role === "hr" ? "hr" : "worker", cpus: Number(r.cpus), memoryMb: Number(r.memory_mb), ...(r.disk_gb != null ? { diskGb: Number(r.disk_gb) } : {}),
     profile: { role: String(r.profile_role ?? ""), description: String(r.profile_description ?? ""), instructions: String(r.profile_instructions ?? ""), skills: String(r.profile_skills ?? ""), startingMemory: String(r.profile_memory ?? "") }, web: Number(r.web_on ?? 0) === 1,
-    browser: Number(r.web_on ?? 0) === 1 && Number(r.browser_on ?? 0) === 1,
+    browser: Number(r.web_on ?? 0) === 1 && Number(r.browser_on ?? 0) === 1, sudo: Number(r.sudo_on ?? 0) === 1,
     org: { team: String(r.org_team ?? ""), manager: String(r.org_manager ?? ""), responsibilities: String(r.org_responsibilities ?? "") } });
   const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "agent";
   const uniqueId = (table: "agents" | "conversations", base: string, prefix = "") => {
@@ -263,6 +264,10 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       if (!q("SELECT 1 FROM agents WHERE workspace_id=? AND id=? AND retired=0").get(workspaceId, agentId)) return undefined;
       if (cols.length) q(`UPDATE agents SET ${cols.map(([c]) => `${c}=?`).join(", ")} WHERE workspace_id=? AND id=?`).run(...cols.map(([, v]) => v), workspaceId, agentId);
       return this.agent(agentId);
+    },
+    setSudo(agentId, on) {
+      const res = q("UPDATE agents SET sudo_on=? WHERE workspace_id=? AND id=? AND retired=0").run(on ? 1 : 0, workspaceId, agentId);
+      return res.changes ? this.agent(agentId) : undefined;
     },
     setDiskGb(agentId, gb) {
       const res = q("UPDATE agents SET disk_gb=? WHERE workspace_id=? AND id=? AND retired=0").run(gb, workspaceId, agentId);

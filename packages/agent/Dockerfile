@@ -22,6 +22,13 @@ RUN gcc -O2 -Wall -Wextra -Werror -o /exec-reaper /src/reaper.c
 FROM ${NODE_IMAGE}
 ARG CLAUDE_CODE_VERSION=2.1.335
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} && npm cache clean --force
+# D71: what an agent with sudo (the owner's per-agent switch) uses to work in its own container. sudo is passwordless for any
+# user, but it only works in a container the server starts with sudo on: every other agent container runs with no capabilities,
+# no-new-privileges and a read-only root, where the setuid bit does nothing. gh from Debian (no extra apt source).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends sudo git gh build-essential python3 python3-pip python3-venv ca-certificates openssh-client \
+ && rm -rf /var/lib/apt/lists/* \
+ && echo "ALL ALL=(ALL:ALL) NOPASSWD: ALL" > /etc/sudoers.d/orcie-agent && chmod 0440 /etc/sudoers.d/orcie-agent && visudo -cf /etc/sudoers.d/orcie-agent
 # ffmpeg is NOT in the image yet: Debian's package is +158 MB. watch-video says so and exits 1 until a small static build is added.
 WORKDIR /app
 COPY --from=build /src/packages/agent/package.json ./package.json

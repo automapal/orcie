@@ -45,6 +45,19 @@ export const WORKSPACE_LABEL = "com.automapal.orcie.workspace";
 export const containerName = (workspaceId: string, agentId: string) => `automapal-orcie-${workspaceId}-${agentId}`.toLowerCase();
 /** Set on an agent container that has its browser socket mounted, so turning the browser on or off recreates it. */
 export const BROWSER_LABEL = "com.automapal.orcie.browser";
+/** D71: "1" on an agent container made with sudo, "0" without; a change (or no label) recreates it. */
+export const SUDO_LABEL = "com.automapal.orcie.sudo";
+/**
+ * D71: the security flags of an agent container. Without sudo: no capabilities, no-new-privileges, a read-only root. With sudo
+ * (the owner's switch): only the capabilities passwordless sudo and package installs need, without no-new-privileges (sudo is
+ * setuid) and with a writable root. NET_ADMIN and NET_RAW stay dropped; the default seccomp profile, the limits, the network and
+ * the mounts are the same either way; never --privileged and never the Docker socket.
+ */
+export const SUDO_CAPS = ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID", "KILL"] as const;
+export function agentSecurityFlags(sudo: boolean): string[] {
+  if (!sudo) return ["--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only"];
+  return ["--cap-drop", "ALL", ...SUDO_CAPS.flatMap((c) => ["--cap-add", c])];
+}
 /** The disk limit a container was made with ("none", or its size in GB): a change recreates it. */
 export const DISK_LABEL = "com.automapal.orcie.disk";
 /**
@@ -466,7 +479,9 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       const envHmac = envLabel(envKey, wantId, spec.env);
       const sameEnv = l.kind === "ours" && l.j.Config?.Labels?.[ENV_LABEL] === envHmac;
       const sameDisk = l.kind === "ours" && (l.j.Config?.Labels?.[DISK_LABEL] ?? "none") === diskWant(spec.disk);
-      if (current.state === "running" && current.imageId === wantId && hadBrowser === withBrowser && sameEnv && sameDisk) return browserOff ? { ...current, browserOff } : current;
+      const sudoWant = spec.sudo === true ? "1" : "0";
+      const sameSudo = l.kind === "ours" && (l.j.Config?.Labels?.[SUDO_LABEL] ?? "0") === sudoWant;
+      if (current.state === "running" && current.imageId === wantId && hadBrowser === withBrowser && sameEnv && sameDisk && sameSudo) return browserOff ? { ...current, browserOff } : current;
       if (current.state !== "missing") await must(["rm", "--force", name]);
       // The disk limit: made, checked and attached (or grown) only once the old container is gone, so the agent can't write
       // while its files are copied in. The copy is from storageDir, once, read-only; the folder is kept.
@@ -484,11 +499,12 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
         await must([
           // --init (D39 rule 3): the agent service is the main process under Docker's init; if it dies the container ends, and the
           // service's end-of-turn sweep only runs under that init.
-          "run", "--detach", "--init", ...LOG_LIMIT, "--name", name, "--label", label, "--label", `${ENV_LABEL}=${envHmac}`, "--label", `${DISK_LABEL}=${diskWant(spec.disk)}`, "--env-file", envFile,
-          "--user", user, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+          "run", "--detach", "--init", ...LOG_LIMIT, "--name", name, "--label", label, "--label", `${ENV_LABEL}=${envHmac}`, "--label", `${DISK_LABEL}=${diskWant(spec.disk)}`, "--label", `${SUDO_LABEL}=${sudoWant}`, "--env-file", envFile,
+          "--user", user, ...agentSecurityFlags(spec.sudo === true),
           "--cpus", cpus, "--memory", `${mem}m`, "--memory-swap", `${mem}m`, "--pids-limit", String(PIDS_LIMIT),
-          // The root filesystem is read-only; scratch space is a size-limited tmpfs, and /data (the agent's storage) is the only other writable place.
-          "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m",
+          // The root filesystem is read-only (D71: writable with sudo); scratch space is a size-limited tmpfs, and /data (the agent's
+          // storage) is the only other writable place.
+          "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m",
           "--publish", `127.0.0.1::${port}`,
           "--mount", dataMount,
           // The browser sidecar's MCP socket, and nothing else of the browser's (never its profile or downloads).
@@ -498,6 +514,12 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
         ]);
       } finally {
         rmSync(dir, { recursive: true, force: true });
+      }
+      // D71: sudo needs the container's user in /etc/passwd, and the container runs as the server's own uid (any number). Added
+      // as root once, right after the start (the root filesystem is writable only in a sudo container).
+      if (spec.sudo === true) {
+        const m = /^(\d{1,10}):(\d{1,10})$/.exec(user);
+        if (m) await must(["exec", "-u", "0", name, "sh", "-c", `getent passwd ${m[1]} >/dev/null || echo "agent:x:${m[1]}:${m[2]}:agent:/data:/bin/bash" >> /etc/passwd`]);
       }
       // Turned off: the sidecar, its network and socket volume go once the agent's container no longer mounts the volume.
       if (hadBrowser && !withBrowser) await removeBrowserAll(spec.agentId);

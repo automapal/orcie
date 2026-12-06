@@ -30,6 +30,8 @@ export function createVaultTools(o: {
    * Absent: every provider counts as asking (tests).
    */
   serverDecides?: (agentId: string) => boolean;
+  /** D71: whether the agent has sudo in its container; such an agent gets no secret (vault_get and vault_fill: `vault_sudo`). */
+  sudo?: (agentId: string) => boolean;
   /** Called after a successful get, before the secret is returned: the D37 egress rules start here. */
   onGet?: (ctx: ToolContext, held: Held) => void;
   /** D67: the agent's browser sidecar puts a login into its open page (`fill` control command); undefined: no browser. */
@@ -69,6 +71,10 @@ export function createVaultTools(o: {
     call: ((ctx: ToolContext, name: "vault_list" | "vault_get" | "vault_fill", args: unknown): string | Promise<string> => {
       // The flag first: while it is off, nothing below runs, so grants and entries are never even looked at.
       if (!o.enabled) { record(ctx, "vault.off", name); throw new Error(VAULT_OFF); }
+      if (name !== "vault_list" && o.sudo?.(ctx.agentId)) {
+        record(ctx, "vault.refused", `${name}: vault_sudo`);
+        throw new Error("vault_sudo: passwords are not available to an agent with sudo in its container; the owner can turn sudo off in Settings → Agents");
+      }
       if (name === "vault_fill") {
         if (o.fillEnabled === false) { record(ctx, "vault.fill", "disabled"); return Promise.reject(new Error("disabled")); }
         return fillCall(ctx, args);
