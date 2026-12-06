@@ -91,6 +91,28 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
   - The wildcard record stays DNS-only (grey cloud), not proxied.
   - The official site at `orcie.automapal.com` is a one-level name, so Cloudflare's free certificate covers it, proxied
     or not.
+- **Hosting and the traffic cap (owner and lead, 2026-12-05):**
+  - **Where:** Google Cloud, project `automapal-orcie`. One always-free e2-micro VM in a US region runs both the cloud
+    service and the relay. The setup is in `docs/ops/cloud-vm.md`.
+  - **Before the VM exists:** the owner attaches billing and sets a budget alert, so any charge is caught at once.
+  - **Why there's a cap:** the free tier includes 1 GB of outbound traffic a month. Going over costs money, and the owner
+    said no spending. Relay traffic, screenshots and shared files all count.
+  - **The cap (C1 release gate):**
+    - **Monthly limit:** 900 MB by default, set in config. The relay counts the VM's whole network interface
+      (`/proc/net/dev`) as well as its own traffic, and stops at whichever reaches the cap first. Package updates, logs
+      and the cloud's own replies count too.
+    - **When the cap is reached:** new connections are refused and open tunnels are closed, with a clear page
+      (`cap_reached`, 503).
+    - **Warning:** the owner's DM is warned at 80%.
+    - **Persistence:** the counter is kept on disk, so it survives a restart. It resets on the 1st of each month, UTC.
+    - **A share per name:** each name gets its own monthly share, a third of the global cap by default and set in
+      config. One name can't use up the cap for everyone.
+    - **Traffic without a session:** it gets 30 requests a minute per IP and 256 KB per response, except hashed static
+      assets, plus a 50 MB monthly budget per name. The instance marks a valid session with `orcie-auth: session`, and the
+      relay limits every response without it and strips the header in both directions.
+  - **What this means for the owner:** the free tier suits a trial or light use. Normal use (chat, screenshots, shared
+    files) could reach 900 MB within days. Once the C2 run on two machines gives real numbers, the owner decides between
+    paying for outbound traffic and sending some traffic directly between machines.
 - **Relay visibility:** first version, the relay terminates TLS and forwards (stated plainly in the UI). Later, a private mode passes TLS through to the instance, which gets its own certificate through the cloud.
 - **Abuse:** reserved names, a report link, takedown, and a limit on namespaces per account.
 - This replaces the third-party tunnel planned for L2.5 public mode.
@@ -184,8 +206,6 @@ X (external agents) is unchanged: an external agent is a remote client of one ho
 
 ## Open decisions for the owner
 
-- ~~Hosting~~ **Decided (owner, 2026-12-05): Google Cloud**, project `automapal-orcie`, one always-free e2-micro VM in a US
-  region running the cloud service and the relay. The free tier includes 1 GB of outbound traffic a month (North America), so
-  relay traffic is measured; a budget alert catches any charge. The certificate is free, from Let's Encrypt (C1, Certificates).
+- ~~Hosting~~ Decided: Google Cloud's free tier (C1, "Hosting and the traffic cap").
 - Which sign-in methods besides Google.
 - Whether members (people, not only agents) of one instance can join a network room on another.
