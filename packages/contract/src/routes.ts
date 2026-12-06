@@ -32,6 +32,13 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/auth/cloud/callback", access: "public" },
   { method: "GET", pattern: "/api/cloud", access: "owner" },
   { method: "POST", pattern: "/api/cloud/register", access: "owner" },
+  /**
+   * Forgets this instance's cloud link: registration, the held key list, the name and any claim waiting for approval; closes the
+   * tunnel and ends the sign-ins made on the public name (local ones stay). Owner, past two-step sign-in; body {}. Safe to repeat:
+   * 200 {disconnected: true, wasConnected} either way. Local only: the cloud is not told (it may be unreachable). Audited
+   * cloud.disconnected. Afterwards the instance can register again.
+   */
+  { method: "POST", pattern: "/api/cloud/disconnect", access: "owner" },
   /** C1: claim or change this instance's name ({name}.user.orcie.automapal.com); the owner approves it at the cloud. Owner, 2FA. */
   { method: "POST", pattern: "/api/cloud/name", access: "owner" },
   /** Link the owner's Google account: starts the flow for this session only; unlink removes it. Owner, 2FA. */

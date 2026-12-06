@@ -315,6 +315,16 @@ labels are `orcie-c0-register\n`, `orcie-c0-exchange\n`, `orcie-c1-claim\n`, `or
   own `orcie-client-ip` is dropped.
 - **The mark:** `orcie-auth: session` is set only on public responses, including the live view's 101, for the owner's session
   past two-step sign-in.
+- **`POST /api/cloud/disconnect {}`:** the owner, past two-step sign-in (`403 2fa_required` otherwise; `400 bad_request` for any
+  other body). It forgets the cloud link on this instance:
+  - the registration (instance id) and the held key list (the highest accepted version stays, so an older list is never taken
+    back after a new registration);
+  - the name and any claim waiting for approval, and the C0 registration still waiting;
+  - it closes the tunnel and ends every sign-in made on the public name, with its live streams; local sign-ins stay.
+  It answers `200 {disconnected: true, wasConnected}` whether or not anything was there, so it is safe to repeat, and is
+  audited as `cloud.disconnected`. The cloud is not told (it may be unreachable); its own record of the instance stays until the
+  owner removes it there. Afterwards `POST /api/cloud/register` works again. With a fixed `ORCIE_PUBLIC_HOST`, that address
+  and its sign-ins are not touched.
 - **Sessions are bound to their Host:**
   - A sign-in is stamped with the Host it was made on: the public name, or "" for the local address. It works only there.
   - Sign-ins from before C1 work only locally.

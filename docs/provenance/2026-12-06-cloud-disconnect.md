@@ -1,0 +1,1 @@
+- 2026-12-06, `automapal-backend-dev`: `POST /api/cloud/disconnect` (lead's decision): the contract entry in `packages/contract/src/routes.ts` and its behaviour in `docs/design/cloud-connect.md` ("C1 on the instance"). The route follows in the same branch. Own design, no outside source.
