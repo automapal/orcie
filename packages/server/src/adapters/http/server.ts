@@ -30,6 +30,7 @@ import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
 import { sanitizeDisplayName } from "../../domain/display-name.js";
 import type { RosterEntry } from "../../domain/turns.js";
+import { createFileTools } from "../../domain/file-tools.js";
 import { cleanFileName, contentDisposition, detectType, isInlineImage, UNATTACHED_TTL_MS, UPLOAD_DRAIN_BYTES, UPLOAD_DRAIN_MS, uploadBudget } from "../../domain/files.js";
 import { openFileDisk } from "../file-disk.js";
 import { SEARCH_LIMITS, FILE_LIMITS, FILE_NAME_HEADER, fileUrl, type UploadedFile, DISK_HEADROOM_GB } from "@orcie/contract";
@@ -621,8 +622,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       return JSON.stringify({ used: true });
     },
   };
+  // D63: fetch_file and share_file. The secret check is the redactor's list (every vault secret, granted or not) and live tokens.
+  const fileTools = createFileTools({
+    clock, audit, disk: fileDisk, store, uploads,
+    isMember: (agentId, cid) => delivery.members(cid).some((a) => a.id === agentId),
+    holdsSecret: (agentId, text) => (vault?.redactionSecrets(agentId) ?? []).some((v) => v.secret.length >= 4 && text.includes(v.secret)) || external.containsLiveToken(text),
+    post: (agentId, cid, text, tainted, fileId) => router.post(agentId, cid, text, tainted, [fileId]),
+  });
   const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring, reminders, browserHelp, requestTools, vaultTools,
-    agentPairResolver(store, EXTERNAL_PROVIDER));
+    agentPairResolver(store, EXTERNAL_PROVIDER), fileTools);
   // An agent as the API shows it: its live status from the router and the time of its last reply.
   /** D58(d), D62: the agent's browser as the page shows it (contract AgentBrowserStatus). */
   const browserStatusOf = (a: AgentRow): AgentBrowserStatus | undefined => {
