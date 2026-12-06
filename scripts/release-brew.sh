@@ -88,7 +88,9 @@ if [ "$(printf '%s' "$defs" | sed 's/[[:space:]]*$//')" != "export const VAULT_E
   dep="$(git log -1 --format=%H "$sha" -- packages/agent packages/browser ':(glob)packages/server/src/**/*vault*')"
   # Read first, then match: under pipefail, `git log | grep -q` fails when grep exits early and git log gets SIGPIPE.
   # Commits after the last hook change, plus that change's own subject (its body may quote the phrase, as b1d4391's does).
-  msgs="$( { git log -1 --format='%s' "$dep"; git log --format='%s%n%b' "$dep..$sha"; } 2>/dev/null || true)"
+  # --ancestry-path: only commits that descend from that change. A record made on a side branch before it was merged
+  # (0.0.90: a475528, about older commits) must not count.
+  msgs="$( { git log -1 --format='%s' "$dep"; git log --ancestry-path --format='%s%n%b' "$dep..$sha"; } 2>/dev/null || true)"
   if [ -z "$dep" ] || ! grep -qi 'Mac hook run passed' <<<"$msgs"; then
     echo "Held: the vault counts as on at $short; do not release until the Mac hook run has passed on it and is recorded."; exit 0
   fi
