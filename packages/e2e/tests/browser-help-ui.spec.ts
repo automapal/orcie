@@ -16,6 +16,13 @@ async function fakeHelp(page: Page, agentId: string) {
     const body = await res.json();
     await route.fulfill({ response: res, json: { ...body, features: { ...(body.features ?? {}), browser: true } } });
   });
+  // Its browser is running, as it would be while it waits for the owner; the page asks only running browsers for their state.
+  await page.route("**/api/agents", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const res = await route.fetch();
+    const body = (await res.json()) as { agents: Array<{ id: string }> };
+    await route.fulfill({ response: res, json: { ...body, agents: body.agents.map((a) => (a.id === agentId ? { ...a, browserStatus: "running" } : a)) } });
+  });
   await page.route(`**/api/agents/${agentId}/browser`, (route) => route.fulfill({ json: { agentId, running: true, active: true, holder: "agent", since: T0, helpPending: true, helpReason: REASON, session: 1, host: "login.example", title: "Sign in" } }));
   await page.route(`**/api/agents/${agentId}/browser/live`, (route) => route.abort());
   await page.route(`**/api/agents/${agentId}/browser/screenshot*`, (route) => route.fulfill({ status: 404, body: "" }));
