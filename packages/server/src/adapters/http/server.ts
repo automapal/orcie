@@ -7,6 +7,7 @@ import { browserStateOf, createBrowserHelp, screenshotOf } from "../../domain/br
 import { execFile } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { keepAlive } from "./keep-alive.js";
+import { isHashedAsset, pickEncoding, precompressed, staticCacheControl } from "./static-files.js";
 import { createHash, createPrivateKey, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
@@ -970,10 +971,19 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       }
     }
     // Unknown non-API paths get the same shell for every id, so ids are not revealed.
+    const hashed = file !== undefined && isHashedAsset(path);
     file ??= join(webRoot, "index.html");
     if (!existsSync(file)) return notFound(res);
-    const data = readFileSync(file);
-    res.writeHead(200, { "Content-Type": MIME[extname(file)] ?? "application/octet-stream", "Content-Length": data.length });
+    // Hashed build files: the build's .br / .gz beside them when the browser takes one (bundle ruling, 2026-12-06).
+    const enc = hashed ? pickEncoding(req.headers["accept-encoding"]) : undefined;
+    const packed = enc ? precompressed(webRoot, file, enc) : undefined;
+    const data = readFileSync(packed ?? file);
+    res.writeHead(200, {
+      "Content-Type": MIME[extname(file)] ?? "application/octet-stream", "Content-Length": data.length,
+      "Cache-Control": hashed ? staticCacheControl(path) : "no-cache",
+      ...(hashed ? { Vary: "Accept-Encoding" } : {}),
+      ...(packed && enc ? { "Content-Encoding": enc } : {}),
+    });
     res.end(req.method === "HEAD" ? undefined : data);
   }
 

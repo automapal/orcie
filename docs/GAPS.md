@@ -50,6 +50,7 @@ and add the commit in the same push. Take the next open row in your own area wit
 | Other | Private API for a remote assistant (external agents, X) | done | - |
 | Other | Public access through a tunnel (L2.5, C1) | server side done (see People: public mode); `orcie public on <name>`; the cloudflared tunnel waits on the owner (GoDaddy nameservers, `cloudflared tunnel login`) and QA's review | commander |
 | Other | Mobile web view (390 px pass) | in progress | orcie-frontend-dev |
+| Other | Page weight on a phone and the public address (lead's bundle ruling, 2026-12-06) | partial: the build writes a brotli and a gzip copy beside each hashed `/assets/*` file and the server sends the best one the browser accepts (q-values honoured, `Vary: Accept-Encoding`, the packed file must lie under the web folder); hashed assets `public, max-age=31536000, immutable`, the page shell and icons `no-cache`, the API and downloads still `no-store`; signed out, the page loads only the sign-in screens (the app is a separate chunk loaded once there is a session). On the wire, signed out: 221 KB gzip before, 82 KB br JS + 14 KB br CSS after (95 KB gzip JS); signed in: App 108 KB br more (`static-files.test.ts`, `twofa.test.tsx`). Still to do: a lighter live browser stream on the public address, and thumbnails | automapal-frontend-dev |
 | Other | Markdown tables, copyable code blocks | partial (tables done; Copy button in progress) | orcie-frontend-dev |
 | Other | Subscription sign-in for Claude and OpenAI | done | - |
 
