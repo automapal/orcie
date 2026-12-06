@@ -118,7 +118,10 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
       (the form can't change it); the instance and its name are checked again then. Cancel ends the flow, no code. The page
       sends `frame-ancestors 'none'` and `X-Frame-Options: DENY`. Its CSP is the pages' own with `form-action 'self' https://<name>.orcie.automapal.com`
       (the stored address's origin): browsers apply `form-action` to the redirect after a form post, so `'self'` alone would stop the
-      person on Sign in. A loopback `redirect_uri` goes straight back from the callback.
+      person on Sign in. A loopback `redirect_uri` goes straight back from the callback, on purpose: the code goes to the
+      person's own machine, and a code is useless without the instance's key (the exchange is signed by it), so there is no
+      one else to reveal the account to. Don't add the page for loopback.
+    - Flows: at most 20 open per client address (an address over that loses its own oldest), 10,000 in all.
     - The pages send `Referrer-Policy: same-origin` (under `no-referrer` a browser's form post carries `Origin: null`, which the
       Origin check refuses); the redirects to Google and to the instance keep `no-referrer`. A real Chromium runs the confirmation
       and approval pages in `packages/cloud/test/confirm.browser.test.ts` (`npm run test:browser -w @orcie/cloud`, in local CI with
