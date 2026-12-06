@@ -5,6 +5,7 @@ import { PeoplePage } from "../src/PeoplePage";
 import { parseLocation, formatLocation } from "../src/routes";
 import { SettingsPage } from "../src/SettingsPage";
 import { SignedOut, takeSigninOutcome, WaitingScreen } from "../src/SignedOut";
+import { memberState } from "../src/Root";
 import { Root } from "../src/Root";
 import type { PersonView, SessionView } from "../src/contract";
 
@@ -196,5 +197,53 @@ describe("a Google sign-in outcome is shown once (commander's find)", () => {
     signedIn.v = false; // revoked: the app's next session check gets 401
     expect(await screen.findByTestId("signed-out", {}, { timeout: 3000 })).toBeInTheDocument();
     expect(screen.queryByTestId("signin-outcome")).toBeNull();
+  });
+});
+
+describe("member access (D78): the waiting page and the member state", () => {
+  it("names the address the person typed, never the owner", () => {
+    render(<WaitingScreen onSignOut={() => undefined} host="steven.user.example.test" state={{ status: "pending" }} />);
+    const text = screen.getByTestId("waiting-approval").textContent ?? "";
+    expect(text).toContain("Waiting for the owner of steven.user.example.test to let you in");
+    expect(screen.getByTestId("waiting-approval")).toHaveAttribute("data-status", "pending");
+  });
+  it("a denied person is told when they can ask again", () => {
+    render(<WaitingScreen onSignOut={() => undefined} host="a.test" state={{ status: "denied", retryAfter: 3 * 86_400 }} />);
+    expect(screen.getByTestId("waiting-denied")).toHaveTextContent("ask again in 3 days");
+  });
+  it("reads the status: the owner has none, a missing or unknown one waits, only the server's word approves", () => {
+    expect(memberState({ role: "owner", status: "pending" })).toBeUndefined();
+    expect(memberState({ role: "member", status: "needs_enrol", approvedUntil: "2026-12-20T00:00:00Z" })).toEqual({ status: "needs_enrol", approvedUntil: "2026-12-20T00:00:00Z" });
+    expect(memberState({ role: "member", status: "denied", retryAfter: 60 })).toEqual({ status: "denied", retryAfter: 60 });
+    expect(memberState({ role: "member" })?.status, "no status and no approval").toBe("pending");
+    expect(memberState({ role: "member", status: "bogus", personState: "approved" })?.status, "an unknown status is never approved").toBe("pending");
+    expect(memberState({ role: "viewer", status: "approved" })?.status).toBe("approved");
+  });
+  it("shows the requests_full landing text", () => {
+    window.history.replaceState({}, "", "/?signin=requests_full");
+    expect(takeSigninOutcome()).toBe("requests_full");
+    render(<SignedOut api={{ authMethods: async () => ({ google: true }) } as unknown as Api} outcome="requests_full" />);
+    expect(screen.getByTestId("signin-outcome")).toHaveTextContent("Try again later");
+  });
+});
+
+describe("Root with member statuses (D78)", () => {
+  class ES { onmessage = null; onerror = null; onopen = null; constructor(public url: string) { /* */ } close() { /* */ } }
+  const apiFor = (body: Record<string, unknown>) => new Api({ fetch: (async (url: RequestInfo | URL, init?: RequestInit) => {
+    const key = `${init?.method ?? "GET"} ${String(url)}`;
+    if (key === "GET /api/session") return json({ personId: "p", displayName: "P", role: "member", secondFactorPassed: false, secondFactorRequired: true, secondFactorEnrolled: false, personState: "approved", csrfToken: "t", ...body });
+    return json({ error: "not_found" }, 404);
+  }) as unknown as typeof fetch });
+  it("a denied member sees the denied page and no other call is needed", async () => {
+    render(<Root api={apiFor({ status: "denied", retryAfter: 7 * 86_400 })} EventSourceImpl={ES as never} pollMs={0} />);
+    expect(await screen.findByTestId("waiting-denied")).toHaveTextContent("ask again in 7 days");
+  });
+  it("a member who must enrol sees the deadline", async () => {
+    render(<Root api={apiFor({ status: "needs_enrol", approvedUntil: "2026-12-20T00:00:00Z" })} EventSourceImpl={ES as never} pollMs={0} />);
+    expect(await screen.findByTestId("twofa-deadline")).toHaveTextContent("Set up two-step by");
+  });
+  it("a member body with no status and an unapproved person waits", async () => {
+    render(<Root api={apiFor({ personState: "pending" })} EventSourceImpl={ES as never} pollMs={0} />);
+    expect(await screen.findByTestId("waiting-lead")).toBeInTheDocument();
   });
 });

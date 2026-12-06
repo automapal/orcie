@@ -439,7 +439,7 @@ export class Api {
       const r = await refusal(res);
       // Only the global gate means the session itself needs 2FA (or approval): re-read it. A route's own 2fa_required
       // (browser, vault and provider writes for an owner without 2FA) is shown inline where it happened.
-      if (res.status === 403 && r.gate && (r.code === "2fa_required" || r.code === "pending")) for (const cb of [...this.secondFactorListeners]) cb();
+      if (res.status === 403 && r.gate && (r.code === "2fa_required" || r.code === "pending" || r.code === "denied" || r.code === "needs_enrol")) for (const cb of [...this.secondFactorListeners]) cb();
       throw new ApiError(res.status, r.code, r.field);
     }
     if (res.status === 204) return undefined as T;
