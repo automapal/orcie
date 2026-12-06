@@ -139,6 +139,14 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
     return () => clearInterval(t);
   }, [shots, down]);
 
+  // Down with no screenshot poll running (the live view never fell back to screenshots): ask for the view again at the
+  // slow pace, so a browser restarted from elsewhere is noticed without a reload (QA on de07d32).
+  useEffect(() => {
+    if (down !== "down" || shots) return;
+    const t = setInterval(() => setCheck((n) => n + 1), DOWN_RETRY_MS);
+    return () => clearInterval(t);
+  }, [down, shots]);
+
   // An idle session collapses to "Browser session ended" after two quiet checks, never while the owner holds control.
   const idle = state !== undefined && !state.active && !owner && !state.helpPending;
   useEffect(() => {
@@ -278,7 +286,7 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
           ) : null}
           <div className="bp-screen">
             <div className="bp-live" data-testid="browser-live" ref={target} hidden={live.kind === "shots" || live.kind === "replaced"} />
-            {shots ? <img className="bp-shot" data-testid="browser-shot" src={Api.browserScreenshotPath(agentId, shotN, Api.thumbWidth(box.current?.clientWidth ?? 480, window.devicePixelRatio))} alt={`Screenshot of ${agentName}'s browser`} onError={() => setCheck((n) => n + 1)} /> : null}
+            {shots ? <img className="bp-shot" data-testid="browser-shot" src={Api.browserScreenshotPath(agentId, shotN, Api.thumbWidth(box.current?.clientWidth ?? 480, window.devicePixelRatio))} alt={`Screenshot of ${agentName}'s browser`} onError={() => setCheck((n) => n + 1)} onLoad={() => { if (down) setCheck((n) => n + 1); }} /> : null}
             {!down && (live.kind === "connecting" || live.kind === "waiting") ? <p className="bp-overlay">{live.kind === "connecting" ? "Connecting…" : "Waiting for the first picture…"}</p> : null}
             {live.kind === "replaced" ? (
               <div className="bp-overlay" data-testid="browser-replaced">
