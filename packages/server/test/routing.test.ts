@@ -498,6 +498,32 @@ describe("wake rules (Test Room bug)", () => {
   });
 });
 
+// The owner's report (2026-12-05 17:57): "after I reply thread, its not working". A reply in a thread woke nobody.
+describe("a reply in a thread", () => {
+  const reply = (conversationId: string, parentSeq: number, text: string) => {
+    const r = store.append({ conversationId, senderId: "owner", senderName: "Owner", senderRole: "owner", text, parentSeq });
+    router.onMessage(conversationId, { senderId: "owner", senderRole: "owner", text });
+    return r;
+  };
+  it("wakes the agent, tells it so, and its answer goes into the same thread, not the main chat", async () => {
+    const { ada } = world();
+    script = () => "the menu is clipped";
+    owner(ada.dmId, "whats wrong here?"); await router.idle();
+    const root = store.messages(ada.dmId, {})!.find((m) => m.senderName === "Ada")!;
+    script = () => "yes, the last item";
+    reply(ada.dmId, root.seq, "which item exactly?"); await router.idle();
+    expect(calls).toHaveLength(2);
+    expect(calls.at(-1)!.prompt).toContain(`user (in the thread on #${root.seq}): which item exactly?`);
+    expect(calls.at(-1)!.prompt).toContain(`reply in the thread on #${root.seq}, so your reply is posted in that thread`);
+    const t = store.thread(ada.dmId, root.seq)!;
+    expect(t.replies.map((m) => `${m.senderName}: ${m.text}`)).toEqual(["Owner: which item exactly?", "Ada: yes, the last item"]);
+    expect(store.messages(ada.dmId, { topOnly: true })!.map((m) => m.text)).toEqual(["whats wrong here?", "the menu is clipped"]);
+    script = () => "you're welcome";
+    owner(ada.dmId, "thanks"); await router.idle();
+    expect(store.messages(ada.dmId, { topOnly: true })!.at(-1)!.text, "a main-chat message is answered in the main chat").toBe("you're welcome");
+  });
+});
+
 // The owner's report (2026-12-05): a screenshot sent to an agent never reached it; its prompt held only "whats this".
 describe("attached files reach the agent (D63)", () => {
   const attach = (conversationId: string, text: string, files: Array<{ id: string; name: string; size: number }>) => {

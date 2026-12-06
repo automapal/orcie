@@ -23,6 +23,8 @@ const BATCH = 50;
 export interface RouterDeps {
   /** L2.4: the people who can read a conversation (the owner and every approved member or viewer granted its room), for the roster block. */
   readonly roster?: (conversationId: string) => readonly RosterEntry[];
+  /** L2.4: tokens a turn used, charged to the member whose message started it (the newest member message in the batch). */
+  readonly memberCharge?: (personId: string, tokens: number) => void;
   /** D37: the egress rules after a vault get, asked before every tool call. Absent: no vault, nothing to decide. */
   egress?: VaultEgress | undefined;
   store: Store; delivery: DeliveryStore; memory: MemoryStore; sessions: SessionStore; providers: ProviderRegistry; clock: Clock;
@@ -272,7 +274,9 @@ export function createRouter(d: RouterDeps): Router {
       const block = tainted || sharedWithOthers ? "" : buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew: prior === undefined, ...(d.reminders ? { promises: d.reminders.promises({ agentId }, d.clock.now()) } : {}) });
       // The key is a full UUID and the look-back is scoped to this agent and conversation (QA on #63): no other turn's calls.
       const earlier = retry ? (d.activity?.calls(turnKey, agentId, conversationId) ?? []) : [];
-      const prompt = buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, messages: unseen, roster: rosterBlock(d.roster?.(conversationId) ?? []) });
+      // A turn woken by a reply in a thread answers in that thread: the thread of the last message that isn't a notice.
+      const threadSeq = [...unseen].reverse().find((m) => m.senderRole !== "system")?.parentSeq;
+      const prompt = buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, ...(threadSeq !== undefined ? { thread: threadSeq } : {}), ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, messages: unseen, roster: rosterBlock(d.roster?.(conversationId) ?? []) });
       let usedTools = false;
       const ownerOnly = kind === "owner-dm" && !tainted && unseen.length > 0 && unseen.every((m) => m.senderRole === "owner" && !m.tainted);
       const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly, turnKey };
@@ -310,12 +314,14 @@ export function createRouter(d: RouterDeps): Router {
       // A batch is charged once (lead, G4): what earlier attempts charged is on the row, and a retry adds only what goes beyond it.
       const priorT = retry?.chargedTokens ?? 0, priorA = retry?.chargedActions ?? 0;
       let ownT = 0, ownA = 0, paidT = 0, paidA = 0;
+      const starter = [...unseen].reverse().find((m) => m.senderRole === "member")?.senderId;
       const charge = (tokens: number, actions: number) => {
         ownT += tokens; ownA += actions;
         const wantT = Math.max(0, ownT - priorT), wantA = Math.max(0, ownA - priorA);
         const dt = wantT - paidT, da = wantA - paidA;
         paidT = wantT; paidA = wantA;
         if (dt > 0 || da > 0) d.control?.addUsage(agentId, day, dt, da);
+        if (dt > 0 && starter) d.memberCharge?.(starter, dt);
         d.turns?.update(turnKey, { chargedTokens: Math.max(priorT, ownT), chargedActions: Math.max(priorA, ownA) });
       };
       const cancelForActions = () => { if (!abort.signal.aborted) { abort.abort(); limitNotice(agentId, "actions"); } };
@@ -450,7 +456,7 @@ export function createRouter(d: RouterDeps): Router {
       d.memory.touch(agentId, conversationId, d.clock.now()); // "last looked at" moves only with the position, so a failed turn loses no 'meanwhile' lines
       const out = replyToPost(text, { asked, usedTools });
       // The turn's tool calls are tied to the reply it posted, so a client can show them under that message (L3).
-      if (out) post(agentId, conversationId, out, ctx.tainted, agent, (seq) => { if (itemN > 0) d.activity?.attachReply(turnKey, seq); });
+      if (out) post(agentId, conversationId, out, ctx.tainted, agent, (seq) => { if (itemN > 0) d.activity?.attachReply(turnKey, seq); }, false, threadSeq);
       // Silent turn (owner's OpenAI agent): asked, no text, no tool work and no error. Say so instead of ending in silence.
       // An exact NO_REPLY is the agent's choice and stays silent; a turn that did tool work may have answered elsewhere.
       else if (asked && !usedTools && text.trim() === "") {
@@ -493,7 +499,7 @@ export function createRouter(d: RouterDeps): Router {
     notice(conversationId, why ? `${agent.name} could not answer: ${why}` : `${agent.name} could not answer. Send the message again or try later.`, undefined, true);
   });
 
-  function post(agentId: string, conversationId: string, text: string, tainted: boolean, agent = d.store.agent(agentId), onSeq?: (seq: number) => void, direct = false): boolean {
+  function post(agentId: string, conversationId: string, text: string, tainted: boolean, agent = d.store.agent(agentId), onSeq?: (seq: number) => void, direct = false, parentSeq?: number): boolean {
     if (!agent || d.control?.paused() || held.has(agentId) || blocked(agentId) === "paused") return false;
     if (!d.delivery.members(conversationId).some((a) => a.id === agentId)) return false; // laid off, removed, or the room was archived mid-turn
     if (d.containsLiveToken?.(text)) {
@@ -501,7 +507,7 @@ export function createRouter(d: RouterDeps): Router {
       return false;
     }
     // A message written while handling tainted input is itself tainted, in this turn or any other turn of the agent (spec 04.5).
-    const r = d.store.append({ conversationId, senderId: agent.id, senderName: agent.name, senderRole: "agent", text, tainted: tainted || agentTainted(agentId) });
+    const r = d.store.append({ conversationId, senderId: agent.id, senderName: agent.name, senderRole: "agent", text, tainted: tainted || agentTainted(agentId), ...(parentSeq !== undefined ? { parentSeq } : {}) });
     if (r.status !== "created") return false;
     onSeq?.(r.message.seq);
     onMessage(conversationId, { senderId: agent.id, senderRole: "agent", text, direct });

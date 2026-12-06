@@ -14,7 +14,7 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
     CREATE TABLE IF NOT EXISTS delivery_positions (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, conversation_id TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (workspace_id, agent_id, conversation_id));
   `);
   const q = (sql: string) => db.prepare(sql);
-  type M = { seq: number; sender_id: string; sender_name: string; sender_role: string; text: string; created_at: string; tainted: number };
+  type M = { seq: number; sender_id: string; sender_name: string; sender_role: string; text: string; created_at: string; tainted: number; parent_seq?: number | null };
   // The files table belongs to the store; it may not exist yet in a delivery-only test database.
   const filesOf = (c: string, seq: number): Array<{ id: string; name: string; size: number; contentType: string }> => {
     try {
@@ -24,7 +24,7 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
   };
   const view = (r: M & { conversation_id?: string }): DeliveredMessage => {
     const files = r.conversation_id !== undefined ? filesOf(r.conversation_id, r.seq) : [];
-    return { seq: r.seq, senderId: r.sender_id, senderName: r.sender_name, senderRole: r.sender_role as DeliveredMessage["senderRole"], text: r.text, createdAt: r.created_at, tainted: r.tainted === 1, ...(files.length > 0 ? { files } : {}) };
+    return { seq: r.seq, senderId: r.sender_id, senderName: r.sender_name, senderRole: r.sender_role as DeliveredMessage["senderRole"], text: r.text, createdAt: r.created_at, tainted: r.tainted === 1, ...(r.parent_seq !== null && r.parent_seq !== undefined ? { parentSeq: r.parent_seq } : {}), ...(files.length > 0 ? { files } : {}) };
   };
   return {
     kind: (c) => (q("SELECT kind FROM conversations WHERE workspace_id=? AND id=?").get(workspaceId, c) as { kind: "owner-dm" | "room" | "agent-pair" } | undefined)?.kind,
@@ -44,7 +44,7 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
     },
     unseen(a, c, limit) {
       const pos = this.position(a, c);
-      return (q("SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted FROM messages WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND (sender_role != 'system' OR sender_id = 'reminder') ORDER BY seq LIMIT ?")
+      return (q("SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq FROM messages WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND (sender_role != 'system' OR sender_id = 'reminder') ORDER BY seq LIMIT ?")
         .all(workspaceId, c, pos, a, Math.max(1, limit)) as M[]).map(view);
     },
     trailingAgentRun(c) {
@@ -70,7 +70,7 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
       return o === null || o === undefined || this.position(a, c) < o;
     },
     messagesAfter(c, after, limit) {
-      return (q("SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted FROM messages WHERE workspace_id=? AND conversation_id=? AND seq>? ORDER BY seq LIMIT ?")
+      return (q("SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq FROM messages WHERE workspace_id=? AND conversation_id=? AND seq>? ORDER BY seq LIMIT ?")
         .all(workspaceId, c, Math.max(0, after), Math.max(1, limit)) as M[]).map(view);
     },
     close: () => db.close(),
