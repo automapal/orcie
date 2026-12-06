@@ -8,7 +8,7 @@ import { Icon } from "../Icons";
 import { startLive, defaultLiveDeps, type LiveDeps, type LiveHandle, type LiveStatus } from "./live";
 
 export interface BrowserPanelProps {
-  api: Pick<Api, "browserView" | "browserTake" | "browserRelease" | "browserRestart" | "browserType">;
+  api: Pick<Api, "browserView" | "browserTake" | "browserRelease" | "browserRestart" | "browserType"> & { readonly publicAddress?: boolean };
   agentId: string;
   agentName: string;
   /** The latest state from the owner stream's `browser` event, if any. */
@@ -108,7 +108,7 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
   // The live view: one per open panel; reconnects on `attempt`.
   useEffect(() => {
     if (!twoFactorOk || ended || !target.current) return;
-    const h = startLive(target.current, Api.browserLivePath(agentId), false, setLive, liveDeps);
+    const h = startLive(target.current, Api.browserLivePath(agentId), false, setLive, liveDeps, api.publicAddress === true);
     handle.current = h;
     return () => { h.stop(); if (handle.current === h) handle.current = undefined; };
   }, [agentId, twoFactorOk, ended, attempt, liveDeps]);
@@ -262,7 +262,7 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
           ) : null}
           <div className="bp-screen">
             <div className="bp-live" data-testid="browser-live" ref={target} hidden={live.kind === "shots" || live.kind === "replaced"} />
-            {shots ? <img className="bp-shot" data-testid="browser-shot" src={Api.browserScreenshotPath(agentId, shotN)} alt={`Screenshot of ${agentName}'s browser`} /> : null}
+            {shots ? <img className="bp-shot" data-testid="browser-shot" src={Api.browserScreenshotPath(agentId, shotN, Api.thumbWidth(box.current?.clientWidth ?? 480, window.devicePixelRatio))} alt={`Screenshot of ${agentName}'s browser`} /> : null}
             {live.kind === "connecting" || live.kind === "waiting" ? <p className="bp-overlay">{live.kind === "connecting" ? "Connecting…" : "Waiting for the first picture…"}</p> : null}
             {live.kind === "replaced" ? (
               <div className="bp-overlay" data-testid="browser-replaced">
