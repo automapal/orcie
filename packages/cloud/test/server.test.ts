@@ -1,13 +1,13 @@
 import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import { verifyKeyList } from "../../server/src/domain/cloud-signin.js";
-import { createCloudServer } from "../src/server.js";
+import { clientAddress, createCloudServer } from "../src/server.js";
 import { macKey, makeCloud, TEST_NOW } from "./helpers.js";
 
 const DAY = 86_400;
-async function boot(o: { ratePerMinute?: number; now?: number } = {}) {
+async function boot(o: { ratePerMinute?: number; uploadsPerMinute?: number; now?: number } = {}) {
   const c = makeCloud();
-  const { server, bytesOut } = createCloudServer({ store: c.store, nowMs: () => (o.now ?? TEST_NOW) * 1000, ...(o.ratePerMinute ? { ratePerMinute: o.ratePerMinute } : {}) });
+  const { server, bytesOut } = createCloudServer({ store: c.store, nowMs: () => (o.now ?? TEST_NOW) * 1000, ...(o.ratePerMinute ? { ratePerMinute: o.ratePerMinute } : {}), ...(o.uploadsPerMinute ? { uploadsPerMinute: o.uploadsPerMinute } : {}) });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return { c, base, bytesOut, close: () => { server.close(); c.store.close(); } };
@@ -72,6 +72,40 @@ describe("cloud server, slice 1", () => {
     try {
       const j = await (await fetch(`${t.base}/healthz`)).json();
       expect(Object.keys(j).sort()).toEqual(["bytes_out", "ok"]);
+    } finally { t.close(); }
+  });
+
+  it("gives each client address its own bucket, and a forged address header is believed only from loopback", async () => {
+    const t = await boot({ ratePerMinute: 60 });
+    try {
+      const as = (ip: string) => fetch(`${t.base}/healthz`, { headers: { "orcie-client-ip": ip } });
+      const codes: number[] = [];
+      for (let i = 0; i < 61; i++) codes.push((await as("203.0.113.1")).status);
+      expect(codes.slice(0, 60).every((c) => c === 200) && codes[60] === 429).toBe(true);
+      expect((await as("203.0.113.2")).status).toBe(200); // another client is not blocked by the first
+      expect((await as("2001:db8::7")).status).toBe(200);
+    } finally { t.close(); }
+    const req = (peer: string, h?: string) => ({ socket: { remoteAddress: peer }, headers: h === undefined ? {} : { "orcie-client-ip": h } }) as never;
+    expect(clientAddress(req("127.0.0.1", "203.0.113.9"))).toBe("203.0.113.9");
+    expect(clientAddress(req("::1", "2001:db8::7"))).toBe("2001:db8::7");
+    expect(clientAddress(req("198.51.100.4", "203.0.113.9"))).toBe("198.51.100.4"); // not loopback: ignored
+    for (const bad of ["1.2.3.4, 5.6.7.8", "not-an-ip", "", "1.2.3.4\n"]) expect(clientAddress(req("127.0.0.1", bad))).toBe("127.0.0.1");
+    expect(clientAddress(req("127.0.0.1"))).toBe("127.0.0.1");
+  });
+
+  it("keeps uploads in their own per-address bucket: neither a full public bucket nor junk PUTs from elsewhere stop a valid run", async () => {
+    const t = await boot({ ratePerMinute: 3, uploadsPerMinute: 3 });
+    try {
+      const k = macKey(t.c.wrappingPub, "k1", TEST_NOW + 6 * DAY);
+      const list = t.c.root.signList({ version: 7, iat: TEST_NOW, keys: [{ kid: "k1", x: k.x, exp: k.exp }] });
+      const as = (ip: string) => ({ "orcie-client-ip": ip });
+      for (let i = 0; i < 6; i++) await fetch(`${t.base}/healthz`, { headers: as("203.0.113.1") });
+      expect((await fetch(`${t.base}/healthz`, { headers: as("203.0.113.1") })).status).toBe(429); // the public bucket is full
+      const junk: number[] = [];
+      for (let i = 0; i < 5; i++) junk.push((await fetch(`${t.base}/api/v1/keys/lists`, { method: "PUT", headers: as("203.0.113.66"), body: "{}" })).status);
+      expect(junk).toEqual([400, 400, 400, 429, 429]); // the stranger runs out of uploads
+      const ok = await fetch(`${t.base}/api/v1/keys/lists`, { method: "PUT", headers: as("203.0.113.1"), body: upload(t.c, [k], [list]) });
+      expect(ok.status).toBe(200); // the Mac's address has its own upload bucket, untouched by either
     } finally { t.close(); }
   });
 });
