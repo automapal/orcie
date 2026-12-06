@@ -1,5 +1,6 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { sep } from "node:path";
+import { hashedAsset } from "@orcie/relay";
 
 /** The encodings the web build writes beside each hashed asset (apps/web/vite.config.ts), best first. */
 export type StaticEncoding = "br" | "gzip";
@@ -30,8 +31,11 @@ export function pickEncoding(header: string | string[] | undefined): StaticEncod
   return best;
 }
 
-/** A content-hashed build file (vite writes them all under /assets/), which never changes under the same name. */
-export const isHashedAsset = (path: string): boolean => path.startsWith("/assets/");
+/**
+ * A content-hashed build file, which never changes under the same name: the same rule the relay uses (Vite's `name-HASH.ext`
+ * under /assets/). A file put in /assets/ by hand without a hash is not cached for a year (QA on #126).
+ */
+export const isHashedAsset = (path: string): boolean => hashedAsset(path);
 
 /**
  * Cache-Control for a static file: hashed assets are kept a year and never revalidated; everything else (index.html, the icons,
