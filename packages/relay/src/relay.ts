@@ -3,7 +3,7 @@
 // It ends TLS itself (certificate and key read from files, reloaded when they change); no instance ever opens a port.
 import { randomBytes } from "node:crypto";
 import { readFileSync, unwatchFile, watchFile } from "node:fs";
-import { createServer as httpServer, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer as httpServer, request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as httpsServer } from "node:https";
 import type { Duplex } from "node:stream";
 import { checkName, NAME_DOMAIN } from "@orcie/contract";
@@ -28,6 +28,11 @@ export interface RelayOptions {
   readonly recheckMs?: number;
   /** How long a body held at PRE_SESSION_BODY waits for the instance (default PRE_SESSION_WAIT_MS). */
   readonly preSessionWaitMs?: number;
+  /**
+   * D74: the cloud's own host (`orcie.automapal.com`, exact match only) is sent to the cloud on 127.0.0.1:`port`, with the
+   * visitor's real address in `orcie-client-ip`. Absent: that host is refused like any other bad host.
+   */
+  readonly api?: { readonly host: string; readonly port: number };
 }
 
 /** Hop-by-hop headers (RFC 9110 7.6.1) and the relay's own: never passed on either way. */
@@ -41,6 +46,10 @@ const pass = (h: IncomingHttpHeaders | Record<string, unknown>): Record<string, 
   }
   return out;
 };
+/** Headers a visitor could use to claim another address: never passed to the cloud (it believes only `orcie-client-ip`, set here). */
+const CLAIMED_ADDRESS = ["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "forwarded", "true-client-ip", "cf-connecting-ip"];
+/** The address the cloud keys its limits by: an IPv4 client seen on a dual-stack socket as `::ffff:a.b.c.d` is just `a.b.c.d`. */
+const plainAddress = (ip: string) => (/^::ffff:\d+\.\d+\.\d+\.\d+$/i.test(ip) ? ip.slice(7) : ip);
 const hostCount = (raw: string[]) => raw.filter((_, i) => i % 2 === 0 && raw[i]!.toLowerCase() === "host").length;
 
 type HttpStream = { kind: "http"; res: ServerResponse; ip: string; path: string; session?: boolean; bodyOk: boolean; answered: boolean; pre: number; preMax: number; charged: boolean; sent: number; limit: number; stop?: () => void; release?: () => void };
@@ -127,8 +136,39 @@ export function createRelay(o: RelayOptions): Relay {
     if (res.writableFinished) cut(); else res.once("finish", cut);
   };
 
+  /**
+   * D74: a request for the cloud's own host goes to the cloud on loopback. `orcie-client-ip` is always the address this socket
+   * came from (a visitor's own value, or any forwarded-for header, is dropped), so the cloud's per-address limits hold. Its bytes
+   * count toward the global cap only, never a name's share; past the global cap it is refused like every name.
+   */
+  function toCloud(req: IncomingMessage, res: ServerResponse, ip: string, api: { host: string; port: number }) {
+    if (o.cap.used() >= o.cap.cfg.globalBytes) { stopReading(req, res); return page(res, "cap_reached"); }
+    // The same bound on requests open at once from one address as for a name before its session is known.
+    if ((preOpen.get(ip) ?? 0) >= PRE_SESSION_STREAMS_PER_IP) { stopReading(req, res); return page(res, "rate_limited"); }
+    bump(preOpen, ip);
+    let open = true;
+    const settle = () => { if (open) { open = false; drop(preOpen, ip); } };
+    const headers = pass(req.headers);
+    for (const k of CLAIMED_ADDRESS) delete headers[k];
+    headers["host"] = api.host;
+    headers["orcie-client-ip"] = plainAddress(ip);
+    const up = httpRequest({ host: "127.0.0.1", port: api.port, method: req.method, path: req.url ?? "/", headers });
+    up.setTimeout(30_000, () => up.destroy());
+    up.on("response", (r) => {
+      res.writeHead(r.statusCode ?? 502, pass(r.headers));
+      r.on("data", (c: Buffer) => { o.cap.addGlobal(c.length); });
+      r.pipe(res);
+      r.on("error", () => res.destroy());
+    });
+    up.on("error", () => { if (!res.headersSent) { stopReading(req, res); page(res, "cloud_unreachable"); } else res.destroy(); });
+    req.on("data", (c: Buffer) => { o.cap.addGlobal(c.length); });
+    req.pipe(up);
+    res.on("close", () => { settle(); if (!res.writableFinished) up.destroy(); });
+  }
+
   async function onRequest(req: IncomingMessage, res: ServerResponse) {
     const ip = req.socket.remoteAddress ?? "";
+    if (o.api && hostCount(req.rawHeaders) === 1 && req.headers.host === o.api.host) return toCloud(req, res, ip, o.api);
     const r = await route(req.headers.host, req.rawHeaders, ip);
     if (typeof r === "string") { stopReading(req, res); return page(res, r); }
     const { t } = r;

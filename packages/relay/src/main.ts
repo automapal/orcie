@@ -2,7 +2,10 @@
 // repository (the same rules as packages/cloud).
 //
 //   ORCIE_RELAY_TUNNEL_HOST   the tunnel endpoint's host (e.g. relay.orcie.automapal.com)
-//   ORCIE_RELAY_CLOUD         the cloud's base URL (https://orcie.automapal.com)
+//   ORCIE_RELAY_CLOUD         the cloud's base URL: https://orcie.automapal.com, or on the VM http://127.0.0.1:<port>
+//   ORCIE_RELAY_API_HOST      D74: the cloud's own host (orcie.automapal.com), served by the cloud on ORCIE_RELAY_CLOUD's
+//                             loopback port; needs ORCIE_RELAY_CLOUD to be http://127.0.0.1:<port>. The certificate must
+//                             then cover this host as well as *.orcie.automapal.com.
 //   ORCIE_RELAY_KEY           the relay's own Ed25519 private key (PEM); its public half is pinned in the cloud's config
 //   ORCIE_RELAY_CERT, ORCIE_RELAY_CERT_KEY   the *.orcie.automapal.com certificate chain and key (reloaded on change)
 //   ORCIE_RELAY_STATE_DIR     where the traffic count is kept (mode 700)
@@ -46,7 +49,12 @@ secret(certKey);
 const stateDir = resolve(need("ORCIE_RELAY_STATE_DIR"));
 try { const st = statSync(stateDir); if (!st.isDirectory() || (st.mode & 0o077) !== 0) fail(`${stateDir} must be a folder with mode 700`); } catch { fail(`missing: ${stateDir}`); }
 const cloud = need("ORCIE_RELAY_CLOUD");
-if (!/^https:\/\/[^/]+\/?$/.test(cloud)) fail("ORCIE_RELAY_CLOUD must be an https origin");
+const loopback = /^http:\/\/127\.0\.0\.1:(\d{1,5})\/?$/.exec(cloud);
+if (!loopback && !/^https:\/\/[^/]+\/?$/.test(cloud)) fail("ORCIE_RELAY_CLOUD must be an https origin or http://127.0.0.1:<port>");
+const apiHost = process.env["ORCIE_RELAY_API_HOST"];
+if (apiHost !== undefined && !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/.test(apiHost)) fail("ORCIE_RELAY_API_HOST must be a lower-case host name");
+if (apiHost && !loopback) fail("ORCIE_RELAY_API_HOST needs ORCIE_RELAY_CLOUD=http://127.0.0.1:<port>");
+const api = apiHost && loopback ? { host: apiHost, port: Number(loopback[1]) } : undefined;
 const globalBytes = mb("ORCIE_RELAY_CAP_MB", DEFAULT_CAP.globalBytes);
 const cfg = { ...DEFAULT_CAP, globalBytes, perNameBytes: mb("ORCIE_RELAY_NAME_SHARE_MB", Math.floor(globalBytes / 3)) };
 
@@ -56,7 +64,7 @@ const cap = new TrafficCap({ file: join(stateDir, "traffic.json"), cfg, warn: (s
   relay?.notice(scope, pct);
 } });
 cap.sampleIface();
-relay = createRelay({ tunnelHost: need("ORCIE_RELAY_TUNNEL_HOST"), lookups: createLookups({ cloud, key: key! }), cap, tls: { certFile, keyFile: certKey } });
+relay = createRelay({ tunnelHost: need("ORCIE_RELAY_TUNNEL_HOST"), lookups: createLookups({ cloud, key: key! }), cap, tls: { certFile, keyFile: certKey }, ...(api ? { api } : {}) });
 // The interface is sampled and the count written every 30 s, and on the way out, so a restart or reboot loses at most that.
 const tick = setInterval(() => { try { cap.sampleIface(); cap.save(); } catch (e) { console.error(`orcie-relay: traffic count not saved: ${(e as Error).message}`); } }, 30_000);
 const stop = () => { clearInterval(tick); try { cap.sampleIface(); cap.save(); } catch { /* best effort */ } relay?.close(); setTimeout(() => process.exit(0), 1500).unref(); };
