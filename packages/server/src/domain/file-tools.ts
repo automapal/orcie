@@ -144,3 +144,20 @@ export function createFileTools(d: FileToolDeps): FileTools {
     },
   };
 }
+
+/**
+ * What share_file must never send (QA on D63): a vault secret, granted or not; a live external-agent token; the agent's own
+ * container token. The agent service refuses its per-turn tokens and model keys on its side, where they live.
+ */
+export function platformSecretCheck(d: {
+  vaultSecrets: (agentId: string) => ReadonlyArray<{ secret: string }>;
+  containsLiveToken: (text: string) => boolean;
+  agentToken: (agentId: string) => string | undefined;
+}): (agentId: string, text: string) => boolean {
+  return (agentId, text) => {
+    const own = d.agentToken(agentId);
+    if (own && own.length >= 16 && text.includes(own)) return true;
+    if (d.vaultSecrets(agentId).some((v) => v.secret.length >= 4 && text.includes(v.secret))) return true;
+    return d.containsLiveToken(text);
+  };
+}

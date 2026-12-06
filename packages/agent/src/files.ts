@@ -1,7 +1,7 @@
 // D63: the agent's side of fetch_file and share_file. The server pushes a fetched file here and pulls a shared one from here
 // (host to container only). This side checks only paths: that a written file lands in the real files folder and that a shared
 // file is a regular file inside the agent's storage. Limits, membership, taint and secrets are the server's.
-import { closeSync, constants, createReadStream, fstatSync, lstatSync, mkdirSync, openSync, realpathSync, unlinkSync, writeSync, type ReadStream } from "node:fs";
+import { closeSync, constants, createReadStream, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, realpathSync, unlinkSync, writeSync, type ReadStream } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 export const FILE_ID = /^f_[A-Za-z0-9_-]{22}$/;
@@ -46,8 +46,15 @@ export function openShared(root: string, path: string, max: number): { name: str
   let real: string;
   try { real = realpathSync(asked); } catch { throw Object.assign(new Error("no such file"), { status: 404 }); }
   if (!real.startsWith(realRoot + sep)) throw Object.assign(new Error("only files in your own storage can be shared"), { status: 403 });
+  // QA on D63: a folder on the way could be swapped for a link between the check and the open (O_NOFOLLOW covers only the last
+  // part). The file opened must be the very one that was checked: same device and inode.
+  const before = lstatSync(real);
   const fd = openSync(real, constants.O_RDONLY | constants.O_NOFOLLOW);
   const st = fstatSync(fd);
+  // On Linux (the container) the kernel says what was really opened: it must still be the checked path.
+  let opened = real;
+  try { opened = readlinkSync(`/proc/self/fd/${fd}`); } catch { /* no /proc: the inode check below still applies */ }
+  if (opened !== real || st.dev !== before.dev || st.ino !== before.ino) { closeSync(fd); throw Object.assign(new Error("the file changed while it was opened"), { status: 403 }); }
   if (!st.isFile()) { closeSync(fd); throw Object.assign(new Error("not a regular file"), { status: 403 }); }
   if (st.size > max) { closeSync(fd); throw Object.assign(new Error("the file is over 25 MB"), { status: 413 }); }
   return { name: basename(real), size: st.size, stream: createReadStream("", { fd, autoClose: true }) };

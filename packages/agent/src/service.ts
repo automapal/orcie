@@ -169,8 +169,15 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
       let f: ReturnType<typeof openShared>;
       try { f = openShared(opts.storageRoot ?? "/data", q.get("path") ?? "", max); }
       catch (e) { const st = (e as { status?: number }).status; return json(st === 403 || st === 413 ? st : 404, { error: e instanceof Error ? e.message.slice(0, 200) : "no such file" }); }
-      res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": String(f.size), "X-Orcie-File-Name": encodeURIComponent(f.name), "Cache-Control": "no-store" });
-      f.stream.pipe(res);
+      // QA on D63: never hand out a file holding a token of this service: the agent token, a turn's tool or hook token, or a
+      // turn's model key. The server checks the agent token and vault secrets again on its side.
+      const parts: Buffer[] = [];
+      for await (const c of f.stream as AsyncIterable<Buffer>) parts.push(c);
+      const bytes = Buffer.concat(parts);
+      const live = [opts.token, ...turns.keys(), ...hookTurns.keys(), ...tunnel.keys()];
+      if (live.some((t) => t.length >= 16 && bytes.includes(t))) return json(403, { error: "the file holds a platform token; it can't be shared" });
+      res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": String(bytes.length), "X-Orcie-File-Name": encodeURIComponent(f.name), "Cache-Control": "no-store" });
+      res.end(bytes);
       return;
     }
     if (req.method === "POST" && path === "/decideresult") {

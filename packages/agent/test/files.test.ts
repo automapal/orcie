@@ -100,4 +100,15 @@ describe("the service's file routes need the agent token", () => {
     const no = await fetch(`${url}/files/out?path=${encodeURIComponent("/etc/hostname")}`, { headers: auth });
     expect(no.status).toBe(403);
   });
+  it("never hands out a file holding the agent token (QA on D63); turn tokens and model keys are checked the same way", async () => {
+    const root = fresh();
+    const runner: TurnFn = async function* () { yield { type: "text", text: "ok" }; };
+    server = createAgentService({ token: TOKEN, filesDir: join(root, "files"), storageRoot: root, runner: withDecide(runner, toolAllowed) });
+    server.listen(0, "127.0.0.1"); await once(server, "listening");
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    writeFileSync(join(root, "env.txt"), `AGENT_TOKEN=${TOKEN}\n`);
+    const r = await fetch(`${url}/files/out?path=${encodeURIComponent(join(root, "env.txt"))}`, { headers: { Authorization: `Bearer ${TOKEN}` } });
+    expect(r.status).toBe(403);
+    expect(await r.text()).not.toContain(TOKEN);
+  });
 });

@@ -84,6 +84,6 @@ export const TOOLS: readonly ToolDef[] = [
     }, required: ["title", "agentIds"], additionalProperties: false } },
   { name: "vault_list", description: "List the logins the owner has granted you (service, account and login address; never a password).",
     inputSchema: { type: "object", properties: {}, additionalProperties: false } },
-  { name: "vault_get", description: "Get the account and password for one granted service, right before you use it. Type it straight into the login form; never write it into a message, file, note or log. For the rest of this turn you can only reach that login's own website, and shell commands, file writes and remember are refused.",
+  { name: "vault_get", description: "Get the account and password for one granted service, right before you use it. To sign in on a website, call this first, before any browser step in that turn (after browsing, the vault is refused), then open the site. Type it straight into the login form; never write it into a message, file, note or log. For the rest of this turn you can only reach that login's own website, and shell commands, file writes and remember are refused.",
     inputSchema: { type: "object", properties: { service: str("The service name as listed by vault_list, or the login email.", 254) }, required: ["service"], additionalProperties: false } },
 ];
