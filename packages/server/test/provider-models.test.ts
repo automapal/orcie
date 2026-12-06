@@ -144,6 +144,26 @@ describe("P0 over HTTP", () => {
     expect(msgs.filter((m) => m.senderRole === "system" && /no longer exists at its provider/.test(m.text))).toHaveLength(1);
   });
 
+  it("D69: a turn stopped by another turn's vault_get is audited and said plainly; the model is left alone", async () => {
+    dir = mkdtempSync(join(tmpdir(), "orcie-d69s-"));
+    const providers = createProviderRegistry();
+    const fake = new FakeProvider("fake");
+    providers.register(fake);
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, hrProviderId: "fake" });
+    const { cookie, csrf } = await ownerSession(srv.url, dir, false);
+    const call = (method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const ada = await (await call("POST", "/api/agents", { name: "Ada", providerId: "fake", model: "owner-picked" })).json() as { id: string; dmId: string };
+    fake.script([{ fail: "stopped_vault" }]);
+    await call("POST", `/api/conversations/${ada.dmId}/messages`, { text: "one", clientMessageId: "s1" });
+    await srv.idle();
+    const r = (await (await call("GET", "/api/audit")).json()) as { entries?: Array<{ kind: string; agentId?: string; detail?: string }>; audit?: Array<{ kind: string; agentId?: string; detail?: string }> };
+    const rows = (r.entries ?? r.audit ?? (r as unknown as Array<{ kind: string; agentId?: string; detail?: string }>)).filter((e) => e.kind === "vault.turn_stopped");
+    expect(rows).toEqual([expect.objectContaining({ agentId: ada.id, detail: "another turn signed in with a password" })]);
+    const msgs = ((await (await call("GET", `/api/conversations/${ada.dmId}/messages?limit=50`)).json()) as { messages: Array<{ senderRole: string; text: string }> }).messages;
+    expect(msgs.filter((m) => /Ada stopped: another turn signed in with a password/.test(m.text))).toHaveLength(1);
+    expect(((await (await call("GET", "/api/agents")).json()) as { agents: Array<{ id: string; model: string }> }).agents.find((a) => a.id === ada.id)!.model).toBe("owner-picked");
+  });
+
   it("provider_signed_out: appears and clears with a stream event each way; sent while paused too; the refused turn's notice carries the code", async () => {
     const { claude, call } = await boot();
     const ada = await (await call("POST", "/api/agents", { name: "Ada", providerId: "claude" })).json() as { id: string; dmId: string };

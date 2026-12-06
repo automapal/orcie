@@ -205,7 +205,7 @@ export interface SessionRef {
 
 /** A turn the provider ended with its own structured error code (P0b); any other failure is a plain Error. */
 export class ProviderTurnError extends Error {
-  constructor(message: string, readonly code: "model_not_found") { super(message); }
+  constructor(message: string, readonly code: "model_not_found" | "stopped_vault") { super(message); }
 }
 
 export type TurnEvent =

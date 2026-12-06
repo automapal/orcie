@@ -220,7 +220,7 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
         else if (l.type === "toolcall" && typeof l["id"] === "string" && l["id"].length <= 64 && typeof l["name"] === "string" && l["name"].length <= 40) runCall(l["id"], l["name"], l["args"]);
         else if (l.type === "error") {
           const msg = typeof l["message"] === "string" ? l["message"] : "turn failed";
-          throw l["code"] === "model_not_found" ? new ProviderTurnError(msg, "model_not_found") : new Error(msg);
+          throw l["code"] === "model_not_found" || l["code"] === "stopped_vault" ? new ProviderTurnError(msg, l["code"]) : new Error(msg);
         }
       };
       // D61: each read races the idle limit; a stream with nothing for idleMs is cancelled here (not left to the fetch's abort).

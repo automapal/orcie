@@ -130,6 +130,23 @@ describe("C0 sign-in at the cloud", () => {
     expect(await shape(reused)).toEqual(await shape(unknown));
   });
 
+  it("flows are capped per client address: a flood from one address drops its own oldest, never another address's", async () => {
+    const t = await boot({ pagesPerMinute: 100 });
+    const inst = instance(t);
+    const from = (ip: string) => fetch(`${t.base}${signinUrl(inst)}`, { redirect: "manual", headers: { "orcie-client-ip": ip } });
+    const other = await from("198.51.100.7");
+    const flood: Response[] = [];
+    for (let i = 0; i < 21; i++) flood.push(await from("203.0.113.9"));
+    expect(t.webSizes().flows).toBe(21); // 20 from the flooding address, 1 from the other
+    const finish = async (start: Response) => {
+      const g = t.g.consent(start.headers.get("location")!, {});
+      return get(t, `/auth/google/callback?${new URLSearchParams(g)}`, cookieFrom(start)!);
+    };
+    expect((await finish(other)).status).toBe(302); // the other address's flow survived
+    expect((await finish(flood[0]!)).status).toBe(400); // the flooder's oldest went
+    expect((await finish(flood[20]!)).status).toBe(302);
+  });
+
   it("two instances get different subjects for the same Google account; link keeps its purpose", async () => {
     const t = await boot();
     const a = instance(t), b = instance(t);

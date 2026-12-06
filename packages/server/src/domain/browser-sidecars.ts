@@ -161,7 +161,9 @@ export function createBrowserSidecars(d: {
     async reset(id) {
       const s = all.get(id);
       if (s?.starting) await s.starting;
-      if (s) await removeNow(id, s);
+      // Like remove(): with no state here (never started by this manager, or after a server restart) the port is still told,
+      // so anything kept for the old sidecar (the server's thumbnails) goes too.
+      if (s) await removeNow(id, s); else await d.port.removeBrowser(id).catch(() => undefined);
       all.delete(id);
       d.onStatus?.(id);
     },

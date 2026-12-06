@@ -66,6 +66,8 @@ export interface RfbLike {
   scaleViewport: boolean;
   background: string;
   focusOnClick: boolean;
+  qualityLevel: number;
+  compressionLevel: number;
   addEventListener(type: string, fn: (e: Event & { detail?: { clean?: boolean } }) => void): void;
   disconnect(): void;
 }
@@ -95,7 +97,10 @@ export const defaultLiveDeps: LiveDeps = {
   openSocket: (path) => new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${path}`, "binary") as unknown as SocketLike,
 };
 
-export function startLive(target: HTMLElement, path: string, holding: boolean, onStatus: (s: LiveStatus) => void, deps: LiveDeps = defaultLiveDeps): LiveHandle {
+/** On the public address the picture is coarser and packed harder (bundle ruling, 2026-12-06); locally noVNC's defaults (6 and 2). */
+export const LIGHT_STREAM = { qualityLevel: 3, compressionLevel: 6 } as const;
+
+export function startLive(target: HTMLElement, path: string, holding: boolean, onStatus: (s: LiveStatus) => void, deps: LiveDeps = defaultLiveDeps, light = false): LiveHandle {
   const setT = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
   const clearT = deps.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>));
   let stopped = false, done = false, timer: unknown, rfb: RfbLike | undefined, channel: GatedChannel | undefined, held = holding;
@@ -126,6 +131,7 @@ export function startLive(target: HTMLElement, path: string, holding: boolean, o
       rfb = new Rfb(target, channel, { shared: true });
     } catch { end({ kind: "shots", why: "the live view couldn't start" }); return; }
     rfb.viewOnly = !held; rfb.scaleViewport = true; rfb.background = "transparent"; rfb.focusOnClick = true;
+    if (light) { rfb.qualityLevel = LIGHT_STREAM.qualityLevel; rfb.compressionLevel = LIGHT_STREAM.compressionLevel; }
     timer = setT(() => { if (!connected) end({ kind: "shots", why: "no answer in 10 seconds" }); }, LIVE_CONNECT_MS);
     rfb.addEventListener("connect", () => {
       if (done) return;
