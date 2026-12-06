@@ -95,9 +95,15 @@ describe("after a vault get (D37)", () => {
     expect(ok(t)).toEqual([["vault_get", true], ["Bash", false], ["Write", false], ["Edit", false], ["NotebookEdit", false], ["remember", false], ["recall", true], ["vault_list", true]]);
     expect(memory.notes(a.id)).toBe("");
   });
-  it("an entry with no URL allows no web call at all", async () => {
-    const { a, e } = setup(null);
-    expect(ok(await turn(a.dmId, [{ name: "vault_get", args: { service: e.service } }, { name: "WebFetch", args: { url: "https://login.example/" } }]))).toEqual([["vault_get", true], ["WebFetch", false]]);
+  it("an entry with no sign-in site is refused no_site before the secret leaves, and the turn is not held (owner's Gmail report)", async () => {
+    { // (the store refuses a site that isn't https, so no site at all is the case)
+      const { a, e } = setup(null);
+      const t = await turn(a.dmId, [{ name: "vault_get", args: { service: e.service } }, { name: "WebFetch", args: { url: "https://news.example/" } }]);
+      expect(ok(t)).toEqual([["vault_get", false], ["WebFetch", true]]);
+      expect(t.toolResults[0]!.out).toContain("no_site: this entry has no sign-in site; ask the owner to set its Site in Passwords");
+      expect(JSON.stringify(t)).not.toContain(CANARY);
+      expect(kinds("vault.get").at(-1)!.detail).toBe(`${e.id} ${e.service} no_site`);
+    }
   });
   it("before a get, nothing is restricted; after the turn ends, the next turn is free again", async () => {
     const { a, e } = setup();
@@ -144,8 +150,8 @@ describe("vault tools", () => {
   });
   it("no grant, no secret: the same refusal whether the service exists or not; vault_list shows only the agent's own, never a password", async () => {
     const { a, e } = setup();
-    const other = vault.create({ service: "other", account: "x", secret: "Other-long-secret-1" });
-    const short = vault.create({ service: "pin", account: "x", secret: "1234567" });
+    const other = vault.create({ service: "other", account: "x", secret: "Other-long-secret-1", url: "https://other.example/" });
+    const short = vault.create({ service: "pin", account: "x", secret: "1234567", url: "https://pin.example/" });
     const t = await turn(a.dmId, [
       { name: "vault_get", args: { service: other.service } }, { name: "vault_get", args: { service: "no-such-service" } },
       { name: "vault_get", args: { service: short.service } }, { name: "vault_list", args: {} },
@@ -157,7 +163,7 @@ describe("vault tools", () => {
   });
   it("matches the service in any case, and a +tag email to an entry named by the plain address (the store's rule)", async () => {
     const { a, e } = setup();
-    const mail = vault.create({ service: "qa@example.com", account: "qa@example.com", secret: "Mail-long-secret-1" });
+    const mail = vault.create({ service: "qa@example.com", account: "qa@example.com", secret: "Mail-long-secret-1", url: "https://mail.example/" });
     vault.setGrants(mail.id, [a.id]);
     for (const service of [e.service.toUpperCase(), "qa+anything@example.com", "QA@example.com"]) {
       const t = await turn(a.dmId, [{ name: "vault_get", args: { service } }]);
