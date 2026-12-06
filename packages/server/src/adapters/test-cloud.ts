@@ -46,3 +46,38 @@ export function createTestCloud(nowS: () => number) {
   };
 }
 export type TestCloud = ReturnType<typeof createTestCloud>;
+
+/**
+ * ORCIE_TEST_LOGIN=1 only: the whole cloud in process, behind the real client (cloud-client.ts) through a fetch stand-in, so
+ * the routes run every check with no cloud. Registering is the test route's (it writes the registration the owner's approval at
+ * the cloud would give); `authorize` stands in for the user at Google: it makes the one-time code the callback trades for the
+ * assertion.
+ */
+export function createInProcessCloud(nowS: () => number) {
+  const cloud = createTestCloud(nowS);
+  const codes = new Map<string, { assertion: string; exp: number }>();
+  let list: string | undefined; // signed once: the same list again is accepted, a re-signed one of the same version is not
+  const fetchFn = (async (url: string | URL, init?: RequestInit) => {
+    const u = new URL(String(url));
+    if (u.pathname === "/api/v1/keys" && (init?.method ?? "GET") === "GET") return new Response((list ??= cloud.keyList({ version: 1 }).token), { status: 200 });
+    if (u.pathname === "/api/v1/signin/exchange" && init?.method === "POST") {
+      let code: unknown;
+      try { code = (JSON.parse(String(init.body)) as { code?: unknown }).code; } catch { return new Response("", { status: 400 }); }
+      const c = typeof code === "string" ? codes.get(code) : undefined;
+      if (typeof code === "string") codes.delete(code);
+      if (!c || c.exp < nowS()) return new Response("", { status: 400 });
+      return Response.json({ assertion: c.assertion });
+    }
+    return new Response("", { status: 404 });
+  }) as typeof fetch;
+  return {
+    cloud,
+    base: "https://cloud.test.invalid",
+    fetch: fetchFn,
+    authorize(p: Parameters<TestCloud["assertion"]>[0]): string {
+      const code = randomBytes(18).toString("base64url");
+      codes.set(code, { assertion: cloud.assertion(p), exp: nowS() + 120 });
+      return code;
+    },
+  };
+}
