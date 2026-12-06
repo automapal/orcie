@@ -93,7 +93,9 @@ test.describe("X: external agents", () => {
     const fresh = (await rot.json()).token as string;
     const p = await poll;
     expect(p.status, "the open poll ends with 401").toBe(401);
-    expect(p.ms).toBeLessThan(5000);
+    // The poll asked to wait 20 s: ending well before that shows rotation ended it, not the wait. A tight bound (5 s) failed
+    // under load with two CI jobs on one machine (7.9 s), so it measures "ended early", not "ended fast".
+    expect(p.ms, "rotation ended the poll before its 20 s wait ran out").toBeLessThan(15_000);
     expect((await x(a.port, "GET", "/x/v1/me", a.token)).status).toBe(401);
     expect((await x(a.port, "GET", "/x/v1/me", fresh)).status).toBe(200);
     expect((await request.delete(`/api/agents/${a.agent.id}/token`, { headers: { [CSRF]: csrf } })).status()).toBeLessThan(300);
