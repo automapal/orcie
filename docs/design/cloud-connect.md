@@ -78,6 +78,8 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
 - **Address:** `{namespace}.orcie.automapal.com`, one browser origin per instance, so instances can never read each other's cookies or storage. `orcie.automapal.com/namespace/{namespace}` redirects there.
 - **Tunnel:** the instance keeps an outbound connection to the cloud relay; no open ports, works behind any network. The relay routes requests for the namespace down that connection.
 - **Sign-in stays local:** reaching the URL gets nobody in. The instance's own owner 2FA and member approval (L2) decide who enters.
+- **Go (owner, 2026-12-05):** build C0 server and C1 now; no stopgap tunnel meanwhile. Built and tested locally first;
+  where it is hosted is the owner's call, without spending.
 - **Names (owner, 2026-12-05):** `orcie.automapal.com` is the official website. The cloud's own pages live under it: sign-in,
   `/approve` (C0) and `/namespace/{namespace}`. Each instance is `{namespace}.orcie.automapal.com`, for example
   `steven.orcie.automapal.com` for the owner's Mac.

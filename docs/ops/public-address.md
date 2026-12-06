@@ -1,5 +1,8 @@
 # A public address for one Orcie (L2.5, cloudflared)
 
+> **Not used (owner, 2026-12-05):** the owner chose to wait for the Orcie cloud (C0/C1, `docs/design/cloud-connect.md`)
+> rather than run this stopgap. The steps stay here for reference; nothing below has been done on the owner's Mac.
+
 This is the stopgap until the Orcie relay (`cloud-connect.md`, C1) exists. It puts one install at a name such as
 `app.automapal.com`, through a Cloudflare Tunnel running on the same machine. Nothing listens on a public network port.
 
