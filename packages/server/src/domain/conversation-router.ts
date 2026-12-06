@@ -10,7 +10,7 @@ import { createToolGate, type ToolLimits } from "./tool-gate.js";
 import { BROWSER_NOTE, frameHash, neutralise, profileFrame } from "./profile.js";
 import { activitySummary, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
-import { buildTurnPrompt, replyToPost, TURN_IMAGE_BYTES, turnImages, wakeNote } from "./turns.js";
+import { buildTurnPrompt, replyToPost, rosterBlock, TURN_IMAGE_BYTES, turnImages, wakeNote, type RosterEntry } from "./turns.js";
 import { createRedactor, redactDeep, type RedactSecret } from "./redact.js";
 
 /** The provider id of external agents (spec 07.5): no container and no provider; a remote client drives them. */
@@ -21,6 +21,8 @@ export const LOOP_LIMITS = { room: 12, "agent-pair": 10, "owner-dm": 25 } as con
 const BATCH = 50;
 
 export interface RouterDeps {
+  /** L2.4: the people who can read a conversation (the owner and every approved member or viewer granted its room), for the roster block. */
+  readonly roster?: (conversationId: string) => readonly RosterEntry[];
   /** D37: the egress rules after a vault get, asked before every tool call. Absent: no vault, nothing to decide. */
   egress?: VaultEgress | undefined;
   store: Store; delivery: DeliveryStore; memory: MemoryStore; sessions: SessionStore; providers: ProviderRegistry; clock: Clock;
@@ -267,7 +269,7 @@ export function createRouter(d: RouterDeps): Router {
       const block = tainted ? "" : buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew: prior === undefined, ...(d.reminders ? { promises: d.reminders.promises({ agentId }, d.clock.now()) } : {}) });
       // The key is a full UUID and the look-back is scoped to this agent and conversation (QA on #63): no other turn's calls.
       const earlier = retry ? (d.activity?.calls(turnKey, agentId, conversationId) ?? []) : [];
-      const prompt = buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, messages: unseen });
+      const prompt = buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, messages: unseen, roster: rosterBlock(d.roster?.(conversationId) ?? []) });
       let usedTools = false;
       const ownerOnly = kind === "owner-dm" && !tainted && unseen.length > 0 && unseen.every((m) => m.senderRole === "owner" && !m.tainted);
       const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly, turnKey };
