@@ -5,7 +5,10 @@ import { isAgentBrowserStatus } from "./browser-status";
 import { isClaudeToken, normalizeClaudeToken } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentBrowserStatus } from "./contract";
+import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
+import { normalizeVmAccepted, normalizeVmStatus } from "./vm";
 import { endReason } from "./activity-reason";
+import { checkName, NAME_DOMAIN } from "./contract";
 import {
   AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView, type TaskView, TASK_LIMITS,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
@@ -56,12 +59,32 @@ const CODE_STATES = new Set(["waiting", "accepted", "expired", "cancelled", "spo
 export class SignedOutError extends Error {
   constructor() { super("signed out"); }
 }
-export interface CloudStatus { offered: boolean; registered: boolean; signInReady: boolean; instanceId?: string; approveUrl?: string }
+/** C1 (GET /api/cloud): the instance's name, its address and the tunnel. `nameState` "pending" waits for the cloud's approve. */
+export type CloudNameState = "none" | "pending" | "active" | "refused";
+export type CloudTunnel = "off" | "connecting" | "on" | "error";
+export interface CloudStatus {
+  offered: boolean; registered: boolean; signInReady: boolean; instanceId?: string; approveUrl?: string;
+  nameState?: CloudNameState; name?: string; address?: string; pendingName?: string; nameApproveUrl?: string; nameError?: string;
+  tunnel?: CloudTunnel; tunnelError?: string;
+  /** The start of this Orcie's public key, which the cloud's approve page shows too: exactly 8 (0.0.98) or 16 base64url characters. */
+  keyPrefix?: string;
+}
 /** An address from the server, made into a link only when it is plain https (never javascript:, data: or http). */
 export function safeHttpsUrl(v: unknown): string | undefined {
   if (typeof v !== "string" || v.length > 2000) return undefined;
   try { const u = new URL(v); return u.protocol === "https:" && u.username === "" && u.password === "" ? u.href : undefined; } catch { return undefined; }
 }
+
+/** An approve address: https on the Automapal cloud's own host only, so a bad answer can't send the owner to a look-alike page. */
+export function cloudUrl(v: unknown): string | undefined {
+  const u = safeHttpsUrl(v);
+  return u && CLOUD_HOSTS.includes(new URL(u).host) ? u : undefined;
+}
+/**
+ * The cloud's own host (its approve pages), and the in-process test cloud's (`.invalid` never resolves). Not NAME_DOMAIN: the
+ * instances' names live under user.orcie.automapal.com (owner, 2026-12-06), the cloud stays at orcie.automapal.com.
+ */
+const CLOUD_HOSTS: readonly string[] = ["orcie.automapal.com", "cloud.test.invalid"];
 
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
@@ -402,9 +425,9 @@ export class Api {
 
   /** Which optional route groups this server serves (GET /api/session `features`). Missing or not `true` reads as off,
    * so the page never calls a route that would answer 501 (and log a console error the page can't silence). */
-  static features(s: SessionBody | undefined): { requests: boolean; files: boolean; browser: boolean; vault: boolean } {
-    const f = (s as { features?: { requests?: unknown; files?: unknown; browser?: unknown; vault?: unknown } } | undefined)?.features;
-    return { requests: f?.requests === true, files: f?.files === true, browser: f?.browser === true, vault: f?.vault === true };
+  static features(s: SessionBody | undefined): { requests: boolean; files: boolean; browser: boolean; vault: boolean; vm: boolean } {
+    const f = (s as { features?: { requests?: unknown; files?: unknown; browser?: unknown; vault?: unknown; vm?: unknown } } | undefined)?.features;
+    return { requests: f?.requests === true, files: f?.files === true, browser: f?.browser === true, vault: f?.vault === true, vm: f?.vm === true };
   }
   /**
    * Which Orcie this is (owner's request: the UI shows the version). GET /api/status, which an owner session may read.
@@ -725,16 +748,44 @@ export class Api {
   /** C0: whether this Orcie can connect to the Automapal cloud, and how far it is. The approve address is https only. */
   async cloudStatus(): Promise<CloudStatus> {
     const r = await this.call<Record<string, unknown>>("GET", "/api/cloud");
-    const approveUrl = safeHttpsUrl(r.approveUrl);
+    const approveUrl = cloudUrl(r.approveUrl);
     const instanceId = typeof r.instanceId === "string" && /^[A-Za-z0-9_.:-]{1,128}$/.test(r.instanceId) ? r.instanceId : undefined;
-    return { offered: r.offered === true, registered: r.registered === true, signInReady: r.signInReady === true, ...(instanceId ? { instanceId } : {}), ...(approveUrl ? { approveUrl } : {}) };
+    const label = (v: unknown) => (typeof v === "string" && checkName(v) !== "name_invalid" ? v : undefined);
+    const code = (v: unknown) => (typeof v === "string" && /^[a-z0-9_]{1,40}$/.test(v) ? v : undefined);
+    const nameState = (["none", "pending", "active", "refused"] as const).find((x) => x === r.nameState);
+    const tunnel = (["off", "connecting", "on", "error"] as const).find((x) => x === r.tunnel) ?? (typeof r.tunnel === "string" ? "connecting" : undefined);
+    const name = label(r.name), pendingName = label(r.pendingName), nameError = code(r.nameError);
+    // The address is shown only when it is exactly the name under the cloud's domain: never a link the server didn't mean.
+    const address = name && r.address === `https://${name}.${NAME_DOMAIN}` ? r.address : undefined;
+    const nameApproveUrl = cloudUrl(r.nameApproveUrl);
+    const keyPrefix = typeof r.keyPrefix === "string" && /^(?:[A-Za-z0-9_-]{8}|[A-Za-z0-9_-]{16})$/.test(r.keyPrefix) ? r.keyPrefix : undefined;
+    const tunnelError = typeof r.tunnelError === "string" && r.tunnelError.trim() ? r.tunnelError.slice(0, 200) : undefined;
+    return { offered: r.offered === true, registered: r.registered === true, signInReady: r.signInReady === true, ...(instanceId ? { instanceId } : {}), ...(approveUrl ? { approveUrl } : {}),
+      ...(nameState ? { nameState } : {}), ...(name ? { name } : {}), ...(address ? { address } : {}), ...(pendingName ? { pendingName } : {}),
+      ...(nameApproveUrl ? { nameApproveUrl } : {}), ...(nameError ? { nameError } : {}), ...(tunnel ? { tunnel } : {}), ...(tunnelError ? { tunnelError } : {}), ...(keyPrefix ? { keyPrefix } : {}) };
+  }
+  /** C1: claim (or change) this Orcie's name; the owner approves it at the returned cloud address. Throws ApiError with a refusal code. */
+  async cloudClaimName(name: string): Promise<string | undefined> {
+    const r = await this.call<Record<string, unknown>>("POST", "/api/cloud/name", { name });
+    return cloudUrl(r?.approveUrl);
   }
   /** C0: start connecting; the owner approves at the returned cloud address. Throws ApiError with 2fa_required, cloud_unavailable, already_registered or cloud_unreachable. */
-  async cloudRegister(): Promise<string> {
-    const r = await this.call<Record<string, unknown>>("POST", "/api/cloud/register", {});
-    const url = safeHttpsUrl(r.approveUrl);
+  async cloudRegister(name?: string): Promise<string> {
+    // The name rides along so the server can claim it right after the approve (older servers ignore it).
+    const r = await this.call<Record<string, unknown>>("POST", "/api/cloud/register", name ? { name } : {});
+    const url = cloudUrl(r.approveUrl);
     if (!url) throw new ApiError(502, "cloud_unreachable");
     return url;
+  }
+  /** D75: the Docker VM's warnings and free disk (any owner session); `detail` only with two-step sign-in. */
+  async vmStatus(): Promise<VmStatus> {
+    const v = normalizeVmStatus(await this.call<unknown>("GET", "/api/system/vm"));
+    if (!v) throw new ApiError(502, "bad_answer");
+    return v;
+  }
+  /** D75: resize the VM (restarts it). Throws ApiError with bad_size, disk_shrink, confirm_needed, twofa_required, not_resizable or busy. */
+  async vmResize(size: VmSize): Promise<VmResizeAccepted> {
+    return normalizeVmAccepted(await this.call<unknown>("PUT", "/api/system/vm", { cpus: size.cpus, memGiB: size.memGiB, diskGiB: size.diskGiB, confirm: true }));
   }
   /** HR's latest proposed plan in its DM, or undefined when there is none (404). */
   async hirePlan(conversationId: string): Promise<HirePlanView | undefined> {

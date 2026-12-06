@@ -1269,6 +1269,18 @@ a.vault-site { color: var(--accent); }
 :root[data-theme="hoth"] .sidebar .row:not([aria-current="page"]) .busy i { background: #b86e00; }
 @keyframes busy-dot { 0%, 60%, 100% { transform: translateY(0); opacity: .5; } 30% { transform: translateY(-3px); opacity: 1; } }
 .activity-calls .call-detail { color: var(--fg); }
+/* D75: the Docker VM section and its warnings. */
+.vm-warnings { margin: 8px 0; }
+.vm-warning { margin: 0 0 6px; padding: 8px 12px; border-radius: 6px; background: color-mix(in srgb, var(--warn) 18%, var(--bg)); border: 1px solid color-mix(in srgb, var(--warn) 50%, var(--line)); }
+.vm-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 8px 0 12px; }
+.vm-facts dt { font-weight: 600; }
+.vm-facts dd { margin: 0; overflow-wrap: anywhere; }
+.vm-stepper { display: flex; align-items: center; gap: 8px; margin: 6px 0; flex-wrap: wrap; }
+.vm-stepper-label { min-width: 64px; font-weight: 600; }
+.vm-stepper output { min-width: 56px; text-align: center; }
+.vm-stepper button { min-width: 36px; }
+@media (max-width: 560px) { .vm-facts { grid-template-columns: 1fr; } .vm-facts dd { margin-bottom: 6px; } }
+.notice.vm-home { margin: 8px 16px; font-style: normal; }
 
 /* Selects: no native chrome, a drawn chevron (CSS gradients; the CSP allows no data: images). Placed last and setting only
    the arrow, so it wins over the earlier "background: var(--bg)" rules without changing their colours. */
@@ -1281,9 +1293,31 @@ select:disabled { opacity: .55; cursor: default; }
 .confirm-card { margin: 8px 0 12px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--bad) 45%, var(--line)); border-radius: 8px; background: color-mix(in srgb, var(--bad) 5%, var(--bg)); display: grid; gap: 10px; max-width: 760px; }
 .confirm-card p { margin: 0; font-size: 14px; line-height: 1.45; }
 .confirm-card .row { display: flex; flex-wrap: wrap; gap: 8px; }
+/* C1: the name field and the address in Settings → Automapal cloud. */
+.cloud-name { display: grid; gap: 4px; margin: 8px 0; max-width: 420px; }
+.cloud-name label { font-weight: 600; }
+.cloud-name p { margin: 0; overflow-wrap: anywhere; }
+.cloud-address { overflow-wrap: anywhere; }
+.cloud-address a { word-break: break-all; }
+.to-cloud { display: inline-block; margin-top: 8px; min-height: 36px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--accent); font: inherit; cursor: pointer; }
+@media (max-width: 700px) { .to-cloud { min-height: 44px; } }
 
 /* An unknown conversation link: a card with a way back, not bare italic text against the sidebar. */
 .unknown-page { padding: 24px; }
 .unknown-card { max-width: 520px; display: grid; gap: 8px; justify-items: start; padding: 20px; }
 .unknown-card p { margin: 0; }
 .unknown-card p:first-child { color: var(--fg); font-weight: 600; font-style: normal; }
+/* A text-link button inside small muted text (Settings → Passwords, "Open passwords") is still a full tap target on a phone. */
+@media (max-width: 700px) { .admin-sub button.link { display: inline-flex; align-items: center; min-height: 44px; } }
+.cloud-key { font-size: 1.05em; letter-spacing: .04em; white-space: nowrap; }
+/* Tool-call timers: the running call's elapsed time and the turn total, readable on a phone. */
+.activity .elapsed { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.activity .count { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.shimmer { animation: pulse 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .shimmer { animation: none; } }
+@media (max-width: 700px) {
+  .activity-agent summary { flex-wrap: wrap; row-gap: 2px; }
+  .activity .what { flex-basis: calc(100% - 120px); }
+  .activity .elapsed, .activity .count { margin-left: 18px; }
+  .activity .elapsed + .count { margin-left: 0; }
+}
