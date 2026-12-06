@@ -6,6 +6,7 @@ import { agentNameKey, parseCreateAgent, parseCreateRoom } from "./agents.js";
 import type { HostResources } from "./resources.js";
 import { defaultModel } from "@orcie/contract";
 import { checkModelFor, providerNotSignedIn } from "./provider-models.js";
+import { parseHirePlan, type HirePlans } from "./hire-plan.js";
 
 /** Spec 02.3: a cap on total agents and on hires per hour. Both are configurable defaults (00.4.9). */
 export const HIRE_CAPS = { maxAgents: 40, perHour: 10, perTurn: 3 } as const;
@@ -34,6 +35,8 @@ export function createHiring(d: {
   /** Starts a hired agent's container (fire and forget). */
   started?: (agentId: string) => void;
   caps?: HireCaps;
+  /** HR's proposed plans (propose_plan); without it the tool is unknown. */
+  plans?: HirePlans;
 }): HiringTools {
   const refuse = (ctx: ToolContext, name: string, reason: string): never => {
     d.audit.record({ kind: "hr.refused", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `${name}: ${reason}` }, d.clock.now());
@@ -44,6 +47,16 @@ export function createHiring(d: {
     call(ctx, name, args) {
       const caller = d.store.agent(ctx.agentId);
       if (caller?.role !== "hr") return refuse(ctx, name, "only the HR agent can do that");
+      if (name === "propose_plan") {
+        // A plan hires nothing: allowed in any turn of HR's own DM, marked tainted when the turn is.
+        if (!d.plans) return refuse(ctx, name, "unknown tool");
+        if (ctx.conversationId !== caller.dmId) return refuse(ctx, name, "only in HR's direct message with the owner");
+        const p = parseHirePlan(args);
+        if (!p.ok) return refuse(ctx, name, p.error);
+        d.plans.propose({ conversationId: caller.dmId, agentId: caller.id, plan: p.plan, at: d.clock.now().toISOString(), tainted: ctx.tainted });
+        d.audit.record({ kind: "hr.plan", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: Object.keys(p.plan).join(",") }, d.clock.now());
+        return "the plan is shown to the owner beside this chat; they edit it and send it back to you when it's right";
+      }
       if (ctx.conversationId !== caller.dmId || ctx.ownerOnly !== true) return refuse(ctx, name, "only for a request in the owner's own message in HR's direct message");
       if (name === "hire_agent") {
         // Same closed body and bounds as POST /api/agents; the provider defaults to HR's own.

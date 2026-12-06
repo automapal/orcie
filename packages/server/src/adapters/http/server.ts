@@ -31,6 +31,7 @@ import { parsePostBody } from "../../domain/messages.js";
 import { sanitizeDisplayName } from "../../domain/display-name.js";
 import type { RosterEntry } from "../../domain/turns.js";
 import { createFileTools } from "../../domain/file-tools.js";
+import { createHirePlans } from "../../domain/hire-plan.js";
 import { cleanFileName, contentDisposition, detectType, isInlineImage, UNATTACHED_TTL_MS, UPLOAD_DRAIN_BYTES, UPLOAD_DRAIN_MS, uploadBudget } from "../../domain/files.js";
 import { openFileDisk } from "../file-disk.js";
 import { SEARCH_LIMITS, FILE_LIMITS, FILE_NAME_HEADER, fileUrl, type UploadedFile, DISK_HEADROOM_GB } from "@orcie/contract";
@@ -516,7 +517,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     || ((opts.containers?.canRun?.(providerId) ?? true) && (await providers.resolve(providerId).catch(() => ({ ok: false as const }))).ok);
   /** Ids a hire may name: every shipped provider (set up or not: the sign-in check refuses it) and every registered one. */
   const hireableProviderIds = () => [...new Set([...Object.keys(PROVIDERS), ...providers.ids()])];
+  const hirePlans = createHirePlans((plan) => store.publishEvent({ type: "hire_plan", plan }));
   const hiring = createHiring({
+    plans: hirePlans,
     store, providerIds: hireableProviderIds, signedIn: providerSignedIn, host: hostSize, audit, clock, ...(opts.hireCaps ? { caps: opts.hireCaps } : {}),
     started: (id) => {
       if (!opts.containers) return;
@@ -630,7 +633,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     post: (agentId, cid, text, tainted, fileId) => router.post(agentId, cid, text, tainted, [fileId]),
   });
   const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring, reminders, browserHelp, requestTools, vaultTools,
-    agentPairResolver(store, EXTERNAL_PROVIDER), fileTools);
+    agentPairResolver(store, EXTERNAL_PROVIDER), fileTools, (agentId, minutes) => router.stillWorking(agentId, minutes));
   // An agent as the API shows it: its live status from the router and the time of its last reply.
   /** D58(d), D62: the agent's browser as the page shows it (contract AgentBrowserStatus). */
   const browserStatusOf = (a: AgentRow): AgentBrowserStatus | undefined => {
@@ -1037,6 +1040,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!memberOk) { req.resume(); return send(res, 404, { error: "not_found" }); }
         }
       }
+      // Public listener: only the owner, until members have two-step there (QA). A member's session gets nothing but sign-out.
+      if (pub && session && session.person.role !== "owner" && !(method === "POST" && hit?.policy.pattern === "/api/session/logout")) { req.resume(); return notFound(res); }
       // Public listener: two-step sign-in is required, and enrolling happens only on this computer's own page.
       if (pub && session && session.person.role === "owner") {
         const pat = hit?.policy.pattern ?? "";
@@ -1260,7 +1265,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const client0 = clientAddress(req);
           if (!linking && limited(`start:${client0}`, 10, 5 * 60_000, true)) return redirect("/?signin=rate_limited");
           if (!client) return redirect(linking ? "/settings?link=failed" : "/?signin=failed");
-          const redirectUri = `http://${linkHost()}/api/auth/google/callback`;
+          // Google sends the browser back to the address it started from: the public name over https, or this machine.
+          const redirectUri = isPub(req) ? `https://${publicHost}/api/auth/google/callback` : `http://${linkHost()}/api/auth/google/callback`;
           if (linking) {
             // Tied to this owner session, which must complete the link itself after the callback (QA, lead).
             const { state, flow } = newFlow({ kind: "link", sessionKey: session!.key, redirectUri });
@@ -1325,11 +1331,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
               audit.record({ kind: "google.owner_bound", detail: "by the configured owner email" }, clock.now());
               person = people.get(OWNER_ID)!;
             } else {
+              // Public listener: only the owner signs in there until members have two-step there too (QA on L2.5).
+              if (pub) { audit.record({ kind: "google.signin_refused", detail: "not the owner, on the public address" }, clock.now()); return land("/?signin=owner_only"); }
               person = people.create({ displayName: claims.name, email: claims.email, googleSub: claims.sub }, clock.now());
               audit.record({ kind: "person.signed_up", detail: person.id }, clock.now());
             }
           }
           if (person.state === "disabled") { audit.record({ kind: "google.signin_refused", detail: `${person.id} is disabled` }, clock.now()); return land("/?signin=disabled"); }
+          if (pub && person.role !== "owner") { audit.record({ kind: "google.signin_refused", detail: `${person.id}: not the owner, on the public address` }, clock.now()); return land("/?signin=owner_only"); }
           const sid = randomBytes(32).toString("base64url");
           addSession(sid, randomBytes(24).toString("base64url"), false, person.id);
           audit.record({ kind: "person.signed_in", detail: `${person.id} with Google` }, clock.now());
@@ -1553,6 +1562,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (r.status === "created" && !isOwner) people.addUsage(me.id, utcDay(clock.now()), 1, 0);
           if (r.status === "created" && !isOwner) audit.record({ kind: "member.posted", detail: `${me.id} in ${id}` }, clock.now());
           return send(res, r.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), r.message), ...(r.thread ? { thread: r.thread } : {}) });
+        }
+        case "GET /api/conversations/:id/hire-plan": {
+          const p = hirePlans.latest(id!);
+          return p ? send(res, 200, p) : notFound(res);
         }
         case "GET /api/conversations/:id/threads/:seq": {
           const seq = Number(hit.params["seq"]);
