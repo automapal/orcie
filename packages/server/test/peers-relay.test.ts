@@ -5,10 +5,13 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { request, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createHmac, randomBytes } from "node:crypto";
+import { createHmac, randomBytes, sign } from "node:crypto";
+import tls from "node:tls";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { createRelay, rawKey, TrafficCap, type Lookup, type Relay } from "@orcie/relay";
-import { decodePairingCode, fromBase64Url, peerPairText, toBase64Url, PEER_RELAY_PATH } from "@orcie/contract";
+import { decodePairingCode, fromBase64Url, peerDialText, peerPairText, toBase64Url, PEER_RELAY_PATH } from "@orcie/contract";
+import { loadPeerIdentity } from "../src/adapters/peer-identity.js";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
 import { base32Decode, codeAt } from "../src/domain/totp.js";
@@ -69,6 +72,40 @@ function rawUpgrade(name: string, path: string, headers: Record<string, string>)
 }
 const audits = (n: Node) => { const a = openSqliteAudit(n.dir, "default"); const r = a.recent(300); a.close(); return r.map((e) => e.kind); };
 const nonce = () => toBase64Url(randomBytes(16));
+const token = (n: Node) => readFileSync(join(n.dir, "service-token"), "utf8").trim();
+/** Moves a server's clock (test login only). */
+const advance = (n: Node, ms: number) => fetch(`${n.srv.url}/api/test/clock`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token(n)}` }, body: JSON.stringify({ advanceMs: ms }) });
+/** `inviter` makes a code; `acceptor` accepts it through the relay. Returns each side's pairing id. */
+async function pair(inviter: Node, acceptor: Node) {
+  const code = ((await (await api(inviter, "POST", "/api/peers/codes", {})).json()) as { code: string }).code;
+  const acc = await api(acceptor, "POST", "/api/peers/accept", { code });
+  expect(acc.status).toBe(200);
+  const onAcceptor = ((await acc.json()) as { peer: { id: string } }).peer.id;
+  const list = ((await (await api(inviter, "GET", "/api/peers")).json()) as { peers: { id: string; instanceId: string }[] }).peers;
+  const me = loadPeerIdentity(acceptor.dir).instanceId;
+  return { onInviter: list.find((p) => p.instanceId === me)!.id, onAcceptor };
+}
+/** A `key.` header signed with `signer`'s identity, for `target`'s instance, at time `ts`. */
+function keyHeader(signer: Node, target: Node, ts = Date.now(), sig?: Buffer) {
+  const me = loadPeerIdentity(signer.dir), to = loadPeerIdentity(target.dir).instanceId, n = nonce();
+  return `key.${me.instanceId}.${ts}.${n}.${toBase64Url(sig ?? sign(null, Buffer.from(peerDialText(ts, n, to)), me.keyPem))}`;
+}
+/** An upgrade with a key header, then the inner TLS with `as`'s certificate and a hello frame from it. */
+function streamAs(name: string, header: string, as: Node) {
+  return new Promise<void>((resolve) => {
+    const r = request({ host: "127.0.0.1", port: relayPort, path: PEER_RELAY_PATH, method: "GET", setHost: false, headers: { host: `${name}.${DOMAIN}`, connection: "Upgrade", upgrade: "orcie-peer", "orcie-peer-auth": header } });
+    r.on("upgrade", (_res, sock) => {
+      const id = loadPeerIdentity(as.dir);
+      const t = tls.connect({ socket: sock, key: id.keyPem, cert: id.certPem, rejectUnauthorized: false, checkServerIdentity: () => undefined, minVersion: "TLSv1.3" }, () => {
+        const body = Buffer.from(JSON.stringify({ t: "hello", instanceId: id.instanceId, seq: 1, ts: Date.now() }));
+        const head = Buffer.alloc(4); head.writeUInt32BE(body.length); t.write(Buffer.concat([head, body]));
+        setTimeout(() => { t.destroy(); resolve(); }, 1500);
+      });
+      t.on("error", () => resolve());
+    });
+    r.on("response", () => resolve()); r.on("error", () => resolve()); r.end();
+  });
+}
 
 describe("D80: two Orcies pair and talk through the relay", () => {
   it("a code carries relay:<name>; the other side accepts it through the relay, both confirm, it is active, and a redial with the key works", async () => {
@@ -115,6 +152,71 @@ describe("D80: two Orcies pair and talk through the relay", () => {
     expect(await rawUpgrade("alpha", PEER_RELAY_PATH, { upgrade: "orcie-peer", "orcie-peer-auth": good })).toBe("upgrade 101");
     expect(await rawUpgrade("alpha", PEER_RELAY_PATH, { upgrade: "orcie-peer", "orcie-peer-auth": good })).toBe(unknown);
   }, 30_000);
+
+  it("well-formed headers that must still fail: a wrong signature, a stale time, a cut peer's key, a pair header for an expired code", async () => {
+    await startRelay();
+    const a = await node("alpha"), b = await node("bravo");
+    const ids = await pair(a, b);
+    const unknown = await rawUpgrade("alpha", "/.orcie/nope", { upgrade: "orcie-peer" });
+    const up = (h: string) => rawUpgrade("alpha", PEER_RELAY_PATH, { upgrade: "orcie-peer", "orcie-peer-auth": h });
+    expect(await up(keyHeader(b, a))).toBe("upgrade 101"); // the control: Bravo's own fresh, signed header passes
+    expect(await up(keyHeader(b, a, Date.now(), randomBytes(64)))).toBe(unknown); // well-formed, wrong signature
+    expect(await up(keyHeader(b, a, Date.now() - 6 * 60_000))).toBe(unknown); // signed, but outside the 5-minute window
+    expect(await up(keyHeader(b, a, Date.now() + 6 * 60_000))).toBe(unknown);
+    expect((await api(a, "DELETE", `/api/peers/${ids.onInviter}`)).status).toBe(204);
+    expect(await up(keyHeader(b, a))).toBe(unknown); // a cut peer's valid signature
+    const code = decodePairingCode(((await (await api(a, "POST", "/api/peers/codes", {})).json()) as { code: string }).code)!;
+    expect((await advance(a, 11 * 60_000)).status).toBeLessThan(300);
+    const ts = Date.now() + 11 * 60_000, n = nonce();
+    const late = `pair.${code.c}.${ts}.${n}.${toBase64Url(createHmac("sha256", Buffer.from(fromBase64Url(code.s)!)).update(peerPairText(code.c, ts, n, code.i)).digest())}`;
+    expect(await up(late)).toBe(unknown); // right secret, the code has expired
+  }, 40_000);
+
+  it("a key header opens a stream only for its signer: another paired peer's certificate behind it gets no session", async () => {
+    await startRelay();
+    const a = await node("alpha"), b = await node("bravo"), c = await node("charlie");
+    await pair(a, b); const ac = await pair(a, c);
+    // Charlie's own session from the pairing is dropped first, so "connected" can only come from this stream.
+    await c.srv.peersForTest!.dropSessions();
+    await until(async () => !((await (await api(a, "GET", "/api/peers")).json()) as { peers: { id: string; connected: boolean }[] }).peers.find((p) => p.id === ac.onInviter)?.connected);
+    await streamAs("alpha", keyHeader(b, a), c); // Bravo's header, Charlie's certificate and hello
+    const onA = ((await (await api(a, "GET", "/api/peers")).json()) as { peers: { id: string; connected: boolean }[] }).peers;
+    expect(onA.find((p) => p.id === ac.onInviter)?.connected ?? false).toBe(false);
+    const a2 = openSqliteAudit(a.dir, "default"); const r = a2.recent(300); a2.close();
+    expect(r.some((e) => e.kind === "peer.refused" && /certificate is not the key that signed/.test(e.detail ?? ""))).toBe(true);
+  }, 40_000);
+
+  it("a name that changes hands: dialling relay:<name> reaches another Orcie, which refuses the header (it names Alpha), and no session starts", async () => {
+    await startRelay();
+    const a = await node("alpha"), b = await node("bravo"), c = await node("charlie");
+    const ab = await pair(a, b); await pair(c, b); // Charlie also knows Bravo, so its gate lets Bravo's key header through
+    await b.srv.peersForTest!.dropSessions();
+    // As if "alpha" now belonged to Charlie: Bravo's pairing with Alpha points at Charlie's name.
+    const db = new DatabaseSync(join(b.dir, "orcie.db")); db.prepare("UPDATE peers SET address='relay:charlie' WHERE id=?").run(ab.onAcceptor); db.close();
+    await b.srv.peersForTest!.reconnectNow();
+    const onB = ((await (await api(b, "GET", "/api/peers")).json()) as { peers: { id: string; connected: boolean }[] }).peers;
+    expect(onB.find((p) => p.id === ab.onAcceptor)?.connected).toBe(false);
+    // Bravo's header is signed for Alpha's instance id, so Charlie's gate refuses it before any 101: no inner TLS, no frame.
+    // And were a gate to let it through, the inner TLS pin (Alpha's key) is the second check: the next test drives that.
+    const onC = ((await (await api(c, "GET", "/api/peers")).json()) as { peers: { connected: boolean }[] }).peers;
+    expect(onC.every((p) => !p.connected)).toBe(true);
+  }, 40_000);
+
+  it("the key pin behind the relay: a stream that reaches an Orcie with another key gets no frame and no session", async () => {
+    await startRelay();
+    const a = await node("alpha"), b = await node("bravo"), c = await node("charlie");
+    const ab = await pair(a, b);
+    await b.srv.peersForTest!.dropSessions();
+    // Charlie (a different key) answers a stream meant for Alpha: Bravo's pairing with Alpha is pointed at Charlie, and
+    // Charlie, for this test only, lets every header through its gate.
+    await c.srv.peersForTest!.openGate();
+    const db = new DatabaseSync(join(b.dir, "orcie.db")); db.prepare("UPDATE peers SET address='relay:charlie' WHERE id=?").run(ab.onAcceptor); db.close();
+    await b.srv.peersForTest!.reconnectNow();
+    const onB = ((await (await api(b, "GET", "/api/peers")).json()) as { peers: { id: string; connected: boolean }[] }).peers;
+    expect(onB.find((p) => p.id === ab.onAcceptor)?.connected).toBe(false);
+    const a2 = openSqliteAudit(b.dir, "default"); const r = a2.recent(300); a2.close();
+    expect(r.some((e) => e.kind === "peer.refused" && /relay:charlie presented a key other than the pinned one/.test(e.detail ?? ""))).toBe(true);
+  }, 40_000);
 
   it("five wrong first-contact secrets for one code, from anywhere, end the code; a right one after that is refused", async () => {
     await startRelay();
