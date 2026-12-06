@@ -14,7 +14,10 @@ const execCwd = process.env["ORCIE_EXEC_CWD"] || process.cwd();
 // The subreaper helper, built into the agent image; required there, so a missing helper fails closed instead of falling
 // back to the group kill that a setsid child escapes.
 const reaper = process.env["ORCIE_EXEC_REAPER"] || undefined;
-const offered = localExec ? [...TOOLS, EXEC_TOOL] : TOOLS;
+// A restricted turn (C3, D81) lists and accepts exactly one tool, whatever else the platform has.
+const only = process.env["ORCIE_TOOL_ONLY"] ?? "";
+const all = localExec ? [...TOOLS, EXEC_TOOL] : TOOLS;
+const offered = only === "" ? all : all.filter((t) => t.name === only);
 // The agent service's hook endpoint for this turn (port and per-turn hook token, passed by the Codex runner).
 const hookPort = process.env["AGENT_PORT"] ?? "";
 const hookToken = process.env["ORCIE_HOOK_TOKEN"] ?? "";
@@ -71,6 +74,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
       return send({ id: m.id, result: { tools: offered } });
     case "tools/call": {
       const name = String(m.params?.["name"] ?? "");
+      if (only !== "" && name !== only) return send({ id: m.id, error: { code: -32602, message: "unknown tool" } });
       if (localExec && name === EXEC_TOOL.name) {
         const id = `exec-${randomBytes(12).toString("hex")}`;
         const why = await execRefusal(m.params?.["arguments"], id);

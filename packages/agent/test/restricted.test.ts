@@ -1,0 +1,44 @@
+import { describe, expect, it } from "vitest";
+import { claudeArgs, RESTRICTED_DENIED, RESTRICTED_TOOL } from "../src/claude.js";
+
+const tools = { url: "http://x/tool", token: "t".repeat(24) };
+const flag = (a: string[], f: string) => a[a.indexOf(f) + 1];
+
+describe("restricted turn: the real Claude argument list (C3, D81)", () => {
+  const a = claudeArgs({ prompt: "p", model: "claude-sonnet-4-5", tools, restricted: true, web: true, browser: true, images: ["/data/files/x.png"], system: "profile" });
+  it("starts the CLI with no built-in tools and only still_working allowed", () => {
+    expect(flag(a, "--tools")).toBe("");
+    expect(flag(a, "--allowedTools")).toBe(RESTRICTED_TOOL);
+    for (const t of ["Bash", "Read", "Write", "Edit", "WebFetch", "WebSearch", "ToolSearch"]) expect(flag(a, "--disallowedTools")!.split(",")).toContain(t);
+    expect(RESTRICTED_DENIED).toContain("Task");
+  });
+  it("uses only the one-tool MCP server and ignores every other config", () => {
+    expect(a).toContain("--strict-mcp-config");
+    const cfg = JSON.parse(flag(a, "--mcp-config")!) as { mcpServers: Record<string, { env: Record<string, string> }> };
+    expect(Object.keys(cfg.mcpServers)).toEqual(["orcie"]);
+    expect(cfg.mcpServers["orcie"]!.env["ORCIE_TOOL_ONLY"]).toBe("still_working");
+    expect(flag(a, "--setting-sources")).toBe("");
+  });
+  it("is never resumed, never skips permissions, never gets the browser or web tools", () => {
+    expect(a).not.toContain("--resume");
+    expect(a.join(" ")).not.toMatch(/dangerously|skip-permissions|bypass/);
+    expect(flag(a, "--mcp-config")).not.toMatch(/browser/);
+    expect(flag(a, "--allowedTools")).not.toMatch(/Bash|Read|Write|Web/);
+  });
+  it("refuses a resumed restricted turn", () => {
+    expect(() => claudeArgs({ prompt: "p", model: "claude-sonnet-4-5", tools, restricted: true, sessionId: "0b0e8f3a-5a4d-4e7b-9c1a-0d2e4f6a8b1c" })).toThrow(/never resumed/);
+  });
+  it("leaves a normal turn unchanged", () => {
+    const n = claudeArgs({ prompt: "p", model: "claude-sonnet-4-5", tools });
+    expect(n).not.toContain("--tools");
+    expect(n).not.toContain("--strict-mcp-config");
+    expect(flag(n, "--allowedTools")).toContain("Bash");
+  });
+});
+
+import { codexArgs } from "../src/codex.js";
+describe("restricted turn: Codex", () => {
+  it("is refused until the runner can switch its tools off", () => {
+    expect(() => codexArgs({ prompt: "p", model: "gpt-5", tools, restricted: true, modelAccess: { root: "http://x", key: "k" } })).toThrow();
+  });
+});

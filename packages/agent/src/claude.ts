@@ -1,4 +1,7 @@
 import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { VAULT_FILL_ENABLED } from "./tools.js";
 
 /** One line of the agent service's turn stream (newline-delimited JSON). */
@@ -159,7 +162,7 @@ export interface HookAccess { port: number; token: string; onPid?: (pid: number)
 /** D46: where the CLI sends its model calls (the agent service's tunnel) and the per-turn key it uses there. Never a real key. */
 /** D46: the turn's model tunnel. `root` is http://127.0.0.1:<port>/model; each runner adds its provider (/anthropic, /openai). */
 export interface ModelAccess { root: string; key: string }
-export interface RunInput { prompt: string; model: string; /** D63: images of this turn, saved in the agent's storage. */ images?: readonly string[] | undefined; sessionId?: string | undefined; tools?: ToolAccess | undefined; system?: string | undefined; web?: boolean | undefined; browser?: boolean | undefined; hook?: HookAccess | undefined; modelAccess?: ModelAccess | undefined }
+export interface RunInput { prompt: string; model: string; /** D63: images of this turn, saved in the agent's storage. */ images?: readonly string[] | undefined; sessionId?: string | undefined; tools?: ToolAccess | undefined; system?: string | undefined; web?: boolean | undefined; browser?: boolean | undefined; hook?: HookAccess | undefined; modelAccess?: ModelAccess | undefined; /** C3/D81: a restricted turn runs with no built-in tools and the one platform tool `still_working`. */ restricted?: boolean | undefined }
 
 /** Whether the hook may allow this tool in a turn (the same list the CLI gets; D39 adds the holds-a-secret rules with V). */
 /** B4: asking the owner for help in the browser; a platform tool, only for an agent with its browser on (it does not taint). */
@@ -228,7 +231,27 @@ export function claudeEnv(src: NodeJS.ProcessEnv, hook?: HookAccess, model?: Mod
 
 export const MCP_SERVER_PATH = "/app/dist/mcp.js";
 
+/** Every built-in tool the CLI has, for a restricted turn's deny list (belt and braces beside `--tools ""`). */
+export const RESTRICTED_DENIED: readonly string[] = ["Bash", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep", "LS", "Task", "TodoWrite", "ToolSearch", "WebFetch", "WebSearch", "KillShell", "BashOutput", "ExitPlanMode", BROWSER_SERVER];
+export const RESTRICTED_TOOL = "mcp__orcie__still_working";
+
+/**
+ * A restricted turn (C3 peer turns, D81 guest turns): the CLI starts with no built-in tools at all, one MCP server that offers
+ * only `still_working`, no browser, never a resumed session, and no settings from the container. Built from nothing else, so
+ * a restricted turn can't pick up a tool a normal turn gets.
+ */
+export function restrictedClaudeArgs(input: RunInput): string[] {
+  if (!validModel(input.model)) throw new Error("invalid model");
+  if (input.sessionId !== undefined) throw new Error("a restricted turn is never resumed");
+  const servers = input.tools ? { orcie: { command: NODE_BIN, args: [MCP_SERVER_PATH], env: { ORCIE_TOOL_URL: input.tools.url, ORCIE_TURN_TOKEN: input.tools.token, ORCIE_TOOL_ONLY: "still_working" } } } : {};
+  return ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--tools", "", "--strict-mcp-config",
+    "--allowedTools", RESTRICTED_TOOL, "--disallowedTools", RESTRICTED_DENIED.join(","), "--model", input.model,
+    ...(input.system !== undefined ? (validSystem(input.system) ? ["--append-system-prompt", input.system] : (() => { throw new Error("invalid system text"); })()) : []),
+    "--mcp-config", JSON.stringify({ mcpServers: servers })];
+}
+
 export function claudeArgs(input: RunInput): string[] {
+  if (input.restricted === true) return restrictedClaudeArgs(input);
   if (!validModel(input.model)) throw new Error("invalid model");
   if (input.sessionId !== undefined && !validSession(input.sessionId)) throw new Error("invalid session");
   // The prompt goes through stdin, never argv. Headless runs cannot ask for permission, so the tools are an explicit allowlist (D29).
@@ -256,11 +279,14 @@ export function imagesNote(images: readonly string[] | undefined): string {
 /** `extraArgs` is for the local hook test only (it passes `--settings`, as it cannot write managed settings); main.ts never sets it. */
 export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: NodeJS.ProcessEnv; extraArgs?: readonly string[] } = {}): Runner {
   return withDecide(async function* (input, signal) {
-    const child = spawn(opts.bin ?? "claude", [...claudeArgs(input), ...(opts.extraArgs ?? [])], { cwd: opts.cwd, env: claudeEnv(opts.env ?? process.env, input.hook, input.modelAccess), stdio: ["pipe", "pipe", "pipe"] });
+    // A restricted turn runs in a fresh empty folder: no CLAUDE.md, .mcp.json or notes of the agent's workspace can reach it.
+    const emptyDir = input.restricted === true ? mkdtempSync(join(tmpdir(), "orcie-restricted-")) : undefined;
+    const child = spawn(opts.bin ?? "claude", [...claudeArgs(input), ...(opts.extraArgs ?? [])], { cwd: emptyDir ?? opts.cwd, env: claudeEnv(opts.env ?? process.env, input.hook, input.modelAccess), stdio: ["pipe", "pipe", "pipe"] });
     if (child.pid !== undefined) input.hook?.onPid?.(child.pid);
     const kill = () => child.kill("SIGTERM");
     signal.addEventListener("abort", kill, { once: true });
-    child.stdin.end(input.prompt + imagesNote(input.images));
+    child.stdin.end(input.restricted === true ? input.prompt : input.prompt + imagesNote(input.images));
+    if (emptyDir) child.on("close", () => { try { rmSync(emptyDir, { recursive: true, force: true }); } catch { /* best effort */ } });
     let stderr = "";
     child.stderr.on("data", (d: Buffer) => { stderr = (stderr + d.toString()).slice(-2000); });
     const exited = new Promise<number>((res) => child.on("close", (c) => res(c ?? 1)));

@@ -263,7 +263,7 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
     let body: unknown;
     try { body = JSON.parse(raw); } catch { return json(400, { error: "bad json" }); }
     const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
-    if (typeof b["prompt"] !== "string" || b["prompt"] === "" || !validModel(b["model"]) || (b["sessionId"] !== undefined && !validSession(b["sessionId"])) || (b["system"] !== undefined && !validSystem(b["system"])) || (b["web"] !== undefined && typeof b["web"] !== "boolean") || (b["browser"] !== undefined && typeof b["browser"] !== "boolean") || (b["serverDecides"] !== undefined && typeof b["serverDecides"] !== "boolean")) return json(400, { error: "bad request" });
+    if (typeof b["prompt"] !== "string" || b["prompt"] === "" || !validModel(b["model"]) || (b["sessionId"] !== undefined && !validSession(b["sessionId"])) || (b["system"] !== undefined && !validSystem(b["system"])) || (b["web"] !== undefined && typeof b["web"] !== "boolean") || (b["browser"] !== undefined && typeof b["browser"] !== "boolean") || (b["serverDecides"] !== undefined && typeof b["serverDecides"] !== "boolean") || (b["restricted"] !== undefined && typeof b["restricted"] !== "boolean") || (b["restricted"] === true && (b["sessionId"] !== undefined || b["web"] === true || b["browser"] === true || (Array.isArray(b["images"]) && b["images"].length > 0)))) return json(400, { error: "bad request" });
     const images = turnImages(b["images"]);
     if (images === "bad") return json(400, { error: "bad request" });
     const ac = new AbortController();
@@ -272,7 +272,7 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
     if (active >= maxTurns && queue.length >= maxQueued) return json(429, { error: "busy" });
     // D61: the answer starts at once and a ping line goes out every PING_MS until it ends, also while the turn waits for a
     // slot, so the server's idle limit only ever ends a stream that has really stopped.
-    res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+    res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Orcie-Restricted": "1" });
     const ping = setInterval(() => { if (!res.writableEnded) res.write(PING_LINE); }, opts.pingMs ?? PING_MS);
     res.on("close", () => clearInterval(ping));
     if (active >= maxTurns) {
@@ -312,7 +312,7 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
     try {
       const tools = opts.toolUrl ? { url: opts.toolUrl, token: turnToken } : undefined;
       const imagePaths = images.length > 0 ? saveImages(opts.filesDir ?? "/data/files", images) : [];
-      for await (const line of opts.runner({ prompt: b["prompt"], model: b["model"], ...(imagePaths.length > 0 ? { images: imagePaths } : {}), sessionId: b["sessionId"] as string | undefined, tools, ...(b["system"] !== undefined ? { system: b["system"] as string } : {}), web: b["web"] === true, browser: ht.browser, ...(hook ? { hook } : {}), ...(modelAccess ? { modelAccess } : {}) }, ac.signal)) {
+      for await (const line of opts.runner({ prompt: b["prompt"], model: b["model"], ...(imagePaths.length > 0 ? { images: imagePaths } : {}), sessionId: b["sessionId"] as string | undefined, tools, ...(b["system"] !== undefined ? { system: b["system"] as string } : {}), web: b["web"] === true, browser: ht.browser, ...(b["restricted"] === true ? { restricted: true } : {}), ...(hook ? { hook } : {}), ...(modelAccess ? { modelAccess } : {}) }, ac.signal)) {
         if (stoppedByVault.has(hookToken) && (line as { type?: unknown }).type === "error") break; // its CLI was killed: said below
         res.write(`${JSON.stringify(line)}\n`);
       }
