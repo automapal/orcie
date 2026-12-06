@@ -87,6 +87,9 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
   const [expanded, setExpanded] = useState(false);
   const [ended, setEnded] = useState(false);
   const [spot, setSpot] = useState<PipSpot | undefined>(lastSpot);
+  // The browser isn't there (off, or its container is gone): say so in the head instead of "Connecting" forever (commander, 2026-12-06).
+  const [down, setDown] = useState<"off" | "down" | undefined>();
+  const [check, setCheck] = useState(0); // bump to fetch the view again
   const box = useRef<HTMLElement>(null);
   const drag = useRef<{ id: number; x: number; y: number; from: PipSpot; w?: number } | undefined>(undefined);
   const target = useRef<HTMLDivElement>(null);
@@ -101,9 +104,17 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
   useEffect(() => {
     if (!twoFactorOk) return;
     let alive = true;
-    api.browserView(agentId).then((v) => { if (alive) setView(v); }).catch((e) => { if (alive) fail(e); });
+    api.browserView(agentId).then((v) => {
+      if (!alive) return;
+      setView(v);
+      setDown(undefined); setError(undefined);
+    }).catch((e) => {
+      if (!alive) return;
+      if (e instanceof ApiError && (e.code === "browser_down" || e.code === "browser_off")) setDown(e.code === "browser_off" ? "off" : "down");
+      fail(e);
+    });
     return () => { alive = false; };
-  }, [api, agentId, twoFactorOk, fail]);
+  }, [api, agentId, twoFactorOk, fail, check, attempt]);
 
   // The live view: one per open panel; reconnects on `attempt`.
   useEffect(() => {
@@ -148,7 +159,7 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
       catch (err) { handle.current?.setHolding(owner); throw err; } // still holding: let input through again (QA on #64)
     }, () => setNote(""));
   };
-  const restart = () => act(() => api.browserRestart(agentId), () => { setConfirmRestart(false); setTimeout(() => setAttempt((n) => n + 1), 2_500); });
+  const restart = () => act(() => api.browserRestart(agentId), () => { setConfirmRestart(false); setDown(undefined); setTimeout(() => setAttempt((n) => n + 1), 2_500); });
   const type = (e: FormEvent) => {
     e.preventDefault();
     if (!text) return;
@@ -218,8 +229,8 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
 
   const page = [state?.title, state?.host].filter(Boolean).join(" · ");
   // Without two-step sign-in the view never connects: say what's wrong instead of "Connecting" (commander on #116).
-  const holderText = !twoFactorOk ? "Needs two-step sign-in" : !state ? "Connecting" : owner ? "You have control" : state.helpPending ? `${agentName} needs your help` : `${agentName} has control`;
-  const mode = !twoFactorOk ? "Off" : live.kind === "live" ? "Live" : live.kind === "shots" ? "Screenshots" : live.kind === "replaced" ? "Paused" : "Connecting";
+  const holderText = !twoFactorOk ? "Needs two-step sign-in" : down === "off" ? "Browser is off" : down ? "Browser not running" : !state ? "Connecting" : owner ? "You have control" : state.helpPending ? `${agentName} needs your help` : `${agentName} has control`;
+  const mode = !twoFactorOk || down ? "Off" : live.kind === "live" ? "Live" : live.kind === "shots" ? "Screenshots" : live.kind === "replaced" ? "Paused" : "Connecting";
 
   if (ended) {
     return (
@@ -239,9 +250,10 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
       {resizer}
       <header className="bp-head" data-testid="browser-head" onPointerDown={grab} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop}>
         {expanded ? null : grip}
-        <span className={`bp-holder${owner ? " owner" : state?.helpPending ? " help" : ""}`} data-testid="browser-holder" role="status">{holderText}</span>
+        <span className={`bp-holder${down ? " down" : owner ? " owner" : state?.helpPending ? " help" : ""}`} data-testid="browser-holder" role="status">{holderText}</span>
         <span className="bp-page" data-testid="browser-page" title={page}>{page || (running || !twoFactorOk ? "" : "Starting…")}</span>
-        <span className={`bp-mode mode-${twoFactorOk ? live.kind : "off"}`} data-testid="browser-mode" title={mode}>{mode}</span>
+        <span className={`bp-mode mode-${twoFactorOk && !down ? live.kind : "off"}`} data-testid="browser-mode" title={mode}>{mode}</span>
+        {down === "down" && twoFactorOk ? <button type="button" className="bp-head-restart" data-testid="browser-head-restart" onClick={() => void restart()} disabled={busy}>Restart</button> : null}
         <button type="button" className="bp-icon" onClick={() => setExpanded((x) => !x)} aria-pressed={expanded} aria-label={expanded ? "Shrink the browser view" : "Expand the browser view"} title={expanded ? "Shrink" : "Expand"}>
           <Icon name={expanded ? "shrink" : "expand"} /></button>
         <button type="button" className="bp-icon" data-testid="browser-close" onClick={onClose} aria-label="Close the browser view" title={`Close (${agentName} keeps its browser)`}><Icon name="close" /></button>
@@ -262,8 +274,8 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
           ) : null}
           <div className="bp-screen">
             <div className="bp-live" data-testid="browser-live" ref={target} hidden={live.kind === "shots" || live.kind === "replaced"} />
-            {shots ? <img className="bp-shot" data-testid="browser-shot" src={Api.browserScreenshotPath(agentId, shotN, Api.thumbWidth(box.current?.clientWidth ?? 480, window.devicePixelRatio))} alt={`Screenshot of ${agentName}'s browser`} /> : null}
-            {live.kind === "connecting" || live.kind === "waiting" ? <p className="bp-overlay">{live.kind === "connecting" ? "Connecting…" : "Waiting for the first picture…"}</p> : null}
+            {shots ? <img className="bp-shot" data-testid="browser-shot" src={Api.browserScreenshotPath(agentId, shotN, Api.thumbWidth(box.current?.clientWidth ?? 480, window.devicePixelRatio))} alt={`Screenshot of ${agentName}'s browser`} onError={() => setCheck((n) => n + 1)} /> : null}
+            {!down && (live.kind === "connecting" || live.kind === "waiting") ? <p className="bp-overlay">{live.kind === "connecting" ? "Connecting…" : "Waiting for the first picture…"}</p> : null}
             {live.kind === "replaced" ? (
               <div className="bp-overlay" data-testid="browser-replaced">
                 <p>This browser view opened in another window or tab.</p>
