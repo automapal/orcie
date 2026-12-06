@@ -9,6 +9,9 @@ import { acceptsKeyList, liveKeys, verifyAssertion, verifyKeyList, type CloudCla
 import type { CloudStore } from "./sqlite-cloud.js";
 
 export const CLOUD_URL = "https://orcie.automapal.com";
+/** The relay's tunnel endpoint (C1): an instance with a claimed name keeps its tunnel open here. Pinned like CLOUD_URL; the
+ *  relay serves it under its own ORCIE_RELAY_TUNNEL_HOST. */
+export const RELAY_URL = "https://relay.orcie.automapal.com";
 /** The cloud's root public key (raw Ed25519, base64url), pinned in each release and never fetched (D70). Changing the root
  *  means a new release; there is no override. The cloud gets the same value through ORCIE_CLOUD_ROOT_PUBLIC. */
 export const CLOUD_ROOT_PUBLIC = "EZK7a6Alm5uyYTnx7QaXgef-U-WwC_27TSKfWjqaEbk";
