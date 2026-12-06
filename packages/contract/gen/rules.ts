@@ -19,7 +19,7 @@ export type SessionBodyRole = "owner" | "member" | "viewer";
 export type SessionBodyPersonState = "pending" | "approved" | "disabled";
 export type TooManyAttemptsError = "too_many_attempts";
 export type TwoFactorRefusalError = "bad_code" | "not_enrolled" | "already_enrolled" | "2fa_key_unavailable" | "2fa_required";
-export type VaultRefusalError = "secret_too_short" | "duplicate_service" | "not_found" | "bad_request" | "vault_unavailable";
+export type VaultRefusalError = "secret_too_short" | "duplicate_service" | "site_required" | "not_found" | "bad_request" | "vault_unavailable";
 
 export const RULES = {
   "orcie.v1.ConversationView": {
@@ -708,7 +708,8 @@ export const RULES = {
     },
     "url": {
       "kind": "string",
-      "pattern": "^https://[^\\s/]{1,253}(/.*)?$"
+      "pattern": "^https://[^\\s/]{1,253}(/.*)?$",
+      "required": true
     }
   },
   "orcie.v1.VaultEntryUpdate": {
@@ -720,7 +721,7 @@ export const RULES = {
     },
     "url": {
       "kind": "string",
-      "pattern": "^(https://[^\\s/]{1,253}(/.*)?)?$"
+      "pattern": "^https://[^\\s/]{1,253}(/.*)?$"
     }
   },
   "orcie.v1.VaultGrants": {
@@ -735,6 +736,7 @@ export const RULES = {
       "allowed": [
         "secret_too_short",
         "duplicate_service",
+        "site_required",
         "not_found",
         "bad_request",
         "vault_unavailable"

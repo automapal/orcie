@@ -111,9 +111,10 @@ test.describe("Passwords page (D57)", () => {
 
   for (const [width, height] of [[1280, 800], [390, 844]] as const) {
     test(`an entry with no sign-in site offers to set it, suggesting Google's for Gmail (${width})`, async ({ page }) => {
-      const { request, csrf, cookies } = await srv.owner();
+      const { cookies } = await srv.owner();
       const service = `gmail${uniq()}`;
-      expect((await request.post("/api/vault", { data: { service, account: "me@gmail.com", secret: "long-enough-1" }, headers: { [CSRF]: csrf } })).status()).toBe(201);
+      // D69: a new entry needs a site, so this is one saved before that rule (test-only route).
+      expect((await srv.control("POST", "/api/test/vault/legacy-entry", { service, account: "me@gmail.com", secret: "long-enough-1" })).status).toBe(201);
       await page.context().addCookies(cookies);
       await page.setViewportSize({ width, height });
       await page.goto(`${srv.base()}/settings/passwords`);
@@ -133,7 +134,7 @@ test.describe("Passwords page (D57)", () => {
   test("a duplicate name gets plain words, and the form stays open", async ({ page }) => {
     const { request, csrf, cookies } = await srv.owner();
     const service = `dup${uniq()}`;
-    expect((await request.post("/api/vault", { data: { service, account: "a", secret: "long-enough-1" }, headers: { [CSRF]: csrf } })).status()).toBe(201);
+    expect((await request.post("/api/vault", { data: { service, account: "a", secret: "long-enough-1", url: "https://login.example/signin" }, headers: { [CSRF]: csrf } })).status()).toBe(201);
     await page.context().addCookies(cookies);
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(`${srv.base()}/settings/passwords`);

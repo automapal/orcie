@@ -20,7 +20,7 @@ SessionBodyRole = Literal["owner", "member", "viewer"]
 SessionBodyPersonState = Literal["pending", "approved", "disabled"]
 TooManyAttemptsError = Literal["too_many_attempts"]
 TwoFactorRefusalError = Literal["bad_code", "not_enrolled", "already_enrolled", "2fa_key_unavailable", "2fa_required"]
-VaultRefusalError = Literal["secret_too_short", "duplicate_service", "not_found", "bad_request", "vault_unavailable"]
+VaultRefusalError = Literal["secret_too_short", "duplicate_service", "site_required", "not_found", "bad_request", "vault_unavailable"]
 
 RULES = {
   "orcie.v1.ConversationView": {
@@ -709,7 +709,8 @@ RULES = {
     },
     "url": {
       "kind": "string",
-      "pattern": "^https://[^\\s/]{1,253}(/.*)?$"
+      "pattern": "^https://[^\\s/]{1,253}(/.*)?$",
+      "required": True
     }
   },
   "orcie.v1.VaultEntryUpdate": {
@@ -721,7 +722,7 @@ RULES = {
     },
     "url": {
       "kind": "string",
-      "pattern": "^(https://[^\\s/]{1,253}(/.*)?)?$"
+      "pattern": "^https://[^\\s/]{1,253}(/.*)?$"
     }
   },
   "orcie.v1.VaultGrants": {
@@ -736,6 +737,7 @@ RULES = {
       "allowed": [
         "secret_too_short",
         "duplicate_service",
+        "site_required",
         "not_found",
         "bad_request",
         "vault_unavailable"

@@ -267,6 +267,8 @@ const TEST_CONTROLS: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/test/clock", access: "local" },
   { method: "POST", pattern: "/api/test/provider-login", access: "local" },
   { method: "POST", pattern: "/api/test/seed-agent", access: "local" },
+  // D69: an entry as one saved before the sign-in site was required (no url), for the tests of how such an entry is handled.
+  { method: "POST", pattern: "/api/test/vault/legacy-entry", access: "local" },
   { method: "POST", pattern: "/api/test/peers/reconnect", access: "local" },
 ];
 
@@ -1214,6 +1216,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case "POST /api/test/reset":
         case "POST /api/test/clock":
         case "POST /api/test/provider-login":
+        case "POST /api/test/vault/legacy-entry":
         case "POST /api/test/seed-agent": {
           const auth = req.headers.authorization ?? "";
           const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
@@ -1254,6 +1257,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           }
           // Test-only: an agent on a shipped provider that isn't signed in on this test server (lead: seed a Claude agent rather
           // than fake a Claude sign-in). Its turns are refused as provider_signed_out; e2e uses it for screens that only store.
+          if (key === "POST /api/test/vault/legacy-entry") {
+            const body = await readJson(req);
+            if (!body.ok) return send(res, body.status, { error: "bad_body" });
+            const b = body.value as Record<string, unknown> | null;
+            if (!b || Object.keys(b).sort().join() !== "account,secret,service" || typeof b["service"] !== "string" || typeof b["account"] !== "string" || typeof b["secret"] !== "string") {
+              return send(res, 400, { error: "send {service, account, secret}" });
+            }
+            if (!vault) return send(res, 503, { error: "vault_unavailable" });
+            try { return send(res, 201, vault.create({ service: b["service"], account: b["account"], secret: b["secret"] })); }
+            catch (e) { return e instanceof VaultRefused ? send(res, 400, { error: e.code }) : send(res, 500, { error: "failed" }); }
+          }
           if (key === "POST /api/test/seed-agent") {
             const body = await readJson(req);
             if (!body.ok) return send(res, body.status, { error: "bad_body" });
@@ -2424,7 +2438,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             if (e instanceof VaultUnavailable) { console.error(`vault unavailable: ${e.message}`); return send(res, 503, { error: "vault_unavailable", message: e.message }); }
             throw e;
           };
-          const bad = () => send(res, 400, { error: "bad_request" });
+          const bad = (code?: "site_required") => send(res, 400, { error: code ?? "bad_request" });
           try {
             switch (key) {
               case "GET /api/vault": return send(res, 200, { entries: v.list() });
@@ -2432,7 +2446,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
                 const body = await readJson(req);
                 if (!body.ok) return send(res, body.status, { error: "bad_request" });
                 const p = parseVaultCreate(body.value);
-                if (!p.ok) return bad();
+                if (!p.ok) return bad(p.code);
                 const e = v.create(p.value);
                 audit.record({ kind: "vault.created", detail: `${e.id} ${e.service}${e.short ? " (short: owner's own use)" : ""}` }, clock.now());
                 return send(res, 201, e);
@@ -2441,7 +2455,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
                 const body = await readJson(req);
                 if (!body.ok) return send(res, body.status, { error: "bad_request" });
                 const p = parseVaultUpdate(body.value);
-                if (!p.ok) return bad();
+                if (!p.ok) return bad(p.code);
                 const e = v.update(vid, p.value);
                 audit.record({ kind: "vault.updated", detail: `${e.id} ${Object.keys(p.value).sort().join(",")}` }, clock.now()); // field names only
                 return send(res, 200, e);
