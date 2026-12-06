@@ -17,6 +17,12 @@ import { createRedactor, redactDeep, type RedactSecret } from "./redact.js";
 export const EXTERNAL_PROVIDER = "external";
 
 /** Consecutive agent messages without a person before automatic fan-out pauses (spec 01.5). */
+/** Idle wake (QA rules): at most this many wakes in a row without an owner message, and this many a day per agent. */
+export const WAKE_LIMITS = { inARow: 3, perDay: 48, stillRunningDelayMs: 10 * 60_000, quietMs: 30 * 60_000 } as const;
+/** An agent's reply says its work is still going on, as the platform's own follow-up checks for. */
+export function saysStillRunning(text: string): boolean {
+  return /\b(still (running|in progress|working|going|processing)|is (still )?running in the background|will (report|get back|follow up) (when|once|after)|check back (later|in))\b/i.test(text);
+}
 export const LOOP_LIMITS = { room: 12, "agent-pair": 10, "owner-dm": 25 } as const;
 const BATCH = 50;
 
@@ -163,6 +169,26 @@ export function createRouter(d: RouterDeps): Router {
 
   // Per-agent pause and daily limits (spec 06.2, D42): every agent, whatever its autonomy.
   const externalOn = new Map<string, Set<string>>(); // external agents: conversations their client says it works in
+  const stillRunning = new Map<string, number>(); // agentId -> when to wake (clean owner-DM reply said work is still running)
+  const lastWakeScan = { at: 0 };
+  /** Idle wake (QA rules 1-5): returns false and does nothing unless every condition holds. A wake is a system line in the agent's own DM. */
+  function tryWake(agentId: string, trigger: "still_running" | "open_row"): boolean {
+    const agent = d.store.agent(agentId);
+    const stats = agent ? d.delivery.wakeStats?.(agent.dmId, agentId, `${d.clock.now().toISOString().slice(0, 10)}T00:00:00.000Z`) : undefined;
+    if (!agent || !stats || agent.role === undefined) return false;
+    if (d.control?.paused() || held.has(agentId) || blocked(agentId) !== undefined || d.providerSignedOut?.(agentId)) return false;
+    if (!d.delivery.members(agent.dmId).some((m) => m.id === agentId) || running.has(agentId)) return false;
+    if (stats.sinceOwner >= WAKE_LIMITS.inARow || stats.today >= WAKE_LIMITS.perDay) return false;
+    if (d.delivery.trailingAgentRun(agent.dmId) >= LOOP_LIMITS["owner-dm"] - 1) return false;
+    if (stats.lastAgentTainted) return false; // a wake never makes the work cleaner than it was; an owner message is what clears taint
+    if (d.delivery.unseen(agentId, agent.dmId, 1).length > 0) return false; // something real is already waiting
+    d.store.append({ conversationId: agent.dmId, senderId: "wake", senderName: "System", senderRole: "system", text: trigger === "still_running"
+      ? `Wake-up: your last reply said work was still running. Check it and tell the owner what happened, or reply NO_REPLY if there is nothing new.`
+      : `Wake-up: you have open promises and this chat has been quiet. Work on the next one and tell the owner, or reply NO_REPLY if there is nothing to do.` });
+    d.audit.record({ kind: "agent.wake", agentId, conversationId: agent.dmId, detail: trigger }, d.clock.now());
+    scheduler.wake(agentId, agent.dmId, true);
+    return true;
+  }
   const overBudget = new Set<string>(); // agents a limit stopped, woken by tick() when it no longer applies
   function limitState(agentId: string) {
     const c = d.control!;
@@ -456,6 +482,8 @@ export function createRouter(d: RouterDeps): Router {
       d.memory.touch(agentId, conversationId, d.clock.now()); // "last looked at" moves only with the position, so a failed turn loses no 'meanwhile' lines
       const out = replyToPost(text, { asked, usedTools });
       // The turn's tool calls are tied to the reply it posted, so a client can show them under that message (L3).
+      // Idle wake rule 2: only a clean owner-DM reply can ask to be woken; a tainted turn's "still running" starts nothing.
+      if (out && kind === "owner-dm" && !ctx.tainted && !lateTaint && saysStillRunning(out)) stillRunning.set(agentId, d.clock.now().getTime() + WAKE_LIMITS.stillRunningDelayMs);
       if (out) post(agentId, conversationId, out, ctx.tainted, agent, (seq) => { if (itemN > 0) d.activity?.attachReply(turnKey, seq); }, false, threadSeq);
       // Silent turn (owner's OpenAI agent): asked, no text, no tool work and no error. Say so instead of ending in silence.
       // An exact NO_REPLY is the agent's choice and stays silent; a turn that did tool work may have answered elsewhere.
@@ -530,6 +558,7 @@ export function createRouter(d: RouterDeps): Router {
         return;
       }
     }
+    if (m.senderRole === "owner" && kind === "owner-dm") for (const x of d.delivery.members(conversationId)) stillRunning.delete(x.id);
     const members = d.delivery.members(conversationId);
     // An agent-pair chat is a DM between two agents: the other one is always woken, @name or not. A message sent on purpose with
     // send_message asks it, and the first answer to that asks the sender back (so it can pass the answer on). Any other answer
@@ -654,6 +683,16 @@ export function createRouter(d: RouterDeps): Router {
       }
     },
     tick() {
+      const nowMs = d.clock.now().getTime();
+      for (const [id, at] of [...stillRunning]) if (nowMs >= at) { stillRunning.delete(id); tryWake(id, "still_running"); }
+      if (nowMs - lastWakeScan.at >= 60_000 && d.reminders) {
+        lastWakeScan.at = nowMs;
+        for (const a of d.store.agents()) {
+          const st = d.delivery.wakeStats?.(a.dmId, a.id, "");
+          if (!st?.lastAt || nowMs - Date.parse(st.lastAt) < WAKE_LIMITS.quietMs) continue;
+          if (d.reminders.promises({ agentId: a.id }, d.clock.now()).length > 0) tryWake(a.id, "open_row");
+        }
+      }
       for (const id of [...overBudget]) {
         const b = blocked(id);
         if (b === "tokens" || b === "actions") continue;
