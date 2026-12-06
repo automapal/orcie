@@ -3,7 +3,6 @@
 // a folder it can write is never what runs the hook.
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { agentPath, claudeArgs, claudeEnv, NODE_BIN } from "../src/claude.js";
@@ -52,7 +51,8 @@ describe("D71: PATH and the hooks' node", () => {
     expect(codexArgs({ prompt: "p", model: "gpt-6-luna", modelAccess: { root: "http://127.0.0.1:7000/model", key: "k".repeat(24) } }, { execCwd: "/data", reaper: "/app/bin/exec-reaper" }).join(" ")).toContain(`command=${JSON.stringify(NODE_BIN)}`);
   });
   it.runIf(existsSync("/usr/local/bin/node"))("QA's fake node: a node planted in a folder the agent writes, first on PATH, never runs the hook", () => {
-    const dir = mkdtempSync(join(tmpdir(), "orcie-fake-node-"));
+    // Under /tmp on every OS (QA): agentPath counts /tmp as the agent's, while macOS's tmpdir() (/var/folders/...) is not.
+    const dir = mkdtempSync("/tmp/orcie-fake-node-");
     try {
       const marker = join(dir, "ran");
       writeFileSync(join(dir, "node"), `#!/bin/sh\necho fake > ${marker}\n`); chmodSync(join(dir, "node"), 0o755);
