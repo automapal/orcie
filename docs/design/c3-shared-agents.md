@@ -105,10 +105,10 @@ In `packages/server/test/shared-agents.test.ts`, one body of tests run over a di
 10. **Cut:** cutting deletes the shares and cancels running peer turns; re-pairing starts empty.
 11. **Taint:** the reply on the asker side is stored tainted; a local agent that reads it can't hire, read secrets, write memory or use its browser on the owner's behalf in that turn.
 12. **Offline:** sending while the link is down returns 409 `peer_offline` and stores nothing as sent.
-13a. **Reply cap:** a 40 KiB agent reply goes out as ≤ 16 KiB cut on a UTF-8 boundary (a multi-byte character straddling the line is dropped whole) ending "[cut]", is never refused as `too_big`, and the owner's `peerdm` holds all of it.
-13b. **`dmId`:** a non-UUID `dmId` gets `bad_frame`; a valid one is only echoed; two frames with one `dmId` are two turns.
-13. **Unknown frame type** is dropped and audited without reaching a handler.
-14. **Clock:** no C3 code reads `Date.now()` (a lint-style test greps the new files).
+13. **Reply cap:** a 40 KiB agent reply goes out as ≤ 16 KiB cut on a UTF-8 boundary (a multi-byte character straddling the line is dropped whole) ending "[cut]", is never refused as `too_big`, and the owner's `peerdm` holds all of it.
+14. **`dmId`:** a non-UUID `dmId` gets `bad_frame`; a valid one is only echoed; two frames with one `dmId` are two turns.
+15. **Unknown frame type** is dropped and audited without reaching a handler.
+16. **Clock:** no C3 code reads `Date.now()` (a lint-style test greps the new files).
 
 ## 14. Work split and order
 - Contract and frames first (this file's § 12), then QA's failing tests, then the server: share store and routes, frame handlers, peer turn kind, `peerdm` and `remotedm` conversations.
