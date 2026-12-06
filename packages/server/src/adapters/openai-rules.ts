@@ -23,7 +23,19 @@ export const OPENAI_TOP_TOOL_TYPES: readonly string[] = [...OPENAI_TOOL_TYPES, "
 /** What a tool_search_output may list: client tools, and namespaces of them (how Codex delivers MCP tools). */
 export const OPENAI_SEARCH_TOOL_TYPES: readonly string[] = ["function", "custom", "namespace"];
 /** Input items: the measured ones, plus `reasoning`, which the CLI echoes back from a real model (encrypted). */
-export const OPENAI_ITEM_TYPES: readonly string[] = ["message", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "tool_search_call", "tool_search_output", "reasoning"];
+export const OPENAI_ITEM_TYPES: readonly string[] = ["message", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "tool_search_call", "tool_search_output", "reasoning", "additional_tools"];
+/**
+ * D65: the code-mode models (gpt-6-luna, gpt-5.6-luna; tool_mode "code_mode_only" in the CLI's model metadata) get their
+ * direct tools in one `additional_tools` developer item instead of `tools`, measured from the pinned CLI (0.174). Exactly
+ * these namespaces and tools, each with its type; anything else in the item is refused. `exec` runs JavaScript in a V8
+ * isolate with no file system, network, Node or console; every tool it calls (apply_patch, MCP tools) goes through the
+ * PreToolUse hook like a direct call, and so do the collaboration tools, which the hook refuses (measured).
+ */
+export const OPENAI_CODE_MODE_TOOLS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  functions: { exec: "custom", wait: "function", request_user_input: "function", request_user_input_async: "function" },
+  clock: { sleep: "function" },
+  collaboration: { followup_task: "function", interrupt_agent: "function", list_agents: "function", send_message: "function", spawn_agent: "function", wait_agent: "function" },
+};
 export const OPENAI_ROLES: readonly string[] = ["user", "assistant", "developer"];
 /** Message content parts. input_image only as a data: URL (never a URL Anthropic- or OpenAI-side would fetch, never a file id). No input_file. */
 export const OPENAI_PART_TYPES: readonly string[] = ["input_text", "output_text", "input_image"];
@@ -40,6 +52,21 @@ function toolsRefusal(tools: unknown, allowed: readonly string[], depth = 0): st
     if (!isObj(t) || typeof t["type"] !== "string" || !allowed.includes(t["type"])) return `tool type ${isObj(t) ? String(t["type"]).slice(0, 40) : "?"} is not allowed through the platform`;
     if (t["type"] === "namespace") { const why = toolsRefusal(t["tools"], OPENAI_TOOL_TYPES, depth + 1); if (why) return why; }
     if (t["type"] === "tool_search" && t["execution"] !== "client") return "tool search must run in the client";
+  }
+  return undefined;
+}
+
+function additionalToolsRefusal(it: Record<string, unknown>): string | undefined {
+  for (const k of Object.keys(it)) if (!["type", "id", "role", "tools"].includes(k)) return `field ${k.slice(0, 40)} of additional_tools is not allowed through the platform`;
+  if (it["role"] !== undefined && it["role"] !== "developer") return "additional_tools must come from the developer";
+  if (!Array.isArray(it["tools"])) return "additional_tools must list tools";
+  for (const ns of it["tools"]) {
+    if (!isObj(ns) || ns["type"] !== "namespace" || typeof ns["name"] !== "string" || !Object.hasOwn(OPENAI_CODE_MODE_TOOLS, ns["name"])) return `additional tool ${isObj(ns) ? String(ns["name"] ?? ns["type"]).slice(0, 40) : "?"} is not allowed through the platform`;
+    const known = OPENAI_CODE_MODE_TOOLS[ns["name"]]!;
+    if (!Array.isArray(ns["tools"])) return "a namespace must list tools";
+    for (const t of ns["tools"]) {
+      if (!isObj(t) || typeof t["name"] !== "string" || !Object.hasOwn(known, t["name"]) || t["type"] !== known[t["name"]]) return `additional tool ${isObj(t) ? `${ns["name"]}.${String(t["name"]).slice(0, 40)}` : "?"} is not allowed through the platform`;
+    }
   }
   return undefined;
 }
@@ -90,6 +117,7 @@ export function openaiBodyRefusal(hired: string, raw: ArrayBuffer): string | und
     // Tool search runs in the CLI (measured: execution "client"); a server-side search would be a hosted tool.
     if ((type === "tool_search_call" || type === "tool_search_output") && it["execution"] !== "client") return "tool search must run in the client";
     if (type === "tool_search_output") { const why = toolsRefusal(it["tools"], OPENAI_SEARCH_TOOL_TYPES); if (why) return why; }
+    if (type === "additional_tools") { const why = additionalToolsRefusal(it); if (why) return why; }
     if ((type === "function_call_output" || type === "custom_tool_call_output") && Array.isArray(it["output"])) { const why = partsRefusal(it["output"]); if (why) return why; }
   }
   return undefined;

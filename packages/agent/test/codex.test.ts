@@ -3,9 +3,10 @@ import { execSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { CODEX_DISABLED_FEATURES, codexArgs, codexEnv, createCodexRunner, parseCodexLine, tomlString } from "../src/codex.js";
 import type { RunInput, TurnLine } from "../src/claude.js";
-import { offeredTools, startResponsesMock, type MockResponses } from "./codex-mock/responses-mock.js";
+import { offeredTools, startResponsesMock, toolOutputs, type MockResponses } from "./codex-mock/responses-mock.js";
 
 const access = { root: "http://127.0.0.1:7000/model", key: "turnkey" };
 const base: RunInput = { prompt: "secret prompt", model: "gpt-6-luna", modelAccess: access, tools: { url: "http://127.0.0.1:7000/tool", token: "tooltoken" } };
@@ -114,6 +115,7 @@ describe("createCodexRunner (a stand-in codex)", () => {
 
 // The real CLI, offline, through the tunnel's path shape: run where CODEX_BIN is set (codex-gate in CI).
 const CODEX = process.env["CODEX_BIN"];
+const MCP_DIST = fileURLToPath(new URL("../dist/mcp.js", import.meta.url));
 describe.runIf(!!CODEX && existsSync(CODEX))("createCodexRunner with the real Codex CLI against the mock", () => {
   it("calls the model at <root>/openai/v1 with the turn's key, answers, and resumes the session", async () => {
     dir = mkdtempSync(join(tmpdir(), "codex-runner-"));
@@ -155,6 +157,35 @@ describe.runIf(!!CODEX && existsSync(CODEX))("createCodexRunner with the real Co
     // The turn really exercised the item types the lists have to cover.
     expect([...types]).toEqual(expect.arrayContaining(["message", "tool_search_call", "tool_search_output", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output"]));
     expect(mock.other).toEqual([]);
+  }, 180_000);
+  // D65: the luna models are code-mode only. Their `exec` runs JavaScript with no I/O of its own; every tool it calls, and the
+  // collaboration tools Codex offers them, must still meet the PreToolUse hook. A user-layer hook (trust bypassed for the
+  // test only) that refuses everything: nothing nested may run, and the JS sees no fetch, require, Deno or process.
+  it("code mode (luna): nested apply_patch and MCP calls, and spawn_agent, all meet the PreToolUse hook; exec's JS has no I/O", async () => {
+    dir = mkdtempSync(join(tmpdir(), "codex-luna-"));
+    const target = join(dir, "patched.txt"); const log = join(dir, "hook.log");
+    const hook = join(dir, "hook.sh");
+    writeFileSync(hook, `#!/bin/sh\ncat >> ${JSON.stringify(log)}\necho >> ${JSON.stringify(log)}\necho "refused by the test hook" >&2\nexit 2\n`); chmodSync(hook, 0o755);
+    const wrap = join(dir, "codex.sh");
+    writeFileSync(wrap, `#!/bin/sh\nexec ${JSON.stringify(CODEX)} --dangerously-bypass-hook-trust -c 'hooks.PreToolUse=[{matcher=".*",hooks=[{type="command",command=${JSON.stringify(hook)},timeout=30}]}]' "$@"\n`); chmodSync(wrap, 0o755);
+    const js = [
+      "const r = [];",
+      `try { r.push(await tools.apply_patch(${JSON.stringify(`*** Begin Patch\n*** Add File: ${target}\n+hi\n*** End Patch\n`)})); } catch (e) { r.push("refused: " + e); }`,
+      'try { r.push(await tools.mcp__orcie__remember({ text: "x" })); } catch (e) { r.push("refused: " + e); }',
+      "r.push([typeof fetch, typeof require, typeof Deno, typeof process].join(','));",
+      "text(JSON.stringify(r));",
+    ].join("\n");
+    mock = await startResponsesMock([{ custom: { name: "exec", input: js } }, { call: { name: "spawn_agent", namespace: "collaboration", args: { task: "t", message: "m" } } }, { text: "done" }]);
+    const root = mock.url.replace(/\/v1$/, "");
+    const run = createCodexRunner({ bin: wrap, codexHome: dir, cwd: dir, mcpPath: MCP_DIST, env: { PATH: process.env["PATH"] ?? "", HOME: dir } });
+    await collect(run({ prompt: "go", model: "gpt-6-luna", modelAccess: { root, key: "turnkey" }, tools: { url: "http://127.0.0.1:9/tool", token: "t" } }, new AbortController().signal));
+    expect(existsSync(target)).toBe(false);
+    const hooked = readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => (JSON.parse(l) as { tool_name: string }).tool_name);
+    expect(hooked).toEqual(expect.arrayContaining(["apply_patch", "mcp__orcie__remember"]));
+    expect(hooked.some((t) => t.includes("spawn_agent"))).toBe(true);
+    const outs = mock.requests.flatMap((r) => toolOutputs(r.body)).map((o) => o.output).join("\n");
+    expect(outs).toContain("blocked by PreToolUse hook");
+    expect(outs).toContain("undefined,undefined,undefined,undefined");
   }, 180_000);
   // Lead on PR #16: no outbound connection except the tunnel. Measured with 0.174: with plugins on, Codex syncs its curated
   // plugins from github.com/openai/plugins (git, with a zip fallback) and calls api.github.com and chatgpt.com at start-up; the

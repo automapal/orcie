@@ -23,6 +23,38 @@ const ok = (): any => ({
   ],
 });
 
+// D65: what the pinned CLI sends a code-mode (luna) model, measured from 0.174: one additional_tools developer item.
+const codeModeTools = () => ({ type: "additional_tools", id: "at_1", role: "developer", tools: [
+  { type: "namespace", name: "functions", description: "", tools: [{ type: "custom", name: "exec", description: "Run JavaScript" }, { type: "function", name: "wait" }, { type: "function", name: "request_user_input" }, { type: "function", name: "request_user_input_async" }] },
+  { type: "namespace", name: "clock", tools: [{ type: "function", name: "sleep" }] },
+  { type: "namespace", name: "collaboration", tools: ["followup_task", "interrupt_agent", "list_agents", "send_message", "spawn_agent", "wait_agent"].map((name) => ({ type: "function", name })) },
+] });
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const luna = (item: any) => enc({ ...ok(), model: "gpt-6-luna", tools: undefined, input: [item, ...ok().input] });
+
+describe("OpenAI allow-lists: code-mode models (D65)", () => {
+  it("lets through the measured additional_tools item", () => {
+    expect(openaiBodyRefusal("gpt-6-luna", luna(codeModeTools()))).toBeUndefined();
+  });
+  it("refuses anything else in it: an unknown tool or namespace, a wrong type, a hosted tool, another role or field", () => {
+    const t = codeModeTools();
+    const variants: Array<[string, unknown]> = [
+      ["unknown tool smuggled into a known namespace", { ...t, tools: [{ ...t.tools[0]!, tools: [...t.tools[0]!.tools, { type: "function", name: "exec_command" }] }] }],
+      ["hosted tool in a namespace", { ...t, tools: [{ ...t.tools[0]!, tools: [{ type: "web_search" }] }] }],
+      ["exec as a function, not custom", { ...t, tools: [{ ...t.tools[0]!, tools: [{ type: "function", name: "exec" }] }] }],
+      ["unknown namespace", { ...t, tools: [{ type: "namespace", name: "mcp__evil", tools: [] }] }],
+      ["a bare tool, not a namespace", { ...t, tools: [{ type: "custom", name: "exec" }] }],
+      ["web_search at the top", { ...t, tools: [{ type: "web_search" }] }],
+      ["user role", { ...t, role: "user" }],
+      ["extra field", { ...t, server_url: "https://evil.example" }],
+      ["tools not a list", { ...t, tools: "x" }],
+      ["prototype key as a namespace", { ...t, tools: [{ type: "namespace", name: "constructor", tools: [] }] }],
+      ["prototype key as a tool", { ...t, tools: [{ ...t.tools[1]!, tools: [{ type: "function", name: "toString" }] }] }],
+    ];
+    for (const [why, item] of variants) expect(openaiBodyRefusal("gpt-6-luna", luna(item)), why).toMatch(/not allowed|developer|list/);
+  });
+});
+
 describe("OpenAI allow-lists (D46, lead 2026-12-05)", () => {
   it("lets through exactly what the pinned CLI sends", () => {
     expect(openaiBodyRefusal("gpt-5.5", enc(ok()))).toBeUndefined();
