@@ -19,6 +19,17 @@ describe("browser sidecar rules", () => {
     for (const ip of ["127.0.0.1", "10.0.0.1", "172.16.0.1", "172.31.255.255", "192.168.5.2", "100.64.0.1", "100.127.1.1", "169.254.169.254", "0.0.0.0", "224.0.0.1",
       "::1", "::", "fd7a:115c:a1e0::1", "fc00::1", "fe80::1", "::ffff:10.0.0.1", "::ffff:127.0.0.1", "not-an-ip"]) expect(publicAddress(ip), ip).toBe(false);
   });
+  it("D69 egress ranges: IPv6 judged by its bytes in any spelling, embedded IPv4 by that IPv4, and the missing IPv4 ranges", () => {
+    for (const ip of ["2a00:1450:4001:80b::200e", "2606:4700:0:0:0:0:0:1111", "2606:4700::6810:84e5", "::ffff:8.8.8.8", "192.0.1.5"]) expect(publicAddress(ip), ip).toBe(true);
+    for (const ip of [
+      // the same private or loopback address, spelled another way
+      "0:0:0:0:0:0:0:1", "0000:0000:0000:0000:0000:0000:0000:0001", "::ffff:a00:1", "::FFFF:7F00:1", "::ffff:0:a00:1", "::a00:1", "::127.0.0.1", "FE80::1", "fe80::1%eth0",
+      // embedding or translating an IPv4, and other non-global IPv6
+      "64:ff9b::a00:1", "64:ff9b:1::1", "2002:a00:1::", "2001:0:4136:e378::1", "2001:db8::1", "fec0::1", "100::1", "ff02::1",
+      // IPv4: IETF, documentation, 6to4 relay, benchmarking
+      "192.0.0.8", "192.0.2.1", "198.51.100.7", "203.0.113.9", "192.88.99.1", "198.18.0.1", "198.19.255.255",
+    ]) expect(publicAddress(ip), ip).toBe(false);
+  });
   it("while the owner holds control, the agent may only look: no input, navigation, tabs or page scripts", () => {
     for (const m of ["Input.dispatchMouseEvent", "Input.insertText", "Page.navigate", "Page.reload", "Target.createTarget", "Target.closeTarget", "Runtime.evaluate", "Runtime.callFunctionOn", "DOM.setAttributeValue", "Page.setDocumentContent",
       // backend's list on 6709669
