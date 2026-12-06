@@ -72,6 +72,7 @@ fi
 
 tools/test-check-pass-lines.sh || fail "the pass-line check's own tests failed"
 tools/test-check-content.sh || fail "the content check's own tests failed"
+tools/test-ci-ledger.sh || fail "the CI ledger's own tests failed"
 
 if [ "${ORCIE_CI_E2E:-0}" = "1" ]; then
   (cd packages/e2e && ORCIE_E2E_STRICT=1 ORCIE_E2E_ALLOW_SKIP=containers,browser npx playwright test)
@@ -79,4 +80,7 @@ fi
 
 [ -z "$(git status --porcelain)" ] || fail "the run changed tracked files"
 [ "$(git rev-parse HEAD)" = "$sha" ] || fail "HEAD moved during the run (was $sha); nothing is proven for either commit"
-echo "local CI passed ${sha}$([ -n "${ORCIE_CI_BASE:-}" ] && echo " (from ${base})")$([ "${ORCIE_CI_E2E:-0}" = "1" ] && echo " (with e2e)")"
+line="local CI passed ${sha}$([ -n "${ORCIE_CI_BASE:-}" ] && echo " (from ${base})")$([ "${ORCIE_CI_E2E:-0}" = "1" ] && echo " (with e2e)")"
+# A full Mac run with e2e goes into the CI ledger (docs/qa/ci-ledger.md); the pass line stays the last line printed.
+if [ "${ORCIE_CI_E2E:-0}" = "1" ] && [ -z "${ORCIE_CI_BASE:-}" ] && [ -x tools/ci-ledger.sh ]; then tools/ci-ledger.sh record "$sha" "$line" || true; fi
+echo "$line"
