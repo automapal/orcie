@@ -1,3 +1,4 @@
+import { checkName } from "./names.js";
 // Direct peer pairing between two full Orcie instances (C2, D44; docs/design/cloud-connect.md). Two owners pair once with a
 // pairing code (text or QR), compare a fingerprint, and from then on the instances talk directly over LAN or Tailscale on a
 // separate peer listener: Node's TLS 1.3, mutual authentication, each side pinning the other's Ed25519 key. The cloud (C0, C1)
@@ -96,7 +97,7 @@ export interface PairingCodeBody {
   readonly n: string;
   /** Its Ed25519 public key, raw 32 bytes, base64url. */
   readonly k: string;
-  /** The address to dial: an IP literal and port, "100.64.0.7:7792" or "[fd7a::1]:7792". */
+  /** The address to dial: an IP literal and port, "100.64.0.7:7792" or "[fd7a::1]:7792"; or "relay:<cloud name>" (D80). */
   readonly a: string;
   /** One-time secret, 32 random bytes, base64url. */
   readonly s: string;
@@ -136,6 +137,45 @@ export function parsePeerAddress(a: string): { host: string; port: number } | un
   return allowedPeerHost(host) && port >= 1 && port <= 65535 ? { host, port } : undefined;
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------
+// D80: C2 over the relay. The peer's mutual TLS runs inside an upgraded stream on the existing name host; before the 101 the
+// instance checks one header, `orcie-peer-auth`, in one of two forms (a fresh 128-bit nonce in each, used once):
+//   first contact:  pair.<code id>.<ts>.<nonce>.<HMAC-SHA256(secret, peerPairText(...))>
+//   after pairing:  key.<instance id>.<ts>.<nonce>.<Ed25519 signature over peerDialText(...)>
+// ---------------------------------------------------------------------------------------------------------------------------
+export const PEER_RELAY_PATH = "/.orcie/peer";
+export const PEER_RELAY_UPGRADE = "orcie-peer";
+export const PEER_RELAY_AUTH_HEADER = "orcie-peer-auth";
+/** How far a header's time may be from ours, and how long a nonce is remembered (longer than the window, as Disconnect's). */
+export const PEER_RELAY_SKEW_MS = 5 * 60_000;
+export const PEER_RELAY_NONCE_KEEP_MS = 660_000;
+/** Wrong first-contact HMACs for one code, from any address, before the code is dead (D80, the lead's point 2). */
+export const PEER_RELAY_PAIR_FAILS = 5;
+
+/** "relay:<name>" with a valid cloud name, or undefined. */
+export function parseRelayAddress(a: string): string | undefined {
+  const m = /^relay:([a-z0-9-]{3,32})$/.exec(a);
+  return m && checkName(m[1]) === "ok" ? m[1] : undefined;
+}
+export const isPeerAddress = (a: string): boolean => parsePeerAddress(a) !== undefined || parseRelayAddress(a) !== undefined;
+export const peerPairText = (codeId: string, ts: number, nonce: string, target: string) => `orcie-peer-pair|${codeId}|${ts}|${nonce}|${target}`;
+export const peerDialText = (ts: number, nonce: string, target: string) => `orcie-peer-dial|${ts}|${nonce}|${target}`;
+
+export type PeerRelayAuth =
+  | { readonly kind: "pair"; readonly codeId: string; readonly ts: number; readonly nonce: string; readonly mac: Uint8Array }
+  | { readonly kind: "key"; readonly instanceId: string; readonly ts: number; readonly nonce: string; readonly sig: Uint8Array };
+/** Parses the header's shape only (the caller checks time, nonce reuse and the MAC or signature). */
+export function parsePeerRelayAuth(h: unknown): PeerRelayAuth | undefined {
+  if (typeof h !== "string" || h.length > 300) return undefined;
+  const p = h.split(".");
+  if (p.length !== 5 || !/^[0-9]{1,15}$/.test(p[2]!) || !/^[A-Za-z0-9_-]{22}$/.test(p[3]!)) return undefined;
+  const ts = Number(p[2]), nonce = p[3]!, last = unb64u(p[4]!);
+  if (unb64u(nonce)?.length !== 16 || !last) return undefined;
+  if (p[0] === "pair" && /^[A-Za-z0-9_-]{8,64}$/.test(p[1]!) && last.length === 32) return { kind: "pair", codeId: p[1]!, ts, nonce, mac: last };
+  if (p[0] === "key" && /^[0-9a-f]{32}$/.test(p[1]!) && last.length === 64) return { kind: "key", instanceId: p[1]!, ts, nonce, sig: last };
+  return undefined;
+}
+
 export function encodePairingCode(body: PairingCodeBody): string {
   return PAIRING_CODE_PREFIX + b64u(new TextEncoder().encode(JSON.stringify(body)));
 }
@@ -158,7 +198,7 @@ export function decodePairingCode(raw: string): PairingCodeBody | undefined {
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(str("c")) || !/^[0-9a-f]{32}$/.test(str("i"))) return undefined;
   if (str("n").length < 1 || str("n").length > PEER_LIMITS.nameMax) return undefined;
   if (unb64u(str("k"))?.length !== 32 || unb64u(str("s"))?.length !== 32) return undefined;
-  if (!parsePeerAddress(str("a"))) return undefined;
+  if (!isPeerAddress(str("a"))) return undefined;
   if (Number.isNaN(Date.parse(str("e")))) return undefined;
   return b as unknown as PairingCodeBody;
 }

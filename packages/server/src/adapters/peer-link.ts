@@ -2,12 +2,15 @@
 // and cut. Node's TLS 1.3 with mutual authentication; each side presents a self-signed certificate for its Ed25519 key and
 // compares the other side's whole key with the one it pinned before any frame is read. No certificate authority, no session
 // tickets or resumption.
-import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHmac, createPublicKey, randomBytes, randomUUID, sign, timingSafeEqual, verify } from "node:crypto";
 import { constants as cryptoConstants } from "node:crypto";
 import tls, { type TLSSocket } from "node:tls";
 import type { Socket } from "node:net";
+import type { Duplex } from "node:stream";
 import {
-  PEER_EXPORTER_LABEL, PEER_LIMITS, decodePairingCode, encodePairingCode, fromBase64Url, isLoopbackHost, pairingFingerprint, parsePeerAddress, toBase64Url,
+  PEER_EXPORTER_LABEL, PEER_LIMITS, PEER_RELAY_NONCE_KEEP_MS, PEER_RELAY_PAIR_FAILS, PEER_RELAY_SKEW_MS, PEER_RELAY_UPGRADE, decodePairingCode,
+  encodePairingCode, fromBase64Url, isLoopbackHost, pairingFingerprint, parsePeerAddress, parsePeerRelayAuth, parseRelayAddress, peerDialText, peerPairText,
+  toBase64Url,
   type PairingCodeCreated, type PeerFrame, type PeerView,
 } from "@orcie/contract";
 import type { AuditLog, Clock } from "../ports.js";
@@ -22,6 +25,11 @@ export interface PeerLinkDeps {
   uiPort: number;
   /** Background dialing and pings; off in tests that drive `reconnectNow`. */
   timers?: boolean;
+  /**
+   * D80, C2 over the relay: this instance's cloud name while its tunnel is up (a code then can carry "relay:<name>"), and how to
+   * open an upgraded stream to another name through the relay with the given `orcie-peer-auth` value (undefined: refused).
+   */
+  relay?: { name(): string | undefined; open(name: string, auth: string): Promise<Duplex | undefined> };
 }
 export type PeerResult<T> = { ok: true; value: T } | { ok: false; status: number; code: string; error: string };
 
@@ -61,8 +69,15 @@ export interface PeerLink {
   cut(id: string): Promise<boolean>;
   view(p: PeerRow): Promise<PeerView>;
   connected(id: string): boolean;
+  /**
+   * D80: an upgrade on the public listener's PEER_RELAY_PATH, with its `orcie-peer-auth` value. Checked before any 101: false
+   * means the caller answers exactly as for any unknown upgrade path, and nothing reached the peer code.
+   */
+  relayUpgrade(upgrade: unknown, auth: unknown, sock: Duplex, head: Buffer): boolean;
   /** Dials every paired instance that has an address and no open session (the timer does this every 30 s). */
   reconnectNow(): Promise<void>;
+  /** Ends every open session (tests: a redial then has to go through again). */
+  dropSessions(): void;
   stop(): Promise<void>;
 }
 
@@ -77,6 +92,9 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
   let stopped = false;
   const acceptTimes: number[] = []; // POST /api/peers/accept attempts, per instance (QA and lead on 118a777)
   const cutNoticeAt = new Map<string, number>(); // peer id -> last audit of a cut peer that came back
+  const nonces = new Map<string, number>(); // D80: orcie-peer-auth nonces seen -> when they can be forgotten
+  const pairFails = new Map<string, number>(); // D80: wrong first-contact HMACs per code id, from any address
+  const relayNext = new Map<string, { at: number; wait: number }>(); // D80: redial backoff for peers behind the relay
 
   const fingerprint = async (p: PeerRow) => {
     let f = fps.get(p.id);
@@ -261,28 +279,108 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
     else if (!want && server) await closeListener();
   }).catch(() => undefined));
 
+  // ---- D80: the gate in front of the peer code on the public listener ----
+  const rawToKey = (raw: Uint8Array) => createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), Buffer.from(raw)]), format: "der", type: "spki" });
+  function relayGate(h: unknown): boolean {
+    const a = parsePeerRelayAuth(h);
+    if (!a || stopped) return false;
+    const t = now().getTime();
+    if (Math.abs(a.ts - t) > PEER_RELAY_SKEW_MS) return false;
+    for (const [n, until] of nonces) if (until <= t) nonces.delete(n);
+    if (nonces.has(a.nonce) || nonces.size >= 10_000) return false;
+    if (a.kind === "pair") {
+      const code = d.store.codes(now()).find((c) => c.id === a.codeId);
+      if (!code) return false;
+      const want = createHmac("sha256", code.secret).update(peerPairText(a.codeId, a.ts, a.nonce, d.identity.instanceId)).digest();
+      if (!timingSafeEqual(want, Buffer.from(a.mac))) {
+        // Counted per code, whatever the address: a slow guess spread over many addresses still ends the code (lead's point 2).
+        const n = (pairFails.get(a.codeId) ?? 0) + 1;
+        pairFails.set(a.codeId, n);
+        if (n >= PEER_RELAY_PAIR_FAILS) {
+          pairFails.delete(a.codeId);
+          if (d.store.takeCode(a.codeId, now()).ok) d.store.endCode(a.codeId, "spoiled", now());
+          audit("peer.code_spoiled", `pairing code ${a.codeId}: ${n} first contacts through the relay had a wrong secret; the code is used up`);
+          void syncListener();
+        }
+        return false;
+      }
+    } else {
+      const p = d.store.byInstance(a.instanceId);
+      if (!p || p.state === "cut") return false;
+      let ok = false;
+      try { ok = verify(null, Buffer.from(peerDialText(a.ts, a.nonce, d.identity.instanceId)), rawToKey(p.key), Buffer.from(a.sig)); } catch { ok = false; }
+      if (!ok) return false;
+    }
+    nonces.set(a.nonce, t + PEER_RELAY_NONCE_KEEP_MS);
+    return true;
+  }
+  function relayUpgrade(upgrade: unknown, auth: unknown, sock: Duplex, head: Buffer): boolean {
+    if (String(upgrade ?? "").toLowerCase() !== PEER_RELAY_UPGRADE || !relayGate(auth)) return false;
+    // The relay passes a 101 only when the instance marks it as a session's; the mark is stripped there. No cookie is read or set.
+    sock.write(`HTTP/1.1 101 Switching Protocols\r\nupgrade: ${PEER_RELAY_UPGRADE}\r\nconnection: Upgrade\r\norcie-auth: session\r\n\r\n`);
+    if (head.length) sock.unshift(head);
+    const t = new tls.TLSSocket(sock as Socket, {
+      isServer: true, key: d.identity.keyPem, cert: d.identity.certPem, requestCert: true, rejectUnauthorized: false, ...TLS_COMMON,
+    });
+    const timer = setTimeout(() => t.destroy(), PEER_LIMITS.handshakeMs);
+    t.on("error", () => undefined);
+    t.once("close", () => { clearTimeout(timer); sock.destroy(); });
+    t.once("secure", () => { clearTimeout(timer); onIncoming(t); });
+    return true;
+  }
+  const nonce = () => toBase64Url(randomBytes(16));
+  const pairAuth = (codeId: string, secret: Uint8Array, target: string) => {
+    const ts = now().getTime(), n = nonce();
+    return `pair.${codeId}.${ts}.${n}.${toBase64Url(createHmac("sha256", Buffer.from(secret)).update(peerPairText(codeId, ts, n, target)).digest())}`;
+  };
+  const keyAuth = (target: string) => {
+    const ts = now().getTime(), n = nonce();
+    return `key.${d.identity.instanceId}.${ts}.${n}.${toBase64Url(sign(null, Buffer.from(peerDialText(ts, n, target)), d.identity.keyPem))}`;
+  };
+
   // ---- the dialing side ----
-  function dial(address: string, expectKey: Uint8Array): Promise<Conn | undefined> {
-    const at = parsePeerAddress(address);
-    if (!at) return Promise.resolve(undefined);
-    const { host, port } = at;
+  /** `auth` is the orcie-peer-auth value for a relay address (ignored for a direct one). */
+  function dial(address: string, expectKey: Uint8Array, auth?: string): Promise<Conn | undefined> {
+    const name = parseRelayAddress(address);
+    const at = name ? undefined : parsePeerAddress(address);
+    if (!name && !at) return Promise.resolve(undefined);
+    if (name && (!d.relay || !auth)) return Promise.resolve(undefined);
     return new Promise((resolve) => {
       let done = false;
       const finish = (v: Conn | undefined) => { if (!done) { done = true; clearTimeout(timer); resolve(v); } };
-      const socket = tls.connect({ host, port, key: d.identity.keyPem, cert: d.identity.certPem, rejectUnauthorized: false, checkServerIdentity: () => undefined, ...TLS_COMMON }, () => {
-        const k = keyOf(socket);
-        // The key, not the name: anything but the pinned key ends the connection before a frame is sent.
-        if (!k || !timingSafeEqual(k, Buffer.from(expectKey))) { audit("peer.refused", `the instance at ${address} presented a key other than the pinned one`); socket.destroy(); finish(undefined); return; }
-        finish(attach(socket, () => undefined));
-      });
       // The handshake must finish in time; an established session is never timed out for being quiet.
-      const timer = setTimeout(() => { socket.destroy(); finish(undefined); }, PEER_LIMITS.handshakeMs);
-      socket.once("error", () => finish(undefined));
-      socket.once("close", () => finish(undefined));
+      const timer = setTimeout(() => { socket?.destroy(); finish(undefined); }, PEER_LIMITS.handshakeMs);
+      let socket: TLSSocket | undefined;
+      const go = (opts: tls.ConnectionOptions) => {
+        const s = tls.connect({ ...opts, key: d.identity.keyPem, cert: d.identity.certPem, rejectUnauthorized: false, checkServerIdentity: () => undefined, ...TLS_COMMON }, () => {
+          const k = keyOf(s);
+          // The key, not the name: anything but the pinned key ends the connection before a frame is sent.
+          if (!k || !timingSafeEqual(k, Buffer.from(expectKey))) { audit("peer.refused", `the instance at ${address} presented a key other than the pinned one`); s.destroy(); finish(undefined); return; }
+          finish(attach(s, () => undefined));
+        });
+        socket = s;
+        s.once("error", () => finish(undefined));
+        s.once("close", () => finish(undefined));
+      };
+      if (at) { go({ host: at.host, port: at.port }); return; }
+      void d.relay!.open(name!, auth!).then((raw) => {
+        if (!raw) { finish(undefined); return; }
+        if (done) { raw.destroy(); return; }
+        go({ socket: raw });
+      }, () => finish(undefined));
     });
   }
   async function reconnect(p: PeerRow) {
-    const c = await dial(p.address, p.key);
+    const relayed = parseRelayAddress(p.address) !== undefined;
+    const t = Date.now(), next = relayNext.get(p.id);
+    // Behind the relay an offline peer (Disconnected, or its tunnel down) is retried after 10 s, doubling to 10 minutes: the
+    // pairing shows "offline", never a stream of errors.
+    if (relayed && next && t < next.at) return;
+    const c = await dial(p.address, p.key, relayed ? keyAuth(p.instanceId) : undefined);
+    if (relayed) {
+      const wait = c ? 0 : Math.min((next?.wait ?? 5_000) * 2, 600_000);
+      if (c) relayNext.delete(p.id); else relayNext.set(p.id, { at: Date.now() + wait, wait });
+    }
     if (!c) return;
     const cur = d.store.peer(p.id);
     if (!cur || cur.state === "cut") { c.socket.destroy(); return; }
@@ -308,15 +406,17 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
   async function acceptOnce(raw: string): Promise<PeerResult<PeerRow>> {
     const b = decodePairingCode(raw); // also refuses an address outside the rules (public, link-local, 0.0.0.0, bad port)
     if (!b) return fail(400, "bad_code", "that is not a pairing code, or its address is not a private-network address");
-    const at = parsePeerAddress(b.a)!;
+    const at = parsePeerAddress(b.a), relayName = parseRelayAddress(b.a);
     // Loopback is a target too: only while our own listener is on loopback (dev and tests), never otherwise.
-    if (isLoopbackHost(at.host) && !(d.listen && isLoopbackHost(d.listen.host))) return fail(400, "bad_code", "that code points at this machine's loopback address");
+    if (at && isLoopbackHost(at.host) && !(d.listen && isLoopbackHost(d.listen.host))) return fail(400, "bad_code", "that code points at this machine's loopback address");
+    if (relayName && !d.relay) return fail(400, "bad_code", "that code is for the Automapal cloud, which this instance doesn't use");
+    if (relayName && relayName === d.relay?.name()) return fail(400, "bad_code", "that code is from this instance");
     if (Date.parse(b.e) <= now().getTime()) return fail(410, "code_expired", "the code has expired; ask for a new one");
     if (b.i === d.identity.instanceId) return fail(400, "bad_code", "that code is from this instance");
     const key = fromBase64Url(b.k)!, secret = fromBase64Url(b.s)!;
     if (instanceIdOf(key) !== b.i) return fail(400, "bad_code", "the code's instance id does not match its key");
     if (d.store.byKey(key) || d.store.byInstance(b.i)) return fail(409, "already_paired", "this instance is already paired with that one");
-    const c = await dial(b.a, key);
+    const c = await dial(b.a, key, relayName ? pairAuth(b.c, secret, b.i) : undefined);
     if (!c) return fail(502, "peer_unreachable", "could not reach that instance with the key in the code");
     const proof = createHmac("sha256", Buffer.from(secret)).update(c.socket.exportKeyingMaterial(32, PEER_EXPORTER_LABEL, Buffer.alloc(0))).digest();
     const reply = firstFrame(c);
@@ -347,16 +447,22 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
   const link: PeerLink = {
     listener: () => (bound ? { ...bound } : null),
     async createCode(label) {
-      if (!d.listen) return fail(409, "no_listener", "the peer listener is turned off on this instance");
+      // D80: without a direct listener, a code points at this instance's cloud name, while its tunnel is up.
+      const relayName = d.listen ? undefined : d.relay?.name();
+      if (!d.listen && !relayName) return fail(409, "no_listener", "the peer listener is turned off on this instance, and it has no Automapal cloud name");
       if (d.store.codes(now()).length >= PEER_LIMITS.pendingCodesMax) return fail(429, "too_many", "too many codes are waiting; cancel one first");
       if (d.store.peers().filter((p) => p.state !== "cut").length >= PEER_LIMITS.peersMax) return fail(429, "too_many", "too many pairings");
       const id = `code_${randomUUID().replace(/-/g, "").slice(0, 16)}`, secret = randomBytes(32);
       const expiresAt = new Date(now().getTime() + PEER_LIMITS.codeTtlMs).toISOString();
       d.store.addCode({ id, label, secret, expiresAt });
       await syncListener();
-      if (!bound) { d.store.cancelCode(id, now()); return fail(503, "no_listener", "the peer listener could not open"); }
-      const host = bound.host.includes(":") ? `[${bound.host}]` : bound.host;
-      const code = encodePairingCode({ v: 1, c: id, i: d.identity.instanceId, n: d.name, k: toBase64Url(d.identity.publicKey), a: `${host}:${bound.port}`, s: toBase64Url(secret), e: expiresAt });
+      let address: string;
+      if (relayName) address = `relay:${relayName}`;
+      else {
+        if (!bound) { d.store.cancelCode(id, now()); return fail(503, "no_listener", "the peer listener could not open"); }
+        address = `${bound.host.includes(":") ? `[${bound.host}]` : bound.host}:${bound.port}`;
+      }
+      const code = encodePairingCode({ v: 1, c: id, i: d.identity.instanceId, n: d.name, k: toBase64Url(d.identity.publicKey), a: address, s: toBase64Url(secret), e: expiresAt });
       audit("peer.code_created", `pairing code ${id}${label ? ` (${label})` : ""}`);
       return { ok: true, value: { id, code, expiresAt } };
     },
@@ -410,12 +516,14 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
     async view(p) {
       return { id: p.id, instanceId: p.instanceId, name: p.name, fingerprint: await fingerprint(p), state: p.state, confirmedByMe: p.confirmedByMe,
         confirmedByPeer: p.confirmedByPeer, connected: sessions.has(p.id) && p.state !== "cut", ...(p.lastSeenAt ? { lastSeenAt: p.lastSeenAt } : {}),
-        via: "direct", address: p.address, createdAt: p.createdAt };
+        via: parseRelayAddress(p.address) ? "tunnel" : "direct", address: p.address, createdAt: p.createdAt };
     },
     connected: (id) => sessions.has(id),
+    relayUpgrade,
     async reconnectNow() {
       await Promise.all(d.store.peers().filter((p) => p.state !== "cut" && p.address && !sessions.has(p.id)).map((p) => reconnect(p)));
     },
+    dropSessions() { for (const c of sessions.values()) c.socket.destroy(); sessions.clear(); relayNext.clear(); },
     async stop() {
       stopped = true;
       for (const t of timers) clearInterval(t);
