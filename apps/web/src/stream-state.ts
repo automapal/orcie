@@ -40,6 +40,8 @@ export interface StreamState {
 export interface ActivityCall {
   readonly id: string; readonly tool: string; readonly summary: string; readonly startedAt: string;
   readonly done: boolean; readonly ok?: boolean;
+  /** When the call ended, from the update event; absent while it runs. */
+  readonly endedAt?: string;
   /** The server's fixed end code for a failed call (#76), shown only through the page's own words. */
   readonly reason?: ActivityEndReason;
 }
@@ -117,7 +119,7 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
         const next = [...calls, { id: ev.item.id, tool: ev.item.tool, summary: ev.item.summary, startedAt: ev.item.startedAt, done: false }].slice(-MAX_CALLS);
         return { ...base, activity: setCalls(state, ev.conversationId, ev.agentId, next) };
       }
-      const next = calls.map((c) => (c.id === ev.update.id ? { ...c, done: true, ok: ev.update.ok, ...endReason(ev.update.ok, (ev.update as { reason?: unknown }).reason) } : c));
+      const next = calls.map((c) => (c.id === ev.update.id ? { ...c, done: true, ok: ev.update.ok, ...(typeof ev.update.endedAt === "string" ? { endedAt: ev.update.endedAt } : {}), ...endReason(ev.update.ok, (ev.update as { reason?: unknown }).reason) } : c));
       return { ...base, activity: setCalls(state, ev.conversationId, ev.agentId, next) };
     }
     case "pause":
