@@ -8,7 +8,8 @@ export const TOOL_LIMITS = { perTurn: 30, inFlight: 4, rememberPerTurn: 10, perA
  * the agent service's own 120 s limit for a tool call. Every other tool keeps TOOL_LIMITS.timeoutMs.
  */
 export const BROWSER_HELP_WAIT_S = 100;
-const TOOL_TIMEOUTS: Readonly<Record<string, number>> = { request_browser_help: (BROWSER_HELP_WAIT_S + 10) * 1000 };
+// D63: a file of up to 25 MB crosses to or from the container within the call.
+const TOOL_TIMEOUTS: Readonly<Record<string, number>> = { request_browser_help: (BROWSER_HELP_WAIT_S + 10) * 1000, fetch_file: 60_000, share_file: 60_000 };
 export type ToolLimits = { -readonly [K in keyof typeof TOOL_LIMITS]: number };
 
 export interface TurnGate {
@@ -37,7 +38,7 @@ export function createToolGate(deps: { clock: Clock; audit: AuditLog; limits?: P
       };
       return {
         end: () => { ended = true; },
-        wrap: (inner) => async (name, args) => {
+        wrap: (inner) => async (name, args, io) => {
           if (ended) return refuse(name, "the turn has ended");
           // Agent-wide (D30): one container is shared by an agent's turns and its shell can read another turn's token, so a gated
           // tool is refused while ANY turn of this agent is tainted, not only this one.
@@ -56,7 +57,7 @@ export function createToolGate(deps: { clock: Clock; audit: AuditLog; limits?: P
           let timer: NodeJS.Timeout | undefined;
           try {
             return await Promise.race([
-              inner(name, args),
+              inner(name, args, io),
               new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("tool timed out")), TOOL_TIMEOUTS[name] ?? L.timeoutMs); }),
             ]);
           } finally { clearTimeout(timer); inFlight--; }

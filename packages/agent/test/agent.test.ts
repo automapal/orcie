@@ -43,6 +43,7 @@ describe("claude invocation", () => {
       "mcp__orcie__remind_me", "mcp__orcie__still_working", "mcp__orcie__list_reminders", "mcp__orcie__cancel_reminder",
       "mcp__orcie__promise_add", "mcp__orcie__promise_list", "mcp__orcie__promise_done", "mcp__orcie__promise_cancel",
       "mcp__orcie__ask_owner", "mcp__orcie__check_request", "mcp__orcie__use_approval",
+      "mcp__orcie__fetch_file", "mcp__orcie__share_file",
       "mcp__orcie__hire_agent", "mcp__orcie__create_room", "mcp__orcie__vault_list", "mcp__orcie__vault_get"]);
     for (const t of ALLOWED_TOOLS) expect(t).toMatch(/^[A-Za-z][A-Za-z0-9_]*$/); // exact names, no patterns or wildcards
     const args = claudeArgs({ prompt: "p", model: "sonnet" });

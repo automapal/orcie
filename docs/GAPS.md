@@ -25,7 +25,7 @@ and add the commit in the same push. Take the next open row in your own area wit
 | Agents | Host Mac agents linked from tmux sessions | missing | orcie-backend-dev (after L2.3) |
 | Tools | `remember`, `recall`, `read_room`, `send_message` (incl. `to`), `promise_*`, `remind_me`, `ask_owner`, vault | done | - |
 | Tools | `report_status` | missing | automapal-backend-dev |
-| Tools | `fetch_file`, `share_file` (D63) | missing | automapal-backend-dev |
+| Tools | `fetch_file`, `share_file` (D63) | done (D63 commit) | automapal-backend-dev |
 | Tools | `watch-video` | partial: script and tests done (`packages/agent/bin/watch-video`); no ffmpeg in the agent image yet (apt was +158 MB; a pinned static build is next), transcript waits on the Whisper size decision | orcie-backend-dev |
 | People | Public mode (L2.5): `__Host-` cookies, Host/Origin guard, relay-header client address | done on the server (commander, QA's design): `ORCIE_PUBLIC_HOST`/`ORCIE_PUBLIC_PORT` open a second loopback listener for the tunnel, told apart by its socket; exact Host and `https` Origin (also on websocket upgrades), duplicate Host and absolute URIs refused; an allow-list of browser routes (no local links, service-token, test, status, 2FA enrol/reset, peers or external agents); `CF-Connecting-IP` read there only; two-step required, enrolled only locally; one-time public links from `orcie public link`. `public-mode.test.ts`, `public-cli.test.ts`. Waits on QA's review | commander |
 | Security | Audit viewer gaps: refused-write rows (`vault.refused`), same 404 for members on every owner-only route | missing (after L2.3) | orcie-backend-dev |

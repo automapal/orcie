@@ -169,10 +169,10 @@ beforeEach(() => {
   buildRouter = () => {
     const memory = openSqliteMemory(dir, "w"), sessions = openSqliteSessions(dir, "w"), delivery = openSqliteDelivery(dir, "w");
     handles.push(memory, sessions, delivery);
-    tools = createToolHandlers(memory, clock, (a, c, t) => router.post(a, c, t), undefined, undefined, undefined, undefined, undefined, undefined, (a, m) => router.stillWorking(a, m));
+    tools = createToolHandlers(memory, clock, (a, c, t) => router.post(a, c, t), undefined, undefined, undefined, undefined, undefined, undefined, undefined, (a, m) => router.stillWorking(a, m));
     router = createRouter({ roster: (c) => rosterFor(c), imageData, store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, onError: () => {} });
   };
-  tools = createToolHandlers(memory, clock, (a, c, t) => router.post(a, c, t), undefined, undefined, undefined, undefined, undefined, undefined, (a, m) => router.stillWorking(a, m));
+  tools = createToolHandlers(memory, clock, (a, c, t) => router.post(a, c, t), undefined, undefined, undefined, undefined, undefined, undefined, undefined, (a, m) => router.stillWorking(a, m));
   router = createRouter({ roster: (c) => rosterFor(c), imageData, store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, onError: () => {} });
 });
 afterEach(() => { for (const h of handles) h.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });

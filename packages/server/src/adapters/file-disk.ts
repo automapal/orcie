@@ -41,7 +41,7 @@ export function openFileDisk(dataDir: string): FileDisk {
       return new Promise<Received>((done) => {
         const tmp = join(dir, `.up-${randomBytes(8).toString("hex")}`);
         const out = createWriteStream(tmp, { flags: "wx", mode: 0o600 });
-        const head: Buffer[] = []; let headLen = 0; let size = 0; let settled = false;
+        const head: Buffer[] = []; let headLen = 0; let size = 0; let settled = false; let ended = false;
         const fail = (code: "too_large" | "disk_quota" | "aborted") => {
           if (settled) return; settled = true;
           body.unpipe?.(out); body.removeAllListeners("data"); body.pause(); // the caller answers and closes (#83); nothing more is read here
@@ -58,11 +58,14 @@ export function openFileDisk(dataDir: string): FileDisk {
           if (!out.write(c)) { body.pause(); out.once("drain", () => body.resume()); }
         });
         body.on("end", () => {
+          ended = true;
           if (settled) return;
           out.end(() => { if (settled) return; settled = true; done({ ok: true, tmp, size, head: Buffer.concat(head) }); });
         });
         body.on("error", () => fail("aborted"));
-        body.on("close", () => { if (!settled && !(body as Readable & { complete?: boolean }).complete) fail("aborted"); });
+        // Closed before its end: cut off. A request says so with `complete`; any other stream (D63: a file pulled from an agent's
+        // container) by never having ended.
+        body.on("close", () => { if (!settled && !ended && !(body as Readable & { complete?: boolean }).complete) fail("aborted"); });
         out.on("error", () => fail("aborted"));
       });
     },
