@@ -45,13 +45,12 @@ type Screen =
   | { kind: "busy" }
   | { kind: "signedOut" };
 
-/** A member's state (D78). The owner has none. A member body without `status` is read from `personState`, never as approved
- * unless the server said so: an unknown or missing value waits. */
-export function memberState(s: { role: string; status?: unknown; personState?: unknown; retryAfter?: unknown; approvedUntil?: unknown }): MemberSessionState | undefined {
+/** A member's state (D78). The owner has none. Strict: a member body with no `status`, or an unknown one, waits as pending. It is
+ * never read from `personState`, because an approved member who hasn't enrolled has personState approved and must not see the app. */
+export function memberState(s: { role: string; status?: unknown; retryAfter?: unknown; approvedUntil?: unknown }): MemberSessionState | undefined {
   if (s.role === "owner") return undefined;
   const known: readonly MemberStatus[] = ["pending", "denied", "needs_enrol", "approved"];
-  const status: MemberStatus = known.includes(s.status as MemberStatus) ? (s.status as MemberStatus)
-    : s.status === undefined && s.personState === "approved" ? "approved" : "pending";
+  const status: MemberStatus = known.includes(s.status as MemberStatus) ? (s.status as MemberStatus) : "pending";
   return {
     status,
     ...(typeof s.retryAfter === "number" && s.retryAfter >= 0 ? { retryAfter: s.retryAfter } : {}),

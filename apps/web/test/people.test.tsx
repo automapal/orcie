@@ -59,7 +59,7 @@ describe("Root with a pending person", () => {
     let state = "approved";
     const f = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       const key = `${init?.method ?? "GET"} ${String(url)}`;
-      if (key === "GET /api/session") return json({ personId: "p", displayName: "P", role: "member", secondFactorPassed: true, secondFactorRequired: false, secondFactorEnrolled: false, personState: state, csrfToken: "t" });
+      if (key === "GET /api/session") return json({ personId: "p", displayName: "P", role: "member", secondFactorPassed: true, secondFactorRequired: false, secondFactorEnrolled: false, personState: state, status: state, csrfToken: "t" });
       if (key === "GET /api/conversations") return state === "pending" ? json({ error: "pending" }, 403) : json({ conversations: [] });
       if (key === "GET /api/agents") return json({ agents: [] });
       return json({ error: "not_found" }, 404);
@@ -215,8 +215,8 @@ describe("member access (D78): the waiting page and the member state", () => {
     expect(memberState({ role: "owner", status: "pending" })).toBeUndefined();
     expect(memberState({ role: "member", status: "needs_enrol", approvedUntil: "2026-12-20T00:00:00Z" })).toEqual({ status: "needs_enrol", approvedUntil: "2026-12-20T00:00:00Z" });
     expect(memberState({ role: "member", status: "denied", retryAfter: 60 })).toEqual({ status: "denied", retryAfter: 60 });
-    expect(memberState({ role: "member" })?.status, "no status and no approval").toBe("pending");
-    expect(memberState({ role: "member", status: "bogus", personState: "approved" })?.status, "an unknown status is never approved").toBe("pending");
+    expect(memberState({ role: "member" })?.status, "no status waits").toBe("pending");
+    expect(memberState({ role: "member", status: "bogus", personState: "approved" } as never)?.status, "an unknown status, even with personState approved, waits").toBe("pending");
     expect(memberState({ role: "viewer", status: "approved" })?.status).toBe("approved");
   });
   it("shows the requests_full landing text", () => {
@@ -242,8 +242,8 @@ describe("Root with member statuses (D78)", () => {
     render(<Root api={apiFor({ status: "needs_enrol", approvedUntil: "2026-12-20T00:00:00Z" })} EventSourceImpl={ES as never} pollMs={0} />);
     expect(await screen.findByTestId("twofa-deadline")).toHaveTextContent("Set up two-step by");
   });
-  it("a member body with no status and an unapproved person waits", async () => {
-    render(<Root api={apiFor({ personState: "pending" })} EventSourceImpl={ES as never} pollMs={0} />);
+  it("a member body with no status waits even when personState says approved", async () => {
+    render(<Root api={apiFor({ personState: "approved", secondFactorRequired: false, secondFactorPassed: true })} EventSourceImpl={ES as never} pollMs={0} />);
     expect(await screen.findByTestId("waiting-lead")).toBeInTheDocument();
   });
 });
