@@ -3,10 +3,10 @@
 // environment switch for a fake.
 import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { createGoogleClient } from "./google.js";
 import { checkSecretFile, ConfigError, loadConfig } from "./config.js";
+import { createGoogleClient } from "./google.js";
 import { KeyStore } from "./keystore.js";
-import { NameStore } from "./names.js";
+import { Names } from "./names.js";
 import { Registry } from "./registry.js";
 import { newWrappingKey } from "./seal.js";
 import { createCloudServer } from "./server.js";
@@ -34,13 +34,12 @@ export function start(env: NodeJS.ProcessEnv): { close(): void } {
   const cfg = loadConfig(env);
   const store = new KeyStore({ dbPath: `${cfg.dataDir}/cloud.db`, wrappingPrivatePem: readFileSync(cfg.wrappingKeyPath, "utf8"), root: cfg.root });
   const registry = new Registry({ dbPath: `${cfg.dataDir}/cloud.db` });
-  // C1 names take each instance's key and owner from the C0 registry (a revoked instance has none).
-  const names = new NameStore({ dbPath: `${cfg.dataDir}/names.db`, instances: (id) => registry.instance(id) });
+  const names = new Names({ dbPath: `${cfg.dataDir}/cloud.db`, registry, origin: cfg.publicOrigin, ...(cfg.relayPublic ? { relayPublic: cfg.relayPublic } : {}) });
   // The Google client secret is read once into memory and only ever sent to Google's token endpoint.
   const googleSecret = readFileSync(cfg.googleClientSecretPath, "utf8").trim();
   if (!googleSecret) throw new ConfigError("google_not_configured");
   const google = createGoogleClient({ clientId: cfg.googleClientId, clientSecret: () => googleSecret });
-  const { server } = createCloudServer({ store, registry, names, google, subSecret: subSecret(cfg.dataDir), publicOrigin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.relayPublic ? { relayKey: cfg.relayPublic } : {}) });
+  const { server } = createCloudServer({ store, registry, names, google, subSecret: subSecret(cfg.dataDir), publicOrigin: cfg.publicOrigin, nameDomain: cfg.nameDomain });
   server.listen(cfg.port, cfg.host);
   return { close: () => { server.close(); store.close(); registry.close(); names.close(); } };
 }

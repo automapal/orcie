@@ -1,15 +1,16 @@
 // C0's browser side at the cloud: /signin, /approve, Google's callback and the code exchange, over HTTP, with a stand-in for
 // Google behind the real Google client (google.ts) and the instance's own checks (cloud-signin.ts) on what comes out.
-import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
+import { generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { verifyAssertion, verifyKeyList } from "../../server/src/domain/cloud-signin.js";
 import { checkIdToken, createGoogleClient } from "../src/google.js";
-import { NameStore } from "../src/names.js";
+import { Names, SIGN_CLAIM } from "../src/names.js";
 import { Registry, SIGN_REGISTER } from "../src/registry.js";
-import { createCloudServer, LABEL_CLAIM } from "../src/server.js";
+import { createCloudServer } from "../src/server.js";
 import { FLOW_COOKIE, instanceSub, SIGN_EXCHANGE } from "../src/web.js";
+import { makeFakeGoogle } from "./fake-google.js";
 import { macKey, makeCloud, rawX, TEST_NOW } from "./helpers.js";
 
 const DAY = 86_400;
@@ -20,51 +21,13 @@ let now = TEST_NOW;
 const closers: (() => void)[] = [];
 afterEach(() => { for (const f of closers.splice(0)) f(); now = TEST_NOW; });
 
-/** Google, as far as the cloud sees it: the token endpoint (checks PKCE, client, secret, redirect, single use) and the keys. */
-function fakeGoogle() {
-  const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 });
-  const kid = "g1";
-  const codes = new Map<string, { challenge: string; nonce: string; redirectUri: string; claims: Record<string, unknown> }>();
-  const seen: { url: string; body: string }[] = [];
-  const idToken = (claims: Record<string, unknown>) => {
-    const enc = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
-    const head = `${enc({ alg: "RS256", kid, typ: "JWT" })}.${enc(claims)}`;
-    return `${head}.${sign("RSA-SHA256", Buffer.from(head), rsa.privateKey).toString("base64url")}`;
-  };
-  const doFetch = (async (url: string | URL, init?: RequestInit) => {
-    const u = String(url);
-    seen.push({ url: u, body: String(init?.body ?? "") });
-    if (u === "https://www.googleapis.com/oauth2/v3/certs") return Response.json({ keys: [{ ...rsa.publicKey.export({ format: "jwk" }), kid, kty: "RSA", alg: "RS256" }] });
-    if (u === "https://oauth2.googleapis.com/token") {
-      const f = new URLSearchParams(String(init?.body));
-      const c = codes.get(f.get("code") ?? "");
-      codes.delete(f.get("code") ?? "");
-      const pk = createHash("sha256").update(f.get("code_verifier") ?? "").digest("base64url");
-      if (!c || f.get("client_id") !== CLIENT_ID || f.get("client_secret") !== SECRET || f.get("redirect_uri") !== c.redirectUri || pk !== c.challenge || f.get("grant_type") !== "authorization_code") return Response.json({ error: "invalid_grant" }, { status: 400 });
-      return Response.json({ id_token: idToken({ iss: "https://accounts.google.com", aud: CLIENT_ID, iat: now, exp: now + 3600, nonce: c.nonce, ...c.claims }) });
-    }
-    return new Response("", { status: 404 });
-  }) as typeof fetch;
-  return {
-    doFetch, seen, idToken, publicKey: rsa.publicKey, kid,
-    /** The user at Google's consent screen, for the authorize URL the cloud sent them to. */
-    consent(authorizeUrl: string, claims: Record<string, unknown> = {}) {
-      const u = new URL(authorizeUrl);
-      expect(u.origin + u.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
-      expect(u.searchParams.get("code_challenge_method")).toBe("S256");
-      expect(u.searchParams.get("client_id")).toBe(CLIENT_ID);
-      const code = randomBytes(12).toString("base64url");
-      codes.set(code, { challenge: u.searchParams.get("code_challenge")!, nonce: u.searchParams.get("nonce")!, redirectUri: u.searchParams.get("redirect_uri")!, claims: { sub: "google-sub-1", email: "Owner@Example.com", email_verified: true, name: "Owner", ...claims } });
-      return { code, state: u.searchParams.get("state")! };
-    },
-  };
-}
+const fakeGoogle = () => makeFakeGoogle({ clientId: CLIENT_ID, secret: SECRET, nowS: () => now });
 
-async function boot(o: { pagesPerMinute?: number } = {}) {
+async function boot(o: { pagesPerMinute?: number; noKeys?: boolean } = {}) {
   const c = makeCloud();
   const g = fakeGoogle();
   const registry = new Registry({ dbPath: join(c.dir, "cloud.db"), nowMs: () => now * 1000 });
-  const names = new NameStore({ dbPath: join(c.dir, "names.db"), nowS: () => now, instances: (id) => registry.instance(id) });
+  const names = new Names({ dbPath: join(c.dir, "cloud.db"), registry, origin: ORIGIN, nowMs: () => now * 1000 });
   const subSecret = randomBytes(32);
   const google = createGoogleClient({ clientId: CLIENT_ID, clientSecret: () => SECRET, doFetch: g.doFetch, nowMs: () => now * 1000 });
   const { server } = createCloudServer({ store: c.store, registry, names, google, subSecret, publicOrigin: ORIGIN, nowMs: () => now * 1000, ...(o.pagesPerMinute ? { pagesPerMinute: o.pagesPerMinute } : {}) });
@@ -73,7 +36,7 @@ async function boot(o: { pagesPerMinute?: number } = {}) {
   // The signing keys, as the Mac's daily run uploads them.
   const k = macKey(c.wrappingPub, "k1", TEST_NOW + 6 * DAY);
   const list = c.root.signList({ version: TEST_NOW * 100, iat: TEST_NOW, keys: [{ kid: "k1", x: k.x, exp: k.exp }] });
-  expect(c.store.importRun({ wrapping_key_id: c.wrap.id, keys: [k], lists: [list] })).toMatchObject({ ok: true });
+  if (!o.noKeys) expect(c.store.importRun({ wrapping_key_id: c.wrap.id, keys: [k], lists: [list] })).toMatchObject({ ok: true });
   const keyList = verifyKeyList(list, c.root.publicKey, TEST_NOW);
   if (!keyList.ok) throw new Error(keyList.reason);
   return { base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, c, g, registry, names, subSecret, keys: keyList.value.keys };
@@ -97,6 +60,18 @@ const cookieFrom = (r: Response): string | undefined => {
 };
 const get = (t: T, path: string, cookie?: string, headers: Record<string, string> = {}) => fetch(`${t.base}${path}`, { redirect: "manual", headers: { ...(cookie ? { cookie: `${FLOW_COOKIE}=${cookie}` } : {}), ...headers } });
 const signinUrl = (inst: { id: string }, p: Record<string, string> = {}) => `/signin?${new URLSearchParams({ instance: inst.id, purpose: "signin", state: "s".repeat(32), nonce: "n".repeat(32), redirect_uri: "http://127.0.0.1:7821/api/auth/cloud/callback", ...p })}`;
+
+/** The instance claims a name the way it does over HTTP (signed body), returning the request id. */
+function claim(t: T, inst: { id: string; key: KeyObject }, name: string): string {
+  const raw = Buffer.from(JSON.stringify({ instance_id: inst.id, name, nonce: randomBytes(16).toString("base64url"), iat: now }));
+  const r = t.names.claim(raw, sign(null, Buffer.concat([Buffer.from(SIGN_CLAIM), raw]), inst.key).toString("base64url"));
+  expect(r.status).toBe(200);
+  return r.body["request_id"] as string;
+}
+function poll(t: T, inst: { id: string; key: KeyObject }, requestId: string) {
+  const raw = Buffer.from(JSON.stringify({ instance_id: inst.id, request_id: requestId, nonce: randomBytes(16).toString("base64url"), iat: now }));
+  return t.names.complete(requestId, raw, sign(null, Buffer.concat([Buffer.from(SIGN_CLAIM), raw]), inst.key).toString("base64url"));
+}
 
 /** A browser through /signin and Google: the instance's callback address with the one-time code. */
 async function signIn(t: T, inst: { id: string }, p: Record<string, string> = {}, claims: Record<string, unknown> = {}) {
@@ -180,10 +155,9 @@ describe("C0 sign-in at the cloud", () => {
     }
     // Once the instance holds the name, its public address is accepted (exactly that form).
     t.registry.revoke("x"); // no-op
-    const c = t.names.claim(inst.id, "steven");
-    if (!c.ok) throw new Error(c.code);
-    t.names.decide(c.requestId, true);
-    expect(t.names.complete(c.requestId, inst.id)).toMatchObject({ kind: "approved" });
+    const rid = claim(t, inst, "steven");
+    expect(t.names.approve(rid, "google:google-sub-1")).toEqual({ ok: true, name: "steven" });
+    expect(poll(t, inst, rid).status).toBe(200);
     expect((await get(t, signinUrl(inst, { redirect_uri: "https://steven.orcie.automapal.com/api/auth/cloud/callback" }))).status).toBe(302);
     expect((await get(t, signinUrl(inst, { redirect_uri: "https://steven.orcie.automapal.com:444/api/auth/cloud/callback" }))).status).toBe(400);
     // A revoked instance can't start a sign-in.
@@ -233,7 +207,7 @@ describe("C0 sign-in at the cloud", () => {
     const n = "n".repeat(32);
     // Bad signatures: another key, C1's label, an unknown instance: all 404.
     expect((await exchange(t, a, { code: await code(), nonce: n }, { key: b.key })).status).toBe(404);
-    expect((await exchange(t, a, { code: await code(), nonce: n }, { label: LABEL_CLAIM })).status).toBe(404);
+    expect((await exchange(t, a, { code: await code(), nonce: n }, { label: SIGN_CLAIM })).status).toBe(404);
     expect((await exchange(t, a, { code: await code(), nonce: n }, { label: SIGN_REGISTER })).status).toBe(404);
     expect((await exchange(t, { id: "ghost", key: a.key }, { code: await code(), nonce: n })).status).toBe(404);
     // Stale iat.
@@ -258,13 +232,11 @@ describe("C0 sign-in at the cloud", () => {
   });
 
   it("with no signing key held, the exchange answers 503 and signs nothing", async () => {
-    const t = await boot();
+    const t = await boot({ noKeys: true });
     const inst = instance(t);
     const code = new URL((await signIn(t, inst)).loc!).searchParams.get("code")!;
-    now = TEST_NOW + 7 * DAY; // the only key has expired
-    const r = await exchange(t, inst, { code, nonce: "n".repeat(32), iat: now });
-    expect(r.status).toBe(400); // the code expired too: 60 s
-    now = TEST_NOW;
+    const r = await exchange(t, inst, { code, nonce: "n".repeat(32) });
+    expect([r.status, (await r.json()).error]).toEqual([503, "no_signing_key"]);
   });
 });
 
@@ -319,7 +291,7 @@ describe("C0 /approve at the cloud", () => {
     const p = await approvePage(t, `/approve?request=${s.requestId}`);
     expect((await answer(t, p.cookie, { decision: "deny", csrf: p.csrf! })).status).toBe(200);
     expect(t.registry.complete(s.requestId, sign(null, Buffer.from(SIGN_REGISTER + s.challenge), k.privateKey).toString("base64url"))).toEqual({ status: "denied" });
-    for (const u of ["/approve?request=AAAAAAAAAAAAAAAAAAAAAA", "/approve", "/approve?request=x", "/approve?purpose=other&request=AAAAAAAAAAAAAAAAAAAAAA", "/approve?purpose=name&request=nr_AAAAAAAAAAAAAAAAAAAAAAAA"]) {
+    for (const u of ["/approve?request=AAAAAAAAAAAAAAAAAAAAAA", "/approve", "/approve?request=x", "/approve?purpose=other&request=AAAAAAAAAAAAAAAAAAAAAA", "/approve?purpose=name&request=AAAAAAAAAAAAAAAAAAAAAA"]) {
       const r = await get(t, u);
       expect(r.status, u).toBe(404);
       expect(r.headers.get("location"), u).toBeNull();
@@ -332,18 +304,22 @@ describe("C0 /approve at the cloud", () => {
   it("a name: only the instance's owner can approve it, and the page shows the full address", async () => {
     const t = await boot();
     const inst = instance(t, "google:google-sub-1");
-    const c = t.names.claim(inst.id, "steven");
-    if (!c.ok) throw new Error(c.code);
+    const rid = claim(t, inst, "steven");
     // Someone else's Google account: refused, nothing decided.
-    const other = await approvePage(t, `/approve?purpose=name&request=${c.requestId}`, { sub: "google-sub-2", email: "eve@example.com" });
+    const other = await approvePage(t, `/approve?purpose=name&request=${rid}`, { sub: "google-sub-2", email: "eve@example.com" });
     expect(other.page.status).toBe(403);
     expect(other.csrf).toBeUndefined();
-    expect(t.names.request(c.requestId)?.state).toBe("pending");
-    const p = await approvePage(t, `/approve?purpose=name&request=${c.requestId}`);
+    expect(t.names.pending(rid)).toBeDefined();
+    const p = await approvePage(t, `/approve?purpose=name&request=${rid}`);
     expect(p.page.status).toBe(200);
     expect(await p.page.text()).toContain("https://steven.orcie.automapal.com");
     expect((await answer(t, p.cookie, { decision: "approve", csrf: p.csrf! })).status).toBe(200);
-    expect(t.names.complete(c.requestId, inst.id)).toEqual({ kind: "approved", name: "steven", changed: false });
+    expect(poll(t, inst, rid)).toEqual({ status: 200, body: { name: "steven", name_changed: false } });
+    // Denying a second claim: the instance hears 403.
+    const rid2 = claim(t, inst, "stevie");
+    const p2 = await approvePage(t, `/approve?request=${rid2}&purpose=name`);
+    expect((await answer(t, p2.cookie, { decision: "deny", csrf: p2.csrf! })).status).toBe(200);
+    expect(poll(t, inst, rid2).status).toBe(403);
   });
 
   it("the pages have their own rate limit per address", async () => {

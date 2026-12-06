@@ -98,6 +98,33 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
     at most 20 pending requests and the cloud 5,000; requests older than an hour are forgotten. Approving is
     `Registry.approve(request_id, owner)`, called by `/approve` after the Google step; until that exists no route approves,
     so registration fails closed.
+  - **Sign-in and approval pages (built, `packages/cloud/src/web.ts`, `google.ts`):**
+    - `GET /signin` checks the instance (registered, not revoked), `purpose` (`signin` or `link`), `state` and `nonce`
+      (16 to 128 base64url characters, each given once) and `redirect_uri` in its exact form: `http://127.0.0.1:<port>/api/auth/cloud/callback`
+      or `https://<its active name>.orcie.automapal.com/api/auth/cloud/callback`. Anything else: `400`, no redirect, no cookie.
+    - `GET /approve?request=<id>` (registration) and `GET /approve?request=<id>&purpose=name` (C1) start only for a live,
+      pending request; otherwise `404` with no Google step.
+    - Each flow is a random id in a `__Host-orcie-flow` cookie (`Secure; HttpOnly; SameSite=Lax; Path=/`, 10 minutes) and,
+      at Google, its own random `state`, `nonce` and PKCE S256 verifier. Google returns to `{cloud}/auth/google/callback`
+      (the one redirect address registered with Google), which works only in the browser that started the flow, with its
+      `state`, once. The ID token is checked in full (RS256 by a current Google key, issuer, audience, expiry, nonce) and the
+      email must be verified.
+    - Sign-in: the browser goes back to `redirect_uri?code=&state=` with the instance's own `state`. The code is 32 random bytes;
+      only its SHA-256 is kept, for 60 s, with the instance, purpose, nonce and the person.
+    - Approval: after Google the owner sees what is asked (the key's first 8 characters, or the full address and the instance),
+      and answers with a form carrying a per-flow CSRF token; a post with another `Origin` is `403`. Registration records
+      the owner as `google:<Google sub>`; a name is approved only by the instance's owner (`Names.approve`).
+    - `POST /api/v1/signin/exchange`: a bad signature, an unknown or revoked instance: `404`; `iat` more than 30 s off: `400
+      stale`; a code that is unknown, expired, another instance's or given with another nonce: `400 invalid_code`, and the
+      code is gone whoever presented it. With no signing key held: `503 no_signing_key`. The assertion's `sub` is
+      HMAC-SHA256 over `orcie-c0-sub\n<Google sub>\n<instance id>` with the cloud-only secret in `{data dir}/sub-secret`
+      (made once, mode 600, never replaced).
+    - The pages have their own rate limit, 20 a minute per client address, apart from the API's 60.
+    - The Google client secret is read at start from the mode-600 file outside the repository and sent only to Google's
+      token endpoint. Config: `ORCIE_CLOUD_PUBLIC_ORIGIN` (default `https://orcie.automapal.com`) and
+      `ORCIE_CLOUD_NAME_DOMAIN` (default `orcie.automapal.com`).
+    - Tested end to end: the instance's own client (`cloud-client.ts`) against this server, with only Google stood in
+      (`packages/server/test/c0-real-cloud.test.ts`).
   - **Domain separation (QA on C0):** every signature made with the instance key covers a fixed ASCII prefix and a newline,
     followed by the bytes it signs, and the cloud checks the same prefix:
     - `orcie-c0-register\n` + the challenge string (registration `complete`);
@@ -224,6 +251,15 @@ labels are `orcie-c0-register\n`, `orcie-c0-exchange\n`, `orcie-c1-claim\n`, `or
     confirms that they'll be signed out everywhere and the old address stops working at once.
 - **Certificates:** the relay reads its certificate and key from files and reloads them when they change. Tests use a
   throwaway CA; operations drop in the real wildcard later. The wildcard's private key lives in the relay's files only.
+
+### C1 as built (`packages/cloud/src/names.ts`)
+
+- Claims and polls both carry `instance_id` and a fresh `nonce` + `iat` in the signed body; polls also carry `request_id`, which must match the URL. The cloud keeps nonces for 3 minutes and rejects a repeat (`refused`) or an `iat` more than 30 s off (`request_expired`, 400).
+- A bad signature, an unknown or revoked instance, another instance's key, and an unknown request all give the same bare `404 not_found`.
+- At most 3 pending claims per instance and 5,000 in all (`429 rate_limited`); a claim lapses after 10 minutes (`410`).
+- Availability is checked at claim and again at approval (another instance may have taken or been given the name meanwhile). A rename or release puts the old name on hold for 30 days; the same instance may reclaim it. `name_changed: true` is returned once, on the first `/complete` after the change.
+- The lookup route is closed (always 404) unless a relay public key is configured (`ORCIE_CLOUD_RELAY_PUBLIC` or `_FILE`, raw Ed25519 base64url, never fetched).
+- `/approve` calls `Names.pending(request_id)` to show the address and `Names.approve(request_id, owner)` / `deny` after Google sign-in; until that step exists nothing calls them, so no name can be approved.
 
 ### C1 on the instance (built)
 

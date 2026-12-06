@@ -18,7 +18,7 @@ export interface VaultTools {
   call(ctx: ToolContext, name: "vault_list" | "vault_get" | "vault_fill", args: unknown): string | Promise<string>;
 }
 /** vault_fill's refusal codes (D67), the only thing the agent learns besides "filled". */
-export const FILL_CODES = ["origin_mismatch", "form_mismatch", "no_field", "owner_holds", "no_site", "no_browser", "failed"] as const;
+export const FILL_CODES = ["origin_mismatch", "form_mismatch", "no_field", "owner_holds", "no_site", "no_browser", "page_scripted", "failed"] as const;
 
 export function createVaultTools(o: {
   enabled: boolean; vault: () => VaultStore | undefined; audit: AuditLog; clock: Clock;

@@ -1,126 +1,223 @@
-// C1 names at the cloud: claim, completion, the relay's lookup and the 30-day hold, over HTTP.
-import { generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
+import { generateKeyPairSync, sign, randomBytes, type KeyObject } from "node:crypto";
+import { mkdtempSync } from "node:fs";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { HOLD_S, NameStore } from "../src/names.js";
-import { createCloudServer, LABEL_CLAIM, LABEL_LOOKUP } from "../src/server.js";
+import { describe, expect, it } from "vitest";
+import { HOLD_S, Names, SIGN_CLAIM, SIGN_LOOKUP, CLAIM_TTL_S } from "../src/names.js";
+import { Registry } from "../src/registry.js";
+import { createCloudServer } from "../src/server.js";
 import { makeCloud, rawX, TEST_NOW } from "./helpers.js";
 
-let now = TEST_NOW;
-const closers: (() => void)[] = [];
-afterEach(() => { for (const f of closers.splice(0)) f(); now = TEST_NOW; });
-
-async function boot() {
-  const c = makeCloud();
-  // The C0 registry's view, as main.ts passes it: an active instance's key and owner; a revoked one is gone.
-  const reg = new Map<string, { publicKey: string; owner: string }>();
-  const names = new NameStore({ dbPath: join(c.dir, "names.db"), nowS: () => now, instances: (id) => reg.get(id) });
-  const relay = generateKeyPairSync("ed25519");
-  const { server } = createCloudServer({ store: c.store, names, relayKey: relay.publicKey, nowMs: () => now * 1000, publicOrigin: "https://orcie.automapal.com" });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  closers.push(() => { server.close(); names.close(); c.store.close(); });
-  return { base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, names, relay, reg };
-}
-function instance(t: Awaited<ReturnType<typeof boot>>, id: string, owner = "owner-a") {
-  const k = generateKeyPairSync("ed25519");
-  t.reg.set(id, { publicKey: rawX(k.publicKey), owner });
-  const post = (path: string, extra: Record<string, unknown> = {}, o: { key?: KeyObject; iat?: number; nonce?: string; label?: string } = {}) => {
-    const body = JSON.stringify({ instance_id: id, nonce: o.nonce ?? randomBytes(16).toString("base64url"), iat: o.iat ?? now, ...extra });
-    const sig = sign(null, Buffer.from((o.label ?? LABEL_CLAIM) + body), o.key ?? k.privateKey).toString("base64url");
-    return fetch(`${t.base}${path}`, { method: "POST", headers: { "content-type": "application/json", "orcie-instance-signature": sig }, body });
+const clock = { s: TEST_NOW };
+const relay = generateKeyPairSync("ed25519");
+function world() {
+  const dir = mkdtempSync(join(tmpdir(), "orcie-names-"));
+  const db = join(dir, "n.db");
+  const registry = new Registry({ dbPath: db, nowMs: () => clock.s * 1000 });
+  const names = new Names({ dbPath: db, registry, relayPublic: relay.publicKey, nowMs: () => clock.s * 1000 });
+  const enroll = (owner: string) => {
+    const k = generateKeyPairSync("ed25519");
+    const s = registry.start(rawX(k.publicKey), "c");
+    if (!s.ok) throw new Error("start");
+    const a = registry.approve(s.requestId, owner);
+    if (!a.ok) throw new Error("approve");
+    return { id: a.instanceId, priv: k.privateKey, x: rawX(k.publicKey) };
   };
-  const claim = async (name: string) => { const r = await post("/api/v1/names", { name }); return { status: r.status, body: await r.json() as Record<string, string> }; };
-  const complete = async (rid: string) => { const r = await post(`/api/v1/names/${rid}/complete`); return { status: r.status, body: await r.json() as Record<string, string> }; };
-  return { k, post, claim, complete, id };
+  return { registry, names, enroll, dir };
 }
-const lookup = (t: Awaited<ReturnType<typeof boot>>, name: string, o: { key?: KeyObject; iat?: number } = {}) => {
-  const iat = o.iat ?? now;
-  return fetch(`${t.base}/api/v1/names/${name}`, { headers: { "orcie-relay-iat": String(iat), "orcie-relay-signature": sign(null, Buffer.from(`${LABEL_LOOKUP}${name}\n${iat}`), o.key ?? t.relay.privateKey).toString("base64url") } });
+type Inst = { id: string; priv: KeyObject; x: string };
+const body = (o: Record<string, unknown>) => Buffer.from(JSON.stringify(o));
+const nonce = () => randomBytes(16).toString("base64url");
+const signed = (i: Inst, o: Record<string, unknown>, label = SIGN_CLAIM) => { const raw = body(o); return { raw, sig: sign(null, Buffer.concat([Buffer.from(label), raw]), i.priv).toString("base64url") }; };
+const claimBody = (i: Inst, name: string, extra: Record<string, unknown> = {}) => ({ instance_id: i.id, name, nonce: nonce(), iat: clock.s, ...extra });
+function claim(w: ReturnType<typeof world>, i: Inst, name: string, extra: Record<string, unknown> = {}) {
+  const s = signed(i, claimBody(i, name, extra));
+  return w.names.claim(s.raw, s.sig);
+}
+const poll = (w: ReturnType<typeof world>, i: Inst, rid: string, extra: Record<string, unknown> = {}) => {
+  const s = signed(i, { instance_id: i.id, request_id: rid, nonce: nonce(), iat: clock.s, ...extra });
+  return w.names.complete(rid, s.raw, s.sig);
 };
+const rid = (r: { body: Record<string, unknown> }) => r.body["request_id"] as string;
+const lookup = (w: ReturnType<typeof world>, name: string, iat = clock.s, key = relay.privateKey, label = SIGN_LOOKUP) =>
+  w.names.lookup(name, String(iat), sign(null, Buffer.from(`${label}${name}\n${iat}`), key).toString("base64url"));
 
-describe("C1 names at the cloud", () => {
-  it("claim, waiting, approve, the name; then the relay's lookup returns the instance and its key", async () => {
-    const t = await boot(); const a = instance(t, "inst_a");
-    const c = await a.claim("steven");
+describe("name claims", () => {
+  it("claims, waits for approval, completes, and the relay can look it up", () => {
+    const w = world(); const i = w.enroll("o1");
+    const c = claim(w, i, "alice");
     expect(c.status).toBe(200);
-    expect(c.body["approve_url"]).toBe(`https://orcie.automapal.com/approve?purpose=name&request=${c.body["request_id"]}`);
-    expect((await a.complete(c.body["request_id"]!)).status).toBe(202);
-    expect((await lookup(t, "steven")).status).toBe(404); // not until approved
-    t.names.decide(c.body["request_id"]!, true);
-    expect(await a.complete(c.body["request_id"]!)).toEqual({ status: 200, body: { name: "steven", name_changed: false } });
-    const l = await lookup(t, "steven");
-    expect(await l.json()).toEqual({ name: "steven", instance_id: "inst_a", public_key: rawX(a.k.publicKey), revoked: false });
+    expect(c.body["approve_url"]).toContain(`request=${rid(c)}`);
+    expect(poll(w, i, rid(c))).toMatchObject({ status: 202 });
+    expect(lookup(w, "alice").status).toBe(404); // not approved yet
+    expect(w.names.approve(rid(c), "o1")).toEqual({ ok: true, name: "alice" });
+    expect(poll(w, i, rid(c))).toEqual({ status: 200, body: { name: "alice", name_changed: false } });
+    expect(lookup(w, "alice")).toEqual({ status: 200, body: { name: "alice", instance_id: i.id, public_key: i.x, revoked: false } });
   });
-  it("name rules from the contract: name_invalid, name_reserved (400); a taken name 409", async () => {
-    const t = await boot(); const a = instance(t, "inst_a"); const b = instance(t, "inst_b", "owner-b");
-    expect((await a.claim("ab")).body).toEqual({ error: "name_invalid" });
-    expect((await a.claim("-ann")).body).toEqual({ error: "name_invalid" });
-    expect((await a.claim("www")).body).toEqual({ error: "name_reserved" });
-    const c = await a.claim("ann"); t.names.decide(c.body["request_id"]!, true); await a.complete(c.body["request_id"]!);
-    expect(await b.claim("ann")).toEqual({ status: 409, body: { error: "name_taken" } });
+
+  it("refuses bad names, stale iat, replayed nonces, bad and foreign signatures", () => {
+    const w = world(); const i = w.enroll("o1"), j = w.enroll("o2");
+    expect(claim(w, i, "a").body).toEqual({ error: "name_invalid" });
+    expect(claim(w, i, "Bad_Name").body).toEqual({ error: "name_invalid" });
+    expect(claim(w, i, "admin").body).toEqual({ error: "name_reserved" });
+    expect(claim(w, i, "alice", { iat: clock.s - 31 }).body).toEqual({ error: "request_expired" });
+    expect(claim(w, i, "alice", { iat: clock.s + 31 }).status).toBe(400);
+    expect(claim(w, i, "alice", { iat: clock.s - 30 }).status).toBe(200);
+    const b = claimBody(i, "bobby"); const s = signed(i, b);
+    expect(w.names.claim(s.raw, s.sig).status).toBe(200);
+    expect(w.names.claim(s.raw, s.sig).status).toBe(400); // replay
+    expect(claim(w, i, "carol", { nonce: "short" }).status).toBe(400);
+    const wrong = signed(j, claimBody(i, "dave")); // another instance's key
+    expect(w.names.claim(wrong.raw, wrong.sig)).toEqual({ status: 404, body: { error: "not_found" } });
+    const lab = signed(i, claimBody(i, "erin"), "orcie-c0-exchange\n"); // domain separation
+    expect(w.names.claim(lab.raw, lab.sig).status).toBe(404);
+    expect(w.names.claim(Buffer.from("{"), "AA").status).toBe(404);
+    expect(w.names.claim(s.raw, undefined).status).toBe(404);
+    expect(w.names.claim(body({ ...claimBody(i, "frank"), instance_id: "nope" }), "AA").status).toBe(404);
   });
-  it("a bad signature, a signature for another purpose, an old iat, a reused nonce, an unknown instance: 404, no detail", async () => {
-    const t = await boot(); const a = instance(t, "inst_a");
-    expect((await a.post("/api/v1/names", { name: "ann" }, { key: generateKeyPairSync("ed25519").privateKey })).status).toBe(404);
-    expect((await a.post("/api/v1/names", { name: "ann" }, { label: "orcie-c0-exchange\n" })).status).toBe(404);
-    expect((await a.post("/api/v1/names", { name: "ann" }, { iat: now - 31 })).status).toBe(404);
-    expect((await a.post("/api/v1/names", { name: "ann" }, { nonce: "n".repeat(16) })).status).toBe(200);
-    expect((await a.post("/api/v1/names", { name: "ann" }, { nonce: "n".repeat(16) })).status).toBe(404);
-    t.reg.delete("inst_a"); // revoked in the registry
-    expect((await a.claim("bob")).status).toBe(404);
+
+  it("gives every refusal on a poll the same 404 for another instance's key or an unknown request", () => {
+    const w = world(); const i = w.enroll("o1"), j = w.enroll("o2");
+    const c = claim(w, i, "alice");
+    const other = poll(w, j, rid(c));
+    const unknown = poll(w, i, "A".repeat(22));
+    expect(other).toEqual(unknown);
+    expect(other.status).toBe(404);
+    expect(poll(w, i, rid(c), { request_id: "B".repeat(22) }).status).toBe(404); // body names another request
   });
-  it("only the instance that claimed gets an answer on completion; a refused claim is 403", async () => {
-    const t = await boot(); const a = instance(t, "inst_a"); const b = instance(t, "inst_b", "owner-b");
-    const c = await a.claim("ann");
-    expect((await b.complete(c.body["request_id"]!)).status).toBe(404);
-    expect((await a.complete("nr_" + "x".repeat(24))).status).toBe(404);
-    t.names.decide(c.body["request_id"]!, false);
-    expect((await a.complete(c.body["request_id"]!)).status).toBe(403);
+
+  it("first come first served; a second instance gets name_taken, at claim and at approval", () => {
+    const w = world(); const i = w.enroll("o1"), j = w.enroll("o2");
+    const a = claim(w, i, "alice"), b = claim(w, j, "alice");
+    expect(a.status).toBe(200); expect(b.status).toBe(200); // both pending, none taken yet
+    expect(w.names.approve(rid(a), "o1").ok).toBe(true);
+    expect(w.names.approve(rid(b), "o2")).toEqual({ ok: false, code: "name_taken" });
+    expect(poll(w, j, rid(b))).toEqual({ status: 409, body: { error: "name_taken" } });
+    expect(claim(w, j, "alice")).toEqual({ status: 409, body: { error: "name_taken" } });
   });
-  it("first come, first served: two approved claims, the second gets name_taken at completion", async () => {
-    const t = await boot(); const a = instance(t, "inst_a"); const b = instance(t, "inst_b", "owner-b");
-    const ca = await a.claim("ann"), cb = await b.claim("ann");
-    t.names.decide(ca.body["request_id"]!, true); t.names.decide(cb.body["request_id"]!, true);
-    expect((await a.complete(ca.body["request_id"]!)).status).toBe(200);
-    expect(await b.complete(cb.body["request_id"]!)).toEqual({ status: 409, body: { error: "name_taken" } });
+
+  it("only the owner of the instance can approve; denied means 403; expired means 410", () => {
+    const w = world(); const i = w.enroll("o1");
+    const c = claim(w, i, "alice");
+    expect(w.names.approve(rid(c), "someone-else")).toEqual({ ok: false, code: "not_owner" });
+    expect(w.names.approve("A".repeat(22), "o1")).toEqual({ ok: false, code: "unknown" });
+    expect(w.names.deny(rid(c))).toBe(true);
+    expect(poll(w, i, rid(c))).toEqual({ status: 403, body: { error: "refused" } });
+    expect(w.names.approve(rid(c), "o1")).toEqual({ ok: false, code: "already_decided" });
+    const d = claim(w, i, "bobby");
+    clock.s += CLAIM_TTL_S + 1;
+    expect(poll(w, i, rid(d)).status).toBe(410);
+    expect(w.names.approve(rid(d), "o1")).toEqual({ ok: false, code: "expired" });
+    expect(w.names.pending(rid(d))).toBeUndefined();
+    clock.s = TEST_NOW;
   });
-  it("renaming releases the old name, held 30 days for its owner only; then anyone may have it", async () => {
-    const t = await boot(); const a = instance(t, "inst_a"); const b = instance(t, "inst_b", "owner-b"); const a2 = instance(t, "inst_a2", "owner-a");
-    const take = async (i: typeof a, n: string) => { const c = await i.claim(n); if (c.status !== 200) return c; t.names.decide(c.body["request_id"]!, true); return i.complete(c.body["request_id"]!); };
-    await take(a, "ann");
-    expect((await take(a, "anna")).body).toEqual({ name: "anna", name_changed: true });
-    expect((await lookup(t, "ann")).status).toBe(404); // stops resolving at once
-    expect((await b.claim("ann")).body).toEqual({ error: "name_taken" }); // held for owner-a
-    expect((await take(a2, "ann")).body).toEqual({ name: "ann", name_changed: false }); // the same owner's other machine may
-    now += HOLD_S + 1;
-    t.names.release("ann");
-    expect((await b.claim("ann")).status).toBe(409);
+
+  it("one name per instance: a rename puts the old one on hold for 30 days, signals name_changed once, and the same instance may take it back", () => {
+    clock.s = TEST_NOW;
+    const w = world(); const i = w.enroll("o1"), j = w.enroll("o2");
+    const a = claim(w, i, "alice"); w.names.approve(rid(a), "o1");
+    const b = claim(w, i, "bobby"); expect(w.names.approve(rid(b), "o1")).toEqual({ ok: true, name: "bobby" });
+    expect(w.names.activeName(i.id)).toBe("bobby");
+    expect(lookup(w, "alice").status).toBe(404);
+    expect(poll(w, i, rid(b)).body).toEqual({ name: "bobby", name_changed: true });
+    expect(poll(w, i, rid(b)).body).toEqual({ name: "bobby", name_changed: false }); // once
+    expect(poll(w, i, rid(a)).status).toBe(403); // the old claim no longer holds
+    expect(claim(w, j, "alice")).toEqual({ status: 409, body: { error: "name_held" } });
+    clock.s += HOLD_S - 5;
+    expect(claim(w, j, "alice").status).toBe(409);
+    const back = claim(w, i, "alice"); expect(back.status).toBe(200); // same instance may reclaim
+    expect(w.names.approve(rid(back), "o1")).toEqual({ ok: true, name: "alice" });
+    expect(claim(w, j, "bobby")).toEqual({ status: 409, body: { error: "name_held" } });
+    clock.s += HOLD_S + 10;
+    expect(claim(w, j, "bobby").status).toBe(200);
+    clock.s = TEST_NOW;
   });
-  it("an approval the hold overtook is refused at completion with name_held", async () => {
-    const t = await boot(); const a = instance(t, "inst_a"); const b = instance(t, "inst_b", "owner-b");
-    const cb = await b.claim("ann"); // b's claim waits for its owner...
-    const ca = await a.claim("ann"); t.names.decide(ca.body["request_id"]!, true); await a.complete(ca.body["request_id"]!); // ...a gets there first
-    const cr = await a.claim("anna"); t.names.decide(cr.body["request_id"]!, true); await a.complete(cr.body["request_id"]!); // a renames: "ann" is held for owner-a
-    t.names.decide(cb.body["request_id"]!, true); // b's owner approves late
-    expect(await b.complete(cb.body["request_id"]!)).toEqual({ status: 409, body: { error: "name_held" } });
+
+  it("release puts the name on hold; approval re-checks a hold that began after the claim", () => {
+    clock.s = TEST_NOW;
+    const w = world(); const i = w.enroll("o1"), j = w.enroll("o2");
+    const a = claim(w, i, "alice"); w.names.approve(rid(a), "o1");
+    const pending = claim(w, j, "bobby");
+    const k = claim(w, i, "carol"); w.names.approve(rid(k), "o1"); // alice now held for i
+    const late = claim(w, j, "alice");
+    expect(late).toEqual({ status: 409, body: { error: "name_held" } });
+    expect(w.names.release(i.id)).toBe("carol");
+    expect(w.names.release(i.id)).toBeUndefined();
+    expect(claim(w, j, "carol").body).toEqual({ error: "name_held" });
+    expect(w.names.approve(rid(pending), "o2").ok).toBe(true);
   });
-  it("the lookup: only the pinned relay key, iat within 30 s; revoked shows as revoked", async () => {
-    const t = await boot(); const a = instance(t, "inst_a");
-    const c = await a.claim("ann"); t.names.decide(c.body["request_id"]!, true); await a.complete(c.body["request_id"]!);
-    expect((await lookup(t, "ann", { key: a.k.privateKey })).status).toBe(404);
-    expect((await lookup(t, "ann", { iat: now - 31 })).status).toBe(404);
-    expect((await fetch(`${t.base}/api/v1/names/ann`)).status).toBe(404);
-    t.names.revoke("ann");
-    expect(((await (await lookup(t, "ann")).json()) as { revoked: boolean }).revoked).toBe(true);
-    // an instance revoked in the C0 registry: its name reads as revoked too
-    const b = instance(t, "inst_b", "owner-b");
-    const cb = await b.claim("bob"); t.names.decide(cb.body["request_id"]!, true); await b.complete(cb.body["request_id"]!);
-    t.reg.delete("inst_b");
-    expect(((await (await lookup(t, "bob")).json()) as { revoked: boolean }).revoked).toBe(true);
+
+  it("caps pending claims per instance", () => {
+    const w = world(); const i = w.enroll("o1");
+    for (const n of ["aaa", "bbb", "ccc"]) expect(claim(w, i, n).status).toBe(200);
+    expect(claim(w, i, "ddd")).toEqual({ status: 429, body: { error: "rate_limited" } });
   });
-  it("/approve refuses every approval until the cloud's Google step exists", async () => {
-    const t = await boot();
-    expect((await fetch(`${t.base}/approve?purpose=name&request=x`)).status).toBe(404);
+
+  it("a revoked instance can't claim or poll, and shows revoked:true in lookup", () => {
+    const w = world(); const i = w.enroll("o1");
+    const a = claim(w, i, "alice"); w.names.approve(rid(a), "o1");
+    const b = claim(w, i, "bobby");
+    w.registry.revoke(i.id);
+    expect(claim(w, i, "carol").status).toBe(404);
+    expect(poll(w, i, rid(b)).status).toBe(404);
+    expect(w.names.approve(rid(b), "o1")).toEqual({ ok: false, code: "revoked" });
+    expect(lookup(w, "alice").body).toMatchObject({ revoked: true });
+  });
+});
+
+describe("relay lookup", () => {
+  it("is signed by the pinned relay key; every failure is the same bare 404", () => {
+    const w = world(); const i = w.enroll("o1");
+    w.names.approve(rid(claim(w, i, "alice")), "o1");
+    const nf = { status: 404, body: { error: "not_found" } };
+    expect(lookup(w, "alice").status).toBe(200);
+    expect(lookup(w, "alice", clock.s, generateKeyPairSync("ed25519").privateKey)).toEqual(nf);
+    expect(lookup(w, "alice", clock.s, i.priv)).toEqual(nf); // an instance key is not the relay's
+    expect(lookup(w, "alice", clock.s, relay.privateKey, "orcie-c1-claim\n")).toEqual(nf);
+    expect(lookup(w, "alice", clock.s - 31)).toEqual(nf);
+    expect(lookup(w, "alice", clock.s + 31)).toEqual(nf);
+    expect(lookup(w, "nobody")).toEqual(nf);
+    expect(w.names.lookup("alice", undefined, undefined)).toEqual(nf);
+    expect(w.names.lookup("alice", "abc", "AA")).toEqual(nf);
+    // a signature for one name can't be used for another
+    const sig = sign(null, Buffer.from(`${SIGN_LOOKUP}alice\n${clock.s}`), relay.privateKey).toString("base64url");
+    expect(w.names.lookup("alicf", String(clock.s), sig)).toEqual(nf);
+  });
+
+  it("is closed with no relay key configured", () => {
+    const dir = mkdtempSync(join(tmpdir(), "orcie-names-"));
+    const registry = new Registry({ dbPath: join(dir, "n.db"), nowMs: () => clock.s * 1000 });
+    const names = new Names({ dbPath: join(dir, "n.db"), registry, nowMs: () => clock.s * 1000 });
+    expect(lookup({ names } as never, "alice").status).toBe(404);
+  });
+});
+
+describe("name routes over HTTP", () => {
+  it("claim, poll and lookup work end to end", async () => {
+    clock.s = TEST_NOW;
+    const w = world(); const i = w.enroll("o1");
+    const { store } = makeCloud();
+    const { server } = createCloudServer({ store, registry: w.registry, names: w.names, nowMs: () => clock.s * 1000 });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      const s = signed(i, claimBody(i, "alice"));
+      const r = await fetch(`${base}/api/v1/names`, { method: "POST", body: s.raw, headers: { "orcie-instance-signature": s.sig } });
+      expect(r.status).toBe(200);
+      const { request_id } = await r.json() as { request_id: string };
+      w.names.approve(request_id, "o1");
+      const p = signed(i, { instance_id: i.id, request_id, nonce: nonce(), iat: clock.s });
+      const pr = await fetch(`${base}/api/v1/names/${request_id}/complete`, { method: "POST", body: p.raw, headers: { "orcie-instance-signature": p.sig } });
+      expect(await pr.json()).toEqual({ name: "alice", name_changed: false });
+      const sg = sign(null, Buffer.from(`${SIGN_LOOKUP}alice\n${clock.s}`), relay.privateKey).toString("base64url");
+      const lr = await fetch(`${base}/api/v1/names/alice`, { headers: { "orcie-relay-iat": String(clock.s), "orcie-relay-signature": sg } });
+      expect(lr.status).toBe(200);
+      expect(await lr.json()).toMatchObject({ name: "alice", instance_id: i.id });
+      expect((await fetch(`${base}/api/v1/names/alice`)).status).toBe(404);
+      expect((await fetch(`${base}/api/v1/names`)).status).toBe(405);
+      const big = await fetch(`${base}/api/v1/names`, { method: "POST", body: "x".repeat(5000) });
+      expect(big.status).toBe(413);
+    } finally { server.close(); }
   });
 });

@@ -12,7 +12,7 @@
 import { createHash, createHmac, randomBytes, sign, timingSafeEqual, verify } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { ed25519FromRaw, type Registry } from "./registry.js";
-import type { NameStore } from "./names.js";
+import type { Names } from "./names.js";
 import type { KeyStore } from "./keystore.js";
 import { CLOUD_ISSUER } from "./keystore.js";
 import { pkceChallenge, type GoogleClient, type GoogleIdentity } from "./google.js";
@@ -28,7 +28,6 @@ const MAX_CODES = 10_000;
 const TOKEN = /^[A-Za-z0-9_-]{16,128}$/;
 const INSTANCE = /^[A-Za-z0-9_-]{1,64}$/;
 const REG_REQUEST = /^[A-Za-z0-9_-]{22}$/;
-const NAME_REQUEST = /^nr_[A-Za-z0-9_-]{24}$/;
 
 type Purpose = "signin" | "link";
 type Flow =
@@ -41,7 +40,7 @@ export interface WebOptions {
   readonly google: GoogleClient;
   readonly registry: Registry;
   readonly store: KeyStore;
-  readonly names?: NameStore;
+  readonly names?: Names;
   /** The cloud's origin, e.g. https://orcie.automapal.com: Google's redirect address and the only Origin a form post may carry. */
   readonly origin: string;
   /** The domain instance names live under, e.g. orcie.automapal.com. */
@@ -105,7 +104,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     try { u = new URL(uri); } catch { return false; }
     if (u.username || u.password || u.search || u.hash || u.pathname !== "/api/auth/cloud/callback") return false;
     if (u.protocol === "http:" && u.hostname === "127.0.0.1") return uri === `${u.origin}/api/auth/cloud/callback`;
-    const name = o.names?.nameOf(instanceId);
+    const name = o.names?.activeName(instanceId);
     return !!name && uri === `https://${name}.${o.nameDomain}/api/auth/cloud/callback`;
   };
 
@@ -136,8 +135,8 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
       if (!p) return { ok: false, text: "This request has expired or was already answered. Start again from your Orcie." };
       return { ok: true, html: `<p>An Orcie instance asks to be registered to your account${who ? ` (<b>${esc(who.email)}</b>)` : ""}.</p><p>Its key begins with <code>${esc(p.fingerprint)}</code>; check that your Orcie shows the same.</p>` };
     }
-    const r = o.names?.request(f.request);
-    if (!r || r.state !== "pending") return { ok: false, text: "This request has expired or was already answered. Start again from your Orcie." };
+    const r = o.names?.pending(f.request);
+    if (!r) return { ok: false, text: "This request has expired or was already answered. Start again from your Orcie." };
     const inst = o.registry.instance(r.instanceId);
     if (!inst) return { ok: false, text: "This request has expired or was already answered. Start again from your Orcie." };
     if (who && inst.owner !== ownerOf(who)) return { ok: false, text: "This Orcie isn't registered to the account you signed in with." };
@@ -165,7 +164,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
       if (path === "/approve" && m === "GET") {
         const request = q("request"), purpose = q("purpose") ?? "register";
         const what: "name" | "register" | undefined = purpose === "name" ? "name" : purpose === "register" ? "register" : undefined;
-        if (!what || !request || !(what === "name" ? NAME_REQUEST : REG_REQUEST).test(request) || (what === "name" && !o.names)) { refuse(res, 404, "There is no such request."); return true; }
+        if (!what || !request || !REG_REQUEST.test(request) || (what === "name" && !o.names)) { refuse(res, 404, "There is no such request."); return true; }
         const f = { kind: "approve" as const, what, request };
         const d = describe(f, undefined);
         if (!d.ok) { refuse(res, 404, d.text); return true; }
@@ -230,8 +229,15 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         // A name: checked again now (the owner of the instance, the request still pending).
         const d = describe(f, cur.f.who);
         if (!d.ok) { page(res, 403, "Orcie", `<p>${esc(d.text)}</p>`, clear); return true; }
-        const ok = o.names!.decide(f.request, decision === "approve");
-        page(res, ok ? 200 : 410, ok ? (decision === "approve" ? "Approved" : "Denied") : "Orcie", `<p>${ok ? (decision === "approve" ? "The address is approved. Your Orcie picks it up in a moment." : "The address was not given.") : "This request has expired or was already answered."}</p>`, clear);
+        if (decision === "deny") {
+          const ok = o.names!.deny(f.request);
+          page(res, ok ? 200 : 410, ok ? "Denied" : "Orcie", `<p>${ok ? "The address was not given." : "This request has expired or was already answered."}</p>`, clear);
+          return true;
+        }
+        const r = o.names!.approve(f.request, owner);
+        const why: Record<string, string> = { name_taken: "Another Orcie has this address now.", name_held: "This address is held for its previous owner for 30 days.", not_owner: "This Orcie isn't registered to the account you signed in with.", revoked: "This Orcie is no longer registered." };
+        if (!r.ok) { page(res, r.code === "not_owner" ? 403 : r.code === "name_taken" || r.code === "name_held" ? 409 : 410, "Orcie", `<p>${esc(why[r.code] ?? "This request has expired or was already answered.")}</p>`, clear); return true; }
+        page(res, 200, "Approved", `<p>The address <b>https://${esc(r.name)}.${esc(o.nameDomain)}</b> is approved. Your Orcie picks it up in a moment.</p>`, clear);
         return true;
       }
       if (path === "/approve") { h.json(res, 405, { error: "method" }); return true; }

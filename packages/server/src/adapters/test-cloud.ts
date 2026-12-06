@@ -116,15 +116,15 @@ export function createInProcessCloud(nowS: () => number) {
       if (c !== "ok") return Response.json({ error: c }, { status: 400 });
       const owner = [...names].find(([, v]) => v.name === name);
       if (owner && owner[0] !== b["instance_id"]) return Response.json({ error: "name_taken" }, { status: 409 });
-      const id = `nr_${randomBytes(18).toString("base64url")}`;
+      const id = randomBytes(16).toString("base64url");
       nameRequests.set(id, { instanceId: String(b["instance_id"]), name });
-      return Response.json({ request_id: id, approve_url: `${base}/approve?purpose=name&request=${id}` });
+      return Response.json({ request_id: id, approve_url: `${base}/approve?request=${id}&purpose=name` });
     }
-    const nc = /^\/api\/v1\/names\/(nr_[A-Za-z0-9_-]+)\/complete$/.exec(u.pathname);
+    const nc = /^\/api\/v1\/names\/([A-Za-z0-9_-]{22})\/complete$/.exec(u.pathname);
     if (nc && init?.method === "POST") {
       const b = signedBody();
       const r = nameRequests.get(nc[1]!);
-      if (!b || !r || r.instanceId !== b["instance_id"]) return new Response("", { status: 404 });
+      if (!b || !r || r.instanceId !== b["instance_id"] || b["request_id"] !== nc[1]) return new Response("", { status: 404 });
       if (state.holdNames) return Response.json({ state: "waiting" }, { status: 202 });
       nameRequests.delete(nc[1]!);
       const old = names.get(r.instanceId);

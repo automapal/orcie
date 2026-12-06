@@ -95,7 +95,7 @@ describe("C1 on the instance", () => {
     srv!.testCloudNames!.hold(true);
     const r = await claim(o, "ann");
     expect(r.status).toBe(200);
-    expect(((await r.json()) as { approveUrl: string }).approveUrl).toMatch(/^https:\/\/cloud\.test\.invalid\/approve\?purpose=name&request=nr_/);
+    expect(((await r.json()) as { approveUrl: string }).approveUrl).toMatch(/^https:\/\/cloud\.test\.invalid\/approve\?request=[A-Za-z0-9_-]{22}&purpose=name$/);
     expect(await cloudState(o.cookie)).toMatchObject({ nameState: "pending", pendingName: "ann", tunnel: "off" });
     srv!.testCloudNames!.hold(false);
     await until(async () => (await cloudState(o.cookie))["tunnel"] === "ready");

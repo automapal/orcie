@@ -1,0 +1,129 @@
+// C0 and C1 end to end: the instance's real cloud client (cloud-client.ts, with its SQLite store) against the real cloud server
+// (packages/cloud), with only Google stood in. Registration approved by the owner on /approve after Google, the key list
+// fetched and checked against the pinned root, a sign-in through /signin and Google with the one-time code traded server to
+// server, and a C1 name approved on /approve, after which the public sign-in address is accepted.
+import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { createServer } from "node:net";
+import { mkdtempSync, rmSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { createGoogleClient } from "../../cloud/src/google.js";
+import { KeyStore } from "../../cloud/src/keystore.js";
+import { Names } from "../../cloud/src/names.js";
+import { Registry } from "../../cloud/src/registry.js";
+import { createCloudServer } from "../../cloud/src/server.js";
+import { FLOW_COOKIE, instanceSub } from "../../cloud/src/web.js";
+import { makeFakeGoogle } from "../../cloud/test/fake-google.js";
+import { macKey, makeRoot } from "../../cloud/test/helpers.js";
+import { newWrappingKey, wrappingPublicFromRaw } from "../../cloud/src/seal.js";
+import { createCloudSignIn } from "../src/adapters/cloud-client.js";
+import { openSqliteCloud } from "../src/adapters/sqlite-cloud.js";
+
+const DAY = 86_400;
+const CLIENT_ID = "client-e2e.apps.googleusercontent.com";
+const SECRET = "e2e-google-secret";
+const nowS = () => Math.floor(Date.now() / 1000);
+const cleanup: (() => void)[] = [];
+afterEach(() => { for (const f of cleanup.splice(0).reverse()) f(); });
+
+async function world() {
+  const dir = mkdtempSync(join(tmpdir(), "orcie-c0-e2e-"));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  // The cloud, with keys as the Mac's daily run uploads them (version numbered as tools/cloud-root.mjs does).
+  const root = makeRoot();
+  const wrap = newWrappingKey();
+  const store = new KeyStore({ dbPath: join(dir, "cloud.db"), wrappingPrivatePem: wrap.privatePem, root: root.publicKey });
+  const k = macKey(wrappingPublicFromRaw(wrap.publicRaw)!, "k1", nowS() + 6 * DAY);
+  expect(store.importRun({ wrapping_key_id: wrap.id, keys: [k], lists: [root.signList({ version: nowS() * 100, iat: nowS() - 60, keys: [{ kid: "k1", x: k.x, exp: k.exp }] })] })).toMatchObject({ ok: true });
+  const registry = new Registry({ dbPath: join(dir, "cloud.db") });
+  // The cloud hands out links on its own origin: here, the test listener's.
+  const port = await new Promise<number>((r) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = (s.address() as AddressInfo).port; s.close(() => r(p)); }); });
+  const base = `http://127.0.0.1:${port}`;
+  const names = new Names({ dbPath: join(dir, "cloud.db"), registry, origin: base });
+  const g = makeFakeGoogle({ clientId: CLIENT_ID, secret: SECRET, nowS });
+  const subSecret = randomBytes(32);
+  const { server } = createCloudServer({ store, registry, names, google: createGoogleClient({ clientId: CLIENT_ID, clientSecret: () => SECRET, doFetch: g.doFetch }), subSecret, publicOrigin: base });
+  await new Promise<void>((r) => server.listen(port, "127.0.0.1", r));
+  cleanup.push(() => { server.close(); names.close(); registry.close(); store.close(); });
+
+  // The instance, with its own key and SQLite store, pinned to the cloud's root.
+  const ik = generateKeyPairSync("ed25519");
+  const istore = openSqliteCloud(join(dir, "instance"));
+  cleanup.push(() => istore.close());
+  const client = createCloudSignIn({ store: istore, root: root.publicKey, instanceKey: ik.privateKey, instancePublic: Buffer.from(ik.publicKey.export({ format: "jwk" }).x as string, "base64url"), nowS, nowMs: Date.now, base });
+
+  /** The owner's browser on the cloud's pages: the link, Google, then (for /approve) the Approve button. */
+  const browser = {
+    async approve(url: string, claims: Record<string, unknown> = {}) {
+      const start = await fetch(url, { redirect: "manual" });
+      expect(start.status).toBe(302);
+      const cookie = /__Host-orcie-flow=([^;]+)/.exec(start.headers.get("set-cookie")!)![1]!;
+      const page = await fetch(`${base}/auth/google/callback?${new URLSearchParams(g.consent(start.headers.get("location")!, claims))}`, { headers: { cookie: `${FLOW_COOKIE}=${cookie}` } });
+      expect(page.status).toBe(200);
+      const csrf = /name="csrf" value="([^"]+)"/.exec(await page.text())![1]!;
+      const r = await fetch(`${base}/approve`, { method: "POST", headers: { cookie: `${FLOW_COOKIE}=${cookie}`, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ csrf, decision: "approve" }).toString() });
+      expect(r.status).toBe(200);
+    },
+    /** Follows a sign-in link through Google; returns where the cloud sends the browser back. */
+    async signIn(url: string, claims: Record<string, unknown> = {}) {
+      const start = await fetch(url, { redirect: "manual" });
+      expect(start.status).toBe(302);
+      const cookie = /__Host-orcie-flow=([^;]+)/.exec(start.headers.get("set-cookie")!)![1]!;
+      const back = await fetch(`${base}/auth/google/callback?${new URLSearchParams(g.consent(start.headers.get("location")!, claims))}`, { redirect: "manual", headers: { cookie: `${FLOW_COOKIE}=${cookie}` } });
+      expect(back.status).toBe(302);
+      return new URL(back.headers.get("location")!);
+    },
+  };
+  return { client, browser, subSecret, base, registry };
+}
+
+describe("C0 and C1 against the real cloud", () => {
+  it("registers, signs in with Google through the cloud, and trades the code for an assertion the instance accepts", async () => {
+    const w = await world();
+    const reg = await w.client.register();
+    if (!reg.ok) throw new Error(reg.reason);
+    expect(await reg.finish()).toBe("waiting"); // the owner hasn't approved yet
+    await w.browser.approve(reg.approveUrl);
+    expect(await reg.finish()).toBe("registered");
+    const id = w.client.instanceId()!;
+    expect(w.registry.instance(id)?.owner).toBe("google:google-sub-1");
+    expect(w.client.available()).toBe(true); // the key list was fetched and passed the root check
+
+    const nonce = randomBytes(24).toString("base64url"), state = randomBytes(24).toString("base64url");
+    const back = await w.browser.signIn(w.client.authorizeUrl({ purpose: "signin", state, nonce, redirectUri: "http://127.0.0.1:7821/api/auth/cloud/callback" }));
+    expect(back.origin + back.pathname).toBe("http://127.0.0.1:7821/api/auth/cloud/callback");
+    expect(back.searchParams.get("state")).toBe(state);
+    const r = await w.client.exchange({ code: back.searchParams.get("code")!, purpose: "signin", nonce });
+    expect(r).toEqual({ ok: true, value: expect.objectContaining({ sub: instanceSub(w.subSecret, "google-sub-1", id), email: "owner@example.com", emailVerified: true, name: "Owner" }) });
+    // Used once.
+    expect(await w.client.exchange({ code: back.searchParams.get("code")!, purpose: "signin", nonce })).toEqual({ ok: false, reason: "exchange_refused" });
+    // A link flow's code is refused as a sign-in (the purpose is in the assertion).
+    const n2 = randomBytes(24).toString("base64url");
+    const b2 = await w.browser.signIn(w.client.authorizeUrl({ purpose: "link", state, nonce: n2, redirectUri: "http://127.0.0.1:7821/api/auth/cloud/callback" }));
+    expect(await w.client.exchange({ code: b2.searchParams.get("code")!, purpose: "signin", nonce: n2 })).toEqual({ ok: false, reason: "purpose" });
+  });
+
+  it("C1: claims a name, the owner approves it on /approve, the instance completes; then its public address is a valid sign-in return", async () => {
+    const w = await world();
+    const reg = await w.client.register();
+    if (!reg.ok) throw new Error(reg.reason);
+    await w.browser.approve(reg.approveUrl);
+    expect(await reg.finish()).toBe("registered");
+    const pub = "https://steven.orcie.automapal.com/api/auth/cloud/callback";
+    const before = await fetch(w.client.authorizeUrl({ purpose: "signin", state: "s".repeat(32), nonce: "n".repeat(32), redirectUri: pub }), { redirect: "manual" });
+    expect(before.status).toBe(400); // no name yet
+
+    const c = await w.client.claimName("steven");
+    if (!c.ok) throw new Error(c.code);
+    expect(await w.client.completeName(c.requestId)).toEqual({ kind: "waiting" });
+    await w.browser.approve(c.approveUrl);
+    expect(await w.client.completeName(c.requestId)).toEqual({ kind: "approved", name: "steven", changed: false });
+
+    const nonce = randomBytes(24).toString("base64url");
+    const back = await w.browser.signIn(w.client.authorizeUrl({ purpose: "signin", state: "s".repeat(32), nonce, redirectUri: pub }));
+    expect(back.origin).toBe("https://steven.orcie.automapal.com");
+    expect((await w.client.exchange({ code: back.searchParams.get("code")!, purpose: "signin", nonce })).ok).toBe(true);
+  });
+});
