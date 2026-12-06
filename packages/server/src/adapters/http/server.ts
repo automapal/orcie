@@ -814,6 +814,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // D66: the code-host credential for git in an agent's container. Only providers whose turns run in an agent container count
   // (external and any host-session agent never do); the test provider only on a test server.
   const codeHost = createCodeHost({ enabled: VAULT_ENABLED, vault: () => vault, agent: (id) => store.agent(id), audit, clock,
+    agentTainted: (agentId) => router.agentTainted(agentId),
     containerProviders: new Set(["claude", "openai", ...(defaultFake ? [defaultFake.id] : [])]), sudo: (a) => a.sudo === true });
   const router = createRouter({ codeHost: (ctx, host) => codeHost.credential(ctx, host), roster: (cid) => rosterOf(cid), memberCharge: (pid, t) => people.addUsage(pid, utcDay(clock.now()), 0, t), imageData, egress, store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
     if (opts.containers!.hasBrowser?.(agentId) === false) return { ok: false, release: () => undefined };
