@@ -60,10 +60,11 @@ describe("MessagePane", () => {
     const m = msg(1, { tainted: true, workLog: [{ kind: "tool", tool: "read", text: "secret step" }] });
     const { rerender } = render(<MessagePane conversationId="r" messages={[m]} isOwner />);
     expect(screen.getByTestId("message")).toHaveTextContent("secret step");
-    expect(screen.getByTestId("message")).toHaveTextContent("tainted");
+    expect(screen.getByTestId("post-tainted")).toHaveTextContent("read outside content");
+    expect(screen.getByTestId("message")).not.toHaveTextContent("tainted");
     rerender(<MessagePane conversationId="r" messages={[m]} isOwner={false} />);
     expect(screen.getByTestId("message")).not.toHaveTextContent("secret step");
-    expect(screen.getByTestId("message")).not.toHaveTextContent("tainted");
+    expect(screen.queryByTestId("post-tainted")).toBeNull();
   });
   it("shows pending sends from the outbox below the messages", () => {
     render(<MessagePane conversationId="r" messages={[msg(1)]} isOwner pending={[{ clientId: "l1", clientMessageId: "c1", conversationId: "r", text: "sending…", state: "sending" }]} />);

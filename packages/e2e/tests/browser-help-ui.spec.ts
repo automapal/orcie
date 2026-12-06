@@ -60,6 +60,13 @@ test.describe("browser help request", () => {
       await expect(panel).toBeVisible();
       await expect(page.getByTestId("browser-help-reason")).toHaveText(REASON);
       await expect(page.getByTestId("browser-take")).toBeVisible();
+      // The status names the agent and is never cut off; it never pushes Close out of the panel (commander, B4).
+      const holder = page.getByTestId("browser-holder");
+      await expect(holder).toContainText(`${asker.name} needs your help`);
+      expect(await holder.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      const box = (await panel.boundingBox())!, close = (await page.getByTestId("browser-close").boundingBox())!;
+      expect(close.x + close.width).toBeLessThanOrEqual(box.x + box.width + 1);
+      expect(close.x).toBeGreaterThanOrEqual(box.x);
       await expect(page.getByTestId("browser-help-notice")).toHaveCount(0);
       await page.screenshot({ path: test.info().outputPath(`help-open-${width}.png`) });
     });

@@ -11,6 +11,9 @@ import { ToolCalls } from "./ToolCalls";
 import { attachmentHref, displayFileName } from "./fileName";
 import type { ActivityEntry } from "./contract";
 
+/** The owner's word for a tainted message (never the internal "tainted"): what it means and what to do. */
+const TAINTED_TITLE = "Written after it read outside content (a web page, a file or someone else's message). Check it before you act on it.";
+
 // As the earlier Orcie: agents need no tag (their colour and avatar say who they are); people other than the owner are marked.
 const ROLE_WORD: Readonly<Record<MessageView["senderRole"], string>> = { owner: "", member: "Contributor", agent: "", system: "" };
 const LONG_PRESS_MS = 450;
@@ -67,13 +70,13 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
             <span className={`post-author name-hue-${hueOf(m.senderName)}`}>{m.senderName}</span>
             {ROLE_WORD[m.senderRole] ? <span className="post-role">{ROLE_WORD[m.senderRole]}</span> : null}
             <time dateTime={m.createdAt}>{time}</time>
-            {isOwner && m.tainted ? <span className="post-tainted" title="Written after reading untrusted content">tainted</span> : null}
+            {isOwner && m.tainted ? <span className="post-tainted" data-testid="post-tainted" title={TAINTED_TITLE}>read outside content</span> : null}
           </div>
         ) : null}
         {system
           ? <p className="post-notice">{systemText(m, isOwner)}</p>
           : <div className="post-body"><MessageText text={m.text} /></div>}
-        {!showHeader && isOwner && m.tainted ? <span className="post-tainted">tainted</span> : null}
+        {!showHeader && isOwner && m.tainted ? <span className="post-tainted" data-testid="post-tainted" title={TAINTED_TITLE}>read outside content</span> : null}
         {m.attachments.length > 0 ? (
           <ul className="post-files">
             {m.attachments.map((a, i) => {

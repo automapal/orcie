@@ -14,7 +14,8 @@ export function BrowserHelpNotice({ asks, onOpen }: { asks: readonly HelpAsk[]; 
           <Icon name="browser" />
           <span className="help-ask-text">
             <strong>{a.name} needs your help in its browser.</strong>
-            {a.reason ? <span className="help-ask-reason" data-testid="browser-help-ask-reason">{a.reason}</span> : null}
+            {a.reason ? <span className="help-ask-reason" data-testid="browser-help-ask-reason">{a.reason}</span>
+              : <span className="help-ask-reason admin-sub" data-testid="browser-help-ask-hidden">It gave no reason: it had already read a web page, so the reason could have come from that page.</span>}
           </span>
           <button type="button" className="gs-action primary" data-testid={`browser-help-open-${a.id}`} onClick={() => onOpen(a.id)}
             aria-label={`Open ${a.name}'s browser to help`}>Open its browser</button>

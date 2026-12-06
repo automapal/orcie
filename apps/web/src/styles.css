@@ -860,7 +860,10 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .browser-panel.pip .bp-head { flex-wrap: nowrap; }
 .browser-panel.pip .bp-page { display: none; } /* the page is in the picture; Expand shows its title */
 .browser-panel.pip .bp-holder { margin-right: auto; }
-.browser-panel.pip .bp-holder { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The status names the agent, so it can be long: it may shrink and wrap to a second line, but is never cut off, and it never
+   pushes the mode, Expand or Close out of the header (commander, B4 on acceptance). */
+.browser-panel.pip .bp-holder { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.25; border-radius: 10px; }
+.bp-head .bp-icon, .bp-head .bp-grip { flex: 0 0 auto; }
 .bp-head { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border-bottom: 1px solid var(--line); min-width: 0; font-size: 13px; }
 .bp-holder { flex: 0 0 auto; padding: 2px 9px; border-radius: 999px; font-weight: 600; font-size: 12px; background: color-mix(in srgb, var(--fg) 8%, var(--bg)); }
 .bp-holder.owner { background: var(--accent); color: #fff; }

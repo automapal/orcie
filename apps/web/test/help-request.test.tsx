@@ -85,6 +85,14 @@ describe("browser help request", () => {
     expect(await screen.findByTestId("browser-help-notice")).toBeTruthy();
   });
 
+  it("a request whose reason is withheld (the agent had browsed) says why there is none, in words", async () => {
+    window.history.pushState({}, "", "/c/r-team");
+    const api = fakeApi({ ...idle, helpPending: true });
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} twoFactor={{ enrolled: true }} />);
+    expect(await screen.findByTestId("browser-help-ask-hidden")).toHaveTextContent("It gave no reason: it had already read a web page");
+    expect(screen.queryByTestId("browser-help-ask-reason")).toBeNull();
+  });
+
   it("nothing while the server has no browser", async () => {
     window.history.pushState({}, "", "/c/r-team");
     const api = fakeApi({ ...idle, helpPending: true, helpReason: "x" }, false);

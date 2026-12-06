@@ -256,7 +256,8 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
           {state?.helpPending && !owner ? (
             <div className="bp-help" data-testid="browser-help" role="alert">
               <strong>{agentName} asks for your help.</strong>
-              {state.helpReason ? <span className="bp-reason" data-testid="browser-help-reason">{state.helpReason}</span> : null}
+              {state.helpReason ? <span className="bp-reason" data-testid="browser-help-reason">{state.helpReason}</span>
+                : <span className="bp-reason admin-sub" data-testid="browser-help-hidden">It gave no reason: it had already read a web page, so the reason could have come from that page.</span>}
             </div>
           ) : null}
           <div className="bp-screen">
