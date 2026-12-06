@@ -388,7 +388,9 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   const mentionAll = useMemo(() => ["user", ...allAgents.map((a) => a.name)], [allAgents]); // names shown as @mention chips in message text
   const agentNames = useMemo(() => Object.fromEntries(allAgents.map((a) => [a.id, a.name])), [allAgents]);
   // Agents with their live status from the stream, and the conversations where an agent is working.
-  useEffect(() => { knownIds.current = { agents: new Set(allAgents.map((a) => a.id)), conversations: new Set(conversations.map((x) => x.id)) }; }, [allAgents, conversations]);
+  // Set during render, not in an effect: an event that arrives after the lists are on screen but before effects have run
+  // must already see them, or a just-hired agent's event is taken as known-empty and never refetched (QA, flaky "HR just hired").
+  knownIds.current = useMemo(() => ({ agents: new Set(allAgents.map((a) => a.id)), conversations: new Set(conversations.map((x) => x.id)) }), [allAgents, conversations]);
   const agentsLive = useMemo(() => allAgents.map((a) => ({ ...a, status: state.agents[a.id] ?? a.status, workingIn: state.agentWorkingIn[a.id] ?? a.workingIn, browserStatus: state.agentBrowser?.[a.id] ?? a.browserStatus })), [allAgents, state.agents, state.agentWorkingIn, state.agentBrowser]);
   const workingIn = useMemo(() => {
     const set = new Set(Object.entries(state.typing).filter(([, ids]) => ids.length > 0).map(([cid]) => cid));

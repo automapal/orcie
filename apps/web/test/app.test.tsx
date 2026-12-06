@@ -12,6 +12,12 @@ class FakeES {
   close() { /* */ }
   emit(o: unknown) { this.onmessage?.({ data: JSON.stringify(o) }); }
 }
+/** Waits until the App rendered after `before` has opened its own stream: the lists can be on screen before the stream's effect
+ * has run, and an event sent then would go to the previous test's FakeES and be lost (QA, flaky under load). */
+async function newStream(before: FakeES | undefined): Promise<FakeES> {
+  await waitFor(() => expect(FakeES.last).not.toBe(before));
+  return FakeES.last;
+}
 const session = { personId: "owner", displayName: "Owner", role: "owner", secondFactorPassed: true, csrfToken: "t" };
 const convs = [
   { id: "dm-echo", kind: "owner-dm", title: "echo", unread: 0, lastSeq: 1, lastMessageAt: null },
@@ -104,10 +110,12 @@ describe("App", () => {
     const nova = { ...base, id: "nova", name: "nova", role: "worker", dmId: "dm-nova" };
     let list: unknown[] = [base];
     const api = fakeApi({ agents: vi.fn(async () => list as never) });
+    const before = FakeES.last;
     render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
     await waitFor(() => expect(screen.getByTestId("sidebar-footer")).toHaveTextContent("1 agent"));
+    const es = await newStream(before);
     list = [base, nova];
-    FakeES.last.emit({ id: 3, type: "agent", agentId: "nova", status: "idle" });
+    es.emit({ id: 3, type: "agent", agentId: "nova", status: "idle" });
     await waitFor(() => expect(screen.getByTestId("sidebar-footer")).toHaveTextContent("2 agents"));
   });
   it("signs out when the session poll gets a 401", async () => {
@@ -554,12 +562,14 @@ describe("App: agent profiles and live workingIn", () => {
   it("follows workingIn on agent events in a room: working, then moved elsewhere", async () => {
     window.history.pushState({}, "", "/c/room1");
     const list = [{ id: "room1", kind: "room", title: "Team", unread: 0, lastSeq: 0, lastMessageAt: null, memberIds: ["ada"] }];
+    const before = FakeES.last;
     render(<App api={fakeApi({ conversations: vi.fn(async () => list), agents: vi.fn(async () => [ada]), messages: vi.fn(async () => []) })} EventSourceImpl={FakeES as never} pollMs={0} />);
     await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("1 member"));
-    FakeES.last.emit({ id: 1, type: "agent", agentId: "ada", status: "working", workingIn: ["room1"] });
+    const es = await newStream(before);
+    es.emit({ id: 1, type: "agent", agentId: "ada", status: "working", workingIn: ["room1"] });
     await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("ada working"));
     expect(screen.getByTestId("stop")).toBeInTheDocument();
-    FakeES.last.emit({ id: 2, type: "agent", agentId: "ada", status: "working", workingIn: ["dm-echo"] });
+    es.emit({ id: 2, type: "agent", agentId: "ada", status: "working", workingIn: ["dm-echo"] });
     await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("1 member"));
   });
 });
