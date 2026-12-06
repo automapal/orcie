@@ -1394,6 +1394,25 @@ describe("idle wake survives a restart", () => {
     n += 700; router.tick(); await router.idle();
     expect(wakes(ada.dmId)).toHaveLength(1);
   });
+  it("QA: an owner message after the restart still cancels the stored wake, and a wake fires once, not again on the next restart", async () => {
+    const ada = store.createAgent({ name: "Ada", providerId: "scripted", model: "m" });
+    script = () => ({ text: "On it.", tools: [["still_working", { minutes: 10 }]] });
+    owner(ada.dmId, "go"); await router.idle();
+    buildRouter();
+    script = () => "Got it.";
+    owner(ada.dmId, "never mind"); await router.idle();
+    n += 700; router.tick(); await router.idle();
+    expect(wakes(ada.dmId)).toHaveLength(0);
+    // Once fired, a stored wake is gone: a second restart does not fire it again.
+    script = () => ({ text: "On it.", tools: [["still_working", { minutes: 10 }]] });
+    owner(ada.dmId, "go again"); await router.idle();
+    script = () => "NO_REPLY";
+    n += 700; router.tick(); await router.idle();
+    expect(wakes(ada.dmId)).toHaveLength(1);
+    buildRouter();
+    n += 700; router.tick(); await router.idle();
+    expect(wakes(ada.dmId)).toHaveLength(1);
+  });
   it("a wake more than a day late is dropped, and the DM says so", async () => {
     const ada = store.createAgent({ name: "Ada", providerId: "scripted", model: "m" });
     script = () => ({ text: "On it.", tools: [["still_working", { minutes: 10 }]] });

@@ -36,6 +36,9 @@ export class FakeProvider implements AiProvider {
   reset() { this.turns.length = 0; this.scripted = []; this.release(); this.login = "ok"; }
   /** What a scripted "model not found" moves an agent to (P0b). */
   readonly defaultModel = "fake-default";
+  /** The models the "account" offers (per-account model list); undefined: unknown. */
+  account: readonly string[] | undefined;
+  async accountModels() { return this.account; }
   constructor(readonly id = "fake") {}
   async signIn() { this.login = "ok"; }
   async checkLogin() { return this.login; }

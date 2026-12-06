@@ -46,7 +46,7 @@ and add the commit in the same push. Take the next open row in your own area wit
 | Security | Code-hosting credential per agent or group, repo-scoped, read-only by default, exclusions (spec 02, scenario 29) | missing | lead |
 | Autonomy | Reminders and promises | done | - |
 | Autonomy | Automatic follow-up when an agent says work is still running | partial (still_working tool wake done; open-promise trigger built, its test and QA review to do) | orcie-backend-dev (after L2.4) |
-| Autonomy | Tasks, budgets | server done (queue, owner routes, task_next/task_add/task_finish tools; held tasks; 3 attempts); the page is orcie-frontend-dev's | orcie-frontend-dev (page) |
+| Autonomy | Tasks, budgets | server done (queue, owner routes, task_next/task_add/task_finish tools; held tasks; 3 attempts); the owner page is built (`/tasks`: list, add, approve a held task, cancel, retry) | - |
 | Other | Private API for a remote assistant (external agents, X) | done | - |
 | Other | Public access through a tunnel (L2.5, C1) | server side done (see People: public mode); `orcie public on <name>`; the cloudflared tunnel waits on the owner (GoDaddy nameservers, `cloudflared tunnel login`) and QA's review | commander |
 | Other | Mobile web view (390 px pass) | in progress | orcie-frontend-dev |
