@@ -127,3 +127,20 @@ describe("code blocks", () => {
     expect(screen.queryByTestId("code-copy")).toBeNull();
   });
 });
+
+describe("@mentions in message text (owner request)", () => {
+  it("shows a known @name as a chip and leaves unknown names, emails and code alone", () => {
+    const { container } = render(<MessageText mentionNames={["ann", "user"]} text={"hi @ann and @user, not @bob or a@ann.com; `@ann` in code\n\n```\n@ann\n```"} />);
+    const chips = [...container.querySelectorAll("span.at")];
+    expect(chips.map((c) => c.textContent)).toEqual(["@ann", "@user"]);
+    expect(chips[0]!.getAttribute("data-mention")).toBe("ann");
+    expect(chips[0]!.className).toMatch(/at-hue-\d+/);
+    expect(container.textContent).toContain("@bob");
+    expect(container.querySelectorAll("code .at, pre .at")).toHaveLength(0);
+  });
+  it("works inside bold, lists and table cells, and never injects markup", () => {
+    const { container } = render(<MessageText mentionNames={["ann"]} text={"**ping @ann**\n\n- @ann <img src=x onerror=1>\n\n| a |\n|---|\n| @ann |"} />);
+    expect(container.querySelectorAll("strong span.at, li span.at, td span.at")).toHaveLength(3);
+    expect(container.querySelector("img")).toBeNull();
+  });
+});
