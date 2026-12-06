@@ -61,5 +61,6 @@ export default defineConfig({
   plugins: [react(), novncCanvasCursor, precompress],
   define: { __ORCIE_WEB_COMMIT__: JSON.stringify(process.env["VITEST"] ? "" : webCommit()) },
   build: { outDir: "dist", emptyOutDir: true, assetsInlineLimit: 0, modulePreload: { polyfill: false } },
-  test: { environment: "jsdom", globals: true, setupFiles: ["test/setup.ts"] },
+  // 15 s per test: under full CI load (all packages at once) jsdom App tests have run past vitest's 5 s default (QA, "follows workingIn").
+  test: { environment: "jsdom", globals: true, setupFiles: ["test/setup.ts"], testTimeout: 15_000 },
 });
