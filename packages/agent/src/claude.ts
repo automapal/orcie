@@ -52,7 +52,9 @@ const DETAIL_FIELD: Readonly<Record<string, string>> = {
 export function toolDetail(name: string, input: unknown): string {
   const field = Object.prototype.hasOwnProperty.call(DETAIL_FIELD, name) ? DETAIL_FIELD[name] : undefined;
   if (!field || !isObj(input) || typeof input[field] !== "string") return "";
-  const v = (input[field] as string).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
+  // Sent as written (QA on 98892fd): the server redacts first and only then strips control characters and collapses spaces, so
+  // a password holding a tab, a newline or two spaces still matches the redactor.
+  const v = input[field] as string;
   return [...v].length > TOOL_DETAIL_MAX ? [...v].slice(0, TOOL_DETAIL_MAX).join("") : v;
 }
 /**
