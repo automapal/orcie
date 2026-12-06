@@ -15,6 +15,8 @@ export const SIGN_CLAIM = "orcie-c1-claim\n";
 export const SIGN_DELETE = "orcie-c1-delete\n";
 export const SIGN_LOOKUP = "orcie-c1-lookup\n";
 export const HOLD_S = 30 * 24 * 3600;
+/** After a Disconnect the name stays held this long, for the same key only (it can reconnect under its own name). */
+export const DISCONNECT_HOLD_S = 10 * 60;
 export const CLAIM_TTL_S = 10 * 60;
 export const SKEW_S = 30;
 /** Disconnect tolerates a Mac clock further off than a claim does, and is not replayable: the instance row is gone after it. */
@@ -86,7 +88,11 @@ export class Names {
     const have = this.db.prepare("SELECT instance_id FROM names WHERE name = ?").get(name) as { instance_id: string } | undefined;
     if (have && have.instance_id !== instanceId) return "name_taken";
     const hold = this.db.prepare("SELECT instance_id, until FROM name_holds WHERE name = ?").get(name) as { instance_id: string; until: number } | undefined;
-    if (hold && hold.instance_id !== instanceId && hold.until > this.nowS()) return "name_held";
+    if (hold && hold.instance_id !== instanceId && hold.until > this.nowS()) {
+      // A hold left by Disconnect belongs to the key, not to the instance id the key had (it gets a new id when it registers again).
+      const key = this.o.registry.instanceAny(instanceId)?.publicKey;
+      if (key === undefined || hold.instance_id !== `key:${key}`) return "name_held";
+    }
     return undefined;
   }
 
@@ -202,7 +208,7 @@ export class Names {
 
   /**
    * `POST /api/v1/instances/delete` (Disconnect): signed by the instance's own key over `orcie-c1-delete\n` + the raw body
-   * `{instance_id, iat, nonce}`; the time must be within 5 minutes. The name, its hold and the instance row go, so the name is free to claim again and a lookup answers exactly as for a name that never existed (the relay then
+   * `{instance_id, iat, nonce}`; the time must be within 5 minutes. The name, its hold and the instance row go, so the name is held for 10 minutes for the same key only and a lookup answers exactly as for a name that never existed (the relay then
    * closes any open tunnel on its next check). Anything unsigned, stale or for another key is the bare 404, and so is a repeat.
    */
   deleteInstance(raw: Buffer, sigHeader: unknown): Reply {
@@ -212,8 +218,11 @@ export class Names {
     if (f !== "ok") return reply(400, { error: f });
     this.db.exec("BEGIN IMMEDIATE");
     try {
+      const have = this.db.prepare("SELECT name FROM names WHERE instance_id = ?").get(s.instanceId) as { name: string } | undefined;
+      const key = this.o.registry.instanceAny(s.instanceId)?.publicKey;
       this.db.prepare("DELETE FROM names WHERE instance_id = ?").run(s.instanceId);
       this.db.prepare("DELETE FROM name_holds WHERE instance_id = ?").run(s.instanceId);
+      if (have && key) this.db.prepare("INSERT OR REPLACE INTO name_holds (name, instance_id, until) VALUES (?, ?, ?)").run(have.name, `key:${key}`, this.nowS() + DISCONNECT_HOLD_S);
       this.db.prepare("DELETE FROM name_claims WHERE instance_id = ?").run(s.instanceId);
       this.db.exec("COMMIT");
     } catch (e) { try { this.db.exec("ROLLBACK"); } catch { /* ended */ } throw e; }

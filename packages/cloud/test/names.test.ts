@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { HOLD_S, Names, SIGN_CLAIM, SIGN_DELETE, SIGN_LOOKUP, CLAIM_TTL_S } from "../src/names.js";
+import { DISCONNECT_HOLD_S, HOLD_S, Names, SIGN_CLAIM, SIGN_DELETE, SIGN_LOOKUP, CLAIM_TTL_S } from "../src/names.js";
 import { Registry } from "../src/registry.js";
 import { createCloudServer } from "../src/server.js";
 import { makeCloud, rawX, TEST_NOW } from "./helpers.js";
@@ -296,14 +296,33 @@ describe("Disconnect: the instance's own signed delete", () => {
   };
   const named = (w: ReturnType<typeof world>, i: Inst, name: string) => { const c = claim(w, i, name); w.names.approve(rid(c), "o1"); };
 
-  it("removes the instance and frees its name at once: a lookup answers as for a name that never existed, and another instance can claim it", () => {
-    const w = world(); const i = w.enroll("o1"), j = w.enroll("o2");
+  it("removes the instance and its name: a lookup answers as for a name that never existed", () => {
+    const w = world(); const i = w.enroll("o1");
     named(w, i, "alice");
     expect(lookup(w, "alice").status).toBe(200);
     expect(del(w, i)).toEqual({ status: 200, body: { deleted: true } });
     expect(lookup(w, "alice")).toEqual(lookup(w, "neverexisted"));
     expect(w.registry.instanceAny(i.id)).toBeUndefined();
-    expect(claim(w, j, "alice").status).toBe(200); // no 30-day hold on a disconnected name
+  });
+
+  it("holds the name for 10 minutes after a delete: another key's claim is refused, the same key's succeeds (also after registering again), and everyone may after 10 minutes", () => {
+    const w = world(); const i = w.enroll("o1"), j = w.enroll("o2");
+    named(w, i, "alice");
+    expect(del(w, i).status).toBe(200);
+    expect(claim(w, j, "alice")).toMatchObject({ status: 409, body: { error: "name_held" } });
+    // The same key registers again (a new instance id) and claims its own name straight away.
+    const s = w.registry.start(i.x, "c");
+    if (!s.ok) throw new Error("start");
+    const a = w.registry.approve(s.requestId, "o1");
+    if (!a.ok) throw new Error("approve");
+    const i2 = { ...i, id: a.instanceId };
+    expect(claim(w, i2, "alice").status).toBe(200);
+    // Past the 10 minutes another key may take a name that is still free (a fresh world: nobody re-claimed it).
+    const w2 = world(); const k = w2.enroll("o1"), m = w2.enroll("o2");
+    named(w2, k, "alice");
+    expect(del(w2, k).status).toBe(200);
+    clock.s += DISCONNECT_HOLD_S + 1;
+    try { expect(claim(w2, m, "alice").status).toBe(200); } finally { clock.s = TEST_NOW; }
   });
 
   it("the same key can register again afterwards", () => {
