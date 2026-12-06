@@ -447,6 +447,8 @@ export interface DeliveryStore {
   advance(agentId: string, conversationId: string, seq: number): void;
   /** Messages after the agent's position from others (not its own, not system notices except a due reminder), oldest first. */
   unseen(agentId: string, conversationId: string, limit: number): DeliveredMessage[];
+  /** System notices posted after the last message that isn't one (newest first), at most 50. */
+  noticesSinceLastPost?(conversationId: string): string[];
   /** Consecutive agent messages at the end of the conversation with no person in between; system notices neither count nor reset. */
   trailingAgentRun(conversationId: string): number;
   /** Texts of the newest system notices among the last `window` messages, to avoid repeating a notice. */

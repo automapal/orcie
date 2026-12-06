@@ -53,6 +53,12 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
       for (const r of rows) { if (r.sender_role !== "agent") break; n++; }
       return n;
     },
+    noticesSinceLastPost(c) {
+      const rows = q("SELECT sender_role, text FROM messages WHERE workspace_id=? AND conversation_id=? ORDER BY seq DESC LIMIT 50").all(workspaceId, c) as Array<{ sender_role: string; text: string }>;
+      const out: string[] = [];
+      for (const r of rows) { if (r.sender_role !== "system") break; out.push(r.text); }
+      return out;
+    },
     recentNotices(c, window) {
       const rows = q("SELECT sender_role, text FROM messages WHERE workspace_id=? AND conversation_id=? ORDER BY seq DESC LIMIT ?").all(workspaceId, c, Math.max(1, window)) as Array<{ sender_role: string; text: string }>;
       return rows.filter((r) => r.sender_role === "system").map((r) => r.text);

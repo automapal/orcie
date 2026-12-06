@@ -109,6 +109,17 @@ export interface Router {
   blocked(agentId: string): "paused" | "tokens" | "actions" | undefined;
 }
 
+/**
+ * A provider failure the owner can act on, in fixed words with only a checked model name taken from the error. Anything else
+ * gives undefined and the generic notice: provider text can quote the agent's own text or a secret.
+ */
+export function failureReason(e: unknown): string | undefined {
+  const msg = e instanceof Error ? e.message : typeof e === "string" ? e : "";
+  const m = /The '([A-Za-z0-9._:-]{1,60})' model is not supported when using Codex with a ChatGPT account/.exec(msg);
+  if (m) return `the '${m[1]}' model is not supported when using Codex with a ChatGPT account. Choose another model in its Resources, then send the message again.`;
+  return undefined;
+}
+
 export function createRouter(d: RouterDeps): Router {
   // Tainted turns in flight per agent (D30): while any is running, that agent's gated tools are refused in every turn.
   const taintedInFlight = new Map<string, number>();
@@ -123,8 +134,10 @@ export function createRouter(d: RouterDeps): Router {
   const held = new Set<string>(); // agents being laid off: no turn starts, nothing is posted
   const agentTainted = (agentId: string) => (taintedInFlight.get(agentId) ?? 0) > 0;
   const gate = createToolGate({ clock: d.clock, audit: d.audit, agentTainted, ...(d.toolLimits ? { limits: d.toolLimits } : {}) });
-  const notice = (conversationId: string, text: string, noticeCode?: NoticeCode) => {
-    if (d.delivery.recentNotices(conversationId, 10).includes(text)) return; // one notice per condition, not one per attempt
+  /** `perTurn`: said again once anything but a notice was posted since (a failure answers each message); else once per condition. */
+  const notice = (conversationId: string, text: string, noticeCode?: NoticeCode, perTurn = false) => {
+    const recent = perTurn ? (d.delivery.noticesSinceLastPost?.(conversationId) ?? d.delivery.recentNotices(conversationId, 10)) : d.delivery.recentNotices(conversationId, 10);
+    if (recent.includes(text)) return; // one notice per condition, not one per attempt
     d.store.append({ conversationId, senderId: "system", senderName: "System", senderRole: "system", text, ...(noticeCode ? { noticeCode } : {}) });
   };
 
@@ -462,7 +475,10 @@ export function createRouter(d: RouterDeps): Router {
       notice(conversationId, `${agent.name} could not answer: its model no longer exists. It now uses ${to}; send the message again.`);
       return;
     }
-    notice(conversationId, `${agent.name} could not answer. Send the message again or try later.`);
+    // One notice per failed turn (owner's open1: seven "hi", one notice): a failure is said again after each new message.
+    // The provider's own text is not shown (it can quote the agent's text); only a reason we recognise, in our words.
+    const why = failureReason(e);
+    notice(conversationId, why ? `${agent.name} could not answer: ${why}` : `${agent.name} could not answer. Send the message again or try later.`, undefined, true);
   });
 
   function post(agentId: string, conversationId: string, text: string, tainted: boolean, agent = d.store.agent(agentId), onSeq?: (seq: number) => void, direct = false): boolean {

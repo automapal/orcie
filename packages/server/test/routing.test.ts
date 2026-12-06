@@ -1132,16 +1132,16 @@ describe("stop (web-ui design §8.4, spec 01.9)", () => {
 describe("every failed turn says so, with the reason (owner's open1: 7 \"hi\", one notice, no reason)", () => {
   const REFUSED = "The 'gpt-5.5' model is not supported when using Codex with a ChatGPT account.";
   const failed = (cid: string) => texts(cid).filter((t) => t.startsWith("System: Ada could not answer"));
-  // Fails today: notice() drops a text already among the last 10 messages, and the owner's "hi"s count toward those 10.
-  it.fails("7 owner messages whose turns all fail give 7 failure notices, one after each", async () => {
+  // Used to fail: notice() dropped a text already among the last 10 messages, and the owner's "hi"s counted toward those 10.
+  it("7 owner messages whose turns all fail give 7 failure notices, one after each", async () => {
     const { ada } = world();
     script = () => new Error(REFUSED);
     for (let i = 0; i < 7; i++) { owner(ada.dmId, "hi"); await router.idle(); }
     expect(failed(ada.dmId)).toHaveLength(7);
     expect(texts(ada.dmId).at(-1)).toMatch(/^System: Ada could not answer/);
   });
-  // Fails today: the generic notice throws the provider's error away.
-  it.fails("the notice carries the provider's reason", async () => {
+  // Used to fail: the generic notice threw the provider's error away.
+  it("the notice carries the provider's reason", async () => {
     const { ada } = world();
     script = () => new Error(REFUSED);
     owner(ada.dmId, "hi"); await router.idle();
