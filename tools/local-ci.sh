@@ -73,6 +73,8 @@ fi
 tools/test-check-pass-lines.sh || fail "the pass-line check's own tests failed"
 tools/test-check-content.sh || fail "the content check's own tests failed"
 tools/test-ci-ledger.sh || fail "the CI ledger's own tests failed"
+tools/test-check-case-collisions.sh || fail "the case-collision check's own tests failed"
+tools/check-case-collisions.sh || fail "two tracked files collide on a case-insensitive disk (a Mac); rename one"
 tools/test-check-vm-units.sh || fail "the VM unit check or its tests failed"
 
 if [ "${ORCIE_CI_E2E:-0}" = "1" ]; then
