@@ -1382,3 +1382,25 @@ describe("idle wake (QA rules 1-5)", () => {
     expect(wakes(dm(ada))).toHaveLength(0);
   });
 });
+
+describe("idle wake survives a restart", () => {
+  const wakes = (cid: string) => (store.messages(cid, {}) ?? []).filter((m) => m.senderId === "wake");
+  it("a wake that falls due while the server is down fires after the restart", async () => {
+    const ada = store.createAgent({ name: "Ada", providerId: "scripted", model: "m" });
+    script = () => ({ text: "On it.", tools: [["still_working", { minutes: 10 }]] });
+    owner(ada.dmId, "go"); await router.idle();
+    buildRouter(); // the server restarts: nothing kept in memory survives
+    script = () => "NO_REPLY";
+    n += 700; router.tick(); await router.idle();
+    expect(wakes(ada.dmId)).toHaveLength(1);
+  });
+  it("a wake more than a day late is dropped, and the DM says so", async () => {
+    const ada = store.createAgent({ name: "Ada", providerId: "scripted", model: "m" });
+    script = () => ({ text: "On it.", tools: [["still_working", { minutes: 10 }]] });
+    owner(ada.dmId, "go"); await router.idle();
+    buildRouter();
+    n += 26 * 3600; router.tick(); await router.idle();
+    expect(wakes(ada.dmId)).toHaveLength(0);
+    expect((store.messages(ada.dmId, {}) ?? []).some((m) => m.text.includes("was not woken"))).toBe(true);
+  });
+});
