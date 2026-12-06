@@ -71,7 +71,12 @@ async function world() {
       const start = await fetch(url, { redirect: "manual" });
       expect(start.status).toBe(302);
       const cookie = /__Host-orcie-flow=([^;]+)/.exec(start.headers.get("set-cookie")!)![1]!;
-      const back = await fetch(`${base}/auth/google/callback?${new URLSearchParams(g.consent(start.headers.get("location")!, claims))}`, { redirect: "manual", headers: { cookie: `${FLOW_COOKIE}=${cookie}` } });
+      let back = await fetch(`${base}/auth/google/callback?${new URLSearchParams(g.consent(start.headers.get("location")!, claims))}`, { redirect: "manual", headers: { cookie: `${FLOW_COOKIE}=${cookie}` } });
+      if (back.status === 200) {
+        // A public name: the confirmation page; the person presses Sign in.
+        const csrf = /name="csrf" value="([^"]+)"/.exec(await back.text())![1]!;
+        back = await fetch(`${base}/signin/confirm`, { method: "POST", redirect: "manual", headers: { cookie: `${FLOW_COOKIE}=${cookie}`, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ csrf, decision: "continue" }).toString() });
+      }
       expect(back.status).toBe(302);
       return new URL(back.headers.get("location")!);
     },

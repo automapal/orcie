@@ -24,11 +24,11 @@ export interface CloudServerOptions {
   readonly subSecret?: Buffer;
   /** The domain instance names live under. Default orcie.automapal.com. */
   readonly nameDomain?: string;
-  /** Requests per client address per minute on the browser pages (/signin, /approve, Google's callback): each costs a Google round trip. */
+  /** Requests per client address per minute on the browser pages (/signin, its confirmation, /approve, Google's callback): each costs a Google round trip. */
   readonly pagesPerMinute?: number;
 }
 
-const PAGES = new Set(["/signin", "/approve", "/auth/google/callback"]);
+const PAGES = new Set(["/signin", "/signin/confirm", "/approve", "/auth/google/callback"]);
 
 const MAX_BODY = 256 * 1024;
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -59,7 +59,7 @@ function limiter(perMinute: number, nowMs: () => number): (ip: string) => number
   };
 }
 
-export function createCloudServer(o: CloudServerOptions): { server: Server; bytesOut(): number } {
+export function createCloudServer(o: CloudServerOptions): { server: Server; bytesOut(): number; webSizes(): { flows: number; codes: number } | undefined } {
   const nowMs = o.nowMs ?? Date.now;
   const limit = limiter(o.ratePerMinute ?? 60, nowMs);
   const limitUpload = limiter(o.uploadsPerMinute ?? 10, nowMs);
@@ -178,5 +178,5 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
   });
   server.requestTimeout = 15_000;
   server.headersTimeout = 10_000;
-  return { server, bytesOut: () => bytesOut };
+  return { server, bytesOut: () => bytesOut, webSizes: () => web?.sizes() };
 }

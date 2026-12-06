@@ -30,7 +30,7 @@ async function boot(o: { pagesPerMinute?: number; noKeys?: boolean } = {}) {
   const names = new Names({ dbPath: join(c.dir, "cloud.db"), registry, origin: ORIGIN, nowMs: () => now * 1000 });
   const subSecret = randomBytes(32);
   const google = createGoogleClient({ clientId: CLIENT_ID, clientSecret: () => SECRET, doFetch: g.doFetch, nowMs: () => now * 1000 });
-  const { server } = createCloudServer({ store: c.store, registry, names, google, subSecret, publicOrigin: ORIGIN, nowMs: () => now * 1000, ...(o.pagesPerMinute ? { pagesPerMinute: o.pagesPerMinute } : {}) });
+  const { server, webSizes } = createCloudServer({ store: c.store, registry, names, google, subSecret, publicOrigin: ORIGIN, nowMs: () => now * 1000, ...(o.pagesPerMinute ? { pagesPerMinute: o.pagesPerMinute } : {}) });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   closers.push(() => { server.close(); names.close(); registry.close(); c.store.close(); });
   // The signing keys, as the Mac's daily run uploads them.
@@ -39,7 +39,7 @@ async function boot(o: { pagesPerMinute?: number; noKeys?: boolean } = {}) {
   if (!o.noKeys) expect(c.store.importRun({ wrapping_key_id: c.wrap.id, keys: [k], lists: [list] })).toMatchObject({ ok: true });
   const keyList = verifyKeyList(list, c.root.publicKey, TEST_NOW);
   if (!keyList.ok) throw new Error(keyList.reason);
-  return { base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, c, g, registry, names, subSecret, keys: keyList.value.keys };
+  return { base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, webSizes: () => webSizes()!, c, g, registry, names, subSecret, keys: keyList.value.keys };
 }
 type T = Awaited<ReturnType<typeof boot>>;
 
@@ -365,5 +365,116 @@ describe("Google ID token checks", () => {
     const t = g.idToken(base).split(".");
     const none = `${Buffer.from(JSON.stringify({ alg: "none", kid: g.kid })).toString("base64url")}.${t[1]}.`;
     expect(checkIdToken(none, { keys, clientId: CLIENT_ID, nonce: "nonce-1", nowS: TEST_NOW })).toBeUndefined();
+  });
+});
+
+// QA on c0-cloud, option (b): a sign-in that returns to a public name stops after Google on a page that names the address and
+// the account, every time; only a same-origin form post with the flow's CSRF token issues the code. Loopback goes straight on.
+describe("C0 public-name sign-in: the confirmation page", () => {
+  const PUBLIC = "https://steven.orcie.automapal.com/api/auth/cloud/callback";
+  async function named(t: T) {
+    const inst = instance(t);
+    const rid = claim(t, inst, "steven");
+    expect(t.names.approve(rid, "google:google-sub-1")).toEqual({ ok: true, name: "steven" });
+    expect(poll(t, inst, rid).status).toBe(200);
+    return inst;
+  }
+  async function confirmPage(t: T, inst: { id: string }) {
+    const s = await signIn(t, inst, { redirect_uri: PUBLIC });
+    const html = await s.back.clone().text();
+    return { ...s, html, csrf: /name="csrf" value="([^"]+)"/.exec(html)?.[1] };
+  }
+  const confirm = (t: T, cookie: string | undefined, form: Record<string, string>, origin: string | undefined = ORIGIN) =>
+    fetch(`${t.base}/signin/confirm`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", ...(cookie ? { cookie: `${FLOW_COOKIE}=${cookie}` } : {}), ...(origin ? { origin } : {}) }, body: new URLSearchParams(form).toString() });
+
+  it("the callback answers 200 with the page, no Location and no code; the page names the address and account, Cancel first, unframeable", async () => {
+    const t = await boot();
+    const inst = await named(t);
+    const p = await confirmPage(t, inst);
+    expect(p.back.status).toBe(200);
+    expect(p.back.headers.get("location")).toBeNull();
+    expect(t.webSizes().codes).toBe(0);
+    expect(p.html).toContain("https://steven.orcie.automapal.com");
+    expect(p.html).toContain("owner@example.com");
+    expect(p.html).toContain("It will see your email and name.");
+    expect(p.html.indexOf('value="cancel"')).toBeLessThan(p.html.indexOf('value="continue"'));
+    expect(p.html).toMatch(/action="\/signin\/confirm"/);
+    expect(p.back.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    expect(p.back.headers.get("x-frame-options")).toBe("DENY");
+    expect(p.back.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("no code without a same-origin post carrying the flow's CSRF token", async () => {
+    const t = await boot();
+    const inst = await named(t);
+    const p = await confirmPage(t, inst);
+    expect((await get(t, "/signin/confirm", p.cookie)).status).toBe(405); // a link can't confirm
+    expect((await confirm(t, p.cookie, { decision: "continue" })).status).toBe(400);
+    expect((await confirm(t, p.cookie, { decision: "continue", csrf: "x".repeat(43) })).status).toBe(400);
+    expect((await confirm(t, p.cookie, { decision: "continue", csrf: p.csrf! }, "https://evil.example")).status).toBe(403);
+    expect((await confirm(t, undefined, { decision: "continue", csrf: p.csrf! })).status).toBe(400);
+    expect((await confirm(t, p.cookie, { decision: "maybe", csrf: p.csrf! })).status).toBe(400);
+    expect(t.webSizes().codes).toBe(0);
+  });
+
+  it("a good post sends the code to exactly the stored address; it exchanges once, and a second post finds nothing", async () => {
+    const t = await boot();
+    const inst = await named(t);
+    const p = await confirmPage(t, inst);
+    // A redirect_uri in the form is ignored: the code goes only to the address stored with the flow.
+    const ok = await confirm(t, p.cookie, { decision: "continue", csrf: p.csrf!, redirect_uri: "https://evil.example/api/auth/cloud/callback" });
+    expect(ok.status).toBe(302);
+    expect(ok.headers.get("set-cookie")).toContain("Max-Age=0");
+    const cb = new URL(ok.headers.get("location")!);
+    expect(cb.origin + cb.pathname).toBe(PUBLIC);
+    expect(cb.searchParams.get("state")).toBe("s".repeat(32));
+    const code = cb.searchParams.get("code")!;
+    expect((await exchange(t, inst, { code, nonce: "n".repeat(32) })).status).toBe(200);
+    expect((await exchange(t, inst, { code, nonce: "n".repeat(32) })).status).toBe(400);
+    const again = await confirm(t, p.cookie, { decision: "continue", csrf: p.csrf! });
+    expect(again.status).toBe(400);
+    expect(again.headers.get("location")).toBeNull();
+  });
+
+  it("Cancel issues no code and ends the flow", async () => {
+    const t = await boot();
+    const inst = await named(t);
+    const p = await confirmPage(t, inst);
+    const c = await confirm(t, p.cookie, { decision: "cancel", csrf: p.csrf! });
+    expect(c.status).toBe(200);
+    expect(c.headers.get("location")).toBeNull();
+    expect(t.webSizes()).toEqual({ flows: 0, codes: 0 });
+    expect((await confirm(t, p.cookie, { decision: "continue", csrf: p.csrf! })).status).toBe(400);
+  });
+
+  it("loopback still goes straight from the callback to the instance", async () => {
+    const t = await boot();
+    const inst = await named(t);
+    const s = await signIn(t, inst);
+    expect(s.back.status).toBe(302);
+    expect(new URL(s.loc!).origin).toBe("http://127.0.0.1:7821");
+  });
+
+  it("a second sign-in shows the page again", async () => {
+    const t = await boot();
+    const inst = await named(t);
+    const p1 = await confirmPage(t, inst);
+    expect((await confirm(t, p1.cookie, { decision: "continue", csrf: p1.csrf! })).status).toBe(302);
+    const p2 = await confirmPage(t, inst);
+    expect(p2.back.status).toBe(200);
+    expect(p2.back.headers.get("location")).toBeNull();
+    expect(p2.csrf).toBeDefined();
+    expect(p2.csrf).not.toBe(p1.csrf);
+  });
+
+  it("refuses at confirmation if the name was taken away after Google", async () => {
+    const t = await boot();
+    const inst = await named(t);
+    const p = await confirmPage(t, inst);
+    t.registry.revoke(inst.id);
+    const r = await confirm(t, p.cookie, { decision: "continue", csrf: p.csrf! });
+    expect(r.status).toBe(400);
+    expect(r.headers.get("location")).toBeNull();
+    expect(t.webSizes().codes).toBe(0);
   });
 });

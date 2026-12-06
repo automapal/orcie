@@ -111,6 +111,12 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
       email must be verified.
     - Sign-in: the browser goes back to `redirect_uri?code=&state=` with the instance's own `state`. The code is 32 random bytes;
       only its SHA-256 is kept, for 60 s, with the instance, purpose, nonce and the person.
+    - Sign-in to a public name (QA, option (b)): after Google and before any code exists, the cloud shows
+      "Sign in to `https://<name>.orcie.automapal.com` as `<email>`? It will see your email and name.", every time (Google skips
+      its own consent on a repeat sign-in, so nothing else would show). Cancel comes first. Only a same-origin
+      `POST /signin/confirm` with the flow's CSRF token issues the code and the `302`, to the `redirect_uri` stored with the flow
+      (the form can't change it); the instance and its name are checked again then. Cancel ends the flow, no code. The page
+      sends `frame-ancestors 'none'` and `X-Frame-Options: DENY`. A loopback `redirect_uri` goes straight back from the callback.
     - Approval: after Google the owner sees what is asked (the key's first 8 characters, or the full address and the instance),
       and answers with a form carrying a per-flow CSRF token; a post with another `Origin` is `403`. Registration records
       the owner as `google:<Google sub>`; a name is approved only by the instance's owner (`Names.approve`).

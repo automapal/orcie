@@ -3,12 +3,18 @@
 //   GET  /approve?request=<id>[&purpose=name]                                 the owner approves a registration or a name
 //   GET  /auth/google/callback?code=&state=                                    Google sends the browser back here
 //   POST /approve                                                              the owner's answer (form, with its CSRF token)
+//   POST /signin/confirm                                                       the person's answer to the public-name page (form, CSRF)
 //   POST /api/v1/signin/exchange                                               the instance trades the one-time code, signed
 //
 // Every flow is bound to the browser that started it by a `__Host-` cookie (Secure, HttpOnly, SameSite=Lax) holding a random
 // flow id; Google's `state` is another random value checked against that flow, so a callback can't be replayed into someone
 // else's browser (login CSRF). PKCE S256 and a per-flow Google nonce on every Google step. Flows last 10 minutes and are used
 // once. Codes are 32 random bytes, single-use, valid 60 s, bound to the instance, purpose and nonce; only their hash is kept.
+//
+// A sign-in that returns to a public name gets a confirmation page after Google and before any code exists, every time (Google
+// skips its own consent screen on a repeat sign-in, so this page is the only thing the person sees): it names the address and
+// the account it will see, Cancel comes first, and only a same-origin form post with the flow's CSRF token issues the code.
+// The code always goes to the redirect address stored with the flow, never to anything from the form. Loopback goes straight on.
 import { createHash, createHmac, randomBytes, sign, timingSafeEqual, verify } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { ed25519FromRaw, type Registry } from "./registry.js";
@@ -128,6 +134,19 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     return { id, f };
   };
 
+  const isLoopback = (uri: string): boolean => new URL(uri).hostname === "127.0.0.1";
+  /** Issues the one-time code for a signed-in flow and sends the browser to the flow's stored redirect address. */
+  const issueCode = (res: ServerResponse, f: Extract<Flow, { kind: "signin" }>, who: GoogleIdentity, extra: Record<string, string>): void => {
+    sweep();
+    const c = rand(32);
+    codes.set(hashCode(c), { instanceId: f.instanceId, purpose: f.purpose, nonce: f.nonce, who: { sub: instanceSub(o.subSecret, who.sub, f.instanceId), email: who.email, name: who.name }, exp: o.nowMs() + CODE_TTL_MS });
+    const to = new URL(f.redirectUri);
+    to.searchParams.set("code", c);
+    to.searchParams.set("state", f.state);
+    res.writeHead(302, { location: to.toString(), "content-length": 0, "cache-control": "no-store", "referrer-policy": "no-referrer", ...extra });
+    res.end();
+  };
+
   /** What the owner is asked to approve, or why it can't be. */
   const describe = (f: Extract<Flow, { kind: "approve" }>, who: GoogleIdentity | undefined): { ok: true; html: string } | { ok: false; text: string } => {
     if (f.what === "register") {
@@ -183,16 +202,17 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         if (!who) { flows.delete(cur.id); refuse(res, 400, "Google sign-in did not succeed. Start again."); return true; }
         const f = cur.f;
         if (f.kind === "signin") {
-          flows.delete(cur.id);
-          if (!o.registry.instance(f.instanceId)) { refuse(res, 400, "This Orcie is no longer registered."); return true; }
-          sweep();
-          const c = rand(32);
-          codes.set(hashCode(c), { instanceId: f.instanceId, purpose: f.purpose, nonce: f.nonce, who: { sub: instanceSub(o.subSecret, who.sub, f.instanceId), email: who.email, name: who.name }, exp: o.nowMs() + CODE_TTL_MS });
-          const to = new URL(f.redirectUri);
-          to.searchParams.set("code", c);
-          to.searchParams.set("state", f.state);
-          res.writeHead(302, { location: to.toString(), "content-length": 0, "cache-control": "no-store", "referrer-policy": "no-referrer", ...clear });
-          res.end();
+          if (!o.registry.instance(f.instanceId)) { flows.delete(cur.id); refuse(res, 400, "This Orcie is no longer registered."); return true; }
+          if (isLoopback(f.redirectUri)) { flows.delete(cur.id); issueCode(res, f, who, clear); return true; }
+          // A public name: no code yet. The person confirms on this page; the cookie stays for that post.
+          cur.f.who = who;
+          cur.f.csrf = rand(32);
+          const where = new URL(f.redirectUri).origin;
+          page(res, 200, "Sign in to this Orcie?",
+            `<p>Sign in to <b>${esc(where)}</b> as <b>${esc(who.email)}</b>?</p><p>It will see your email and name.</p>`
+            + `<form method="post" action="/signin/confirm"><input type="hidden" name="csrf" value="${cur.f.csrf}">`
+            + `<button name="decision" value="cancel" autofocus>Cancel</button><button name="decision" value="continue">Sign in</button></form>`,
+            { "x-frame-options": "DENY", "referrer-policy": "no-referrer" });
           return true;
         }
         const d = describe(f, who);
@@ -241,6 +261,27 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         return true;
       }
       if (path === "/approve") { h.json(res, 405, { error: "method" }); return true; }
+
+      if (path === "/signin/confirm") {
+        if (m !== "POST") { h.json(res, 405, { error: "method" }); return true; }
+        const origin = req.headers.origin;
+        if (origin !== undefined && origin !== o.origin) { req.resume(); refuse(res, 403, "Refused."); return true; }
+        const raw = await h.readBody(req, 2048);
+        const cur = held(req);
+        const expired = "This sign-in has expired. Start again from your Orcie.";
+        if (!raw || !cur || cur.f.kind !== "signin" || !cur.f.who || !cur.f.csrf) { refuse(res, 400, expired); return true; }
+        const form = new URLSearchParams(raw.toString("utf8"));
+        const csrf = form.get("csrf") ?? "", decision = form.get("decision");
+        if (!same(csrf, cur.f.csrf) || (decision !== "continue" && decision !== "cancel")) { refuse(res, 400, expired); return true; }
+        flows.delete(cur.id);
+        const clear = { "set-cookie": setCookie("", 0) };
+        const f = cur.f;
+        if (decision === "cancel") { page(res, 200, "Cancelled", "<p>You were not signed in. You can close this page.</p>", clear); return true; }
+        // Checked again now: the instance still registered and the stored address still its name.
+        if (!o.registry.instance(f.instanceId) || !redirectOk(f.instanceId, f.redirectUri)) { page(res, 400, "Orcie", `<p>${esc(expired)}</p>`, clear); return true; }
+        issueCode(res, f, cur.f.who, clear);
+        return true;
+      }
 
       if (path === "/api/v1/signin/exchange") {
         if (m !== "POST") { h.json(res, 405, { error: "method" }); return true; }
