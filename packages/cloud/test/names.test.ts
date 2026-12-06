@@ -221,3 +221,25 @@ describe("name routes over HTTP", () => {
     } finally { server.close(); }
   });
 });
+
+describe("relay rate-limit bucket", () => {
+  it("a valid relay signature uses its own bucket; a forged header still counts against the address", async () => {
+    clock.s = TEST_NOW;
+    const w = world(); const i = w.enroll("o1");
+    w.names.approve(rid(claim(w, i, "alice")), "o1");
+    const { store } = makeCloud();
+    const { server } = createCloudServer({ store, registry: w.registry, names: w.names, nowMs: () => clock.s * 1000, ratePerMinute: 60 });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const good = sign(null, Buffer.from(`${SIGN_LOOKUP}alice\n${clock.s}`), relay.privateKey).toString("base64url");
+    const hdr = (sig: string) => ({ "orcie-relay-iat": String(clock.s), "orcie-relay-signature": sig });
+    try {
+      for (let n = 0; n < 61; n++) expect((await fetch(`${base}/api/v1/names/alice`, { headers: hdr(good) })).status).toBe(200);
+      const bad = sign(null, Buffer.from("x"), relay.privateKey).toString("base64url");
+      let last = 0;
+      for (let n = 0; n < 61; n++) last = (await fetch(`${base}/api/v1/names/alice`, { headers: hdr(bad) })).status;
+      expect(last).toBe(429);
+      expect((await fetch(`${base}/api/v1/names/alice`, { headers: hdr(good) })).status).toBe(200); // relay still served
+    } finally { server.close(); }
+  });
+});
