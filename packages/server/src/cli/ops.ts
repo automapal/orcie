@@ -21,6 +21,9 @@ export interface Settings {
   readonly dockerNamespace?: string;
   /** P1: the Codex agent image, once setup has built it. Only then does the server offer OpenAI (ORCIE_CODEX_IMAGE). */
   readonly codexImage?: string;
+  /** L2.5: the public name (`orcie public on`) and the loopback port its tunnel points at. Both or neither. */
+  readonly publicHost?: string;
+  readonly publicPort?: number;
 }
 
 export interface Deps {
@@ -256,6 +259,7 @@ export async function up(d: Deps): Promise<number> {
       ORCIE_AGENT_IMAGE: agentImageOf(s, img), ORCIE_BROWSER_IMAGE: img.browser, ...(s.codexImage ? { ORCIE_CODEX_IMAGE: img.codex } : {}),
       ...(s.dockerNamespace ? { ORCIE_DOCKER_NAMESPACE: s.dockerNamespace } : {}),
     } : {}),
+    ...(s.publicHost && s.publicPort ? { ORCIE_PUBLIC_HOST: s.publicHost, ORCIE_PUBLIC_PORT: String(s.publicPort) } : {}),
     // The server reports these in /api/status and refuses to start an agent from an image labelled with another build.
     ...(d.buildId ? { ORCIE_BUILD: d.buildId, ORCIE_VERSION: d.buildId.split("+")[0]! } : {}),
   };
@@ -562,4 +566,54 @@ export async function providerCommand(d: Deps, args: readonly string[]): Promise
   }
   d.log("Usage: provider list | provider signin claude [--paste] | provider signin openai | provider remove claude|openai");
   return 1;
+}
+
+// ---------------------------------------------------------------- public address (L2.5)
+
+/** The same rule as the server's: one lower-case DNS name with a dot; never an IP literal or a loopback name. */
+export const PUBLIC_HOST_PATTERN = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+
+/**
+ * `orcie public on <host> [--port=N] | off | status | link`. On: the server opens a second, loopback-only listener for a tunnel
+ * (cloudflared) to point at, answering only to <host>, with two-step sign-in required. Takes effect at the next `orcie restart`.
+ */
+export async function publicCommand(d: Deps, args: readonly string[]): Promise<number> {
+  const s = readSettings(d);
+  if (!s) { d.log("Not set up yet. Run `orcie setup` first."); return 1; }
+  const sub = args[0] ?? "status";
+  switch (sub) {
+    case "on": {
+      const host = (args[1] ?? "").toLowerCase();
+      if (!PUBLIC_HOST_PATTERN.test(host)) { d.log("Usage: orcie public on <name> [--port=N], with one DNS name such as app.example.com."); return 1; }
+      const pf = args.find((a) => a.startsWith("--port="));
+      const port = pf ? Number(pf.slice(7)) : s.port + 1;
+      if (!Number.isInteger(port) || port < 1024 || port > 65535 || port === s.port) { d.log("--port must be 1024 to 65535 and not Orcie's own port."); return 1; }
+      writeSettings(d, { ...s, publicHost: host, publicPort: port });
+      d.log(`Public address set: https://${host}, served on 127.0.0.1:${port} for the tunnel (point it there and nowhere else).`);
+      d.log("Two-step sign-in is required there: set it up on this computer's page first. Run `orcie restart` to apply it.");
+      return 0;
+    }
+    case "off": {
+      const { publicHost: _h, publicPort: _p, ...rest } = s;
+      writeSettings(d, rest);
+      d.log(s.publicHost ? "Public address removed. Run `orcie restart` to close it." : "The public address was not on.");
+      return 0;
+    }
+    case "status":
+      d.log(s.publicHost ? `Public address: https://${s.publicHost} (tunnel target 127.0.0.1:${s.publicPort}).` : "Public address: off. `orcie public on <name>` turns it on.");
+      return 0;
+    case "link": {
+      if (!s.publicHost) { d.log("The public address is off."); return 1; }
+      let token = "";
+      try { token = readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { d.log("No service token: is Orcie set up here?"); return 1; }
+      const r = await d.post(`${url(s.port)}/api/local-signin/new?public=1`, { authorization: `Bearer ${token}` });
+      const link = r?.status === 200 ? (r.body as { link?: string }).link : undefined;
+      if (typeof link !== "string") { d.log(r?.status === 409 ? "The running server has no public address yet: run `orcie restart`." : "Could not get a link: is Orcie running? (`orcie up`)"); return 1; }
+      d.log(`One-time link for the public address (10 minutes, works once; your two-step code is asked next):\n${link}`);
+      return 0;
+    }
+    default:
+      d.log("Usage: orcie public on <name> [--port=N] | off | status | link");
+      return 1;
+  }
 }

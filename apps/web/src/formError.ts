@@ -2,7 +2,7 @@ import { ApiError } from "./api";
 import type { AgentCreateRefusal, AgentProfile } from "./contract";
 import { PROFILE_LIMITS } from "./contract";
 
-const FIELD_NAME: Readonly<Record<keyof AgentProfile, string>> = { role: "Role", description: "Description", instructions: "Instructions" };
+const FIELD_NAME: Readonly<Record<keyof AgentProfile, string>> = { role: "Role", description: "Description", instructions: "Instructions", skills: "Skills", startingMemory: "Starting memory" };
 
 function tooLongText(field: keyof AgentProfile | undefined): string {
   return field

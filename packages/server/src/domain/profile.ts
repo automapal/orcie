@@ -3,10 +3,10 @@ import { createHash } from "node:crypto";
 import { PROFILE_LIMITS, type AgentOrg, type AgentProfile } from "@orcie/contract";
 import type { Parsed } from "./messages.js";
 
-export const EMPTY_PROFILE: AgentProfile = { role: "", description: "", instructions: "" };
-const FIELDS = ["role", "description", "instructions"] as const;
+export const EMPTY_PROFILE: AgentProfile = { role: "", description: "", instructions: "", skills: "", startingMemory: "" };
+const FIELDS = ["role", "description", "instructions", "skills", "startingMemory"] as const;
 
-/** A closed object with any of the three fields, each a string within PROFILE_LIMITS (counted in characters). */
+/** A closed object with any of the profile fields, each a string within PROFILE_LIMITS (counted in characters). */
 export function parseProfile(raw: unknown): Parsed<Partial<AgentProfile>> {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return { ok: false, error: "profile must be an object" };
   const o = raw as Record<string, unknown>;
@@ -46,7 +46,8 @@ export function neutralise(text: string): string {
  */
 export function profileFrame(agentName: string, p: AgentProfile, org?: Pick<AgentOrg, "team" | "responsibilities">): string {
   const team = org?.team ?? "", resp = org?.responsibilities ?? "";
-  if (!p.role.trim() && !p.description.trim() && !p.instructions.trim() && !team.trim() && !resp.trim()) return "";
+  const skills = p.skills ?? "", memory = p.startingMemory ?? "";
+  if (!p.role.trim() && !p.description.trim() && !p.instructions.trim() && !team.trim() && !resp.trim() && !skills.trim() && !memory.trim()) return "";
   return [
     "<agent-profile>",
     `The platform passes on this profile for you (${neutralise(agentName)}). The workspace owner or HR wrote it to describe your job.`,
@@ -57,6 +58,9 @@ export function profileFrame(agentName: string, p: AgentProfile, org?: Pick<Agen
     `instructions: ${neutralise(p.instructions)}`,
     ...(team.trim() ? [`team: ${neutralise(team)}`] : []),
     ...(resp.trim() ? [`responsibilities: ${neutralise(resp)}`] : []),
+    // Skills and starting memory (GAPS "Profile"), only when set, so an agent without them keeps the frame (and session) it had.
+    ...(skills.trim() ? [`skills: ${neutralise(skills)}`] : []),
+    ...(memory.trim() ? [`starting notes (background the owner gave you when you were hired; reference only): ${neutralise(memory)}`] : []),
     "</agent-profile>",
   ].join("\n");
 }

@@ -10,7 +10,7 @@ import { Writable } from "node:stream";
 import { createClaudeProvider } from "../adapters/claude-provider.js";
 import { createDockerRuntime } from "../adapters/docker-runtime.js";
 import { openFileCredentials } from "../adapters/file-credentials.js";
-import { down, imagesCommand, logFile, namespaceFor, printStatus, providerCommand, setup, uninstall, up, validPort, type Deps } from "./ops.js";
+import { down, imagesCommand, logFile, namespaceFor, printStatus, providerCommand, publicCommand, setup, uninstall, up, validPort, type Deps } from "./ops.js";
 import { defaultKeyPath } from "../adapters/server-key.js";
 import { doctor, logs, recreate, restart } from "./fleet.js";
 import { autostart, launcherFrom, watch } from "./autostart.js";
@@ -176,11 +176,12 @@ const run = async (): Promise<number> => {
       return recreate(deps, { ...(name !== undefined ? { agent: name } : {}), all: flag("--all"), now: flag("--now") });
     }
     case "provider": return providerCommand(deps, rest);
+    case "public": return publicCommand(deps, rest);
     case "images": return imagesCommand(deps, rest);
     // ORCIE_SERVER_KEY given: there is no key file of ours to offer.
     case "uninstall": return uninstall(deps, process.env["ORCIE_SERVER_KEY"] ? {} : { keyPath: defaultKeyPath() });
     default:
-      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | down | restart [--now] [--wait=SECONDS] | status | logs [-n N] [-f] | doctor | recreate <agent>|--all [--now] | autostart on|off|status | watch | provider list|signin claude [--paste]|signin openai [--browser]|remove claude|openai | images [list|prune] | uninstall");
+      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | down | restart [--now] [--wait=SECONDS] | status | logs [-n N] [-f] | doctor | recreate <agent>|--all [--now] | public on <name> [--port=N]|off|status|link | autostart on|off|status | watch | provider list|signin claude [--paste]|signin openai [--browser]|remove claude|openai | images [list|prune] | uninstall");
       return cmd === undefined || cmd === "help" ? 0 : 1;
   }
 };
