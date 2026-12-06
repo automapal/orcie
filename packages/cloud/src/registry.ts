@@ -117,6 +117,12 @@ export class Registry {
     return r ? { publicKey: r.public_key, owner: r.owner } : undefined;
   }
 
+  /** An instance by id, revoked or not (the name routes need to tell a revoked one from an unknown one). */
+  instanceAny(instanceId: string): { publicKey: string; owner: string; revoked: boolean } | undefined {
+    const r = this.db.prepare("SELECT public_key, owner, revoked FROM instances WHERE instance_id = ?").get(instanceId) as { public_key: string; owner: string; revoked: number } | undefined;
+    return r ? { publicKey: r.public_key, owner: r.owner, revoked: r.revoked === 1 } : undefined;
+  }
+
   revoke(instanceId: string): boolean {
     return this.db.prepare("UPDATE instances SET revoked = 1 WHERE instance_id = ?").run(instanceId).changes > 0;
   }

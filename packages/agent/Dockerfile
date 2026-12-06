@@ -45,7 +45,10 @@ ENV HOME=/data AGENT_PORT=7000 ORCIE_EXEC_REAPER=/app/bin/exec-reaper
 # D71: what the agent installs itself (pip --user, npm -g, go, cargo) goes into its own storage, and those folders come last
 # on PATH, after every root-owned one, so nothing it installs can stand in for the image's node, sh or git. The hooks run node
 # by absolute path (/usr/local/bin/node) anyway, and the service orders PATH the same way for every process it starts.
-ENV NPM_CONFIG_PREFIX=/data/.npm-global PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/data/.local/bin:/data/.npm-global/bin:/data/go/bin:/data/.cargo/bin
+# Debian marks its Python "externally managed" (PEP 668), so a plain `pip install` is refused outright. With this, pip run as the
+# agent (no write access to the system's site-packages) falls back to a user install in /data/.local, as it does elsewhere; the
+# image's own Python packages stay as they are. A venv (python3 -m venv) works as usual.
+ENV NPM_CONFIG_PREFIX=/data/.npm-global PIP_BREAK_SYSTEM_PACKAGES=1 GOPATH=/data/go CARGO_HOME=/data/.cargo PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/data/.local/bin:/data/.npm-global/bin:/data/go/bin:/data/.cargo/bin
 EXPOSE 7000
 # The service is the main process; run the container with --init (D39 rule 3): if the service dies, the container ends.
 CMD ["node", "dist/main.js"]

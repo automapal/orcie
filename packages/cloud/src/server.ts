@@ -2,11 +2,13 @@
 import { isIP } from "node:net";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { KeyStore } from "./keystore.js";
+import type { Names } from "./names.js";
 import type { Registry } from "./registry.js";
 
 export interface CloudServerOptions {
   readonly store: KeyStore;
   readonly registry?: Registry;
+  readonly names?: Names;
   /** The cloud's own public origin, used for links it hands out (the /approve page). */
   readonly publicOrigin?: string;
   readonly nowMs?: () => number;
@@ -125,6 +127,28 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
           case "expired": return json(res, 410, { error: "request_expired" });
           default: return json(res, 404, { error: "not_found" });
         }
+      }
+      const nm = o.names;
+      if (nm && path === "/api/v1/names") {
+        if (m !== "POST") return json(res, 405, { error: "method" });
+        const raw = await readBody(req, 4096);
+        if (!raw) return json(res, 413, { error: "too_large" }, { connection: "close" });
+        const r = nm.claim(raw, req.headers["orcie-instance-signature"]);
+        return json(res, r.status, r.body);
+      }
+      const comp = /^\/api\/v1\/names\/([A-Za-z0-9_-]{1,64})\/complete$/.exec(path);
+      if (nm && comp) {
+        if (m !== "POST") return json(res, 405, { error: "method" });
+        const raw = await readBody(req, 4096);
+        if (!raw) return json(res, 413, { error: "too_large" }, { connection: "close" });
+        const r = nm.complete(comp[1]!, raw, req.headers["orcie-instance-signature"]);
+        return json(res, r.status, r.body);
+      }
+      const look = /^\/api\/v1\/names\/([a-z0-9-]{1,64})$/.exec(path);
+      if (nm && look) {
+        if (m !== "GET") return json(res, 405, { error: "method" });
+        const r = nm.lookup(look[1]!, req.headers["orcie-relay-iat"], req.headers["orcie-relay-signature"]);
+        return json(res, r.status, r.body);
       }
       return json(res, 404, { error: "not_found" });
     })().catch(() => { if (!res.headersSent) json(res, 500, { error: "internal" }); else res.destroy(); });
