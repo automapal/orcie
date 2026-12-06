@@ -1,3 +1,4 @@
+import { MentionNames } from "./Mentions";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Api, ApiError, SignedOutError, type AppVersion } from "./api";
 import { pageIsStale, WEB_COMMIT } from "./version";
@@ -384,6 +385,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
     return () => clearInterval(tick);
   }, [typingHere.length, typingTimeoutMs]);
   const typingNow = liveTyping(typingHere, typingSeen, now, typingTimeoutMs);
+  const mentionAll = useMemo(() => ["user", ...allAgents.map((a) => a.name)], [allAgents]); // names shown as @mention chips in message text
   const agentNames = useMemo(() => Object.fromEntries(allAgents.map((a) => [a.id, a.name])), [allAgents]);
   // Agents with their live status from the stream, and the conversations where an agent is working.
   useEffect(() => { knownIds.current = { agents: new Set(allAgents.map((a) => a.id)), conversations: new Set(conversations.map((x) => x.id)) }; }, [allAgents, conversations]);
@@ -820,6 +822,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
     setLocation({ kind: "twofa" });
   } : undefined;
   return (
+    <MentionNames.Provider value={mentionAll}>
     <div className={`app${selected || page !== undefined || panel !== "none" || (homeOnPhone && location.kind === "home") || location.kind === "twofa" || passwordsOpen || orgOpen || auditOpen || remindersOpen || tasksOpen || needsOpen ? " has-selection" : ""}`}>
       <Sidebar agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen}
         onOpenNeeds={isOwner && ownerPages && requestsOk ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount}
@@ -954,5 +957,6 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
       ) : null}
       {switchOpen ? <QuickSwitcher items={switchItems} onClose={() => setSwitchOpen(false)} searchMessages={searchOk ? searchMessages : undefined} /> : null}
     </div>
+    </MentionNames.Provider>
   );
 }
