@@ -56,6 +56,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/conversations/:id/messages", access: "member" },
   /** Parent and its replies. No grant on the conversation means 404, same as the conversation. */
   { method: "GET", pattern: "/api/conversations/:id/threads/:seq", access: "viewer" },
+  /** The latest plan HR proposed in its DM (agents.ts HirePlanView), 404 when none. */
+  { method: "GET", pattern: "/api/conversations/:id/hire-plan", access: "owner" },
   { method: "GET", pattern: "/api/search", access: "viewer" },
   { method: "GET", pattern: "/api/providers", access: "owner" },
   /** P1: save or delete a provider's API key (providers.ts). Never returns the key. */

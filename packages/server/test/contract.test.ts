@@ -57,6 +57,7 @@ describe("stream events", () => {
         case "pause": return ev.paused ? "paused" : "running";
         case "request": return `request ${ev.request.id}`;
         case "browser": return `${ev.agentId} ${ev.state.holder}`;
+        case "hire_plan": return `plan ${ev.plan.conversationId}`;
         default: return assertNever(ev);
       }
     };

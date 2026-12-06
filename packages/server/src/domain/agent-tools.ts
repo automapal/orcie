@@ -49,7 +49,7 @@ export interface RequestTools {
 
 /** HR's tools (spec 02.3): the platform decides who may use them; see domain/hiring.ts. */
 export interface HiringTools {
-  call(ctx: ToolContext, name: "hire_agent" | "create_room", args: unknown): string | Promise<string>;
+  call(ctx: ToolContext, name: "hire_agent" | "create_room" | "propose_plan", args: unknown): string | Promise<string>;
 }
 
 const obj = (v: unknown, keys: readonly string[]): Record<string, unknown> => {
@@ -188,6 +188,7 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         return requests.call(ctx, name, args);
       case "hire_agent":
       case "create_room":
+      case "propose_plan":
         if (!hiring) throw new Error("unknown tool");
         return hiring.call(ctx, name, args);
       case "vault_list":

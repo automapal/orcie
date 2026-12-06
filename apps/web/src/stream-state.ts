@@ -125,6 +125,9 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
       if (!b || typeof ev.agentId !== "string" || !isValidId(ev.agentId)) return base;
       return { ...base, browsers: { ...(state.browsers ?? {}), [ev.agentId]: b } };
     }
+    case "hire_plan":
+      // HR's proposed plan (propose_plan): the onboarding window reads it; nothing in the stream state changes yet.
+      return base;
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.
       return assertNever(ev);

@@ -99,7 +99,7 @@ export const ALLOWED_TOOLS: readonly string[] = [
   // Files (D63): fetch_file taints the turn unless the owner uploaded the file; share_file is refused in a tainted turn.
   "mcp__orcie__fetch_file", "mcp__orcie__share_file",
   // HR only: the server refuses them for any other agent and outside an owner-only turn (spec 02.3).
-  "mcp__orcie__hire_agent", "mcp__orcie__create_room",
+  "mcp__orcie__hire_agent", "mcp__orcie__create_room", "mcp__orcie__propose_plan",
   // The vault (spec 07.2, D37): refused by the server until VAULT_ENABLED, in a tainted turn, and for an entry not granted.
   "mcp__orcie__vault_list", "mcp__orcie__vault_get",
 ];
