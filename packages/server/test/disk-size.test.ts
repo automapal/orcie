@@ -41,6 +41,8 @@ describe("diskGb in a resources change (pure)", () => {
 
 describe("the disk size through the server", () => {
   let dir: string; let srv: RunningServer; let runtime: DiskRuntime;
+  /** While set, the agent service's answer waits: a turn stays running. */
+  let turnGate: Promise<void> | undefined;
   const j = (r: Response) => r.json() as Promise<any>;
   async function start(disks: boolean) {
     dir = mkdtempSync(join(tmpdir(), "orcie-disksize-"));
@@ -48,10 +50,10 @@ describe("the disk size through the server", () => {
     runtime = new DiskRuntime();
     const containers = createAgentContainers({ runtime, credentials, image: "orcie-agent:1", dataDir: dir, ...(disks ? { disks: { dataGb: 20, browserGb: 2 } } : {}) });
     const providers = createProviderRegistry();
-    providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token, fetch: (async () => new Response("")) as unknown as typeof fetch }));
+    providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token, fetch: (async () => { if (turnGate) await turnGate; return new Response(""); }) as unknown as typeof fetch }));
     srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, containers, hostResources: HOST });
   }
-  afterEach(async () => { await srv.stop(); rmSync(dir, { recursive: true, force: true }); });
+  afterEach(async () => { turnGate = undefined; await srv.stop(); rmSync(dir, { recursive: true, force: true }); });
   async function login() {
     const r = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` }, body: JSON.stringify({ as: "owner" }) });
     const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
@@ -151,6 +153,24 @@ describe("the disk size through the server", () => {
       expect((await shrink).status).toBe(200);
       await srv.idle();
       expect(runtime.log.slice(2).every((l) => l === "ensure dee 10")).toBe(true);
+    });
+    it("refuses a shrink while a turn runs: 409 disk_shrink_needs_stop, nothing stopped or changed; the same shrink works once idle", async () => {
+      const s = await login(); await hire(s);
+      let release!: () => void; turnGate = new Promise((r) => { release = r; });
+      await post("/api/conversations/dm-dee/messages", { text: "hi", clientMessageId: "t1" }, s);
+      await expect.poll(async () => (await agent(s, "dee")).status).toBe("working");
+      runtime.log = [];
+      const r = await put("dee", { diskGb: 10 }, s);
+      expect(r.status).toBe(409);
+      expect(await j(r)).toMatchObject({ code: "disk_shrink_needs_stop", error: "Dee is working; try again when it's idle" });
+      expect(runtime.log, "the running turn's container is left alone").toEqual([]);
+      expect((await agent(s, "dee")).resources.diskGb).toBe(20);
+      expect(await audit(s)).toEqual([]);
+      // A grow doesn't need the agent idle.
+      expect((await put("dee", { diskGb: 40 }, s)).status).toBe(200);
+      release(); turnGate = undefined; await srv.idle();
+      expect((await put("dee", { diskGb: 20 }, s)).status).toBe(200);
+      expect(await audit(s)).toEqual(expect.arrayContaining(["disk 20 -> 40 GB", "disk 40 -> 20 GB"]));
     });
   });
 
