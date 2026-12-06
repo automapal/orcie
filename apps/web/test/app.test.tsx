@@ -136,8 +136,10 @@ describe("App signed-out screen", () => {
     expect(screenEl).toHaveTextContent("orcie signin");
     expect(screen.queryByTestId("local-sign-in")).toBeNull();
     // The only button copies the command; nothing signs in from the page itself.
-    expect(screen.getAllByRole("button").map((b) => b.dataset.testid)).toEqual(["signin-copy"]);
-    expect(screenEl).toHaveTextContent("./orcie signin");
+    expect(screen.getAllByRole("button").map((b) => b.dataset.testid)).toEqual(["signin-copy", "signin-copy-folder"]);
+    // Both forms, as Settings shows them: Homebrew's `orcie signin` first (the owner's Mac), the folder's `./orcie signin` after.
+    expect(screenEl).toHaveTextContent("Run orcie signin");
+    expect(screen.getByTestId("signin-alt")).toHaveTextContent("Not installed with Homebrew? In the Orcie folder, run ./orcie signin");
     expect(screenEl).toHaveTextContent("Sign in to Orcie");
   });
   it("says the sign-in ended for a browser that was signed in before, and 'You signed out' after Sign out", async () => {
@@ -558,6 +560,18 @@ describe("App: agent profiles and live workingIn", () => {
     expect(updateAgent).toHaveBeenCalledWith("ada", { web: true, browser: true });
     expect(await screen.findByTestId("flash")).toHaveTextContent("Saved without the browser");
     expect(screen.queryByTestId("profile-form")).toBeNull();
+  });
+  it("HR's Profile has the Browser switch too (D62), and turning it off saves browser: false", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    const hrAgent = { ...ada, id: "hr", name: "HR", role: "hr", web: true, browser: true };
+    const updateAgent = vi.fn(async () => ({ ...hrAgent, browser: false }));
+    render(<App api={fakeApi({ agents: vi.fn(async () => [hrAgent]), updateAgent })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    fireEvent.click(await screen.findByTestId("edit-profile"));
+    const sw = await screen.findByTestId("profile-browser");
+    expect(sw).toBeChecked();
+    fireEvent.click(sw);
+    fireEvent.click(screen.getByTestId("profile-save"));
+    await waitFor(() => expect(updateAgent).toHaveBeenCalledWith("hr", { browser: false }));
   });
   it("follows workingIn on agent events in a room: working, then moved elsewhere", async () => {
     window.history.pushState({}, "", "/c/room1");

@@ -47,7 +47,7 @@ export function wakeNote(input: { agentName: string; conversationTitle: string; 
   // Wake rule (Test Room bug): agents named another agent without @ and the chain stopped after one message each.
   const wake = input.kind === "owner-dm" ? "" : " To get another agent to answer, write @name (or begin with \"name,\"); a name without @ does not wake them. A reply to an agent that asked you wakes it.";
   // Owner's thread report: the last message is a reply in a thread, so the answer goes into that thread, not the main chat.
-  const thread = input.thread !== undefined && Number.isSafeInteger(input.thread) ? ` The last message is a reply in the thread on #${input.thread}, so your reply is posted in that thread.` : "";
+  const thread = input.thread !== undefined && Number.isSafeInteger(input.thread) ? ` The last message is a reply in the thread on #${input.thread}, so your reply is posted in that thread. A thread reply wakes only the people involved in it; @name anyone else you need.` : "";
   const note = `[platform note for ${neutralize(flatten(input.agentName)).slice(0, 60)}] ${why}${thread}${wake}${pair}`;
   return input.retry ? `${input.retry}\n\n${note}` : note;
 }

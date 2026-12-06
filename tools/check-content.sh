@@ -58,4 +58,15 @@ while IFS= read -r -d '' f; do
     printf '%s: contains a secret-shaped string (token or private key)\n' "$f" >&2; fail=1
   fi
 done < "$list"
+# Every commit names its agent (lead, 2026-12-06: commits on main that no agent could be traced to). A non-merge commit in
+# the pushed range needs an "Agent:" trailer, or an author ending in "(orcie agent)". Skipped for the whole-history scan.
+if [ "$range" != "$head" ]; then
+  for c in $(git rev-list --no-merges "$range"); do
+    agent=$(git log -1 --format='%(trailers:key=Agent,valueonly)' "$c" | tr -d '[:space:]')
+    author=$(git log -1 --format='%an' "$c")
+    if [ -z "$agent" ] && [ "${author% (orcie agent)}" = "$author" ]; then
+      printf 'commit %s: names no agent; add an "Agent: <name>" trailer\n' "$(git rev-parse --short "$c")" >&2; fail=1
+    fi
+  done
+fi
 exit $fail

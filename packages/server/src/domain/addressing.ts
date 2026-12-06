@@ -39,3 +39,8 @@ export function wakeTargets(msg: { text: string; senderId: string; senderRole: "
   const a = addressing(msg.text, "owner", members, opts);
   return { woken: a.asked.size > 0 ? [...a.asked] : members.map((m) => m.id), asked: a.asked };
 }
+
+/** Members named with `@name` in a text. Broadcast forms (@all, everyone) and bare names do not count. */
+export function namedWithAt(text: string, members: readonly Member[]): string[] {
+  return members.filter((m) => at(m.name).test(text)).map((m) => m.id);
+}

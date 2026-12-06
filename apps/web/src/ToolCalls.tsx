@@ -5,6 +5,7 @@ import type { ActivityEntry } from "./contract";
 import { callDetail } from "./toolText";
 import { callState, duration, stateWords } from "./ActivityFeed";
 import { Icon } from "./Icons";
+import { turnSpan } from "./elapsed";
 
 /** Calls grouped by the reply they led to, oldest first within a reply. */
 export function groupByReply(entries: readonly ActivityEntry[]): ReadonlyMap<number, readonly ActivityEntry[]> {
@@ -21,10 +22,13 @@ export function groupByReply(entries: readonly ActivityEntry[]): ReadonlyMap<num
 export function ToolCalls({ calls }: { calls: readonly ActivityEntry[] }) {
   if (calls.length === 0) return null;
   const failed = calls.filter((c) => c.endedAt !== undefined && c.ok !== true).length;
+  // The turn's length from the first call's start to the last call's end; a call that never ended doesn't stretch it.
+  const ended = calls.filter((c) => c.endedAt !== undefined);
+  const total = ended.length ? turnSpan(ended, Date.now()) : "";
   return (
     <details className="post-calls" data-testid="tool-calls"
       onToggle={(ev) => { const d = ev.currentTarget; if (d.open) d.querySelector("ol")?.scrollIntoView?.({ block: "nearest" }); }}>
-      <summary><Icon name="tool" /><span>{calls.length} tool {calls.length === 1 ? "call" : "calls"}{failed ? ` · ${failed} failed or stopped` : ""}</span></summary>
+      <summary><Icon name="tool" /><span>{calls.length} tool {calls.length === 1 ? "call" : "calls"}{failed ? ` · ${failed} failed or stopped` : ""}{total ? ` · ${total}` : ""}</span></summary>
       <ol>
         {calls.map((c) => {
           const st = callState(c, false);

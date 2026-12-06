@@ -208,6 +208,16 @@ test("the live row shows Running `tool` while a call is held, shows no argument 
   await expect(row).toContainText("web_search");
   await expect(page.getByTestId("stop")).toBeVisible();
   expect(await row.locator("b").count(), "summaries are text, never markup").toBe(0);
+  // The held call's clock ticks, and the turn total sits beside the count; both fit on a phone.
+  const elapsed = page.getByTestId("activity-elapsed");
+  await expect(elapsed).toHaveText(/^running for \d+s$/);
+  const first = await elapsed.textContent();
+  await expect(elapsed).not.toHaveText(first ?? "", { timeout: 3000 });
+  await expect(page.getByTestId("activity-turn")).toHaveText(/^1 tool call · \d+s$/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await noSideScroll(page, "live row with timers");
+  await page.screenshot({ path: test.info().outputPath("live-timers-390.png") });
+  await page.setViewportSize({ width: 1280, height: 800 });
   await expect(row, "web_search arguments are not on the allow-list").not.toContainText(marker.replace(/<\/?b>/g, ""));
   await row.click();
   await expect(page.getByTestId("activity-call")).toHaveCount(1);

@@ -38,3 +38,6 @@ export type { TaskView, TaskState, TaskSource } from "@orcie/contract";
 export { TASK_LIMITS } from "@orcie/contract";
 export type { HirePlan, HirePlanView } from "@orcie/contract";
 export { HIRE_PLAN_LIMITS, HIRE_PLAN_SIZES } from "@orcie/contract";
+export { checkName, NAME_DOMAIN, NAME_MIN, NAME_MAX } from "@orcie/contract";
+export type { VmStatus, VmDetail, VmSize, VmWarning, VmAlsoStops, VmResizeAccepted, VmState, VmRuntime } from "@orcie/contract";
+export { VM_LOW_DISK_GIB } from "@orcie/contract";
