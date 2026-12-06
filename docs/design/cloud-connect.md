@@ -107,11 +107,16 @@ labels are `orcie-c0-register\n`, `orcie-c0-exchange\n`, `orcie-c1-claim\n`, `or
   - Name rules: one DNS label, 3 to 32 characters of `a-z`, `0-9` and inner `-`; the reserved list (`www`, `api`,
     `approve`, `admin`, `cloud`, `relay`, `mail` and the rest) refused; one name per instance; first come, first served.
   - Answers: `200 {request_id, approve_url}`; `409 name_taken`; `400 name_invalid` or `name_reserved`.
-  - The claim takes effect only after the owner approves it on `/approve`, signed in to their cloud account.
+  - The claim takes effect only after the owner approves it on `/approve`, signed in to their cloud account. `/approve`
+    has a third purpose, `name`, beside `signin` and `link`: it shows the full address `{name}.orcie.automapal.com` and the
+    instance asking for it.
+  - The name rules (length, label pattern, reserved list) live once in `packages/contract`; the cloud and the web import
+    them, so the Settings screen's early check and the cloud's real one can't drift.
 - **Completion, instance to cloud:** `POST {cloud}/api/v1/names/{request_id}/complete`, signed the same way by the same
   instance key that made the claim; any other key gets the same `404` as an unknown request.
-  - Answers: `202` while waiting; `200 {name}` once approved; `403` refused; `409 name_taken`; `400 name_invalid` or
-    `name_reserved`.
+  - Answers: `202` while waiting; `200 {name}` once approved; `403` refused; `409 name_taken` or `name_held` (the 30-day
+    hold below, which can refuse a claim the owner already approved); `400 name_invalid` or `name_reserved`. The cloud's
+    error page has a plain message for each code.
 - **Owner lookup, relay to cloud:** `GET {cloud}/api/v1/names/{name}` with the headers `orcie-relay-iat` and
   `orcie-relay-signature` over `orcie-c1-lookup\n{name}\n{iat}`.
   - Signed by the relay's own key, whose public half is pinned in the cloud's config (a path or an environment
@@ -131,7 +136,8 @@ labels are `orcie-c0-register\n`, `orcie-c0-exchange\n`, `orcie-c1-claim\n`, `or
   - `revoked: true` is treated as `404`: new routes are refused, and any open tunnel for the name is closed.
 - **Releasing a name (QA):**
   - A released name can't go to a new owner for 30 days, since browsers still hold the old owner's `__Host-` cookie for it.
-  - Renaming or releasing ends every session on that instance.
+  - Renaming or releasing ends every session on that instance, the owner's own included. Settings warns before the owner
+    confirms that they'll be signed out everywhere and the old address stops working at once.
 - **Certificates:** the relay reads its certificate and key from files and reloads them when they change. Tests use a
   throwaway CA; operations drop in the real wildcard later. The wildcard's private key lives in the relay's files only.
 
