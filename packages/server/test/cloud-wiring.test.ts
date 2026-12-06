@@ -48,6 +48,24 @@ describe("the real cloud client on an install", () => {
   });
 });
 
+/** Every startServer option production (main.ts) leaves unset, with why. A new option that only tests pass fails the test
+ *  below until it is added here on purpose (QA's audit; the cloud client and the relay were both missed this way). */
+const UNSET_IN_PRODUCTION: Record<string, string> = {
+  defaultAgent: "HR comes from hrProviderId (ORCIE_HR=1, set by `orcie up`); this older way to seed an agent is for tests",
+  hostResources: "defaults to this machine's own CPUs and memory",
+  sessionIdleMs: "defaults to 14 days (spec 04)",
+  sessionMaxMs: "defaults to 30 days (spec 04)",
+  relay: "cloudWiring resolves an install's relay to RELAY_URL",
+  serverKeyPath: "defaults to the platform's config folder",
+  clientAddressHeader: "only read with a fixed ORCIE_PUBLIC_HOST; defaults to CF-Connecting-IP",
+  googleIdp: "test injection; production uses Google",
+  cloudSignIn: "test injection; production builds the real client with the pinned root (cloudWiring)",
+  fakeScript: "test injection; works only with test login",
+  peerTimers: "default on",
+  browserAvailable: "defaults to BROWSER_AVAILABLE (on)",
+  browserReadyMs: "defaults to 20 s",
+};
+
 describe("what an install resolves to (D76: options only tests pass must not be missing in production)", () => {
   it("main.ts passes no cloud client and no relay, so an install gets the pinned root, RELAY_URL and its own peer key", () => {
     const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
@@ -57,6 +75,16 @@ describe("what an install resolves to (D76: options only tests pass must not be 
     expect(call).toMatch(/testLogin: env\["ORCIE_TEST_LOGIN"\] === "1"/);
     expect(cloudWiring({ testLogin: false })).toEqual({ root: "pinned", relay: { url: RELAY_URL }, peerKey: "data_dir" });
     expect(RELAY_URL).toMatch(/^https:\/\/[a-z0-9.-]+\.orcie\.automapal\.com$/);
+  });
+  it("every option main.ts leaves unset is listed on purpose, and nothing listed is set", () => {
+    const src = readFileSync(new URL("../src/adapters/http/server.ts", import.meta.url), "utf8");
+    const from = src.indexOf("export interface ServerOptions {");
+    const block = src.slice(from, src.indexOf("\n}\n", from));
+    const fields = [...block.matchAll(/^  readonly (\w+)\??:/gm)].map((m) => m[1]!);
+    expect(fields.length).toBeGreaterThan(30);
+    const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+    const unset = fields.filter((f) => !new RegExp(`\\b${f}\\b`).test(main)).sort();
+    expect(unset).toEqual(Object.keys(UNSET_IN_PRODUCTION).sort());
   });
   it("test login keeps the in-process cloud and no relay unless a test passes one; an injected client is only a constructor option", () => {
     expect(cloudWiring({ testLogin: true })).toEqual({ root: "test", peerKey: "data_dir" });

@@ -182,7 +182,7 @@ export interface ServerOptions {
   readonly peerTimers?: boolean;
   /** External agents' listener (spec 07.5): loopback or a private-network address only; absent means none runs. */
   readonly external?: { readonly host: string; readonly port: number };
-  /** Whether agents may have a browser (B2). Defaults to BROWSER_AVAILABLE in browser-flag.ts; only tests pass true. */
+  /** Whether agents may have a browser (B2). Defaults to BROWSER_AVAILABLE in browser-flag.ts (on); tests pass it to turn it off or on. */
   readonly browserAvailable?: boolean;
   /** D62: at most this many browser sidecars at once (default 10; free memory may allow fewer). */
   readonly browserMax?: number;
