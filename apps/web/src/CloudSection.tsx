@@ -57,6 +57,13 @@ function NameField({ value, onChange, disabled, testId }: { value: string; onCha
   );
 }
 
+/** "This Orcie's key begins with UTJt sqwK", in groups of four so it is easy to compare with the cloud's approve page. */
+function KeyLine({ prefix, testId }: { prefix: string | undefined; testId: string }) {
+  if (!prefix) return null;
+  const groups = prefix.match(/.{1,4}/g)?.join(" ") ?? prefix;
+  return <p className="admin-sub" data-testid={testId}>This Orcie's key begins with <code className="cloud-key">{groups}</code>. Approve only if the cloud's page shows the same.</p>;
+}
+
 function tunnelText(s: CloudStatus): string {
   if (s.tunnel === "on") return "Reachable at this address from anywhere.";
   if (s.tunnel === "error") return `Not reachable right now${s.tunnelError ? `: ${s.tunnelError}` : ""}. Orcie keeps trying.`;
@@ -133,6 +140,7 @@ export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 
             <div data-testid="cloud-name-waiting">
               <p>Almost there: approve the name <code>{s.pendingName ?? name}</code> at the Automapal cloud. This page updates by itself.</p>
               {s.nameApproveUrl ? <p><a className="google-signin" data-testid="cloud-name-approve" href={s.nameApproveUrl} target="_blank" rel="noopener noreferrer">Approve the name</a></p> : null}
+              <KeyLine prefix={s.keyPrefix} testId="cloud-name-key" />
             </div>
           ) : (
             <div data-testid="cloud-name-pick">
@@ -147,6 +155,7 @@ export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 
         <div data-testid="cloud-waiting">
           <p>Almost there: approve this Orcie at the Automapal cloud. Sign in with Google there, then approve. This page updates by itself.</p>
           <p><a className="google-signin" data-testid="cloud-approve" href={s.approveUrl} target="_blank" rel="noopener noreferrer">Approve at the Automapal cloud</a></p>
+          <KeyLine prefix={s.keyPrefix} testId="cloud-key" />
           <p className="admin-sub">The approval expires after 10 minutes. Then start again here.{name ? <> The name <code>{name}</code> is claimed right after.</> : null}</p>
         </div>
       ) : (

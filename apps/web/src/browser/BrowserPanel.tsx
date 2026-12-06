@@ -21,6 +21,9 @@ export interface BrowserPanelProps {
   liveDeps?: LiveDeps;
   /** Quiet time before an idle session collapses (two of the server's ~2 s checks). */
   quietMs?: number;
+  /** The slow pace while the browser is down or busy, and the normal screenshot pace; tests run them fast on real timers. */
+  downRetryMs?: number;
+  shotEveryMs?: number;
 }
 
 /** Where the floating view sits: px from the viewport's right and bottom edges, and its width on a desktop (the owner can
@@ -83,7 +86,7 @@ function downOf(e: unknown): "off" | "down" | "busy" | undefined {
 /** How often a panel whose browser is down tries again. */
 export const DOWN_RETRY_MS = 15_000;
 
-export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk, onSetUpTwoFactor, onClose, onSignedOut, liveDeps = defaultLiveDeps, quietMs = 4_000 }: BrowserPanelProps) {
+export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk, onSetUpTwoFactor, onClose, onSignedOut, liveDeps = defaultLiveDeps, quietMs = 4_000, downRetryMs = DOWN_RETRY_MS, shotEveryMs = BROWSER_LIMITS.screenshotEveryMs }: BrowserPanelProps) {
   const [view, setView] = useState<BrowserView | undefined>();
   const [live, setLive] = useState<LiveStatus>({ kind: "connecting" });
   const [attempt, setAttempt] = useState(0); // bump to reconnect
@@ -146,17 +149,17 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
   useEffect(() => {
     if (!shots) return;
     // While the browser is down, ask less often (QA on e556a9e); the next good answer brings the normal pace back.
-    const t = setInterval(() => setShotN((n) => n + 1), down ? DOWN_RETRY_MS : BROWSER_LIMITS.screenshotEveryMs);
+    const t = setInterval(() => setShotN((n) => n + 1), down ? downRetryMs : shotEveryMs);
     return () => clearInterval(t);
-  }, [shots, down]);
+  }, [shots, down, downRetryMs, shotEveryMs]);
 
   // Down with no screenshot poll running (the live view never fell back to screenshots): ask for the view again at the
   // slow pace, so a browser restarted from elsewhere is noticed without a reload (QA on de07d32).
   useEffect(() => {
     if ((down !== "down" && down !== "busy") || shots) return;
-    const t = setInterval(() => setCheck((n) => n + 1), DOWN_RETRY_MS);
+    const t = setInterval(() => setCheck((n) => n + 1), downRetryMs);
     return () => clearInterval(t);
-  }, [down, shots]);
+  }, [down, shots, downRetryMs]);
 
   // An idle session collapses to "Browser session ended" after two quiet checks, never while the owner holds control.
   const idle = state !== undefined && !state.active && !owner && !state.helpPending;

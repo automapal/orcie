@@ -129,6 +129,21 @@ describe("Settings: Automapal cloud", () => {
     expect((await answer({ nameState: "weird", nameApproveUrl: "javascript:alert(1)" })).nameApproveUrl).toBeUndefined();
   });
 
+  it("the approve steps show the start of this Orcie's key in groups of four, to compare with the cloud's page", async () => {
+    const api = fake([
+      { offered: true, registered: false, signInReady: false, keyPrefix: "UTJtsqwK" },
+      { offered: true, registered: false, signInReady: false, keyPrefix: "UTJtsqwK", approveUrl: APPROVE },
+    ]);
+    render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={0} />);
+    await typeName();
+    fireEvent.click(await screen.findByTestId("cloud-connect"));
+    expect(await screen.findByTestId("cloud-key")).toHaveTextContent("This Orcie's key begins with UTJt sqwK. Approve only if the cloud's page shows the same.");
+    const { Api } = await import("../src/api");
+    const answer = async (keyPrefix: unknown) => { const a = new Api(); (a as unknown as { call: () => Promise<unknown> }).call = async () => ({ offered: true, keyPrefix }); return (await a.cloudStatus()).keyPrefix; };
+    expect(await answer("UTJtsqwKAbCd-_12")).toBe("UTJtsqwKAbCd-_12");
+    for (const bad of ["UTJtsqw", "UTJtsqwKA", "UTJt sqwK", "<b>xx</b>", 5]) expect(await answer(bad)).toBeUndefined();
+  });
+
   it("approve links only ever point at the Automapal cloud's own host", async () => {
     const { cloudUrl } = await import("../src/api");
     expect(cloudUrl(APPROVE)).toBe(APPROVE);
