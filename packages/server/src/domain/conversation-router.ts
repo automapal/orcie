@@ -23,6 +23,8 @@ const BATCH = 50;
 export interface RouterDeps {
   /** L2.4: the people who can read a conversation (the owner and every approved member or viewer granted its room), for the roster block. */
   readonly roster?: (conversationId: string) => readonly RosterEntry[];
+  /** L2.4: tokens a turn used, charged to the member whose message started it (the newest member message in the batch). */
+  readonly memberCharge?: (personId: string, tokens: number) => void;
   /** D37: the egress rules after a vault get, asked before every tool call. Absent: no vault, nothing to decide. */
   egress?: VaultEgress | undefined;
   store: Store; delivery: DeliveryStore; memory: MemoryStore; sessions: SessionStore; providers: ProviderRegistry; clock: Clock;
@@ -310,12 +312,14 @@ export function createRouter(d: RouterDeps): Router {
       // A batch is charged once (lead, G4): what earlier attempts charged is on the row, and a retry adds only what goes beyond it.
       const priorT = retry?.chargedTokens ?? 0, priorA = retry?.chargedActions ?? 0;
       let ownT = 0, ownA = 0, paidT = 0, paidA = 0;
+      const starter = [...unseen].reverse().find((m) => m.senderRole === "member")?.senderId;
       const charge = (tokens: number, actions: number) => {
         ownT += tokens; ownA += actions;
         const wantT = Math.max(0, ownT - priorT), wantA = Math.max(0, ownA - priorA);
         const dt = wantT - paidT, da = wantA - paidA;
         paidT = wantT; paidA = wantA;
         if (dt > 0 || da > 0) d.control?.addUsage(agentId, day, dt, da);
+        if (dt > 0 && starter) d.memberCharge?.(starter, dt);
         d.turns?.update(turnKey, { chargedTokens: Math.max(priorT, ownT), chargedActions: Math.max(priorA, ownA) });
       };
       const cancelForActions = () => { if (!abort.signal.aborted) { abort.abort(); limitNotice(agentId, "actions"); } };
