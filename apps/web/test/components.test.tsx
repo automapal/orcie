@@ -41,9 +41,20 @@ describe("MessagePane", () => {
     expect(el.querySelector("img")).toBeNull();
     expect(el.textContent!.length).toBeGreaterThan(5);
   });
-  it("shows a generic fixed text for a notice code it does not know", () => {
-    render(<MessagePane conversationId="r" messages={[msg(1, { senderRole: "system", noticeCode: "brand-new-code" as never, text: "server text" })]} isOwner />);
+  it("a member gets a generic fixed text for a notice code it does not know", () => {
+    render(<MessagePane conversationId="r" messages={[msg(1, { senderRole: "system", noticeCode: "brand-new-code" as never, text: "server text" })]} isOwner={false} />);
     expect(screen.getByTestId("message")).not.toHaveTextContent("server text");
+    expect(screen.getByTestId("message")).toHaveTextContent("A system notice.");
+  });
+  it("the owner reads the server's own words in a system message, as plain text (a reminder, a failed turn's reason)", () => {
+    const { rerender } = render(<MessagePane conversationId="r" messages={[msg(1, { senderRole: "system", text: "Reminder: <b>check</b> the build" })]} isOwner />);
+    const el = screen.getByTestId("message");
+    expect(el).toHaveTextContent("Reminder: <b>check</b> the build");
+    expect(el.querySelector("b")).toBeNull();
+    rerender(<MessagePane conversationId="r" messages={[msg(1, { senderRole: "system", noticeCode: "agent-failed", text: "open1 could not answer: the model is not supported." })]} isOwner />);
+    expect(screen.getByTestId("message")).toHaveTextContent("open1 could not answer: the model is not supported.");
+    rerender(<MessagePane conversationId="r" messages={[msg(1, { senderRole: "system", noticeCode: "agent-failed", text: "  " })]} isOwner />);
+    expect(screen.getByTestId("message")).toHaveTextContent("An agent could not finish its turn.");
   });
   it("shows the tainted marker and work log only to the owner", () => {
     const m = msg(1, { tainted: true, workLog: [{ kind: "tool", tool: "read", text: "secret step" }] });
