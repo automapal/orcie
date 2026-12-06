@@ -44,7 +44,7 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
     },
     unseen(a, c, limit) {
       const pos = this.position(a, c);
-      return (q("SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted FROM messages WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND (sender_role != 'system' OR sender_id = 'reminder') ORDER BY seq LIMIT ?")
+      return (q("SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted FROM messages WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND (sender_role != 'system' OR sender_id IN ('reminder','wake')) ORDER BY seq LIMIT ?")
         .all(workspaceId, c, pos, a, Math.max(1, limit)) as M[]).map(view);
     },
     trailingAgentRun(c) {
@@ -52,6 +52,16 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
       let n = 0;
       for (const r of rows) { if (r.sender_role !== "agent") break; n++; }
       return n;
+    },
+    wakeStats(c, agentId, dayStart) {
+      const rows = q("SELECT sender_id, sender_role, created_at, tainted FROM messages WHERE workspace_id=? AND conversation_id=? ORDER BY seq DESC LIMIT 200").all(workspaceId, c) as Array<{ sender_id: string; sender_role: string; created_at: string; tainted: number }>;
+      let sinceOwner = 0, today = 0, ownerSeen = false, lastAgentTainted = false, agentSeen = false;
+      for (const r of rows) {
+        if (r.sender_role === "owner") ownerSeen = true;
+        if (r.sender_id === "wake") { if (!ownerSeen) sinceOwner++; if (r.created_at >= dayStart) today++; }
+        if (!agentSeen && r.sender_id === agentId) { agentSeen = true; lastAgentTainted = r.tainted === 1; }
+      }
+      return { sinceOwner, today, lastAt: rows[0]?.created_at, lastAgentTainted };
     },
     noticesSinceLastPost(c) {
       const rows = q("SELECT sender_role, text FROM messages WHERE workspace_id=? AND conversation_id=? ORDER BY seq DESC LIMIT 50").all(workspaceId, c) as Array<{ sender_role: string; text: string }>;

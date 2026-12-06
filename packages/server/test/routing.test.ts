@@ -1253,3 +1253,61 @@ describe("a turn never ends silently in the owner DM (OpenAI agent bug)", () => 
     expect(system(oz.dmId)).toEqual([]);
   });
 });
+
+describe("idle wake (QA rules 1-5)", () => {
+  const dm = (a: { dmId: string }) => a.dmId;
+  const wakes = (cid: string) => (store.messages(cid, {}) ?? []).filter((m) => m.senderId === "wake");
+  it("a clean owner-DM reply that says work is still running wakes the agent after the delay, audited, and not before", async () => {
+    const { ada } = world();
+    script = () => "The build is still running; I will report when it is done.";
+    owner(dm(ada), "run the build"); await router.idle();
+    expect(calls).toHaveLength(1);
+    router.tick(); await router.idle();
+    expect(wakes(dm(ada))).toHaveLength(0); // too early
+    n += 700; script = () => "NO_REPLY";
+    router.tick(); await router.idle();
+    expect(wakes(dm(ada))).toHaveLength(1);
+    expect(calls).toHaveLength(2);
+    expect(audit.recent(50).some((e) => e.kind === "agent.wake" && e.detail === "still_running")).toBe(true);
+    // The wake is a system line: it is not an owner message, so it opens no owner-only turn.
+    expect(calls[1]!.prompt).toContain("Wake-up");
+  });
+
+  it("at most 3 wakes in a row without an owner message; an owner message starts the count again", async () => {
+    const { ada } = world();
+    script = () => "Still running, will report when done.";
+    owner(dm(ada), "go"); await router.idle();
+    for (let i = 0; i < 6; i++) { n += 700; router.tick(); await router.idle(); }
+    expect(wakes(dm(ada))).toHaveLength(3);
+    owner(dm(ada), "any news?"); await router.idle();
+    for (let i = 0; i < 6; i++) { n += 700; router.tick(); await router.idle(); }
+    expect(wakes(dm(ada))).toHaveLength(6);
+  });
+
+  it("rule 2: a turn that was tainted mid-turn (a web page) never schedules a wake", async () => {
+    const { ada } = world();
+    script = () => ({ text: "Still running, will report when done.", tools: [], web: [["WebFetch", "example.org"]] });
+    owner(dm(ada), "look it up"); await router.idle();
+    n += 700; router.tick(); await router.idle();
+    expect(wakes(dm(ada))).toHaveLength(0);
+  });
+
+  it("rule 3: a held agent is not woken", async () => {
+    const { ada } = world();
+    script = () => "Still running, will report when done.";
+    owner(dm(ada), "go"); await router.idle();
+    router.hold(ada.id);
+    n += 700; router.tick(); await router.idle();
+    expect(wakes(dm(ada))).toHaveLength(0);
+  });
+
+  it("a real owner message before the delay cancels the pending wake", async () => {
+    const { ada } = world();
+    script = () => "Still running, will report when done.";
+    owner(dm(ada), "go"); await router.idle();
+    script = () => "Got it.";
+    owner(dm(ada), "never mind"); await router.idle();
+    n += 700; router.tick(); await router.idle();
+    expect(wakes(dm(ada))).toHaveLength(0);
+  });
+});
