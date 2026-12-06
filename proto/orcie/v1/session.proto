@@ -25,6 +25,10 @@ message SessionBody {
   // Which optional route groups this server serves. The page calls a group's routes only when its flag
   // is true; until then those routes answer 501. Absent means every flag is false (older servers).
   SessionFeatures features = 9;
+  // True when this request came through the public address (relay), set by the server from how the
+  // request arrived, never from a client header. Absent means false. The page uses it for display only
+  // (a lighter live browser stream); cookies, 2FA and session host binding are decided on the server.
+  bool public_address = 10;
 }
 
 // Route groups that land after the first release. Each flag turns true in the change that serves it.

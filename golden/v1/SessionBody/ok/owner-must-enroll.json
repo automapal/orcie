@@ -6,5 +6,6 @@
   "csrfToken": "c_0123456789abcdef",
   "secondFactorRequired": true,
   "secondFactorEnrolled": false,
-  "personState": "approved"
+  "personState": "approved",
+  "publicAddress": false
 }

@@ -1,15 +1,21 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { SignedOutError, type Api } from "./api";
-import { App, type AppProps } from "./App";
+import type { AppProps } from "./App";
 import { EnrollScreen, VerifyScreen } from "./TwoFactor";
-import { takeSigninOutcome, WaitingScreen } from "./SignedOut";
+import { SignedOut, takeSigninOutcome, WaitingScreen } from "./SignedOut";
+
+// Bundle ruling (2026-12-06): the sign-in screens are the small first download; the app itself loads only once there is a
+// session, so a signed-out phone on the public address does not fetch it at all.
+const App = lazy(() => import("./App").then((m) => ({ default: m.App })));
+const loading = <main className="loading"><p>Loading…</p></main>;
 
 type Screen =
   | { kind: "loading" }
   | { kind: "app"; enrolled: boolean; recoveryCodesLeft?: number | undefined; canEnroll?: boolean }
   | { kind: "verify" }
   | { kind: "enroll"; required: boolean }
-  | { kind: "waiting" };
+  | { kind: "waiting" }
+  | { kind: "signedOut" };
 
 /**
  * Decides between the 2FA screens and the app from GET /api/session (spec 04 section 2). A 403 `2fa_required` anywhere makes
@@ -39,9 +45,8 @@ export function Root(props: AppProps) {
       api.twoFactorStatus().then((t) => setScreen((cur) => (cur.kind === "app"
         ? { ...cur, canEnroll: true, ...(cur.enrolled ? { recoveryCodesLeft: t.recoveryCodesLeft } : {}) } : cur))).catch(() => undefined);
     } catch (e) {
-      // Signed out (or the server is down): the app shows its own signed-out screen.
-      setScreen({ kind: "app", enrolled: false });
-      if (!(e instanceof SignedOutError)) return;
+      // Signed out: the sign-in screen, without loading the app. The server down (or another error): the app, which retries.
+      setScreen(e instanceof SignedOutError ? { kind: "signedOut" } : { kind: "app", enrolled: false });
     }
   }, [api]);
 
@@ -49,15 +54,16 @@ export function Root(props: AppProps) {
   useEffect(() => api.onSecondFactorRequired(() => { void check(); }), [api, check]);
 
   const restart = () => { setGeneration((g) => g + 1); void check(); };
-  const toApp = () => setScreen({ kind: "app", enrolled: false });
+  const toSignedOut = () => setScreen({ kind: "signedOut" });
 
   switch (screen.kind) {
-    case "loading": return <main className="loading"><p>Loading…</p></main>;
-    case "waiting": return <WaitingScreen onRecheck={() => void check()} onSignOut={() => { api.logout().catch(() => undefined).finally(() => { setGeneration((g) => g + 1); setScreen({ kind: "app", enrolled: false }); }); }} />;
-    case "verify": return <VerifyScreen api={api} onPassed={restart} onSignedOut={toApp} />;
-    case "enroll": return <EnrollScreen api={api} required={screen.required} onDone={restart} onCancel={() => void check()} onSignedOut={toApp} />;
+    case "loading": return loading;
+    case "signedOut": return <SignedOut api={api} outcome={outcome} />;
+    case "waiting": return <WaitingScreen onRecheck={() => void check()} onSignOut={() => { api.logout().catch(() => undefined).finally(() => { setGeneration((g) => g + 1); setScreen({ kind: "signedOut" }); }); }} />;
+    case "verify": return <VerifyScreen api={api} onPassed={restart} onSignedOut={toSignedOut} />;
+    case "enroll": return <EnrollScreen api={api} required={screen.required} onDone={restart} onCancel={() => void check()} onSignedOut={toSignedOut} />;
     case "app":
-      return <App key={generation} {...props} isOwner={owner} signinOutcome={outcome} twoFactor={{ enrolled: screen.enrolled, recoveryCodesLeft: screen.recoveryCodesLeft }}
-        onSetUpTwoFactor={screen.enrolled || !screen.canEnroll ? undefined : () => setScreen({ kind: "enroll", required: false })} onTwoFactorDone={restart} />;
+      return <Suspense fallback={loading}><App key={generation} {...props} isOwner={owner} signinOutcome={outcome} twoFactor={{ enrolled: screen.enrolled, recoveryCodesLeft: screen.recoveryCodesLeft }}
+        onSetUpTwoFactor={screen.enrolled || !screen.canEnroll ? undefined : () => setScreen({ kind: "enroll", required: false })} onTwoFactorDone={restart} /></Suspense>;
   }
 }

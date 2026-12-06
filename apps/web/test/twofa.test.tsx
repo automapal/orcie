@@ -169,6 +169,13 @@ describe("Root", () => {
     expect(await screen.findByTestId("recovery-low")).toHaveTextContent("Only 2 recovery codes left");
     expect(screen.queryByTestId("twofa-setup")).toBeNull();
   });
+  it("signed out: shows the sign-in screen itself, without loading the app (bundle ruling)", async () => {
+    const f = routedFetch({ "GET /api/session": () => json({ error: "unauthenticated" }, 401), "GET /api/auth/methods": () => json({ google: false }) });
+    render(<Root api={new Api({ fetch: f as unknown as typeof fetch })} EventSourceImpl={ES as never} pollMs={0} />);
+    expect(await screen.findByTestId("signed-out")).toBeInTheDocument();
+    const called = f.mock.calls.map(([u, i]) => `${(i as RequestInit | undefined)?.method ?? "GET"} ${String(u)}`);
+    expect(called.some((c) => c.includes("/api/conversations"))).toBe(false);
+  });
   it("shows enrolment when required and not enrolled", async () => {
     const f = routedFetch({ "GET /api/session": () => json(sess({ secondFactorRequired: true, secondFactorEnrolled: false, secondFactorPassed: false })) });
     render(<Root api={new Api({ fetch: f as unknown as typeof fetch })} EventSourceImpl={ES as never} pollMs={0} />);
