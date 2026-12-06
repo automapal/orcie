@@ -47,6 +47,8 @@ Routes, all owner-only, 2FA session and CSRF, writes audited as `peer.share` and
 
 Asker route: `GET /api/peers/:id/agents` → `{agents: [{ref, name, role}], stale: boolean}`. It asks the peer live with `agents.list` (cached for `listCacheMs` = 30 s by the injected clock; `stale: true` and the last copy when the peer is offline). 409 `peer_not_active` for a peer that isn't active. This is the list C4 §8 uses.
 
+**Ruled (lead, 2026-12-06):** Q1 is read as written and Q2 is allowed. The ref is random, never derived from the internal agent id, and changes on every re-share. The exact key set `{ref, name, role}` is pinned in two places: on the `agents.listed` frame this side sends, and on `GET /api/peers/:id/agents`, which returns what this side received.
+**Change to C4 §8:** `POST /api/conversations/:id/remote-members` takes `{peerId, ref}` instead of `{peerId, agentId}`, and `DELETE .../remote-members/:peerId/:ref` likewise. C4 stores the ref; when an unshare fires `shared.removed(peerId, ref)` (§ 8) it drops that member.
 **Q1: which list is this route?** C4 §8 calls it "C3's shared list" for picking a remote agent, which is what the peer shared *with us*. QA's check 7 words it as the agents shared *with that peer*. The design reads it as the former (what C4 needs) and uses `shared-agents` for the owner's own outbound list. If QA meant the latter, only the route name changes. Default: as written.
 **Q2: the `ref`.** "Name and role only" can't address an agent, so the design adds an opaque ref (random 128-bit, new on each re-share so an old ref never works again). It reveals nothing about the owner's ids. Default: ref included.
 
@@ -62,7 +64,7 @@ Asker route: `GET /api/peers/:id/agents` → `{agents: [{ref, name, role}], stal
 - **Unshare:** `DELETE` removes the share row, then, in this order, in one synchronous step: marks the ref dead for new frames, cancels every running `peer` turn for (peer, agent) so it sends no reply, sends `agents.changed`, audits `peer.unshare`. A frame arriving after the row is gone gets `not_shared`.
 - **Cut pairing:** the existing cut ends the session; C3 also deletes that peer's shares and cancels its running peer turns. A frame from a cut peer never reaches a handler (`onSessionFrame` already destroys the socket for a cut row).
 - **Every frame, not only the first:** the checks in § 7 step 2 run on each `agent.dm`; and step 4 re-checks at send time, so there is no window where a long turn answers after the share is gone.
-- C4 hook: unsharing also fires a `shared.removed(peerId, agentId)` event so C4 can remove the agent from rooms (C4 §5).
+- C4 hook: unsharing also fires a `shared.removed(peerId, ref)` (owner side) and, on the asker side, an `agents.changed` refetch that drops refs no longer listed event so C4 can remove the agent from rooms (C4 §5).
 
 ## 9. Limits
 `SHARED_AGENT_LIMITS` in `@orcie/contract`:
@@ -109,8 +111,8 @@ In `packages/server/test/shared-agents.test.ts`, one body of tests run over a di
 ## 15. Open questions, collected
 | Q | Question | Default used here |
 |---|---|---|
-| Q1 | Which list does `GET /api/peers/:id/agents` return? | What the peer shared with us; own outbound list at `/shared-agents` |
-| Q2 | Is an opaque `ref` allowed beside "name and role"? | Yes, new on each re-share |
+| Q1 | Which list does `GET /api/peers/:id/agents` return? | Ruled: what the peer shared with us; own outbound list at `/shared-agents` |
+| Q2 | Is an opaque `ref` allowed beside "name and role"? | Ruled: yes, random, new on each re-share |
 | Q3 | Queue frames while the peer is offline? | No (C4 adds its own for rooms) |
 | Q4 | Per-peer DM rate | 20 a minute |
 | Q5 | Cut the link on repeated abuse? | No, audit only |
