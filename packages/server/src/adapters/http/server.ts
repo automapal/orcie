@@ -31,6 +31,7 @@ import { parsePostBody } from "../../domain/messages.js";
 import { sanitizeDisplayName } from "../../domain/display-name.js";
 import type { RosterEntry } from "../../domain/turns.js";
 import { createFileTools } from "../../domain/file-tools.js";
+import { createHirePlans } from "../../domain/hire-plan.js";
 import { cleanFileName, contentDisposition, detectType, isInlineImage, UNATTACHED_TTL_MS, UPLOAD_DRAIN_BYTES, UPLOAD_DRAIN_MS, uploadBudget } from "../../domain/files.js";
 import { openFileDisk } from "../file-disk.js";
 import { SEARCH_LIMITS, FILE_LIMITS, FILE_NAME_HEADER, fileUrl, type UploadedFile, DISK_HEADROOM_GB } from "@orcie/contract";
@@ -516,7 +517,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     || ((opts.containers?.canRun?.(providerId) ?? true) && (await providers.resolve(providerId).catch(() => ({ ok: false as const }))).ok);
   /** Ids a hire may name: every shipped provider (set up or not: the sign-in check refuses it) and every registered one. */
   const hireableProviderIds = () => [...new Set([...Object.keys(PROVIDERS), ...providers.ids()])];
+  const hirePlans = createHirePlans((plan) => store.publishEvent({ type: "hire_plan", plan }));
   const hiring = createHiring({
+    plans: hirePlans,
     store, providerIds: hireableProviderIds, signedIn: providerSignedIn, host: hostSize, audit, clock, ...(opts.hireCaps ? { caps: opts.hireCaps } : {}),
     started: (id) => {
       if (!opts.containers) return;
@@ -630,7 +633,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     post: (agentId, cid, text, tainted, fileId) => router.post(agentId, cid, text, tainted, [fileId]),
   });
   const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring, reminders, browserHelp, requestTools, vaultTools,
-    agentPairResolver(store, EXTERNAL_PROVIDER), fileTools);
+    agentPairResolver(store, EXTERNAL_PROVIDER), fileTools, (agentId, minutes) => router.stillWorking(agentId, minutes));
   // An agent as the API shows it: its live status from the router and the time of its last reply.
   /** D58(d), D62: the agent's browser as the page shows it (contract AgentBrowserStatus). */
   const browserStatusOf = (a: AgentRow): AgentBrowserStatus | undefined => {
@@ -1559,6 +1562,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (r.status === "created" && !isOwner) people.addUsage(me.id, utcDay(clock.now()), 1, 0);
           if (r.status === "created" && !isOwner) audit.record({ kind: "member.posted", detail: `${me.id} in ${id}` }, clock.now());
           return send(res, r.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), r.message), ...(r.thread ? { thread: r.thread } : {}) });
+        }
+        case "GET /api/conversations/:id/hire-plan": {
+          const p = hirePlans.latest(id!);
+          return p ? send(res, 200, p) : notFound(res);
         }
         case "GET /api/conversations/:id/threads/:seq": {
           const seq = Number(hit.params["seq"]);

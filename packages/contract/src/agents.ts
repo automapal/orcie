@@ -263,3 +263,28 @@ export type ProfileRefusal = { readonly code: "profile_too_long"; readonly field
  *                  next successful start, then back to stopped (QA): it is not a lasting state.
  */
 export type AgentBrowserStatus = "off" | "stopped" | "running" | "wrong_profile" | "start_failed" | "no_capacity";
+
+/**
+ * HR's proposed plan for a hire (the onboarding window, legacy parity). HR fills it with the propose_plan tool while it talks
+ * with the owner; the page puts it in the editable plan beside HR's chat. It hires nothing: the owner edits it and sends it to
+ * HR as today. Every field is optional plain text within HIRE_PLAN_LIMITS; `size` is one of the three presets.
+ */
+export interface HirePlan {
+  readonly name?: string; readonly role?: string; readonly purpose?: string; readonly team?: string;
+  /** The name of the agent it reports to; "" or left out for the owner. */
+  readonly reportsTo?: string;
+  readonly size?: "small" | "standard" | "large";
+  readonly providerId?: string; readonly model?: string;
+  readonly skills?: string; readonly startingMemory?: string; readonly notes?: string;
+}
+export const HIRE_PLAN_LIMITS = {
+  name: 40, role: PROFILE_LIMITS.role, purpose: ORG_LIMITS.responsibilities, team: ORG_LIMITS.team, reportsTo: 40,
+  providerId: 40, model: 80, skills: PROFILE_LIMITS.skills, startingMemory: PROFILE_LIMITS.startingMemory, notes: 1000,
+} as const;
+export const HIRE_PLAN_SIZES = ["small", "standard", "large"] as const;
+/**
+ * GET /api/conversations/:id/hire-plan (owner): the latest plan HR proposed in its DM `:id`, or 404 when there is none (or the
+ * conversation isn't HR's DM). Also sent live as the owner-only `hire_plan` event. `tainted`: HR wrote it while handling
+ * untrusted input, so the page can say so. Kept in memory: a restart clears it.
+ */
+export interface HirePlanView { readonly conversationId: string; readonly agentId: string; readonly plan: HirePlan; readonly at: string; readonly tainted: boolean }
