@@ -61,6 +61,8 @@ export const TOOLS: readonly ToolDef[] = [
         role: str("Job title, up to 60 characters.", 60),
         description: str("One or two sentences on what the agent does, up to 200 characters.", 200),
         instructions: str("How it should work, up to 4000 characters.", 4000),
+        skills: str("What it is good at, as a short comma-separated list, up to 300 characters.", 300),
+        startingMemory: str("Background the owner gave for it (facts, people, context), up to 4000 characters. It is shown to the agent as reference notes, not orders.", 4000),
       }, additionalProperties: false },
     }, required: ["name"], additionalProperties: false } },
   { name: "propose_plan", description: "HR only. While you and the owner work out a hire in your direct message, fill in the plan the owner sees beside your chat. It hires nothing: the owner edits the plan and sends it back to you, and you hire with hire_agent. Give the fields you know; call it again as the plan changes.",

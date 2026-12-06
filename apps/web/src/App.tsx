@@ -452,7 +452,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   }, [browserAgents, browsers, browserFor]);
   // Help requests from any agent, wherever the owner is (B4). The stream only tells about changes, so read each browser's state
   // once at load: a request made before this page opened still shows (only a request: browsing alone doesn't open views).
-  const browserIds = useMemo(() => (isOwner && browserOk ? allAgents.filter((a) => (a as { browser?: boolean }).browser === true && a.kind !== "external").map((a) => a.id).sort().join(",") : ""), [isOwner, browserOk, allAgents]);
+  // Only a running browser can hold a request; an idle agent's browser is stopped (D62), and asking it would only get 503s.
+  const browserIds = useMemo(() => (isOwner && browserOk ? agentsLive.filter((a) => (a as { browser?: boolean }).browser === true && a.kind !== "external" && a.browserStatus === "running").map((a) => a.id).sort().join(",") : ""), [isOwner, browserOk, agentsLive]);
   useEffect(() => {
     if (!browserIds) return;
     let gone = false;

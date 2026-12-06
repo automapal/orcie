@@ -1,7 +1,7 @@
 // D63: the agent's side of fetch_file and share_file. QA's cases: a linked folder in the middle of the path, a files/ folder
 // swapped for a link, a link where the file goes, and a shared path that leads out of the agent's storage.
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +14,8 @@ const ID = "f_abcdefghijklmnopqrstuv";
 const TOKEN = "t".repeat(32);
 let dir = "";
 let server: ReturnType<typeof createAgentService> | undefined;
-const fresh = () => { dir = mkdtempSync(join(tmpdir(), "orcie-files-")); return dir; };
+// realpath: on macOS tmpdir() is behind the /var -> /private/var symlink, which the files folder check refuses (rightly).
+const fresh = () => { dir = realpathSync(mkdtempSync(join(tmpdir(), "orcie-files-"))); return dir; };
 afterEach(() => { server?.close(); server = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; });
 const read = async (s: NodeJS.ReadableStream) => { const p: Buffer[] = []; for await (const c of s as AsyncIterable<Buffer>) p.push(c); return Buffer.concat(p); };
 
@@ -97,7 +98,10 @@ describe("the service's file routes need the agent token", () => {
     expect(o.status).toBe(200);
     expect(decodeURIComponent(o.headers.get("x-orcie-file-name")!)).toBe(`${ID}-a.txt`);
     expect(await o.text()).toBe("hello");
-    const no = await fetch(`${url}/files/out?path=${encodeURIComponent("/etc/hostname")}`, { headers: auth });
+    // A file that exists outside the agent's storage (/etc/hostname is missing on macOS, which made this a 404).
+    const outside = join(realpathSync(mkdtempSync(join(tmpdir(), "orcie-outside-"))), "secret.txt");
+    writeFileSync(outside, "not yours");
+    const no = await fetch(`${url}/files/out?path=${encodeURIComponent(outside)}`, { headers: auth });
     expect(no.status).toBe(403);
   });
   it("never hands out a file holding the agent token (QA on D63); turn tokens and model keys are checked the same way", async () => {
