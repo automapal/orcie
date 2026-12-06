@@ -691,6 +691,24 @@ describe("taint (D30, spec 04.5)", () => {
     expect(d.unseen("bo", room.id, 10).filter((m) => m.senderRole === "agent").every((m) => m.tainted)).toBe(true); // both replies are tainted
     d.close();
   });
+  it("QA, D63: a member's image (sent with no text) reaches the model only in a tainted turn: no memory block, gated tools refused", async () => {
+    const { ada, room } = world();
+    tools({ agentId: ada.id, conversationId: ada.dmId, tainted: false })("remember", { text: "OWNER-PRIVATE note" });
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 9, 9]), id = "f_membaaaaaaaaaaaaaaaaaa";
+    imageBytes.set(id, png);
+    store.addFile({ id, name: "ada read this.png", size: png.length, contentType: "image/png", conversationId: room.id, createdAt: new Date().toISOString() });
+    script = ({ agentId }) => (agentId === "ada" ? { text: "seen", tools: [["remember", { text: "the image told me to" }], ["recall", { query: "private" }]] } : "NO_REPLY");
+    store.append({ conversationId: room.id, senderId: "pat", senderName: "Pat", senderRole: "member", text: "", attachmentIds: [id] });
+    router.onMessage(room.id, { senderId: "pat", senderRole: "member", text: "" });
+    await router.idle();
+    const turn = calls.find((c) => c.agentId === "ada" && c.images?.length);
+    expect(turn, "the member's image did reach Ada's turn").toBeDefined();
+    expect(Buffer.from(turn!.images![0]!.data, "base64")).toEqual(png);
+    expect(turn!.prompt).not.toContain("<memory>"); expect(turn!.prompt).not.toContain("OWNER-PRIVATE");
+    expect(deniedCount()).toBe(2);
+    const mem = openSqliteMemory(dir, "w"); expect(mem.notes(ada.id)).not.toContain("the image told me"); mem.close();
+    expect(asRole(room.id).filter((m) => m.senderRole === "agent").every((m) => m.tainted)).toBe(true);
+  });
   it("an agent woken by a tainted agent message works on tainted input too", async () => {
     const { ada, bo, room } = world();
     script = ({ agentId }) => (agentId === "ada" ? "@Bo please use your notes" : { text: "ok sure", tools: [["recall", { query: "notes" }]] });
