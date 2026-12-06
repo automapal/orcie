@@ -1,0 +1,46 @@
+// C1 owner lookup, relay to cloud (cloud-connect.md, "Owner lookup"): GET {cloud}/api/v1/names/{name}, signed by the relay's
+// own key over `orcie-c1-lookup\n{name}\n{iat}`. An answer is kept at most 60 s; if the cloud errors or can't be reached, the
+// answer is "unreachable" and nothing stale is ever used.
+import type { KeyObject } from "node:crypto";
+import { lookupMessage, rawKey, signWith } from "./proof.js";
+
+export interface NameRecord { readonly name: string; readonly instanceId: string; readonly publicKey: KeyObject; readonly revoked: boolean }
+export type Lookup = { kind: "ok"; rec: NameRecord } | { kind: "unknown" } | { kind: "unreachable" };
+export interface Lookups { get(name: string): Promise<Lookup>; forget(name: string): void }
+
+export const LOOKUP_TTL_MS = 60_000;
+
+export function createLookups(o: { cloud: string; key: KeyObject; fetch?: typeof fetch; nowMs?: () => number; ttlMs?: number }): Lookups {
+  const doFetch = o.fetch ?? fetch;
+  const now = o.nowMs ?? Date.now;
+  const cache = new Map<string, { at: number; v: Lookup }>();
+  const base = o.cloud.replace(/\/+$/, "");
+  const ask = async (name: string): Promise<Lookup> => {
+    const iat = Math.floor(now() / 1000);
+    let r: Response;
+    try {
+      r = await doFetch(`${base}/api/v1/names/${encodeURIComponent(name)}`, { redirect: "manual", signal: AbortSignal.timeout(5_000),
+        headers: { accept: "application/json", "orcie-relay-iat": String(iat), "orcie-relay-signature": signWith(o.key, lookupMessage(name, iat)) } });
+    } catch { return { kind: "unreachable" }; }
+    if (r.status === 404) { await r.body?.cancel().catch(() => undefined); return { kind: "unknown" }; }
+    if (r.status !== 200) { await r.body?.cancel().catch(() => undefined); return { kind: "unreachable" }; }
+    let j: Record<string, unknown>;
+    try { j = await r.json() as Record<string, unknown>; } catch { return { kind: "unreachable" }; }
+    const key = rawKey(j["public_key"]);
+    if (j["name"] !== name || typeof j["instance_id"] !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(j["instance_id"]) || !key || typeof j["revoked"] !== "boolean") return { kind: "unreachable" };
+    // revoked is treated as 404 (cloud-connect.md): no new routes, and an open tunnel for the name is closed.
+    if (j["revoked"]) return { kind: "unknown" };
+    return { kind: "ok", rec: { name, instanceId: j["instance_id"], publicKey: key, revoked: false } };
+  };
+  return {
+    async get(name) {
+      const c = cache.get(name);
+      if (c && now() - c.at < (o.ttlMs ?? LOOKUP_TTL_MS)) return c.v;
+      const v = await ask(name);
+      if (v.kind === "unreachable") cache.delete(name); else cache.set(name, { at: now(), v });
+      if (cache.size > 10_000) for (const [k, x] of cache) if (now() - x.at >= (o.ttlMs ?? LOOKUP_TTL_MS)) cache.delete(k);
+      return v;
+    },
+    forget(name) { cache.delete(name); },
+  };
+}

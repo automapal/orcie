@@ -1,0 +1,226 @@
+// C1 relay end to end on loopback: the real relay, the real tunnel client, a stand-in for the instance's public listener, and
+// a cloud lookup we control. Every refusal in cloud-connect.md's "C1 interface" and the cap's rules for traffic without a session.
+import { generateKeyPairSync, type KeyObject } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, request, type IncomingMessage, type Server } from "node:http";
+import { connect } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { TrafficCap, type CapConfig } from "../src/cap.js";
+import { openTunnel, type TunnelState } from "../src/client.js";
+import type { Lookup, Lookups } from "../src/lookup.js";
+import { createRelay, type Relay } from "../src/relay.js";
+
+const DOMAIN = "orcie.automapal.com";
+const TUNNEL_HOST = "relay.orcie.automapal.com";
+const kp = () => generateKeyPairSync("ed25519");
+const listen = (s: Server) => new Promise<number>((r) => s.listen(0, "127.0.0.1", () => r((s.address() as { port: number }).port)));
+const until = async (f: () => boolean, ms = 3000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error("timed out"); await new Promise((r) => setTimeout(r, 10)); } };
+
+interface Ctx {
+  relay: Relay; port: number; inst: Server; instPort: number; dir: string; cap: TrafficCap;
+  names: Map<string, Lookup>; seen: IncomingMessage[]; states: TunnelState[]; notices: Record<string, unknown>[];
+  key: { publicKey: KeyObject; privateKey: KeyObject }; closers: (() => void)[]; unreachable: boolean;
+}
+let c: Ctx;
+
+async function setup(cfg?: Partial<CapConfig>) {
+  const dir = mkdtempSync(join(tmpdir(), "relay-"));
+  const names = new Map<string, Lookup>();
+  const ctx = { names, unreachable: false } as Ctx;
+  const lookups: Lookups = { get: async (n) => (ctx.unreachable ? { kind: "unreachable" } : names.get(n) ?? { kind: "unknown" }), forget: () => undefined };
+  const cap = new TrafficCap({ file: join(dir, "cap.json"), readIface: () => undefined, cfg: { globalBytes: 900e6, perNameBytes: 300e6, unauthNameBytes: 50e6, unauthPerMinute: 30, unauthResponseBytes: 256 * 1024, ...cfg } });
+  const relay = createRelay({ tunnelHost: TUNNEL_HOST, lookups, cap, domain: DOMAIN, log: () => undefined, recheckMs: 50 });
+  const port = await listen(relay.server);
+  // The instance's public listener: echoes, marks a session when the request carries `cookie: s=1`.
+  const seen: IncomingMessage[] = [];
+  const inst = createServer((req, res) => {
+    seen.push(req);
+    const session = req.headers.cookie === "s=1";
+    const head: Record<string, string> = { "content-type": "text/plain", "x-host": String(req.headers.host), "x-got-auth": String(req.headers["orcie-auth"] ?? "") };
+    if (session) head["orcie-auth"] = "session";
+    if (req.url?.startsWith("/big") || req.url?.startsWith("/assets/")) { res.writeHead(200, head); res.end(Buffer.alloc(400 * 1024, 97)); return; }
+    let body = "";
+    req.on("data", (d) => { body += d; });
+    req.on("end", () => { res.writeHead(200, head); res.end(`${req.method} ${req.url} ${body}`); });
+  });
+  inst.on("upgrade", (req, sock) => {
+    const session = req.headers.cookie === "s=1";
+    if (!session) { sock.end("HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n\r\n"); return; }
+    sock.write("HTTP/1.1 101 Switching Protocols\r\nupgrade: echo\r\nconnection: Upgrade\r\norcie-auth: session\r\n\r\n");
+    sock.on("data", (d) => sock.write(Buffer.concat([Buffer.from("echo:"), d])));
+  });
+  const instPort = await listen(inst);
+  Object.assign(ctx, { relay, port, inst, instPort, dir, cap, seen, states: [], notices: [], key: kp(), closers: [] });
+  c = ctx;
+}
+
+function claim(name: string, publicKey = c.key.publicKey, instanceId = "inst_1") { c.names.set(name, { kind: "ok", rec: { name, instanceId, publicKey, revoked: false } }); }
+function tunnel(name: string, o: { key?: KeyObject; instanceId?: string } = {}) {
+  const t = openTunnel({ relay: `http://127.0.0.1:${c.port}`, tunnelHost: TUNNEL_HOST, name, instanceId: o.instanceId ?? "inst_1", key: o.key ?? c.key.privateKey,
+    target: { host: "127.0.0.1", port: c.instPort }, publicHost: `${name}.${DOMAIN}`, onState: (s) => c.states.push(s), onNotice: (n) => c.notices.push(n) });
+  c.closers.push(t.close);
+  return t;
+}
+async function up(name: string) { claim(name); tunnel(name); await until(() => c.relay.tunnels().includes(name)); }
+
+function get(host: string | undefined, path = "/", o: { method?: string; body?: string; headers?: Record<string, string>; rawHost?: string } = {}) {
+  return new Promise<{ status: number; headers: IncomingMessage["headers"]; body: string; aborted: boolean }>((resolve) => {
+    const headers: Record<string, string> = { ...o.headers };
+    if (host !== undefined) headers["host"] = host;
+    const req = request({ host: "127.0.0.1", port: c.port, path, method: o.method ?? "GET", headers, setHost: false }, (res) => {
+      let body = "";
+      res.setEncoding("latin1");
+      res.on("data", (d) => { body += d; });
+      res.on("end", () => resolve({ status: res.statusCode!, headers: res.headers, body, aborted: false }));
+      res.on("error", () => resolve({ status: res.statusCode!, headers: res.headers, body, aborted: true }));
+      res.on("aborted", () => resolve({ status: res.statusCode!, headers: res.headers, body, aborted: true }));
+    });
+    req.on("error", () => resolve({ status: 0, headers: {}, body: "", aborted: true }));
+    req.end(o.body);
+  });
+}
+
+beforeEach(async () => { await setup(); });
+afterEach(() => { for (const f of c.closers) f(); c.relay.close(); c.inst.close(); c.inst.closeAllConnections(); rmSync(c.dir, { recursive: true, force: true }); });
+
+describe("C1 relay: the tunnel", () => {
+  it("a proven tunnel carries requests; the instance sees its public Host; bodies go both ways; orcie-auth is stripped both ways", async () => {
+    await up("ann");
+    expect(c.states.map((s) => s.kind)).toContain("ready");
+    const r = await get(`ann.${DOMAIN}`, "/x?y=1", { method: "POST", body: "hello", headers: { "orcie-auth": "session", cookie: "s=1" } });
+    expect(r.status).toBe(200);
+    expect(r.body).toBe("POST /x?y=1 hello");
+    expect(r.headers["x-host"]).toBe(`ann.${DOMAIN}`);
+    expect(r.headers["x-got-auth"]).toBe(""); // a visitor can't send the mark to the instance
+    expect(r.headers["orcie-auth"]).toBeUndefined(); // nor see it
+  });
+  it("refuses a tunnel signed with another key, or for another instance id, or for a name the cloud doesn't know", async () => {
+    claim("ann");
+    await tunnel("ann", { key: kp().privateKey }).done;
+    expect(c.states.at(-1)).toEqual({ kind: "refused", why: "bad_proof" });
+    await tunnel("ann", { instanceId: "inst_2" }).done;
+    expect(c.states.at(-1)).toEqual({ kind: "refused", why: "bad_proof" });
+    await tunnel("bob").done;
+    expect(c.states.at(-1)).toEqual({ kind: "refused", why: "name_unknown" });
+    c.unreachable = true;
+    await tunnel("ann").done;
+    expect(c.states.at(-1)).toEqual({ kind: "refused", why: "cloud_unreachable" });
+    expect(c.relay.tunnels()).toEqual([]);
+  });
+  it("only `GET /tunnel` with `Upgrade: orcie-tunnel` on the tunnel host opens a tunnel", async () => {
+    const r = await new Promise<string>((res) => {
+      const s = connect(c.port, "127.0.0.1", () => s.write(`GET /other HTTP/1.1\r\nhost: ${TUNNEL_HOST}\r\nconnection: Upgrade\r\nupgrade: orcie-tunnel\r\n\r\n`));
+      let b = ""; s.on("data", (d) => { b += d; }); s.on("close", () => res(b));
+    });
+    expect(r).toMatch(/^HTTP\/1.1 404/);
+  });
+  it("a second proven tunnel for the name replaces the first, which is told", async () => {
+    await up("ann");
+    const first = c.closers.length;
+    tunnel("ann");
+    await until(() => c.notices.some((n) => n["why"] === "replaced"));
+    expect(c.relay.tunnels()).toEqual(["ann"]);
+    expect((await get(`ann.${DOMAIN}`)).status).toBe(200);
+    expect(first).toBe(1);
+  });
+  it("a name the cloud revokes or gives another key is closed at the next check", async () => {
+    await up("ann");
+    c.names.set("ann", { kind: "unknown" });
+    await until(() => c.relay.tunnels().length === 0 && c.notices.some((n) => n["why"] === "name_changed"));
+  });
+});
+
+describe("C1 relay: routing by Host", () => {
+  it("bad_host for anything but an exact `{name}.orcie.automapal.com`", async () => {
+    await up("ann");
+    for (const h of [undefined, "", `ANN.${DOMAIN}`, `ann.${DOMAIN}.`, `x.ann.${DOMAIN}`, `ann.${DOMAIN}:443`, DOMAIN, `ann.${DOMAIN}.evil.com`, "127.0.0.1", "ann"]) {
+      const r = await get(h);
+      // No Host at all: Node's HTTP/1.1 parser answers 400 itself, before the relay sees the request.
+      expect([h, r.status, r.headers["x-orcie-relay-error"]]).toEqual([h, 400, h === undefined ? undefined : "bad_host"]);
+    }
+  });
+  it("two Host headers are refused", async () => {
+    await up("ann");
+    const r = await new Promise<string>((res) => {
+      const s = connect(c.port, "127.0.0.1", () => s.write(`GET / HTTP/1.1\r\nhost: ann.${DOMAIN}\r\nhost: bob.${DOMAIN}\r\nconnection: close\r\n\r\n`));
+      let b = ""; s.on("data", (d) => { b += d; }); s.on("close", () => res(b));
+    });
+    expect(r).toMatch(/^HTTP\/1.1 400/);
+  });
+  it("name_unknown 404, instance_offline 502, cloud_unreachable 503 (never routed from a stale answer)", async () => {
+    expect((await get(`bob.${DOMAIN}`)).status).toBe(404);
+    claim("ann");
+    const off = await get(`ann.${DOMAIN}`);
+    expect([off.status, off.headers["x-orcie-relay-error"]]).toEqual([502, "instance_offline"]);
+    await up("ann");
+    c.unreachable = true;
+    const r = await get(`ann.${DOMAIN}`);
+    expect([r.status, r.headers["x-orcie-relay-error"]]).toEqual([503, "cloud_unreachable"]);
+  });
+});
+
+describe("C1 relay: traffic without a session", () => {
+  it("a response over 256 KB without a session is cut; with a session, or a hashed asset, it goes through", async () => {
+    await up("ann");
+    expect((await get(`ann.${DOMAIN}`, "/big")).aborted).toBe(true);
+    const s = await get(`ann.${DOMAIN}`, "/big", { headers: { cookie: "s=1" } });
+    expect([s.status, s.body.length]).toEqual([200, 400 * 1024]);
+    const a = await get(`ann.${DOMAIN}`, "/assets/index-AbCdEf12.js");
+    expect([a.status, a.body.length]).toEqual([200, 400 * 1024]);
+  });
+  it("30 requests a minute per IP without a session, then rate_limited 429; a session isn't limited", async () => {
+    await up("ann");
+    for (let i = 0; i < 30; i++) expect((await get(`ann.${DOMAIN}`)).status).toBe(200);
+    const r = await get(`ann.${DOMAIN}`);
+    expect([r.status, r.headers["x-orcie-relay-error"]]).toEqual([429, "rate_limited"]);
+    expect((await get(`ann.${DOMAIN}`, "/", { headers: { cookie: "s=1" } })).status).toBe(200);
+  });
+});
+
+describe("C1 relay: the cap", () => {
+  it("past a name's share: cap_reached 503, and its tunnel is closed", async () => {
+    for (const f of c.closers) f(); c.relay.close();
+    await setup({ perNameBytes: 600 * 1024 });
+    await up("ann");
+    await get(`ann.${DOMAIN}`, "/big", { headers: { cookie: "s=1" } });
+    await get(`ann.${DOMAIN}`, "/big", { headers: { cookie: "s=1" } });
+    await until(() => c.relay.tunnels().length === 0 && c.notices.some((n) => n["why"] === "cap_reached"));
+    const r = await get(`ann.${DOMAIN}`);
+    expect([r.status, r.headers["x-orcie-relay-error"]]).toEqual([503, "cap_reached"]);
+    // and a new tunnel for it is refused
+    await tunnel("ann").done;
+    expect(c.states.at(-1)).toEqual({ kind: "refused", why: "cap_reached" });
+  });
+  it("the 80% warning goes down the tunnel", async () => {
+    await up("ann");
+    c.relay.notice("ann", 80);
+    await until(() => c.notices.some((n) => n["kind"] === "traffic_warning"));
+    expect(c.notices.find((n) => n["kind"] === "traffic_warning")).toEqual({ kind: "traffic_warning", scope: "name", pct: 80 });
+  });
+});
+
+describe("C1 relay: upgrades", () => {
+  const upgrade = (cookie?: string) => new Promise<string>((res) => {
+    const s = connect(c.port, "127.0.0.1", () => {
+      s.write(`GET /ws HTTP/1.1\r\nhost: ann.${DOMAIN}\r\nconnection: Upgrade\r\nupgrade: echo\r\n${cookie ? `cookie: ${cookie}\r\n` : ""}orcie-auth: session\r\n\r\n`);
+    });
+    let b = "";
+    s.on("data", (d) => { b += d; if (b.includes("\r\n\r\n") && b.startsWith("HTTP/1.1 101") && !b.includes("echo:")) s.write("ping"); if (b.includes("echo:ping")) s.end(); });
+    s.on("close", () => res(b));
+    setTimeout(() => s.destroy(), 2000);
+  });
+  it("a signed-in session's 101 goes through (the mark stripped) and carries bytes both ways", async () => {
+    await up("ann");
+    const b = await upgrade("s=1");
+    expect(b).toMatch(/^HTTP\/1.1 101 /);
+    expect(b).not.toMatch(/orcie-auth/i);
+    expect(b).toContain("echo:ping");
+  });
+  it("without a session the instance's refusal comes back and nothing is upgraded", async () => {
+    await up("ann");
+    const b = await upgrade();
+    expect(b).toMatch(/^HTTP\/1.1 401 /);
+  });
+});
