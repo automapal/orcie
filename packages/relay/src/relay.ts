@@ -50,6 +50,20 @@ const pass = (h: IncomingHttpHeaders | Record<string, unknown>): Record<string, 
 const CLAIMED_ADDRESS = ["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "forwarded", "true-client-ip", "cf-connecting-ip"];
 /** The address the cloud keys its limits by: an IPv4 client seen on a dual-stack socket as `::ffff:a.b.c.d` is just `a.b.c.d`. */
 const plainAddress = (ip: string) => (/^::ffff:\d+\.\d+\.\d+\.\d+$/i.test(ip) ? ip.slice(7) : ip);
+/** The relay's signed name lookup at the cloud: never reachable through the cloud's own host. */
+const LOOKUP_PATH = /^\/api\/v1\/names\/[^/]+\/?$/;
+/** The cloud's own bodies are small (its own cap is 256 KB); a request for its host is cut past this. */
+export const CLOUD_BODY_MAX = 256 * 1024;
+/** One request for the cloud's own host, start to finish. */
+export const CLOUD_REQUEST_MS = 30_000;
+/** A visitor's request head must be in within this (the server's headersTimeout). */
+export const HEADERS_MS = 15_000;
+const HSTS = "max-age=31536000";
+/** The Host compared against the cloud's own: lower case, without a `:port` and without one trailing dot. */
+export const apiHostOf = (host: unknown): string | undefined => {
+  if (typeof host !== "string" || host.length > 300) return undefined;
+  return host.toLowerCase().replace(/:\d{1,5}$/, "").replace(/\.$/, "");
+};
 const hostCount = (raw: string[]) => raw.filter((_, i) => i % 2 === 0 && raw[i]!.toLowerCase() === "host").length;
 
 type HttpStream = { kind: "http"; res: ServerResponse; ip: string; path: string; session?: boolean; bodyOk: boolean; answered: boolean; pre: number; preMax: number; charged: boolean; sent: number; limit: number; stop?: () => void; release?: () => void };
@@ -139,36 +153,54 @@ export function createRelay(o: RelayOptions): Relay {
   /**
    * D74: a request for the cloud's own host goes to the cloud on loopback. `orcie-client-ip` is always the address this socket
    * came from (a visitor's own value, or any forwarded-for header, is dropped), so the cloud's per-address limits hold. Its bytes
-   * count toward the global cap only, never a name's share; past the global cap it is refused like every name.
+   * count toward the global cap only, never a name's share; past the global cap it is refused like every name. The relay's own
+   * signed lookups are not reachable this way, a body is at most CLOUD_BODY_MAX, and the whole request at most CLOUD_REQUEST_MS.
    */
   function toCloud(req: IncomingMessage, res: ServerResponse, ip: string, api: { host: string; port: number }) {
-    if (o.cap.used() >= o.cap.cfg.globalBytes) { stopReading(req, res); return page(res, "cap_reached"); }
+    const refuse = (code: RelayError) => { stopReading(req, res); page(res, code); };
+    if (o.cap.used() >= o.cap.cfg.globalBytes) return refuse("cap_reached");
+    let path: string;
+    try { path = new URL(req.url ?? "/", "http://cloud.invalid").pathname; } catch { return refuse("not_found"); }
+    // The name lookup is the relay's own route to the cloud, never a visitor's (whatever the signature headers say).
+    if (LOOKUP_PATH.test(path)) return refuse("not_found");
+    const declared = Number(req.headers["content-length"] ?? 0);
+    if (!Number.isFinite(declared) || declared > CLOUD_BODY_MAX) return refuse("too_large");
     // The same bound on requests open at once from one address as for a name before its session is known.
-    if ((preOpen.get(ip) ?? 0) >= PRE_SESSION_STREAMS_PER_IP) { stopReading(req, res); return page(res, "rate_limited"); }
+    if ((preOpen.get(ip) ?? 0) >= PRE_SESSION_STREAMS_PER_IP) return refuse("rate_limited");
     bump(preOpen, ip);
     let open = true;
     const settle = () => { if (open) { open = false; drop(preOpen, ip); } };
     const headers = pass(req.headers);
-    for (const k of CLAIMED_ADDRESS) delete headers[k];
+    for (const k of Object.keys(headers)) if (CLAIMED_ADDRESS.includes(k) || k.startsWith("orcie-")) delete headers[k];
     headers["host"] = api.host;
     headers["orcie-client-ip"] = plainAddress(ip);
     const up = httpRequest({ host: "127.0.0.1", port: api.port, method: req.method, path: req.url ?? "/", headers });
-    up.setTimeout(30_000, () => up.destroy());
+    const fail = (code: RelayError) => { up.destroy(); if (!res.headersSent) refuse(code); else res.destroy(); };
+    up.setTimeout(CLOUD_REQUEST_MS, () => fail("cloud_unreachable"));
+    const deadline = setTimeout(() => fail("cloud_unreachable"), CLOUD_REQUEST_MS);
+    deadline.unref();
     up.on("response", (r) => {
-      res.writeHead(r.statusCode ?? 502, pass(r.headers));
+      const h = pass(r.headers);
+      h["strict-transport-security"] = HSTS;
+      res.writeHead(r.statusCode ?? 502, h);
       r.on("data", (c: Buffer) => { o.cap.addGlobal(c.length); });
       r.pipe(res);
       r.on("error", () => res.destroy());
     });
-    up.on("error", () => { if (!res.headersSent) { stopReading(req, res); page(res, "cloud_unreachable"); } else res.destroy(); });
-    req.on("data", (c: Buffer) => { o.cap.addGlobal(c.length); });
+    up.on("error", () => fail("cloud_unreachable"));
+    let body = 0;
+    req.on("data", (c: Buffer) => {
+      o.cap.addGlobal(c.length);
+      body += c.length;
+      if (body > CLOUD_BODY_MAX) { req.unpipe(up); fail("too_large"); }
+    });
     req.pipe(up);
-    res.on("close", () => { settle(); if (!res.writableFinished) up.destroy(); });
+    res.on("close", () => { clearTimeout(deadline); settle(); if (!res.writableFinished) up.destroy(); });
   }
 
   async function onRequest(req: IncomingMessage, res: ServerResponse) {
     const ip = req.socket.remoteAddress ?? "";
-    if (o.api && hostCount(req.rawHeaders) === 1 && req.headers.host === o.api.host) return toCloud(req, res, ip, o.api);
+    if (o.api && hostCount(req.rawHeaders) === 1 && apiHostOf(req.headers.host) === o.api.host) return toCloud(req, res, ip, o.api);
     const r = await route(req.headers.host, req.rawHeaders, ip);
     if (typeof r === "string") { stopReading(req, res); return page(res, r); }
     const { t } = r;
@@ -390,6 +422,8 @@ export function createRelay(o: RelayOptions): Relay {
   const handler = (req: IncomingMessage, res: ServerResponse) => { void onRequest(req, res).catch(() => page(res, "instance_offline")); };
   const readTls = () => ({ cert: readFileSync(o.tls!.certFile), key: readFileSync(o.tls!.keyFile) });
   const server: Server = o.tls ? httpsServer(readTls(), handler) : httpServer(handler);
+  // A slow visitor can't hold a connection open by trickling its request head.
+  server.headersTimeout = HEADERS_MS;
   server.on("upgrade", (req: IncomingMessage, sock: Duplex, head: Buffer) => {
     const host = String(req.headers.host ?? "");
     if (host === o.tunnelHost && hostCount(req.rawHeaders) === 1) return onTunnel(req, sock);

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { TrafficCap } from "../../relay/src/cap.js";
 import type { Lookups } from "../../relay/src/lookup.js";
-import { createRelay, PRE_SESSION_STREAMS_PER_IP, type Relay } from "../../relay/src/relay.js";
+import { CLOUD_BODY_MAX, createRelay, HEADERS_MS, PRE_SESSION_STREAMS_PER_IP, type Relay } from "../../relay/src/relay.js";
 import { createGoogleClient } from "../src/google.js";
 import { Names } from "../src/names.js";
 import { Registry } from "../src/registry.js";
@@ -48,7 +48,8 @@ async function boot(o: { pagesPerMinute?: number; globalBytes?: number; cloudDow
   if (o.cloudDown) cloud.close();
   closers.push(() => { cloud.close(); cloud.closeAllConnections(); names.close(); registry.close(); c.store.close(); rmSync(c.dir, { recursive: true, force: true }); });
 
-  const lookups: Lookups = { get: async () => ({ kind: "unknown" }), forget: () => undefined, cached: () => true, allowNew: () => true };
+  const counts = { gets: 0 };
+  const lookups: Lookups = { get: async () => (counts.gets++, { kind: "unknown" }), forget: () => undefined, cached: () => true, allowNew: () => true };
   const capDir = mkdtempSync(join(tmpdir(), "relay-route-"));
   const cap = new TrafficCap({ file: join(capDir, "cap.json"), readIface: () => undefined, cfg: { globalBytes: o.globalBytes ?? 900e6, perNameBytes: 300e6, unauthNameBytes: 50e6, unauthPerMinute: 30, unauthResponseBytes: 256 * 1024 } });
   const relay: Relay = createRelay({ tunnelHost: `relay.${HOST}`, lookups, cap, domain: HOST, log: () => undefined, api: { host: HOST, port: cloudPort } });
@@ -60,12 +61,12 @@ async function boot(o: { pagesPerMinute?: number; globalBytes?: number; cloudDow
   if (!s.ok) throw new Error("start");
   const a = registry.approve(s.requestId, "google:google-sub-1");
   if (!a.ok) throw new Error("approve");
-  return { port, cap, seen, instanceId: a.instanceId };
+  return { port, cap, seen, counts, relay, instanceId: a.instanceId };
 }
 type T = Awaited<ReturnType<typeof boot>>;
 
 /** A visitor's request to the relay, from `from` (127.0.0.1 or ::1), with exactly the Host given. */
-function visit(t: T, host: string, path = "/", o: { from?: string; headers?: Record<string, string>; method?: string } = {}) {
+function visit(t: T, host: string, path = "/", o: { from?: string; headers?: Record<string, string>; method?: string; body?: Buffer } = {}) {
   const from = o.from ?? "127.0.0.1";
   return new Promise<{ status: number; headers: IncomingHttpHeaders; body: string }>((resolve, reject) => {
     const req = request({ host: from, port: t.port, path, method: o.method ?? "GET", localAddress: from, headers: { ...o.headers, host }, setHost: false }, (res) => {
@@ -74,8 +75,8 @@ function visit(t: T, host: string, path = "/", o: { from?: string; headers?: Rec
       res.on("data", (d) => { body += d; });
       res.on("end", () => resolve({ status: res.statusCode!, headers: res.headers, body }));
     });
-    req.on("error", reject);
-    req.end();
+    req.on("error", (e) => (o.body ? resolve({ status: 0, headers: {}, body: "" }) : reject(e)));
+    req.end(o.body);
   });
 }
 const signinPath = (t: T) => `/signin?${new URLSearchParams({ instance: t.instanceId, purpose: "signin", state: "s".repeat(32), nonce: "n".repeat(32), redirect_uri: "http://127.0.0.1:7821/api/auth/cloud/callback" })}`;
@@ -86,6 +87,7 @@ describe("D74: the cloud's own host through the relay", () => {
     const home = await visit(t, HOST, "/");
     expect([home.status, home.body]).toEqual([200, SITE]);
     expect(home.headers["content-security-policy"]).toContain("default-src 'none'");
+    expect(home.headers["content-security-policy"]).toContain("frame-ancestors 'none'");
     expect(home.headers["content-security-policy"]).not.toContain("script-src");
     expect((await visit(t, HOST, "/index.html")).body).toBe(SITE);
     expect((await visit(t, HOST, "/.env")).status).toBe(404);
@@ -113,20 +115,64 @@ describe("D74: the cloud's own host through the relay", () => {
     expect(t.seen.at(-1)!["orcie-client-ip"]).toBe("::1");
   });
 
-  it("only the exact host reaches the cloud: look-alikes, a port, upper case or a trailing dot are refused by the relay", async () => {
+  it("the Host is normalised (case, a port, one trailing dot), then must match exactly; the apex never costs a name lookup", async () => {
     const t = await boot();
-    for (const h of [`${HOST}.evil`, `${HOST}.evil.com`, `x${HOST}`, `ORCIE.automapal.com`, `${HOST}:443`, `${HOST}.`, "automapal.com", "127.0.0.1"]) {
+    for (const h of [HOST, "ORCIE.automapal.com", `${HOST}:443`, `ORCIE.automapal.com:443`, `${HOST}.`, `${HOST}.:443`]) {
+      const r = await visit(t, h, "/");
+      expect([h, r.status, r.body]).toEqual([h, 200, SITE]);
+    }
+    expect(t.seen).toHaveLength(6);
+    expect(t.counts.gets).toBe(0);
+    for (const h of [`${HOST}.evil`, `${HOST}.evil.com`, `x${HOST}`, `${HOST}..`, `${HOST}:x`, "automapal.com", "127.0.0.1"]) {
       const r = await visit(t, h, "/");
       expect([h, r.status, r.headers["x-orcie-relay-error"]]).toEqual([h, 400, "bad_host"]);
     }
-    expect(t.seen).toHaveLength(0);
+    // A name under the domain goes to the tunnel side (here: no such name), never to the cloud.
+    const name = await visit(t, `ann.${HOST}`, "/");
+    expect([name.status, name.headers["x-orcie-relay-error"]]).toEqual([404, "name_unknown"]);
+    expect(t.counts.gets).toBe(1);
+    expect(t.seen).toHaveLength(6);
     // Two Host headers, one of them the cloud's: refused too.
     const raw = await new Promise<string>((res) => {
       const s = connect(t.port, "127.0.0.1", () => s.write(`GET / HTTP/1.1\r\nhost: ${HOST}\r\nhost: ann.${HOST}\r\nconnection: close\r\n\r\n`));
       let b = ""; s.on("data", (d) => { b += d; }); s.on("close", () => res(b));
     });
     expect(raw).toMatch(/^HTTP\/1.1 400/);
+    expect(t.seen).toHaveLength(6);
+  });
+
+  it("the relay's own name lookup can't be reached through the cloud's host, signed headers or not; orcie-* headers are dropped", async () => {
+    const t = await boot();
+    const sig = { "orcie-relay-iat": "1800000000", "orcie-relay-signature": "a".repeat(86) };
+    for (const p of ["/api/v1/names/ann", "/api/v1/names/ann/", "/api/v1/names/ann?x=1", "/api/v1/x/../names/ann", "/api/v1/names/%61nn", "/api/v1/%2e%2e/v1/names/ann"]) {
+      const r = await visit(t, HOST, p, { headers: sig });
+      expect([p, r.status, r.headers["x-orcie-relay-error"]]).toEqual([p, 404, "not_found"]);
+    }
     expect(t.seen).toHaveLength(0);
+    await visit(t, HOST, "/", { headers: { ...sig, "orcie-instance-signature": "x", "orcie-auth": "session" } });
+    expect(Object.keys(t.seen.at(-1)!).filter((k) => k.startsWith("orcie-"))).toEqual(["orcie-client-ip"]);
+  });
+
+  it("the website: a fixed folder, no traversal; every answer on the host carries HSTS", async () => {
+    const t = await boot();
+    for (const p of ["/..%2findex.html", "/..%2f..%2fetc%2fpasswd", "/../site/index.html", "/.env", "/site/index.html", "/index.html/", "/%2e%2e%2f.env"]) {
+      const r = await visit(t, HOST, p);
+      expect([p, r.status]).toEqual([p, 404]);
+    }
+    // Dot segments are resolved before the lookup, as a browser does: they can only land on a file of the site itself.
+    expect((await visit(t, HOST, "/%2e%2e/index.html")).body).toBe(SITE);
+    const home = await visit(t, HOST, "/");
+    expect(home.headers["strict-transport-security"]).toBe("max-age=31536000");
+    expect((await visit(t, HOST, "/nope")).headers["strict-transport-security"]).toBe("max-age=31536000");
+  });
+
+  it("a body over the cap is refused (declared or streamed); a slow request head is cut by the server's headers timeout", async () => {
+    const t = await boot();
+    const big = await visit(t, HOST, "/api/v1/names", { method: "POST", headers: { "content-length": String(CLOUD_BODY_MAX + 1) } });
+    expect([big.status, big.headers["x-orcie-relay-error"]]).toEqual([413, "too_large"]);
+    const streamed = await visit(t, HOST, "/api/v1/keys/lists", { method: "PUT", headers: { "transfer-encoding": "chunked" }, body: Buffer.alloc(CLOUD_BODY_MAX * 3, 97) });
+    expect([0, 413]).toContain(streamed.status);
+    expect(t.relay.server.headersTimeout).toBe(HEADERS_MS);
   });
 
   it("no upgrade to the cloud's host", async () => {
