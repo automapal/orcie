@@ -3,7 +3,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Api, ApiError, isVaultUrl, normalizeVaultEntry } from "../src/api";
-import { PasswordsPage, vaultErrorText, type VaultAgent } from "../src/PasswordsPage";
+import { PasswordsPage, suggestedSite, vaultErrorText, type VaultAgent } from "../src/PasswordsPage";
 import { afterTwoFactor, formatLocation, parseLocation } from "../src/routes";
 import type { VaultEntryView } from "../src/contract";
 
@@ -75,6 +75,7 @@ describe("Passwords page", () => {
     fireEvent.click(await screen.findByTestId("vault-add"));
     fireEvent.change(screen.getByTestId("vault-service"), { target: { value: "-bad" } });
     fireEvent.change(screen.getByTestId("vault-new-account"), { target: { value: "me" } });
+    fireEvent.change(screen.getByTestId("vault-new-url"), { target: { value: "https://github.com/login" } });
     fireEvent.change(screen.getByTestId("vault-new-secret"), { target: { value: CANARY } });
     fireEvent.click(screen.getByTestId("vault-new-save"));
     expect(screen.getByTestId("vault-new-problem")).toHaveTextContent("Give it a name");
@@ -112,6 +113,7 @@ describe("Passwords page", () => {
     fireEvent.click(await screen.findByTestId("vault-add"));
     fireEvent.change(screen.getByTestId("vault-service"), { target: { value: "GitHub" } });
     fireEvent.change(screen.getByTestId("vault-new-account"), { target: { value: "me" } });
+    fireEvent.change(screen.getByTestId("vault-new-url"), { target: { value: "https://github.com/login" } });
     fireEvent.change(screen.getByTestId("vault-new-secret"), { target: { value: CANARY } });
     fireEvent.click(screen.getByTestId("vault-new-save"));
     expect(await screen.findByTestId("vault-note")).toHaveTextContent("You already keep a password called “GitHub”.");
@@ -123,9 +125,9 @@ describe("Passwords page", () => {
     page(api);
     fireEvent.click(await screen.findByTestId("vault-edit-github"));
     fireEvent.change(screen.getByTestId("vault-github-account"), { target: { value: "new@example.com" } });
-    fireEvent.change(screen.getByTestId("vault-github-url"), { target: { value: "" } });
+    fireEvent.change(screen.getByTestId("vault-github-url"), { target: { value: "https://github.com/session" } });
     fireEvent.click(screen.getByTestId("vault-github-save"));
-    await waitFor(() => expect(api.vaultUpdate).toHaveBeenCalledWith(e.id, { account: "new@example.com", url: "" }));
+    await waitFor(() => expect(api.vaultUpdate).toHaveBeenCalledWith(e.id, { account: "new@example.com", url: "https://github.com/session" }));
     fireEvent.click(await screen.findByTestId("vault-edit-github"));
     fireEvent.change(screen.getByTestId("vault-github-secret"), { target: { value: CANARY } });
     fireEvent.click(screen.getByTestId("vault-github-save"));
@@ -251,5 +253,59 @@ describe("Passwords route", () => {
     expect(afterTwoFactor("passwords")).toBe("/settings/passwords");
     expect(afterTwoFactor("claude")).toBe("/settings?open=claude");
     expect(afterTwoFactor("https://evil.example")).toBe("/");
+  });
+});
+
+describe("Passwords: the sign-in site (owner's Gmail report, 0.0.78)", () => {
+  it("a new password needs its sign-in site; a Gmail account is offered accounts.google.com", async () => {
+    const api = fakeApi([]);
+    page(api);
+    fireEvent.click(await screen.findByTestId("vault-add"));
+    fireEvent.change(screen.getByTestId("vault-service"), { target: { value: "Gmail for automapal" } });
+    fireEvent.change(screen.getByTestId("vault-new-account"), { target: { value: "me@gmail.com" } });
+    fireEvent.change(screen.getByTestId("vault-new-secret"), { target: { value: CANARY } });
+    fireEvent.click(screen.getByTestId("vault-new-save"));
+    expect(await screen.findByTestId("vault-new-problem")).toHaveTextContent("Enter the sign-in site");
+    expect(api.vaultCreate).not.toHaveBeenCalled();
+    expect(screen.getByTestId("vault-new-url-suggest")).toHaveTextContent("accounts.google.com");
+    fireEvent.click(screen.getByTestId("vault-new-url-use"));
+    expect(screen.getByTestId("vault-new-url")).toHaveValue("https://accounts.google.com");
+    expect(screen.queryByTestId("vault-new-url-suggest")).toBeNull();
+    fireEvent.change(screen.getByTestId("vault-new-secret"), { target: { value: CANARY } });
+    fireEvent.click(screen.getByTestId("vault-new-save"));
+    await waitFor(() => expect(api.vaultCreate).toHaveBeenCalledWith(expect.objectContaining({ url: "https://accounts.google.com" })));
+  });
+
+  it("an entry with no site says so and offers to set it, with the Site field focused", async () => {
+    const e = entry("gmail", { account: "me@gmail.com" });
+    const api = fakeApi([e]);
+    page(api);
+    expect(await screen.findByTestId("vault-no-site-gmail")).toHaveTextContent("No sign-in site, so agents can't use it.");
+    fireEvent.click(screen.getByTestId("vault-set-site-gmail"));
+    const site = screen.getByTestId("vault-gmail-url");
+    expect(site).toHaveFocus();
+    expect(screen.getByTestId("vault-gmail-url-suggest")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("vault-gmail-url-use"));
+    fireEvent.click(screen.getByTestId("vault-gmail-save"));
+    await waitFor(() => expect(api.vaultUpdate).toHaveBeenCalledWith(e.id, { url: "https://accounts.google.com" }));
+  });
+
+  it("a saved site can be changed but not removed", async () => {
+    const e = entry("github", { url: "https://github.com/login" });
+    const api = fakeApi([e]);
+    page(api);
+    fireEvent.click(await screen.findByTestId("vault-edit-github"));
+    fireEvent.change(screen.getByTestId("vault-github-url"), { target: { value: "" } });
+    fireEvent.click(screen.getByTestId("vault-github-save"));
+    expect(await screen.findByTestId("vault-github-problem")).toHaveTextContent("Enter the sign-in site");
+    expect(api.vaultUpdate).not.toHaveBeenCalled();
+  });
+
+  it("suggests Google only for Google accounts", () => {
+    expect(suggestedSite("gmail", "x@example.com")).toBe("https://accounts.google.com");
+    expect(suggestedSite("work", "me@googlemail.com")).toBe("https://accounts.google.com");
+    expect(suggestedSite("Google Workspace", "me@corp.example")).toBe("https://accounts.google.com");
+    expect(suggestedSite("github", "me@example.com")).toBeUndefined();
+    expect(suggestedSite("googlish", "me@notgmail.com")).toBeUndefined();
   });
 });
