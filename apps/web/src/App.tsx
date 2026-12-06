@@ -16,6 +16,7 @@ import { PauseBanner, PauseButton } from "./PauseControls";
 import { HireForm } from "./HireForm";
 import { AddExternalDialog } from "./ExternalAgent";
 import { NeedsPage } from "./NeedsPage";
+import { TasksPage } from "./TasksPage";
 import { BrowserPanel } from "./browser/BrowserPanel";
 import { BrowserHelpNotice, type HelpAsk } from "./browser/HelpNotice";
 import { normalizeBrowserState } from "./browser/state";
@@ -647,6 +648,12 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
     window.history.pushState({}, "", formatLocation({ kind: "needs" }));
     setLocation({ kind: "needs" });
   }
+  const tasksOpen = location.kind === "tasks";
+  function openTasks() {
+    setPanel("none");
+    window.history.pushState({}, "", formatLocation({ kind: "tasks" }));
+    setLocation({ kind: "tasks" });
+  }
   const remindersOpen = location.kind === "reminders";
   function openReminders(agentId?: string) {
     setPanel("none");
@@ -778,8 +785,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
     setLocation({ kind: "twofa" });
   } : undefined;
   return (
-    <div className={`app${selected || page !== undefined || panel !== "none" || (homeOnPhone && location.kind === "home") || location.kind === "twofa" || passwordsOpen || orgOpen || auditOpen || remindersOpen || needsOpen ? " has-selection" : ""}`}>
-      <Sidebar agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen}
+    <div className={`app${selected || page !== undefined || panel !== "none" || (homeOnPhone && location.kind === "home") || location.kind === "twofa" || passwordsOpen || orgOpen || auditOpen || remindersOpen || tasksOpen || needsOpen ? " has-selection" : ""}`}>
+      <Sidebar agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen}
         onOpenNeeds={isOwner && ownerPages && requestsOk ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount}
         onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
         onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
@@ -814,6 +821,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
         {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} onBack={homeOnPhone ? () => setHomeOnPhone(false) : undefined} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
         {panel === "none" && location.kind === "reminders" && isOwner ? <RemindersPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} agentId={location.agentId}
           onPickAgent={(id) => { const loc = { kind: "reminders" as const, agentId: id }; window.history.replaceState({}, "", formatLocation(loc)); setLocation(loc); }} onSignedOut={goSignedOut} onBack={goHome} /> : null}
+        {panel === "none" && tasksOpen && isOwner ? <TasksPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {panel === "none" && needsOpen && isOwner && requestsOk ? <NeedsPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} changes={state.needs?.changes ?? 0}
           onOpenConversation={openById} onSignedOut={goSignedOut} onBack={goHome} onCount={setNeedsCount} /> : null}
         {panel === "none" && needsOpen && isOwner && ready && !requestsOk ? <section className="admin needs-page" aria-label="Needs you">

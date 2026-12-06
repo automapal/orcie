@@ -78,7 +78,7 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
   return hit ? [hit, ...items.filter((c) => c.id !== id)] : items;
 }
 
-export function Sidebar({ agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), helpAgents = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted }: {
+export function Sidebar({ agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), helpAgents = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, onOpenTasks, tasksOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted }: {
   conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void;
   onNewAgent?: () => void; onNewRoom?: () => void; hrDmId?: string | undefined; onSetUpTwoFactor?: (() => void) | undefined;
   /** Owner only: the People and Settings pages. */
@@ -90,6 +90,8 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
   onOpenAudit?: (() => void) | undefined; auditOpen?: boolean;
   /** Owner only: reminders and promises (U7). */
   onOpenReminders?: (() => void) | undefined; remindersOpen?: boolean;
+  /** Owner only: the task queue. */
+  onOpenTasks?: (() => void) | undefined; tasksOpen?: boolean;
   /** Owner only: Pause all (U8), first in the footer tools. */
   pauseControl?: ReactElement | undefined;
   /** A notice for phones, where Home is the sidebar alone (the Claude banner, D59). Hidden on wider screens: the page shows it. */
@@ -176,6 +178,7 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
               badge={needsCount > 0 ? <span className="badge alert" data-testid="needs-count">{needsCount > 99 ? "99+" : needsCount}</span> : undefined} />
           ) : null}
           {onOpenReminders ? <NavRow icon="clock" label="Reminders" testId="open-reminders" current={!!remindersOpen} onClick={onOpenReminders} ariaLabel="Reminders and promises" hint="What agents promised to do and asked to be reminded of" /> : null}
+          {onOpenTasks ? <NavRow icon="list" label="Tasks" testId="open-tasks" current={!!tasksOpen} onClick={onOpenTasks} hint="Work queued for your agents" /> : null}
           {onOpenOrg ? <NavRow icon="org" label="Org chart" testId="open-org" current={!!orgOpen} onClick={onOpenOrg} hint="Who reports to whom" /> : null}
           {onOpenPage ? <NavRow icon="people" label="People" testId="open-people" current={page === "people"} onClick={() => onOpenPage("people")} ariaLabel="People and access" hint="Who can sign in, and their sign-ins" /> : null}
           {onOpenAudit ? <NavRow icon="list" label="Audit log" testId="open-audit" current={!!auditOpen} onClick={onOpenAudit} hint="Every change and every tool call, newest first" /> : null}

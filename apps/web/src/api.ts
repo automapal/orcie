@@ -7,7 +7,7 @@ import { VAULT_SECRET_MAX, DISK_SIZES_GB, type VaultEntryView, type VaultRefusal
 import type { AgentBrowserStatus } from "./contract";
 import { endReason } from "./activity-reason";
 import {
-  AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView,
+  AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView, type TaskView, TASK_LIMITS,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
   type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
@@ -227,6 +227,24 @@ export function normalizeReminders(v: unknown): ReminderView[] {
     if (!ISO(r["dueAt"]) || !ISO(r["createdAt"])) continue;
     out.push({ id: r["id"], agentId: r["agentId"], note: typeof r["note"] === "string" ? r["note"] : "", dueAt: r["dueAt"], createdAt: r["createdAt"], state,
       ...(ISO(r["endedAt"]) ? { endedAt: r["endedAt"] } : {}) });
+  }
+  return out;
+}
+
+/** Tasks as the page may trust them: valid ids, a known state and source, real times, text kept as text. */
+export function normalizeTasks(v: unknown): TaskView[] {
+  if (!Array.isArray(v)) return [];
+  const states = ["queued", "running", "done", "failed", "blocked"], sources = ["schedule", "ci", "pr", "reminder", "user", "agent"];
+  const out: TaskView[] = [];
+  for (const e of v) {
+    const r = (e && typeof e === "object" ? e : {}) as Record<string, unknown>;
+    if (typeof r["id"] !== "string" || !isValidId(r["id"]) || typeof r["agentId"] !== "string" || !isValidId(r["agentId"])) continue;
+    if (typeof r["state"] !== "string" || !states.includes(r["state"]) || typeof r["source"] !== "string" || !sources.includes(r["source"])) continue;
+    if (!ISO(r["dueAt"]) || !ISO(r["createdAt"]) || !ISO(r["updatedAt"])) continue;
+    const attempts = typeof r["attempts"] === "number" && Number.isSafeInteger(r["attempts"]) && r["attempts"] >= 0 ? r["attempts"] : 0;
+    out.push({ id: r["id"], agentId: r["agentId"], source: r["source"] as TaskView["source"], state: r["state"] as TaskView["state"], attempts, dueAt: r["dueAt"], createdAt: r["createdAt"], updatedAt: r["updatedAt"],
+      title: typeof r["title"] === "string" ? r["title"] : "", text: typeof r["text"] === "string" ? r["text"] : "", held: r["held"] === true, cancelled: r["cancelled"] === true,
+      ...(typeof r["result"] === "string" ? { result: r["result"] } : {}), ...(typeof r["evidence"] === "string" ? { evidence: r["evidence"] } : {}) });
   }
   return out;
 }
@@ -769,6 +787,25 @@ export class Api {
     if (q.all) p.set("state", "all");
     const qs = p.toString();
     return normalizeReminders((await this.call<{ reminders?: unknown }>("GET", `/api/reminders${qs ? `?${qs}` : ""}`))?.reminders);
+  }
+  /** Owner only: the task queue, newest first. */
+  async tasks(q: { agentId?: string; state?: TaskView["state"] } = {}): Promise<TaskView[]> {
+    const p = new URLSearchParams();
+    if (q.agentId !== undefined) p.set("agentId", Api.id(q.agentId));
+    if (q.state !== undefined) p.set("state", q.state);
+    const qs = p.toString();
+    return normalizeTasks((await this.call<{ tasks?: unknown }>("GET", `/api/tasks${qs ? `?${qs}` : ""}`))?.tasks);
+  }
+  /** Owner only: add a task for an agent. The server sets source, state and attempts; the body names only these. */
+  async addTask(b: { agentId: string; title: string; text: string; dueAt?: string }): Promise<TaskView | undefined> {
+    const title = b.title.trim(), text = b.text.trim();
+    if (title === "" || title.length > TASK_LIMITS.title || text.length > TASK_LIMITS.text) throw new Error("invalid task");
+    const body = { agentId: Api.id(b.agentId), title, text, ...(b.dueAt !== undefined ? { dueAt: b.dueAt } : {}) };
+    return normalizeTasks([await this.call("POST", "/api/tasks", body)])[0];
+  }
+  /** Owner only: cancel, approve (clears the hold) or retry a task. */
+  async taskAction(id: string, action: "cancel" | "approve" | "retry"): Promise<TaskView | undefined> {
+    return normalizeTasks([await this.call("POST", `/api/tasks/${Api.id(id)}/${action}`)])[0];
   }
   /** Owner only (U7): cancel a pending reminder. */
   async cancelReminder(id: string): Promise<void> {
