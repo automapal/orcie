@@ -130,6 +130,13 @@ describe("browser routes (B3)", () => {
     expect([bad.status, (await bad.json() as { code: string }).code]).toEqual([502, "bad_screenshot"]);
     sc.s.badJpeg = false;
     expect((await thumb("w=480")).status).toBe(200);
+    // A browser that doesn't answer at all: 503 browser_down, as for the full screenshot, so the page can tell it from a bad picture.
+    sc.s.up = false;
+    expect((await call("POST", "/api/agents/cy/browser/restart", {})).status).toBe(503);
+    const gone = await thumb("w=480");
+    expect([gone.status, (await gone.json() as { code: string }).code]).toEqual([503, "browser_down"]);
+    sc.s.up = true;
+    expect((await thumb("w=480")).status).toBe(200);
     // The PNG path is unchanged.
     const png = await call("GET", "/api/agents/cy/browser/screenshot");
     expect([png.status, png.headers.get("content-type")]).toEqual([200, "image/png"]);

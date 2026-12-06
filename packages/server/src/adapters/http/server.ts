@@ -421,10 +421,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   /** Help requests the sidecar reports open (from its `state` answer): the sidecar is in use. */
   const browserHelpOpen = new Map<string, boolean>();
   // Browser thumbnails (?w=): kept THUMB_CACHE_MS per (agent, width) on the server only. An agent's entries go whenever its
-  // sidecar starts, stops or restarts and whenever control changes hands, so the owner never sees a frame from before.
+  // sidecar starts, stops or restarts and whenever control changes hands, so no frame from before is kept. A capture already
+  // under way at that moment can still return a frame from just before; it goes to the viewers waiting on it but isn't cached.
   const THUMB_CACHE_MS = 2_000;
   const thumbCache = new Map<string, { at: number; jpg: Buffer }>();
-  const thumbFlight = new Map<string, Promise<Buffer | undefined>>();
+  const thumbFlight = new Map<string, Promise<Buffer | "down" | undefined>>();
   const thumbGen = new Map<string, number>();
   const dropThumbs = (agentId: string) => {
     thumbGen.set(agentId, (thumbGen.get(agentId) ?? 0) + 1);
@@ -2391,12 +2392,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
               if (w) {
                 const ck = `${a.id}:${w}`, hit = thumbCache.get(ck);
                 if (hit && clock.now().getTime() - hit.at >= THUMB_CACHE_MS) thumbCache.delete(ck);
-                let jpg = hit && thumbCache.has(ck) ? hit.jpg : undefined;
+                let jpg: Buffer | "down" | undefined = hit && thumbCache.has(ck) ? hit.jpg : undefined;
                 if (!jpg) {
                   let flight = thumbFlight.get(ck);
                   if (!flight) {
                     const gen = thumbGen.get(a.id) ?? 0;
                     flight = ctl({ cmd: "screenshot", width: w }).then((r) => {
+                      // No answer at all: the browser is down (503, as for the full screenshot); an answer without a JPEG: 502.
+                      if (r === undefined) return "down" as const;
                       const got = thumbnailOf(r);
                       // A stop, restart or change of control while capturing: the frame may be from before, so it isn't kept.
                       if (got && (thumbGen.get(a.id) ?? 0) === gen) thumbCache.set(ck, { at: clock.now().getTime(), jpg: got });
@@ -2406,6 +2409,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
                   }
                   jpg = await flight;
                 }
+                if (jpg === "down") return down();
                 if (!jpg) return send(res, 502, { error: "the agent's browser sent a bad picture", code: "bad_screenshot" });
                 res.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": jpg.length, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
                 return res.end(jpg);
