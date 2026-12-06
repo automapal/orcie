@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import { openFileDisk } from "../src/adapters/file-disk.js";
-import { createFileTools, FETCH_BYTES_PER_24H } from "../src/domain/file-tools.js";
+import { createFileTools, FETCH_BYTES_PER_24H, platformSecretCheck } from "../src/domain/file-tools.js";
 import { uploadBudget } from "../src/domain/files.js";
 import type { AuditEvent, FileIO, StoredFile, ToolContext } from "../src/ports.js";
 
@@ -128,5 +128,34 @@ describe("share_file", () => {
   it("without a file channel (an agent with no container) both tools say so", async () => {
     const w = world();
     await expect(w.tools.call(w.ctx(), "share_file", { path: "/data/a.txt" }, undefined)).rejects.toThrow(/not available/);
+  });
+});
+
+// QA on D63: the check the server really uses (server.ts builds it with platformSecretCheck), not a stand-in.
+describe("what share_file refuses, as the server builds it", () => {
+  const AGENT_TOKEN = "a".repeat(20) + "OWNTOKEN" + "b".repeat(20);
+  const check = platformSecretCheck({
+    vaultSecrets: () => [{ secret: "hunter2-secret" }, { secret: "abc" }],
+    containsLiveToken: (t) => t.includes("orx_live"),
+    agentToken: (id) => (id === "ada" ? AGENT_TOKEN : undefined),
+  });
+  it("refuses the agent's own container token, any vault secret and a live external token", () => {
+    expect(check("ada", `AGENT_TOKEN=${AGENT_TOKEN}\n`)).toBe(true);
+    expect(check("ada", "pw hunter2-secret")).toBe(true);
+    expect(check("ada", "key orx_live_123")).toBe(true);
+  });
+  it("lets ordinary text through; a secret shorter than 4 characters is not matched", () => {
+    expect(check("ada", "abc quarterly numbers")).toBe(false);
+    expect(check("bob", `AGENT_TOKEN=${AGENT_TOKEN}`), "another agent's token is caught by the owner of that token's check, not this one").toBe(false);
+  });
+  it("a file holding the token is refused end to end and nothing is kept", async () => {
+    const w = world();
+    const tools = createFileTools({
+      clock: { now: () => new Date() }, audit: { record: () => undefined, recent: () => [] } as never, disk: openFileDisk(dir),
+      store: { file: () => undefined, addFile: () => { throw new Error("must not store"); }, agentFileBytes: () => 0 },
+      isMember: () => true, uploads: uploadBudget(1e9, () => 0), holdsSecret: check, post: () => { throw new Error("must not post"); },
+    });
+    w.shared.set("/data/env.txt", `AGENT_TOKEN=${AGENT_TOKEN}`);
+    await expect(tools.call(w.ctx(), "share_file", { path: "/data/env.txt" }, w.io)).rejects.toThrow(/password or a token/);
   });
 });
