@@ -12,6 +12,7 @@ import { createDockerRuntime } from "../adapters/docker-runtime.js";
 import { openFileCredentials } from "../adapters/file-credentials.js";
 import { down, imagesCommand, logFile, namespaceFor, printStatus, providerCommand, publicCommand, setup, uninstall, up, validPort, type Deps } from "./ops.js";
 import { defaultKeyPath } from "../adapters/server-key.js";
+import { vaultLeaks } from "./vault-leaks.js";
 import { doctor, logs, recreate, restart } from "./fleet.js";
 import { autostart, launcherFrom, watch } from "./autostart.js";
 import { homedir, userInfo } from "node:os";
@@ -158,7 +159,7 @@ const run = async (): Promise<number> => {
       if (n !== undefined && !(Number.isInteger(n) && n > 0)) { console.error("-n needs a number of lines"); return 1; }
       return logs(deps, { ...(n !== undefined ? { lines: n } : {}), follow: flag("-f") || flag("--follow") });
     }
-    case "doctor": return doctor(deps);
+    case "doctor": return flag("--vault-leaks") ? vaultLeaks(deps) : doctor(deps);
     case "watch": {
       let stop = false;
       for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => { stop = true; });
