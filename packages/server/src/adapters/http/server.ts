@@ -43,7 +43,7 @@ import { checkResourceChange, hostView, type HostResources } from "../../domain/
 import { openSqliteExternal } from "../sqlite-external.js";
 import { openSqlitePeers } from "../sqlite-peers.js";
 import { loadPeerIdentity } from "../peer-identity.js";
-import { createCloudSignIn, type CloudSignIn, type NameClaimRefusal } from "../cloud-client.js";
+import { createCloudSignIn, pinnedCloudRoot, type CloudSignIn, type NameClaimRefusal } from "../cloud-client.js";
 import { openTunnel } from "@orcie/relay";
 import { openSqliteCloud } from "../sqlite-cloud.js";
 import { createInProcessCloud } from "../test-cloud.js";
@@ -530,11 +530,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // assertion comes back server to server; otherwise the owner's own client as before. Test login: the cloud in process.
   const cloudStore = openSqliteCloud(opts.dataDir);
   const testCloud = opts.testLogin && !opts.cloudSignIn ? createInProcessCloud(() => Math.floor(clock.now().getTime() / 1000)) : undefined;
-  const cloud: CloudSignIn | undefined = opts.cloudSignIn ?? (testCloud ? createCloudSignIn({
-    store: cloudStore, root: testCloud.cloud.rootPublic, instanceKey: createPrivateKey(loadPeerIdentity(opts.dataDir).keyPem), instancePublic: loadPeerIdentity(opts.dataDir).publicKey,
-    nowS: () => Math.floor(clock.now().getTime() / 1000), nowMs: () => clock.now().getTime(), fetch: testCloud.fetch, base: testCloud.base,
-    onKeyListRefused: (why) => audit.record({ kind: "cloud.keys_refused", detail: why }, clock.now()),
-  }) : undefined);
+  // Otherwise the real cloud, checked against the root key pinned in this release (never fetched, no override).
+  const cloud: CloudSignIn = opts.cloudSignIn ?? (() => {
+    const id = loadPeerIdentity(opts.dataDir);
+    return createCloudSignIn({
+      store: cloudStore, root: testCloud ? testCloud.cloud.rootPublic : pinnedCloudRoot(), instanceKey: createPrivateKey(id.keyPem), instancePublic: id.publicKey,
+      nowS: () => Math.floor(clock.now().getTime() / 1000), nowMs: () => clock.now().getTime(), ...(testCloud ? { fetch: testCloud.fetch, base: testCloud.base } : {}),
+      onKeyListRefused: (why) => audit.record({ kind: "cloud.keys_refused", detail: why }, clock.now()),
+    });
+  })();
   const viaCloud = () => cloud?.available() === true;
   /** C1's part of GET /api/cloud, and its shutdown; both set once the listeners are up. */
   let c1View: () => Record<string, unknown> = () => ({ nameState: "none", tunnel: "off" });
