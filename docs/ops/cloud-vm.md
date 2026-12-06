@@ -1,8 +1,9 @@
 # The Orcie Cloud VM (Google Cloud, always free)
 
-Hosting decided by the owner on 2026-12-05. The setup rules here are the lead's ruling of the same day. The real VM waits
-until the owner has attached billing to `automapal-orcie` and set a budget alert. Until then, the cloud and the relay are
-built and tested locally.
+Hosting decided by the owner on 2026-12-05. The setup rules here are the lead's ruling of the same day. Billing (2026-12-05, with the owner's OK): billing account `My Billing
+Account` is linked to `automapal-orcie`, and a budget `orcie US$1 alert` (US$1, alerts at 50%, 90% and 100% to the billing
+admins by email) watches the project. The VM itself is created when the cloud and relay are ready to go live; until then they
+are built and tested locally.
 
 ## The machine
 
