@@ -8,7 +8,8 @@
 //                       otherwise the field is left out, never null.
 // PUT /api/system/vm {cpus, memGiB, diskGiB, confirm: true} -> 202 VmResizeAccepted. Owner with two-step sign-in and CSRF.
 //                       Whole numbers within `recommendedMax`, else 400 `bad_size`; a smaller disk than now is 400 `disk_shrink`
-//                       (the disk can only grow); missing confirm is 400 `confirm_needed`; a runtime other than Colima is 409
+//                       (the disk can only grow); missing confirm is 400 `confirm_needed`; a session without two-step
+//                       sign-in is 403 `twofa_required`; a runtime other than Colima is 409
 //                       `not_resizable`; a resize already running is 409 `busy`. Nothing runs before every check passes.
 //                       Restarts the VM: running turns, every browser sidecar and every other container in that VM stop
 //                       (`alsoStops`). `state` stays "restarting" until it ends "ok" or "failed" (with `reason`) after a fixed
@@ -37,6 +38,8 @@ export interface VmDetail {
   readonly recommendedMax: VmSize;
   /** The sum of every agent's CPU and memory ceiling (ceilings, not reservations). */
   readonly agentsCeiling: { readonly cpus: number; readonly memGiB: number };
+  /** What a resize would stop besides this Orcie's agents, so the confirm screen can name it before the owner confirms. */
+  readonly alsoStops: readonly VmAlsoStops[];
 }
 
 export interface VmStatus {
@@ -69,7 +72,7 @@ export interface VmAlsoStops {
   readonly count?: number;
 }
 
-export type VmError = "bad_size" | "disk_shrink" | "confirm_needed" | "not_resizable" | "busy";
+export type VmError = "bad_size" | "disk_shrink" | "confirm_needed" | "not_resizable" | "busy" | "twofa_required";
 
 /** Free disk below this many GiB raises `low_disk`. */
 export const VM_LOW_DISK_GIB = 15;
