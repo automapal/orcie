@@ -47,15 +47,22 @@ export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSig
         </div>
       ) : null}
       {agents === undefined ? <p>Loading…</p> : agents.length === 0 ? <p className="admin-sub">No agents yet.</p> : (
-        <ul className="plain-list" data-testid="sudo-agents">
-          {agents.map((a) => (
-            <li key={a.id}>
-              <label>
-                <input type="checkbox" data-testid={`sudo-${a.name}`} checked={a.sudo === true} disabled={busy} onChange={(ev) => void set(a, ev.currentTarget.checked)} />{" "}
-                {a.name}: sudo in its own container
-              </label>
-            </li>
-          ))}
+        <ul className="provider-list" data-testid="sudo-agents">
+          {agents.map((a) => {
+            const on = a.sudo === true;
+            return (
+              <li key={a.id} className="provider-row sudo-row">
+                <label className="sudo-label">
+                  <span className="sudo-text">
+                    <strong>{a.name}</strong>
+                    <span className={on ? "provider-state on" : "provider-state todo"} data-testid={`sudo-state-${a.name}`}>{on ? "Sudo on: can't use passwords" : "No sudo"}</span>
+                  </span>
+                  <input type="checkbox" role="switch" className="switch" data-testid={`sudo-${a.name}`} checked={on} disabled={busy}
+                    aria-label={`Sudo for ${a.name} in its own container`} onChange={(ev) => void set(a, ev.currentTarget.checked)} />
+                </label>
+              </li>
+            );
+          })}
         </ul>
       )}
     </>
