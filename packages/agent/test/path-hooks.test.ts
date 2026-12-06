@@ -67,3 +67,23 @@ describe("D71: PATH and the hooks' node", () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
+
+describe("D71: installs without root reach every command the agent runs", () => {
+  const src = { PATH: "/usr/bin:/data/.local/bin", HOME: "/data", NPM_CONFIG_PREFIX: "/data/.npm-global", PIP_BREAK_SYSTEM_PACKAGES: "1", GOPATH: "/data/go", CARGO_HOME: "/data/.cargo",
+    ANTHROPIC_API_KEY: "sk-x", GH_TOKEN: "ghp_x", NODE_OPTIONS: "--require /data/x.js" };
+  const want = { NPM_CONFIG_PREFIX: "/data/.npm-global", PIP_BREAK_SYSTEM_PACKAGES: "1", GOPATH: "/data/go", CARGO_HOME: "/data/.cargo" };
+  it("the CLI, Codex and the exec tool get the image's install locations, and still nothing else", () => {
+    for (const env of [claudeEnv(src), codexEnv(src, "/data/.codex"), execEnv(src, "/data")]) {
+      expect(env).toMatchObject(want);
+      for (const k of ["ANTHROPIC_API_KEY", "GH_TOKEN", "NODE_OPTIONS"]) expect(env[k]).toBeUndefined();
+    }
+  });
+  it("a value with anything but a plain path in it is dropped", () => {
+    expect(claudeEnv({ PATH: "/usr/bin", NPM_CONFIG_PREFIX: "/data/x;rm -rf /", GOPATH: "$(id)" })).not.toHaveProperty("NPM_CONFIG_PREFIX");
+    expect(execEnv({ GOPATH: "$(id)" }, "/data")).not.toHaveProperty("GOPATH");
+  });
+  it("the image sets them", () => {
+    const df = readFileSync(join(root, "Dockerfile"), "utf8");
+    for (const [k, v] of Object.entries(want)) expect(df).toContain(`${k}=${v}`);
+  });
+});
