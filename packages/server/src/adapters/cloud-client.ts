@@ -4,7 +4,7 @@
 //   POST {cloud}/api/v1/signin/exchange         {instance_id, code, nonce, iat}, signed with the instance key -> {assertion}
 // The assertion never passes through the browser: the instance fetches it with the one-time code, server to server.
 // Only the pinned cloud address is ever called, with no redirects followed.
-import { sign, type KeyObject } from "node:crypto";
+import { randomBytes, sign, type KeyObject } from "node:crypto";
 import { acceptsKeyList, liveKeys, verifyAssertion, verifyKeyList, type CloudClaims, type Checked, type KeyList, type Purpose } from "../domain/cloud-signin.js";
 import type { CloudStore } from "./sqlite-cloud.js";
 
@@ -28,7 +28,12 @@ export interface CloudSignIn {
    * `finish` that proves the key by signing the challenge and stores the instance id once the owner has approved.
    */
   register(): Promise<{ ok: true; approveUrl: string; finish(): Promise<"registered" | "waiting" | "refused" | "cloud_unreachable"> } | { ok: false; reason: "cloud_unreachable" | "refused" }>;
+  /** C1: claims a name; the owner approves it on the cloud's /approve. */
+  claimName(name: string): Promise<{ ok: true; requestId: string; approveUrl: string } | { ok: false; code: NameClaimRefusal }>;
+  /** C1: how the claim went. `changed`: the instance had another name, so every session ends. */
+  completeName(requestId: string): Promise<{ kind: "waiting" } | { kind: "approved"; name: string; changed: boolean } | { kind: "refused"; code: string } | { kind: "cloud_unreachable" }>;
 }
+export type NameClaimRefusal = "name_invalid" | "name_reserved" | "name_taken" | "name_held" | "not_registered" | "cloud_unreachable" | "refused";
 
 async function capped(r: Response): Promise<string | undefined> {
   if (Number(r.headers.get("content-length") ?? "0") > MAX_BYTES || !r.body) { await r.body?.cancel().catch(() => undefined); return r.body ? undefined : ""; }
@@ -46,6 +51,7 @@ async function capped(r: Response): Promise<string | undefined> {
 /** What the instance key signs is labelled, so a signature for one purpose is never valid for another (QA on C0). */
 export const SIGN_REGISTER = "orcie-c0-register\n";
 export const SIGN_EXCHANGE = "orcie-c0-exchange\n";
+export const SIGN_CLAIM = "orcie-c1-claim\n";
 const REQUEST_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/; // 32 bytes, base64url
 
@@ -97,6 +103,17 @@ export function createCloudSignIn(o: {
     o.store.setKeyList({ version: v.value.version, token });
     parsed = { token, list: v.value };
   };
+  /** A C1 call signed with the instance key over SIGN_CLAIM + the raw body. Status 0: the cloud couldn't be reached. */
+  const signedPost = async (path: string, body: Record<string, unknown>): Promise<{ status: number; json?: Record<string, unknown> }> => {
+    const raw = JSON.stringify(body);
+    try {
+      const r = await doFetch(`${base}${path}`, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(15_000),
+        headers: { "content-type": "application/json", "orcie-instance-signature": sign(null, Buffer.from(SIGN_CLAIM + raw), o.instanceKey).toString("base64url") }, body: raw });
+      const text = await capped(r);
+      let json: unknown; try { json = text ? JSON.parse(text) : undefined; } catch { json = undefined; }
+      return { status: r.status, ...(typeof json === "object" && json !== null && !Array.isArray(json) ? { json: json as Record<string, unknown> } : {}) };
+    } catch { return { status: 0 }; }
+  };
   const api: CloudSignIn = {
     instanceId: () => o.store.registration()?.instanceId,
     available: () => api.instanceId() !== undefined && liveKeys(held(), o.nowS()).length > 0,
@@ -142,6 +159,33 @@ export function createCloudSignIn(o: {
           return "registered";
         },
       };
+    },
+    async claimName(name) {
+      const instanceId = api.instanceId();
+      if (!instanceId) return { ok: false, code: "not_registered" };
+      const r = await signedPost("/api/v1/names", { instance_id: instanceId, name, nonce: randomBytes(18).toString("base64url"), iat: o.nowS() });
+      if (r.status === 0 || r.status >= 500) return { ok: false, code: "cloud_unreachable" };
+      const err = r.json?.["error"];
+      if (r.status === 409) return { ok: false, code: err === "name_held" ? "name_held" : "name_taken" };
+      if (r.status === 400 && (err === "name_reserved" || err === "name_invalid")) return { ok: false, code: err };
+      const requestId = r.json?.["request_id"], approve = r.json?.["approve_url"];
+      let approveUrl: URL | undefined;
+      try { approveUrl = typeof approve === "string" ? new URL(approve) : undefined; } catch { approveUrl = undefined; }
+      // The approval page must be the cloud's own, as with registration.
+      if (r.status !== 200 || typeof requestId !== "string" || !REQUEST_ID.test(requestId) || !approveUrl || approveUrl.origin !== new URL(base).origin) return { ok: false, code: "refused" };
+      return { ok: true, requestId, approveUrl: approveUrl.toString() };
+    },
+    async completeName(requestId) {
+      const instanceId = api.instanceId();
+      if (!instanceId || !REQUEST_ID.test(requestId)) return { kind: "refused", code: "not_registered" };
+      // The request id is in the signed body too, so a signed poll can't be replayed against another request.
+      const r = await signedPost(`/api/v1/names/${requestId}/complete`, { instance_id: instanceId, request_id: requestId, nonce: randomBytes(18).toString("base64url"), iat: o.nowS() });
+      if (r.status === 0 || r.status >= 500) return { kind: "cloud_unreachable" };
+      if (r.status === 202) return { kind: "waiting" };
+      const name = r.json?.["name"];
+      if (r.status === 200 && typeof name === "string") return { kind: "approved", name, changed: r.json?.["name_changed"] === true };
+      const err = r.json?.["error"];
+      return { kind: "refused", code: typeof err === "string" && /^[a-z_]{1,32}$/.test(err) ? err : r.status === 403 ? "refused" : "not_found" };
     },
     async exchange(p) {
       const instanceId = api.instanceId();

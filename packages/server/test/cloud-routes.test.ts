@@ -104,14 +104,14 @@ describe("C0: Google through the cloud", () => {
     const plain = await ownerSession(srv.url, dir, false);
     const post = (o: { cookie: string; csrf: string }) => fetch(`${srv!.url}/api/cloud/register`, { method: "POST", headers: { cookie: o.cookie, "x-csrf-token": o.csrf } });
     const status = async (o: { cookie: string }) => (await fetch(`${srv!.url}/api/cloud`, { headers: { cookie: o.cookie } })).json() as Promise<Record<string, unknown>>;
-    expect(await status(plain)).toEqual({ offered: true, registered: false, signInReady: false });
+    expect(await status(plain)).toEqual({ offered: true, registered: false, signInReady: false, nameState: "none", tunnel: "off" });
     expect((await post(plain)).status).toBe(403);
     const owner = await ownerSession(srv.url, dir, true);
     const r = await post(owner);
     expect(r.status).toBe(200);
     expect(((await r.json()) as { approveUrl: string }).approveUrl).toMatch(/^https:\/\/cloud\.test\.invalid\/approve\//);
     for (let i = 0; i < 50 && (await status(owner))["registered"] !== true; i++) await new Promise((ok) => setTimeout(ok, 20));
-    expect(await status(owner)).toEqual({ offered: true, registered: true, signInReady: true, instanceId: "inst_test" });
+    expect(await status(owner)).toEqual({ offered: true, registered: true, signInReady: true, instanceId: "inst_test", nameState: "none", tunnel: "off" });
     expect((await post(owner)).status).toBe(409);
     expect(audits().map(([k]) => k)).toEqual(expect.arrayContaining(["cloud.register_started", "cloud.registered"]));
   });

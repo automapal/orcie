@@ -8,6 +8,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 npm ci --ignore-scripts --no-audit --no-fund --loglevel=error
 npm run --silent build -w @orcie/contract
+npm run --silent build -w @orcie/relay
 npm run --silent build -w @orcie/server
 npm run --silent build -w @orcie/web
 
@@ -32,9 +33,11 @@ mkdir -p "$out/packages/browser"
 # chromium-policy.json is COPY'd by the Dockerfile; apparmor/orcie-browser is the profile the owner loads on the Docker host (D58a).
 ( cd packages/browser && tar --exclude node_modules -cf - Dockerfile src mcp/package.json mcp/package-lock.json seccomp chromium-policy.json apparmor/orcie-browser ) | ( cd "$out/packages/browser" && tar -xf - )
 
-# Run-time dependencies: the contract (as a real folder, not a workspace link) and its one dependency.
-mkdir -p "$out/node_modules/@orcie/contract" "$out/node_modules/@bufbuild"
+# Run-time dependencies: the contract and the relay's tunnel client (C1) as real folders, not workspace links, and the contract's
+# one dependency.
+mkdir -p "$out/node_modules/@orcie/contract" "$out/node_modules/@orcie/relay" "$out/node_modules/@bufbuild"
 cp packages/contract/package.json "$out/node_modules/@orcie/contract/"; cp -R packages/contract/dist "$out/node_modules/@orcie/contract/dist"
+cp packages/relay/package.json "$out/node_modules/@orcie/relay/"; cp -R packages/relay/dist "$out/node_modules/@orcie/relay/dist"
 cp -R node_modules/@bufbuild/protobuf "$out/node_modules/@bufbuild/protobuf"
 
 # No source maps: they carry build paths.

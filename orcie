@@ -71,7 +71,7 @@ if [ ! -f RELEASE ] && { [ "$cmd" = "setup" ] || [ "$cmd" = "up" ]; }; then
     npm install --no-audit --no-fund --loglevel=error || { echo "orcie: 'npm install' failed" >&2; exit 1; }
   fi
   echo "orcie: building ..."
-  npm run --silent build -w @orcie/contract && npm run --silent build -w @orcie/server && npm run --silent build -w @orcie/web \
+  npm run --silent build -w @orcie/contract && npm run --silent build -w @orcie/relay && npm run --silent build -w @orcie/server && npm run --silent build -w @orcie/web \
     || { echo "orcie: the build failed" >&2; exit 1; }
 fi
 
