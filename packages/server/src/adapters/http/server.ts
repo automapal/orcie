@@ -2063,8 +2063,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (a.providerId === EXTERNAL_PROVIDER) return send(res, 409, { error: "an external agent has no container", code: "no_container" });
           const on = b["on"] === true;
           if (on && !a.sudo && b["confirm"] !== true) {
-            // D66: code-host tokens granted to it by id stop working too (grantedTo lists logins only).
-            const grants = [...(vault?.grantedTo(a.id).map((e) => e.service) ?? []), ...(vault?.list().filter((e) => e.kind === "code_host" && e.grantedTo.includes(a.id)).map((e) => e.service) ?? [])];
+            // Only its passwords stop working; code-host tokens keep working with sudo (owner, #59; grantedTo lists logins only).
+            const grants = vault?.grantedTo(a.id).map((e) => e.service) ?? [];
             if (grants.length > 0) return send(res, 409, { error: `With sudo, ${a.name} can no longer use its passwords. These grants will stop working: ${grants.join(", ")}.`, code: "sudo_has_grants", grants });
           }
           if (on !== a.sudo) {
@@ -2640,9 +2640,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
                 // An external agent runs off this machine, outside every egress rule (D37): it never gets a vault entry.
                 if (ids.some((a) => active.get(a)!.providerId === EXTERNAL_PROVIDER)) return send(res, 400, { error: "bad_request", code: "grant_not_container" });
                 // D71: an agent with sudo could read a password out of any process in its container. A grant it already has may stay
-                // (it stops working: vault_get is refused, and a code-host token is refused at use); a new one is refused.
+                // (it stops working: vault_get is refused); a new one is refused. Code-host tokens are the exception (owner, #59): an
+                // agent with sudo gets them, as legacy Orcie agents do, so a code-host grant to it goes through.
                 const had = new Set(v.get(vid)?.grantedTo ?? []);
-                const sudoNew = ids.filter((a) => active.get(a)!.sudo && !had.has(a));
+                const sudoNew = v.get(vid)?.kind === "code_host" ? [] : ids.filter((a) => active.get(a)!.sudo && !had.has(a));
                 if (sudoNew.length > 0) return send(res, 400, { error: `Not available to agents with sudo: ${sudoNew.map((a) => active.get(a)!.name).join(", ")} can run anything as root in its container, so it could read the password. Turn its sudo off in Settings → Agents first.`, code: "grant_sudo" });
                 // D66: a code-host token never goes to the HR agent or an agent outside an agent container (checked again at every use).
                 if (v.get(vid)?.kind === "code_host" && ids.some((a) => !had.has(a) && !codeHost.eligible(active.get(a)!).ok)) return send(res, 400, { error: "bad_request", code: "grant_not_eligible" });
