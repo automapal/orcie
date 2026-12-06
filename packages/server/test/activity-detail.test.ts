@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ACTIVITY_DETAIL_MAX_BYTES, ACTIVITY_DETAIL_WITHHELD } from "@orcie/contract";
+import { ACTIVITY_DETAIL_MAX_BYTES, ACTIVITY_DETAIL_WITHHELD, VAULT_DETAIL_WITHHELD } from "@orcie/contract";
 import { createRouter, type Router } from "../src/domain/conversation-router.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { createToolHandlers } from "../src/domain/agent-tools.js";
@@ -101,14 +101,67 @@ describe("tool-call detail (D77)", () => {
       const d = detail(r.id);
       expect(d.withheld, r.tool).toBe(true);
       expect(d.output).toBe(ACTIVITY_DETAIL_WITHHELD);
+      expect(d.outputTruncated).toBe(false);
       expect(JSON.stringify(d)).not.toContain(CANARY);
       expect(JSON.stringify(d)).not.toContain("qa@example.com");
     }
+    // Only the size of what the agent got is kept: the real byte count of the result, not its text.
+    const got = fake.turns.at(-1)!.toolResults[0]!.out;
+    expect(detail(rows[0]!.id).outputBytes).toBe(Buffer.byteLength(typeof got === "string" ? got : JSON.stringify(got), "utf8"));
+    expect(detail(rows[0]!.id).outputBytes).toBeGreaterThan(0);
+    // Nothing of the secret anywhere in the database file, not even in a free page.
+    expect(readFileSync(join(dir, "orcie.db")).includes(Buffer.from(CANARY))).toBe(false);
     // A later output write never replaces the marker.
     const callId = "w-1";
     activity.start({ callId, turnId: "t", agentId: "a", conversationId: "c", tool: "vault_get", summary: "vault_get" }, clock.now());
     activity.detail!(callId, { withheld: true }); activity.detail!(callId, { output: CANARY });
     expect(activity.getDetail!(callId)).toMatchObject({ withheld: true, output: ACTIVITY_DETAIL_WITHHELD });
+  });
+  it("every vault tool the agent can call is withheld, vault_fill included (the agent's own tool list, read as text)", () => {
+    const agentSrc = readFileSync(new URL("../../agent/src/claude.ts", import.meta.url), "utf8");
+    const vaultTools = [...new Set([...agentSrc.matchAll(/"mcp__orcie__(vault_\w+)"/g)].map((m) => m[1]!))].sort();
+    expect(vaultTools).toContain("vault_fill");
+    expect(vaultTools.filter((t) => !VAULT_DETAIL_WITHHELD.includes(t))).toEqual([]);
+  });
+  it("a provider-run call has no detail: hasDetail false on the feed and the live item, and the detail is not found", async () => {
+    const a = store.createAgent({ name: "Web", providerId: "fake", model: "m", web: true });
+    const seen: unknown[] = [];
+    const off = store.onEvent((_id, json) => { const e = JSON.parse(json) as { type: string }; if (e.type === "activity") seen.push(e); });
+    const rows = await turn(a.dmId, [{ name: "WebFetch", args: { url: "https://example.com/" } }, { name: "remember", args: { text: "x" } }]);
+    off();
+    expect(rows.map((r) => [r.tool, r.hasDetail])).toEqual([["WebFetch", false], ["remember", true]]);
+    expect(activity.getDetail!(String(rows[0]!.id))).toBeUndefined();
+    const items = seen.flatMap((e) => ("item" in (e as object) ? [(e as { item: { tool: string; hasDetail: boolean } }).item] : []));
+    expect(items.map((i) => [i.tool, i.hasDetail])).toEqual([["WebFetch", false], ["remember", true]]);
+  });
+  it("hasDetail is worked out when the feed is read: once the detail is pruned it reads false and the detail is not found", async () => {
+    const a = setup();
+    const [row] = await turn(a.dmId, [{ name: "remember", args: { text: "soon gone" } }]);
+    expect(row!.hasDetail).toBe(true);
+    // 31 days later, the next inserts prune the feed line and its detail together.
+    const later = new Date(Date.UTC(2027, 0, 7));
+    // The store prunes every 200 inserts, so 200 later calls are sure to run one.
+    for (let i = 0; i < 200; i++) activity.start({ callId: `late-${i}`, turnId: "late", agentId: a.id, conversationId: a.dmId, tool: "recall", summary: "recall" }, later);
+    expect(activity.page({ limit: 50 }).find((r) => r.id === row!.id)).toBeUndefined();
+    expect(activity.getDetail!(String(row!.id))).toBeUndefined();
+    expect(activity.page({ limit: 1 })[0]).toMatchObject({ tool: "recall", hasDetail: false });
+  });
+  it("tainted: the call that taints the turn and every later one, not the ones before; on the feed and on the stream", async () => {
+    const a = store.createAgent({ name: "Web", providerId: "fake", model: "m", web: true });
+    const seen: Array<{ item?: { tool: string; tainted: boolean }; update?: { tainted: boolean } }> = [];
+    const off = store.onEvent((_id, json) => { const e = JSON.parse(json) as { type: string }; if (e.type === "activity") seen.push(e as never); });
+    const rows = await turn(a.dmId, [{ name: "remember", args: { text: "before" } }, { name: "WebFetch", args: { url: "https://example.com/" } }, { name: "recall", args: { query: "after" } }]);
+    off();
+    expect(rows.map((r) => [r.tool, r.tainted])).toEqual([["remember", false], ["WebFetch", true], ["recall", true]]);
+    expect(seen.flatMap((e) => (e.item ? [[e.item.tool, e.item.tainted]] : []))).toEqual([["remember", false], ["WebFetch", true], ["recall", true]]);
+    expect(seen.flatMap((e) => (e.update ? [e.update.tainted] : []))).toEqual([false, true, true]);
+  });
+  it("taint only turns on: a call that started tainted stays tainted whatever its end says", () => {
+    activity.start({ callId: "tt-1", turnId: "t", agentId: "a", conversationId: "c", tool: "recall", summary: "recall", tainted: true }, clock.now());
+    activity.end("tt-1", true, clock.now(), undefined, false);
+    activity.start({ callId: "tt-2", turnId: "t", agentId: "a", conversationId: "c", tool: "recall", summary: "recall" }, clock.now());
+    activity.end("tt-2", true, clock.now(), undefined, true);
+    expect(activity.page({ limit: 2 }).map((r) => r.tainted)).toEqual([true, true]);
   });
   it("a refused or failed call stores its refusal text as output, redacted", async () => {
     const a = setup();

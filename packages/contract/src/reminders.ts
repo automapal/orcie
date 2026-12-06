@@ -102,6 +102,11 @@ export interface ActivityEntry {
   readonly reason?: import("./events.js").ActivityEndReason;
   /** The `seq` of the reply the call's turn posted in `conversationId`; absent if the turn posted nothing (yet). */
   readonly replySeq?: number;
+  /** D77: true when GET /api/activity/:id/detail has something for this call (worked out when read; false once pruned, and for
+   *  provider-run calls, which record none). */
+  readonly hasDetail?: boolean;
+  /** D77: true for the call that tainted its turn and every later call of that turn (and every call of a turn tainted from the start). */
+  readonly tainted?: boolean;
 }
 
 /**
@@ -116,9 +121,9 @@ export const ACTIVITY_RETENTION_DAYS = 30;
  * GET /api/activity/:id/detail, owner only (D77). `:id` is a feed entry's `id` or a live `activity` item's id. One tool call's input
  * and output, fetched on demand and never sent on the stream. Both are redacted before they are stored (vault values and known
  * token patterns), cut at ACTIVITY_DETAIL_MAX_BYTES of UTF-8 each, and kept as long as the feed (30 days). Plain text: the page
- * shows it as text only, never markdown, links or HTML. `vault_get` and `vault_list` store no output: `withheld` is true and
- * `output` is ACTIVITY_DETAIL_WITHHELD. A tool the provider runs itself (files, shell) has no detail: `input` and `output` are null.
- * Anyone else, and an unknown id, get the same 404 {error: "not_found"}.
+ * shows it as text only, never markdown, links or HTML. Vault tools (VAULT_DETAIL_WITHHELD) store no output, only its size:
+ * `withheld` is true and `output` is ACTIVITY_DETAIL_WITHHELD. A tool the provider runs itself (files, shell, browser) records no
+ * detail. Such a call, an expired or unknown id, and anyone but the owner all get the same 404 {error: "not_found"}.
  */
 export interface ActivityDetailBody {
   readonly id: number;
@@ -140,4 +145,6 @@ export interface ActivityDetailBody {
 }
 export const ACTIVITY_DETAIL_MAX_BYTES = 16 * 1024;
 export const ACTIVITY_DETAIL_WITHHELD = "[withheld: vault output is never stored]";
+/** D77: platform tools (names without the mcp__orcie__ prefix) whose output is never stored, only its byte count. Every vault tool. */
+export const VAULT_DETAIL_WITHHELD: readonly string[] = ["vault_list", "vault_get", "vault_fill"];
 export const ACTIVITY_MAX_ROWS = 20_000;

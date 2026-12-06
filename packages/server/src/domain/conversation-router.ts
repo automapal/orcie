@@ -1,4 +1,4 @@
-import type { ActivityEndReason, NoticeCode, ReminderView } from "@orcie/contract";
+import { VAULT_DETAIL_WITHHELD, type ActivityEndReason, type NoticeCode, type ReminderView } from "@orcie/contract";
 import { scrubTokens } from "./scrub-tokens.js";
 import type { VaultEgress } from "./vault-egress.js";
 import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js";
@@ -23,8 +23,8 @@ export const WAKE_LIMITS = { inARow: 3, perDay: 48, quietMs: 30 * 60_000 } as co
 export const LOOP_LIMITS = { room: 12, "agent-pair": 10, "owner-dm": 25 } as const;
 const BATCH = 50;
 
-/** D77: tools whose output is never stored as detail, only a fixed marker. */
-const VAULT_DETAIL_WITHHELD: ReadonlySet<string> = new Set(["vault_get", "vault_list"]);
+/** D77: tools whose output is never stored as detail, only a fixed marker and its size. */
+const WITHHELD: ReadonlySet<string> = new Set(VAULT_DETAIL_WITHHELD);
 
 export interface RouterDeps {
   /** D66: the code-host credential for git in this turn's container (domain/code-host.ts); absent, none is ever given. */
@@ -388,12 +388,13 @@ export function createRouter(d: RouterDeps): Router {
       // Live activity for the owner (web-ui design §8.3): one item per tool call, started and ended; the summary never holds output.
       let itemN = 0; let completed = false; let streamItem: string | undefined;
       const openItems = new Set<string>();
-      const startItem = (name: string, args?: unknown, summary?: string, argsHash?: string) => {
+      // D77: hasDetail is true only for platform calls, whose detail the handler records; tainted is the turn's taint as it starts.
+      const startItem = (name: string, args?: unknown, summary?: string, argsHash?: string, hasDetail = false) => {
         const id = attempt === 1 ? `${turnKey}-${++itemN}` : `${turnKey}-r${attempt}-${++itemN}`;
         openItems.add(id);
-        const item = { id, tool: toolLabel(name), summary: summary ?? activitySummary(name, args), startedAt: d.clock.now().toISOString() };
+        const item = { id, tool: toolLabel(name), summary: summary ?? activitySummary(name, args), startedAt: d.clock.now().toISOString(), hasDetail: hasDetail && !!d.activity?.detail, tainted: ctx.tainted };
         d.store.publishEvent({ type: "activity", conversationId, agentId, item });
-        d.activity?.start({ callId: id, turnId: turnKey, agentId, conversationId, tool: item.tool, summary: item.summary, ...(argsHash ? { argsHash } : {}) }, d.clock.now());
+        d.activity?.start({ callId: id, turnId: turnKey, agentId, conversationId, tool: item.tool, summary: item.summary, ...(argsHash ? { argsHash } : {}), tainted: ctx.tainted }, d.clock.now());
         return id;
       };
       // Web pages are untrusted text (agent-browser B1, spec 04.5): from the first web call the rest of the turn is tainted.
@@ -408,8 +409,8 @@ export function createRouter(d: RouterDeps): Router {
       ctx.taint = taintNow; // D63: fetch_file of a file the owner didn't upload
       const endItem = (id: string | undefined, ok: boolean, reason?: ActivityEndReason) => {
         if (id === undefined || !openItems.delete(id)) return;
-        d.store.publishEvent({ type: "activity", conversationId, agentId, update: { id, ok, ...(!ok && reason ? { reason } : {}), endedAt: d.clock.now().toISOString() } });
-        d.activity?.end(id, ok, d.clock.now(), reason);
+        d.store.publishEvent({ type: "activity", conversationId, agentId, update: { id, ok, ...(!ok && reason ? { reason } : {}), endedAt: d.clock.now().toISOString(), tainted: ctx.tainted } });
+        d.activity?.end(id, ok, d.clock.now(), reason, ctx.tainted);
       };
       // The provider's own calls that say how they ended (tool_end, by the CLI's tool_use id): the activity row they opened.
       const streamItems = new Map<string, string>();
@@ -442,14 +443,20 @@ export function createRouter(d: RouterDeps): Router {
                 return "already done in an earlier attempt of this turn, before the server restarted; not done again";
               }
               if (!takeAction()) throw new Error("the daily action limit was reached; this turn is cancelled");
-              const id = startItem(n, a, undefined, argsHash);
+              const id = startItem(n, a, undefined, argsHash, true);
               // D77: the owner's on-demand detail. Arguments are already vault-redacted (above); output is redacted the same way;
               // both get the token scrubber. Vault tools never store output, only the fixed marker. Stored apart from the feed
               // line, and never read by the journal, recall, read_room or the memory block.
               const clean = (t: string) => scrubTokens(redactor.quiet(t));
-              const withheld = VAULT_DETAIL_WITHHELD.has(toolLabel(n));
+              const withheld = WITHHELD.has(toolLabel(n));
               try { d.activity?.detail?.(id, { input: clean(JSON.stringify(a) ?? "") }); if (withheld) d.activity?.detail?.(id, { withheld: true }); } catch { /* detail is best effort: never fails the call */ }
-              const keep = (out: unknown) => { if (withheld) return; try { d.activity?.detail?.(id, { output: clean(typeof out === "string" ? out : JSON.stringify(out) ?? "") }); } catch { /* best effort */ } };
+              const keep = (out: unknown) => {
+                try {
+                  const text = typeof out === "string" ? out : JSON.stringify(out) ?? "";
+                  // A vault tool's output never leaves this function: only its size is stored.
+                  d.activity?.detail?.(id, withheld ? { outputBytes: Buffer.byteLength(text, "utf8") } : { output: clean(text) });
+                } catch { /* best effort */ }
+              };
               try { const r = await handler(n, a, io); endItem(id, true); keep(r); return r; }
               catch (e) { endItem(id, false); keep(e instanceof Error ? e.message : "error"); throw e; }
             },

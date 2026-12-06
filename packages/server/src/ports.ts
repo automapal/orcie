@@ -516,11 +516,11 @@ export interface AuditEvent {
 /** The activity feed (U11): one line per tool call, holding only what the live activity event shows. */
 export interface ActivityLog {
   /** `argsHash` (a hash of the redacted arguments) lets a retried turn recognise a platform call an earlier attempt made (G4). */
-  start(e: { callId: string; turnId: string; agentId: string; conversationId: string; tool: string; summary: string; argsHash?: string }, at: Date): void;
+  start(e: { callId: string; turnId: string; agentId: string; conversationId: string; tool: string; summary: string; argsHash?: string; tainted?: boolean }, at: Date): void;
   /** Every call logged under a turn, oldest first: what a retried turn's earlier attempts did (G4). */
   calls(turnId: string, agentId: string, conversationId: string): Array<{ tool: string; summary: string; argsHash: string | null; ok: boolean | null }>;
   /** `reason`: the code for a failed call whose cause is known, never the tool's own text. */
-  end(callId: string, ok: boolean, at: Date, reason?: ActivityEndReason): void;
+  end(callId: string, ok: boolean, at: Date, reason?: ActivityEndReason, tainted?: boolean): void;
   /** Ties every call of a turn to the reply that turn posted (its seq in the conversation). */
   attachReply(turnId: string, replySeq: number): void;
   page(q: { limit: number; before?: number; agentId?: string; conversationId?: string; replySeq?: number }): ActivityEntry[];
@@ -528,8 +528,8 @@ export interface ActivityLog {
    * D77: stores one part of a call's detail. The text must already be redacted (vault values, token patterns); it is cut to
    * ACTIVITY_DETAIL_MAX_BYTES here. `withheld` stores the fixed marker instead of any output (vault tools).
    */
-  detail?(callId: string, part: { input: string } | { output: string } | { withheld: true }): void;
-  /** D77: a call's detail by feed entry id or live call id; undefined if unknown or pruned. */
+  detail?(callId: string, part: { input: string } | { output: string } | { withheld: true } | { outputBytes: number }): void;
+  /** D77: a call's detail by feed entry id or live call id; undefined if unknown, pruned or never recorded (provider-run calls). */
   getDetail?(id: string): ActivityDetailBody | undefined;
 }
 

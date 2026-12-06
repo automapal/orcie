@@ -147,6 +147,8 @@ export type StreamEvent =
   /** Last-Event-ID is older than the replay window: refetch lists and message tails. */
   | (Base & { readonly type: "resync" });
 
+/** D77's `hasDetail` and `tainted` (here and on ActivityEntry / ActivityUpdate) are always sent by this server; optional only so an older
+ *  client's types still build. */
 export interface ActivityItem {
   readonly id: string;
   /** Tool name, platform tools without their MCP prefix. */
@@ -154,6 +156,10 @@ export interface ActivityItem {
   /** At most 120 characters. */
   readonly summary: string;
   readonly startedAt: string;
+  /** D77: true when the owner can fetch this call's input and output (GET /api/activity/:id/detail); false for provider-run calls. */
+  readonly hasDetail?: boolean;
+  /** D77: true when the turn was already tainted as this call started. An update may turn it true for the call that tainted it. */
+  readonly tainted?: boolean;
 }
 /** Why a provider tool call failed (owner's HR report): a code; clients choose the words. Older rows have none. */
 export type ActivityEndReason = "refused" | "error";
@@ -167,6 +173,8 @@ export interface ActivityUpdate {
   /** Why a failed call failed, when known: a code, never the tool's own output. */
   readonly reason?: ActivityEndReason;
   readonly endedAt: string;
+  /** D77: true when the turn was tainted by the time the call ended (the call that tainted it, and every later one). */
+  readonly tainted?: boolean;
 }
 
 /** Events only the owner's stream carries; a member's stream must drop them. */
