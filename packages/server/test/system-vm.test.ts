@@ -135,6 +135,27 @@ describe("PUT /api/system/vm (owner, two-step sign-in, CSRF; restarts only the o
     vm.release!();
     await until(async () => (await status(full)).state === "ok");
   });
+  it("the slot is free again after a resize ends, ok or failed: the next PUT gets 202 each time", async () => {
+    const vm = fakeVm(); const s = await start(vm);
+    const full = await ownerSession(s.url, dir, true);
+    expect((await call("PUT", "/api/system/vm", full, ok)).status).toBe(202);
+    vm.release!();
+    await until(async () => (await status(full)).state === "ok");
+    vm.fail = true;
+    expect((await call("PUT", "/api/system/vm", full, { ...ok, cpus: 5 })).status).toBe(202);
+    vm.release!();
+    await until(async () => (await status(full)).state === "failed");
+    vm.fail = false;
+    expect((await call("PUT", "/api/system/vm", full, { ...ok, cpus: 5 })).status).toBe(202);
+    vm.release!();
+  });
+  it("a VM engine that throws at once (not a rejection) still ends failed and frees the slot", async () => {
+    const vm = fakeVm(); vm.resize = () => { throw new Error("boom"); }; const s = await start(vm);
+    const full = await ownerSession(s.url, dir, true);
+    expect((await call("PUT", "/api/system/vm", full, ok)).status).toBe(202);
+    await until(async () => (await status(full)).state === "failed");
+    expect((await call("PUT", "/api/system/vm", full, ok)).status).toBe(202);
+  });
   it("a refused PUT gives the slot back: the next good one starts", async () => {
     const vm = fakeVm(); const s = await start(vm);
     const full = await ownerSession(s.url, dir, true);

@@ -1855,7 +1855,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             const from = `${now.size.cpus} CPUs, ${now.size.memGiB} GB, ${now.size.diskGiB} GB disk`, to = `${want.cpus} CPUs, ${want.memGiB} GB, ${want.diskGiB} GB disk`;
             audit.record({ kind: "vm.resize_started", detail: `${from} -> ${to} (owner)` }, clock.now());
             started = true;
-            const job = opts.vm!.resize(want).catch(() => ({ ok: false as const, reason: "the restart failed" })).then((out) => {
+            const job = Promise.resolve().then(() => opts.vm!.resize(want)).catch(() => ({ ok: false as const, reason: "the restart failed" })).then((out) => {
               vmClaimed = false;
               vmState = out.ok ? { state: "ok" } : { state: "failed", reason: out.reason };
               vmRuntimeAt = 0;
