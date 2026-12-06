@@ -7,7 +7,7 @@
 //     for one host at the same level is ambiguous and refused (fail closed), never picked from.
 // The token goes only to git's credential helper in that agent's own container, over the running turn's stream; never into a
 // tool result, the turn's text or a file. Every ask is audited codehost.use with the entry id and host, never the token.
-import { isCodeHost, type VaultEntryView } from "@orcie/contract";
+import { codeHostTokenScoped, isCodeHost, type VaultEntryView } from "@orcie/contract";
 import type { AgentRow, AuditLog, Clock, ToolContext } from "../ports.js";
 import type { VaultStore } from "../adapters/sqlite-vault.js";
 
@@ -90,6 +90,8 @@ export function createCodeHost(o: {
       if (!e) return refuse("not_granted");
       let password: string;
       try { password = v.secretFor(e.id); } catch { return refuse("unreadable"); }
+      // D73: under sudo the agent can copy the token, so only a token limited to chosen repositories is given.
+      if (o.sudo?.(agent) && !codeHostTokenScoped(host, password)) return refuse("token_scope");
       record(`${e.id} ${host} given ${e.access ?? "read"}${o.sudo?.(agent) ? " (sudo)" : ""}`); // never the token
       return { username: e.account, password };
     },

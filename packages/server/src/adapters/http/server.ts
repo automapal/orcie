@@ -50,7 +50,7 @@ import { createInProcessCloud } from "../test-cloud.js";
 import { createPeerLink, type PeerLink } from "../peer-link.js";
 import { allowedExternalHost, startExternalApi, type ExternalApi } from "./external-api.js";
 import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
-import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, defaultModel, checkName, NAME_DOMAIN } from "@orcie/contract";
+import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, defaultModel, checkName, NAME_DOMAIN, codeHostTokenScoped } from "@orcie/contract";
 
 /** C1: the owner's words for the cloud's name refusals. */
 const NAME_TEXT: Partial<Record<NameClaimRefusal, string>> = {
@@ -2645,6 +2645,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
                 const had = new Set(v.get(vid)?.grantedTo ?? []);
                 const sudoNew = v.get(vid)?.kind === "code_host" ? [] : ids.filter((a) => active.get(a)!.sudo && !had.has(a));
                 if (sudoNew.length > 0) return send(res, 400, { error: `Not available to agents with sudo: ${sudoNew.map((a) => active.get(a)!.name).join(", ")} can run anything as root in its container, so it could read the password. Turn its sudo off in Settings → Agents first.`, code: "grant_sudo" });
+                // D73: an agent with sudo can read its code-host token, so a new grant to one needs a token limited to chosen
+                // repositories (fine-grained github_pat_); a classic all-repositories token is refused (checked again at every use).
+                if (v.get(vid)?.kind === "code_host") {
+                  const sudoGrant = ids.filter((a) => active.get(a)!.sudo && !had.has(a));
+                  if (sudoGrant.length > 0) {
+                    let scoped = false;
+                    try { scoped = codeHostTokenScoped(v.get(vid)!.host ?? "", v.secretFor(vid)); } catch { scoped = false; }
+                    if (!scoped) return send(res, 400, { error: `${sudoGrant.map((a) => active.get(a)!.name).join(", ")} has sudo and could copy this token. Use a fine-grained token limited to one repository (github_pat_…).`, code: "token_scope" });
+                  }
+                }
                 // D66: a code-host token never goes to the HR agent or an agent outside an agent container (checked again at every use).
                 if (v.get(vid)?.kind === "code_host" && ids.some((a) => !had.has(a) && !codeHost.eligible(active.get(a)!).ok)) return send(res, 400, { error: "bad_request", code: "grant_not_eligible" });
                 const e = v.setGrants(vid, ids, { grantPrefixes: p.value.grantPrefixes, excludePrefixes: p.value.excludePrefixes });

@@ -26,6 +26,13 @@ export const CODE_HOST_PATTERN = /^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\.[a-z0-9]
  */
 export const GITHUB_TOKEN_PATTERN = /^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/;
 export const codeHostSecretOk = (host: string, secret: string): boolean => host !== "github.com" || GITHUB_TOKEN_PATTERN.test(secret);
+/**
+ * D73: an agent with sudo can read its code-host token out of the container, so it gets only a token that can be limited to the
+ * repositories wanted: on github.com a fine-grained token (github_pat_). A classic ghp_ token covers every repository of the
+ * account and is refused (token_scope); so is any other host, whose token kind can't be told from its text.
+ */
+export const GITHUB_SCOPED_TOKEN_PATTERN = /^github_pat_[A-Za-z0-9_]{20,}$/;
+export const codeHostTokenScoped = (host: string, secret: string): boolean => host === "github.com" && GITHUB_SCOPED_TOKEN_PATTERN.test(secret);
 export const isCodeHost = (v: unknown): v is string => typeof v === "string" && v.length <= 253 && CODE_HOST_PATTERN.test(v);
 /** An agent name prefix in a code-host grant or exclusion: 1 to 64 characters, no control characters. */
 export const isAgentPrefix = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0 && v.length <= 64 && !/[\0-\x1f\x7f]/.test(v);

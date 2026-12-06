@@ -77,6 +77,28 @@ describe("who gets a code-host entry (D66)", () => {
   });
 });
 
+describe("D73: an agent with sudo gets only a token limited to chosen repositories", () => {
+  it("refuses a classic ghp_ token (and any other host) to a sudo agent at use, gives a github_pat_ token", () => {
+    const rows: Array<{ kind: string; detail?: string }> = [];
+    let secret = "ghp_ClassicAllReposToken0123456789";
+    const entries = [view({ grantedTo: ["root", "dev-ada"] })];
+    const vault = { codeHostEntries: (h: string) => (h === "github.com" || h === "gitlab.com" ? entries : []), secretFor: () => secret } as any;
+    const agents: Record<string, AgentRow> = { "dev-ada": agent({}), root: agent({ id: "root", name: "root" }) };
+    const ch = createCodeHost({ enabled: true, vault: () => vault, agent: (id) => agents[id], containerProviders: new Set(["claude"]), sudo: (a) => a.id === "root",
+      audit: { record: (e: any) => { rows.push(e); } } as any, clock: { now: () => new Date(AT) } as any });
+    const ctx = (agentId: string) => ({ agentId, conversationId: `dm-${agentId}`, tainted: false });
+    expect(ch.credential(ctx("root"), "github.com")).toBeUndefined();
+    expect(ch.credential(ctx("dev-ada"), "github.com")).toEqual({ username: "x-access-token", password: secret }); // no sudo: unchanged
+    expect(ch.credential(ctx("root"), "gitlab.com")).toBeUndefined();
+    secret = TOKEN;
+    expect(ch.credential(ctx("root"), "github.com")).toEqual({ username: "x-access-token", password: TOKEN });
+    expect(rows.map((r) => r.detail)).toEqual([
+      "github.com refused token_scope", "v_aaaaaaaaaaaa github.com given read", "gitlab.com refused token_scope", "v_aaaaaaaaaaaa github.com given read (sudo)",
+    ]);
+    expect(JSON.stringify(rows)).not.toContain("ghp_");
+  });
+});
+
 describe("code-host credential through the server (D66, scenario 29)", () => {
   let dir: string; let keyDir: string; let srv: RunningServer;
   beforeEach(async () => {
@@ -193,6 +215,25 @@ describe("code-host credential through the server (D66, scenario 29)", () => {
     const rows = (await j(await call(s, "GET", "/api/audit?kind=codehost.use"))).entries as any[];
     expect(rows.map((r) => `${r.agentId} ${r.detail}`)).toContain(`${dev.id} ${e.id} github.com given read (sudo)`);
     expect(JSON.stringify(rows)).not.toContain(TOKEN);
+  });
+
+  it("D73: a classic ghp_ token is refused to an agent with sudo at grant (token_scope) and at use; without sudo it still works", async () => {
+    const s = await ownerSession(srv.url, dir, true);
+    const e = await j(await createToken(s, { service: "gh-classic", secret: "ghp_ClassicAllReposToken0123456789" }));
+    const dev = await hire(s, "dev-root"), old = await hire(s, "dev-old");
+    expect((await call(s, "PUT", `/api/agents/${dev.id}/sudo`, { on: true })).status).toBe(200);
+    const g = await call(s, "PUT", `/api/vault/${e.id}/grants`, { agentIds: [dev.id] });
+    expect(g.status).toBe(400);
+    const gb = await j(g);
+    expect(gb.code).toBe("token_scope");
+    expect(JSON.stringify(gb)).not.toContain("ghp_Classic");
+    // Granted before sudo was switched on: refused at use instead.
+    expect((await call(s, "PUT", `/api/vault/${e.id}/grants`, { agentIds: [old.id] })).status).toBe(200);
+    expect(await gitCredential(s, old)).toMatchObject({ ok: true });
+    expect((await call(s, "PUT", `/api/agents/${old.id}/sudo`, { on: true })).status).toBe(200);
+    expect(await gitCredential(s, old)).toMatchObject({ ok: false });
+    const rows = (await j(await call(s, "GET", "/api/audit?kind=codehost.use"))).entries as any[];
+    expect(rows.map((r) => `${r.agentId} ${r.detail}`)).toContain(`${old.id} github.com refused token_scope`);
   });
 
   it("vault_list and vault_get never show or return a code-host token, even to its grantee", async () => {
