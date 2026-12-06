@@ -32,6 +32,7 @@ describe("Settings: Agents (sudo)", () => {
     render(<AgentsSudoSection api={api} onSignedOut={() => undefined} vault />);
     fireEvent.click(await screen.findByTestId("sudo-lead"));
     expect((await screen.findByTestId("sudo-confirm")).textContent).toContain("These grants will stop working: Gmail.");
+    expect(screen.getByTestId("sudo-confirm").textContent).toContain("choose \"Only select repositories\"");
     fireEvent.click(screen.getByTestId("sudo-confirm-yes"));
     await waitFor(() => expect(screen.getByTestId("sudo-state-lead").textContent).toBe("Sudo on: can't use passwords"));
   });
