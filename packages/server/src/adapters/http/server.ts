@@ -60,7 +60,7 @@ import { openSqliteVault, VaultRefused, VaultUnavailable, type VaultStore } from
 import { parseVaultCreate, parseVaultGrants, parseVaultUpdate } from "../../domain/vault-routes.js";
 import { createVaultTools } from "../../domain/vault-tools.js";
 import { createVaultEgress } from "../../domain/vault-egress.js";
-import { VAULT_ENABLED } from "../../vault-flag.js";
+import { VAULT_ENABLED, VAULT_FILL_ENABLED } from "../../vault-flag.js";
 import { openSqliteReminders } from "../sqlite-reminders.js";
 import { openSqliteTasks } from "../sqlite-tasks.js";
 import { createTaskTools } from "../../domain/task-tools.js";
@@ -546,7 +546,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // The agent's vault tools. `enabled` is the literal VAULT_ENABLED and nothing else (vault-wiring test): off, both are refused.
   // D37: one decision point for every tool call; after a vault get the egress rules apply agent-wide while that turn runs.
   const egress = createVaultEgress();
-  const vaultTools = createVaultTools({ enabled: VAULT_ENABLED, vault: () => vault, audit, clock,
+  const vaultTools = createVaultTools({ enabled: VAULT_ENABLED, fillEnabled: VAULT_FILL_ENABLED, vault: () => vault, audit, clock,
     serverDecides: (agentId) => { const p = store.agent(agentId)?.providerId; return p === "claude" || p === "fake"; },
     onGet: (ctx, held) => { if (ctx.turnKey) egress.hold(ctx.agentId, ctx.turnKey, held); },
     // D67: only to the agent's own running sidecar, over docker exec stdin; nothing of it is logged.

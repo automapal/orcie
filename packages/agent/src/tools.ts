@@ -3,7 +3,13 @@ export interface ToolDef { name: string; description: string; inputSchema: Recor
 
 const str = (description: string, max = 2000) => ({ type: "string", description, maxLength: max });
 
-export const TOOLS: readonly ToolDef[] = [
+/**
+ * D67 vault_fill is off until QA's four rules are in: it is then in no agent's tool list or allowlist. Keep this equal to
+ * packages/server/src/vault-flag.ts VAULT_FILL_ENABLED (a server test reads both lines).
+ */
+export const VAULT_FILL_ENABLED = false;
+
+const ALL_TOOLS: readonly ToolDef[] = [
   { name: "remember", description: "Save a durable note to your long-term memory (shown to you in later conversations).",
     inputSchema: { type: "object", properties: { text: str("The fact to remember, one or two sentences.") }, required: ["text"], additionalProperties: false } },
   { name: "recall", description: "Search your notes and your own conversations for a topic.",
@@ -96,3 +102,4 @@ export const TOOLS: readonly ToolDef[] = [
   { name: "vault_get", description: "Get the account and password for one granted service, right before you use it. To sign in on a website, call this first, before any browser step in that turn (after browsing, the vault is refused), then open the site. Type it straight into the login form; never write it into a message, file, note or log. For the rest of this turn you can only reach that login's own website, and shell commands, file writes and remember are refused.",
     inputSchema: { type: "object", properties: { service: str("The service name as listed by vault_list, or the login email.", 254) }, required: ["service"], additionalProperties: false } },
 ];
+export const TOOLS: readonly ToolDef[] = ALL_TOOLS.filter((t) => VAULT_FILL_ENABLED || t.name !== "vault_fill");
