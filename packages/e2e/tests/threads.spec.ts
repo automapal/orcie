@@ -84,3 +84,23 @@ test("in a narrow window the thread takes the conversation's place, and the side
   await expect(panel).toBeVisible();
   if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/thread-390.png` });
 });
+
+test("a long first message never hides the thread's replies (owner, 2026-12-06)", async ({ page, context }) => {
+  const s = await signInAsOwner(context.request);
+  const post = (data: object) => context.request.post(`/api/conversations/${ECHO_DM}/messages`, { data, headers: { [CSRF]: s.csrfToken } });
+  const tag = Date.now().toString(36);
+  const long = [`longparent${tag}`, ...Array.from({ length: 40 }, (_, i) => `- point ${i + 1}: a line of a long answer that wraps in the narrow thread panel`)].join("\n");
+  const parent = await post({ text: long, clientMessageId: `lp-${tag}` });
+  const parentSeq = ((await parent.json()) as { message: { seq: number } }).message.seq;
+  expect((await post({ text: `lastreply${tag}`, clientMessageId: `lr-${tag}`, parentSeq })).ok()).toBe(true);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`/c/${ECHO_DM}`);
+  const parentMsg = page.getByTestId("message").filter({ hasText: `longparent${tag}` }).first();
+  await parentMsg.hover();
+  await parentMsg.getByTestId("open-thread").click();
+  const reply = page.getByTestId("thread-reply").filter({ hasText: `lastreply${tag}` });
+  await expect(reply).toBeInViewport();
+  const p = (await page.getByTestId("thread-parent").boundingBox())!;
+  expect(p.height, "the first message scrolls inside a capped box").toBeLessThan(800 * 0.5);
+  await page.screenshot({ path: test.info().outputPath("thread-long-parent.png") });
+});

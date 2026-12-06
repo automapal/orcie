@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Avatar, hueOf } from "./Avatar";
 import { MessageText } from "./MessageText";
-import { noticeText } from "./notices";
+import { systemText } from "./notices";
 import { formatLocation } from "./routes";
 import { shortTime } from "./timeline";
 import { INLINE_IMAGE_TYPES } from "./contract";
@@ -71,7 +71,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
           </div>
         ) : null}
         {system
-          ? <p className="post-notice">{noticeText(m.noticeCode)}</p>
+          ? <p className="post-notice">{systemText(m, isOwner)}</p>
           : <div className="post-body"><MessageText text={m.text} /></div>}
         {!showHeader && isOwner && m.tainted ? <span className="post-tainted">tainted</span> : null}
         {m.attachments.length > 0 ? (

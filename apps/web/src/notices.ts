@@ -12,6 +12,13 @@ export const NOTICE_TEXT: Readonly<Record<NoticeCode, string>> = {
 };
 export const GENERIC_NOTICE = "A system notice.";
 
+/** What a system message says. The owner reads the server's own words (a reminder, a failed turn's reason, a model change:
+ * text the server wrote, shown as plain text); a member, or a message with no text, gets the fixed text for its code. */
+export function systemText(m: { noticeCode?: string | undefined; text?: string | undefined }, isOwner: boolean): string {
+  const t = typeof m.text === "string" ? m.text.trim() : "";
+  return isOwner && t !== "" ? t : noticeText(m.noticeCode);
+}
+
 export function noticeText(code: string | undefined): string {
   if (code !== undefined && Object.prototype.hasOwnProperty.call(NOTICE_TEXT, code)) return NOTICE_TEXT[code as NoticeCode];
   return GENERIC_NOTICE;
