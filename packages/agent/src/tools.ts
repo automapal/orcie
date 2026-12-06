@@ -18,6 +18,8 @@ export const TOOLS: readonly ToolDef[] = [
       at: str("When, as a UTC time like 2026-12-05T09:00Z (1 minute to 14 days ahead).", 30),
       note: str("What to do then, in your own words.", 500),
     }, required: ["note"], additionalProperties: false } },
+  { name: "still_working", description: "Say that work you started is still going on and you want to be woken in your direct message with the owner to check on it. Only works in a turn with the owner, not after reading the web. Give how many minutes to wait.",
+    inputSchema: { type: "object", properties: { minutes: { type: "integer", minimum: 5, maximum: 120 } }, required: ["minutes"], additionalProperties: false } },
   { name: "list_reminders", description: "List your pending reminders.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
   { name: "cancel_reminder", description: "Cancel one of your pending reminders.",
     inputSchema: { type: "object", properties: { id: str("Reminder id, from remind_me or list_reminders.", 40) }, required: ["id"], additionalProperties: false } },

@@ -45,7 +45,7 @@ and add the commit in the same push. Take the next open row in your own area wit
 | Security | Vault with redaction, switched on for agents (V1c, `VAULT_ENABLED`) | done (V1c `6a08fe3`, flag on `d6052a3`); Docker hook test passed on `30744ee`; Mac hook run (real Claude login) passed on acceptance `e9df5f2`, again on `9553625` after D63 images and D65: after `vault_get`, Bash, Write, remember and another host refused, the login's own host allowed, no secret in chat or log | lead, commander |
 | Security | Code-hosting credential per agent or group, repo-scoped, read-only by default, exclusions (spec 02, scenario 29) | missing | lead |
 | Autonomy | Reminders and promises | done | - |
-| Autonomy | Automatic follow-up when an agent says work is still running | partial (still-running trigger done on main; open-promise trigger built, its test and QA review to do) | orcie-backend-dev (after L2.4) |
+| Autonomy | Automatic follow-up when an agent says work is still running | partial (still_working tool wake done; open-promise trigger built, its test and QA review to do) | orcie-backend-dev (after L2.4) |
 | Autonomy | Tasks, budgets | partial (budgets done; tasks missing) | orcie-backend-dev (server, after the follow-up), orcie-frontend-dev (page) |
 | Other | Private API for a remote assistant (external agents, X) | done | - |
 | Other | Public access through a tunnel (L2.5, C1) | server side done (see People: public mode); `orcie public on <name>`; the cloudflared tunnel waits on the owner (GoDaddy nameservers, `cloudflared tunnel login`) and QA's review | commander |

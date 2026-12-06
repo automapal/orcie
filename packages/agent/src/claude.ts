@@ -93,7 +93,7 @@ export const ALLOWED_TOOLS: readonly string[] = [
   "ToolSearch",
   "mcp__orcie__remember", "mcp__orcie__recall", "mcp__orcie__read_room", "mcp__orcie__send_message",
   // Reminders and promises (spec 03.3-03.4): the caller's own only; refused while handling untrusted input.
-  "mcp__orcie__remind_me", "mcp__orcie__list_reminders", "mcp__orcie__cancel_reminder",
+  "mcp__orcie__remind_me", "mcp__orcie__still_working", "mcp__orcie__list_reminders", "mcp__orcie__cancel_reminder",
   "mcp__orcie__promise_add", "mcp__orcie__promise_list", "mcp__orcie__promise_done", "mcp__orcie__promise_cancel",
   "mcp__orcie__ask_owner", "mcp__orcie__check_request", "mcp__orcie__use_approval",
   // Files (D63): fetch_file taints the turn unless the owner uploaded the file; share_file is refused in a tainted turn.
