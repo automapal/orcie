@@ -73,6 +73,9 @@ function errorText(e: unknown, name: string): string {
   return "That didn't work. Try again.";
 }
 
+/** How often a panel whose browser is down tries again. */
+export const DOWN_RETRY_MS = 15_000;
+
 export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk, onSetUpTwoFactor, onClose, onSignedOut, liveDeps = defaultLiveDeps, quietMs = 4_000 }: BrowserPanelProps) {
   const [view, setView] = useState<BrowserView | undefined>();
   const [live, setLive] = useState<LiveStatus>({ kind: "connecting" });
@@ -131,9 +134,10 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
   const shots = live.kind === "shots" && !ended && twoFactorOk;
   useEffect(() => {
     if (!shots) return;
-    const t = setInterval(() => setShotN((n) => n + 1), BROWSER_LIMITS.screenshotEveryMs);
+    // While the browser is down, ask less often (QA on e556a9e); the next good answer brings the normal pace back.
+    const t = setInterval(() => setShotN((n) => n + 1), down ? DOWN_RETRY_MS : BROWSER_LIMITS.screenshotEveryMs);
     return () => clearInterval(t);
-  }, [shots]);
+  }, [shots, down]);
 
   // An idle session collapses to "Browser session ended" after two quiet checks, never while the owner holds control.
   const idle = state !== undefined && !state.active && !owner && !state.helpPending;
