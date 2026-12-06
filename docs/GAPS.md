@@ -58,9 +58,9 @@ Filled by QA on 2026-12-05 from the test names on main, not by running each scen
 | Scenario | Status | Test | Owner |
 |---|---|---|---|
 | 1 owner names one agent; others see it next turn | done | server `routing.test.ts` (rooms) | - |
-| 2 loop guard 12 / 10 / 25 with notice; owner resumes | done (room, pair); owner-DM 25 not tested | `routing.test.ts` (fan-out, wake rules, agent-pair limit) | QA: owner-DM case |
+| 2 loop guard 12 / 10 / 25 with notice; owner resumes | done | `routing.test.ts` (room fan-out, wake rules, agent-pair limit, owner DM 25) | - |
 | 3 thread reply leaves unread and last message alone | done | `server.e2e.test.ts` threads; e2e `threads.spec.ts`; web `stream-state.test.ts` | - |
-| 4 message during a running turn: next turn, in order, none lost | partial (scheduler only) | `routing.test.ts` scheduler (folds wakes) | QA: end-to-end order test |
+| 4 message during a running turn: next turn, in order, none lost | done | `routing.test.ts` (scenario 4), scheduler | - |
 | 5 restart mid-turn: nothing lost, turn retried | done | e2e `retry.spec.ts` S5; `turn-retry.test.ts` | - |
 | 6 fact told in DM recalled in a room | done | `memory.test.ts` (L1 done-when); e2e `restart.spec.ts` | - |
 | 7 member text never in memory, journal or recall | done | `members-scenarios.test.ts` (scenario 7), `routing.test.ts` | - |
@@ -96,7 +96,7 @@ Filled by QA on 2026-12-05 from the test names on main, not by running each scen
 | 37 short unasked acknowledgement dropped | done | `routing.test.ts` (acknowledgements only when not asked) | - |
 | 38 retried at most twice; agent told it is a retry | done | e2e `retry.spec.ts` S38; `turn-retry.test.ts` | - |
 | 39 agent-to-agent chats don't change owner unread total | done | contract `contract.test.ts`; web `components.test.tsx` | - |
-| 40 setup ends with the UI on the chosen port, with or without a provider (reworded for D59) | partial: port part in `ops.test.ts`; no-provider path untested | `ops.test.ts` | automapal-qa-security |
+| 40 setup ends with the UI on the chosen port with or without a provider; none signed in shows provider_signed_out and the banner (D59) | done | `ops.test.ts` (setup and up finish signed out), `claude-signin.test.ts` (HR provider_signed_out), e2e `claude-signin-ui.spec.ts` (banner) | - |
 | 41 provider A's agent never gets B's token; connected agent gets none; removed provider stops turns | partial | `agent-containers-provider.test.ts` (D46), `codex.test.ts`, `provider-models.test.ts` | QA: removed-provider case |
 | 42 one session per conversation; DM fact reaches a room only via memory | done | `routing.test.ts` (separate session per conversation), `providers.test.ts` | - |
 | 43 connected agent: own room session, only its conversations, tainted replies, owner consent to add | partial | e2e `external.spec.ts`; `external-agents.test.ts`, `external-client.test.ts` | QA: consent-to-add check |
