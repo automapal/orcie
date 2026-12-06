@@ -79,6 +79,20 @@ describe("disk limit wiring (scripted Docker)", () => {
     expect(cp).toEqual(expect.arrayContaining(["-a", "--no-dereference", "/from/.", "/to/"]));
     expect(events.map((x) => x.kind)).toEqual(["disk.attach", "disk.migrate"]);
   });
+  // QA: the copy runs only when the image file is new. If the first start fails after the file is made (the copy, or the
+  // manifest check, or anything between), the next start sees an existing file, skips the copy, and the agent runs on an empty
+  // disk while its files sit in the old folder. The fix must retry the copy until one has been checked and recorded.
+  it.fails("a migration that failed once is tried again on the next start, never skipped", async () => {
+    const { mkdirSync, writeFileSync } = await import("node:fs");
+    mkdirSync(join(root, "agents", "alice"), { recursive: true }); writeFileSync(join(root, "agents", "alice", "notes.txt"), "hello\n");
+    const bad = engine();
+    const failing: Exec = async (argv) => (argv.includes("cp") ? { code: 1, stdout: "", stderr: "cp: write error" } : bad.exec(argv));
+    await expect(createDockerRuntime({ workspaceId: "default", exec: failing }).ensure(spec())).rejects.toThrow(/copying/);
+    const e = engine({ attached: "/dev/loop7", volume: { device: "/dev/loop7", owner: "default" } }); const events: DiskEvent[] = [];
+    await createDockerRuntime({ workspaceId: "default", exec: e.exec, onDisk: (x) => events.push(x) }).ensure(spec()).catch(() => undefined);
+    expect(e.calls.some((c) => c.includes("cp")), "the copy is tried again").toBe(true);
+    expect(events.map((x) => x.kind)).toContain("disk.migrate");
+  });
   it("an attached disk is reused with no check; a dirty one that e2fsck can't fix is never attached", async () => {
     const e = engine({ attached: "/dev/loop3" });
     const { mkdirSync, writeFileSync } = await import("node:fs");
