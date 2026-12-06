@@ -11,7 +11,11 @@ export interface CapConfig {
   readonly unauthNameBytes: number;  // 50 MB a month per name
   readonly unauthPerMinute: number;  // 30 requests a minute per IP
   readonly unauthResponseBytes: number; // 256 KB per response
+  /** 0.0.102: page loads without a session (GET/HEAD outside /api: the app shell, its assets, the icon) per IP a minute, counted
+   *  apart from unauthPerMinute so loading the sign-in page can't use up the API's allowance. Default 120. */
+  readonly unauthPagePerMinute?: number;
 }
+export const DEFAULT_UNAUTH_PAGE_PER_MINUTE = 120;
 export const MB = 1024 * 1024;
 export const DEFAULT_CAP: CapConfig = { globalBytes: 900 * MB, perNameBytes: 300 * MB, unauthNameBytes: 50 * MB, unauthPerMinute: 30, unauthResponseBytes: 256 * 1024 };
 
@@ -89,11 +93,14 @@ export class TrafficCap {
   /** Whether traffic without a session may still go to `name` this month. */
   openUnauth(name: string): boolean { this.roll(); return (this.s.unauth[name] ?? 0) < this.cfg.unauthNameBytes; }
   /** 30 requests a minute per IP without a session. True: allowed (and counted). */
-  allowUnauthRequest(ip: string): boolean {
+  /** One request without a session from `ip`: "api" (the default, and anything with a body) or "page" (a GET/HEAD outside /api). */
+  allowUnauthRequest(ip: string, kind: "api" | "page" = "api"): boolean {
     const t = this.now().getTime();
-    const list = (this.hits.get(ip) ?? []).filter((x) => x > t - 60_000);
-    if (list.length >= this.cfg.unauthPerMinute) { this.hits.set(ip, list); return false; }
-    list.push(t); this.hits.set(ip, list);
+    const key = kind === "page" ? `page ${ip}` : ip;
+    const max = kind === "page" ? this.cfg.unauthPagePerMinute ?? DEFAULT_UNAUTH_PAGE_PER_MINUTE : this.cfg.unauthPerMinute;
+    const list = (this.hits.get(key) ?? []).filter((x) => x > t - 60_000);
+    if (list.length >= max) { this.hits.set(key, list); return false; }
+    list.push(t); this.hits.set(key, list);
     if (this.hits.size > 10_000) for (const [k, v] of this.hits) if (v.every((x) => x <= t - 60_000)) this.hits.delete(k);
     return true;
   }

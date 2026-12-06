@@ -9,7 +9,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { TrafficCap, type CapConfig } from "../src/cap.js";
 import { openTunnel, type TunnelState } from "../src/client.js";
-import type { Lookup, Lookups } from "../src/lookup.js";
+import { createLookups, type Lookup, type Lookups } from "../src/lookup.js";
+import { rawOf } from "../src/proof.js";
 import { encode, FRAME } from "../src/frames.js";
 import { createRelay, HANDSHAKES_PER_IP, PRE_SESSION_STREAMS_PER_IP, type Relay } from "../src/relay.js";
 
@@ -74,11 +75,11 @@ function tunnel(name: string, o: { key?: KeyObject; instanceId?: string } = {}) 
 }
 async function up(name: string) { claim(name); tunnel(name); await until(() => c.relay.tunnels().includes(name)); }
 
-function get(host: string | undefined, path = "/", o: { method?: string; body?: string; headers?: Record<string, string>; rawHost?: string } = {}) {
+function get(host: string | undefined, path = "/", o: { method?: string; body?: string; headers?: Record<string, string>; rawHost?: string; port?: number } = {}) {
   return new Promise<{ status: number; headers: IncomingMessage["headers"]; body: string; aborted: boolean }>((resolve) => {
     const headers: Record<string, string> = { ...o.headers };
     if (host !== undefined) headers["host"] = host;
-    const req = request({ host: "127.0.0.1", port: c.port, path, method: o.method ?? "GET", headers, setHost: false }, (res) => {
+    const req = request({ host: "127.0.0.1", port: o.port ?? c.port, path, method: o.method ?? "GET", headers, setHost: false }, (res) => {
       let body = "";
       res.setEncoding("latin1");
       res.on("data", (d) => { body += d; });
@@ -182,12 +183,52 @@ describe("C1 relay: traffic without a session", () => {
     const a = await get(`ann.${DOMAIN}`, "/assets/index-AbCdEf12.js");
     expect([a.status, a.body.length]).toEqual([200, 400 * 1024]);
   });
-  it("30 requests a minute per IP without a session, then rate_limited 429; a session isn't limited", async () => {
+  it("a tunnel's HELLO never trusts a held 'not found': claimed a moment after a visitor saw name_unknown, it is up at once (0.0.102)", async () => {
+    // The real lookup cache (60 s) in front of a stand-in cloud that knows the name only once `claimed` is set.
+    let claimed = false, asked = 0;
+    const answer = (body: object, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    const lookups = createLookups({ cloud: "https://cloud.invalid", key: kp().privateKey, fetch: (async () => {
+      asked++;
+      return claimed ? answer({ name: "zed", instance_id: "inst_1", public_key: rawOf(c.key.publicKey), revoked: false }) : answer({ error: "not_found" }, 404);
+    }) as unknown as typeof fetch });
+    const relay = createRelay({ tunnelHost: TUNNEL_HOST, lookups, cap: c.cap, domain: DOMAIN, log: () => undefined, recheckMs: 60_000 });
+    const port = await listen(relay.server);
+    c.closers.push(() => relay.close());
+    // A visitor (or the owner's own browser) asks for the name before the claim: "not found" is now held for 60 s.
+    const seenFirst = await get(`zed.${DOMAIN}`, "/", { port });
+    expect(seenFirst.status).toBe(404);
+    expect(lookups.cachedUnknown!("zed")).toBe(true);
+    claimed = true;
+    const t0 = Date.now();
+    const states: TunnelState[] = [];
+    const t = openTunnel({ relay: `http://127.0.0.1:${port}`, tunnelHost: TUNNEL_HOST, name: "zed", instanceId: "inst_1", key: c.key.privateKey,
+      target: { host: "127.0.0.1", port: c.instPort }, publicHost: `zed.${DOMAIN}`, onState: (st) => states.push(st) });
+    c.closers.push(t.close);
+    await until(() => relay.tunnels().includes("zed") || states.some((st) => st.kind === "refused"), 5000);
+    expect(states.filter((st) => st.kind === "refused")).toEqual([]);
+    expect(relay.tunnels()).toContain("zed");
+    expect(Date.now() - t0).toBeLessThan(15_000);
+    expect(asked).toBe(2); // the visitor's lookup, then a fresh one for the HELLO
+  });
+  it("30 API requests a minute per IP without a session, then rate_limited 429; a session isn't limited", async () => {
     await up("ann");
-    for (let i = 0; i < 30; i++) expect((await get(`ann.${DOMAIN}`)).status).toBe(200);
-    const r = await get(`ann.${DOMAIN}`);
+    for (let i = 0; i < 30; i++) expect((await get(`ann.${DOMAIN}`, "/api/session")).status).toBe(200);
+    const r = await get(`ann.${DOMAIN}`, "/api/session");
     expect([r.status, r.headers["x-orcie-relay-error"]]).toEqual([429, "rate_limited"]);
-    expect((await get(`ann.${DOMAIN}`, "/", { headers: { cookie: "s=1" } })).status).toBe(200);
+    expect((await get(`ann.${DOMAIN}`, "/api/session", { headers: { cookie: "s=1" } })).status).toBe(200);
+  });
+  it("page loads (GET outside /api) have their own 120 a minute, so the sign-in page's assets can't use up the API's 30 (0.0.102)", async () => {
+    await up("ann");
+    // The app shell, its hashed assets and the icon: far more than 30, all answered.
+    for (let i = 0; i < 40; i++) expect((await get(`ann.${DOMAIN}`, i % 2 ? `/assets/App-AbCdEf${String(i).padStart(2, "0")}.js` : "/")).status).toBe(200);
+    // ...and the API still has all of its 30.
+    for (let i = 0; i < 30; i++) expect((await get(`ann.${DOMAIN}`, "/api/session")).status).toBe(200);
+    expect((await get(`ann.${DOMAIN}`, "/api/session")).status).toBe(429);
+    // The page bucket has its own end: 120 in the minute, then 429 too.
+    for (let i = 40; i < 120; i++) expect((await get(`ann.${DOMAIN}`, "/favicon.ico")).status).toBe(200);
+    expect((await get(`ann.${DOMAIN}`, "/favicon.ico")).status).toBe(429);
+    // "/api" itself and "/api?x" are API, not pages.
+    expect((await get(`ann.${DOMAIN}`, "/api")).status).toBe(429);
   });
 });
 

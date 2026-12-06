@@ -13,8 +13,8 @@ import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
 import { base32Decode, codeAt } from "../src/domain/totp.js";
 
 const DOMAIN = "user.orcie.automapal.com";
-let dir = "", srv: RunningServer | undefined, relay: Relay | undefined, relayPort = 0, cloudDown = false;
-afterEach(async () => { await srv?.stop(); srv = undefined; relay?.close(); relay = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; cloudDown = false; });
+let dir = "", srv: RunningServer | undefined, relay: Relay | undefined, relayPort = 0, cloudDown = false, unknownTimes = 0;
+afterEach(async () => { await srv?.stop(); srv = undefined; relay?.close(); relay = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; cloudDown = false; unknownTimes = 0; });
 const until = async (f: () => Promise<boolean> | boolean, ms = 8000) => { const t = Date.now(); while (!(await f())) { if (Date.now() - t > ms) throw new Error("timed out"); await new Promise((r) => setTimeout(r, 25)); } };
 const token = () => readFileSync(join(dir, "service-token"), "utf8").trim();
 
@@ -23,6 +23,7 @@ async function boot(keepDir = false) {
   if (!relay) {
     const lookups = { get: async (name: string): Promise<Lookup> => {
       if (cloudDown) return { kind: "unreachable" };
+      if (unknownTimes > 0) { unknownTimes--; return { kind: "unknown" }; } // the cloud hasn't caught up yet
       const r = srv?.testCloudNames?.lookup(name);
       const key = r ? rawKey(r.publicKey) : undefined;
       return r && key && !r.revoked ? { kind: "ok", rec: { name, instanceId: r.instanceId, publicKey: key, revoked: false } } : { kind: "unknown" };
@@ -105,6 +106,18 @@ describe("C1 on the instance", () => {
     expect((await cloudState(o.cookie))["traffic"]).toMatchObject({ shareBytes: expect.any(Number), globalCapBytes: expect.any(Number) });
     expect(audits()).toEqual(expect.arrayContaining(["cloud.name_claimed", "cloud.name_active", "cloud.tunnel_up"]));
   });
+
+  it("name_unknown right after the approve is retried in 10 s, not 5 minutes: the tunnel is up in under 15 s (0.0.102)", async () => {
+    await boot();
+    const o = await owner();
+    unknownTimes = 1; // the first HELLO after the approve meets a relay that doesn't know the name yet
+    const t0 = Date.now();
+    await claim(o, "ann");
+    await until(() => unknownTimes === 0, 8000); // refused once with name_unknown...
+    await until(async () => (await cloudState(o.cookie))["tunnel"] === "ready", 14_000);
+    expect(Date.now() - t0).toBeLessThan(15_000);
+    expect(unknownTimes).toBe(0);
+  }, 30_000);
 
   it("through the relay: the public listener's rules hold; a local session is refused there; the owner signs in with a link and two-step", async () => {
     await boot();
