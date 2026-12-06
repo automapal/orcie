@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { ConfigError, loadConfig } from "./config.js";
 import { KeyStore } from "./keystore.js";
 import { NameStore } from "./names.js";
+import { Registry } from "./registry.js";
 import { newWrappingKey } from "./seal.js";
 import { createCloudServer } from "./server.js";
 
@@ -17,10 +18,12 @@ export function initWrappingKey(path: string): { id: string; publicKey: string }
 export function start(env: NodeJS.ProcessEnv): { close(): void } {
   const cfg = loadConfig(env);
   const store = new KeyStore({ dbPath: `${cfg.dataDir}/cloud.db`, wrappingPrivatePem: readFileSync(cfg.wrappingKeyPath, "utf8"), root: cfg.root });
-  const names = new NameStore({ dbPath: `${cfg.dataDir}/names.db` });
-  const { server } = createCloudServer({ store, names, ...(cfg.relayPublic ? { relayKey: cfg.relayPublic } : {}) });
+  const registry = new Registry({ dbPath: `${cfg.dataDir}/cloud.db` });
+  // C1 names take each instance's key and owner from the C0 registry (a revoked instance has none).
+  const names = new NameStore({ dbPath: `${cfg.dataDir}/names.db`, instances: (id) => registry.instance(id) });
+  const { server } = createCloudServer({ store, registry, names, ...(cfg.relayPublic ? { relayKey: cfg.relayPublic } : {}) });
   server.listen(cfg.port, cfg.host);
-  return { close: () => { server.close(); store.close(); names.close(); } };
+  return { close: () => { server.close(); store.close(); registry.close(); names.close(); } };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

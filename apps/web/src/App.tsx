@@ -1,4 +1,4 @@
-import { MentionNames } from "./Mentions";
+import { MentionNames } from "./MentionChips";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Api, ApiError, SignedOutError, type AppVersion } from "./api";
 import { pageIsStale, WEB_COMMIT } from "./version";

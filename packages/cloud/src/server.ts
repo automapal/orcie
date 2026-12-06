@@ -4,9 +4,13 @@ import { isIP } from "node:net";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { KeyStore } from "./keystore.js";
 import type { NameStore } from "./names.js";
+import type { Registry } from "./registry.js";
 
 export interface CloudServerOptions {
   readonly store: KeyStore;
+  readonly registry?: Registry;
+  /** The cloud's own public origin, used for links it hands out (the /approve page). */
+  readonly publicOrigin?: string;
   readonly nowMs?: () => number;
   /** Requests per client address per minute on the public routes. */
   readonly ratePerMinute?: number;
@@ -16,8 +20,6 @@ export interface CloudServerOptions {
   readonly names?: NameStore;
   /** The relay's public key, pinned in config (never fetched): only it may look names up. */
   readonly relayKey?: KeyObject;
-  /** The cloud's own origin, for approve_url. */
-  readonly origin?: string;
 }
 
 export const LABEL_CLAIM = "orcie-c1-claim\n";
@@ -33,6 +35,7 @@ const sigOk = (key: KeyObject | undefined, msg: Buffer, sig: unknown): boolean =
 const rawKey = (x: string): KeyObject | undefined => { try { return createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x }, format: "jwk" }); } catch { return undefined; } };
 
 const MAX_BODY = 256 * 1024;
+const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 
 /**
@@ -73,12 +76,12 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
   };
   const json = (res: ServerResponse, status: number, v: unknown, extra: Record<string, string> = {}): void => send(res, status, JSON.stringify(v), "application/json", { "cache-control": "no-store", ...extra });
 
-  const readBody = (req: IncomingMessage): Promise<Buffer | undefined> => new Promise((done) => {
+  const readBody = (req: IncomingMessage, max = MAX_BODY): Promise<Buffer | undefined> => new Promise((done) => {
     const chunks: Buffer[] = [];
     let n = 0;
     let over = false;
     // Past the cap the rest is read and thrown away, so the 413 reaches the client instead of a reset connection.
-    req.on("data", (c: Buffer) => { n += c.length; if (over) return; if (n > MAX_BODY) { over = true; chunks.length = 0; done(undefined); } else chunks.push(c); });
+    req.on("data", (c: Buffer) => { n += c.length; if (over) return; if (n > max) { over = true; chunks.length = 0; done(undefined); } else chunks.push(c); });
     req.on("end", () => done(over ? undefined : Buffer.concat(chunks)));
     req.on("error", () => done(undefined));
   });
@@ -102,7 +105,7 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
       const id = b["instance_id"], nonce = b["nonce"], iat = b["iat"];
       if (typeof id !== "string" || !INSTANCE.test(id) || typeof nonce !== "string" || !NONCE.test(nonce) || typeof iat !== "number" || !Number.isSafeInteger(iat) || Math.abs(iat - nowS) > DRIFT_S) return undefined;
       const inst = store.instance(id);
-      if (!inst || inst.revoked || !sigOk(rawKey(inst.publicKey), Buffer.concat([Buffer.from(LABEL_CLAIM), raw]), req.headers["orcie-instance-signature"])) return undefined;
+      if (!inst || !sigOk(rawKey(inst.publicKey), Buffer.concat([Buffer.from(LABEL_CLAIM), raw]), req.headers["orcie-instance-signature"])) return undefined;
       if (!store.useNonce(id, nonce)) return undefined;
       return { instanceId: id, body: b };
     };
@@ -112,7 +115,7 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
       if (!s) return nf();
       const r = store.claim(s.instanceId, s.body["name"] as string);
       if (!r.ok) return r.code === "name_taken" ? json(res, 409, { error: "name_taken" }) : r.code === "unknown_instance" || r.code === "nonce_reused" ? nf() : json(res, 400, { error: r.code });
-      const origin = (o.origin ?? "https://orcie.automapal.com").replace(/\/+$/, "");
+      const origin = (o.publicOrigin ?? "https://orcie.automapal.com").replace(/\/+$/, "");
       return json(res, 200, { request_id: r.requestId, approve_url: `${origin}/approve?${new URLSearchParams({ purpose: "name", request: r.requestId })}` });
     }
     const done = /^\/api\/v1\/names\/([^/]+)\/complete$/.exec(path);
@@ -142,6 +145,12 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
     }
     req.resume();
     return nf();
+  };
+
+  const readJson = async (req: IncomingMessage, res: ServerResponse): Promise<unknown> => {
+    const raw = await readBody(req, 4096);
+    if (!raw) { json(res, 413, { error: "too_large" }, { connection: "close" }); return undefined; }
+    try { return JSON.parse(raw.toString("utf8")); } catch { json(res, 400, { error: "malformed" }); return undefined; }
   };
 
   const server = createServer((req, res) => {
@@ -175,13 +184,32 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
         const r = o.store.importRun(body);
         return r.ok ? json(res, 200, { lists: r.lists, keys: r.keys }) : json(res, r.code === "version_not_higher" || r.code === "key_conflict" ? 409 : 400, { error: r.code });
       }
-      // /approve for a name (purpose=name) needs the owner signed in to their cloud account, which is C0's Google step. Until
-      // that exists every approval is refused, so no name can be taken without its owner.
-      if (path === "/approve") {
-        req.resume();
-        return send(res, 503, "<!doctype html><meta charset=utf-8><title>Orcie</title><p>Approving isn't available yet: signing in to the Orcie cloud is still being built.</p>\n", "text/html; charset=utf-8", { "cache-control": "no-store" });
-      }
+      // /approve (registration and purpose=name) needs the owner signed in to their cloud account, C0's Google step. Until it
+      // exists there is no page: 404, so nothing can be approved and no name taken without its owner.
       if (o.names && (path === "/api/v1/names" || path.startsWith("/api/v1/names/"))) return names(req, res, path, m, nowS);
+      if (o.registry && path === "/api/v1/instances") {
+        if (m !== "POST") return json(res, 405, { error: "method" });
+        const body = await readJson(req, res);
+        if (body === undefined) return;
+        const r = o.registry.start(isRec(body) ? body["public_key"] : undefined, clientAddress(req));
+        if (!r.ok) return r.code === "rate_limited" ? json(res, 429, { error: "rate_limited" }, { "retry-after": "60" }) : json(res, 400, { error: "malformed" });
+        const origin = o.publicOrigin ?? "https://orcie.automapal.com";
+        return json(res, 200, { request_id: r.requestId, challenge: r.challenge, approve_url: `${origin}/approve?request=${r.requestId}` });
+      }
+      const reg = /^\/api\/v1\/instances\/([A-Za-z0-9_-]{1,64})\/complete$/.exec(path);
+      if (o.registry && reg) {
+        if (m !== "POST") return json(res, 405, { error: "method" });
+        const body = await readJson(req, res);
+        if (body === undefined) return;
+        const r = o.registry.complete(reg[1]!, isRec(body) ? body["signature"] : undefined);
+        switch (r.status) {
+          case "registered": return json(res, 200, { instance_id: r.instanceId });
+          case "waiting": return json(res, 202, { status: "waiting" });
+          case "denied": return json(res, 403, { error: "refused" });
+          case "expired": return json(res, 410, { error: "request_expired" });
+          default: return json(res, 404, { error: "not_found" });
+        }
+      }
       return json(res, 404, { error: "not_found" });
     })().catch(() => { if (!res.headersSent) json(res, 500, { error: "internal" }); else res.destroy(); });
   });

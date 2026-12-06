@@ -13,16 +13,18 @@ afterEach(() => { for (const f of closers.splice(0)) f(); now = TEST_NOW; });
 
 async function boot() {
   const c = makeCloud();
-  const names = new NameStore({ dbPath: join(c.dir, "names.db"), nowS: () => now });
+  // The C0 registry's view, as main.ts passes it: an active instance's key and owner; a revoked one is gone.
+  const reg = new Map<string, { publicKey: string; owner: string }>();
+  const names = new NameStore({ dbPath: join(c.dir, "names.db"), nowS: () => now, instances: (id) => reg.get(id) });
   const relay = generateKeyPairSync("ed25519");
-  const { server } = createCloudServer({ store: c.store, names, relayKey: relay.publicKey, nowMs: () => now * 1000, origin: "https://orcie.automapal.com" });
+  const { server } = createCloudServer({ store: c.store, names, relayKey: relay.publicKey, nowMs: () => now * 1000, publicOrigin: "https://orcie.automapal.com" });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   closers.push(() => { server.close(); names.close(); c.store.close(); });
-  return { base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, names, relay };
+  return { base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, names, relay, reg };
 }
 function instance(t: Awaited<ReturnType<typeof boot>>, id: string, owner = "owner-a") {
   const k = generateKeyPairSync("ed25519");
-  t.names.addInstance(id, rawX(k.publicKey), owner);
+  t.reg.set(id, { publicKey: rawX(k.publicKey), owner });
   const post = (path: string, extra: Record<string, unknown> = {}, o: { key?: KeyObject; iat?: number; nonce?: string; label?: string } = {}) => {
     const body = JSON.stringify({ instance_id: id, nonce: o.nonce ?? randomBytes(16).toString("base64url"), iat: o.iat ?? now, ...extra });
     const sig = sign(null, Buffer.from((o.label ?? LABEL_CLAIM) + body), o.key ?? k.privateKey).toString("base64url");
@@ -65,7 +67,7 @@ describe("C1 names at the cloud", () => {
     expect((await a.post("/api/v1/names", { name: "ann" }, { iat: now - 31 })).status).toBe(404);
     expect((await a.post("/api/v1/names", { name: "ann" }, { nonce: "n".repeat(16) })).status).toBe(200);
     expect((await a.post("/api/v1/names", { name: "ann" }, { nonce: "n".repeat(16) })).status).toBe(404);
-    t.names.revokeInstance("inst_a");
+    t.reg.delete("inst_a"); // revoked in the registry
     expect((await a.claim("bob")).status).toBe(404);
   });
   it("only the instance that claimed gets an answer on completion; a refused claim is 403", async () => {
@@ -111,9 +113,14 @@ describe("C1 names at the cloud", () => {
     expect((await fetch(`${t.base}/api/v1/names/ann`)).status).toBe(404);
     t.names.revoke("ann");
     expect(((await (await lookup(t, "ann")).json()) as { revoked: boolean }).revoked).toBe(true);
+    // an instance revoked in the C0 registry: its name reads as revoked too
+    const b = instance(t, "inst_b", "owner-b");
+    const cb = await b.claim("bob"); t.names.decide(cb.body["request_id"]!, true); await b.complete(cb.body["request_id"]!);
+    t.reg.delete("inst_b");
+    expect(((await (await lookup(t, "bob")).json()) as { revoked: boolean }).revoked).toBe(true);
   });
   it("/approve refuses every approval until the cloud's Google step exists", async () => {
     const t = await boot();
-    expect((await fetch(`${t.base}/approve?purpose=name&request=x`)).status).toBe(503);
+    expect((await fetch(`${t.base}/approve?purpose=name&request=x`)).status).toBe(404);
   });
 });
