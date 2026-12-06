@@ -85,7 +85,8 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
       const path = url.pathname;
       const m = req.method ?? "GET";
       const lk = /^\/api\/v1\/names\/([a-z0-9-]{1,64})$/.exec(path);
-      const fromRelay = !!(o.names && lk && m === "GET" && o.names.relaySigned(lk[1]!, req.headers["orcie-relay-iat"], req.headers["orcie-relay-signature"]));
+      const relayCheck = o.names && lk && m === "GET" ? o.names.relayCheck(lk[1]!, req.headers["orcie-relay-iat"], req.headers["orcie-relay-signature"]) : "none";
+      const fromRelay = relayCheck === "ok";
       const wait = fromRelay ? limitRelay("relay") : (path === "/api/v1/keys/lists" && m === "PUT" ? limitUpload : limit)(clientAddress(req));
       if (wait > 0) return json(res, 429, { error: "rate_limited" }, { "retry-after": String(wait) });
       const nowS = Math.floor(nowMs() / 1000);
@@ -152,7 +153,7 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
       const look = /^\/api\/v1\/names\/([a-z0-9-]{1,64})$/.exec(path);
       if (nm && look) {
         if (m !== "GET") return json(res, 405, { error: "method" });
-        const r = nm.lookup(look[1]!, req.headers["orcie-relay-iat"], req.headers["orcie-relay-signature"]);
+        const r = nm.lookup(look[1]!, req.headers["orcie-relay-iat"], req.headers["orcie-relay-signature"], relayCheck);
         return json(res, r.status, r.body);
       }
       return json(res, 404, { error: "not_found" });
