@@ -4,7 +4,7 @@
 import { spawn } from "node:child_process";
 import { lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { agentPath, NODE_BIN, ALLOWED_TOOLS, VAULT_TOOL_NAMES, MCP_SERVER_PATH, withDecide, validModel, validSession, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
+import { agentPath, installEnv, NODE_BIN, ALLOWED_TOOLS, VAULT_TOOL_NAMES, MCP_SERVER_PATH, withDecide, validModel, validSession, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -79,6 +79,7 @@ export function codexEnv(src: NodeJS.ProcessEnv, codexHome: string, hook?: HookA
   const env: NodeJS.ProcessEnv = {};
   for (const k of ["PATH", "HOME", "LANG", "TERM"]) if (src[k] !== undefined) env[k] = src[k];
   if (env["PATH"] !== undefined) env["PATH"] = agentPath(env["PATH"]);
+  Object.assign(env, installEnv(src));
   env["CODEX_HOME"] = codexHome;
   if (hook) { env["AGENT_PORT"] = String(hook.port); env["ORCIE_HOOK_TOKEN"] = hook.token; }
   if (model) env["ORCIE_MODEL_KEY"] = model.key;

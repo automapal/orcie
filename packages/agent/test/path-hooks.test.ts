@@ -3,7 +3,6 @@
 // a folder it can write is never what runs the hook.
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { agentPath, claudeArgs, claudeEnv, NODE_BIN } from "../src/claude.js";
@@ -52,7 +51,8 @@ describe("D71: PATH and the hooks' node", () => {
     expect(codexArgs({ prompt: "p", model: "gpt-6-luna", modelAccess: { root: "http://127.0.0.1:7000/model", key: "k".repeat(24) } }, { execCwd: "/data", reaper: "/app/bin/exec-reaper" }).join(" ")).toContain(`command=${JSON.stringify(NODE_BIN)}`);
   });
   it.runIf(existsSync("/usr/local/bin/node"))("QA's fake node: a node planted in a folder the agent writes, first on PATH, never runs the hook", () => {
-    const dir = mkdtempSync(join(tmpdir(), "orcie-fake-node-"));
+    // Under /tmp on every OS (QA): agentPath counts /tmp as the agent's, while macOS's tmpdir() (/var/folders/...) is not.
+    const dir = mkdtempSync("/tmp/orcie-fake-node-");
     try {
       const marker = join(dir, "ran");
       writeFileSync(join(dir, "node"), `#!/bin/sh\necho fake > ${marker}\n`); chmodSync(join(dir, "node"), 0o755);
@@ -65,5 +65,25 @@ describe("D71: PATH and the hooks' node", () => {
         expect(existsSync(marker), c).toBe(false);
       }
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe("D71: installs without root reach every command the agent runs", () => {
+  const src = { PATH: "/usr/bin:/data/.local/bin", HOME: "/data", NPM_CONFIG_PREFIX: "/data/.npm-global", PIP_BREAK_SYSTEM_PACKAGES: "1", GOPATH: "/data/go", CARGO_HOME: "/data/.cargo",
+    ANTHROPIC_API_KEY: "sk-x", GH_TOKEN: "ghp_x", NODE_OPTIONS: "--require /data/x.js" };
+  const want = { NPM_CONFIG_PREFIX: "/data/.npm-global", PIP_BREAK_SYSTEM_PACKAGES: "1", GOPATH: "/data/go", CARGO_HOME: "/data/.cargo" };
+  it("the CLI, Codex and the exec tool get the image's install locations, and still nothing else", () => {
+    for (const env of [claudeEnv(src), codexEnv(src, "/data/.codex"), execEnv(src, "/data")]) {
+      expect(env).toMatchObject(want);
+      for (const k of ["ANTHROPIC_API_KEY", "GH_TOKEN", "NODE_OPTIONS"]) expect(env[k]).toBeUndefined();
+    }
+  });
+  it("a value with anything but a plain path in it is dropped", () => {
+    expect(claudeEnv({ PATH: "/usr/bin", NPM_CONFIG_PREFIX: "/data/x;rm -rf /", GOPATH: "$(id)" })).not.toHaveProperty("NPM_CONFIG_PREFIX");
+    expect(execEnv({ GOPATH: "$(id)" }, "/data")).not.toHaveProperty("GOPATH");
+  });
+  it("the image sets them", () => {
+    const df = readFileSync(join(root, "Dockerfile"), "utf8");
+    for (const [k, v] of Object.entries(want)) expect(df).toContain(`${k}=${v}`);
   });
 });

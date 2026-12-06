@@ -74,6 +74,15 @@ describe("Sidebar (Slack-style)", () => {
   const agents = [agent("ada", "ada", "working"), agent("hr", "HR", "idle", "dm-hr")];
   const base = { conversations: convs, selectedId: undefined, onSelect: () => undefined, agents, workingIn: new Set<string>(), live: true };
 
+  it("marks a busy agent's row with the moving dots, even while it works elsewhere, and leaves idle rows plain", () => {
+    render(<Sidebar {...base} workingIn={new Set(["design"])} />);
+    const row = (id: string) => screen.getAllByTestId("conversation-item").find((r) => r.getAttribute("data-id") === id)!;
+    expect(within(row("dm-ada")).getByTestId("row-busy")).toHaveAccessibleName("working");
+    expect(row("dm-ada")).toHaveAttribute("data-working", "true");
+    expect(within(row("design")).getByTestId("row-busy")).toBeInTheDocument();
+    expect(within(row("dm-hr")).queryByTestId("row-busy")).toBeNull();
+    expect(row("dm-hr")).not.toHaveAttribute("data-working");
+  });
   it("shows a status dot on each DM from the agent's status", () => {
     render(<Sidebar {...base} />);
     const row = screen.getAllByTestId("conversation-item").find((r) => r.getAttribute("data-id") === "dm-ada")!;

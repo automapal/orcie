@@ -50,6 +50,8 @@ export interface CloudConfig {
   /** The real Google client. Without it the real entry point refuses to start. */
   readonly googleClientId: string;
   readonly googleClientSecretPath: string;
+  /** The relay's public key for name lookups, pinned here and never fetched. Absent: the lookup route stays closed. */
+  readonly relayPublic?: KeyObject;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv): CloudConfig {
@@ -67,5 +69,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): CloudConfig {
   checkSecretFile(resolve(googleClientSecretPath));
   const port = Number(env["ORCIE_CLOUD_PORT"] ?? 8443);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ConfigError("config_invalid", "ORCIE_CLOUD_PORT");
-  return { dataDir, wrappingKeyPath, root: ed25519Public(rootX), host: env["ORCIE_CLOUD_HOST"] ?? "127.0.0.1", port, googleClientId, googleClientSecretPath: resolve(googleClientSecretPath) };
+  const relayX = env["ORCIE_CLOUD_RELAY_PUBLIC"] ?? (env["ORCIE_CLOUD_RELAY_PUBLIC_FILE"] ? readFileSync(env["ORCIE_CLOUD_RELAY_PUBLIC_FILE"], "utf8").trim() : undefined);
+  return { ...(relayX ? { relayPublic: ed25519Public(relayX) } : {}), dataDir, wrappingKeyPath, root: ed25519Public(rootX), host: env["ORCIE_CLOUD_HOST"] ?? "127.0.0.1", port, googleClientId, googleClientSecretPath: resolve(googleClientSecretPath) };
 }
