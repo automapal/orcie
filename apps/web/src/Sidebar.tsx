@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactElement } from "react";
 import { versionText, type AppVersion } from "./api";
 import { Avatar } from "./Avatar";
 import { countsTowardOwnerUnread, type AgentStatus, type ConversationView } from "./contract";
-import { externalPresence, footerStatus, uiStatus } from "./status";
+import { externalPresence, footerStatus, isBusy, uiStatus } from "./status";
 import { Icon, Logo, type IconName } from "./Icons";
 import { applyTheme, savedTheme, THEMES, type ThemeId } from "./themes";
 
@@ -28,19 +28,24 @@ interface RowProps {
 }
 function Row({ c, selected, pinned, working, agent, help = false, onSelect }: RowProps) {
   const preview = (c as { lastPreview?: unknown }).lastPreview;
+  // Busy shows on the row whether the agent works in this conversation or anywhere else (an agent's DM row lights up while it
+  // answers in a room), so the sidebar alone tells you who is working.
+  const agentState = agent ? uiStatus(agent.status) : undefined;
+  const busy = working || (c.kind !== "room" && isBusy(agentState));
+  const busyWord = agentState === "browsing" ? "browsing" : "working";
   return (
     <li>
       <button type="button" className="row" data-testid="conversation-item" data-id={c.id}
         aria-current={selected ? "page" : undefined} data-pinned={pinned ? "true" : undefined}
-        data-unread={c.unread > 0 ? "true" : undefined} data-working={working ? "true" : undefined}
+        data-unread={c.unread > 0 ? "true" : undefined} data-working={busy ? "true" : undefined}
         title={[agent?.profile?.role, typeof preview === "string" ? preview : undefined].filter(Boolean).join(" · ") || undefined} onClick={() => onSelect(c)}>
         {c.kind === "room" ? <span className="room-mark" aria-hidden="true">#</span>
-          : <Avatar name={agent?.name ?? c.title} size="sm" status={agent ? (working ? (uiStatus(agent.status) === "browsing" ? "browsing" : "working") : agent.kind === "external" ? externalPresence(agent.lastSeenAt, Date.now(), () => "").dot : uiStatus(agent.status)) : undefined} />}
+          : <Avatar name={agent?.name ?? c.title} size="sm" status={agent ? (busy ? busyWord : agent.kind === "external" ? externalPresence(agent.lastSeenAt, Date.now(), () => "").dot : uiStatus(agent.status)) : undefined} />}
         <span className="title">{c.title}</span>
         {pinned && c.title.trim().toUpperCase() !== "HR" ? <span className="tag">HR</span> : null}
         {agent?.kind === "external" ? <span className="tag external-tag" data-testid="external-tag" title="Runs on another machine and connects with a token">External</span> : null}
         {help ? <span className="tag help-tag" data-testid="help-tag" title="Asks for your help in its browser">Needs you</span> : null}
-        {working && c.kind !== "owner-dm" ? <span className="live" aria-label="working" /> : null}
+        {busy ? <span className="busy" data-testid="row-busy" role="img" aria-label={busyWord} title={c.kind === "room" ? "An agent is working here" : `${agent?.name ?? c.title} is ${busyWord}`}><i /><i /><i /></span> : null}
         {c.unread > 0 ? <span className="badge">{c.unread}</span> : null}
       </button>
     </li>

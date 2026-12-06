@@ -107,14 +107,16 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .chat-header .avatar .dot { border-color: var(--bg); }
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--off); }
 .dot-idle { background: var(--ok); }
-.dot-working { background: var(--ok); animation: pulse 1.4s ease-in-out infinite; }
+/* Working is amber with a ring that breathes, so it never reads as the idle green (the owner: a busy agent looked idle). */
+.dot-working { background: #f5a524; animation: busy-ring 1.6s ease-out infinite; }
+@keyframes busy-ring { 0% { box-shadow: 0 0 0 0 rgb(245 165 36 / 70%); } 70% { box-shadow: 0 0 0 5px rgb(245 165 36 / 0%); } 100% { box-shadow: 0 0 0 0 rgb(245 165 36 / 0%); } }
 /* D62: browsing is working out on the web: the same pulse, in the accent colour, so it reads apart from plain working. */
 .dot-browsing { background: var(--accent, #1164a3); animation: pulse 1.4s ease-in-out infinite; }
 .dot-queued { background: var(--warn); }
 .dot-stopped { background: var(--off); }
 .dot-unhealthy { background: var(--bad); }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { .dot-working, .dot-browsing, .live { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .dot-working, .dot-browsing, .live, .busy i { animation: none; } }
 .hue-0 { background: #c0392b; } .hue-1 { background: #d35400; } .hue-2 { background: #b7950b; } .hue-3 { background: #27ae60; }
 .hue-4 { background: #16a085; } .hue-5 { background: #2980b9; } .hue-6 { background: #3b5bdb; } .hue-7 { background: #8e44ad; }
 .hue-8 { background: #c2185b; } .hue-9 { background: #6d4c41; } .hue-10 { background: #546e7a; } .hue-11 { background: #00897b; }
@@ -1198,3 +1200,15 @@ a.vault-site { color: var(--accent); }
 .at-hue-9 { --h: 270; }
 .at-hue-10 { --h: 300; }
 .at-hue-11 { --h: 330; }
+
+/* Sidebar: a busy row ends in three moving dots (like someone typing), and its name stays bright. */
+.sidebar .row .busy { flex: none; display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding: 5px 8px; border-radius: 99px; background: rgb(245 165 36 / 24%); }
+.sidebar .row .busy i { width: 5px; height: 5px; border-radius: 50%; background: #f5a524; animation: busy-dot 1.2s ease-in-out infinite; }
+.sidebar .row .busy i:nth-child(2) { animation-delay: .15s; }
+.sidebar .row .busy i:nth-child(3) { animation-delay: .3s; }
+.sidebar .row[aria-current="page"] .busy { background: rgb(255 255 255 / 22%); }
+.sidebar .row[aria-current="page"] .busy i { background: #fff; }
+.sidebar .row[data-working="true"] .title { color: var(--side-title, #fff); }
+.sidebar .row .busy + .badge { margin-left: 6px; }
+:root[data-theme="hoth"] .sidebar .row:not([aria-current="page"]) .busy i { background: #b86e00; }
+@keyframes busy-dot { 0%, 60%, 100% { transform: translateY(0); opacity: .5; } 30% { transform: translateY(-3px); opacity: 1; } }

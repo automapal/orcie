@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useContext } from "react";
-import { MentionNames, remarkMentions } from "./Mentions";
+import { MentionNames, remarkMentions } from "./MentionChips";
 
 // Raw HTML in message text is never rendered: react-markdown ignores it, so markup shows as text.
 // Live links are limited to http(s), mailto, in-page anchors and same-origin paths. A path that
