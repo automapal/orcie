@@ -1,0 +1,167 @@
+// The disk limit's per-agent size (Profile's disk field): PUT /api/agents/:id/resources {diskGb}, and the sizes on the view.
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { createClaudeProvider } from "../src/adapters/claude-provider.js";
+import { openFileCredentials } from "../src/adapters/file-credentials.js";
+import { FakeRuntime } from "../src/adapters/fake-runtime.js";
+import { DiskTooSmall } from "../src/adapters/agent-disks.js";
+import { createAgentContainers } from "../src/domain/agent-containers.js";
+import { createProviderRegistry } from "../src/domain/provider-registry.js";
+import { checkResourceChange } from "../src/domain/resources.js";
+
+const HOST = { cpus: 8, memoryMb: 16384 };
+
+/** A runtime with disks: records resizes and the order of container calls; `df` reports `usedKb`. */
+class DiskRuntime extends FakeRuntime {
+  log: string[] = [];
+  usedKb = 2 * 1024 * 1024;
+  failResize: Error | undefined;
+  hold: Promise<void> | undefined;
+  override async remove(agentId: string) { this.log.push(`remove ${agentId}`); await super.remove(agentId); }
+  override async ensure(spec: Parameters<FakeRuntime["ensure"]>[0]) { this.log.push(`ensure ${spec.agentId} ${spec.disk?.gb ?? "-"}`); return super.ensure(spec); }
+  override async exec() { return { code: 0, stdout: `Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/loop7 20000000 ${this.usedKb} 1 1% /data\n`, stderr: "" }; }
+  async resizeDisk(agentId: string, _dir: string, gb: number) {
+    this.log.push(`resize ${agentId} ${gb}`);
+    if (this.hold) await this.hold;
+    if (this.failResize) throw this.failResize;
+  }
+}
+
+describe("diskGb in a resources change (pure)", () => {
+  it("takes 10, 20 or 40 on its own, and refuses other sizes or company", () => {
+    expect(checkResourceChange({ diskGb: 40 }, HOST, ["sonnet"])).toEqual({ ok: true, value: { diskGb: 40 } });
+    for (const bad of [{ diskGb: 15 }, { diskGb: "20" }, { diskGb: 0 }, { diskGb: 20.5 }, { diskGb: 20, cpus: 2 }, { diskGb: 20, model: "sonnet" }]) {
+      expect(checkResourceChange(bad, HOST, ["sonnet"]).ok, JSON.stringify(bad)).toBe(false);
+    }
+  });
+});
+
+describe("the disk size through the server", () => {
+  let dir: string; let srv: RunningServer; let runtime: DiskRuntime;
+  const j = (r: Response) => r.json() as Promise<any>;
+  async function start(disks: boolean) {
+    dir = mkdtempSync(join(tmpdir(), "orcie-disksize-"));
+    const credentials = openFileCredentials(dir, "default"); credentials.put("provider", "claude", "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz");
+    runtime = new DiskRuntime();
+    const containers = createAgentContainers({ runtime, credentials, image: "orcie-agent:1", dataDir: dir, ...(disks ? { disks: { dataGb: 20, browserGb: 2 } } : {}) });
+    const providers = createProviderRegistry();
+    providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token, fetch: (async () => new Response("")) as unknown as typeof fetch }));
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, containers, hostResources: HOST });
+  }
+  afterEach(async () => { await srv.stop(); rmSync(dir, { recursive: true, force: true }); });
+  async function login() {
+    const r = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` }, body: JSON.stringify({ as: "owner" }) });
+    const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const me = await j(await fetch(`${srv.url}/api/session`, { headers: { cookie } }));
+    return { cookie, csrf: me.csrfToken as string };
+  }
+  type S = { cookie: string; csrf: string };
+  const post = (path: string, body: unknown, s: S) => fetch(`${srv.url}${path}`, { method: "POST", headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, body: JSON.stringify(body) });
+  const put = (id: string, body: unknown, s: S) => fetch(`${srv.url}/api/agents/${id}/resources`, { method: "PUT", headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, body: JSON.stringify(body) });
+  const agent = async (s: S, id: string) => ((await j(await fetch(`${srv.url}/api/agents`, { headers: { cookie: s.cookie } }))).agents as any[]).find((a) => a.id === id);
+  const audit = async (s: S) => ((await j(await fetch(`${srv.url}/api/audit?kind=agent.resources`, { headers: { cookie: s.cookie } }))).entries as any[]).map((e) => e.detail);
+  async function hire(s: S) { await post("/api/agents", { name: "Dee", providerId: "claude" }, s); await srv.idle(); runtime.log = []; }
+
+  describe("with the disk limit on", () => {
+    beforeEach(() => start(true));
+
+    it("shows the size, and what is in use once it has been read", async () => {
+      const s = await login(); await hire(s);
+      expect((await agent(s, "dee")).resources).toMatchObject({ cpus: 1, memoryMb: 2048, diskGb: 20 });
+      await new Promise((r) => setTimeout(r, 50)); // the reading is made in the background
+      expect((await agent(s, "dee")).resources).toMatchObject({ diskGb: 20, diskUsedGb: 2 });
+      expect((await agent(s, "dee")).resources.browserDiskGb).toBeUndefined(); // browser off
+    });
+
+    it("grows live: no restart, stored, audited, and later starts use the new size", async () => {
+      const s = await login(); await hire(s);
+      const r = await put("dee", { diskGb: 40 }, s);
+      expect(r.status).toBe(200);
+      expect((await j(r)).agent.resources.diskGb).toBe(40);
+      expect(runtime.log).toEqual(["resize dee 40"]);
+      expect(await audit(s)).toContain("disk 20 -> 40 GB");
+      await runtime.remove("dee"); runtime.log = [];
+      await post("/api/conversations/dm-dee/messages", { text: "hi", clientMessageId: "g1" }, s); await srv.idle();
+      expect(runtime.log).toContain("ensure dee 40");
+    });
+
+    it("shrinks offline: the container goes, the disk shrinks, the container comes back at the new size", async () => {
+      const s = await login(); await hire(s);
+      const r = await put("dee", { diskGb: 10 }, s);
+      expect(r.status).toBe(200);
+      expect(runtime.log).toEqual(["remove dee", "resize dee 10", "ensure dee 10"]);
+      expect((await agent(s, "dee")).resources.diskGb).toBe(10);
+      expect(await audit(s)).toContain("disk 20 -> 10 GB");
+    });
+
+    it("refuses a shrink the files don't fit (with 1 GB to spare) before anything stops: 400 disk_too_small", async () => {
+      const s = await login(); await hire(s);
+      runtime.usedKb = Math.round(9.5 * 1024 * 1024);
+      const r = await put("dee", { diskGb: 10 }, s);
+      expect(r.status).toBe(400);
+      expect(await j(r)).toMatchObject({ code: "disk_too_small", usedGb: 9.5 });
+      expect(runtime.log).toEqual([]);
+      expect((await agent(s, "dee")).resources.diskGb).toBe(20);
+      expect(await audit(s)).toEqual([]);
+    });
+
+    it("when resize2fs says the files don't fit, 400 disk_too_small, the old size kept and the container started again", async () => {
+      const s = await login(); await hire(s);
+      runtime.failResize = new DiskTooSmall("no");
+      const r = await put("dee", { diskGb: 10 }, s);
+      expect(r.status).toBe(400);
+      expect((await j(r)).code).toBe("disk_too_small");
+      expect(runtime.log).toEqual(["remove dee", "resize dee 10", "ensure dee 20"]);
+      expect((await agent(s, "dee")).resources.diskGb).toBe(20);
+    });
+
+    it("any other failure: 503 disk_resize_failed, the size unchanged, nothing audited", async () => {
+      const s = await login(); await hire(s);
+      runtime.failResize = new Error("resize2fs: boom");
+      const r = await put("dee", { diskGb: 40 }, s);
+      expect(r.status).toBe(503);
+      expect((await j(r)).code).toBe("disk_resize_failed");
+      expect((await agent(s, "dee")).resources.diskGb).toBe(20);
+      expect(await audit(s)).toEqual([]);
+    });
+
+    it("refuses diskGb with other fields, and other sizes, changing nothing", async () => {
+      const s = await login(); await hire(s);
+      for (const body of [{ diskGb: 40, cpus: 2 }, { diskGb: 15 }]) {
+        const r = await put("dee", body, s);
+        expect(r.status).toBe(400);
+        expect((await j(r)).code).toBe("bad_resources");
+      }
+      expect(runtime.log).toEqual([]);
+      expect((await agent(s, "dee")).resources).toMatchObject({ cpus: 1, diskGb: 20 });
+    });
+
+    it("a start asked for during a shrink waits until the disk is back", async () => {
+      const s = await login(); await hire(s);
+      let release!: () => void; runtime.hold = new Promise((r) => { release = r; });
+      const shrink = put("dee", { diskGb: 10 }, s);
+      await new Promise((r) => setTimeout(r, 30));
+      await post("/api/conversations/dm-dee/messages", { text: "hi", clientMessageId: "w1" }, s);
+      await new Promise((r) => setTimeout(r, 30));
+      expect(runtime.log).toEqual(["remove dee", "resize dee 10"]); // the turn's start is waiting
+      release();
+      expect((await shrink).status).toBe(200);
+      await srv.idle();
+      expect(runtime.log.slice(2).every((l) => l === "ensure dee 10")).toBe(true);
+    });
+  });
+
+  describe("with the disk limit off", () => {
+    beforeEach(() => start(false));
+    it("shows no disk fields and answers diskGb with 409 no_disk", async () => {
+      const s = await login(); await hire(s);
+      expect((await agent(s, "dee")).resources).toEqual({ cpus: 1, memoryMb: 2048 });
+      const r = await put("dee", { diskGb: 40 }, s);
+      expect(r.status).toBe(409);
+      expect((await j(r)).code).toBe("no_disk");
+    });
+  });
+});

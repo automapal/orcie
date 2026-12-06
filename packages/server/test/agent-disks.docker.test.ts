@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writ
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDisks } from "../src/adapters/agent-disks.js";
+import { createDisks, DiskTooSmall } from "../src/adapters/agent-disks.js";
 import { cliExec } from "../src/adapters/docker-runtime.js";
 
 const ON = process.env["ORCIE_DISK_DOCKER"] === "1";
@@ -24,7 +24,7 @@ describe.skipIf(!ON)("per-agent disk on real Docker", () => {
     root = mkdtempSync(join(base, "orcie-disk-test-"));
   });
   afterAll(async () => {
-    for (const a of ["ada", "bo", "cy", "di"]) for (const k of ["data", "browser"] as const) await disks.release(a, k, join(root, "disks"), IMAGE).catch(() => undefined);
+    for (const a of ["ada", "bo", "cy", "di", "ed"]) for (const k of ["data", "browser"] as const) await disks.release(a, k, join(root, "disks"), IMAGE).catch(() => undefined);
     rmSync(root, { recursive: true, force: true });
   });
 
@@ -78,6 +78,24 @@ describe.skipIf(!ON)("per-agent disk on real Docker", () => {
     expect(r.stdout).toMatch(/ \/browser ext4 [^ ]*nosuid[^ ]*nodev/);
     expect(statSync(disks.file("cy", "browser", join(root, "disks"))).size).toBe(1024 ** 3);
   }, 300_000);
+
+  it("shrinks offline with the files kept, and refuses a size the files don't fit (Profile's disk field)", async () => {
+    const dir = join(root, "disks");
+    const vol = await disks.ensure({ agentId: "ed", kind: "data", dir, gb: 2, user, image: IMAGE });
+    await run(vol, "dd if=/dev/urandom of=/data/keep bs=1M count=300 2>/dev/null && md5sum /data/keep > /data/keep.md5");
+    await expect(disks.shrink({ agentId: "ed", kind: "data", dir, gb: 1, user, image: IMAGE })).resolves.toBeUndefined();
+    expect(statSync(disks.file("ed", "data", dir)).size).toBe(1024 ** 3);
+    const back = await disks.ensure({ agentId: "ed", kind: "data", dir, gb: 1, user, image: IMAGE });
+    expect((await run(back, "cd /data && md5sum -c keep.md5")).stdout).toMatch(/keep: OK/);
+    expect(Number((await run(back, "df -Pk /data | tail -1 | awk '{print $2}'")).stdout)).toBeLessThan(1024 * 1024);
+    // 2 GB again, 1.2 GB of files, then 1 GB: refused, and the disk keeps its size and its files.
+    await disks.ensure({ agentId: "ed", kind: "data", dir, gb: 2, user, image: IMAGE });
+    await run(back, "dd if=/dev/zero of=/data/big bs=1M count=1200 2>/dev/null; sync");
+    await expect(disks.shrink({ agentId: "ed", kind: "data", dir, gb: 1, user, image: IMAGE })).rejects.toBeInstanceOf(DiskTooSmall);
+    expect(statSync(disks.file("ed", "data", dir)).size).toBe(2 * 1024 ** 3);
+    const again = await disks.ensure({ agentId: "ed", kind: "data", dir, gb: 2, user, image: IMAGE });
+    expect((await run(again, "cd /data && md5sum -c keep.md5 && ls -s big")).stdout).toMatch(/keep: OK/);
+  }, 600_000);
 
   it("refuses an id with ../ and a disk folder with ..", async () => {
     await expect(disks.ensure({ agentId: "../x", kind: "data", dir: join(root, "disks"), gb: 1, user, image: IMAGE })).rejects.toThrow(/invalid agent id/);

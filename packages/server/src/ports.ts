@@ -48,6 +48,8 @@ export interface AgentRow {
   readonly role: "hr" | "worker";
   readonly cpus: number;
   readonly memoryMb: number;
+  /** The disk limit: the owner's size for /data; absent means the install's default. */
+  readonly diskGb?: number;
   /** Plain text as entered (spec 02.3); framed and neutralised only when it goes into a prompt. */
   readonly profile: AgentProfile;
   /** Web search and page reading allowed (agent-browser B1). */
@@ -74,6 +76,8 @@ export interface Store {
   d62Told(agentIds: readonly string[]): void;
   /** Sets CPU and memory (checked by the caller). Undefined for an unknown or retired agent. */
   setResources(agentId: string, r: { cpus: number; memoryMb: number; model: string }): AgentRow | undefined;
+  /** The disk limit: the owner's size for /data. Undefined for an unknown or retired agent. */
+  setDiskGb(agentId: string, gb: number): AgentRow | undefined;
   /** Lay-off (spec 02.4): the agent is a member of nothing and is woken nowhere; its rows and history stay. False if unknown or already retired. */
   retire(agentId: string): boolean;
   /** Creates the HR agent (id "hr", DM "dm-hr") once; later calls return it unchanged. */
@@ -352,6 +356,11 @@ export interface ContainerRuntime {
   remove(agentId: string): Promise<void>;
   /** The disk limit: detaches the agent's disks (after its containers are gone); the image files stay. */
   releaseDisks?(agentId: string, dir: string, images: { data: string; browser?: string }): Promise<void>;
+  /**
+   * The owner changed the agent's /data size: grows it live (the volume may be mounted), or shrinks it offline (the caller
+   * removes the container first; DiskTooSmall when the files don't fit). Nothing to do when the disk isn't made yet.
+   */
+  resizeDisk?(agentId: string, dir: string, gb: number, user: string, image: string): Promise<void>;
   /** Lay-off: packs the agent's data disk into outDir/name in an unprivileged container; false when it has no disk. */
   archiveDisk?(agentId: string, dir: string, outDir: string, name: string, user: string, image: string): Promise<boolean>;
   /** Stops every container of this workspace (for `down`); returns how many were stopped. Storage stays. */

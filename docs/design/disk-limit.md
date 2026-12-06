@@ -38,7 +38,18 @@ reads a host path the agent controls.
   volume when the device changed.
 - A larger size grows the disk in place (online if the agent is running). Shrinking is not offered yet.
 
+## Per-agent size (Profile)
+
+- `PUT /api/agents/:id/resources {diskGb: 10 | 20 | 40}`, on its own (any other field with it is refused, so nothing is half
+  applied). The view's `resources` has `diskGb`, `browserDiskGb` (browser on) and `diskUsedGb` (from `df` in the running
+  container, read in the background at most once a minute). None of them when the limit is off.
+- Growing is live: `ensure` with the larger size (`losetup -c`, online `resize2fs`).
+- Shrinking: refused with `disk_too_small` when what is in use plus 1 GB doesn't fit, and `disk_shrink_needs_stop` while the
+  agent works. Otherwise the container is removed, the helper runs `e2fsck -f` and `resize2fs <dev> <N>G` on the unmounted
+  disk, detaches it, and the file is shortened in the engine; then the container starts again. A turn's start waits for the
+  shrink. If resize2fs says the files don't fit, `disk_too_small` and the old size; any other failure `disk_resize_failed`.
+- The size is stored per agent (`agents.disk_gb`, NULL = the install's default) and used by every later start.
+
 ## Not done yet
 
-- Per-agent sizes and the limit in Profile (10, 20 and 40 GB presets): the size is install-wide for now.
 - Checked on Colima (macOS, arm64) only; Linux and Docker Desktop need a run.

@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import { execFile, spawn as nodeSpawn } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, statSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isValidId } from "@orcie/contract";
@@ -553,6 +553,13 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       });
     },
     async stopBrowser(agentId) { await removeSidecarOnly(agentId); },
+    async resizeDisk(agentId, dir, gb, user, image) {
+      const f = disks.file(agentId, "data", dir);
+      if (!existsSync(f)) return; // made at its next start, at the new size
+      const spec = { agentId, kind: "data" as const, dir, gb, user, image };
+      if (statSync(f).size < gb * 1024 ** 3) await disks.ensure(spec); // ensure grows it, live
+      else await disks.shrink(spec);
+    },
     async releaseDisks(agentId, dir, images) {
       await disks.release(agentId, "data", dir, images.data);
       if (images.browser) await disks.release(agentId, "browser", dir, images.browser);

@@ -1,5 +1,5 @@
 // Pure bounds for a container's CPU and memory (D33). No I/O: the host's size is passed in.
-import type { AgentResources, ResourceHostView } from "@orcie/contract";
+import { DISK_SIZES_GB, type AgentResources, type ResourceHostView } from "@orcie/contract";
 
 export const DEFAULT_RESOURCES: AgentResources = { cpus: 1, memoryMb: 2048 };
 export const MIN_CPUS = 0.25;
@@ -22,15 +22,22 @@ export function hostView(engine: HostResources): ResourceHostView {
   };
 }
 
-export type CheckedChange = { ok: true; value: { cpus?: number; memoryMb?: number; model?: string } } | { ok: false; error: string };
+export type CheckedChange = { ok: true; value: { cpus?: number; memoryMb?: number; model?: string; diskGb?: number } } | { ok: false; error: string };
 
 /** PUT /api/agents/:id/resources (R): closed body, at least one field, whole CPUs and whole GB, a model from the allowlist exactly. */
 export function checkResourceChange(raw: unknown, engine: HostResources, models: readonly string[]): CheckedChange {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return { ok: false, error: "send {cpus?, memoryMb?, model?}" };
   const o = raw as Record<string, unknown>;
   const keys = Object.keys(o);
-  for (const k of keys) if (k !== "cpus" && k !== "memoryMb" && k !== "model") return { ok: false, error: `unknown field: ${k}` };
-  if (keys.length === 0) return { ok: false, error: "send at least one of cpus, memoryMb, model" };
+  for (const k of keys) if (k !== "cpus" && k !== "memoryMb" && k !== "model" && k !== "diskGb") return { ok: false, error: `unknown field: ${k}` };
+  if (keys.length === 0) return { ok: false, error: "send at least one of cpus, memoryMb, model, diskGb" };
+  // The disk size goes alone, so a refusal (too small, busy) never leaves the other fields half applied.
+  if ("diskGb" in o) {
+    if (keys.length > 1) return { ok: false, error: "send diskGb on its own" };
+    const g = o["diskGb"];
+    if (typeof g !== "number" || !(DISK_SIZES_GB as readonly number[]).includes(g)) return { ok: false, error: `diskGb must be one of ${DISK_SIZES_GB.join(", ")}` };
+    return { ok: true, value: { diskGb: g } };
+  }
   const h = hostView(engine);
   const out: { cpus?: number; memoryMb?: number; model?: string } = {};
   if ("cpus" in o) {
