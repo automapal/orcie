@@ -26,20 +26,22 @@ JSON inside the pinned session, at most `SHARED_AGENT_LIMITS.frameMaxBytes` = 32
 | `agents.list` | asker → owner | none |
 | `agents.listed` | owner → asker | `agents: {ref, name, role}[]` (only agents shared with that peer) |
 | `agent.dm` | asker → owner | `ref`, `dmId` (asker-made uuid), `text` (≤ 8 KiB) |
-| `agent.reply` | owner → asker | `dmId`, `text` |
-| `agent.refused` | owner → asker | `dmId`, `reason: "not_shared" \| "unavailable" \| "slow_down" \| "too_big"` |
+| `agent.reply` | owner → asker | `dmId`, `text` (≤ 16 KiB, see below) |
+| `agent.refused` | owner → asker | `dmId`, `reason: "not_shared" \| "unavailable" \| "slow_down" \| "too_big" \| "bad_frame"` |
 | `agents.changed` | owner → asker | none; sent when a share is added or removed, so the asker refetches |
 
+- **`dmId`** must be a UUID, otherwise `refused: bad_frame`. The owner side only echoes it in `agent.reply` and `agent.refused`; it is never a key, a path or a dedupe id on the owner side (the `peerdm` conversation is keyed by peer and agent).
+- **Reply size:** `agent.reply` text is capped at `replyMaxBytes` = 16 KiB, cut at a UTF-8 character boundary with a trailing "[cut]" marker (the marker counts inside the cap), so a reply always fits the 32 KiB frame and is never refused as `too_big`. The `peerdm` conversation keeps the full reply for the owner.
 - The owner side stamps the sender label from its own pairing record (`peer.name`), never from a frame. No frame carries a sender, org or agent id.
 - An unknown or unshared `ref` gets `refused: not_shared` with the same timing and text as a ref that never existed, so refs can't be probed.
 - A frame for a type the receiver doesn't know is dropped and audited; it never reaches a handler.
 
 ## 5. Sharing (owner side)
-Table `peer_shared_agents(workspace_id, peer_id, agent_id, ref, shared_at)`, primary key (peer, agent), unique ref. Default: empty. Deleting an agent deletes its shares. Cutting a pairing deletes that peer's shares (re-pairing starts from none).
+Table `peer_shared_agents(workspace_id, peer_id, agent_id, ref, shared_at, budget_pct)`, primary key (peer, agent), unique ref. Default: empty. Deleting an agent deletes its shares. Cutting a pairing deletes that peer's shares (re-pairing starts from none).
 
 Routes, all owner-only, 2FA session and CSRF, writes audited as `peer.share` and `peer.unshare` (agent name, peer id, never message text); none on the public listener:
 - `GET /api/peers/:id/shared-agents` → `{agents: [{agentId, name, role, shared: boolean}]}` for the owner's own agents (the share screen).
-- `PUT /api/peers/:id/shared-agents/:agentId` → 200, creates the share and a ref, sends `agents.changed`. Only for an `active` peer; 409 `peer_not_active` otherwise. Idempotent.
+- `PUT /api/peers/:id/shared-agents/:agentId {budgetPct?: 1..100}` → 200, creates the share and a ref, sends `agents.changed`. Only for an `active` peer; 409 `peer_not_active` otherwise. Idempotent.
 - `DELETE /api/peers/:id/shared-agents/:agentId` → 204, see § 8.
 
 ## 6. What a peer sees
@@ -73,18 +75,20 @@ Asker route: `GET /api/peers/:id/agents` → `{agents: [{ref, name, role}], stal
 - `concurrentTurnsPerPeerAgent` 1: a second `agent.dm` while a peer turn for the same (peer, agent) runs is queued up to 3 deep, then `slow_down`. Default as stated.
 - `sharesPerPeerMax` 20.
 - Peer turns count against the agent's own budget and pause: they use the same accounting and the same pause switch as any turn, so pausing or exhausting the agent gives the fixed "unavailable" reply and no turn (§ 7.2e).
+- **Per-peer budget cap (QA):** all peer turns of one peer together may use at most `budget_pct` of the agent's daily budget, default `peerBudgetPctDefault` = 25, set per share (`PUT` body, shown on the share screen). The cap is per (peer, agent) over the agent's budget day on the injected clock; peer turns also count in the agent's own total. Past the cap, that peer gets the fixed "unavailable" text and no turn runs; the owner's own turns and other peers' shares are unaffected, so a peer can never make the agent unavailable to its owner. (A running peer turn finishes; the cap is checked before a turn starts.)
 - A peer that is refused 10 times in a minute is audited once as `peer.abuse`; the link isn't cut automatically (**Q5**; default: audit only, the owner decides).
 
 ## 10. What the owner sees
 - The owner reads every `peerdm` conversation of their own agents (a "From other orgs" section on the agent page): every peer message and every reply, with the peer name. They are read-only for the owner; nothing a peer sends starts anything but the one tainted turn.
 - Audit entries (`peer.dm.in`, `peer.dm.reply`, `peer.dm.refused`) carry peer id, agent name, byte size and reason, never text. Text lives only in the conversation.
+- The share screen also says: "What <agent> tells <peer> is shaped by its own instructions. Don't share an agent whose instructions contain private details." It shows the budget cap with its default.
 - Visibility is said plainly in the share screen: "<peer> will be able to message <agent>. You will see everything they send and the agent answers."
 
 ## 11. Isolation
 One `peerdm` per (peer, agent), keyed by both ids. Two peers sharing one agent never see each other's conversation or replies; the turn prompt is built from that one conversation only. Unshare and re-share keeps the old `peerdm` for the owner but starts a new ref; the new turn reads only messages after the re-share (**Q6**; default: history stays for the owner, the agent doesn't see pre-re-share messages).
 
 ## 12. Contract (`packages/contract/src/shared-agents.ts`)
-`SHARED_AGENT_LIMITS`, `SharedAgentRef` `{ref, name, role}`, `SharedAgentsView`, `OwnSharedAgentsView`, `SharedAgentFrame` (the table in § 4), `SharedAgentRefusal`, `PEER_DM_UNAVAILABLE_TEXT`. Frame types are added next to `PeerFrame`, not inside it, so C2's frame union and tests don't change. Route table in the file header, in the style of `peers.ts`.
+`SHARED_AGENT_LIMITS`, `SharedAgentRef` `{ref, name, role}`, `SharedAgentsView`, `OwnSharedAgentsView`, `SharedAgentFrame` (the table in § 4), `SharedAgentRefusal`, `PEER_DM_UNAVAILABLE_TEXT`, `SHARED_AGENT_LIMITS.replyMaxBytes`, `peerBudgetPctDefault`. Frame types are added next to `PeerFrame`, not inside it, so C2's frame union and tests don't change. Route table in the file header, in the style of `peers.ts`.
 
 ## 13. Tests (QA's seven checks are 1 to 7)
 In `packages/server/test/shared-agents.test.ts`, one body of tests run over a direct link and over a relayed link (`describe.each`); the relayed run is skipped until the relay transport is on main.
@@ -93,13 +97,15 @@ In `packages/server/test/shared-agents.test.ts`, one body of tests run over a di
 3. **Sender label:** a frame carrying a bogus `sender`, `org` or `agentId` is ignored; the stored label is the pairing's name; a later rename on the peer's side doesn't change an existing conversation's label.
 4. **Isolation:** two peers, one agent: separate conversations, each prompt holds only its own; the owner's own DM text never appears in a peer prompt.
 5. **Owner visibility:** the owner reads both peer conversations; one audit entry per message and reply, none containing text.
-6. **Limits:** the 21st `agent.dm` in a minute (injected clock) gets `slow_down` and runs no turn; the window frees as the clock advances; a 32 KiB + 1 frame gets `too_big`; a paused agent and an over-budget agent each get the fixed text and no turn starts; the peer turn's cost lands on the agent's budget.
+6. **Limits:** the 21st `agent.dm` in a minute (injected clock) gets `slow_down` and runs no turn; the window frees as the clock advances; a 32 KiB + 1 frame gets `too_big`; a paused agent and an over-budget agent each get the fixed text and no turn starts; the peer turn's cost lands on the agent's budget; **budget cap:** with the default 25%, peer turns of one peer stop at a quarter of the daily budget (that peer gets the fixed text), the owner's own turn still runs afterwards, a second peer's own 25% is unaffected, and the per-share `budgetPct` changes the line.
 7. **What a peer sees:** the `agents.listed` frame and `GET /api/peers/:id/agents` return exactly the keys `ref`, `name`, `role`; nothing for an unshared agent; empty when nothing is shared.
 8. **Defaults and owner-only:** a fresh pairing shares nothing; the share routes refuse without 2FA, without CSRF and from a non-owner; a `pending_confirm` peer can't be shared with.
 9. **Ref:** an unknown ref and an unshared ref give identical refusals; after unshare and re-share the old ref is refused.
 10. **Cut:** cutting deletes the shares and cancels running peer turns; re-pairing starts empty.
 11. **Taint:** the reply on the asker side is stored tainted; a local agent that reads it can't hire, read secrets, write memory or use its browser on the owner's behalf in that turn.
 12. **Offline:** sending while the link is down returns 409 `peer_offline` and stores nothing as sent.
+13a. **Reply cap:** a 40 KiB agent reply goes out as ≤ 16 KiB cut on a UTF-8 boundary (a multi-byte character straddling the line is dropped whole) ending "[cut]", is never refused as `too_big`, and the owner's `peerdm` holds all of it.
+13b. **`dmId`:** a non-UUID `dmId` gets `bad_frame`; a valid one is only echoed; two frames with one `dmId` are two turns.
 13. **Unknown frame type** is dropped and audited without reaching a handler.
 14. **Clock:** no C3 code reads `Date.now()` (a lint-style test greps the new files).
 
