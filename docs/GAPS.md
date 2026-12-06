@@ -3,6 +3,8 @@
 Goals: (1) the new Orcie does everything the old one did, and looks as good; (2) everything in `docs/spec/` works end to end,
 including collaboration between instances. Work does not stop until every row is **done**.
 
+Rule: when you finish a row, take the next open row under your name, say so in one line in #automapal, and start. Book a `remind_me 30m` check while you work.
+
 Status: **done** (on main, tested), **partial** (some of it on main), **missing**. When you finish a row, change its status
 and add the commit in the same push. Take the next open row in your own area without waiting.
 
@@ -43,8 +45,8 @@ and add the commit in the same push. Take the next open row in your own area wit
 | Security | Vault with redaction, switched on for agents (V1c, `VAULT_ENABLED`) | done (V1c `6a08fe3`, flag on `d6052a3`); Docker hook test passed on `30744ee`; Mac hook run (real Claude login) passed on acceptance `e9df5f2`, again on `9553625` after D63 images and D65: after `vault_get`, Bash, Write, remember and another host refused, the login's own host allowed, no secret in chat or log | lead, commander |
 | Security | Code-hosting credential per agent or group, repo-scoped, read-only by default, exclusions (spec 02, scenario 29) | missing | lead |
 | Autonomy | Reminders and promises | done | - |
-| Autonomy | Automatic follow-up when an agent says work is still running | missing | automapal-backend-dev |
-| Autonomy | Tasks, budgets | partial (budgets done; tasks missing) | automapal-backend-dev |
+| Autonomy | Automatic follow-up when an agent says work is still running | missing | orcie-backend-dev (after L2.4) |
+| Autonomy | Tasks, budgets | partial (budgets done; tasks missing) | orcie-backend-dev (server, after the follow-up), orcie-frontend-dev (page) |
 | Other | Private API for a remote assistant (external agents, X) | done | - |
 | Other | Public access through a tunnel (L2.5, C1) | missing; waits on owner request #45 | orcie-backend-dev, commander |
 | Other | Mobile web view (390 px pass) | in progress | orcie-frontend-dev |
