@@ -892,6 +892,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     return vmRuntimeLast;
   };
   let vmState: { state: VmState; reason?: string } = { state: "ok" };
+  /** Claimed synchronously by a PUT before its first await, so two PUTs at once can't both start a restart (QA). */
+  let vmClaimed = false;
   const vmHost = () => ({ cpus: hostSize.cpus, memGiB: Math.floor(hostSize.memoryMb / 1024) });
   const vmAgentsCeiling = () => {
     const mine = store.agents().filter((a) => a.providerId !== EXTERNAL_PROVIDER);
@@ -1785,31 +1787,38 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case "PUT /api/system/vm": {
           // Restarts the VM every agent runs in: the owner with two-step sign-in set up and passed (CSRF is checked above).
           if (!browserTwoFactorOk(session)) { req.resume(); return send(res, 403, { error: "turn on two-step sign-in in Settings before resizing the VM", code: "2fa_required" }); }
-          const j = await readJson(req);
-          if (!j.ok) return send(res, j.status, { error: "bad_request" });
-          const b = (typeof j.value === "object" && j.value !== null ? j.value : {}) as Record<string, unknown>;
-          if (b["confirm"] !== true) return send(res, 400, { error: "confirm the restart first", code: "confirm_needed" });
-          const max = maxVmSize(vmHost());
-          const whole = (v: unknown, hi: number): v is number => typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= hi;
-          if (!whole(b["cpus"], max.cpus) || !whole(b["memGiB"], max.memGiB) || !whole(b["diskGiB"], max.diskGiB)) return send(res, 400, { error: "that size isn't possible on this Mac", code: "bad_size" });
-          const want: VmSize = { cpus: b["cpus"], memGiB: b["memGiB"], diskGiB: b["diskGiB"] };
-          if (await vmRuntime() !== "colima") return send(res, 409, { error: "only Orcie's own engine can be resized here", code: "not_resizable" });
-          if (vmState.state === "restarting") return send(res, 409, { error: "a resize is already running", code: "busy" });
-          const now = await opts.vm!.read().catch(() => undefined);
-          if (!now) return send(res, 409, { error: "Orcie's engine can't be read right now", code: "not_resizable" });
-          if (want.diskGiB < now.size.diskGiB) return send(res, 400, { error: "the disk can only grow", code: "disk_shrink" });
-          if (want.cpus === now.size.cpus && want.memGiB === now.size.memGiB && want.diskGiB === now.size.diskGiB) return send(res, 400, { error: "the VM already has that size", code: "no_change" });
-          const alsoStops = await vmAlsoStops();
-          vmState = { state: "restarting" };
-          const from = `${now.size.cpus} CPUs, ${now.size.memGiB} GB, ${now.size.diskGiB} GB disk`, to = `${want.cpus} CPUs, ${want.memGiB} GB, ${want.diskGiB} GB disk`;
-          audit.record({ kind: "vm.resize_started", detail: `${from} -> ${to} (owner)` }, clock.now());
-          const job = opts.vm!.resize(want).catch(() => ({ ok: false as const, reason: "the restart failed" })).then((out) => {
-            vmState = out.ok ? { state: "ok" } : { state: "failed", reason: out.reason };
-            vmRuntimeAt = 0;
-            audit.record({ kind: out.ok ? "vm.resized" : "vm.resize_failed", detail: out.ok ? `${from} -> ${to}` : `${from} -> ${to}: ${out.reason}` }, clock.now());
-          });
-          pending.add(job); void job.finally(() => pending.delete(job));
-          return send(res, 202, { restartAt: clock.now().toISOString(), alsoStops } satisfies VmResizeAccepted);
+          // One resize at a time: the slot is taken here, before any await, and given back on every refusal below.
+          if (vmClaimed || vmState.state === "restarting") { req.resume(); return send(res, 409, { error: "a resize is already running", code: "busy" }); }
+          vmClaimed = true;
+          let started = false;
+          try {
+            const j = await readJson(req);
+            if (!j.ok) return send(res, j.status, { error: "bad_request" });
+            const b = (typeof j.value === "object" && j.value !== null ? j.value : {}) as Record<string, unknown>;
+            if (b["confirm"] !== true) return send(res, 400, { error: "confirm the restart first", code: "confirm_needed" });
+            const max = maxVmSize(vmHost());
+            const whole = (v: unknown, hi: number): v is number => typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= hi;
+            if (!whole(b["cpus"], max.cpus) || !whole(b["memGiB"], max.memGiB) || !whole(b["diskGiB"], max.diskGiB)) return send(res, 400, { error: "that size isn't possible on this Mac", code: "bad_size" });
+            const want: VmSize = { cpus: b["cpus"], memGiB: b["memGiB"], diskGiB: b["diskGiB"] };
+            if (await vmRuntime() !== "colima") return send(res, 409, { error: "only Orcie's own engine can be resized here", code: "not_resizable" });
+            const now = await opts.vm!.read().catch(() => undefined);
+            if (!now) return send(res, 409, { error: "Orcie's engine can't be read right now", code: "not_resizable" });
+            if (want.diskGiB < now.size.diskGiB) return send(res, 400, { error: "the disk can only grow", code: "disk_shrink" });
+            if (want.cpus === now.size.cpus && want.memGiB === now.size.memGiB && want.diskGiB === now.size.diskGiB) return send(res, 400, { error: "the VM already has that size", code: "no_change" });
+            const alsoStops = await vmAlsoStops();
+            vmState = { state: "restarting" };
+            const from = `${now.size.cpus} CPUs, ${now.size.memGiB} GB, ${now.size.diskGiB} GB disk`, to = `${want.cpus} CPUs, ${want.memGiB} GB, ${want.diskGiB} GB disk`;
+            audit.record({ kind: "vm.resize_started", detail: `${from} -> ${to} (owner)` }, clock.now());
+            started = true;
+            const job = opts.vm!.resize(want).catch(() => ({ ok: false as const, reason: "the restart failed" })).then((out) => {
+              vmClaimed = false;
+              vmState = out.ok ? { state: "ok" } : { state: "failed", reason: out.reason };
+              vmRuntimeAt = 0;
+              audit.record({ kind: out.ok ? "vm.resized" : "vm.resize_failed", detail: out.ok ? `${from} -> ${to}` : `${from} -> ${to}: ${out.reason}` }, clock.now());
+            });
+            pending.add(job); void job.finally(() => pending.delete(job));
+            return send(res, 202, { restartAt: clock.now().toISOString(), alsoStops } satisfies VmResizeAccepted);
+          } finally { if (!started) vmClaimed = false; }
         }
         case "GET /api/session": {
           const me = session!.person;

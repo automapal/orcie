@@ -10,12 +10,12 @@ import { openColimaVm, type Exec, type VmEngine } from "../src/adapters/colima-v
 import { ownerSession } from "./browser-auth.js";
 
 const HOST = { cpus: 10, memoryMb: 16 * 1024 };
-interface Fake extends VmEngine { rt: VmRuntime; size: VmSize; resized: VmSize[]; release?: () => void; fail?: boolean; names: string[] }
+interface Fake extends VmEngine { slowRead?: number; rt: VmRuntime; size: VmSize; resized: VmSize[]; release?: () => void; fail?: boolean; names: string[] }
 function fakeVm(o: Partial<Pick<Fake, "rt" | "size" | "names">> = {}): Fake {
   const f: Fake = {
     rt: o.rt ?? "colima", size: o.size ?? { cpus: 4, memGiB: 8, diskGiB: 60 }, resized: [], names: o.names ?? [],
     runtime: async () => f.rt,
-    read: async () => ({ size: f.size, memUsedGiB: 3, diskUsedGiB: 20 }),
+    read: async () => { if (f.slowRead) await new Promise((r) => setTimeout(r, f.slowRead)); return { size: f.size, memUsedGiB: 3, diskUsedGiB: 20 }; },
     resize: (size) => new Promise((res) => { f.resized.push(size); f.release = () => { if (!f.fail) f.size = size; res(f.fail ? { ok: false, reason: "Orcie's engine didn't start again at the new size" } : { ok: true }); }; }),
     containers: async () => f.names,
   };
@@ -123,6 +123,24 @@ describe("PUT /api/system/vm (owner, two-step sign-in, CSRF; restarts only the o
     const audit = JSON.stringify(await (await call("GET", "/api/audit", full)).json());
     expect(audit).toContain("vm.resize_started");
     expect(audit).toContain("vm.resized");
+  });
+  it("two PUTs at once (a double-click, two tabs): one 202 and one 409 busy; colima runs once", async () => {
+    const vm = fakeVm(); const s = await start(vm);
+    const full = await ownerSession(s.url, dir, true);
+    vm.slowRead = 150; // both requests are inside the handler before either reaches the restart
+    const [a, b] = await Promise.all([call("PUT", "/api/system/vm", full, ok), call("PUT", "/api/system/vm", full, ok)]);
+    expect([a.status, b.status].sort()).toEqual([202, 409]);
+    expect(((await (a.status === 409 ? a : b).json()) as { code: string }).code).toBe("busy");
+    expect(vm.resized).toHaveLength(1);
+    vm.release!();
+    await until(async () => (await status(full)).state === "ok");
+  });
+  it("a refused PUT gives the slot back: the next good one starts", async () => {
+    const vm = fakeVm(); const s = await start(vm);
+    const full = await ownerSession(s.url, dir, true);
+    expect((await call("PUT", "/api/system/vm", full, { ...ok, diskGiB: 40 })).status).toBe(400);
+    expect((await call("PUT", "/api/system/vm", full, ok)).status).toBe(202);
+    vm.release!();
   });
   it("a failed restart ends failed with a reason; it never stays restarting", async () => {
     const vm = fakeVm(); vm.fail = true; const s = await start(vm);
