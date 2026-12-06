@@ -193,4 +193,43 @@ describe("C1 on the instance", () => {
     const r = await fetch(`${srv!.url}/api/cloud/name`, { method: "POST", headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, body: JSON.stringify({ name: "ann" }) });
     expect([r.status, ((await r.json()) as { code: string }).code]).toEqual([403, "2fa_required"]);
   });
+
+  it("disconnect forgets the link: tunnel closed, public sign-ins ended, local ones kept; safe to repeat; register works again", async () => {
+    await boot();
+    const o = await owner();
+    expect((await claim(o, "ann")).status).toBe(200);
+    await until(async () => (await cloudState(o.cookie))["tunnel"] === "ready");
+    const pub = await publicSignIn("ann", o.secret);
+    expect((await via("ann", "GET", "/api/session", { cookie: pub })).status).toBe(200);
+    const disconnect = (body = "{}") => fetch(`${srv!.url}/api/cloud/disconnect`, { method: "POST", headers: o.h(), body });
+    expect((await disconnect('{"x":1}')).status).toBe(400);
+    const r = await disconnect();
+    expect([r.status, await r.json()]).toEqual([200, { disconnected: true, wasConnected: true }]);
+    expect(await cloudState(o.cookie)).toMatchObject({ registered: false, nameState: "none", tunnel: "off" });
+    expect((await cloudState(o.cookie))["instanceId"]).toBeUndefined();
+    await until(() => relay!.tunnels().length === 0);
+    expect((await via("ann", "GET", "/api/session", { cookie: pub })).status).not.toBe(200); // the public sign-in is gone
+    expect((await fetch(`${srv!.url}/api/session`, { headers: { cookie: o.cookie } })).status).toBe(200); // the local one stays
+    const store = openSqliteCloud(dir);
+    expect([store.registration(), store.keyList(), store.nameState()]).toEqual([undefined, undefined, {}]);
+    store.close();
+    const again = await disconnect();
+    expect([again.status, await again.json()]).toEqual([200, { disconnected: true, wasConnected: false }]);
+    const a = openSqliteAudit(dir, "default"); const rows = a.recent(300).filter((e) => e.kind === "cloud.disconnected").map((e) => e.detail); a.close();
+    expect(rows).toEqual(["nothing to forget", "forgot name ann; 1 sign-ins ended"]);
+    // And the instance can register again.
+    expect((await fetch(`${srv!.url}/api/test/cloud/register`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).status).toBe(200);
+    expect((await cloudState(o.cookie))["registered"]).toBe(true);
+  });
+
+  it("disconnect needs the owner past two-step sign-in", async () => {
+    await boot();
+    await owner();
+    const l = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token()}` }, body: JSON.stringify({ as: "owner" }) });
+    const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0]!;
+    const csrf = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
+    const r = await fetch(`${srv!.url}/api/cloud/disconnect`, { method: "POST", headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, body: "{}" });
+    expect(r.status).toBe(403);
+    expect(openSqliteCloud(dir).registration()).toBeDefined();
+  });
 });

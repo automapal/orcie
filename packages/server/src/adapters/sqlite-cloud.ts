@@ -19,6 +19,11 @@ export interface CloudStore {
   /** C1: this instance's name at the cloud, and a claim still waiting for the owner's approval. */
   nameState(): CloudName;
   setNameState(n: CloudName): void;
+  /**
+   * Disconnect: forgets the registration, the held key list and the name state. The highest accepted key-list version stays
+   * (no rollback after a new registration), and so do used assertion ids (no replay). Returns whether a registration was there.
+   */
+  forget(): boolean;
 }
 
 /** C1. `active`: the name is this instance's. `pending`: a claim waits for the owner on /approve. `refused`: the last claim
@@ -72,6 +77,13 @@ export function openSqliteCloud(dataDir: string): CloudStore & { close(): void }
       try { const v = JSON.parse(get("c1_name") ?? "{}") as CloudName; return typeof v === "object" && v !== null ? v : {}; } catch { return {}; }
     },
     setNameState(n) { put("c1_name", JSON.stringify(n)); },
+    forget() {
+      const was = get("instance_id") !== undefined;
+      db.exec("BEGIN IMMEDIATE");
+      try { for (const k of ["instance_id", "registered_at", "key_list", "key_list_version", "c1_name"]) del(k); db.exec("COMMIT"); }
+      catch (e) { db.exec("ROLLBACK"); throw e; }
+      return was;
+    },
     close: () => db.close(),
   };
 }

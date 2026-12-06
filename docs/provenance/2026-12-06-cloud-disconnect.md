@@ -1,1 +1,6 @@
 - 2026-12-06, `automapal-backend-dev`: `POST /api/cloud/disconnect` (lead's decision): the contract entry in `packages/contract/src/routes.ts` and its behaviour in `docs/design/cloud-connect.md` ("C1 on the instance"). The route follows in the same branch. Own design, no outside source.
+- 2026-12-06, `automapal-backend-dev`: the route for `POST /api/cloud/disconnect`.
+  - `packages/server/src/adapters/http/server.ts` has the handler.
+  - `CloudStore.forget()` in `packages/server/src/adapters/sqlite-cloud.ts` keeps the highest key-list version and the used assertion ids.
+  - `WebSessionStore.deleteHost()` in `packages/server/src/adapters/sqlite-web-sessions.ts` ends only the sign-ins made on the public name.
+  - Tests are in `packages/server/test/c1-instance.test.ts`: the real server, the in-process cloud, the relay and the tunnel.

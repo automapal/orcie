@@ -1677,6 +1677,27 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           void poll();
           return send(res, 200, { approveUrl: r.approveUrl });
         }
+        case "POST /api/cloud/disconnect": {
+          // Forgets the cloud link here (contract: routes.ts; cloud-connect.md, C1 on the instance). The owner past two-step
+          // sign-in, as for registering. Safe to repeat. Local only: the cloud is not told.
+          const body = await readJson(req);
+          if (!browserTwoFactorOk(session)) return send(res, 403, { error: "turn on two-step sign-in in Settings first", code: "2fa_required" });
+          const b = body.ok ? body.value : undefined;
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).length > 0) return send(res, 400, { error: "the body must be {}", code: "bad_request" });
+          const had = cloudStore.nameState().active;
+          const was = cloudStore.forget();
+          cloudPending = undefined; // a registration still waiting stops polling (its loop checks this)
+          c1Reset(); // the tunnel closes
+          let ended = 0;
+          if (!staticPublic && had) {
+            // The public name is gone: the sign-ins made on it go too, with their live streams. Local sign-ins stay.
+            const host = c1PublicHost(had);
+            if (publicHost === host) publicHost = undefined;
+            const keys = sessions.deleteHost(host); cutStreams(keys); ended = keys.length;
+          }
+          audit.record({ kind: "cloud.disconnected", detail: was || had ? `forgot ${had ? `name ${had}` : "registration"}; ${ended} sign-ins ended` : "nothing to forget" }, clock.now());
+          return send(res, 200, { disconnected: true, wasConnected: was });
+        }
         case "POST /api/test/cloud/register":
         case "GET /api/test/cloud/authorize": {
           // C0 test stand-ins (ORCIE_TEST_LOGIN=1 only, local, service token): the owner's approval at the cloud, and the user at
