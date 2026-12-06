@@ -34,8 +34,9 @@ function raw(base: string, method: string, path: string, headers: Array<[string,
     if (body !== undefined) r.end(body); else r.end();
   });
 }
+/** A request as the tunnel sends it: the public Host and the relay's client address (unless the test gives its own). */
 const pub = (method: string, path: string, headers: Array<[string, string]> = [], body?: string) =>
-  raw(srv!.publicListenUrl!, method, path, [["Host", HOST], ...headers], body);
+  raw(srv!.publicListenUrl!, method, path, [["Host", HOST], ...(headers.some(([k]) => k.toLowerCase() === "cf-connecting-ip") ? [] : [["CF-Connecting-IP", "192.0.2.10"] as [string, string]]), ...headers], body);
 /** Each code is used once (replay protection), so every verify takes the next 30-second step (one step of drift is accepted). */
 let nextStep = 1;
 const cookieOf = (r: Res) => String([r.headers["set-cookie"]].flat()[0] ?? "").split(";")[0]!;
@@ -139,7 +140,7 @@ describe("websocket upgrades on the public listener", () => {
     const up = (host: string, origin: string) => new Promise<number>((ok, bad) => {
       const u = new URL(srv!.publicListenUrl!);
       const r = request({ host: u.hostname, port: Number(u.port), path: "/api/agents/hr/browser/live", setHost: false,
-        headers: { Host: host, Origin: origin, Cookie: s.cookie, Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==" } });
+        headers: { Host: host, Origin: origin, Cookie: s.cookie, "CF-Connecting-IP": "192.0.2.10", Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==" } });
       r.on("response", (res) => { ok(res.statusCode ?? 0); res.resume(); });
       r.on("upgrade", (res, sock) => { sock.destroy(); ok(res.statusCode ?? 101); });
       r.on("error", bad);
@@ -167,7 +168,12 @@ describe("signing in on the public address", () => {
     await start();
     const key = await enrolLocally(srv!);
     const half = await publicSession(srv!);
-    expect((await pub("GET", "/api/conversations", [["Cookie", half.cookie]])).status).toBe(403);
+    // Every route a signed-in browser could use refuses before the code, not only the ones the page calls (QA).
+    for (const p of ["/api/conversations", "/api/conversations/general/messages", "/api/conversations/general", "/api/search?q=a", "/api/files/f_aaaaaaaaaaaaaaaaaaaaaa", "/api/agents", "/api/events", "/api/vault", "/api/audit", "/api/settings"]) {
+      expect([403, 404], p).toContain((await pub("GET", p, [["Cookie", half.cookie]])).status);
+      expect((await pub("GET", p, [["Cookie", half.cookie]])).body, p).not.toMatch(/"messages"|"conversations"|"agents"/);
+    }
+    expect((await pub("POST", "/api/conversations/general/messages", [["Cookie", half.cookie], ["Origin", ORIGIN], ["x-csrf-token", half.csrf], ["content-type", "application/json"]], JSON.stringify({ text: "x", clientMessageId: "h1" }))).status).toBe(403);
     const full = await publicSession(srv!, key);
     expect((await pub("GET", "/api/conversations", [["Cookie", full.cookie]])).status).toBe(200);
     // Peer pairing and external agents are set up from the owner's own computer only.
@@ -187,6 +193,19 @@ describe("signing in on the public address", () => {
 });
 
 describe("the relay's client address", () => {
+  it("a public request without one is refused (no shared rate-limit bucket); HSTS is sent there and not locally", async () => {
+    await start();
+    const none = await raw(srv!.publicListenUrl!, "GET", "/api/health", [["Host", HOST]]);
+    expect(none.status).toBe(400);
+    expect(JSON.parse(none.body).code).toBe("no_client_address");
+    expect((await raw(srv!.publicListenUrl!, "GET", "/api/health", [["Host", HOST], ["CF-Connecting-IP", "not an ip"]])).status).toBe(400);
+    const ok = await pub("GET", "/api/health");
+    expect(ok.status).toBe(200);
+    expect(ok.headers["strict-transport-security"]).toMatch(/max-age=\d+/);
+    for (const h of ["content-security-policy", "x-frame-options", "referrer-policy"]) expect(ok.headers[h]).toBeDefined();
+    expect(ok.headers["referrer-policy"]).toBe("no-referrer");
+    expect((await raw(srv!.url, "GET", "/api/health", [["Host", "127.0.0.1"]])).headers["strict-transport-security"]).toBeUndefined();
+  });
   it("is read on the public listener only; a forged header on the local listener is ignored", async () => {
     await start();
     // Seen through the audit row the public sign-in writes.
