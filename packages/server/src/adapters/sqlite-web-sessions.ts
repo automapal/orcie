@@ -23,6 +23,8 @@ export interface WebSessionStore {
   delete(keyHash: string): void;
   /** Ends every sign-in but `keep`; with `unpassedOnly`, only those that have not passed 2FA. */
   deleteOthers(keep: string, unpassedOnly: boolean): void;
+  /** The same for one member: passing or enrolling ends only that person's other sign-ins (D78). */
+  deleteOthersOf(personId: string, keep: string, unpassedOnly: boolean): void;
   list(): WebSessionRow[];
   byPublicId(publicId: string): WebSessionRow | undefined;
   /** Ends every sign-in of a person; returns their key hashes, so live streams can be cut. */
@@ -78,6 +80,7 @@ export function openSqliteWebSessions(dataDir: string, workspaceId: string): Web
     delete(keyHash) { q("DELETE FROM web_sessions WHERE workspace_id=? AND key_hash=?").run(workspaceId, keyHash); },
     // 2FA is the owner's: passing or enrolling ends only the owner's other sign-ins, never a member's.
     deleteOthers(keep, unpassedOnly) { q(`DELETE FROM web_sessions WHERE workspace_id=? AND person_id='owner' AND key_hash<>?${unpassedOnly ? " AND passed=0" : ""}`).run(workspaceId, keep); },
+    deleteOthersOf(personId, keep, unpassedOnly) { q(`DELETE FROM web_sessions WHERE workspace_id=? AND person_id=? AND key_hash<>?${unpassedOnly ? " AND passed=0" : ""}`).run(workspaceId, personId, keep); },
     list() { return (q("SELECT * FROM web_sessions WHERE workspace_id=? ORDER BY rowid").all(workspaceId) as any[]).map(row); },
     byPublicId(publicId) { const r = q("SELECT * FROM web_sessions WHERE workspace_id=? AND public_id=?").get(workspaceId, publicId); return r ? row(r) : undefined; },
     deletePerson(personId) {

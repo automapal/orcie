@@ -22,6 +22,7 @@ import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
 import { openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { openServerKey } from "../server-key.js";
 import { createTwoFactor, type Refusal as TwoFactorRefusalCode } from "../../domain/twofa.js";
+import type { MemberStatus } from "@orcie/contract";
 import { openSqlitePeople, OWNER_ID, type Person } from "../sqlite-people.js";
 import { openFileCredentials } from "../file-credentials.js";
 import { createFakeIdp, createGoogleIdp, pkceChallenge, verifyIdToken, type IdentityProvider } from "../google-idp.js";
@@ -601,6 +602,22 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     store: twofaStore, clock, audit, alwaysRequired: opts.require2fa === true, // public mode will also require it; it is refused at start until L2.5
     key: serverKey,
   });
+  // D78: two-step is per person. The owner's is `twofa`; each member has their own secret, recovery codes and attempt counters
+  // (a separate row), so one person's wrong codes never lock out another and the owner's secret never accepts a member's code.
+  const memberTwofaStores: Array<ReturnType<typeof openSqliteTwoFactor>> = [];
+  const memberTwofa = new Map<string, ReturnType<typeof createTwoFactor>>();
+  const twofaOf = (p: Person) => {
+    if (p.role === "owner") return twofa;
+    let t = memberTwofa.get(p.id);
+    if (!t) {
+      const st = openSqliteTwoFactor(opts.dataDir, `${workspaceId}:member:${p.id}`);
+      memberTwofaStores.push(st);
+      const memberAudit: typeof audit = { ...audit, record: (e, at) => audit.record({ ...e, detail: `${p.id}${e.detail ? ` ${e.detail}` : ""}` }, at) };
+      t = createTwoFactor({ store: st, clock, audit: memberAudit, alwaysRequired: true, key: serverKey, label: "member" });
+      memberTwofa.set(p.id, t);
+    }
+    return t;
+  };
   /** P0: a provider the owner has signed in to on this server (fails closed: unknown or not signed in is false). */
   // A provider counts as signed in only if its agents can also start here: with containers, it needs its image (P1). Never a
   // fallback to another provider's image (lead, before OpenAI joined PROVIDERS).
@@ -959,10 +976,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     return send(res, TWOFA_STATUS[r], r === "too_many_attempts" ? { error: r, retryAfter: 900 } : { error: r });
   };
   /** A new cookie and CSRF token for this browser; the old cookie stops working (spec 04 section 2). */
-  const rotate = (req: IncomingMessage, res: ServerResponse, oldKey: string, passed: boolean) => {
+  const rotate = (req: IncomingMessage, res: ServerResponse, oldKey: string, passed: boolean, personId: string = OWNER_ID) => {
     sessions.delete(oldKey);
     const sid = randomBytes(32).toString("base64url");
-    addSession(req, sid, randomBytes(24).toString("base64url"), passed);
+    addSession(req, sid, randomBytes(24).toString("base64url"), passed, personId);
     res.setHeader("Set-Cookie", `${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`);
     const newKey = hash(sid);
     for (const f of flows.values()) if (f.sessionKey === oldKey) f.sessionKey = newKey; // an open Google link goes with the browser
@@ -1171,9 +1188,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (origin !== undefined && origin !== (pub ? `https://${publicHost}` : `http://${hostHeader}`)) return send(res, 403, { error: "bad_origin" });
 
       const hit = registry.lookup(method, path);
-      // The public listener serves a browser user only: an allow-list of routes; the rest looks like it does not exist.
-      if (pub && hit && !publicRouteAllowed(hit.policy)) { req.resume(); return notFound(res); }
       const session = sessionOf(req);
+      // The public listener serves a browser user only: an allow-list of routes; the rest looks like it does not exist.
+      // D78: a member's enrolment is the one exception; the owner still enrols only on this computer's own page.
+      const memberEnrol = !!session && session.person.role !== "owner" && method === "POST" && (hit?.policy.pattern === "/api/2fa/enroll" || hit?.policy.pattern === "/api/2fa/confirm");
+      if (pub && hit && !publicRouteAllowed(hit.policy) && !memberEnrol) { req.resume(); return notFound(res); }
       // Who reads a response: `tainted` and other owner-only fields are dropped for anyone else (spec 04 section 5).
       const reqViewer = (): Viewer => viewerFor(session?.person);
       // The 2FA gate (spec 04 section 2): a session that must pass the second factor and has not gets only the refusal, on
@@ -1183,19 +1202,29 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       // routes. Approved members: no grants exist before L2.3, so the event stream (filtered to nothing) and an empty
       // conversation list; every other route looks like it does not exist.
       if (session && session.person.role !== "owner") {
+        const pat = hit?.policy.pattern;
         const open = !!hit && (hit.policy.access === "public" || hit.policy.access === "health" || (hit.policy.access === "session"
           && !hit.policy.pattern.startsWith("/api/2fa")));
         if (!open) {
-          if (session.person.state === "pending") { req.resume(); return send(res, 403, { error: "pending" }); }
+          if (session.person.state === "pending") { req.resume(); return send(res, 403, { error: "pending", code: "pending" }); }
+          // D78: on the public address an approved member must have their own two-step first: until they have enrolled the only routes
+          // open are enrolment, and until they have passed it only verification.
+          if (pub) {
+            const mine = twofaOf(session.person);
+            if (!mine.enrolled()) {
+              if (!(method === "POST" && (pat === "/api/2fa/enroll" || pat === "/api/2fa/confirm")) && !(method === "GET" && pat === "/api/2fa")) { req.resume(); return send(res, 403, { error: "needs_enrol", code: "needs_enrol" }); }
+            } else if (!session.passed) {
+              if (!(method === "POST" && pat === "/api/2fa/verify") && !(method === "GET" && pat === "/api/2fa")) { req.resume(); return send(res, 403, { error: "2fa_required", code: "2fa_required" }); }
+            } else if (pat?.startsWith("/api/2fa") && !(pat === "/api/2fa" && method === "GET")) { req.resume(); return send(res, 404, { error: "not_found" }); }
+          }
+          const memberRoute = !!pat && !pat.startsWith("/api/2fa");
           // L2.3: an approved member reaches only the event stream and the conversation routes; each of those filters by grant itself.
-          const pat = hit?.policy.pattern;
           const memberOk = !!hit && ((method === "GET" && (pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages"))
             || (method === "POST" && pat === "/api/conversations/:id/messages"));
-          if (!memberOk) { req.resume(); return send(res, 404, { error: "not_found" }); }
+          const twofaOpen = pub && !!pat && pat.startsWith("/api/2fa");
+          if (!(twofaOpen || (memberRoute && memberOk))) { req.resume(); return send(res, 404, { error: "not_found" }); }
         }
       }
-      // Public listener: only the owner, until members have two-step there (QA). A member's session gets nothing but sign-out.
-      if (pub && session && session.person.role !== "owner" && !(method === "POST" && hit?.policy.pattern === "/api/session/logout")) { req.resume(); return notFound(res); }
       // Public listener: two-step sign-in is required, and enrolling happens only on this computer's own page.
       if (pub && session && session.person.role === "owner") {
         const pat = hit?.policy.pattern ?? "";
@@ -1515,14 +1544,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
               audit.record({ kind: "google.owner_bound", detail: "by the configured owner email" }, clock.now());
               person = people.get(OWNER_ID)!;
             } else {
-              // Public listener: only the owner signs in there until members have two-step there too (QA on L2.5).
+              // Public listener: a person the owner already knows (pending or approved) can sign in, with their own two-step (D78
+              // part a). A stranger is still refused until the pending-request flow (part b) exists.
               if (pub) { audit.record({ kind: "google.signin_refused", detail: "not the owner, on the public address" }, clock.now()); return land("/?signin=owner_only"); }
               person = people.create({ displayName: claims.name, email: claims.email, googleSub: claims.sub }, clock.now());
               audit.record({ kind: "person.signed_up", detail: person.id }, clock.now());
             }
           }
           if (person.state === "disabled") { audit.record({ kind: "google.signin_refused", detail: `${person.id} is disabled` }, clock.now()); return land("/?signin=disabled"); }
-          if (pub && person.role !== "owner") { audit.record({ kind: "google.signin_refused", detail: `${person.id}: not the owner, on the public address` }, clock.now()); return land("/?signin=owner_only"); }
           const sid = randomBytes(32).toString("base64url");
           addSession(req, sid, randomBytes(24).toString("base64url"), false, person.id);
           audit.record({ kind: "person.signed_in", detail: `${person.id} with Google` }, clock.now());
@@ -1566,6 +1595,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const list = people.list().map((p) => ({
             id: p.id, displayName: p.displayName, email: p.email, state: p.state, role: p.role, createdAt: p.createdAt,
             ...(p.lastSeenAt ? { lastSeenAt: p.lastSeenAt } : {}), googleLinked: p.googleSub !== null,
+            twoFactor: twofaOf(p).enrolled(),
             ...(p.role === "owner" ? {} : { canSend: p.canSend, grants: people.grants(p.id) }),
           }));
           return send(res, 200, { people: list });
@@ -1590,6 +1620,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           audit.record({ kind: "person.access", detail: `${person.id}: role ${role}, canSend ${can}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
           const p = people.get(person.id)!;
           return send(res, 200, { id: p.id, role: p.role, canSend: p.canSend, grants: people.grants(p.id) });
+        }
+        case "POST /api/people/:id/2fa/reset": {
+          // D78: a member lost their phone. Deletes that person's secret and recovery codes and ends all their sessions; the owner's own
+          // two-step is reset only on this computer (`orcie 2fa-reset`).
+          req.resume();
+          const person = people.get(id!);
+          if (!person) return send(res, 404, { error: "not_found" });
+          if (person.role === "owner") return send(res, 409, { error: "owner_record" });
+          twofaOf(person).reset();
+          cutStreams(sessions.deletePerson(person.id));
+          audit.record({ kind: "person.2fa_reset", detail: person.id }, clock.now());
+          return send(res, 200, { reset: true });
         }
         case "PATCH /api/people/:id": {
           const body = await readJson(req);
@@ -1732,11 +1774,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case "GET /api/session": {
           const me = session!.person;
           const isOwner = me.role === "owner";
-          const required = isOwner && twofa.required(); // 2FA is the owner's (spec 04 section 2)
+          // 2FA: the owner's always once enrolled (spec 04 section 2); a member's on the public address (D78), with their own secret.
+          const mine = twofaOf(me);
+          const memberTwoStep = !isOwner && isPub(req) && me.state === "approved";
+          const required = isOwner ? twofa.required() : memberTwoStep;
+          const status: MemberStatus | undefined = isOwner ? undefined : me.state !== "approved" ? "pending" : memberTwoStep && !mine.enrolled() ? "needs_enrol" : "approved";
           const body: SessionBody = {
             personId: me.id, displayName: me.displayName, role: me.role, csrfToken: session!.csrf,
-            secondFactorPassed: !isOwner || session!.passed || !required, secondFactorRequired: required, secondFactorEnrolled: isOwner && twofa.enrolled(),
+            secondFactorPassed: session!.passed || !required, secondFactorRequired: required, secondFactorEnrolled: isOwner ? twofa.enrolled() : memberTwoStep && mine.enrolled(),
             personState: me.state,
+            ...(status ? { status } : {}),
             // Route groups served here. The page calls one only when its flag is on (no 501s at start-up).
             features: { requests: true, files: true, browser: browserAvailable && !!opts.containers, vault: VAULT_ENABLED }, // the same pair the browser routes check
             // The page asks for a lighter live browser stream here (bundle ruling, 2026-12-06).
@@ -1744,11 +1791,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           };
           return send(res, 200, body);
         }
-        case "GET /api/2fa": return send(res, 200, { recoveryCodesLeft: twofa.recoveryCodesLeft() });
+        case "GET /api/2fa": return send(res, 200, { recoveryCodesLeft: twofaOf(session!.person).recoveryCodesLeft() });
         case "POST /api/2fa/enroll": {
           const body = await readJson(req);
           if (!body.ok || typeof body.value !== "object" || body.value === null || Array.isArray(body.value) || Object.keys(body.value).length > 0) return twofaRefuse(res, "bad_code");
-          const r = twofa.enroll();
+          const r = twofaOf(session!.person).enroll();
           return r.ok ? send(res, 200, { secret: r.secret, otpauthUri: r.otpauthUri }) : twofaRefuse(res, r.refusal);
         }
         case "POST /api/2fa/confirm":
@@ -1759,16 +1806,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (key === "POST /api/2fa/confirm") {
             const b = value as Record<string, unknown> | undefined;
             const code = b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).join() === "code" ? b["code"] : undefined;
-            const r = twofa.confirm(code, scopes);
+            const r = twofaOf(session!.person).confirm(code, scopes);
             if (!r.ok) return twofaRefuse(res, r.refusal);
-            const kept = rotate(req, res, session!.key, true);
-            sessions.deleteOthers(kept, false); // enrolling signs out every other session
+            const kept = rotate(req, res, session!.key, true, session!.person.id);
+            if (session!.person.role === "owner") sessions.deleteOthers(kept, false); else sessions.deleteOthersOf(session!.person.id, kept, false); // enrolling signs out every other session of that person
             return send(res, 200, { recoveryCodes: r.recoveryCodes });
           }
-          const r = twofa.verify(value, scopes);
+          const r = twofaOf(session!.person).verify(value, scopes);
           if (!r.ok) return twofaRefuse(res, r.refusal);
-          const kept = rotate(req, res, session!.key, true);
-          sessions.deleteOthers(kept, true); // other devices that already passed stay signed in
+          const kept = rotate(req, res, session!.key, true, session!.person.id);
+          if (session!.person.role === "owner") sessions.deleteOthers(kept, true); else sessions.deleteOthersOf(session!.person.id, kept, true); // other devices that already passed stay signed in
           return send(res, 204);
         }
         case "POST /api/2fa/reset": {
@@ -3080,6 +3127,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       sessionStore.close();
       sessions.close();
       twofaStore.close();
+      for (const st of memberTwofaStores) st.close();
       vault?.close();
       external.close();
       people.close();

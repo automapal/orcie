@@ -11,6 +11,8 @@ import type { Wire } from "./wire.js";
 export type PersonState = PersonViewState;
 export type PersonView = Omit<Wire<PersonViewJson>, "state" | "role" | "lastSeenAt"> & {
   readonly state: PersonState; readonly role: PersonViewRole; readonly lastSeenAt?: string;
+  /** D78: this person has set up their own two-step sign-in. */
+  readonly twoFactor?: boolean;
 };
 export interface PeopleListBody { readonly people: readonly PersonView[] }
 export type PersonPatch = Omit<Wire<PersonPatchJson>, "state"> & { readonly state: PersonPatchState };
