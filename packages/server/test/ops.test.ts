@@ -34,11 +34,10 @@ function world(over: Partial<Deps> = {}, o: { signInWorks?: boolean } = {}): Wor
 }
 
 describe("prerequisites", () => {
-  it("reports each missing tool with a fix, and never installs anything", async () => {
+  it("reports each missing tool with a fix, and never installs anything; Docker is the engine step's, not a check (D79)", async () => {
     const w = world({ run: async (cmd) => ({ code: cmd === "docker" ? 1 : 0, stdout: "x", stderr: "" }) });
     const checks = await checkPrerequisites(w.deps, "docker");
-    expect(checks.find((c) => c.name.startsWith("container runtime"))).toMatchObject({ ok: false, required: true });
-    expect(checks.find((c) => c.name.startsWith("container runtime"))!.fix).toMatch(/does not install it/);
+    expect(checks.map((c) => c.name)).toEqual(["Node.js 22 or newer", "git", "Claude command-line tool"]);
     expect(checks.find((c) => c.name === "git")!.ok).toBe(true);
   });
   it("fake mode needs neither Docker nor the Claude tool, and an old Node is refused", async () => {
@@ -92,10 +91,31 @@ describe("setup", () => {
     expect(skipped.signIns).toBe(0); // --yes skips the offer
     expect(skipped.spawned).toHaveLength(1);
   });
+  it("D79: a brew install on a Mac with Docker stopped starts Orcie's engine itself; the Claude sign-in is the only question", async () => {
+    let dockerUp = false; const asked: string[] = []; const ran: string[][] = [];
+    const w = world({
+      prebuilt: true, buildId: "0.0.103+abc1234", interactive: true,
+      engineEnv: { platform: "darwin", darwinMajor: 23, host: { cpus: 10, memGiB: 16 }, home: root, path: "/usr/bin", exists: (p) => p === "/opt/homebrew/bin/docker" || p === "/opt/homebrew/bin/colima" },
+      run: async (cmd, args) => {
+        ran.push([cmd, ...args]);
+        if (cmd.endsWith("colima") && args[0] === "start") dockerUp = true;
+        if (cmd.endsWith("docker") && args[0] === "version") return { code: dockerUp ? 0 : 1, stdout: "", stderr: "" };
+        if (cmd.endsWith("docker") && args[0] === "image") return { code: 0, stdout: "0.0.103+abc1234\n", stderr: "" };
+        return { code: 0, stdout: "1.0.0\n", stderr: "" };
+      },
+      confirm: async (q, f) => { asked.push(q); return f; },
+      ask: async (q, f) => { asked.push(q); return f; },
+    });
+    expect(await setup(w.deps)).toBe(0);
+    expect(asked).toEqual(["Sign in to Claude now? (You can also do it later on the page.)"]);
+    expect(ran).toContainEqual(["/opt/homebrew/bin/colima", "start", "orcie", "--cpu", "4", "--memory", "8", "--disk", "60", "--vm-type", "vz"]);
+    expect(ran.flat().join(" ")).not.toMatch(/\bsudo\b/);
+    expect(w.logs.join("\n")).toMatch(/Orcie's engine is running/);
+  });
   it("stops with the fixes when a required tool is missing, before asking or building anything", async () => {
     const w = world({ run: async (cmd, args) => { w.ran.push([cmd, ...args].join(" ")); return { code: cmd === "docker" ? 1 : 0, stdout: "", stderr: "" }; } });
     expect(await setup(w.deps)).toBe(1);
-    expect(w.logs.join("\n")).toMatch(/container runtime/);
+    expect(w.logs.join("\n")).toMatch(/Install Docker and start it/);
     expect(w.ran.some((c) => c.startsWith("npm") || c.startsWith("docker build"))).toBe(false);
     expect(w.signIns).toBe(0);
   });
@@ -120,7 +140,7 @@ describe("setup", () => {
     expect(busy.logs.join("\n")).toMatch(/--port=N/);
   });
   it("gives up after repeated bad ports", async () => {
-    const w = world(); w.answers.push("1", "2", "3", "4", "5", "6");
+    const w = world(); w.busyPorts.add(8088); w.answers.push("1", "2", "3", "4", "5", "6");
     expect(await setup(w.deps, { fake: true })).toBe(1);
   });
   it("is safe to re-run: an already running stack on its own port is not 'busy', and nothing is deleted", async () => {

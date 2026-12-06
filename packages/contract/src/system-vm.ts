@@ -76,3 +76,29 @@ export type VmError = "bad_size" | "disk_shrink" | "confirm_needed" | "not_resiz
 
 /** Free disk below this many GiB raises `low_disk`. */
 export const VM_LOW_DISK_GIB = 15;
+
+/** D75/D79: the disk setup gives a new VM, in GiB. It can only grow later. */
+export const VM_DEFAULT_DISK_GIB = 60;
+
+/**
+ * D75/D79: the most Orcie will set on a machine with `host`: a quarter of the memory (at least 2 GiB) and 2 CPUs stay with
+ * macOS. One function for setup, the server's resize check and the Settings screen, so all three give the same numbers.
+ */
+export function maxVmSize(host: { readonly cpus: number; readonly memGiB: number }): VmSize {
+  const cpus = Math.max(1, Math.floor(host.cpus) - 2);
+  const memGiB = Math.max(1, Math.floor(host.memGiB - Math.max(2, host.memGiB / 4)));
+  return { cpus, memGiB, diskGiB: 1024 };
+}
+
+/**
+ * D75/D79: what setup gives a new VM, with no question asked: up to 4 CPUs and 8 GiB, never more than half the machine's
+ * memory or more than `maxVmSize`, and 60 GiB of disk. An 8 GiB Mac gets 4 GiB; a 4-core Mac gets 2 CPUs.
+ */
+export function recommendedVmSize(host: { readonly cpus: number; readonly memGiB: number }): VmSize {
+  const max = maxVmSize(host);
+  return {
+    cpus: Math.max(1, Math.min(4, max.cpus)),
+    memGiB: Math.max(1, Math.min(8, Math.floor(host.memGiB / 2), max.memGiB)),
+    diskGiB: VM_DEFAULT_DISK_GIB,
+  };
+}
