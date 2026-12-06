@@ -67,11 +67,11 @@ describe("cloud server, slice 1", () => {
     } finally { t.close(); }
   });
 
-  it("healthz carries no data beyond ok and a byte count", async () => {
+  it("healthz is public, so it says only ok (no traffic count)", async () => {
     const t = await boot();
     try {
       const j = await (await fetch(`${t.base}/healthz`)).json();
-      expect(Object.keys(j).sort()).toEqual(["bytes_out", "ok"]);
+      expect(j).toEqual({ ok: true });
     } finally { t.close(); }
   });
 

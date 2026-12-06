@@ -4,11 +4,17 @@
 //   POST {cloud}/api/v1/signin/exchange         {instance_id, code, nonce, iat}, signed with the instance key -> {assertion}
 // The assertion never passes through the browser: the instance fetches it with the one-time code, server to server.
 // Only the pinned cloud address is ever called, with no redirects followed.
-import { randomBytes, sign, type KeyObject } from "node:crypto";
+import { createPublicKey, randomBytes, sign, type KeyObject } from "node:crypto";
 import { acceptsKeyList, liveKeys, verifyAssertion, verifyKeyList, type CloudClaims, type Checked, type KeyList, type Purpose } from "../domain/cloud-signin.js";
 import type { CloudStore } from "./sqlite-cloud.js";
 
 export const CLOUD_URL = "https://orcie.automapal.com";
+/** The cloud's root public key (raw Ed25519, base64url), pinned in each release and never fetched (D70). Changing the root
+ *  means a new release; there is no override. The cloud gets the same value through ORCIE_CLOUD_ROOT_PUBLIC. */
+export const CLOUD_ROOT_PUBLIC = "EZK7a6Alm5uyYTnx7QaXgef-U-WwC_27TSKfWjqaEbk";
+export function pinnedCloudRoot(): KeyObject {
+  return createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: CLOUD_ROOT_PUBLIC }, format: "jwk" });
+}
 const REFRESH_MS = 5 * 60_000;
 const MAX_BYTES = 64 * 1024;
 

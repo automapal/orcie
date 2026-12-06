@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createCloudSignIn, SIGN_EXCHANGE, SIGN_REGISTER } from "../src/adapters/cloud-client.js";
+import { CLOUD_ROOT_PUBLIC, createCloudSignIn, pinnedCloudRoot, SIGN_EXCHANGE, SIGN_REGISTER } from "../src/adapters/cloud-client.js";
 import { openSqliteCloud } from "../src/adapters/sqlite-cloud.js";
 import { createTestCloud } from "../src/adapters/test-cloud.js";
 
@@ -39,6 +39,25 @@ function world() {
   };
   return { cloud, inst, calls, open, at: (s: number) => { now = s; }, setList: (l: typeof list) => { list = l; }, answer: (a: typeof next) => { next = a; }, assert: (f: () => string) => { assertionFor = f; } };
 }
+
+describe("the pinned root", () => {
+  it("is the release's raw Ed25519 key, and a list signed by any other root is refused and never stored", async () => {
+    expect(CLOUD_ROOT_PUBLIC).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const root = pinnedCloudRoot();
+    expect(root.asymmetricKeyType).toBe("ed25519");
+    expect(root.export({ format: "jwk" }).x).toBe(CLOUD_ROOT_PUBLIC);
+    const w = world(); // its cloud signs with a root of its own, not the pinned one
+    const store = openSqliteCloud(dir);
+    const refused: string[] = [];
+    const client = createCloudSignIn({ store, root, instanceKey: w.inst.privateKey, instancePublic: w.inst.publicKey.export({ type: "spki", format: "der" }).subarray(12), nowS: () => T0, nowMs: () => T0 * 1000, fetch: (async () => new Response(w.cloud.keyList().token)) as unknown as typeof fetch, base: "https://cloud.test", onKeyListRefused: (why) => refused.push(why) });
+    await client.refreshKeys();
+    store.setRegistration({ instanceId: "inst_1", registeredAt: "2026-12-06T00:00:00Z" });
+    expect(refused.length).toBe(1);
+    expect(store.keyList()).toBeUndefined();
+    expect(client.available()).toBe(false);
+    store.close();
+  });
+});
 
 describe("the key list", () => {
   it("google is offered only once registered and holding a root-checked list with a live key", async () => {
