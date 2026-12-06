@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createDockerRuntime, DISK_LABEL, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
-import type { DiskEvent } from "../src/adapters/agent-disks.js";
+import { createDisks, type DiskEvent } from "../src/adapters/agent-disks.js";
 import type { ContainerSpec } from "../src/ports.js";
 
 const IMG = `sha256:${"a".repeat(64)}`;
@@ -59,11 +59,12 @@ describe("disk limit wiring (scripted Docker)", () => {
     const mkfs = e.calls.find((c) => c.includes("mkfs.ext4"))!;
     expect(mkfs).not.toContain("--privileged");
     expect(mkfs).toEqual(expect.arrayContaining(["--cap-drop", "ALL", "--network", "none"]));
-    expect(e.calls.find((c) => c[0] === "volume" && c[1] === "create")).toEqual(["volume", "create", "--driver", "local", "--label", `${WORKSPACE_LABEL}=default`, "--opt", "type=ext4", "--opt", "device=/dev/loop7", "automapal-orcie-default-alice-data-disk"]);
+    expect(e.calls.find((c) => c[0] === "volume" && c[1] === "create")).toEqual(["volume", "create", "--driver", "local", "--label", `${WORKSPACE_LABEL}=default`, "--opt", "type=ext4", "--opt", "o=nosuid,nodev", "--opt", "device=/dev/loop7", "automapal-orcie-default-alice-data-disk"]);
     const run = e.calls.find((c) => c[0] === "run" && c.includes("--detach"))!;
     expect(run).toContain("type=volume,src=automapal-orcie-default-alice-data-disk,dst=/data");
     expect(run.join(" ")).not.toContain(`type=bind,src=${join(root, "agents", "alice")}`);
     expect(run).toContain(`${DISK_LABEL}=1`);
+    expect(run.slice(run.indexOf("--restart"), run.indexOf("--restart") + 2)).toEqual(["--restart", "no"]); // only ensure starts it (QA)
     expect(events).toEqual([{ kind: "disk.attach", agentId: "alice" }]);
   });
   it("copies the old folder in once, read-only and without following links, in an unprivileged container", async () => {
@@ -106,6 +107,20 @@ describe("disk limit wiring (scripted Docker)", () => {
     await expect(rt.ensure(spec({ agentId: "../x" }))).rejects.toThrow(/invalid agent id/);
     expect(e.calls.some((c) => c.includes("--privileged"))).toBe(false);
   });
+  it("an id that is not an agent in the database runs nothing at all (lead), for ensure, release and archive", async () => {
+    const calls: string[][] = [];
+    const exec: Exec = async (argv) => { calls.push([...argv]); return { code: 0, stdout: `${IMG}\n`, stderr: "" }; };
+    const disks = createDisks({ exec, workspaceId: "default", containerName: (a) => `automapal-orcie-default-${a}`, label: `${WORKSPACE_LABEL}=default`, known: (a) => a === "alice" });
+    const base = { kind: "data" as const, dir: join(root, "disks"), gb: 1, user: "1000:1000", image: "orcie-agent:1" };
+    for (const agentId of ["bob", "../x", "a/b", "x".repeat(300), ""]) await expect(disks.ensure({ ...base, agentId })).rejects.toThrow(/invalid agent id|unknown agent/);
+    await expect(disks.release("bob", "data", join(root, "disks"), "orcie-agent:1")).rejects.toThrow(/unknown agent/);
+    await expect(disks.archive("bob", "data", root, "bob.tar.gz", "1000:1000", "orcie-agent:1")).rejects.toThrow(/unknown agent/);
+    expect(calls).toEqual([]);
+    const e = engine();
+    const rt = createDockerRuntime({ workspaceId: "default", exec: e.exec, agentKnown: () => false });
+    await expect(rt.ensure(spec())).rejects.toThrow(/unknown agent/);
+    expect(e.calls.some((c) => c.includes("--privileged") || c.includes("mkfs.ext4"))).toBe(false);
+  });
   it("without a disk, /data stays the bind-mounted folder and the label says none", async () => {
     const e = engine();
     const { disk: _d, ...plain } = spec();
@@ -113,6 +128,7 @@ describe("disk limit wiring (scripted Docker)", () => {
     const run = e.calls.find((c) => c[0] === "run" && c.includes("--detach"))!;
     expect(run).toContain(`type=bind,src=${join(root, "agents", "alice")},dst=/data`);
     expect(run).toContain(`${DISK_LABEL}=none`);
+    expect(run.slice(run.indexOf("--restart"), run.indexOf("--restart") + 2)).toEqual(["--restart", "unless-stopped"]);
     expect(e.calls.some((c) => c.includes("--privileged"))).toBe(false);
   });
 });

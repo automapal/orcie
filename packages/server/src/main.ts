@@ -50,7 +50,9 @@ if (image) {
   const dockerNamespace = env["ORCIE_DOCKER_NAMESPACE"] ?? workspaceId;
   // The disk limit's attach, growth and copy-in are audited with the agent id only (lead); the audit handle comes below.
   let diskAudit: (e: { kind: string; agentId: string }) => void = () => undefined;
-  const runtime = createDockerRuntime({ workspaceId: dockerNamespace, envKey: loadEnvLabelKey(dataDir), waitReady: {}, onDisk: (e) => diskAudit(e) });
+  // Lead: nothing privileged runs for an id that isn't an agent in the database; the store is the server's, so it is set there.
+  let agentKnown: (agentId: string) => boolean = () => false;
+  const runtime = createDockerRuntime({ workspaceId: dockerNamespace, envKey: loadEnvLabelKey(dataDir), waitReady: {}, onDisk: (e) => diskAudit(e), agentKnown: (id) => agentKnown(id) });
   if (dockerNamespace !== workspaceId && runtime.removeLegacy) {
     const { removed, left } = await runtime.removeLegacy(workspaceId, dataDir);
     if (removed.length) console.log(`orcie: moved to this install's own container names (D48); removed old containers ${removed.join(", ")} (storage kept)`);
@@ -67,6 +69,7 @@ if (image) {
     // Set by `orcie up`: images labelled with another build are refused (an upgrade without setup).
     ...(env["ORCIE_BUILD"] ? { build: env["ORCIE_BUILD"] } : {}),
     // The disk limit (GAPS): on unless ORCIE_DISK_LIMIT=0; 20 GB for /data and 2 GB for the browser profile (lead).
+    knownAgents: (fn) => { agentKnown = fn; },
     ...(env["ORCIE_DISK_LIMIT"] === "0" ? {} : { disks: { dataGb: diskGb(env["ORCIE_DISK_GB"], 20), browserGb: diskGb(env["ORCIE_BROWSER_DISK_GB"], 2) } }),
   });
   const providers = createProviderRegistry();

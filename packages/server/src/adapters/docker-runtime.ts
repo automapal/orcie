@@ -114,7 +114,7 @@ const AGENT_READY_EVERY_MS = 250;
  * `waitReady` (main.ts sets it): after starting an agent container, ensure returns only once the service answers `/health` with
  * 200 and the run id given to this start, so the first turn doesn't fail with "fetch failed" (commander's step-2 run, item B).
  */
-export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; spawn?: Spawn; envKey?: Buffer; waitReady?: { fetch?: typeof fetch; timeoutMs?: number; everyMs?: number }; onDisk?: (e: DiskEvent) => void }): ContainerRuntime {
+export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; spawn?: Spawn; envKey?: Buffer; waitReady?: { fetch?: typeof fetch; timeoutMs?: number; everyMs?: number }; onDisk?: (e: DiskEvent) => void; agentKnown?: (agentId: string) => boolean }): ContainerRuntime {
   if (!isValidId(opts.workspaceId)) throw new Error("invalid workspace id");
   const envKey = opts.envKey ?? randomBytes(32);
   if (envKey.length < 32) throw new Error("env label key too short");
@@ -124,7 +124,12 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     return containerName(opts.workspaceId, agentId);
   };
   const label = `${WORKSPACE_LABEL}=${opts.workspaceId}`;
-  const disks = createDisks({ exec, workspaceId: opts.workspaceId, containerName: nameOf, label, ...(opts.onDisk ? { onEvent: opts.onDisk } : {}) });
+  const disks = createDisks({ exec, workspaceId: opts.workspaceId, containerName: nameOf, label, ...(opts.onDisk ? { onEvent: opts.onDisk } : {}), ...(opts.agentKnown ? { known: opts.agentKnown } : {}) });
+  /**
+   * A disk-backed container is never restarted by the engine on its own (`--restart no`, QA): after an engine restart its
+   * volume may name a loop device another disk now holds, so only ensure starts it, after the device check.
+   */
+  const restartFor = (disk: unknown) => ["--restart", disk ? "no" : "unless-stopped"];
   const diskWant = (d: { gb: number } | undefined) => (d ? String(d.gb) : "none");
   /** Readiness waits in progress, by agent: removing or stopping the agent ends its wait at once. */
   const waits = new Map<string, AbortController>();
@@ -314,7 +319,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       "--cpus", cpus, "--memory", "2048m", "--memory-swap", "2048m", "--pids-limit", String(BROWSER_PIDS_LIMIT),
       "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=512m", "--shm-size", "1g",
       "--mount", `type=volume,src=${vol},dst=/sock`, "--mount", profileMount,
-      "--restart", "unless-stopped",
+      ...restartFor(b.disk),
       "--", b.image,
     ]);
     // D58(d): fail closed. The image's entrypoint refuses to start Chromium unless it reads its own profile (the first layer);
@@ -488,7 +493,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
           "--mount", dataMount,
           // The browser sidecar's MCP socket, and nothing else of the browser's (never its profile or downloads).
           ...(withBrowser ? ["--label", `${BROWSER_LABEL}=1`, "--mount", `type=volume,src=${nameOf(spec.agentId)}-browser-sock,dst=/browser-sock`] : []),
-          "--restart", "unless-stopped",
+          ...restartFor(spec.disk),
           "--", spec.image,
         ]);
       } finally {

@@ -24,7 +24,7 @@ describe.skipIf(!ON)("per-agent disk on real Docker", () => {
     root = mkdtempSync(join(base, "orcie-disk-test-"));
   });
   afterAll(async () => {
-    for (const a of ["ada", "bo"]) await disks.release(a, "data", join(root, "disks"), IMAGE).catch(() => undefined);
+    for (const a of ["ada", "bo", "cy", "di"]) for (const k of ["data", "browser"] as const) await disks.release(a, k, join(root, "disks"), IMAGE).catch(() => undefined);
     rmSync(root, { recursive: true, force: true });
   });
 
@@ -57,6 +57,26 @@ describe.skipIf(!ON)("per-agent disk on real Docker", () => {
     mkdirSync(join(root, "archives"));
     await disks.archive("bo", "data", join(root, "archives"), "bo.tar.gz", user, IMAGE);
     expect(existsSync(join(root, "archives", "bo.tar.gz"))).toBe(true);
+  }, 300_000);
+
+  it("two disks detached and attached again in the other order: each agent still sees only its own files (QA 4)", async () => {
+    const dir = join(root, "disks");
+    const cy = await disks.ensure({ agentId: "cy", kind: "data", dir, gb: 1, user, image: IMAGE });
+    const di = await disks.ensure({ agentId: "di", kind: "data", dir, gb: 1, user, image: IMAGE });
+    await run(cy, "echo i-am-cy > /data/who"); await run(di, "echo i-am-di > /data/who");
+    await disks.release("cy", "data", dir, IMAGE); await disks.release("di", "data", dir, IMAGE);
+    const di2 = await disks.ensure({ agentId: "di", kind: "data", dir, gb: 1, user, image: IMAGE }); // di first this time
+    const cy2 = await disks.ensure({ agentId: "cy", kind: "data", dir, gb: 1, user, image: IMAGE });
+    expect((await run(cy2, "cat /data/who")).stdout).toBe("i-am-cy\n");
+    expect((await run(di2, "cat /data/who")).stdout).toBe("i-am-di\n");
+  }, 300_000);
+
+  it("the browser profile disk stops a dd fill too, with nosuid,nodev on the mount (QA 5)", async () => {
+    const vol = await disks.ensure({ agentId: "cy", kind: "browser", dir: join(root, "disks"), gb: 1, user, image: IMAGE });
+    const r = await exec(["run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL", "--user", user, "--mount", `type=volume,src=${vol},dst=/browser`, "--entrypoint", "sh", "--", IMAGE, "-c", "dd if=/dev/zero of=/browser/fill bs=1M count=2000 2>&1; grep ' /browser ' /proc/mounts"], undefined, 120_000);
+    expect(r.stdout).toMatch(/No space left on device/);
+    expect(r.stdout).toMatch(/ \/browser ext4 [^ ]*nosuid[^ ]*nodev/);
+    expect(statSync(disks.file("cy", "browser", join(root, "disks"))).size).toBe(1024 ** 3);
   }, 300_000);
 
   it("refuses an id with ../ and a disk folder with ..", async () => {

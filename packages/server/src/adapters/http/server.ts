@@ -289,6 +289,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     return engineCache ?? hostSize;
   };
   const hostSize = opts.hostResources ?? { cpus: cpus().length, memoryMb: Math.floor(totalmem() / (1024 * 1024)) };
+  opts.containers?.useKnown?.((id) => store.agent(id) !== undefined || store.retiredAgents().some((a) => a.id === id));
   opts.containers?.useLimits((id) => { const a = store.agent(id); return a ? { cpus: a.cpus, memoryMb: a.memoryMb } : undefined; });
   const browserAvailable = opts.browserAvailable ?? BROWSER_AVAILABLE;
   // While the browser is held (browser-flag.ts) no sidecar starts, whatever an agent's stored switch says.

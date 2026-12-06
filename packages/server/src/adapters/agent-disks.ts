@@ -55,9 +55,17 @@ export interface Disks {
   file(agentId: string, kind: DiskKind, dir: string): string;
 }
 
-export function createDisks(opts: { exec: Exec; workspaceId: string; containerName: (agentId: string) => string; label: string; onEvent?: (e: DiskEvent) => void }): Disks {
+export function createDisks(opts: {
+  exec: Exec; workspaceId: string; containerName: (agentId: string) => string; label: string; onEvent?: (e: DiskEvent) => void;
+  /** Whether the id is an agent in the database (laid off included). Lead: checked with the format before anything runs. */
+  known?: (agentId: string) => boolean;
+}): Disks {
   const { exec } = opts;
-  const id = (agentId: string) => { if (!isValidId(agentId) || agentId.includes("..")) throw new Error("invalid agent id"); return agentId; };
+  const id = (agentId: string) => {
+    if (!isValidId(agentId) || agentId.includes("..")) throw new Error("invalid agent id");
+    if (opts.known && !opts.known(agentId)) throw new Error("unknown agent");
+    return agentId;
+  };
   const dirOk = (d: string) => { if (!DIR.test(d) || d.split("/").includes("..")) throw new Error("invalid disk folder"); return d; };
   const fileName = (agentId: string, kind: DiskKind) => `${id(agentId)}-${kind}.disk`;
   const file = (agentId: string, kind: DiskKind, dir: string) => join(dirOk(dir), fileName(agentId, kind));
@@ -147,7 +155,7 @@ export function createDisks(opts: { exec: Exec; workspaceId: string; containerNa
         if (device !== dev) await must(["volume", "rm", vol], "replacing the disk's volume");
       }
       if (vi.code !== 0 || vi.stdout.trim().split(" ")[0] !== dev) {
-        await must(["volume", "create", "--driver", "local", "--label", opts.label, "--opt", "type=ext4", "--opt", `device=${dev}`, vol], "creating the disk's volume");
+        await must(["volume", "create", "--driver", "local", "--label", opts.label, "--opt", "type=ext4", "--opt", "o=nosuid,nodev", "--opt", `device=${dev}`, vol], "creating the disk's volume");
       }
       // Once, when the disk is new: the old folder's files, read-only, copied without following links, then checked by manifest.
       if (fresh && s.migrateFrom && existsSync(s.migrateFrom)) {
@@ -162,6 +170,7 @@ export function createDisks(opts: { exec: Exec; workspaceId: string; containerNa
       return vol;
     },
     async release(agentId, kind, dir, image) {
+      id(agentId);
       const vol = volume(agentId, kind);
       const vi = await exec(["volume", "inspect", "--format", `{{index .Labels "${opts.label.split("=")[0]}"}}`, vol]);
       if (vi.code === 0 && vi.stdout.trim() === opts.label.split("=")[1]) await exec(["volume", "rm", vol]);
@@ -171,6 +180,7 @@ export function createDisks(opts: { exec: Exec; workspaceId: string; containerNa
       if (dev) await helper(img, dir, ["losetup", "-d", dev]);
     },
     async archive(agentId, kind, outDir, outName, user, image) {
+      id(agentId);
       if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.tar\.gz$/.test(outName)) throw new Error("invalid archive name");
       dirOk(outDir);
       const img = await imageId(image);

@@ -44,6 +44,8 @@ export interface AgentContainers {
   halt(agentId: string): Promise<void>;
   /** Lay-off: removes the container for good and drops the agent's platform token. Storage stays on disk. */
   retire(agentId: string): Promise<void>;
+  /** Says which ids are agents in the database (laid off included); the disk limit runs nothing privileged for any other. */
+  useKnown?(known: (agentId: string) => boolean): void;
   /** The agent's storage folder on the host (with the disk limit on: its files from before the limit, kept as they were). */
   storageDir(agentId: string): string;
   /** Lay-off with the disk limit on: packs the agent's disk into outDir/name; false when it has none (pack storageDir). */
@@ -73,6 +75,8 @@ export function createAgentContainers(opts: {
    * Absent: bind-mounted folders with no limit (as before).
    */
   disks?: { dataGb: number; browserGb: number };
+  /** Hands useKnown's answer to the runtime (main.ts): the runtime is made before the store exists. */
+  knownAgents?: (known: (agentId: string) => boolean) => void;
 }): AgentContainers {
   const disksDir = join(opts.dataDir, "disks");
   const diskOf = (gb: number) => (opts.disks ? { disk: { dir: disksDir, gb } } : {});
@@ -97,6 +101,7 @@ export function createAgentContainers(opts: {
   const api: AgentContainers = {
     token,
     useLimits(fn) { limitsFor = fn; },
+    useKnown(fn) { opts.knownAgents?.(fn); },
     useBrowser(fn) { browserFor = fn; },
     useBrowserOff(fn) { browserOffFor = fn; },
     useProvider(fn) { providerFor = fn; },
