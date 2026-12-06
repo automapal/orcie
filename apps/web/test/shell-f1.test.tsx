@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Avatar, hueOf } from "../src/Avatar";
+import { Avatar, hueOf, initialsOf } from "../src/Avatar";
 import { ChatHeader } from "../src/ChatHeader";
 import { Sidebar, type SidebarAgent } from "../src/Sidebar";
 import { footerStatus, pageTitle, uiStatus } from "../src/status";
@@ -35,13 +35,33 @@ describe("status helpers", () => {
 });
 
 describe("Avatar", () => {
-  it("shows the initial and keeps one colour per name", () => {
+  it("shows up to two initials and keeps one colour per name", () => {
     expect(hueOf("ada")).toBe(hueOf("ada"));
     render(<Avatar name="ada" status="working" />);
     const a = screen.getByTestId("avatar");
-    expect(a).toHaveTextContent("A");
+    expect(a).toHaveTextContent("Ad");
+    expect(a.className).toMatch(/avatar-2/);
     expect(a.className).toMatch(/hue-\d+/);
     expect(within(a).getByTestId("status-dot")).toHaveAttribute("data-status", "working");
+  });
+  it("two initials tell similar names apart (owner: all one letter)", () => {
+    expect(initialsOf("automapal-orcie-lead")).toBe("AL");
+    expect(initialsOf("test-agent-2")).toBe("T2");
+    expect(initialsOf("test-agent-3")).toBe("T3");
+    expect(initialsOf("open1")).toBe("O1");
+    expect(initialsOf("HR")).toBe("HR");
+    expect(initialsOf("Ada Lovelace")).toBe("AL");
+    expect(initialsOf("x")).toBe("X");
+    expect(initialsOf("  ")).toBe("?");
+    expect(initialsOf("--")).toBe("-");
+    expect(initialsOf("émile")).toBe("Ém");
+  });
+  it("similar names get different colours (owner: everything was green)", () => {
+    // The five agents in the owner's screenshot. Twelve colours means some names will share one; these must not.
+    const names = ["HR", "automapal-orcie-lead", "open1", "test-agent-2", "test-agent-3"];
+    expect(new Set(names.map(hueOf)).size).toBe(names.length);
+    expect(hueOf("test-agent-2")).not.toBe(hueOf("test-agent-3"));
+    for (const n of names) expect(hueOf(n)).toBeGreaterThanOrEqual(0), expect(hueOf(n)).toBeLessThan(12);
   });
   it("renders the name as text and copes with an empty name", () => {
     render(<Avatar name="" />);
