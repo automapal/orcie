@@ -53,6 +53,33 @@ test("Hire opens the onboarding window: HR's chat beside the agent plan; Send po
   expect((await agents(page)).length).toBeGreaterThanOrEqual(before);
 });
 
+for (const [width, height] of [[1280, 800], [390, 844]] as const) test(`HR's proposed plan opens the window beside its chat, filled in (${width})`, async ({ page }) => {
+  await page.setViewportSize({ width, height });
+  const session = await signInAsOwner(page.request);
+  const hr = (await agents(page)).find((x) => x.role === "hr")!;
+  await page.goto(`/c/${hr.dmId}`);
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  await expect(page.getByTestId("hire-plan")).toHaveCount(0);
+  const name = `Plan${letters()}`;
+  expect((await control("POST", "/api/test/script", { replies: [{ text: "Here is a plan.", tools: [{ name: "propose_plan", args: {
+    name, role: "Docs writer", purpose: "Keep the docs current.", size: "small", skills: "docs, editing", startingMemory: "The owner likes short answers." } }] }] })).status).toBe(200);
+  expect((await page.request.post(`/api/conversations/${hr.dmId}/messages`, { data: { text: "I need someone for the docs", clientMessageId: `hp-${name}` }, headers: { [CSRF]: session.csrfToken } })).status()).toBeLessThan(300);
+  await expect(page.getByTestId("hire-plan")).toBeVisible();
+  await expect(page.getByTestId("hire-name")).toHaveValue(name);
+  await expect(page.getByTestId("hire-role")).toHaveValue("Docs writer");
+  await expect(page.getByTestId("hire-size")).toHaveValue("small");
+  await expect(page.getByTestId("hire-skills")).toHaveValue("docs, editing");
+  await expect(page.getByTestId("hire-memory")).toHaveValue("The owner likes short answers.");
+  await expect(page.getByTestId("hire-plan-from-hr")).toContainText("HR filled this in at");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: test.info().outputPath(`hire-plan-filled-${page.viewportSize()!.width}.png`) });
+  // After a reload the window reads the same plan from the server.
+  await page.goto("/"); // a fresh load; on a phone + Hire is in the sidebar, which is the home page there
+  await page.getByTestId("hire-top").click();
+  await expect(page.getByTestId("hire-name")).toHaveValue(name);
+  expect((await agents(page)).some((a) => a.name === name), "a plan hires nothing").toBe(false);
+});
+
 test("profile editor: counters count characters, over the limit blocks Save, and markup stays text", async ({ page }) => {
   const session = await signInAsOwner(page.request);
   const name = formName;

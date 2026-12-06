@@ -34,3 +34,5 @@ export { CLAUDE_TOKEN_HINT, isClaudeToken, normalizeClaudeToken } from "@orcie/c
 export { VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX } from "@orcie/contract";
 export type { VaultEntryView, VaultRefusal } from "@orcie/contract";
 export { DISK_SIZES_GB, DISK_HEADROOM_GB } from "@orcie/contract";
+export type { HirePlan, HirePlanView } from "@orcie/contract";
+export { HIRE_PLAN_LIMITS, HIRE_PLAN_SIZES } from "@orcie/contract";

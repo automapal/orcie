@@ -40,7 +40,7 @@ import { ThreadPanel } from "./ThreadPanel";
 import { TypingIndicator, liveTyping } from "./TypingIndicator";
 import { applyEvent, clearLive, initialState, resyncDone, type StreamState } from "./stream-state";
 import { openStream } from "./stream-client";
-import type { SigninOutcome, AgentOrg, PersonView, AgentView, ConversationView, CreateRoomBody, MessageView, StreamEvent, BrowserView } from "./contract";
+import type { SigninOutcome, AgentOrg, PersonView, AgentView, ConversationView, CreateRoomBody, MessageView, StreamEvent, BrowserView, HirePlanView } from "./contract";
 
 export interface AppProps {
   api: Api;
@@ -541,6 +541,23 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
     openById(hr.dmId);
     setPanel("hire");
   }
+  // HR's proposed plan (propose_plan): the live event, or the latest one read when the window opens (after a reload).
+  const [readPlan, setReadPlan] = useState<HirePlanView | undefined>(undefined);
+  useEffect(() => {
+    if (panel !== "hire" || !hrDmId || !isOwner) return;
+    let live = true;
+    api.hirePlan(hrDmId).then((p) => { if (live) setReadPlan(p); }, () => undefined);
+    return () => { live = false; };
+  }, [panel, hrDmId, isOwner, api]);
+  const livePlan = hrDmId ? state.hirePlans?.[hrDmId] : undefined;
+  const hirePlan = livePlan && (!readPlan || Date.parse(livePlan.at) >= Date.parse(readPlan.at)) ? livePlan : readPlan;
+  // A new plan from HR while the owner is in HR's chat opens the plan beside it (once per plan; closing it keeps it closed).
+  const shownPlan = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!livePlan || shownPlan.current === livePlan.at) return;
+    shownPlan.current = livePlan.at;
+    if (selectedId === hrDmId && panel === "none") setPanel("hire");
+  }, [livePlan, selectedId, hrDmId, panel]);
   async function sendPlan(text: string) {
     const hr = allAgents.find((a) => agentRole(a) === "hr");
     if (!hr) return;
@@ -871,7 +888,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
       </main>
       {panel === "hire" ? <aside className="thread hire-plan" data-testid="hire-plan" aria-label="Agent plan"><HireForm side agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name }))} takenNames={allAgents.map((a) => a.name)}
           loadProviders={() => api.modelsByProvider()} onOpenSettings={() => openPage("settings")}
-          onDone={(t) => void sendPlan(t)} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} /></aside> : null}
+          proposal={hirePlan} onDone={(t) => void sendPlan(t)} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} /></aside> : null}
       {panel === "none" && selected && thread && messages.find((x) => x.seq === thread.seq) ? (
         <ThreadPanel
           parent={messages.find((x) => x.seq === thread.seq)!}
