@@ -32,6 +32,7 @@ and add the commit in the same push. Take the next open row in your own area wit
 | Security | Audit viewer gaps: refused-write rows (`vault.refused`), same 404 for members on every owner-only route | missing (after L2.3) | orcie-backend-dev |
 | Chat | Rooms, DMs, agent-to-agent chats | done | - |
 | Chat | Reply threads | done (ThreadPanel; `thread-panel.test.tsx`, `threads.spec.ts`) | - |
+| Chat | Room thread replies wake only the people involved (root author, earlier repliers, agents @named in the root or the reply; a broadcast root adds nobody; a parent outside the conversation is `400 bad_parent`) | done (`routing.test.ts` "thread replies in a room", `server.e2e.test.ts`) | - |
 | Chat | `@name` wakes, mention doesn't, reply wakes the asker, loop guard | done | - |
 | Chat | Per-conversation URLs | done (`/c/:id`, `routes.test.ts`, used by `ui-live.spec.ts`) | - |
 | Chat | Cmd/Ctrl+K search | done (FTS5 index with an insert trigger, filled from existing messages; `GET /api/search`; `search.test.ts`, `search-ui.spec.ts` at 1280 and 390) | orcie-frontend-dev |
@@ -51,9 +52,9 @@ and add the commit in the same push. Take the next open row in your own area wit
 | Autonomy | Tasks, budgets | server done (queue, owner routes, task_next/task_add/task_finish tools; held tasks; 3 attempts); the owner page is built (`/tasks`: list, add, approve a held task, cancel, retry) | - |
 | Other | Private API for a remote assistant (external agents, X) | done | - |
 | Other | Public access through a tunnel (L2.5, C1) | server side done (see People: public mode); `orcie public on <name>`; the cloudflared tunnel waits on the owner (GoDaddy nameservers, `cloudflared tunnel login`) and QA's review | commander |
-| Other | Mobile web view (390 px pass) | in progress | orcie-frontend-dev |
+| Other | Mobile web view (390 px pass) | done: `screens.spec.ts` checks every owner screen at 1280 and 390 (no sideways scroll, no cut-off text, 44 px tap targets), and new screens join it | - |
 | Other | Page weight on a phone and the public address (lead's bundle ruling, 2026-12-06) | done: the build writes a brotli and a gzip copy beside each hashed `/assets/*` file and the server sends the best one the browser accepts (q-values honoured, `Vary: Accept-Encoding`, the packed file must lie under the web folder); hashed assets `public, max-age=31536000, immutable`, the page shell and icons `no-cache`, the API and downloads still `no-store`; signed out, the page loads only the sign-in screens (the app is a separate chunk loaded once there is a session). On the wire, signed out: 221 KB gzip before, 82 KB br JS + 14 KB br CSS after (95 KB gzip JS); signed in: App 108 KB br more (`static-files.test.ts`, `twofa.test.tsx`). On the public address (`GET /api/session` `publicAddress: true`) the live browser view asks noVNC for quality 3 and compression 6 (locally its defaults 6 and 2; `browser-live.test.ts`). The screenshot fallback asks for a thumbnail (`?w=320|480|960`, the smallest that fills the panel at the screen's pixel ratio): the sidecar scales and encodes it as JPEG quality 70, the server refuses any other width (400 `bad_width`) and keeps each agent's width 2 s, so several viewers cost one capture; no `w` is still the full PNG (`browser-routes.test.ts`). The sidecar change needs the browser image rebuilt | automapal-frontend-dev |
-| Other | Markdown tables, copyable code blocks | partial (tables done; Copy button in progress) | orcie-frontend-dev |
+| Other | Markdown tables, copyable code blocks | done (tables; a Copy button on each code block, 44 px on phones; `message-text.test.tsx`) | - |
 | Other | Subscription sign-in for Claude and OpenAI | done | - |
 
 ## 2. Spec acceptance (`docs/spec/10-acceptance-scenarios.md`)

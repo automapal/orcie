@@ -611,12 +611,12 @@ export function createRouter(d: RouterDeps): Router {
     // A person's reply in a room thread wakes only the people involved: the root's author, anyone who already replied, anyone the
     // root addressed, and whoever the reply names. Nobody else (not the whole room); they catch up on their next turn.
     if (kind === "room" && m.parentSeq !== undefined && m.senderRole !== "agent") {
-      const th = d.delivery.threadSenders?.(conversationId, m.parentSeq) ?? [];
+      const th = d.delivery.threadSenders?.(conversationId, m.parentSeq) ?? { repliers: [] };
       const involved = new Set<string>(t.asked);
-      for (const x of th) involved.add(x.senderId);
-      const root = th[0];
-      // "The root addressed" means agents @named in the root. A broadcast root (no @, @all, everyone) adds nobody, or every reply would wake the room.
-      if (root) for (const id of namedWithAt(root.text, members.filter((x) => x.id !== root.senderId))) involved.add(id);
+      for (const id of th.repliers) involved.add(id);
+      if (th.root) involved.add(th.root.senderId);
+      // "The root addressed" means agents @named in the root. A broadcast root (no @, @all, everyone) adds nobody, or every reply would wake the room. A system-notice root names nobody.
+      if (th.root && th.root.senderRole !== "system") for (const id of namedWithAt(th.root.text, members.filter((x) => x.id !== th.root!.senderId))) involved.add(id);
       woken = members.map((x) => x.id).filter((id) => id !== m.senderId && involved.has(id));
     }
     if (kind === "room" && m.senderRole === "agent") {
