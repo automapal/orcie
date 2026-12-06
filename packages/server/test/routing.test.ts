@@ -566,13 +566,34 @@ describe("thread replies in a room wake only the people involved", () => {
     await reply(room.id, root, "ok, go on");
     expect(who().sort()).toEqual(["ada", "bo"]);
   });
-  it("an agent the root addressed wakes", async () => {
+  it("an agent @named in the root wakes on a reply with no @", async () => {
     const w = world(); script = ({ agentId }) => `${agentId} says`;
-    owner(w.room.id, "Bo, status?"); await router.idle();
+    owner(w.room.id, "@Bo status?"); await router.idle();
     const root = store.messages(w.room.id, {})!.find((m) => m.senderName === "Owner")!.seq;
     calls.length = 0;
     await reply(w.room.id, root, "and?");
     expect(who().sort()).toEqual(["bo"]);
+  });
+  it("a root that addressed the whole room adds nobody: an @all or no-@ root wakes no one on a bare reply", async () => {
+    for (const rootText of ["@all status please", "everyone, status", "status please"]) {
+      const w = world(); script = () => "x";
+      const rootMsg = post(w.room.id, "owner", "owner", "Owner", rootText);
+      calls.length = 0;
+      await reply(w.room.id, rootMsg.message.seq, "thanks");
+      expect(calls, rootText).toHaveLength(0);
+    }
+  });
+  it("a member's reply never wakes an agent the member cannot address, even the root's author", async () => {
+    const { room, root, ada, bo } = await started();
+    const text = "and the second one?";
+    post(room.id, "pat", "owner", "Pat", text, root);
+    router.onMessage(room.id, { senderId: "pat", senderRole: "member", text, parentSeq: root, addressable: [bo.id] });
+    await router.idle();
+    expect(who()).not.toContain(ada.id);
+    calls.length = 0;
+    router.onMessage(room.id, { senderId: "pat", senderRole: "member", text: "@Ada and you", parentSeq: root, addressable: [ada.id] });
+    await router.idle();
+    expect(who()).toEqual([ada.id]);
   });
   it("a thread a person started, with nobody named or involved, wakes no one", async () => {
     const w = world(); script = () => "x";

@@ -1809,7 +1809,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             ...(parsed.value.parentSeq !== undefined ? { parentSeq: parsed.value.parentSeq } : {}),
             ...(parsed.value.attachmentIds ? { attachmentIds: parsed.value.attachmentIds } : {}),
           });
-          if (r.status === "no-conversation" || r.status === "no-parent") return notFound(res);
+          if (r.status === "no-conversation") return notFound(res);
+          // A parent that is not a message of this conversation (unknown, or another room's) is refused and nothing is stored, so the client learns the thread link was dropped.
+          if (r.status === "no-parent") return send(res, 400, { error: "parentSeq is not a message of this conversation", code: "bad_parent" });
           // G5: an id that is unknown, of another conversation or already attached; nothing was posted.
           if (r.status === "bad-attachment") return send(res, 400, { error: "an attachment is not an unused upload of this conversation", code: "bad_attachment" });
           // A reply in a thread wakes the agents too (owner: "after I reply thread, its not working"); the answer goes in the thread.

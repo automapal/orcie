@@ -4,7 +4,7 @@ import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js"
 import { ProviderTurnError } from "../ports.js";
 import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, FileIO, MemoryStore, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
 import type { AgentContainers } from "./agent-containers.js";
-import { addressing, wakeTargets } from "./addressing.js";
+import { namedWithAt, wakeTargets } from "./addressing.js";
 import { buildMemoryBlock } from "./memory-block.js";
 import { createToolGate, type ToolLimits } from "./tool-gate.js";
 import { BROWSER_NOTE, frameHash, neutralise, profileFrame } from "./profile.js";
@@ -603,7 +603,8 @@ export function createRouter(d: RouterDeps): Router {
       const involved = new Set<string>(t.asked);
       for (const x of th) involved.add(x.senderId);
       const root = th[0];
-      if (root) for (const id of addressing(root.text, root.senderRole === "agent" ? "agent" : "owner", members.filter((x) => x.id !== root.senderId)).asked) involved.add(id);
+      // "The root addressed" means agents @named in the root. A broadcast root (no @, @all, everyone) adds nobody, or every reply would wake the room.
+      if (root) for (const id of namedWithAt(root.text, members.filter((x) => x.id !== root.senderId))) involved.add(id);
       woken = members.map((x) => x.id).filter((id) => id !== m.senderId && involved.has(id));
     }
     if (kind === "room" && m.senderRole === "agent") {
