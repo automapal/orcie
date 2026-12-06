@@ -1133,7 +1133,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
       // C1: the relay limits every public response without this mark (30 a minute per address, 256 KB, 50 MB a month) and strips
       // it. Only the owner can sign in on the public address, and only past two-step sign-in does the session count.
-      if (pub) { const s0 = sessionOf(req); if (s0 && s0.person.role === "owner" && s0.passed) res.setHeader("orcie-auth", "session"); }
+      if (pub) {
+        const s0 = sessionOf(req);
+        if (s0 && s0.person.role === "owner" && s0.passed) {
+          res.setHeader("orcie-auth", "session");
+          // A body from a session: an early 100 tells the relay (through the tunnel client) to let it past its 256 KB pre-answer limit.
+          if (req.headers["content-length"] !== undefined && req.headers["content-length"] !== "0" || req.headers["transfer-encoding"] !== undefined) res.writeContinue();
+        }
+      }
       if (!path.startsWith("/api/") && path !== "/api") return serveStatic(req, res, path);
 
       const origin = req.headers.origin;

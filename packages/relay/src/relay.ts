@@ -26,10 +26,12 @@ export interface RelayOptions {
   readonly tlsReloadMs?: number;
   /** How often open tunnels are looked up again (a revoked name's tunnel is closed). */
   readonly recheckMs?: number;
+  /** How long a body held at PRE_SESSION_BODY waits for the instance (default PRE_SESSION_WAIT_MS). */
+  readonly preSessionWaitMs?: number;
 }
 
 /** Hop-by-hop headers (RFC 9110 7.6.1) and the relay's own: never passed on either way. */
-const HOP = new Set(["connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade", "orcie-auth", "orcie-client-ip"]);
+const HOP = new Set(["connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade", "expect", "orcie-auth", "orcie-client-ip"]);
 const pass = (h: IncomingHttpHeaders | Record<string, unknown>): Record<string, string | string[]> => {
   const out: Record<string, string | string[]> = {};
   for (const [k, v] of Object.entries(h)) {
@@ -41,14 +43,23 @@ const pass = (h: IncomingHttpHeaders | Record<string, unknown>): Record<string, 
 };
 const hostCount = (raw: string[]) => raw.filter((_, i) => i % 2 === 0 && raw[i]!.toLowerCase() === "host").length;
 
-type HttpStream = { kind: "http"; res: ServerResponse; ip: string; path: string; session?: boolean; reqBytes: number; sent: number; limit: number };
-type UpStream = { kind: "up"; sock: Duplex; head: Buffer | undefined };
+type HttpStream = { kind: "http"; res: ServerResponse; ip: string; path: string; session?: boolean; bodyOk: boolean; answered: boolean; pre: number; preMax: number; charged: boolean; sent: number; limit: number; stop?: () => void; release?: () => void };
+type UpStream = { kind: "up"; sock: Duplex; head: Buffer | undefined; pending: Buffer[]; pendingBytes: number };
+/** Bytes of a visitor's body (or, for an upgrade, of what it sends before the 101) let through before the instance says it is a session's. */
+export const PRE_SESSION_BODY = 256 * 1024;
+export const PRE_SESSION_UPGRADE = 16 * 1024;
+/** How long a body held at PRE_SESSION_BODY waits for the instance to say it is a session's before it is refused. */
+export const PRE_SESSION_WAIT_MS = 10_000;
+/** Requests from one address whose session isn't known yet, open at once; more are refused (429). */
+export const PRE_SESSION_STREAMS_PER_IP = 8;
+/** Tunnel connections from one address that haven't finished their handshake, open at once. */
+export const HANDSHAKES_PER_IP = 8;
 type Stream = HttpStream | UpStream;
 
 class Tunnel {
   readonly streams = new Map<number, Stream>();
   private next = 1;
-  name = ""; instanceId = ""; key = ""; ready = false;
+  name = ""; instanceId = ""; key = ""; ready = false; ip = ""; shaken: () => void = () => {};
   constructor(readonly sock: Duplex, readonly challenge: string) {}
   send(type: number, stream: number, payload?: Buffer | string | object) { if (!this.sock.destroyed) this.sock.write(encode(type, stream, payload)); }
   data(stream: number, b: Buffer) { for (let i = 0; i < b.length; i += DATA_CHUNK) this.send(FRAME.DATA, stream, b.subarray(i, i + DATA_CHUNK)); }
@@ -67,6 +78,11 @@ export function createRelay(o: RelayOptions): Relay {
   const domain = o.domain ?? NAME_DOMAIN;
   const log = o.log ?? ((l) => console.log(JSON.stringify({ t: new Date().toISOString(), ...l })));
   const tunnels = new Map<string, Tunnel>();
+  // Per-address counters of things still open: requests not yet known to be a session's, and unfinished tunnel handshakes.
+  const preOpen = new Map<string, number>();
+  const shakes = new Map<string, number>();
+  const bump = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) ?? 0) + 1);
+  const drop = (m: Map<string, number>, k: string) => { const n = (m.get(k) ?? 0) - 1; if (n > 0) m.set(k, n); else m.delete(k); };
   const page = (res: ServerResponse, code: RelayError) => { const p = errorPage(code); if (!res.headersSent) res.writeHead(p.status, p.headers); res.end(p.body); };
   const rawPage = (sock: Duplex, code: RelayError) => {
     const p = errorPage(code);
@@ -87,9 +103,11 @@ export function createRelay(o: RelayOptions): Relay {
   };
 
   /** Where a request for `host` goes: the live tunnel of a name the cloud vouches for now, or a refusal. */
-  async function route(host: unknown, rawHeaders: string[]): Promise<{ t: Tunnel; name: string } | RelayError> {
+  async function route(host: unknown, rawHeaders: string[], ip: string): Promise<{ t: Tunnel; name: string } | RelayError> {
     const name = hostCount(rawHeaders) === 1 ? nameOfHost(host, domain) : undefined;
     if (!name) return "bad_host";
+    // A name not in the cache costs a request to the cloud: each visitor gets only a few of those a minute.
+    if (!o.lookups.cached(name) && !o.lookups.allowNew(ip)) return "rate_limited";
     const l = await o.lookups.get(name);
     if (l.kind === "unreachable") return "cloud_unreachable";
     if (l.kind === "unknown") { closeTunnel(name, "name_unknown"); return "name_unknown"; }
@@ -101,22 +119,83 @@ export function createRelay(o: RelayOptions): Relay {
     return { t, name };
   }
 
+  // A visitor's body that is no longer wanted is not read: once the answer is out, its connection is closed.
+  const stopReading = (req: IncomingMessage, res: ServerResponse) => {
+    req.removeAllListeners("data"); req.pause();
+    if (!res.headersSent) res.setHeader("connection", "close");
+    const cut = () => { if (!req.complete) req.socket.destroy(); };
+    if (res.writableFinished) cut(); else res.once("finish", cut);
+  };
+
   async function onRequest(req: IncomingMessage, res: ServerResponse) {
-    const r = await route(req.headers.host, req.rawHeaders);
-    if (typeof r === "string") { req.resume(); return page(res, r); }
+    const ip = req.socket.remoteAddress ?? "";
+    const r = await route(req.headers.host, req.rawHeaders, ip);
+    if (typeof r === "string") { stopReading(req, res); return page(res, r); }
     const { t } = r;
     const path = req.url ?? "/";
-    const s: HttpStream = { kind: "http", res, ip: req.socket.remoteAddress ?? "", path, reqBytes: 0, sent: 0, limit: Infinity };
+    // Parallel requests from one address, each sending a body before the instance has answered, would get past the per-address
+    // and per-name limits for traffic without a session: only a few may be open at once.
+    if ((preOpen.get(ip) ?? 0) >= PRE_SESSION_STREAMS_PER_IP) { stopReading(req, res); return page(res, "rate_limited"); }
+    bump(preOpen, ip);
+    let pending = true;
+    const settle = () => { if (pending) { pending = false; drop(preOpen, ip); } };
+    const s: HttpStream = { kind: "http", res, ip, path, bodyOk: false, answered: false, pre: 0, preMax: PRE_SESSION_BODY, charged: false, sent: 0, limit: Infinity };
     const id = t.open(s);
     // The visitor's address goes in the frame, never as a header the visitor could have set (pass() drops orcie-client-ip).
     t.send(FRAME.REQUEST, id, { method: req.method, path, headers: pass(req.headers), ip: s.ip });
-    req.on("data", (c: Buffer) => { s.reqBytes += c.length; t.data(id, c); });
-    req.on("end", () => t.send(FRAME.END, id));
+    // Every body byte is counted as it arrives. Until the instance says the request is a session's (SESSION, or a RESPONSE with
+    // the mark), it counts as traffic without a session and at most PRE_SESSION_BODY of it goes down the tunnel.
+    // Past it the relay stops reading (the visitor waits) until the instance says so, or refuses after PRE_SESSION_WAIT_MS.
+    let held: Buffer | undefined;
+    let wait: NodeJS.Timeout | undefined;
+    let why: RelayError = "too_large";
+    const count = (c: Buffer) => {
+      if (!s.bodyOk) {
+        // The first body byte before a session costs one request without a session from this address, and needs the name's
+        // budget for such traffic. Refused: nothing more goes down until the instance says the request is a session's.
+        if (!s.charged) { s.charged = true; if (!o.cap.allowUnauthRequest(s.ip)) { s.preMax = 0; why = "rate_limited"; } }
+        if (!o.cap.openUnauth(t.name) && s.preMax > s.pre) { s.preMax = s.pre; why = "cap_reached"; }
+      }
+      o.cap.add(t.name, c.length, s.bodyOk); afterCount(t.name);
+    };
+    const forward = (c: Buffer) => { if (!s.bodyOk) s.pre += c.length; t.data(id, c); };
+    s.release = () => {
+      clearTimeout(wait); wait = undefined;
+      if (held) { const h = held; held = undefined; forward(h); }
+      endIfDone();
+      req.resume();
+    };
+    req.on("data", (c: Buffer) => {
+      if (s.answered && !s.bodyOk) return;
+      count(c); // as it arrives, whether it goes on or not
+      if (!s.bodyOk && s.pre + c.length > s.preMax) {
+        if (held) { held = Buffer.concat([held, c]); req.pause(); return; }
+        const room = s.preMax - s.pre;
+        if (room > 0) forward(c.subarray(0, room));
+        held = c.subarray(Math.max(room, 0));
+        req.pause();
+        wait = setTimeout(() => {
+          held = undefined;
+          if (t.streams.delete(id)) t.send(FRAME.RESET, id);
+          stopReading(req, res); page(res, why);
+        }, o.preSessionWaitMs ?? PRE_SESSION_WAIT_MS);
+        wait.unref();
+        return;
+      }
+      forward(c);
+    });
+    res.on("close", () => { clearTimeout(wait); settle(); });
+    s.release = ((rel) => () => { settle(); rel(); })(s.release);
+    let ended = false;
+    const endIfDone = () => { if (ended && !held && t.streams.has(id)) t.send(FRAME.END, id); };
+    req.on("end", () => { ended = true; endIfDone(); });
+    s.stop = () => stopReading(req, res);
     res.on("close", () => { if (t.streams.delete(id) && !res.writableFinished) t.send(FRAME.RESET, id); });
   }
 
   function onHttpFrame(t: Tunnel, f: Frame, s: HttpStream) {
     const { res } = s;
+    if (f.type === FRAME.SESSION) { s.bodyOk = true; s.release?.(); return; }
     if (f.type === FRAME.RESPONSE) {
       const h = json(f.payload);
       const status = Number(h?.["status"]);
@@ -124,14 +203,18 @@ export function createRelay(o: RelayOptions): Relay {
       const headers = (typeof h["headers"] === "object" && h["headers"] !== null ? h["headers"] : {}) as Record<string, unknown>;
       // The instance marks a signed-in session's responses; the relay limits every response without it, and strips the mark.
       s.session = headers["orcie-auth"] === "session";
+      s.answered = true;
+      if (s.session) { s.bodyOk = true; s.release?.(); }
+      // Answered without a session: the rest of the visitor's body is not read, nor sent on.
+      else s.stop?.();
       if (!s.session) {
-        const refuse = !o.cap.allowUnauthRequest(s.ip) ? "rate_limited" : !o.cap.openUnauth(t.name) ? "cap_reached" : undefined;
+        // A request already charged for its body isn't charged again.
+        const refuse = !s.charged && !o.cap.allowUnauthRequest(s.ip) ? "rate_limited" : !o.cap.openUnauth(t.name) ? "cap_reached" : undefined;
         if (refuse) { t.streams.delete(f.stream); t.send(FRAME.RESET, f.stream); return page(res, refuse); }
         s.limit = hashedAsset(s.path) ? Infinity : o.cap.cfg.unauthResponseBytes;
         const cl = Number(headers["content-length"]);
         if (Number.isFinite(cl) && cl > s.limit) { t.streams.delete(f.stream); t.send(FRAME.RESET, f.stream); res.destroy(); return; }
       }
-      o.cap.add(t.name, s.reqBytes, s.session); afterCount(t.name);
       res.writeHead(status, pass(headers));
       return;
     }
@@ -149,23 +232,39 @@ export function createRelay(o: RelayOptions): Relay {
 
   async function onNameUpgrade(req: IncomingMessage, sock: Duplex, head: Buffer) {
     sock.on("error", () => {});
-    const r = await route(req.headers.host, req.rawHeaders);
+    const ip = req.socket.remoteAddress ?? "";
+    // Before the instance's 101 nobody is known to be signed in: the per-address limit for traffic without a session applies.
+    if (!o.cap.allowUnauthRequest(ip)) return rawPage(sock, "rate_limited");
+    const r = await route(req.headers.host, req.rawHeaders, ip);
     if (typeof r === "string") return rawPage(sock, r);
     const { t } = r;
-    const s: UpStream = { kind: "up", sock, head: Buffer.alloc(0) };
+    if (!o.cap.openUnauth(t.name)) return rawPage(sock, "cap_reached");
+    const s: UpStream = { kind: "up", sock, head: Buffer.alloc(0), pending: [], pendingBytes: 0 };
     const id = t.open(s);
     // The whole request goes down as it came (an upgrade needs its Connection and Upgrade headers), minus the relay's own mark.
     const headers: Record<string, string | string[]> = {};
     for (const [k, v] of Object.entries(req.headers)) if (k !== "orcie-auth" && k !== "orcie-client-ip" && v !== undefined) headers[k] = v as string | string[];
-    t.send(FRAME.UPGRADE, id, { method: req.method, path: req.url ?? "/", headers, ip: req.socket.remoteAddress ?? "" });
-    if (head.length) t.data(id, head);
-    sock.on("data", (c: Buffer) => { o.cap.add(t.name, c.length, true); t.data(id, c); });
+    t.send(FRAME.UPGRADE, id, { method: req.method, path: req.url ?? "/", headers, ip });
+    // What the visitor sends before a session's 101 is held here (at most PRE_SESSION_UPGRADE), counted as traffic without a
+    // session, and sent on only once the 101 has come.
+    const fromVisitor = (c: Buffer) => {
+      if (s.head !== undefined) {
+        s.pendingBytes += c.length;
+        o.cap.add(t.name, c.length, false); afterCount(t.name);
+        if (s.pendingBytes > PRE_SESSION_UPGRADE) { if (t.streams.delete(id)) t.send(FRAME.RESET, id); sock.destroy(); return; }
+        s.pending.push(c); return;
+      }
+      o.cap.add(t.name, c.length, true); afterCount(t.name);
+      t.data(id, c);
+    };
+    if (head.length) fromVisitor(head);
+    sock.on("data", fromVisitor);
     sock.on("close", () => { if (t.streams.delete(id)) t.send(FRAME.RESET, id); });
   }
 
   function onUpFrame(t: Tunnel, f: Frame, s: UpStream) {
     if (f.type === FRAME.DATA) {
-      o.cap.add(t.name, f.payload.length, true); afterCount(t.name);
+      o.cap.add(t.name, f.payload.length, s.head === undefined); afterCount(t.name);
       if (s.head === undefined) { s.sock.write(f.payload); return; }
       // The instance's response head: only a 101 for a signed-in session goes through (no unauthenticated WebSockets), mark stripped.
       s.head = Buffer.concat([s.head, f.payload]);
@@ -181,6 +280,7 @@ export function createRelay(o: RelayOptions): Relay {
       s.head = undefined;
       s.sock.write(`${lines.filter((l) => !/^orcie-auth:/i.test(l)).join("\r\n")}\r\n\r\n`);
       if (rest.length) s.sock.write(rest);
+      for (const c of s.pending.splice(0)) t.data(f.stream, c);
       return;
     }
     if (f.type === FRAME.END || f.type === FRAME.RESET) { t.streams.delete(f.stream); s.sock.end(); }
@@ -189,8 +289,15 @@ export function createRelay(o: RelayOptions): Relay {
   function onTunnel(req: IncomingMessage, sock: Duplex) {
     sock.on("error", () => {});
     if (req.url !== "/tunnel" || String(req.headers.upgrade ?? "").toLowerCase() !== "orcie-tunnel") { sock.end("HTTP/1.1 404 Not Found\r\nconnection: close\r\n\r\n"); return; }
+    const ip = req.socket.remoteAddress ?? "";
+    // Unfinished handshakes from one address are few at a time: each HELLO may cost a lookup at the cloud.
+    if ((shakes.get(ip) ?? 0) >= HANDSHAKES_PER_IP) return rawPage(sock, "rate_limited");
+    bump(shakes, ip);
+    let shaking = true;
+    const shaken = () => { if (shaking) { shaking = false; drop(shakes, ip); } };
     sock.write("HTTP/1.1 101 Switching Protocols\r\nupgrade: orcie-tunnel\r\nconnection: Upgrade\r\n\r\n");
     const t = new Tunnel(sock, randomBytes(32).toString("base64url"));
+    t.ip = ip; t.shaken = shaken;
     const dec = new Decoder();
     const timer = setTimeout(() => { if (!t.ready) sock.destroy(); }, o.handshakeMs ?? 10_000);
     t.send(FRAME.CHALLENGE, 0, { challenge: t.challenge });
@@ -200,7 +307,7 @@ export function createRelay(o: RelayOptions): Relay {
       for (const f of frames) void onTunnelFrame(t, f, timer);
     });
     sock.on("close", () => {
-      clearTimeout(timer);
+      clearTimeout(timer); shaken();
       if (t.ready && tunnels.get(t.name) === t) { tunnels.delete(t.name); log({ ev: "tunnel_gone", name: t.name }); }
       for (const [, s] of t.streams) { if (s.kind === "http") { if (!s.res.headersSent) page(s.res, "instance_offline"); else s.res.destroy(); } else s.sock.destroy(); }
       t.streams.clear();
@@ -216,13 +323,15 @@ export function createRelay(o: RelayOptions): Relay {
       t.name = typeof name === "string" ? name : "-";
       const no = (why: string) => { log({ ev: "tunnel_refused", name: typeof name === "string" ? name.slice(0, 40) : "", why }); t.send(FRAME.NOTICE, 0, { kind: "refused", why }); t.sock.end(); };
       if (typeof name !== "string" || checkName(name) !== "ok" || typeof instanceId !== "string") return no("bad_hello");
+      // Same rule as a visitor's request: a name not in the cache costs the cloud a lookup, a few a minute per address.
+      if (!o.lookups.cached(name) && !o.lookups.allowNew(t.ip)) return no("rate_limited");
       const l = await o.lookups.get(name);
       if (l.kind === "unreachable") return no("cloud_unreachable");
       if (l.kind === "unknown") return no("name_unknown");
       // A claim stored at the cloud is not enough: the instance proves it holds that exact key, over this connection's challenge.
       if (l.rec.instanceId !== instanceId || !verifyWith(l.rec.publicKey, tunnelMessage(t.challenge), h?.["signature"])) return no("bad_proof");
       if (!o.cap.open(name)) return no("cap_reached");
-      clearTimeout(timer);
+      clearTimeout(timer); t.shaken();
       Object.assign(t, { instanceId, key: rawOf(l.rec.publicKey), ready: true });
       const old = tunnels.get(name);
       if (old) { tunnels.delete(name); old.send(FRAME.NOTICE, 0, { kind: "closed", why: "replaced" }); old.sock.end(); log({ ev: "tunnel_replaced", name }); }

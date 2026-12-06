@@ -41,7 +41,7 @@ describe.skipIf(!hasOpenssl)("C1 relay over TLS (throwaway CA)", () => {
     const cap = new TrafficCap({ file: join(dir, "cap.json"), readIface: () => undefined });
     relay = createRelay({ tunnelHost: `relay.${DOMAIN}`, cap, domain: DOMAIN, log: () => undefined, tlsReloadMs: 50,
       tls: { certFile: join(dir, "cert.pem"), keyFile: join(dir, "cert.key") },
-      lookups: { get: async (name) => ({ kind: "ok", rec: { name, instanceId: "i1", publicKey: k.publicKey, revoked: false } }), forget: () => undefined } });
+      lookups: { get: async (name) => ({ kind: "ok", rec: { name, instanceId: "i1", publicKey: k.publicKey, revoked: false } }), forget: () => undefined, cached: () => true, allowNew: () => true } });
     port = await new Promise<number>((r) => relay.server.listen(0, "127.0.0.1", () => r((relay.server.address() as { port: number }).port)));
     inst = createServer((req, res) => { res.writeHead(200, { "orcie-auth": "session" }); res.end(`hi ${req.headers.host}`); });
     const ip = await new Promise<number>((r) => inst.listen(0, "127.0.0.1", () => r((inst.address() as { port: number }).port)));

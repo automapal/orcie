@@ -15,6 +15,8 @@ export const FRAME = {
   DATA: 13,     // either way: body bytes
   END: 14,      // either way: no more DATA from this side
   RESET: 15,    // either way: the stream is gone (abort)
+  SESSION: 16,  // instance -> relay, before RESPONSE: this request is a signed-in session's, so its body may go past the
+                // relay's pre-answer limit (the instance's own listener said so, with a 100 Continue only it can send)
 } as const;
 export type FrameType = (typeof FRAME)[keyof typeof FRAME];
 
