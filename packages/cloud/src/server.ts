@@ -6,6 +6,7 @@ import type { GoogleClient } from "./google.js";
 import type { Names } from "./names.js";
 import type { Registry } from "./registry.js";
 import { createWeb } from "./web.js";
+import { SITE_CSP, type Site } from "./site.js";
 
 export interface CloudServerOptions {
   readonly store: KeyStore;
@@ -28,6 +29,8 @@ export interface CloudServerOptions {
   readonly pagesPerMinute?: number;
   /** Lookups signed by the relay (checked first) use their own bucket, so strangers can't spend it and the relay's own checks aren't throttled by them. */
   readonly relayPerMinute?: number;
+  /** D74: the official website, served on the cloud's own host for GET and HEAD of its paths (`loadSite`). */
+  readonly site?: Site;
 }
 
 const PAGES = new Set(["/signin", "/signin/confirm", "/approve", "/auth/google/callback"]);
@@ -111,6 +114,12 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
       // C0's pages and the exchange. Without the Google client they don't exist (404), so nothing can be approved and no name
       // taken without its owner signing in.
       if (web && await web.handle(req, res, url, m)) return;
+      const page = o.site?.get(path);
+      if (page && (m === "GET" || m === "HEAD")) {
+        bytesOut += m === "GET" ? page.body.length : 0;
+        res.writeHead(200, { "content-type": page.type, "content-length": page.body.length, "cache-control": "public, max-age=300", "x-content-type-options": "nosniff", "content-security-policy": SITE_CSP, "referrer-policy": "no-referrer", "x-frame-options": "DENY" });
+        return void res.end(m === "GET" ? page.body : undefined);
+      }
       if (path === "/healthz") return m === "GET" ? json(res, 200, { ok: true, bytes_out: bytesOut }) : json(res, 405, { error: "method" });
       if (path === "/api/v1/keys") {
         if (m !== "GET") return json(res, 405, { error: "method" });

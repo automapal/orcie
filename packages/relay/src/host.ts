@@ -20,6 +20,7 @@ export const RELAY_ERRORS = {
   cloud_unreachable: { status: 503, text: "The Orcie cloud can't be reached right now. Try again in a minute." },
   cap_reached: { status: 503, text: "This month's traffic allowance is used up. It starts again on the 1st (UTC)." },
   rate_limited: { status: 429, text: "Too many requests. Wait a minute and try again." },
+  not_found: { status: 404, text: "Not found." },
   too_large: { status: 413, text: "That upload is too large for a visitor who isn't signed in." },
 } as const;
 export type RelayError = keyof typeof RELAY_ERRORS;
