@@ -5,6 +5,8 @@ import { isAgentBrowserStatus } from "./browser-status";
 import { isClaudeToken, normalizeClaudeToken } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentBrowserStatus } from "./contract";
+import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
+import { normalizeVmAccepted, normalizeVmStatus } from "./vm";
 import { endReason } from "./activity-reason";
 import { checkName, NAME_DOMAIN } from "./contract";
 import {
@@ -421,9 +423,9 @@ export class Api {
 
   /** Which optional route groups this server serves (GET /api/session `features`). Missing or not `true` reads as off,
    * so the page never calls a route that would answer 501 (and log a console error the page can't silence). */
-  static features(s: SessionBody | undefined): { requests: boolean; files: boolean; browser: boolean; vault: boolean } {
-    const f = (s as { features?: { requests?: unknown; files?: unknown; browser?: unknown; vault?: unknown } } | undefined)?.features;
-    return { requests: f?.requests === true, files: f?.files === true, browser: f?.browser === true, vault: f?.vault === true };
+  static features(s: SessionBody | undefined): { requests: boolean; files: boolean; browser: boolean; vault: boolean; vm: boolean } {
+    const f = (s as { features?: { requests?: unknown; files?: unknown; browser?: unknown; vault?: unknown; vm?: unknown } } | undefined)?.features;
+    return { requests: f?.requests === true, files: f?.files === true, browser: f?.browser === true, vault: f?.vault === true, vm: f?.vm === true };
   }
   /**
    * Which Orcie this is (owner's request: the UI shows the version). GET /api/status, which an owner session may read.
@@ -771,6 +773,16 @@ export class Api {
     const url = cloudUrl(r.approveUrl);
     if (!url) throw new ApiError(502, "cloud_unreachable");
     return url;
+  }
+  /** D75: the Docker VM's warnings and free disk (any owner session); `detail` only with two-step sign-in. */
+  async vmStatus(): Promise<VmStatus> {
+    const v = normalizeVmStatus(await this.call<unknown>("GET", "/api/system/vm"));
+    if (!v) throw new ApiError(502, "bad_answer");
+    return v;
+  }
+  /** D75: resize the VM (restarts it). Throws ApiError with bad_size, disk_shrink, confirm_needed, twofa_required, not_resizable or busy. */
+  async vmResize(size: VmSize): Promise<VmResizeAccepted> {
+    return normalizeVmAccepted(await this.call<unknown>("PUT", "/api/system/vm", { cpus: size.cpus, memGiB: size.memGiB, diskGiB: size.diskGiB, confirm: true }));
   }
   /** HR's latest proposed plan in its DM, or undefined when there is none (404). */
   async hirePlan(conversationId: string): Promise<HirePlanView | undefined> {
