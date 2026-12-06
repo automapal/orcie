@@ -79,6 +79,7 @@ tools/test-check-vm-units.sh || fail "the VM unit check or its tests failed"
 
 if [ "${ORCIE_CI_E2E:-0}" = "1" ]; then
   (cd packages/e2e && ORCIE_E2E_STRICT=1 ORCIE_E2E_ALLOW_SKIP=containers,browser npx playwright test)
+  npm run -s test:browser -w @orcie/cloud   # the cloud's pages in a real Chromium (form-action and Origin rules fetch ignores)
 fi
 
 [ -z "$(git status --porcelain)" ] || fail "the run changed tracked files"

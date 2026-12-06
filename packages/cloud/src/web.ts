@@ -97,11 +97,20 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     while (codes.size >= MAX_CODES) codes.delete(codes.keys().next().value as string);
   };
   const setCookie = (id: string, maxAge: number): string => `${FLOW_COOKIE}=${id}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
+  // The pages send Referrer-Policy same-origin, not the API's no-referrer: under no-referrer a browser's form post carries
+  // `Origin: null`, which the posts' Origin check refuses (seen in Chromium). Redirects away (to Google, to the instance) keep
+  // no-referrer on the redirect itself, so nothing of the cloud's addresses goes to another site.
   const PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+  /**
+   * The public-name confirmation page's CSP: PAGE_CSP, except that form-action also allows the one origin its post redirects to.
+   * Browsers apply form-action to the redirect after a form post too, so with 'self' alone the 302 to the instance is blocked
+   * (QA on db6d365). The origin comes from the redirect address stored with the flow, never from the request.
+   */
+  const confirmCsp = (redirectOrigin: string): string => PAGE_CSP.replace("form-action 'self'", `form-action 'self' ${redirectOrigin}`);
   const page = (res: ServerResponse, status: number, title: string, body: string, extra: Record<string, string> = {}): void =>
     h.send(res, status, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>`
       + `<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem;color:#222}code{word-break:break-all}button{font:inherit;padding:.5rem 1rem;margin-right:.5rem}</style></head>`
-      + `<body><h1>${esc(title)}</h1>${body}</body></html>`, "text/html; charset=utf-8", { "cache-control": "no-store", "content-security-policy": PAGE_CSP, ...extra });
+      + `<body><h1>${esc(title)}</h1>${body}</body></html>`, "text/html; charset=utf-8", { "cache-control": "no-store", "content-security-policy": PAGE_CSP, "referrer-policy": "same-origin", ...extra });
   const refuse = (res: ServerResponse, status: number, text: string): void => page(res, status, "Orcie", `<p>${esc(text)}</p>`);
 
   /** Only the two kinds of address the spec allows, in their exact form: loopback on any port, or the instance's public name. */
@@ -212,7 +221,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
             `<p>Sign in to <b>${esc(where)}</b> as <b>${esc(who.email)}</b>?</p><p>It will see your email and name.</p>`
             + `<form method="post" action="/signin/confirm"><input type="hidden" name="csrf" value="${cur.f.csrf}">`
             + `<button name="decision" value="cancel" autofocus>Cancel</button><button name="decision" value="continue">Sign in</button></form>`,
-            { "x-frame-options": "DENY", "referrer-policy": "no-referrer" });
+            { "x-frame-options": "DENY", "content-security-policy": confirmCsp(where) });
           return true;
         }
         const d = describe(f, who);

@@ -116,7 +116,13 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
       its own consent on a repeat sign-in, so nothing else would show). Cancel comes first. Only a same-origin
       `POST /signin/confirm` with the flow's CSRF token issues the code and the `302`, to the `redirect_uri` stored with the flow
       (the form can't change it); the instance and its name are checked again then. Cancel ends the flow, no code. The page
-      sends `frame-ancestors 'none'` and `X-Frame-Options: DENY`. A loopback `redirect_uri` goes straight back from the callback.
+      sends `frame-ancestors 'none'` and `X-Frame-Options: DENY`. Its CSP is the pages' own with `form-action 'self' https://<name>.orcie.automapal.com`
+      (the stored address's origin): browsers apply `form-action` to the redirect after a form post, so `'self'` alone would stop the
+      person on Sign in. A loopback `redirect_uri` goes straight back from the callback.
+    - The pages send `Referrer-Policy: same-origin` (under `no-referrer` a browser's form post carries `Origin: null`, which the
+      Origin check refuses); the redirects to Google and to the instance keep `no-referrer`. A real Chromium runs the confirmation
+      and approval pages in `packages/cloud/test/confirm.browser.test.ts` (`npm run test:browser -w @orcie/cloud`, in local CI with
+      `ORCIE_CI_E2E=1`).
     - Approval: after Google the owner sees what is asked (the key's first 8 characters, or the full address and the instance),
       and answers with a form carrying a per-flow CSRF token; a post with another `Origin` is `403`. Registration records
       the owner as `google:<Google sub>`; a name is approved only by the instance's owner (`Names.approve`).

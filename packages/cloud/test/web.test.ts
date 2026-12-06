@@ -370,6 +370,8 @@ describe("Google ID token checks", () => {
 
 // QA on c0-cloud, option (b): a sign-in that returns to a public name stops after Google on a page that names the address and
 // the account, every time; only a same-origin form post with the flow's CSRF token issues the code. Loopback goes straight on.
+const PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+
 describe("C0 public-name sign-in: the confirmation page", () => {
   const PUBLIC = "https://steven.orcie.automapal.com/api/auth/cloud/callback";
   async function named(t: T) {
@@ -399,8 +401,12 @@ describe("C0 public-name sign-in: the confirmation page", () => {
     expect(p.html).toContain("It will see your email and name.");
     expect(p.html.indexOf('value="cancel"')).toBeLessThan(p.html.indexOf('value="continue"'));
     expect(p.html).toMatch(/action="\/signin\/confirm"/);
-    expect(p.back.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    // Exactly the pages' CSP, with form-action widened to the one origin the post redirects to (browsers apply form-action to
+    // that redirect; with 'self' alone the person is stuck on Sign in: QA on db6d365).
+    expect(p.back.headers.get("content-security-policy")).toBe(`${PAGE_CSP.replace("form-action 'self'", "form-action 'self' https://steven.orcie.automapal.com")}`);
     expect(p.back.headers.get("x-frame-options")).toBe("DENY");
+    // A form page: same-origin, so the browser's post carries this Origin (no-referrer makes it `Origin: null`, refused).
+    expect(p.back.headers.get("referrer-policy")).toBe("same-origin");
     expect(p.back.headers.get("cache-control")).toBe("no-store");
   });
 
@@ -428,6 +434,7 @@ describe("C0 public-name sign-in: the confirmation page", () => {
     const cb = new URL(ok.headers.get("location")!);
     expect(cb.origin + cb.pathname).toBe(PUBLIC);
     expect(cb.searchParams.get("state")).toBe("s".repeat(32));
+    expect(ok.headers.get("referrer-policy")).toBe("no-referrer"); // nothing of the cloud's addresses goes to the instance
     const code = cb.searchParams.get("code")!;
     expect((await exchange(t, inst, { code, nonce: "n".repeat(32) })).status).toBe(200);
     expect((await exchange(t, inst, { code, nonce: "n".repeat(32) })).status).toBe(400);
@@ -445,6 +452,21 @@ describe("C0 public-name sign-in: the confirmation page", () => {
     expect(c.headers.get("location")).toBeNull();
     expect(t.webSizes()).toEqual({ flows: 0, codes: 0 });
     expect((await confirm(t, p.cookie, { decision: "continue", csrf: p.csrf! })).status).toBe(400);
+  });
+
+  it("every other page keeps form-action 'self' only", async () => {
+    const t = await boot();
+    const inst = await named(t);
+    const p = await confirmPage(t, inst);
+    for (const r of [await confirm(t, p.cookie, { decision: "cancel", csrf: p.csrf! }), await get(t, "/signin"), await get(t, "/approve?request=AAAAAAAAAAAAAAAAAAAAAA")]) {
+      expect(r.headers.get("content-security-policy")).toBe(PAGE_CSP);
+    }
+    const k = generateKeyPairSync("ed25519");
+    const reg = await (await fetch(`${t.base}/api/v1/instances`, { method: "POST", body: JSON.stringify({ public_key: rawX(k.publicKey) }) })).json() as Record<string, string>;
+    const start = await get(t, `/approve?request=${reg["request_id"]}`);
+    const ap = await get(t, `/auth/google/callback?${new URLSearchParams(t.g.consent(start.headers.get("location")!, {}))}`, cookieFrom(start));
+    expect(ap.status).toBe(200);
+    expect(ap.headers.get("content-security-policy")).toBe(PAGE_CSP);
   });
 
   it("loopback still goes straight from the callback to the instance", async () => {
