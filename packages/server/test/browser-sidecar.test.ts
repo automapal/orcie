@@ -143,7 +143,10 @@ import { EventEmitter } from "node:events";
 
 describe("D69 the egress proxy's hold", () => {
   const SC = "10.213.4.26";
-  const fakeSock = (addr: string) => Object.assign(new EventEmitter(), { remoteAddress: addr, destroyed: false, destroy() { this.destroyed = true; this.emit("close"); } });
+  const fakeSock = (addr: string) => {
+    const s = Object.assign(new EventEmitter(), { remoteAddress: addr, destroyed: false, destroy: () => { s.destroyed = true; s.emit("close"); } });
+    return s;
+  };
   it("rule 3: a sidecar is known by its fixed address, and one the server hasn't told yet is refused (a restarted proxy holds everyone)", () => {
     holds.clear(); told.clear();
     expect(holdVerdict(SC, "example.com").allow).toBe(false);
