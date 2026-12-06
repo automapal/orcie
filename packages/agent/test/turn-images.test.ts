@@ -2,7 +2,7 @@
 // with the turn; the agent service saves them in the agent's own storage, named by id only, and hands the paths to the runner:
 // Claude opens them with Read (the turn says where), Codex gets them as `-i` image input.
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,7 +20,7 @@ let dir: string | undefined;
 afterEach(() => { server?.close(); server = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); dir = undefined; });
 
 async function start() {
-  dir = mkdtempSync(join(tmpdir(), "orcie-img-"));
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "orcie-img-")));
   const got: RunInput[] = [];
   const runner: TurnFn = async function* (input) { got.push(input); yield { type: "text", text: "ok" }; };
   server = createAgentService({ token: TOKEN, filesDir: join(dir, "files"), runner: withDecide(runner, toolAllowed) });
