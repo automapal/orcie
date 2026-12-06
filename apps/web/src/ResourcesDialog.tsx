@@ -22,6 +22,7 @@ export function resourcesErrorText(e: unknown): string {
     if (e.code === "provider_fixed") return "An agent's AI provider can't be changed. To use another provider, hire a new agent.";
     if (e.code === "disk_too_small") return "The files already on the disk don't fit in that size. Pick a bigger one. Nothing was changed.";
     if (e.code === "disk_shrink_needs_stop") return "The agent is working right now. Try a smaller disk again when it's idle. Nothing was changed.";
+    if (e.code === "disk_resize_running") return "A disk change is already running for this agent. Wait for it to finish, then try again.";
     if (e.code === "disk_resize_failed") return "The disk couldn't be resized, so it keeps its old size. Try again, or restart the agent first.";
     if (e.code === "no_disk") return "Disk limits are off on this Orcie, so there is no disk size to change.";
     if (e.code === "bad_resources") return "That size or model isn't allowed here. Pick a value inside the range shown.";

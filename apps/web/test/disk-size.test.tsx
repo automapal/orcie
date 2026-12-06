@@ -47,6 +47,7 @@ describe("disk size", () => {
     expect(screen.queryByTestId("resources-disk")).toBeNull();
     expect(resourcesErrorText(new ApiError(400, "disk_too_small"))).toMatch(/don't fit.*Nothing was changed/);
     expect(resourcesErrorText(new ApiError(503, "disk_resize_failed"))).toMatch(/keeps its old size/);
+    expect(resourcesErrorText(new ApiError(409, "disk_resize_running"))).toMatch(/already running/);
     expect(resourcesErrorText(new ApiError(409, "no_disk"))).toMatch(/Disk limits are off/);
   });
 
