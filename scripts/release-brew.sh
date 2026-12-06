@@ -43,15 +43,19 @@ if grep -qi 'do not release' <<<"$marker" && [ "${1:-}" != "--force" ]; then ech
 # Each must end with its pass line naming this commit. A commit from before D50 has no tools/local-ci.sh: not releasing.
 git worktree add -q --detach "$work/check" "$sha"
 if [ ! -x "$work/check/tools/local-ci.sh" ]; then git worktree remove --force "$work/check"; echo "$short has no tools/local-ci.sh (from before D50); not releasing."; exit 1; fi
+# Owner (2026-12-05, "can releases be faster?"): the two jobs are independent (the Docker job checks out the commit itself),
+# so they run side by side; the release waits for both and reads both pass lines exactly as before.
+tools/local-ci-docker.sh "$sha" > "$work/docker-ci.log" 2>&1 &
+docker_pid=$!
 # Its e2e server stays off the ports a running Orcie uses here (8088 and its listeners), as a busy port fails the run.
 ( cd "$work/check" && ORCIE_CI_E2E=1 ORCIE_PORT=18188 ORCIE_EXTERNAL_PORT=17891 ORCIE_PEER_PORT=17893 tools/local-ci.sh ) > "$work/local-ci.log" 2>&1 || true
 git worktree remove --force "$work/check"
+wait "$docker_pid" || true
 # The first check only decides whether to go on: 0, or 3 for a flagged line that still needs the docker line below.
 rc=0; tools/check-pass-lines.sh "$sha" "$work/local-ci.log" >/dev/null || rc=$?
 if [ "$rc" != 0 ] && [ "$rc" != 3 ]; then
   echo "$short: local CI did not pass; not releasing. Last lines:"; tail -15 "$work/local-ci.log" | sed 's/^/  /'; exit 1
 fi
-tools/local-ci-docker.sh "$sha" > "$work/docker-ci.log" 2>&1 || true
 if ! tools/check-pass-lines.sh "$sha" "$work/local-ci.log" "$work/docker-ci.log" >/dev/null; then
   echo "$short: the Docker and Codex jobs did not pass; not releasing. Last lines:"; tail -15 "$work/docker-ci.log" | sed 's/^/  /'; exit 1
 fi

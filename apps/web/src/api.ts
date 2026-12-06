@@ -56,6 +56,13 @@ const CODE_STATES = new Set(["waiting", "accepted", "expired", "cancelled", "spo
 export class SignedOutError extends Error {
   constructor() { super("signed out"); }
 }
+export interface CloudStatus { offered: boolean; registered: boolean; signInReady: boolean; instanceId?: string; approveUrl?: string }
+/** An address from the server, made into a link only when it is plain https (never javascript:, data: or http). */
+export function safeHttpsUrl(v: unknown): string | undefined {
+  if (typeof v !== "string" || v.length > 2000) return undefined;
+  try { const u = new URL(v); return u.protocol === "https:" && u.username === "" && u.password === "" ? u.href : undefined; } catch { return undefined; }
+}
+
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
   constructor(readonly status: number, readonly code?: string, readonly field?: keyof AgentProfile) { super(`request failed (${status})`); }
@@ -696,6 +703,20 @@ export class Api {
     return normalizeActivity(r?.entries);
   }
   /** Owner only (U8): whether everything is paused. */
+  /** C0: whether this Orcie can connect to the Automapal cloud, and how far it is. The approve address is https only. */
+  async cloudStatus(): Promise<CloudStatus> {
+    const r = await this.call<Record<string, unknown>>("GET", "/api/cloud");
+    const approveUrl = safeHttpsUrl(r.approveUrl);
+    const instanceId = typeof r.instanceId === "string" && /^[A-Za-z0-9_.:-]{1,128}$/.test(r.instanceId) ? r.instanceId : undefined;
+    return { offered: r.offered === true, registered: r.registered === true, signInReady: r.signInReady === true, ...(instanceId ? { instanceId } : {}), ...(approveUrl ? { approveUrl } : {}) };
+  }
+  /** C0: start connecting; the owner approves at the returned cloud address. Throws ApiError with 2fa_required, cloud_unavailable, already_registered or cloud_unreachable. */
+  async cloudRegister(): Promise<string> {
+    const r = await this.call<Record<string, unknown>>("POST", "/api/cloud/register", {});
+    const url = safeHttpsUrl(r.approveUrl);
+    if (!url) throw new ApiError(502, "cloud_unreachable");
+    return url;
+  }
   /** HR's latest proposed plan in its DM, or undefined when there is none (404). */
   async hirePlan(conversationId: string): Promise<HirePlanView | undefined> {
     if (!isValidId(conversationId)) throw new Error("invalid conversation id");
