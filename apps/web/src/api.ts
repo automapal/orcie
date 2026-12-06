@@ -414,9 +414,12 @@ export class Api {
     const s = await this.call<{ version?: unknown; build?: unknown }>("GET", "/api/status");
     return parseVersion(s);
   }
+  /** The last GET /api/session came in on the public address: the live browser view asks for a lighter stream. */
+  publicAddress = false;
   async session(): Promise<SessionBody> {
     const s = await this.call<SessionBody>("GET", "/api/session");
     this.csrf = s.csrfToken;
+    this.publicAddress = (s as { publicAddress?: unknown }).publicAddress === true;
     return s;
   }
   async twoFactorStatus(): Promise<TwoFactorStatus> {
@@ -893,7 +896,12 @@ export class Api {
     await this.call("POST", `/api/agents/${Api.id(agentId)}/browser/type`, { text, submit });
   }
   /** Same-origin paths for the screenshot fallback and the live view's WebSocket; the id is checked like every other path. */
-  static browserScreenshotPath(agentId: string, n: number): string { return `/api/agents/${Api.id(agentId)}/browser/screenshot?n=${Math.max(0, Math.floor(n))}`; }
+  static browserScreenshotPath(agentId: string, n: number, width?: 320 | 480 | 960): string { return `/api/agents/${Api.id(agentId)}/browser/screenshot?n=${Math.max(0, Math.floor(n))}${width ? `&w=${width}` : ""}`; }
+  /** The smallest server thumbnail that fills `cssPx` on this screen (bundle ruling); 960 at most, the full PNG never needed here. */
+  static thumbWidth(cssPx: number, dpr = 1): 320 | 480 | 960 {
+    const need = Math.max(0, cssPx) * Math.max(1, dpr);
+    return need <= 320 ? 320 : need <= 480 ? 480 : 960;
+  }
   static browserLivePath(agentId: string): string { return `/api/agents/${Api.id(agentId)}/browser/live`; }
 
   async restartAgent(agentId: string): Promise<void> {
