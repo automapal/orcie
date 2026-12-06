@@ -6,6 +6,7 @@ import { callDetail } from "./toolText";
 import { SignedOutError, type Api } from "./api";
 import type { ActivityEntry } from "./contract";
 import { ago } from "./relativeTime";
+import { CallDetail } from "./CallDetail";
 
 const PAGE = 100;
 
@@ -104,6 +105,7 @@ export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpen
                 {callDetail(e.tool, e.summary) ? <small>{callDetail(e.tool, e.summary)}</small> : null}
               </span>
               <span className={`activity-state ${st}`} data-testid="activity-state">{stateWords(st, e.reason)}{took ? ` · ${took}` : ""}</span>
+              <CallDetail id={e.id} tool={e.tool} hasDetail={e.hasDetail} tainted={e.tainted} onSignedOut={onSignedOut} />
             </li>
           );
         })}

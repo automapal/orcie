@@ -42,4 +42,20 @@ test("tool calls show on the audit page's Tool calls tab", async ({ page }) => {
   await expect(reply.getByTestId("tool-call").first()).toContainText("remember");
   await expect(reply).not.toContainText(`secret note ${tag}`);
   await page.screenshot({ path: test.info().outputPath("calls-1280.png") });
+
+  // D77: a finished call's input and output open on demand, as plain text with the not-checked label; also at 390.
+  const remind = reply.getByTestId("tool-call").filter({ hasText: "remind_me" });
+  await remind.getByTestId("call-detail-toggle").click();
+  const box = remind.getByTestId("call-detail");
+  await expect(box.getByTestId("call-input")).toContainText(`look again ${tag}`);
+  await expect(box.getByTestId("call-detail-trust")).toContainText("hasn't checked it");
+  await expect(box.getByTestId("call-output")).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await remind.scrollIntoViewIfNeeded();
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(wide, "no sideways scroll with a call's detail open at 390").toBeLessThanOrEqual(0);
+  const tap = await remind.getByTestId("call-detail-toggle").boundingBox();
+  expect(tap!.height, "the toggle is a 44 px tap target on a phone").toBeGreaterThanOrEqual(44);
+  await page.screenshot({ path: test.info().outputPath("call-detail-390.png") });
+  await page.setViewportSize({ width: 1280, height: 800 });
 });

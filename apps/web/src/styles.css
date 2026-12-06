@@ -1321,3 +1321,20 @@ select:disabled { opacity: .55; cursor: default; }
   .activity .elapsed, .activity .count { margin-left: 18px; }
   .activity .elapsed + .count { margin-left: 0; }
 }
+/* D77: a tool call's input and output, plain text only. */
+.call-detail-wrap { margin-top: 4px; }
+.call-toggle { font-size: 12px; }
+.call-detail-wrap, .call-detail-body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+.call-detail-body { margin: 6px 0 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); font-size: 12px; min-width: 0; }
+.call-trust { margin: 0 0 6px; font-size: 12px; }
+.call-trust.warn { color: var(--bad, #d64545); font-weight: 600; }
+.call-tool { margin: 0 0 4px; }
+.call-block-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.call-copy { font-size: 12px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); cursor: pointer; }
+.call-pre { margin: 4px 0; padding: 6px 8px; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; background: color-mix(in srgb, var(--fg) 5%, var(--bg)); border-radius: 6px; }
+.call-divider { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
+.call-cut { margin: 2px 0 0; font-size: 11px; }
+@media (max-width: 700px) {
+  .call-toggle, .call-more, .call-copy { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
+}
+.post-call .call-detail-wrap { grid-column: 1 / -1; }

@@ -6,6 +6,7 @@ import { callDetail } from "./toolText";
 import { callState, duration, stateWords } from "./ActivityFeed";
 import { Icon } from "./Icons";
 import { turnSpan } from "./elapsed";
+import { CallDetail } from "./CallDetail";
 
 /** Calls grouped by the reply they led to, oldest first within a reply. */
 export function groupByReply(entries: readonly ActivityEntry[]): ReadonlyMap<number, readonly ActivityEntry[]> {
@@ -38,6 +39,7 @@ export function ToolCalls({ calls }: { calls: readonly ActivityEntry[] }) {
               <b className="post-call-tool">{c.tool}</b>
               {callDetail(c.tool, c.summary) ? <code className="post-call-summary">{callDetail(c.tool, c.summary)}</code> : null}
               <span className="post-call-state">{stateWords(st, c.reason)}{took ? ` · ${took}` : ""}</span>
+              <CallDetail id={c.id} tool={c.tool} hasDetail={c.hasDetail} tainted={c.tainted} />
             </li>
           );
         })}

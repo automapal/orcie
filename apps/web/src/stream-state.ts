@@ -42,6 +42,9 @@ export interface ActivityCall {
   readonly done: boolean; readonly ok?: boolean;
   /** When this page saw the call start (its own clock), so a live "running for" isn't thrown off by a server clock that differs. */
   readonly seenAt?: number;
+  /** D77: the owner can fetch this call's input and output; the turn had read untrusted content by then. */
+  readonly hasDetail?: boolean;
+  readonly tainted?: boolean;
   /** When the call ended, from the update event; absent while it runs. */
   readonly endedAt?: string;
   /** The server's fixed end code for a failed call (#76), shown only through the page's own words. */
@@ -118,10 +121,11 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
       const calls = state.activity[ev.conversationId]?.[ev.agentId] ?? [];
       if ("item" in ev) {
         if (calls.some((c) => c.id === ev.item.id)) return base;
-        const next = [...calls, { id: ev.item.id, tool: ev.item.tool, summary: ev.item.summary, startedAt: ev.item.startedAt, seenAt: Date.now(), done: false }].slice(-MAX_CALLS);
+        const next = [...calls, { id: ev.item.id, tool: ev.item.tool, summary: ev.item.summary, startedAt: ev.item.startedAt, seenAt: Date.now(), done: false,
+          ...(ev.item.hasDetail === true ? { hasDetail: true } : {}), ...(ev.item.tainted === true ? { tainted: true } : {}) }].slice(-MAX_CALLS);
         return { ...base, activity: setCalls(state, ev.conversationId, ev.agentId, next) };
       }
-      const next = calls.map((c) => (c.id === ev.update.id ? { ...c, done: true, ok: ev.update.ok, ...(typeof ev.update.endedAt === "string" ? { endedAt: ev.update.endedAt } : {}), ...endReason(ev.update.ok, (ev.update as { reason?: unknown }).reason) } : c));
+      const next = calls.map((c) => (c.id === ev.update.id ? { ...c, done: true, ok: ev.update.ok, ...(typeof ev.update.endedAt === "string" ? { endedAt: ev.update.endedAt } : {}), ...(ev.update.tainted === true ? { tainted: true } : {}), ...endReason(ev.update.ok, (ev.update as { reason?: unknown }).reason) } : c));
       return { ...base, activity: setCalls(state, ev.conversationId, ev.agentId, next) };
     }
     case "pause":

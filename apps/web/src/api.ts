@@ -243,9 +243,32 @@ export function normalizeActivity(v: unknown): ActivityEntry[] {
     const ended = ISO(r["endedAt"]) ? r["endedAt"] as string : undefined;
     out.push({ id, agentId, conversationId, tool: tool.slice(0, 60), summary: typeof r["summary"] === "string" ? r["summary"].slice(0, 300) : "", startedAt,
       ...(ended ? { endedAt: ended, ok: r["ok"] === true, ...endReason(r["ok"], r["reason"]) } : {}),
-      ...(typeof r["replySeq"] === "number" && isValidSeq(r["replySeq"]) ? { replySeq: r["replySeq"] } : {}) });
+      ...(typeof r["replySeq"] === "number" && isValidSeq(r["replySeq"]) ? { replySeq: r["replySeq"] } : {}),
+      ...(r["hasDetail"] === true ? { hasDetail: true } : {}), ...(r["tainted"] === true ? { tainted: true } : {}) });
   }
   return out;
+}
+
+/** One tool call's input and output (D77), as the page may show them: plain text with terminal colour codes and other control
+ * characters removed (newlines and tabs kept), at most a little over the server's 16 KB cap, sizes as non-negative integers. */
+export interface ActivityDetail {
+  readonly input: string | null; readonly inputBytes: number; readonly inputTruncated: boolean;
+  readonly output: string | null; readonly outputBytes: number; readonly outputTruncated: boolean;
+  readonly withheld: boolean;
+}
+const DETAIL_MAX_CHARS = 20_000;
+/** Plain text for a <pre>: ANSI escape sequences and control characters other than newline and tab removed. */
+export function plainText(s: string): string {
+  return s.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "").replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)?/g, "")
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, "");
+}
+export function normalizeActivityDetail(v: unknown): ActivityDetail | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const r = v as Record<string, unknown>;
+  const text = (x: unknown) => (typeof x === "string" ? plainText(x).slice(0, DETAIL_MAX_CHARS) : null);
+  const size = (x: unknown) => (typeof x === "number" && Number.isSafeInteger(x) && x >= 0 ? x : 0);
+  return { input: text(r["input"]), inputBytes: size(r["inputBytes"]), inputTruncated: r["inputTruncated"] === true,
+    output: text(r["output"]), outputBytes: size(r["outputBytes"]), outputTruncated: r["outputTruncated"] === true, withheld: r["withheld"] === true };
 }
 
 /** Reminders as the page may trust them (U7): valid ids, a known state, real times, the note as text. */
@@ -743,6 +766,13 @@ export class Api {
     const qs = p.toString();
     const r = await this.call<{ entries?: unknown }>("GET", `/api/activity${qs ? `?${qs}` : ""}`);
     return normalizeActivity(r?.entries);
+  }
+  /** Owner only (D77): one tool call's redacted input and output, by feed id or live call id. Undefined when there is none (404). */
+  async activityDetail(id: number | string): Promise<ActivityDetail | undefined> {
+    const ok = typeof id === "number" ? Number.isSafeInteger(id) && id > 0 : isValidId(id);
+    if (!ok) throw new Error("invalid id");
+    try { return normalizeActivityDetail(await this.call("GET", `/api/activity/${encodeURIComponent(String(id))}/detail`)); }
+    catch (e) { if (e instanceof ApiError && e.status === 404) return undefined; throw e; }
   }
   /** Owner only (U8): whether everything is paused. */
   /** C0: whether this Orcie can connect to the Automapal cloud, and how far it is. The approve address is https only. */

@@ -77,19 +77,22 @@ describe("session features", () => {
     window.history.pushState({}, "", "/c/dm-echo");
     const api = fakeApi({ requests: false, files: false, browser: true });
     render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} twoFactor={{ enrolled: true }} />);
-    const btn = await screen.findByTestId("browser-open");
+    // The whole App renders here and the panel starts its live view (noVNC); with all 64 files running at once that took just
+    // over the 5 s default once, so each wait gets the test's own budget instead of failing on load.
+    const long = { timeout: 12_000 };
+    const btn = await screen.findByTestId("browser-open", {}, long);
     expect(btn).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByTestId("browser-panel")).toBeNull();
     const ev = (id: number, session: number) => FakeES.last.emit({ id, type: "browser", agentId: "a_echo", state: { active: true, holder: "agent", since: "2026-12-05T10:00:00.000Z", helpPending: false, session } });
     ev(1, 1);
-    expect(await screen.findByTestId("browser-panel")).toBeTruthy();
+    expect(await screen.findByTestId("browser-panel", {}, long)).toBeTruthy();
     expect(screen.getByTestId("browser-open")).toHaveAttribute("aria-pressed", "true");
     screen.getByTestId("browser-close").click();
-    await waitFor(() => expect(screen.queryByTestId("browser-panel")).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId("browser-panel")).toBeNull(), long);
     ev(2, 1); // same session: the owner closed it, so it stays closed
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByTestId("browser-panel")).toBeNull();
     ev(3, 2); // a new browsing session opens it again
-    expect(await screen.findByTestId("browser-panel")).toBeTruthy();
-  });
+    expect(await screen.findByTestId("browser-panel", {}, long)).toBeTruthy();
+  }, 40_000);
 });

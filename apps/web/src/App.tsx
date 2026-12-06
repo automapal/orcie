@@ -5,6 +5,7 @@ import { pageIsStale, WEB_COMMIT } from "./version";
 import { agentRole, formatResources, resourcesOf } from "./agentInfo";
 import { ChatHeader } from "./ChatHeader";
 import { ActivityRow } from "./ActivityRow";
+import { DetailLoader } from "./CallDetail";
 import { pageTitle, workingByStatus, workingPlaces, type StatusAgent } from "./status";
 import { MessageBox } from "./MessageBox";
 import { PeoplePage } from "./PeoplePage";
@@ -432,6 +433,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   const workingAgents = workingNow.map((id) => ({
     agentId: id, name: agentsLive.find((a) => a.id === id)?.name ?? id, calls: (selectedId ? state.activity[selectedId]?.[id] : undefined) ?? [],
   }));
+  // D77: tool-call input and output, owner only; the loader is stable so the calls' buttons don't re-render for it.
+  const detailLoader = useMemo(() => (isOwner ? (id: number | string) => api.activityDetail(id) : undefined), [api, isOwner]);
   async function stopWorking() {
     const ids = selected?.kind === "owner-dm" && openAgent ? [openAgent.id] : workingHere;
     if (ids.length === 0) return;
@@ -826,6 +829,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
     setLocation({ kind: "twofa" });
   } : undefined;
   return (
+    <DetailLoader.Provider value={detailLoader}>
     <MentionNames.Provider value={mentionAll}>
     <div className={`app${selected || page !== undefined || panel !== "none" || (homeOnPhone && location.kind === "home") || location.kind === "twofa" || passwordsOpen || orgOpen || auditOpen || remindersOpen || tasksOpen || needsOpen ? " has-selection" : ""}`}>
       <Sidebar agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen}
@@ -971,5 +975,6 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
       {switchOpen ? <QuickSwitcher items={switchItems} onClose={() => setSwitchOpen(false)} searchMessages={searchOk ? searchMessages : undefined} /> : null}
     </div>
     </MentionNames.Provider>
+    </DetailLoader.Provider>
   );
 }

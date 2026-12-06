@@ -2,6 +2,7 @@ import { StatusDot } from "./Avatar";
 import { callDetail } from "./toolText";
 import { duration, failedWords } from "./ActivityFeed";
 import { clock, span, turnSpan, useNow } from "./elapsed";
+import { CallDetail } from "./CallDetail";
 import type { ActivityCall } from "./stream-state";
 
 export interface WorkingAgent { readonly agentId: string; readonly name: string; readonly calls: readonly ActivityCall[] }
@@ -62,6 +63,7 @@ export function ActivityRow({ working, tickMs = 1000 }: { working: readonly Work
                     <li key={c.id} data-testid="activity-call" className={c.done ? (c.ok === false ? "failed" : "done") : "running"}>
                       <code>{c.tool}</code>{callDetail(c.tool, c.summary) ? <span className="call-detail"> {callDetail(c.tool, c.summary)}</span> : null}
                       {c.done ? (c.ok === false ? ` · ${failedWords(c.reason)}` : " · done") : ` · ${runningFor(c, now)}`}{took ? ` · ${took}` : ""}
+                      {c.done ? <CallDetail id={c.id} tool={c.tool} hasDetail={c.hasDetail} tainted={c.tainted} /> : null}
                     </li>
                   );
                 })}
