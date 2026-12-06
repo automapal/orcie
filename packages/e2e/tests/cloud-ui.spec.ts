@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { ownServer } from "./own-server";
+import { NAME_DOMAIN } from "@orcie/contract";
 
 // C0 on the page (Settings → Automapal cloud): the owner, with two-step passed, connects this Orcie. The test login runs the
 // cloud in process and approves at once, so everything after the button is the real client: the approve link (https only),
@@ -24,7 +25,7 @@ test.describe("Settings: connect to the Automapal cloud", () => {
         await expect(page.getByTestId("cloud-connect")).toBeDisabled();
         await page.getByTestId("cloud-connect-name").fill("QA-Cloud");
         await expect(page.getByTestId("cloud-connect-name")).toHaveValue("qa-cloud");
-        await expect(page.getByTestId("cloud-connect-name-hint")).toContainText("https://qa-cloud.orcie.automapal.com");
+        await expect(page.getByTestId("cloud-connect-name-hint")).toContainText(`https://qa-cloud.${NAME_DOMAIN}`);
         await page.getByTestId("cloud-connect").click();
         const approve = page.getByTestId("cloud-approve");
         await expect(approve.or(page.getByTestId("cloud-connected"))).toBeVisible();

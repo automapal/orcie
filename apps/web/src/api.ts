@@ -76,8 +76,11 @@ export function cloudUrl(v: unknown): string | undefined {
   const u = safeHttpsUrl(v);
   return u && CLOUD_HOSTS.includes(new URL(u).host) ? u : undefined;
 }
-/** The cloud, and the in-process test cloud's host (`.invalid` never resolves, so it can't lead anywhere real). */
-const CLOUD_HOSTS: readonly string[] = [NAME_DOMAIN, "cloud.test.invalid"];
+/**
+ * The cloud's own host (its approve pages), and the in-process test cloud's (`.invalid` never resolves). Not NAME_DOMAIN: the
+ * instances' names live under user.orcie.automapal.com (owner, 2026-12-06), the cloud stays at orcie.automapal.com.
+ */
+const CLOUD_HOSTS: readonly string[] = ["orcie.automapal.com", "cloud.test.invalid"];
 
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */

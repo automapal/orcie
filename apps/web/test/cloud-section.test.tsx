@@ -4,12 +4,15 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest";
 import { CloudSection } from "../src/CloudSection";
 import { ApiError, safeHttpsUrl, type CloudStatus } from "../src/api";
+import { NAME_DOMAIN } from "../src/contract";
 
 const APPROVE = "https://orcie.automapal.com/approve/r1";
 function fake(states: CloudStatus[], register: (name?: string) => Promise<string> = async () => APPROVE, claim: (name: string) => Promise<string | undefined> = async () => NAME_APPROVE) {
   let i = 0;
   return { cloudStatus: vi.fn(async () => states[Math.min(i++, states.length - 1)]!), cloudRegister: vi.fn(register), cloudClaimName: vi.fn(claim) };
 }
+/** The address follows the contract's suffix (user.orcie.automapal.com once backend's change lands), never a hard-coded host. */
+const ADDR = `https://ann.${NAME_DOMAIN}`;
 const NAME_APPROVE = "https://orcie.automapal.com/approve/n1";
 /** C1: Connect is off until a name is typed that passes the early check. */
 async function typeName(name = "ann", id = "cloud-connect-name") { fireEvent.change(await screen.findByTestId(id), { target: { value: name } }); }
@@ -71,7 +74,7 @@ describe("Settings: Automapal cloud", () => {
     await typeName("admin");
     expect(screen.getByTestId("cloud-connect-name-hint")).toHaveTextContent("That name is reserved");
     await typeName("Ann-Lab");
-    expect(screen.getByTestId("cloud-connect-name-hint")).toHaveTextContent("Your address will be https://ann-lab.orcie.automapal.com");
+    expect(screen.getByTestId("cloud-connect-name-hint")).toHaveTextContent(`Your address will be https://ann-lab.${NAME_DOMAIN}`);
     fireEvent.click(screen.getByTestId("cloud-connect"));
     await waitFor(() => expect(api.cloudRegister).toHaveBeenCalledWith("ann-lab"));
     expect(await screen.findByTestId("cloud-waiting")).toHaveTextContent("The name ann-lab is claimed right after");
@@ -82,8 +85,8 @@ describe("Settings: Automapal cloud", () => {
     const api = fake([
       { ...base, nameState: "none", tunnel: "off" },
       { ...base, nameState: "pending", pendingName: "ann", nameApproveUrl: NAME_APPROVE, tunnel: "off" },
-      { ...base, nameState: "active", name: "ann", address: "https://ann.orcie.automapal.com", tunnel: "connecting" },
-      { ...base, nameState: "active", name: "ann", address: "https://ann.orcie.automapal.com", tunnel: "on" },
+      { ...base, nameState: "active", name: "ann", address: ADDR, tunnel: "connecting" },
+      { ...base, nameState: "active", name: "ann", address: ADDR, tunnel: "on" },
     ]);
     const write = vi.fn(async () => undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText: write }, configurable: true });
@@ -93,11 +96,11 @@ describe("Settings: Automapal cloud", () => {
     await waitFor(() => expect(api.cloudClaimName).toHaveBeenCalledWith("ann"));
     expect(await screen.findByTestId("cloud-name-approve")).toHaveAttribute("href", NAME_APPROVE);
     const link = await screen.findByTestId("cloud-address");
-    expect(link).toHaveAttribute("href", "https://ann.orcie.automapal.com");
+    expect(link).toHaveAttribute("href", ADDR);
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
     await waitFor(() => expect(screen.getByTestId("cloud-tunnel")).toHaveTextContent("Reachable at this address from anywhere."));
     fireEvent.click(screen.getByTestId("cloud-address-copy"));
-    await waitFor(() => expect(write).toHaveBeenCalledWith("https://ann.orcie.automapal.com"));
+    await waitFor(() => expect(write).toHaveBeenCalledWith(ADDR));
     expect(await screen.findByText("Copied")).toBeInTheDocument();
   });
 
@@ -120,7 +123,7 @@ describe("Settings: Automapal cloud", () => {
       (a as unknown as { call: () => Promise<unknown> }).call = async () => ({ offered: true, registered: true, ...o });
       return a.cloudStatus();
     };
-    expect((await answer({ nameState: "active", name: "ann", address: "https://ann.orcie.automapal.com" })).address).toBe("https://ann.orcie.automapal.com");
+    expect((await answer({ nameState: "active", name: "ann", address: ADDR })).address).toBe(ADDR);
     expect((await answer({ nameState: "active", name: "ann", address: "https://evil.example" })).address).toBeUndefined();
     expect((await answer({ nameState: "active", name: "<b>x</b>", address: "https://x" })).name).toBeUndefined();
     expect((await answer({ nameState: "weird", nameApproveUrl: "javascript:alert(1)" })).nameApproveUrl).toBeUndefined();
@@ -129,13 +132,13 @@ describe("Settings: Automapal cloud", () => {
   it("approve links only ever point at the Automapal cloud's own host", async () => {
     const { cloudUrl } = await import("../src/api");
     expect(cloudUrl(APPROVE)).toBe(APPROVE);
-    for (const bad of ["https://orcie.automapal.com.evil.example/approve", "https://evil.example/approve", "https://ann.orcie.automapal.com/approve", "http://orcie.automapal.com/approve"]) expect(cloudUrl(bad)).toBeUndefined();
+    for (const bad of ["https://orcie.automapal.com.evil.example/approve", "https://evil.example/approve", `https://ann.${NAME_DOMAIN}/approve`, "http://orcie.automapal.com/approve"]) expect(cloudUrl(bad)).toBeUndefined();
   });
 
   it("a tunnel that doesn't come up is asked about every 3 s for a minute, then every 30 s", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     try {
-      const api = fake([{ offered: true, registered: true, signInReady: true, nameState: "active", name: "ann", address: "https://ann.orcie.automapal.com", tunnel: "off" }]);
+      const api = fake([{ offered: true, registered: true, signInReady: true, nameState: "active", name: "ann", address: ADDR, tunnel: "off" }]);
       render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={3000} />);
       for (let i = 0; i < 5; i++) await act(async () => { await Promise.resolve(); });
       const at = (ms: number) => act(async () => { vi.advanceTimersByTime(ms); for (let i = 0; i < 5; i++) await Promise.resolve(); });
