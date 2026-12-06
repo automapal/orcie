@@ -8,7 +8,7 @@ fails=0
 g() { git -C "$t/r" -c user.name=t -c user.email=t@t "$@"; }
 fresh() { rm -rf "$t/r"; git init -q -b main "$t/r"; printf 'start\n' > "$t/r/a.txt"; g add -A; g commit -qm start; base=$(g rev-parse HEAD); }
 case_() { # case_ <0|1> <name> <path> <printf format for the file's content>
-  local want="$1" name="$2" path="$3"; fresh; mkdir -p "$t/r/$(dirname "$path")"; printf "$4" > "$t/r/$path"; g add -A; g commit -qm change
+  local want="$1" name="$2" path="$3"; fresh; mkdir -p "$t/r/$(dirname "$path")"; printf "$4" > "$t/r/$path"; g add -A; g commit -qm change -m "Agent: t"
   (cd "$t/r" && "$chk" "$base" HEAD >/dev/null 2>&1); local got=$?; [ "$got" -ne 0 ] && got=1
   [ "$got" = "$want" ] || { echo "check-content test FAILED: $name (want $want, got $got)"; fails=1; }
 }
@@ -21,5 +21,14 @@ case_ 1 "a BOM (U+FEFF)" src/e.ts '\xef\xbb\xbfexport {};\n'
 case_ 0 "the same characters as \\\\u escapes" src/f.ts 'const re = /[\\\\u200b-\\\\u200f\\\\u202a-\\\\u202e\\\\u2066-\\\\u2069\\\\ufeff]/g;\n'
 case_ 0 "visible non-ASCII text (em dash, accents, CJK, emoji)" src/g.ts '// a \xe2\x80\x94 caf\xc3\xa9 \xe6\x97\xa5\xe6\x9c\xac \xf0\x9f\xa4\x96\n'
 case_ 0 "a binary file holding the same bytes" img/h.bin '\x00\x01\xe2\x80\xae\x00'
-[ "$fails" = 0 ] && echo "check-content tests passed (9)"
+agentcase() { # agentcase <0|1> <name> <author> <commit message>
+  local want="$1" name="$2"; fresh; printf 'x\n' > "$t/r/b.txt"; g add -A
+  git -C "$t/r" -c user.name="$3" -c user.email=t@t commit -qm "$4"
+  (cd "$t/r" && "$chk" "$base" HEAD >/dev/null 2>&1); local got=$?; [ "$got" -ne 0 ] && got=1
+  [ "$got" = "$want" ] || { echo "check-content test FAILED: $name (want $want, got $got)"; fails=1; }
+}
+agentcase 1 "a commit naming no agent" "automapal-dev" "change"
+agentcase 0 "a commit with an Agent trailer" "automapal inc" "$(printf 'change\n\nAgent: automapal-lead')"
+agentcase 0 "an orcie agent's commit" "orcie-backend-dev (orcie agent)" "change"
+[ "$fails" = 0 ] && echo "check-content tests passed (12)"
 exit $fails

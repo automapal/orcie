@@ -5,6 +5,7 @@ These apply to every commit to github.com/automapal/orcie, whoever or whatever m
 1. **Identity and sign-off.** Commit as the company with a sign-off:
    `git -c user.name="automapal inc" -c user.email=automapal.dev@gmail.com commit -s`.
    End the message with `Agent: <your name>` (agents) so we can see who wrote it.
+   `tools/check-content.sh` refuses a non-merge commit with no `Agent:` line (an orcie agent's own author name also counts).
 2. **Work on a branch,** then merge `origin/main` into it. Never rebase or force-push a shared branch.
 3. **Full CI before main.** Run `ORCIE_CI_E2E=1 bash tools/local-ci.sh` on the exact commit you push and keep its
    `local CI passed <sha> (with e2e)` line. A failing test is never "just a timeout": rerun it once alone; if it still
