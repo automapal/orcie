@@ -218,3 +218,121 @@ describe("C1 on the instance", () => {
     expect([r.status, ((await r.json()) as { code: string }).code]).toEqual([403, "2fa_required"]);
   });
 });
+
+describe("Disconnect (DELETE /api/cloud)", () => {
+  const disconnect = (o: Awaited<ReturnType<typeof owner>>, init: { csrf?: boolean; cookie?: string } = {}) =>
+    fetch(`${srv!.url}/api/cloud`, { method: "DELETE", headers: { cookie: init.cookie ?? o.cookie, ...(init.csrf === false ? {} : { "x-csrf-token": o.csrf }) } });
+  const live = async () => {
+    await boot();
+    const o = await owner();
+    await claim(o, "ann");
+    await until(async () => (await cloudState(o.cookie))["tunnel"] === "ready");
+    return o;
+  };
+
+  it("closes the tunnel, ends public sign-ins only, clears the registration and name, and the cloud deletes the instance", async () => {
+    const o = await live();
+    const pub = await publicSignIn("ann", o.secret);
+    expect((await via("ann", "GET", "/api/session", { cookie: pub })).status).toBe(200);
+    const r = await disconnect(o);
+    expect([r.status, await r.json()]).toEqual([200, { disconnected: true, cloud: "deleted" }]);
+    // 1. the tunnel is closed and doesn't come back
+    await until(() => relay!.tunnels().length === 0);
+    await new Promise((ok) => setTimeout(ok, 1500));
+    expect(relay!.tunnels()).toEqual([]);
+    // 2. no registration, no name
+    expect(await cloudState(o.cookie)).toMatchObject({ registered: false, nameState: "none", tunnel: "off", signInReady: false });
+    // 3. the public sign-in is gone, the local one stays
+    expect((await via("ann", "GET", "/api/session", { cookie: pub })).status).not.toBe(200);
+    expect((await fetch(`${srv!.url}/api/session`, { headers: { cookie: o.cookie } })).status).toBe(200);
+    // 4. the cloud holds no instance and no name; the public address is unknown
+    expect(srv!.testCloudNames!.lookup("ann")).toBeUndefined();
+    await until(async () => (await via("ann", "GET", "/api/session")).status === 404);
+    expect(audits()).toEqual(expect.arrayContaining(["cloud.disconnect", "cloud.disconnect_confirmed"]));
+  });
+
+  it("an old cloud sign-in token is refused afterwards", async () => {
+    const o = await live();
+    const start = await fetch(`${srv!.url}/api/auth/google/start`, { redirect: "manual" });
+    const state = new URL(start.headers.get("location")!, "https://x.invalid").searchParams.get("state")!;
+    const pre = (start.headers.getSetCookie().find((c) => c.startsWith("orcie_pre=")) ?? "").split(";")[0]!;
+    const a = await fetch(`${srv!.url}/api/test/cloud/authorize?${new URLSearchParams({ state, sub: "pairwise-ada", email: "ada@example.com" })}`, { headers: { authorization: `Bearer ${token()}` } });
+    const callback = ((await a.json()) as { callback: string }).callback;
+    expect((await disconnect(o)).status).toBe(200);
+    const r = await fetch(srv!.url + callback, { redirect: "manual", headers: { cookie: pre } });
+    expect(r.headers.get("location")).toContain("signin=failed");
+    expect(r.headers.getSetCookie().some((c) => c.startsWith("sid="))).toBe(false);
+  });
+
+  it("refuses without two-step sign-in, without the CSRF token, and when not connected", async () => {
+    await boot();
+    const l = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token()}` }, body: JSON.stringify({ as: "owner" }) });
+    const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0]!;
+    const csrf = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
+    const noTwo = await fetch(`${srv!.url}/api/cloud`, { method: "DELETE", headers: { cookie, "x-csrf-token": csrf } });
+    expect([noTwo.status, ((await noTwo.json()) as { code: string }).code]).toEqual([403, "2fa_required"]);
+    const o = await owner();
+    expect((await disconnect(o, { csrf: false })).status).toBe(403);
+    expect((await disconnect(o, { cookie: "" })).status).toBe(401);
+    expect((await disconnect(o)).status).toBe(200); // registered, no name: still fine
+    const again = await disconnect(o);
+    expect([again.status, ((await again.json()) as { code: string }).code]).toEqual([409, "not_registered"]);
+  });
+
+  it("the cloud being down doesn't undo steps 1 to 3; the delete is retried until it goes through, and Connect waits for it", async () => {
+    const o = await live();
+    srv!.testCloudNames!.failDelete(true);
+    const r = await disconnect(o);
+    expect([r.status, await r.json()]).toEqual([200, { disconnected: true, cloud: "pending", reason: "cloud_unreachable" }]);
+    await until(() => relay!.tunnels().length === 0);
+    expect(await cloudState(o.cookie)).toMatchObject({ registered: false, tunnel: "off" });
+    expect(openSqliteCloud(dir).pendingDelete()).toBe("inst_test");
+    // Connect refuses while the cloud hasn't confirmed: a late retry could delete the new registration.
+    const reg = await fetch(`${srv!.url}/api/cloud/register`, { method: "POST", headers: o.h(), body: "{}" });
+    expect([reg.status, ((await reg.json()) as { code: string }).code]).toEqual([409, "disconnect_pending"]);
+    // The cloud comes back: Connect finishes the delete first, then registers.
+    srv!.testCloudNames!.failDelete(false);
+    const reg2 = await fetch(`${srv!.url}/api/cloud/register`, { method: "POST", headers: o.h(), body: "{}" });
+    expect(reg2.status).not.toBe(409);
+    expect(openSqliteCloud(dir).pendingDelete()).toBeUndefined();
+  });
+
+  it("an older cloud without the delete route (a plain 404) stays pending with the reason; Disconnect never says deleted", async () => {
+    const o = await live();
+    srv!.testCloudNames!.oldCloud(true);
+    const r = await disconnect(o);
+    expect([r.status, await r.json()]).toEqual([200, { disconnected: true, cloud: "pending", reason: "cloud_not_updated" }]);
+    expect(await cloudState(o.cookie)).toMatchObject({ registered: false, disconnectPending: true, disconnectReason: "cloud_not_updated" });
+    expect(openSqliteCloud(dir).pendingDelete()).toBe("inst_test");
+    expect(srv!.testCloudNames!.lookup("ann")).toBeDefined(); // the cloud still has it: nothing was deleted
+    srv!.testCloudNames!.oldCloud(false);
+    const reg = await fetch(`${srv!.url}/api/cloud/register`, { method: "POST", headers: o.h(), body: "{}" });
+    expect(reg.status).not.toBe(409); // the retry reaches the new cloud first, then Connect goes on
+    expect(openSqliteCloud(dir).pendingDelete()).toBeUndefined();
+  });
+
+  it("a delete the cloud never confirmed goes on after a restart", async () => {
+    const o = await live();
+    srv!.testCloudNames!.failDelete(true);
+    expect(((await (await disconnect(o)).json()) as { cloud: string }).cloud).toBe("pending");
+    await srv!.stop(); srv = undefined;
+    expect(openSqliteCloud(dir).pendingDelete()).toBe("inst_test");
+    await boot(true);
+    const cs = openSqliteCloud(dir);
+    expect(cs.registration()).toBeUndefined();
+    expect(cs.pendingDelete()).toBe("inst_test"); // still waiting; the timer retries in the background
+    cs.close();
+  });
+
+  it("the same key registers and claims a name again afterwards", async () => {
+    const o = await live();
+    const pub = await publicSignIn("ann", o.secret);
+    expect((await disconnect(o)).status).toBe(200);
+    expect((await fetch(`${srv!.url}/api/test/cloud/register`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).status).toBe(200);
+    expect((await claim(o, "ann")).status).toBe(200);
+    await until(async () => (await cloudState(o.cookie))["tunnel"] === "ready");
+    // The same name is back, yet the public sign-in from before is gone for good (its row was deleted, not just unmatched); the local one stays.
+    expect((await via("ann", "GET", "/api/session", { cookie: pub })).status).not.toBe(200);
+    expect((await fetch(`${srv!.url}/api/session`, { headers: { cookie: o.cookie } })).status).toBe(200);
+  });
+});

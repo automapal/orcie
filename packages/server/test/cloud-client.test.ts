@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CLOUD_ROOT_PUBLIC, createCloudSignIn, pinnedCloudRoot, SIGN_EXCHANGE, SIGN_REGISTER } from "../src/adapters/cloud-client.js";
+import { CLOUD_ROOT_PUBLIC, createCloudSignIn, pinnedCloudRoot, SIGN_DELETE, SIGN_EXCHANGE, SIGN_REGISTER } from "../src/adapters/cloud-client.js";
 import { openSqliteCloud } from "../src/adapters/sqlite-cloud.js";
 import { createTestCloud } from "../src/adapters/test-cloud.js";
 
@@ -216,5 +216,38 @@ describe("registration (C0 endpoints)", () => {
     expect(await r.finish()).toBe("refused");
     expect(w.store.registration()).toBeUndefined();
     w.store.close();
+  });
+});
+
+describe("deregister (Disconnect's signed delete)", () => {
+  const ask = async (answer: () => Response | Promise<Response> | never) => {
+    dir = mkdtempSync(join(tmpdir(), "orcie-cloud-"));
+    const cloud = createTestCloud(() => T0), inst = generateKeyPairSync("ed25519");
+    const sent: Array<{ url: string; sig: string; body: string }> = [];
+    const fetchFn = (async (url: string, init: RequestInit) => {
+      sent.push({ url, sig: (init.headers as Record<string, string>)["orcie-instance-signature"] ?? "", body: String(init.body) });
+      return answer();
+    }) as unknown as typeof fetch;
+    const client = createCloudSignIn({ store: openSqliteCloud(dir), root: cloud.rootPublic, instanceKey: inst.privateKey, instancePublic: inst.publicKey.export({ type: "spki", format: "der" }).subarray(12), nowS: () => T0, nowMs: () => T0 * 1000, fetch: fetchFn, base: "https://cloud.test" });
+    return { result: await client.deregister("inst_abc"), sent, inst };
+  };
+  it("signs the raw body over its own label, so a claim signature is never a delete", async () => {
+    const { result, sent, inst } = await ask(() => Response.json({ deleted: true }));
+    expect(result).toEqual({ result: "deleted" });
+    expect(sent[0]!.url).toBe("https://cloud.test/api/v1/instances/delete");
+    expect(JSON.parse(sent[0]!.body)).toMatchObject({ instance_id: "inst_abc", iat: T0 });
+    expect(verify(null, Buffer.from(SIGN_DELETE + sent[0]!.body), inst.publicKey, Buffer.from(sent[0]!.sig, "base64url"))).toBe(true);
+    expect(verify(null, Buffer.from("orcie-c1-claim\n" + sent[0]!.body), inst.publicKey, Buffer.from(sent[0]!.sig, "base64url"))).toBe(false);
+  });
+  it("counts only the cloud's own unknown_instance as nothing left to delete; a plain 404 from an older cloud is a retry", async () => {
+    expect((await ask(() => Response.json({ error: "unknown_instance" }, { status: 404 }))).result).toEqual({ result: "unknown" });
+    expect((await ask(() => Response.json({ error: "not_found" }, { status: 404 }))).result).toEqual({ result: "retry", reason: "cloud_not_updated" });
+    expect((await ask(() => new Response("", { status: 404 }))).result).toEqual({ result: "retry", reason: "cloud_not_updated" });
+  });
+  it("says why it will retry: unreachable, a clock more than 5 minutes off, or a refusal", async () => {
+    expect((await ask(() => { throw new Error("offline"); })).result).toEqual({ result: "retry", reason: "cloud_unreachable" });
+    expect((await ask(() => new Response("", { status: 503 }))).result).toEqual({ result: "retry", reason: "cloud_unreachable" });
+    expect((await ask(() => Response.json({ error: "request_expired" }, { status: 400 }))).result).toEqual({ result: "retry", reason: "request_expired" });
+    expect((await ask(() => Response.json({ error: "x" }, { status: 403 }))).result).toEqual({ result: "retry", reason: "cloud_refused" });
   });
 });

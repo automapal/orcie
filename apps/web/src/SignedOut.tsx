@@ -36,15 +36,17 @@ function signedOutKind(): "first" | "by-hand" | "ended" {
     return window.localStorage.getItem(SIGNED_IN_BEFORE) === "1" ? "ended" : "first";
   } catch { return "first"; }
 }
-const SIGNIN_COMMAND = "./orcie signin";
+/** Installed with Homebrew (the owner's Mac): `orcie` is on the PATH. From the Orcie folder otherwise. */
+const SIGNIN_COMMAND = "orcie signin";
+const SIGNIN_COMMAND_FOLDER = "./orcie signin";
 
 /** Signed out: what Orcie is (first visit) or what happened, then how to get in, step by step (spec 04 section 1). */
 export function SignedOut({ api, outcome }: { api: Api; outcome?: Outcome | undefined }) {
   const [google, setGoogle] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"" | "brew" | "folder">("");
   const kind = signedOutKind();
   useEffect(() => { Promise.resolve().then(() => api.authMethods()).then((m) => setGoogle(m.google)).catch(() => undefined); }, [api]);
-  const copy = () => { void navigator.clipboard?.writeText(SIGNIN_COMMAND).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); }).catch(() => undefined); };
+  const copy = (which: "brew" | "folder") => { void navigator.clipboard?.writeText(which === "brew" ? SIGNIN_COMMAND : SIGNIN_COMMAND_FOLDER).then(() => { setCopied(which); setTimeout(() => setCopied(""), 2000); }).catch(() => undefined); };
   return (
     <main className="signed-out" data-testid="signed-out">
       <p className="so-brand"><Logo />Orcie</p>
@@ -55,8 +57,9 @@ export function SignedOut({ api, outcome }: { api: Api; outcome?: Outcome | unde
       <div className="so-card">
         <h2>{google ? "Are you the owner? Use a sign-in link" : "Get a sign-in link"}</h2>
         <ol className="so-steps">
-          <li>On the computer running Orcie, open a terminal in the Orcie folder.</li>
-          <li>Run <span className="so-cmd"><code>{SIGNIN_COMMAND}</code><button type="button" className="so-copy" data-testid="signin-copy" onClick={copy}>{copied ? "Copied" : "Copy"}</button></span></li>
+          <li>On the computer running Orcie, open Terminal.</li>
+          <li>Run <span className="so-cmd"><code>{SIGNIN_COMMAND}</code><button type="button" className="so-copy" data-testid="signin-copy" onClick={() => copy("brew")}>{copied === "brew" ? "Copied" : "Copy"}</button></span>
+            <span className="so-alt" data-testid="signin-alt">Not installed with Homebrew? In the Orcie folder, run <span className="so-cmd"><code>{SIGNIN_COMMAND_FOLDER}</code><button type="button" className="so-copy" data-testid="signin-copy-folder" onClick={() => copy("folder")}>{copied === "folder" ? "Copied" : "Copy"}</button></span></span></li>
           <li>Open the link it prints, in this browser. Each link works once, within 10 minutes.</li>
         </ol>
       </div>
