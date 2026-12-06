@@ -1,6 +1,7 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import type { AppProps } from "./App";
+import type { MemberSessionState, MemberStatus } from "./contract";
 import { EnrollScreen, VerifyScreen } from "./TwoFactor";
 import { SignedOut, takeSigninOutcome, WaitingScreen } from "./SignedOut";
 
@@ -39,10 +40,23 @@ type Screen =
   | { kind: "loading" }
   | { kind: "app"; enrolled: boolean; recoveryCodesLeft?: number | undefined; canEnroll?: boolean }
   | { kind: "verify" }
-  | { kind: "enroll"; required: boolean }
-  | { kind: "waiting" }
+  | { kind: "enroll"; required: boolean; deadline?: string | undefined }
+  | { kind: "waiting"; state: Pick<MemberSessionState, "status" | "retryAfter"> }
   | { kind: "busy" }
   | { kind: "signedOut" };
+
+/** A member's state (D78). The owner has none. Strict: a member body with no `status`, or an unknown one, waits as pending. It is
+ * never read from `personState`, because an approved member who hasn't enrolled has personState approved and must not see the app. */
+export function memberState(s: { role: string; status?: unknown; retryAfter?: unknown; approvedUntil?: unknown }): MemberSessionState | undefined {
+  if (s.role === "owner") return undefined;
+  const known: readonly MemberStatus[] = ["pending", "denied", "needs_enrol", "approved"];
+  const status: MemberStatus = known.includes(s.status as MemberStatus) ? (s.status as MemberStatus) : "pending";
+  return {
+    status,
+    ...(typeof s.retryAfter === "number" && s.retryAfter >= 0 ? { retryAfter: s.retryAfter } : {}),
+    ...(typeof s.approvedUntil === "string" ? { approvedUntil: s.approvedUntil } : {}),
+  };
+}
 
 /**
  * Decides between the 2FA screens and the app from GET /api/session (spec 04 section 2). A 403 `2fa_required` anywhere makes
@@ -61,8 +75,10 @@ export function Root(props: AppProps) {
     try {
       const s = await api.session();
       setOutcome(undefined);
-      if (s.personState === "pending") { setScreen({ kind: "waiting" }); return; }
+      const member = memberState(s);
+      if (member && (member.status === "pending" || member.status === "denied")) { setScreen({ kind: "waiting", state: member }); return; }
       setOwner(s.role === "owner");
+      if (member?.status === "needs_enrol") { setScreen({ kind: "enroll", required: true, deadline: member.approvedUntil }); return; }
       if (s.secondFactorRequired && !s.secondFactorPassed) {
         setScreen(s.secondFactorEnrolled ? { kind: "verify" } : { kind: "enroll", required: true });
         return;
@@ -88,9 +104,9 @@ export function Root(props: AppProps) {
     case "loading": return loading;
     case "signedOut": return <SignedOut api={api} outcome={outcome} />;
     case "busy": return <TooBusy kind="limit" onRetry={() => void check()} />;
-    case "waiting": return <WaitingScreen onRecheck={() => void check()} onSignOut={() => { api.logout().catch(() => undefined).finally(() => { setGeneration((g) => g + 1); setScreen({ kind: "signedOut" }); }); }} />;
+    case "waiting": return <WaitingScreen state={screen.state} onRecheck={() => void check()} onSignOut={() => { api.logout().catch(() => undefined).finally(() => { setGeneration((g) => g + 1); setScreen({ kind: "signedOut" }); }); }} />;
     case "verify": return <VerifyScreen api={api} onPassed={restart} onSignedOut={toSignedOut} />;
-    case "enroll": return <EnrollScreen api={api} required={screen.required} onDone={restart} onCancel={() => void check()} onSignedOut={toSignedOut} />;
+    case "enroll": return <EnrollScreen api={api} required={screen.required} deadline={screen.deadline} onDone={restart} onCancel={() => void check()} onSignedOut={toSignedOut} />;
     case "app":
       return <LoadGuard><Suspense fallback={loading}><App key={generation} {...props} isOwner={owner} signinOutcome={outcome} twoFactor={{ enrolled: screen.enrolled, recoveryCodesLeft: screen.recoveryCodesLeft }}
         onSetUpTwoFactor={screen.enrolled || !screen.canEnroll ? undefined : () => setScreen({ kind: "enroll", required: false })} onTwoFactorDone={restart} /></Suspense></LoadGuard>;

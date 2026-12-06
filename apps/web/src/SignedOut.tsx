@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
 import type { Api } from "./api";
-import type { SigninOutcome } from "./contract";
+import type { MemberSessionState, SigninOutcome } from "./contract";
 import { Logo } from "./Icons";
 
 // The fixed ?signin= codes (spec 04 section 1, D40). cloud_unreachable arrives with D40's contract; until then it is simply known here.
-type Outcome = SigninOutcome | "cloud_unreachable";
+type Outcome = SigninOutcome | "cloud_unreachable" | "requests_full";
 const OUTCOME_TEXT: Readonly<Record<Outcome, string>> = {
   failed: "Signing in with Google didn't work.",
   cloud_unreachable: "Signing in with Google didn't work: the Automapal cloud may be unreachable, so try again in a few minutes.",
   rate_limited: "Too many sign-in attempts. Try again later.",
+  requests_full: "Too many requests to use this Orcie are waiting. Try again later.",
   disabled: "This account has been turned off by the owner of this Orcie.",
 };
 
@@ -67,20 +68,31 @@ export function SignedOut({ api, outcome }: { api: Api; outcome?: Outcome | unde
   );
 }
 
-/** A signed-in person the owner hasn't approved yet: nothing to see until they do. */
-export function WaitingScreen({ onSignOut, onRecheck, recheckMs = 15_000 }: { onSignOut: () => void; onRecheck?: () => void; recheckMs?: number }) {
+/** What a signed-in member who can't use the app yet sees (D78). The words never name the owner: the address is the one the
+ * person typed, taken from the browser. `status` comes from the session body; a body without one is treated as pending. */
+export function WaitingScreen({ onSignOut, onRecheck, recheckMs = 15_000, state, host = window.location.host }: { onSignOut: () => void; onRecheck?: () => void; recheckMs?: number; state?: Pick<MemberSessionState, "status" | "retryAfter"> | undefined; host?: string }) {
   // Look again now and then, so approval shows without a reload.
   useEffect(() => {
     if (!onRecheck || recheckMs <= 0) return;
     const t = setInterval(onRecheck, recheckMs);
     return () => clearInterval(t);
   }, [onRecheck, recheckMs]);
+  const denied = state?.status === "denied";
   return (
-    <main className="signed-out" data-testid="waiting-approval">
-      <h1>Waiting for approval</h1>
-      <p>You're signed in. The owner of this Orcie needs to approve you before you can see any conversations.</p>
-      <p>Check back later, or ask the owner to approve you.</p>
+    <main className="signed-out" data-testid="waiting-approval" data-status={denied ? "denied" : "pending"}>
+      <h1>{denied ? "Your request wasn't approved" : "Waiting to be let in"}</h1>
+      {denied
+        ? <p data-testid="waiting-denied">The owner of {host} did not approve this sign-in.{state?.retryAfter !== undefined ? ` You can ask again ${retryText(state.retryAfter)}.` : ""}</p>
+        : <p data-testid="waiting-lead">Waiting for the owner of {host} to let you in. You're signed in, and you'll see conversations as soon as they approve you.</p>}
       <button type="button" className="link" data-testid="waiting-signout" onClick={onSignOut}>Sign out</button>
     </main>
   );
+}
+
+function retryText(seconds: number): string {
+  if (seconds <= 90) return "in a minute";
+  const hours = Math.round(seconds / 3600);
+  if (hours < 36) return `in ${Math.max(1, hours)} hour${hours === 1 ? "" : "s"}`;
+  const days = Math.round(seconds / 86_400);
+  return `in ${days} days`;
 }
