@@ -91,6 +91,36 @@ describe("VmSection (D75)", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("an ok from before the restart began isn't reported as done; the page waits for restarting or the new size", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const api = fake([ok(), ok(), ok({ state: "restarting" }), ok({ detail: { ...detail, vm: { ...detail.vm, cpus: 5 } } })]);
+      render(<VmSection api={api} onSignedOut={() => undefined} />);
+      await waitFor(() => expect(screen.getByTestId("vm-resize")).toBeInTheDocument());
+      fireEvent.click(screen.getByTestId("vm-cpus-more"));
+      fireEvent.click(screen.getByTestId("vm-resize"));
+      fireEvent.click(screen.getByTestId("vm-resize-now"));
+      await waitFor(() => expect(screen.getByTestId("vm-restarting")).toBeInTheDocument());
+      await act(async () => { vi.advanceTimersByTime(5_000); }); // still the old "ok": not done
+      expect(screen.getByTestId("vm-restarting")).toBeInTheDocument();
+      expect(screen.queryByTestId("vm-note")).toBeNull();
+      await act(async () => { vi.advanceTimersByTime(5_000); }); // restarting
+      await act(async () => { vi.advanceTimersByTime(5_000); }); // ok with the new size
+      await waitFor(() => expect(screen.getByTestId("vm-note").textContent).toContain("restarted with its new size"));
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("odd sizes from the runtime start as whole numbers in range, and a size above the maximum says so", async () => {
+    const odd = { ...detail, vm: { ...detail.vm, cpus: 10, memGiB: 7.8, diskGiB: 99.5 } };
+    render(<VmSection api={fake([ok({ detail: odd })])} onSignedOut={() => undefined} pollMs={0} />);
+    await waitFor(() => expect(screen.getByTestId("vm-cpus-value").textContent).toBe("8 "));
+    expect(screen.getByTestId("vm-mem-value").textContent).toBe("8 GB");
+    expect(screen.getByTestId("vm-disk-value").textContent).toBe("100 GB");
+    expect(screen.getByTestId("vm-cpus-above").textContent).toBe("Now 10, above the recommended maximum; resizing sets it to 8.");
+    expect(screen.queryByTestId("vm-mem-above")).toBeNull();
+    expect(screen.getByTestId("vm-disk-less")).toBeDisabled();
+  });
+
   it("a refused resize says why in plain words and doesn't start following", async () => {
     const api = fake([ok()], async () => { throw new ApiError(409, "busy"); });
     render(<VmSection api={api} onSignedOut={() => undefined} pollMs={0} />);
