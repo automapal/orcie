@@ -87,7 +87,7 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
   });
 
   const web = o.google && o.registry && o.subSecret && o.subSecret.length >= 32
-    ? createWeb({ google: o.google, registry: o.registry, store: o.store, ...(o.names ? { names: o.names } : {}), origin: (o.publicOrigin ?? "https://orcie.automapal.com").replace(/\/+$/, ""), nameDomain: o.nameDomain ?? "orcie.automapal.com", subSecret: o.subSecret, nowMs }, { send, json, readBody })
+    ? createWeb({ google: o.google, registry: o.registry, store: o.store, ...(o.names ? { names: o.names } : {}), origin: (o.publicOrigin ?? "https://orcie.automapal.com").replace(/\/+$/, ""), nameDomain: o.nameDomain ?? "orcie.automapal.com", subSecret: o.subSecret, nowMs }, { send, json, readBody, address: clientAddress })
     : undefined;
 
   const readJson = async (req: IncomingMessage, res: ServerResponse): Promise<unknown> => {
