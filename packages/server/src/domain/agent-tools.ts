@@ -203,6 +203,7 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         return hiring.call(ctx, name, args);
       case "vault_list":
       case "vault_get":
+      case "vault_fill":
         if (!vault) throw new Error("unknown tool");
         return vault.call(ctx, name, args);
       case "fetch_file":

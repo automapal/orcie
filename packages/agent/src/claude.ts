@@ -102,6 +102,8 @@ export const ALLOWED_TOOLS: readonly string[] = [
   "mcp__orcie__hire_agent", "mcp__orcie__create_room", "mcp__orcie__propose_plan",
   // The vault (spec 07.2, D37): refused by the server until VAULT_ENABLED, in a tainted turn, and for an entry not granted.
   "mcp__orcie__vault_list", "mcp__orcie__vault_get",
+  // D67: the secret never reaches the model, so it is allowed after browsing and for Codex (not in VAULT_TOOL_NAMES).
+  "mcp__orcie__vault_fill",
 ];
 export const VAULT_TOOL_NAMES: readonly string[] = ["mcp__orcie__vault_list", "mcp__orcie__vault_get"];
 

@@ -84,6 +84,8 @@ export const TOOLS: readonly ToolDef[] = [
     }, required: ["title", "agentIds"], additionalProperties: false } },
   { name: "vault_list", description: "List the logins the owner has granted you (service, account and login address; never a password).",
     inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+  { name: "vault_fill", description: "Sign in with a granted vault login without ever seeing the password: the platform puts the account and password into the sign-in form open in your browser, then you press the sign-in button yourself. It works even after you have browsed in this turn, but only on the entry's own site and into a form that submits there. Returns filled, or why not (origin_mismatch, form_mismatch, no_field, owner_holds, no_site, no_browser). On a two-page sign-in, call it on each page.",
+    inputSchema: { type: "object", properties: { service: str("The vault entry's name, from vault_list.", 64) }, required: ["service"], additionalProperties: false } },
   { name: "vault_get", description: "Get the account and password for one granted service, right before you use it. To sign in on a website, call this first, before any browser step in that turn (after browsing, the vault is refused), then open the site. Type it straight into the login form; never write it into a message, file, note or log. For the rest of this turn you can only reach that login's own website, and shell commands, file writes and remember are refused.",
     inputSchema: { type: "object", properties: { service: str("The service name as listed by vault_list, or the login email.", 254) }, required: ["service"], additionalProperties: false } },
 ];

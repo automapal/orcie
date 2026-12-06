@@ -546,6 +546,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const vaultTools = createVaultTools({ enabled: VAULT_ENABLED, vault: () => vault, audit, clock,
     serverDecides: (agentId) => { const p = store.agent(agentId)?.providerId; return p === "claude" || p === "fake"; },
     onGet: (ctx, held) => { if (ctx.turnKey) egress.hold(ctx.agentId, ctx.turnKey, held); },
+    // D67: only to the agent's own running sidecar, over docker exec stdin; nothing of it is logged.
+    ...(opts.containers ? { fill: (agentId: string, cmd: { cmd: "fill"; origin: string; account: string; secret: string }) => opts.containers!.browserControl(agentId, cmd, 15_000) } : {}),
   });
   // Requests for input and approvals (spec 05, G1). Every change is an owner-only `request` event with the open count; audit rows
   // carry ids, kind and agent, never title or body (05.6). Expiry and snooze wake-up run on the 5 s tick and before every read
