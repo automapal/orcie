@@ -1,0 +1,202 @@
+// L2.5 public mode (QA's design in #automapal): a second listener for the tunnel, told apart by the socket it came in on, with
+// an allow-list of browser routes, the exact public Host and https Origin, the relay's client address read only there, and
+// two-step sign-in required (enrolling only on the local page).
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { request } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { base32Decode, codeAt } from "../src/domain/totp.js";
+
+const HOST = "app.example.com";
+const ORIGIN = `https://${HOST}`;
+let dir: string, keyDir: string, srv: RunningServer | undefined;
+beforeEach(() => { nextStep = 1; dir = mkdtempSync(join(tmpdir(), "orcie-pub-")); keyDir = mkdtempSync(join(tmpdir(), "orcie-pubkey-")); });
+afterEach(async () => { await srv?.stop(); srv = undefined; rmSync(dir, { recursive: true, force: true }); rmSync(keyDir, { recursive: true, force: true }); });
+
+const start = async () => {
+  srv = await startServer({ port: 0, dataDir: dir, serverKeyPath: join(keyDir, "automapal-orcie", "server.key"), publicHost: HOST, publicPort: 0 });
+  return srv;
+};
+const token = () => readFileSync(join(dir, "service-token"), "utf8").trim();
+
+interface Res { status: number; headers: Record<string, string | string[] | undefined>; body: string }
+/** A raw request, so the test controls Host (and can send it twice) and every other header. */
+function raw(base: string, method: string, path: string, headers: Array<[string, string]>, body?: string): Promise<Res> {
+  const u = new URL(base);
+  return new Promise((ok, bad) => {
+    const r = request({ host: u.hostname, port: Number(u.port), method, path, setHost: false }, (res) => {
+      let b = ""; res.setEncoding("utf8"); res.on("data", (d: string) => { b += d; }); res.on("end", () => ok({ status: res.statusCode ?? 0, headers: res.headers, body: b }));
+    });
+    r.on("error", bad);
+    for (const [k, v] of headers) r.appendHeader(k, v);
+    if (body !== undefined) r.end(body); else r.end();
+  });
+}
+const pub = (method: string, path: string, headers: Array<[string, string]> = [], body?: string) =>
+  raw(srv!.publicListenUrl!, method, path, [["Host", HOST], ...headers], body);
+/** Each code is used once (replay protection), so every verify takes the next 30-second step (one step of drift is accepted). */
+let nextStep = 1;
+const cookieOf = (r: Res) => String([r.headers["set-cookie"]].flat()[0] ?? "").split(";")[0]!;
+
+/** The owner signs in on the local page with a one-time link, and enrols 2FA there; returns the 2FA secret. */
+async function enrolLocally(s: RunningServer): Promise<Buffer> {
+  const link = await (await fetch(`${s.url}/api/local-signin/new`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).json() as { link: string };
+  const l = await fetch(link.link, { redirect: "manual" });
+  let cookie = (l.headers.get("set-cookie") ?? "").split(";")[0]!;
+  const csrf = (await (await fetch(`${s.url}/api/session`, { headers: { cookie } })).json() as { csrfToken: string }).csrfToken;
+  const h = { "content-type": "application/json", cookie, "x-csrf-token": csrf };
+  const e = await (await fetch(`${s.url}/api/2fa/enroll`, { method: "POST", headers: h, body: "{}" })).json() as { secret: string };
+  const key = base32Decode(e.secret);
+  const conf = await fetch(`${s.url}/api/2fa/confirm`, { method: "POST", headers: h, body: JSON.stringify({ code: codeAt(key, Math.floor(Date.now() / 30_000)) }) });
+  expect(conf.status).toBe(200);
+  cookie = (conf.headers.get("set-cookie") ?? "").split(";")[0] ?? cookie;
+  return key;
+}
+const publicLink = async (s: RunningServer) =>
+  (await (await fetch(`${s.url}/api/local-signin/new?public=1`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).json() as { link: string }).link;
+/** Signs in on the public listener with a public link; with `key`, passes 2FA too. */
+async function publicSession(s: RunningServer, key?: Buffer): Promise<{ cookie: string; csrf: string }> {
+  const link = new URL(await publicLink(s));
+  expect(link.origin).toBe(ORIGIN);
+  const r = await pub("GET", link.pathname + link.search);
+  expect(r.status).toBe(303);
+  let cookie = cookieOf(r);
+  expect(cookie.startsWith("__Host-sid=")).toBe(true);
+  expect(String([r.headers["set-cookie"]].flat()[0])).toMatch(/; Secure/);
+  let csrf = (JSON.parse((await pub("GET", "/api/session", [["Cookie", cookie]])).body) as { csrfToken: string }).csrfToken;
+  if (key) {
+    const v = await pub("POST", "/api/2fa/verify", [["Cookie", cookie], ["Origin", ORIGIN], ["x-csrf-token", csrf], ["content-type", "application/json"]],
+      JSON.stringify({ code: codeAt(key, Math.floor(Date.now() / 30_000) + nextStep++) }));
+    expect(v.status).toBe(204);
+    cookie = cookieOf(v) || cookie;
+    csrf = (JSON.parse((await pub("GET", "/api/session", [["Cookie", cookie]])).body) as { csrfToken: string }).csrfToken;
+  }
+  return { cookie, csrf };
+}
+
+describe("public mode start-up", () => {
+  it("needs one DNS name and a port, and refuses test login", async () => {
+    const base = { port: 0, dataDir: dir, serverKeyPath: join(keyDir, "k", "server.key") };
+    await expect(startServer({ ...base, publicMode: true })).rejects.toThrow(/ORCIE_PUBLIC_HOST/);
+    for (const h of ["127.0.0.1", "localhost", "a", "x_y.example.com", "app.example.com:443", "[::1]"]) {
+      await expect(startServer({ ...base, publicHost: h, publicPort: 0 })).rejects.toThrow(/ORCIE_PUBLIC_HOST/);
+    }
+    await expect(startServer({ ...base, publicHost: HOST })).rejects.toThrow(/ORCIE_PUBLIC_PORT/);
+    await expect(startServer({ ...base, publicHost: HOST, publicPort: 0, testLogin: true })).rejects.toThrow(/test login/);
+  });
+  it("without public mode there is no public listener", async () => {
+    srv = await startServer({ port: 0, dataDir: dir, serverKeyPath: join(keyDir, "k", "server.key") });
+    expect(srv.publicListenUrl).toBeUndefined();
+    const r = await fetch(`${srv.url}/api/local-signin/new?public=1`, { method: "POST", headers: { authorization: `Bearer ${token()}` } });
+    expect(r.status).toBe(409);
+  });
+});
+
+describe("the public listener (scenario 18 on the public address)", () => {
+  it("answers only to the public name: loopback names, a duplicate Host and absolute URIs are refused", async () => {
+    await start();
+    expect((await pub("GET", "/api/health")).status).toBe(200);
+    for (const h of ["127.0.0.1", "localhost", `127.0.0.1:${new URL(srv!.publicListenUrl!).port}`, "evil.example.com", `${HOST}.evil.com`]) {
+      expect((await raw(srv!.publicListenUrl!, "GET", "/api/health", [["Host", h]])).status).toBe(421);
+    }
+    expect((await raw(srv!.publicListenUrl!, "GET", "/api/health", [["Host", HOST], ["Host", HOST]])).status).toBe(421);
+    expect((await raw(srv!.publicListenUrl!, "GET", `http://${HOST}/api/health`, [["Host", HOST]])).status).toBe(421);
+    // The local listener does not answer to the public name either.
+    expect((await raw(srv!.url, "GET", "/api/health", [["Host", HOST]])).status).toBe(421);
+  });
+  it("refuses everything that is not for a person in a browser", async () => {
+    await start();
+    const auth: Array<[string, string]> = [["Authorization", `Bearer ${token()}`], ["Origin", ORIGIN]];
+    // One-time local links, minting links, the service-token routes and status: as if they did not exist (or no session).
+    const local = await (await fetch(`${srv!.url}/api/local-signin/new`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).json() as { link: string };
+    expect((await pub("GET", new URL(local.link).pathname + new URL(local.link).search)).status).not.toBe(303);
+    expect((await pub("POST", "/api/local-signin/new", auth)).status).not.toBe(200);
+    expect((await pub("GET", "/api/fleet", auth)).status).not.toBe(200);
+    expect((await pub("POST", "/api/fleet/recreate", auth, "{}")).status).not.toBe(200);
+    expect((await pub("GET", "/api/status", auth)).status).not.toBe(200);
+    expect((await pub("POST", "/api/2fa/reset", auth, "{}")).status).not.toBe(200);
+  });
+  it("a state-changing request needs the https public Origin", async () => {
+    await start();
+    const key = await enrolLocally(srv!);
+    const s = await publicSession(srv!, key);
+    const body = JSON.stringify({ text: "hi", clientMessageId: "p1" });
+    const h = (o?: string): Array<[string, string]> => [["Cookie", s.cookie], ["x-csrf-token", s.csrf], ["content-type", "application/json"], ...(o ? [["Origin", o] as [string, string]] : [])];
+    expect((await pub("POST", "/api/conversations/general/messages", h(), body)).status).toBe(403);
+    expect((await pub("POST", "/api/conversations/general/messages", h(`http://${HOST}`), body)).status).toBe(403);
+    expect((await pub("POST", "/api/conversations/general/messages", h("http://127.0.0.1"), body)).status).toBe(403);
+    expect((await pub("POST", "/api/conversations/general/messages", h(ORIGIN), body)).status).toBe(201);
+  });
+});
+
+describe("websocket upgrades on the public listener", () => {
+  it("check Host and the https Origin too", async () => {
+    await start();
+    const key = await enrolLocally(srv!);
+    const s = await publicSession(srv!, key);
+    const up = (host: string, origin: string) => new Promise<number>((ok, bad) => {
+      const u = new URL(srv!.publicListenUrl!);
+      const r = request({ host: u.hostname, port: Number(u.port), path: "/api/agents/hr/browser/live", setHost: false,
+        headers: { Host: host, Origin: origin, Cookie: s.cookie, Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==" } });
+      r.on("response", (res) => { ok(res.statusCode ?? 0); res.resume(); });
+      r.on("upgrade", (res, sock) => { sock.destroy(); ok(res.statusCode ?? 101); });
+      r.on("error", bad);
+      r.end();
+    });
+    expect(await up("127.0.0.1", ORIGIN)).toBe(421);
+    expect(await up(HOST, `http://${HOST}`)).toBe(403);
+    expect(await up(HOST, "http://127.0.0.1")).toBe(403);
+    // With both right it gets past them (no agent browser here, so a later refusal), never 421 or 403.
+    expect([421, 403]).not.toContain(await up(HOST, ORIGIN));
+  });
+});
+
+describe("signing in on the public address", () => {
+  it("before 2FA is enrolled, a public session gets only 'enrol on this computer first', and cannot enrol there", async () => {
+    await start();
+    const s = await publicSession(srv!);
+    const j = await pub("GET", "/api/conversations", [["Cookie", s.cookie]]);
+    expect(j.status).toBe(403);
+    expect(JSON.parse(j.body).code).toBe("2fa_enroll_locally");
+    expect((await pub("POST", "/api/2fa/enroll", [["Cookie", s.cookie], ["Origin", ORIGIN], ["x-csrf-token", s.csrf], ["content-type", "application/json"]], "{}")).status).toBe(404);
+    expect((await pub("GET", "/api/session", [["Cookie", s.cookie]])).status).toBe(200);
+  });
+  it("after enrolling locally: the public link alone gets nothing until the code; then the owner's routes work", async () => {
+    await start();
+    const key = await enrolLocally(srv!);
+    const half = await publicSession(srv!);
+    expect((await pub("GET", "/api/conversations", [["Cookie", half.cookie]])).status).toBe(403);
+    const full = await publicSession(srv!, key);
+    expect((await pub("GET", "/api/conversations", [["Cookie", full.cookie]])).status).toBe(200);
+    // Peer pairing and external agents are set up from the owner's own computer only.
+    expect((await pub("GET", "/api/peers", [["Cookie", full.cookie]])).status).toBe(404);
+    expect((await pub("GET", "/api/external", [["Cookie", full.cookie]])).status).toBe(404);
+  });
+  it("a public link works once, only on the public listener; a public session cookie means nothing locally", async () => {
+    await start();
+    const link = new URL(await publicLink(srv!));
+    expect((await raw(srv!.url, "GET", link.pathname + link.search, [["Host", "127.0.0.1"]])).status).toBe(404);
+    expect((await pub("GET", link.pathname + link.search)).status).toBe(303);
+    expect((await pub("GET", link.pathname + link.search)).status).toBe(401);
+    const key = await enrolLocally(srv!);
+    const s = await publicSession(srv!, key);
+    expect((await raw(srv!.url, "GET", "/api/conversations", [["Host", "127.0.0.1"], ["Cookie", s.cookie]])).status).toBe(401);
+  });
+});
+
+describe("the relay's client address", () => {
+  it("is read on the public listener only; a forged header on the local listener is ignored", async () => {
+    await start();
+    // Seen through the audit row the public sign-in writes.
+    const link = new URL(await publicLink(srv!));
+    await pub("GET", link.pathname + link.search, [["CF-Connecting-IP", "203.0.113.7"]]);
+    const files = ["orcie.db", "orcie.db-wal"].map((f) => { try { return readFileSync(join(dir, f)); } catch { return Buffer.alloc(0); } });
+    const audit = files.some((f) => f.includes(Buffer.from("from 203.0.113.7")));
+    expect(audit).toBe(true);
+    // Local: the header is never used (the sign-in rate limit's client is the socket's own address).
+    const r = await raw(srv!.url, "GET", "/api/health", [["Host", "127.0.0.1"], ["CF-Connecting-IP", "198.51.100.9"]]);
+    expect(r.status).toBe(200);
+  });
+});

@@ -27,7 +27,7 @@ and add the commit in the same push. Take the next open row in your own area wit
 | Tools | `report_status` | missing | automapal-backend-dev |
 | Tools | `fetch_file`, `share_file` (D63) | missing | automapal-backend-dev |
 | Tools | `watch-video` | partial: script and tests done (`packages/agent/bin/watch-video`); no ffmpeg in the agent image yet (apt was +158 MB; a pinned static build is next), transcript waits on the Whisper size decision | orcie-backend-dev |
-| People | Public mode (L2.5): `__Host-` cookies, Host/Origin guard, relay-header client address | missing (after L2.3; the tunnel waits on the cloud setup) | orcie-backend-dev |
+| People | Public mode (L2.5): `__Host-` cookies, Host/Origin guard, relay-header client address | done on the server (commander, QA's design): `ORCIE_PUBLIC_HOST`/`ORCIE_PUBLIC_PORT` open a second loopback listener for the tunnel, told apart by its socket; exact Host and `https` Origin (also on websocket upgrades), duplicate Host and absolute URIs refused; an allow-list of browser routes (no local links, service-token, test, status, 2FA enrol/reset, peers or external agents); `CF-Connecting-IP` read there only; two-step required, enrolled only locally; one-time public links from `orcie public link`. `public-mode.test.ts`, `public-cli.test.ts`. Waits on QA's review | commander |
 | Security | Audit viewer gaps: refused-write rows (`vault.refused`), same 404 for members on every owner-only route | missing (after L2.3) | orcie-backend-dev |
 | Chat | Rooms, DMs, agent-to-agent chats | done | - |
 | Chat | Reply threads | done (ThreadPanel; `thread-panel.test.tsx`, `threads.spec.ts`) | - |
@@ -48,7 +48,7 @@ and add the commit in the same push. Take the next open row in your own area wit
 | Autonomy | Automatic follow-up when an agent says work is still running | missing | orcie-backend-dev (after L2.4) |
 | Autonomy | Tasks, budgets | partial (budgets done; tasks missing) | orcie-backend-dev (server, after the follow-up), orcie-frontend-dev (page) |
 | Other | Private API for a remote assistant (external agents, X) | done | - |
-| Other | Public access through a tunnel (L2.5, C1) | missing; waits on owner request #45 | orcie-backend-dev, commander |
+| Other | Public access through a tunnel (L2.5, C1) | server side done (see People: public mode); `orcie public on <name>`; the cloudflared tunnel waits on the owner (GoDaddy nameservers, `cloudflared tunnel login`) and QA's review | commander |
 | Other | Mobile web view (390 px pass) | in progress | orcie-frontend-dev |
 | Other | Markdown tables, copyable code blocks | partial (tables done; Copy button in progress) | orcie-frontend-dev |
 | Other | Subscription sign-in for Claude and OpenAI | done | - |

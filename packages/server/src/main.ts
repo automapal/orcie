@@ -138,6 +138,9 @@ const server = await startServer({
   ...(env["ORCIE_TEST_BLOCK_FIRST_TURN"] === "1" ? { fakeBlockFirstTurn: true } : {}),
   ...(testMaxAgents !== undefined || testPerHour !== undefined ? { hireCaps: { ...HIRE_CAPS, ...(testMaxAgents !== undefined ? { maxAgents: testMaxAgents } : {}), ...(testPerHour !== undefined ? { perHour: testPerHour } : {}) } } : {}),
   publicMode: env["ORCIE_PUBLIC_MODE"] === "1",
+  // L2.5: the public name and the loopback port a tunnel points at; both or neither (the server refuses one without the other).
+  ...(env["ORCIE_PUBLIC_HOST"] ? { publicHost: env["ORCIE_PUBLIC_HOST"] } : {}),
+  ...(env["ORCIE_PUBLIC_PORT"] ? { publicPort: Number(env["ORCIE_PUBLIC_PORT"]) } : {}),
   // L2.3: member posting is off unless this is 1; each person also needs the owner's can-send grant.
   memberSending: env["ORCIE_MEMBER_SEND"] === "1",
   memberBudget: { turns: Number(env["ORCIE_MEMBER_TURNS_PER_DAY"]) > 0 ? Number(env["ORCIE_MEMBER_TURNS_PER_DAY"]) : 100, tokens: Number(env["ORCIE_MEMBER_TOKENS_PER_DAY"]) > 0 ? Number(env["ORCIE_MEMBER_TOKENS_PER_DAY"]) : 1_000_000 },
