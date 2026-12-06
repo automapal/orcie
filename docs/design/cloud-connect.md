@@ -78,6 +78,17 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
 - **Address:** `{namespace}.orcie.automapal.com`, one browser origin per instance, so instances can never read each other's cookies or storage. `orcie.automapal.com/namespace/{namespace}` redirects there.
 - **Tunnel:** the instance keeps an outbound connection to the cloud relay; no open ports, works behind any network. The relay routes requests for the namespace down that connection.
 - **Sign-in stays local:** reaching the URL gets nobody in. The instance's own owner 2FA and member approval (L2) decide who enters.
+- **Names (owner, 2026-12-05):** `orcie.automapal.com` is the official website. The cloud's own pages live under it: sign-in,
+  `/approve` (C0) and `/namespace/{namespace}`. Each instance is `{namespace}.orcie.automapal.com`, for example
+  `steven.orcie.automapal.com` for the owner's Mac.
+- **Certificates stay free (lead's ruling, 2026-12-05; the owner said "no more spend"):**
+  - `{namespace}.orcie.automapal.com` never goes through Cloudflare's proxy. A two-level name there needs Advanced
+    Certificate Manager, which is paid.
+  - The relay ends TLS itself, with a Let's Encrypt wildcard certificate for `*.orcie.automapal.com`. It is issued and
+    renewed through a DNS-01 challenge on Cloudflare DNS, which is free.
+  - The wildcard record stays DNS-only (grey cloud), not proxied.
+  - The official site at `orcie.automapal.com` is a one-level name, so Cloudflare's free certificate covers it, proxied
+    or not.
 - **Relay visibility:** first version, the relay terminates TLS and forwards (stated plainly in the UI). Later, a private mode passes TLS through to the instance, which gets its own certificate through the cloud.
 - **Abuse:** reserved names, a report link, takedown, and a limit on namespaces per account.
 - This replaces the third-party tunnel planned for L2.5 public mode.
@@ -125,6 +136,6 @@ X (external agents) is unchanged: an external agent is a remote client of one ho
 
 ## Open decisions for the owner
 
-- Hosting and cost of the relay and the wildcard certificate (spending needs approval).
+- Hosting and cost of the relay (spending needs approval). The certificate is settled: free, from Let's Encrypt (C1, Certificates).
 - Which sign-in methods besides Google.
 - Whether members (people, not only agents) of one instance can join a network room on another.
