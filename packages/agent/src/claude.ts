@@ -167,14 +167,26 @@ export type Runner = TurnFn & { readonly decide: Decide };
 export const withDecide = (fn: TurnFn, decide: Decide): Runner => Object.assign(fn, { decide });
 
 /**
- * The environment the CLI gets: PATH, HOME, LANG, TERM and GIT_TERMINAL_PROMPT (D66), the hook's port and per-turn token, and (D46) the tunnel's base URL
+ * D66: git's credential helpers, as command-line config (read after the system, global and repository files). The empty value
+ * clears every helper named before it, so only ours is left. Without this, a tainted turn could write `credential.helper=store`
+ * (or a `!command` helper) into /data/.gitconfig or a repository's .git/config, and git would hand the token to it after the
+ * next clean turn's authentication succeeded: git passes a working credential to every helper it knows. Needs git >= 2.31.
+ */
+export const GIT_HELPER_ENV: Readonly<Record<string, string>> = {
+  GIT_CONFIG_COUNT: "2",
+  GIT_CONFIG_KEY_0: "credential.helper", GIT_CONFIG_VALUE_0: "",
+  GIT_CONFIG_KEY_1: "credential.helper", GIT_CONFIG_VALUE_1: "/usr/local/bin/git-credential-orcie",
+};
+
+/**
+ * The environment the CLI gets: PATH, HOME, LANG, TERM and GIT_TERMINAL_PROMPT (D66), git's helper list (GIT_HELPER_ENV), the hook's port and per-turn token, and (D46) the tunnel's base URL
  * with the turn's model key. No provider credential is ever passed on: the container has none, and any key or token in the
  * service's own environment is dropped.
  */
 export function claudeEnv(src: NodeJS.ProcessEnv, hook?: HookAccess, model?: ModelAccess): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const k of ["PATH", "HOME", "LANG", "TERM", "GIT_TERMINAL_PROMPT"]) if (src[k] !== undefined) env[k] = src[k];
-  if (hook) { env["AGENT_PORT"] = String(hook.port); env["ORCIE_HOOK_TOKEN"] = hook.token; }
+  if (hook) { env["AGENT_PORT"] = String(hook.port); env["ORCIE_HOOK_TOKEN"] = hook.token; Object.assign(env, GIT_HELPER_ENV); }
   if (model) { env["ANTHROPIC_BASE_URL"] = `${model.root}/anthropic`; env["ANTHROPIC_API_KEY"] = model.key; }
   return env;
 }

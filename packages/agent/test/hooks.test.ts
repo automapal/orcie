@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { claudeArgs, claudeEnv, createClaudeRunner, toolAllowed, toolResultIds, type Runner, type TurnFn, withDecide, type HookAccess } from "../src/claude.js";
+import { GIT_HELPER_ENV, claudeArgs, claudeEnv, createClaudeRunner, toolAllowed, toolResultIds, type Runner, type TurnFn, withDecide, type HookAccess } from "../src/claude.js";
 import { codexToolAllowed, createCodexRunner } from "../src/codex.js";
 import { createAgentService } from "../src/service.js";
 import { pidsToKill } from "../src/sweep.js";
@@ -33,7 +33,12 @@ describe("D39 hook wiring in the CLI invocation", () => {
   });
   it("gives the CLI the hook's port and per-turn token, and nothing of the service's own", () => {
     const hook: HookAccess = { port: 7000, token: "h".repeat(48) };
-    expect(claudeEnv({ PATH: "/bin", AGENT_TOKEN: "a", ORCIE_TURN_TOKEN: "x" }, hook)).toEqual({ PATH: "/bin", AGENT_PORT: "7000", ORCIE_HOOK_TOKEN: "h".repeat(48) });
+    expect(claudeEnv({ PATH: "/bin", AGENT_TOKEN: "a", ORCIE_TURN_TOKEN: "x" }, hook)).toEqual({ PATH: "/bin", AGENT_PORT: "7000", ORCIE_HOOK_TOKEN: "h".repeat(48), ...GIT_HELPER_ENV });
+    // D66: git's helper list is set at command-line level: cleared, then only ours, so a helper the agent wrote into a
+    // .gitconfig (store, or a command) never receives the token.
+    expect(GIT_HELPER_ENV).toEqual({ GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "credential.helper", GIT_CONFIG_VALUE_0: "", GIT_CONFIG_KEY_1: "credential.helper", GIT_CONFIG_VALUE_1: "/usr/local/bin/git-credential-orcie" });
+    // A service environment can't add to or replace it.
+    expect(claudeEnv({ PATH: "/bin", GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_2: "credential.helper", GIT_CONFIG_VALUE_2: "store" }, hook)).toEqual({ PATH: "/bin", AGENT_PORT: "7000", ORCIE_HOOK_TOKEN: "h".repeat(48), ...GIT_HELPER_ENV });
   });
   it("reads tool_result ids from the CLI's stream", () => {
     expect(toolResultIds(JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_1" }, { type: "text", text: "x" }] } }))).toEqual(["toolu_1"]);

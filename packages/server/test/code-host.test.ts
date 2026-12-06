@@ -50,7 +50,7 @@ describe("who gets a code-host entry (D66)", () => {
     expect(codeHostEligibility(agent({ providerId: "host-session" }), o)).toEqual({ ok: false, reason: "not_container" });
     expect(codeHostEligibility(agent({}), { ...o, sudo: () => true })).toEqual({ ok: false, reason: "sudo" });
   });
-  it("at use: refuses an ineligible agent even with a matching grant, and a tainted turn; audits without the token", () => {
+  it("at use: refuses an ineligible agent even with a matching grant, a tainted turn, and a clean turn while another is tainted; audits without the token", () => {
     const rows: Array<{ kind: string; detail?: string }> = [];
     const entries = [view({ grantPrefixes: [""], grantedTo: ["hr", "far", "sess", "dev-ada", "root"] })];
     const vault = { codeHostEntries: (h: string) => (h === "github.com" ? entries : []), secretFor: () => TOKEN } as any;
@@ -58,19 +58,25 @@ describe("who gets a code-host entry (D66)", () => {
       "dev-ada": agent({}), hr: agent({ id: "hr", name: "HR", role: "hr" }), far: agent({ id: "far", name: "far", providerId: "external" }),
       sess: agent({ id: "sess", name: "sess", providerId: "host-session" }), root: agent({ id: "root", name: "root" }),
     };
+    const taintedElsewhere = new Set<string>();
     const ch = createCodeHost({ enabled: true, vault: () => vault, agent: (id) => agents[id], containerProviders: new Set(["claude"]), sudo: (a) => a.id === "root",
-      audit: { record: (e: any) => { rows.push(e); } } as any, clock: { now: () => new Date(AT) } as any });
+      agentTainted: (id) => taintedElsewhere.has(id), audit: { record: (e: any) => { rows.push(e); } } as any, clock: { now: () => new Date(AT) } as any });
     const ctx = (agentId: string, tainted = false) => ({ agentId, conversationId: `dm-${agentId}`, tainted });
     expect(ch.credential(ctx("dev-ada"), "GitHub.com")).toEqual({ username: "x-access-token", password: TOKEN });
     for (const id of ["hr", "far", "sess", "root"]) expect(ch.credential(ctx(id), "github.com"), id).toBeUndefined();
     expect(ch.credential(ctx("dev-ada", true), "github.com")).toBeUndefined();
+    // This turn is clean, but another turn of the same agent is tainted: that turn's shell can read this turn's hook token from
+    // /proc (one container, one user), so nothing is given until it ends (D30, like the tool gate).
+    taintedElsewhere.add("dev-ada");
+    expect(ch.credential(ctx("dev-ada"), "github.com")).toBeUndefined();
+    taintedElsewhere.delete("dev-ada");
     expect(ch.credential(ctx("dev-ada"), "gitlab.com")).toBeUndefined();
     expect(ch.credential(ctx("dev-ada"), "github.com:443\nx")).toBeUndefined();
-    expect(createCodeHost({ enabled: false, vault: () => vault, agent: (id) => agents[id], containerProviders: new Set(["claude"]), audit: { record: () => undefined } as any, clock: { now: () => new Date(AT) } as any })
+    expect(createCodeHost({ enabled: false, vault: () => vault, agent: (id) => agents[id], containerProviders: new Set(["claude"]), agentTainted: () => false, audit: { record: () => undefined } as any, clock: { now: () => new Date(AT) } as any })
       .credential(ctx("dev-ada"), "github.com")).toBeUndefined();
     expect(rows.map((r) => r.detail)).toEqual([
       "v_aaaaaaaaaaaa github.com given read", "github.com refused hr", "github.com refused not_container", "github.com refused not_container",
-      "github.com refused sudo", "github.com refused tainted", "gitlab.com refused not_granted", "refused bad_host",
+      "github.com refused sudo", "github.com refused tainted", "github.com refused agent_tainted", "gitlab.com refused not_granted", "refused bad_host",
     ]);
     expect(rows.every((r) => r.kind === "codehost.use")).toBe(true);
     expect(JSON.stringify(rows)).not.toContain(TOKEN);

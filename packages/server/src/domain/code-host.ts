@@ -62,6 +62,11 @@ export function createCodeHost(o: {
   containerProviders: ReadonlySet<string>;
   /** Agents with sudo in their container, once that setting exists: never given the credential. */
   sudo?: (agent: AgentRow) => boolean;
+  /**
+   * True while any in-flight turn of the agent handles tainted input (D30). Required: the agent's turns share one container
+   * and user, so a tainted turn's shell can read a clean turn's hook token from /proc and ask for the credential as that turn.
+   */
+  agentTainted: (agentId: string) => boolean;
   audit: AuditLog; clock: Clock;
 }): CodeHost {
   const eligible = (a: AgentRow) => codeHostEligibility(a, { containerProviders: o.containerProviders, ...(o.sudo ? { sudo: o.sudo } : {}) });
@@ -75,6 +80,9 @@ export function createCodeHost(o: {
       const refuse = (why: string) => { record(`${host} refused ${why}`); return undefined; };
       if (!o.enabled) return refuse("vault_off");
       if (ctx.tainted) return refuse("tainted");
+      // Agent-wide, like the tool gate's GATED rule: another turn of this agent is tainted, so this turn's hook token may be
+      // in that turn's hands.
+      if (o.agentTainted(ctx.agentId)) return refuse("agent_tainted");
       const agent = o.agent(ctx.agentId);
       if (!agent) return refuse("no_agent");
       const el = eligible(agent);
