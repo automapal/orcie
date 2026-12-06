@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { ALLOWED_TOOLS, claudeArgs, toolAllowed, claudeEnv, parseClaudeLine, toolDetail, validModel, validSession, type TurnFn, withDecide, type TurnLine } from "../src/claude.js";
+import { ALLOWED_TOOLS, claudeArgs, toolAllowed, claudeEnv, parseClaudeLine, TOOL_DETAIL_MAX, toolDetail, validModel, validSession, type TurnFn, withDecide, type TurnLine } from "../src/claude.js";
 import { TOOLS, VAULT_FILL_ENABLED } from "../src/tools.js";
 import { createAgentService, tokenMatches } from "../src/service.js";
 
@@ -244,7 +244,7 @@ describe("agent service: turn pings (D61)", () => {
 
 describe("tool details for the owner's activity line", () => {
   it("picks one allow-listed field per built-in tool, and never a Bash command", () => {
-    expect(toolDetail("Read", { file_path: "/data/work/repo/src/app.ts" })).toBe("…/repo/src/app.ts");
+    expect(toolDetail("Read", { file_path: "/data/work/repo/src/app.ts" })).toBe("/data/work/repo/src/app.ts"); // shortened on the server, after redaction
     expect(toolDetail("Edit", { file_path: "notes.md", old_string: "secret", new_string: "x" })).toBe("notes.md");
     expect(toolDetail("Bash", { command: "curl -H 'Authorization: Bearer tok_123' x", description: "Fetch the status page" })).toBe("Fetch the status page");
     expect(toolDetail("Bash", { command: "echo tok_123" })).toBe("");
@@ -252,7 +252,9 @@ describe("tool details for the owner's activity line", () => {
     expect(toolDetail("Task", { description: "Review the diff", prompt: "long private prompt" })).toBe("Review the diff");
     expect(toolDetail("WebSearch", { query: "x" })).toBe("");
     expect(toolDetail("toString", { file_path: "x" })).toBe("");
-    expect([...toolDetail("Bash", { description: "y".repeat(500) })].length).toBe(100);
+    // Sent whole up to TOOL_DETAIL_MAX, so the server's redactor sees a secret that sits past the line's width (QA).
+    expect(toolDetail("Bash", { description: "y".repeat(500) })).toBe("y".repeat(500));
+    expect([...toolDetail("Bash", { description: "y".repeat(5000) })].length).toBe(TOOL_DETAIL_MAX);
     expect(parseClaudeLine(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "rm -rf /tmp/x", description: "Clean up" } }] } })))
       .toEqual([{ type: "tool", name: "Bash", summary: "Clean up" }]);
   });
