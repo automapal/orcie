@@ -17,6 +17,7 @@ import type { AiProvider, SessionRef, Store, TurnEvent, ToolHandler } from "../s
 
 const members = [{ id: "ada", name: "Ada" }, { id: "bo", name: "Bo" }, { id: "cy", name: "Cy Young" }];
 
+let promisesFor: () => unknown[] = () => [];
 let rosterFor: (conversationId: string) => Array<{ id: string; name: string; role: "owner" | "member" | "viewer" }> = () => [];
 describe("addressing", () => {
   const ask = (t: string, from: "owner" | "agent" = "owner", o = {}) => [...addressing(t, from, members, o).asked].sort();
@@ -170,12 +171,12 @@ beforeEach(() => {
     const memory = openSqliteMemory(dir, "w"), sessions = openSqliteSessions(dir, "w"), delivery = openSqliteDelivery(dir, "w");
     handles.push(memory, sessions, delivery);
     tools = createToolHandlers(memory, clock, (a, c, t) => router.post(a, c, t), undefined, undefined, undefined, undefined, undefined, undefined, undefined, (a, m) => router.stillWorking(a, m));
-    router = createRouter({ roster: (c) => rosterFor(c), imageData, store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, onError: () => {} });
+    router = createRouter({ reminders: { promises: () => promisesFor() } as any, roster: (c) => rosterFor(c), imageData, store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, onError: () => {} });
   };
   tools = createToolHandlers(memory, clock, (a, c, t) => router.post(a, c, t), undefined, undefined, undefined, undefined, undefined, undefined, undefined, (a, m) => router.stillWorking(a, m));
-  router = createRouter({ roster: (c) => rosterFor(c), imageData, store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, onError: () => {} });
+  router = createRouter({ reminders: { promises: () => promisesFor() } as any, roster: (c) => rosterFor(c), imageData, store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, onError: () => {} });
 });
-afterEach(() => { for (const h of handles) h.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { promisesFor = () => []; for (const h of handles) h.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
 
 function world() {
   const mk = (name: string) => store.createAgent({ name, providerId: "scripted", model: "m" });
@@ -1421,5 +1422,36 @@ describe("idle wake survives a restart", () => {
     n += 26 * 3600; router.tick(); await router.idle();
     expect(wakes(ada.dmId)).toHaveLength(0);
     expect((store.messages(ada.dmId, {}) ?? []).some((m) => m.text.includes("was not woken"))).toBe(true);
+  });
+});
+
+describe("idle wake, trigger 2: open promises and a quiet DM", () => {
+  const wakes = (cid: string) => (store.messages(cid, {}) ?? []).filter((m) => m.senderId === "wake");
+  const open = () => [{ id: "p1", agentId: "ada", text: "ship it", createdAt: "2026-12-03T00:00:00.000Z", state: "open", overdue: false }];
+  it("wakes an agent with an open promise only after the DM has been quiet for 30 minutes, then at most 3 times in a row", async () => {
+    const ada = store.createAgent({ name: "Ada", providerId: "scripted", model: "m" });
+    promisesFor = open;
+    script = () => "Working on it.";
+    owner(ada.dmId, "hi"); await router.idle();
+    n += 120; router.tick(); await router.idle();
+    expect(wakes(ada.dmId)).toHaveLength(0); // not quiet long enough
+    for (let i = 0; i < 6; i++) { n += 2000; router.tick(); await router.idle(); }
+    expect(wakes(ada.dmId)).toHaveLength(3);
+    expect(audit.recent(50).filter((e) => e.kind === "agent.wake" && e.detail === "open_row")).toHaveLength(3);
+  });
+  it("no wake without an open promise", async () => {
+    const ada = store.createAgent({ name: "Ada", providerId: "scripted", model: "m" });
+    script = () => "ok";
+    owner(ada.dmId, "hi"); await router.idle();
+    n += 5000; router.tick(); await router.idle();
+    expect(wakes(ada.dmId)).toHaveLength(0);
+  });
+  it("no wake when the agent's last reply was tainted", async () => {
+    const ada = store.createAgent({ name: "Ada", providerId: "scripted", model: "m" });
+    promisesFor = open;
+    script = () => ({ text: "Read a page.", tools: [], web: [["WebFetch", "example.org"]] });
+    owner(ada.dmId, "look"); await router.idle();
+    n += 5000; router.tick(); await router.idle();
+    expect(wakes(ada.dmId)).toHaveLength(0);
   });
 });
