@@ -44,6 +44,16 @@ describe("L2.4 member post limits (S19)", () => {
     expect((await post(owner, room)).status).toBe(201);
   });
 
+  it("QA: 30 posts sent at once still let through exactly 20 (no race between the count and the insert)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "orcie-l-")); dirs.push(dir); await boot(dir);
+    const owner = await login(dir, { as: "owner" });
+    const room = (await json(await call(owner, "POST", "/api/rooms", { title: "Open", agentIds: ["echo"] }))).id as string;
+    const mia = await member(dir, owner, room, "mia@example.com");
+    const codes = (await Promise.all(Array.from({ length: 30 }, () => post(mia, room)))).map((r) => r.status);
+    expect(codes.filter((c) => c === 201)).toHaveLength(20);
+    expect(codes.filter((c) => c === 429)).toHaveLength(10);
+  });
+
   it("the count survives a restart", async () => {
     const dir = mkdtempSync(join(tmpdir(), "orcie-l-")); dirs.push(dir); await boot(dir);
     const owner = await login(dir, { as: "owner" });
