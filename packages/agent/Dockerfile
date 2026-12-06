@@ -22,6 +22,7 @@ RUN gcc -O2 -Wall -Wextra -Werror -o /exec-reaper /src/reaper.c
 FROM ${NODE_IMAGE}
 ARG CLAUDE_CODE_VERSION=2.1.335
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} && npm cache clean --force
+# git is also what the code-host credential (D66) works through.
 # D71: what an agent with sudo (the owner's per-agent switch) uses to work in its own container. sudo is passwordless for any
 # user, but it only works in a container the server starts with sudo on: every other agent container runs with no capabilities,
 # no-new-privileges and a read-only root, where the setuid bit does nothing. gh from Debian (no extra apt source).
@@ -35,13 +36,18 @@ COPY --from=build /src/packages/agent/package.json ./package.json
 COPY --from=build /src/packages/agent/dist ./dist
 COPY --from=reaper /exec-reaper /app/bin/exec-reaper
 COPY packages/agent/bin/watch-video /usr/local/bin/watch-video
+# D66: git's credential helper and the system git config naming it, root-owned so the agent cannot change either. The token
+# comes from the server for the running turn and is never stored in the container.
+COPY packages/agent/bin/git-credential-orcie /usr/local/bin/git-credential-orcie
+COPY packages/agent/gitconfig /etc/gitconfig
 # The tool hooks (D37, D39) as managed settings: root-owned, so the agent cannot change them, and they apply even though the
 # CLI runs with --setting-sources "" (no user or project settings, which the agent could write).
 COPY packages/agent/managed-settings.json /etc/claude-code/managed-settings.json
-RUN chmod 0644 /etc/claude-code/managed-settings.json \
+RUN chmod 0644 /etc/claude-code/managed-settings.json /etc/gitconfig && chmod 0755 /usr/local/bin/git-credential-orcie \
  && mkdir -p /data && chown 1000:1000 /data
 USER 1000:1000
-ENV HOME=/data AGENT_PORT=7000 ORCIE_EXEC_REAPER=/app/bin/exec-reaper
+# GIT_TERMINAL_PROMPT=0 (D66): with no credential git fails at once instead of waiting for a user name nobody will type.
+ENV HOME=/data AGENT_PORT=7000 ORCIE_EXEC_REAPER=/app/bin/exec-reaper GIT_TERMINAL_PROMPT=0
 # D71: what the agent installs itself (pip --user, npm -g, go, cargo) goes into its own storage, and those folders come last
 # on PATH, after every root-owned one, so nothing it installs can stand in for the image's node, sh or git. The hooks run node
 # by absolute path (/usr/local/bin/node) anyway, and the service orders PATH the same way for every process it starts.

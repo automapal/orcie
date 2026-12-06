@@ -46,7 +46,7 @@ Facts on main that decide many rows:
 | S26 | Autonomy off refused on task routes | none | not covered | NOT BUILT |
 | S27 | Hire via wizard; answers DM; survives restart with memory | profile-ui.spec: "Hire: the wizard writes the request into HR's message box; nothing is hired until it is sent; 'Just talk to HR' pre-fills"; scenario31.spec: "HR exists, pinned by role, and hires on the owner's own message in its DM"; restart.spec (both tests) | partly | Pieces in separate tests; no single wizard→hire→DM→restart→memory flow; the spec's interview wizard (live plan, Skip) is not what is built |
 | S28 | Lay off keeps history readable | agent-menu.spec: "restart, then lay off with the typed name and an archive" | partly | History readability and "(retired)" author mark never asserted |
-| S29 | Excluded agent can't authenticate to code host | none | not covered | NOT BUILT (no code-host credential) |
+| S29 | Excluded agent can't authenticate to code host | code-host.test.ts, git-credential.test.ts, e2e codehost-ui.spec.ts | covered (fake provider as git helper; no real-Docker git run) | D66 |
 | S30 | Status reports install's version+build only, any cwd | security.spec: "a local request gets version and build and nothing else" | partly | Checks key names only; values and "started from another folder" not tested (ops.test unit covers build labels) |
 | S31 | Hire relayed by another agent refused | scenario31.spec: "a hire relayed by another agent is refused: it cannot post into HR's DM, and HR in the room refuses"; "HR in a room is refused, even when the owner asks there"; "an agent that is not HR cannot hire…"; "one turn hires at most 3…"; "the web route allows at most 10 hires an hour…" | covered | - |
 | S32 | Deep link opens right conversation after reload | smoke.spec: "owner chats with the echo agent, reloads, and the console stays clean" | covered | `/c/:id/m/:n` only checks the list shows, not scroll/highlight |
@@ -156,7 +156,7 @@ Facts on main that decide many rows:
 | 07.3 apps/connectors | Per-agent apps, QR login in live view | none | not covered | NOT BUILT |
 | 07.4 host session agents | Terminal session agent, HOST tag, deny list | none | not covered | NOT BUILT |
 | 07.5b connected agents | Third-party agents, consent, tainted, no tools | none | not covered | NOT BUILT |
-| 07.6 code-host credential | Per-agent repo-scoped credential, reach check | none | not covered | NOT BUILT |
+| 07.6 code-host credential | Per-agent repo-scoped credential, reach check | code-host.test.ts, git-credential.test.ts, codehost-ui.spec.ts | partly | D66 built; reach check not built |
 | 07.8 acceptance | Tainted: no help/secrets; takeover blocks nav; member no view | none | not covered | Depends on V and B3/B4 (not built/held) |
 
 ### X: external agents (ARCHITECTURE X, spec 07.5, D43)

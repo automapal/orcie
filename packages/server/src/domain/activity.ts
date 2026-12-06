@@ -64,3 +64,16 @@ export function activitySummary(name: string, args?: unknown): string {
   const room = ACTIVITY_SUMMARY_MAX - [...label].length - 3; // space and two quotes
   return room < 2 ? cut(label, ACTIVITY_SUMMARY_MAX) : `${label} "${cut(shown, room)}"`;
 }
+
+/**
+ * A provider's own tool (Read, Bash, …) with the one detail its runner picked (a path, Bash's description, a pattern):
+ * 'Read "src/app.ts"'. The detail is untrusted text from the container: control characters go, it is cut, and the caller
+ * has already passed it through the vault redactor. No detail gives the name alone.
+ */
+export function builtinSummary(name: string, detail: string): string {
+  const label = toolLabel(name);
+  const shown = clean(detail.slice(0, 1000));
+  if (!shown) return cut(label, ACTIVITY_SUMMARY_MAX);
+  const room = ACTIVITY_SUMMARY_MAX - [...label].length - 3;
+  return room < 2 ? cut(label, ACTIVITY_SUMMARY_MAX) : `${label} "${cut(shown, room)}"`;
+}

@@ -1,0 +1,142 @@
+// D66: the code-host credential inside the container. git's credential helper asks the agent service with the running turn's
+// hook token; the service asks the server on the turn's stream and hands the answer to git only. No turn, a wrong token, a
+// refusal or the turn ending: nothing, so git's authentication fails.
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+import { withDecide, toolAllowed, type HookAccess, type TurnFn } from "../src/claude.js";
+import { credentialHost, parseCredentialInput } from "../src/git-credential.js";
+import { createAgentService } from "../src/service.js";
+
+const TOKEN = "t".repeat(32);
+const HELPER = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "git-credential.js");
+const SECRET = "github_pat_CanaryCodeHost0123456789";
+
+describe("git credential input", () => {
+  it("reads git's key=value lines up to the first empty line", () => {
+    expect(parseCredentialInput("protocol=https\nhost=github.com\npath=a/b.git\n\nhost=evil.example\n")).toEqual({ protocol: "https", host: "github.com", path: "a/b.git" });
+  });
+  it("asks only for an https host with a plain name: no http, no port, no user-info, no odd characters", () => {
+    expect(credentialHost({ protocol: "https", host: "GitHub.com" })).toBe("github.com");
+    expect(credentialHost({ protocol: "http", host: "github.com" })).toBeUndefined();
+    expect(credentialHost({ protocol: "https", host: "github.com:8443" })).toBeUndefined();
+    expect(credentialHost({ protocol: "https", host: "me@github.com" })).toBeUndefined();
+    expect(credentialHost({ protocol: "https", host: "localhost" })).toBeUndefined();
+    expect(credentialHost({ protocol: "https" })).toBeUndefined();
+  });
+});
+
+describe("the agent service's /credential (D66)", () => {
+  let server: ReturnType<typeof createAgentService> | undefined;
+  afterEach(() => { server?.close(); server = undefined; });
+
+  function holdingRunner() {
+    let hook!: HookAccess; let release!: () => void; let ready!: () => void;
+    const started = new Promise<void>((r) => (ready = r));
+    const runner: TurnFn = async function* (i) {
+      hook = i.hook!; ready();
+      await new Promise<void>((r) => (release = r));
+      yield { type: "text", text: "done" };
+    };
+    return { runner, started, hook: () => hook, release: () => release() };
+  }
+  async function start(runner: TurnFn) {
+    server = createAgentService({ token: TOKEN, runner: withDecide(runner, toolAllowed), port: 1 });
+    server.listen(0, "127.0.0.1"); await once(server, "listening");
+    const port = (server.address() as AddressInfo).port;
+    return { url: `http://127.0.0.1:${port}`, port };
+  }
+  const turn = (url: string, body: object) => fetch(`${url}/turn`, { method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const post = (url: string, path: string, token: string, body: object) => fetch(`${url}${path}`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  /** Reads the turn's stream and answers each credential line with `answer(host)`; returns the lines seen. */
+  function serve(tp: Promise<Response>, url: string, answer: (host: string) => { username: string; password: string } | undefined) {
+    const seen: any[] = [];
+    void (async () => {
+      const reader = (await tp).body!.getReader(); const dec = new TextDecoder(); let buf = "";
+      for (;;) {
+        const r = await reader.read().catch(() => ({ done: true as const, value: undefined }));
+        if (r.done) return;
+        buf += dec.decode(r.value);
+        let i;
+        while ((i = buf.indexOf("\n")) >= 0) {
+          const l = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1); seen.push(l);
+          if (l.type === "credential") { const c = answer(l.host); await post(url, "/credentialresult", TOKEN, c ? { id: l.id, ...c } : { id: l.id }); }
+        }
+      }
+    })();
+    return seen;
+  }
+  /** Runs the built helper as git would. */
+  async function helper(port: number, token: string, input: string, action = "get") {
+    const child = spawn(process.execPath, [HELPER, action], { env: { PATH: process.env["PATH"] ?? "", AGENT_PORT: String(port), ORCIE_HOOK_TOKEN: token }, stdio: ["pipe", "pipe", "pipe"] });
+    child.stdin.end(input);
+    let out = ""; child.stdout.on("data", (d: Buffer) => { out += d.toString(); });
+    const [code] = await once(child, "close");
+    return { code, out };
+  }
+
+  it("the helper gets the credential for a granted host from the server, over the turn's stream, and prints it for git only", async () => {
+    const h = holdingRunner();
+    const { url, port } = await start(h.runner);
+    const tp = turn(url, { prompt: "x", model: "m", serverDecides: true });
+    await h.started;
+    const lines = serve(tp, url, (host) => (host === "github.com" ? { username: "x-access-token", password: SECRET } : undefined));
+    const got = await helper(port, h.hook().token, "protocol=https\nhost=github.com\n\n");
+    expect(got).toEqual({ code: 0, out: `username=x-access-token\npassword=${SECRET}\n` });
+    // A host the server refuses: nothing, exit 0, so git's authentication fails.
+    expect(await helper(port, h.hook().token, "protocol=https\nhost=gitlab.com\n\n")).toEqual({ code: 0, out: "" });
+    // The server was asked with the host only; the token is never in the turn's stream.
+    expect(lines.filter((l) => l.type === "credential").map((l) => l.host)).toEqual(["github.com", "gitlab.com"]);
+    expect(JSON.stringify(lines)).not.toContain(SECRET);
+    // store and erase do nothing; http is never asked.
+    expect(await helper(port, h.hook().token, `protocol=https\nhost=github.com\nusername=x\npassword=${SECRET}\n\n`, "store")).toEqual({ code: 0, out: "" });
+    expect(await helper(port, h.hook().token, "protocol=http\nhost=github.com\n\n")).toEqual({ code: 0, out: "" });
+    expect(lines.filter((l) => l.type === "credential")).toHaveLength(2);
+    h.release();
+    await (await tp).text().catch(() => "");
+  });
+
+  it("refuses without the turn's hook token (the agent token, a made-up one, or after the turn) and when the server doesn't decide", async () => {
+    const h = holdingRunner();
+    const { url, port } = await start(h.runner);
+    const tp = turn(url, { prompt: "x", model: "m", serverDecides: true });
+    await h.started;
+    serve(tp, url, () => ({ username: "u", password: SECRET }));
+    const tok = h.hook().token;
+    expect((await post(url, "/credential", TOKEN, { host: "github.com" })).status).toBe(401);
+    expect((await post(url, "/credential", "f".repeat(48), { host: "github.com" })).status).toBe(401);
+    expect((await post(url, "/credential", tok, { host: "github.com:22" })).status).toBe(400);
+    expect((await post(url, "/credential", tok, { host: "github.com" })).status).toBe(200);
+    // An answer needs the agent token and an open request.
+    expect((await post(url, "/credentialresult", tok, { id: "x" })).status).toBe(401);
+    expect((await post(url, "/credentialresult", TOKEN, { id: "nope" })).status).toBe(404);
+    h.release();
+    await (await tp).text().catch(() => "");
+    expect((await post(url, "/credential", tok, { host: "github.com" })).status).toBe(401); // the token dies with the turn
+    expect(await helper(port, tok, "protocol=https\nhost=github.com\n\n")).toEqual({ code: 0, out: "" });
+    // Without serverDecides (no server behind the turn), no credential is ever asked for.
+    const h2 = holdingRunner();
+    server!.close(); server = undefined;
+    const s2 = await start(h2.runner);
+    const tp2 = turn(s2.url, { prompt: "x", model: "m" });
+    await h2.started;
+    expect((await post(s2.url, "/credential", h2.hook().token, { host: "github.com" })).status).toBe(401);
+    h2.release();
+    await (await tp2).text().catch(() => "");
+  });
+
+  it("a request still open when the turn ends gets nothing", async () => {
+    const h = holdingRunner();
+    const { url } = await start(h.runner);
+    const tp = turn(url, { prompt: "x", model: "m", serverDecides: true });
+    await h.started;
+    const p = post(url, "/credential", h.hook().token, { host: "github.com" }); // nobody answers on the stream
+    await new Promise((r) => setTimeout(r, 50));
+    h.release();
+    expect((await p).status).toBe(404);
+    await (await tp).text().catch(() => "");
+  });
+});

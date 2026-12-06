@@ -20,7 +20,12 @@ SessionBodyRole = Literal["owner", "member", "viewer"]
 SessionBodyPersonState = Literal["pending", "approved", "disabled"]
 TooManyAttemptsError = Literal["too_many_attempts"]
 TwoFactorRefusalError = Literal["bad_code", "not_enrolled", "already_enrolled", "2fa_key_unavailable", "2fa_required"]
-VaultRefusalError = Literal["secret_too_short", "duplicate_service", "site_required", "not_found", "bad_request", "vault_unavailable"]
+VaultEntryViewKind = Literal["login", "code_host"]
+VaultEntryViewAccess = Literal["read", "write"]
+VaultEntryCreateKind = Literal["login", "code_host"]
+VaultEntryCreateAccess = Literal["read", "write"]
+VaultEntryUpdateAccess = Literal["read", "write"]
+VaultRefusalError = Literal["secret_too_short", "duplicate_service", "site_required", "not_found", "bad_request", "vault_unavailable", "not_a_token"]
 
 RULES = {
   "orcie.v1.ConversationView": {
@@ -684,6 +689,32 @@ RULES = {
     "updatedAt": {
       "kind": "string",
       "required": True
+    },
+    "kind": {
+      "kind": "string",
+      "allowed": [
+        "login",
+        "code_host"
+      ],
+      "required": True
+    },
+    "host": {
+      "kind": "string"
+    },
+    "access": {
+      "kind": "string",
+      "allowed": [
+        "read",
+        "write"
+      ]
+    },
+    "grantPrefixes": {
+      "kind": "string",
+      "repeated": True
+    },
+    "excludePrefixes": {
+      "kind": "string",
+      "repeated": True
     }
   },
   "orcie.v1.VaultList": {
@@ -709,8 +740,25 @@ RULES = {
     },
     "url": {
       "kind": "string",
-      "pattern": "^https://[^\\s/]{1,253}(/.*)?$",
-      "required": True
+      "pattern": "^https://[^\\s/]{1,253}(/.*)?$"
+    },
+    "kind": {
+      "kind": "string",
+      "allowed": [
+        "login",
+        "code_host"
+      ]
+    },
+    "host": {
+      "kind": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+$"
+    },
+    "access": {
+      "kind": "string",
+      "allowed": [
+        "read",
+        "write"
+      ]
     }
   },
   "orcie.v1.VaultEntryUpdate": {
@@ -723,10 +771,25 @@ RULES = {
     "url": {
       "kind": "string",
       "pattern": "^https://[^\\s/]{1,253}(/.*)?$"
+    },
+    "access": {
+      "kind": "string",
+      "allowed": [
+        "read",
+        "write"
+      ]
     }
   },
   "orcie.v1.VaultGrants": {
     "agentIds": {
+      "kind": "string",
+      "repeated": True
+    },
+    "grantPrefixes": {
+      "kind": "string",
+      "repeated": True
+    },
+    "excludePrefixes": {
       "kind": "string",
       "repeated": True
     }
@@ -740,7 +803,8 @@ RULES = {
         "site_required",
         "not_found",
         "bad_request",
-        "vault_unavailable"
+        "vault_unavailable",
+        "not_a_token"
       ],
       "required": True
     },

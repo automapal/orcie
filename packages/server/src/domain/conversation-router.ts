@@ -8,7 +8,7 @@ import { wakeTargets } from "./addressing.js";
 import { buildMemoryBlock } from "./memory-block.js";
 import { createToolGate, type ToolLimits } from "./tool-gate.js";
 import { BROWSER_NOTE, frameHash, neutralise, profileFrame } from "./profile.js";
-import { activitySummary, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
+import { activitySummary, builtinSummary, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
 import { buildTurnPrompt, replyToPost, rosterBlock, TURN_IMAGE_BYTES, turnImages, wakeNote, type RosterEntry } from "./turns.js";
 import { createRedactor, redactDeep, type RedactSecret } from "./redact.js";
@@ -23,6 +23,8 @@ export const LOOP_LIMITS = { room: 12, "agent-pair": 10, "owner-dm": 25 } as con
 const BATCH = 50;
 
 export interface RouterDeps {
+  /** D66: the code-host credential for git in this turn's container (domain/code-host.ts); absent, none is ever given. */
+  readonly codeHost?: (ctx: ToolContext, host: string) => { readonly username: string; readonly password: string } | undefined;
   /** L2.4: the people who can read a conversation (the owner and every approved member or viewer granted its room), for the roster block. */
   readonly roster?: (conversationId: string) => readonly RosterEntry[];
   /** L2.4: tokens a turn used, charged to the member whose message started it (the newest member message in the batch). */
@@ -411,6 +413,7 @@ export function createRouter(d: RouterDeps): Router {
           // D46: the agent's web setting as it is now, read on each model call, so switching web off mid-turn applies at once.
           webNow: () => d.store.agent(agentId)?.web === true,
           decide,
+          ...(d.codeHost ? { codeHost: (host: string) => d.codeHost!(ctx, host) } : {}),
           ...(handler ? {
             onToolCall: async (n: string, raw: unknown, io?: FileIO) => {
               const a = redactDeep(redactor, raw);
@@ -450,7 +453,7 @@ export function createRouter(d: RouterDeps): Router {
             usedTools = true;
             if (!isPlatformToolEvent(ev.name) && !NO_ACTION_TOOLS.has(ev.name)) countRanAction();
             const opened = isWebTool(ev.name) ? (taintNow(), startItem(ev.name, undefined, webSummary(ev.name, ev.host)))
-              : !isPlatformToolEvent(ev.name) ? startItem(ev.name) : undefined;
+              : !isPlatformToolEvent(ev.name) ? startItem(ev.name, undefined, builtinSummary(ev.name, redactor.quiet(typeof ev.summary === "string" ? ev.summary : ""))) : undefined;
             if (opened !== undefined && ev.id !== undefined) streamItems.set(ev.id, opened);
             else streamItem = opened;
           }
