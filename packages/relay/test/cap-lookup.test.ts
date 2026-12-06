@@ -57,6 +57,13 @@ describe("C1 traffic cap", () => {
     t += 60_001;
     expect(cap.allowUnauthRequest("1.2.3.4")).toBe(true);
   });
+  it("page loads are counted apart from the API: 120 a minute by default, and neither uses up the other", () => {
+    const cap = new TrafficCap({ file: file(), readIface: () => undefined });
+    for (let i = 0; i < 120; i++) expect(cap.allowUnauthRequest("1.2.3.4", "page")).toBe(true);
+    expect(cap.allowUnauthRequest("1.2.3.4", "page")).toBe(false);
+    for (let i = 0; i < 30; i++) expect(cap.allowUnauthRequest("1.2.3.4")).toBe(true);
+    expect(cap.allowUnauthRequest("1.2.3.4", "api")).toBe(false);
+  });
   it("warns once at 80%, for the name and for the whole cap; resets on the 1st (UTC)", () => {
     let t = new Date("2026-12-31T23:59:00Z");
     const warned: [string, number][] = [];

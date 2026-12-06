@@ -5,7 +5,7 @@
 // (local sign-ins stay), (4) a signed delete goes to the cloud. Steps 1 to 3 cut off outside access whatever the cloud answers.
 // `cloud: "pending"`: the cloud has not confirmed yet; the instance keeps trying (also after a restart) and Connect waits for it.
 //
-// Refusals: 403 `twofa_required`; 409 `not_registered` (nothing to disconnect); 409 `public_fixed` (a fixed public address is not
+// Refusals: 403 `2fa_required`; 409 `not_registered` (nothing to disconnect); 409 `public_fixed` (a fixed public address is not
 // a cloud name).
 
 /** Why the cloud has not confirmed yet: it can't be reached, this Mac's clock is more than 5 minutes off, the cloud doesn't have the
@@ -13,4 +13,4 @@
 export type CloudDisconnectReason = "cloud_unreachable" | "request_expired" | "cloud_not_updated" | "cloud_refused";
 export type CloudDisconnectResult = { readonly disconnected: true; readonly cloud: "deleted" | "pending"; readonly reason?: CloudDisconnectReason };
 // GET /api/cloud adds `disconnectPending: true` (and `disconnectReason`) while a delete waits for the cloud.
-export type CloudDisconnectError = "twofa_required" | "not_registered" | "public_fixed";
+export type CloudDisconnectError = "2fa_required" | "not_registered" | "public_fixed";
