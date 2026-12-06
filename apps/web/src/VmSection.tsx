@@ -70,7 +70,9 @@ export function VmSection({ api, onSignedOut, onNeedTwoFactor, pollMs = VM_POLL_
   api: Pick<Api, "vmStatus" | "vmResize">; onSignedOut: () => void; onNeedTwoFactor?: (() => void) | undefined; pollMs?: number; slowMs?: number;
 }) {
   const [s, setS] = useState<VmStatus | undefined>(undefined);
-  const [picked, setWant] = useState<VmSize | undefined>(undefined);
+  // The owner's pick, tied to the VM size it was made from: a new size (after a resize) starts the steppers over, without an
+  // effect that could run after a click and wipe it.
+  const [picked, setPicked] = useState<{ from: string; size: VmSize } | undefined>(undefined);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
@@ -98,9 +100,10 @@ export function VmSection({ api, onSignedOut, onNeedTwoFactor, pollMs = VM_POLL_
   // The steppers start at the VM's size, and reset when the size changes (after a resize).
   const cur = s?.detail?.vm;
   // Until the owner picks, the steppers show the VM's own size (in the same render as the sizes, never a beat later).
-  const want = picked ?? (cur ? startSize(cur) : undefined);
+  const from = cur ? `${cur.cpus}/${cur.memGiB}/${cur.diskGiB}` : "";
+  const want = picked && picked.from === from ? picked.size : cur ? startSize(cur) : undefined;
+  const setWant = (size: VmSize) => setPicked({ from, size });
   // Whole numbers inside the allowed range, so an odd size from the runtime (7.8 GB) can't make every resize `bad_size` (QA on ba3b4da).
-  useEffect(() => { setWant(undefined); }, [cur?.cpus, cur?.memGiB, cur?.diskGiB]); // a new size (after a resize) starts the steppers over
 
   const restarting = s?.state === "restarting" || following;
   useEffect(() => {

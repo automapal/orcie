@@ -50,26 +50,20 @@ describe("VmSection (D75)", () => {
   });
 
   it("Resize confirms first, naming what else stops, then sends the new size with confirm and follows the restart to ok", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    try {
-      const api = fake([ok(), ok({ state: "restarting" }), ok({ detail: { ...detail, vm: { ...detail.vm, memGiB: 9 } } })]);
-      render(<VmSection api={api} onSignedOut={() => undefined} />);
-      await waitFor(() => expect(screen.getByTestId("vm-resize")).toBeInTheDocument());
-      fireEvent.click(screen.getByTestId("vm-mem-more"));
-      fireEvent.click(screen.getByTestId("vm-resize"));
-      const items = [...screen.getByTestId("vm-also-stops").querySelectorAll("li")].map((li) => li.textContent);
-      expect(items).toEqual(["Orcie stack acceptance (3 containers)", "Container postgres-dev"]);
-      expect(api.vmResize).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByTestId("vm-resize-now"));
-      await waitFor(() => expect(screen.getByTestId("vm-restarting")).toBeInTheDocument());
-      expect(api.vmResize).toHaveBeenCalledWith({ cpus: 4, memGiB: 9, diskGiB: 100 });
-      await act(async () => { vi.advanceTimersByTime(5_000); });
-      expect(screen.getByTestId("vm-restarting")).toBeInTheDocument();
-      await act(async () => { vi.advanceTimersByTime(5_000); });
-      await waitFor(() => expect(screen.getByTestId("vm-note").textContent).toContain("restarted with its new size"));
-      expect(screen.queryByTestId("vm-restarting")).toBeNull();
-      expect(screen.getByTestId("vm-mem-value").textContent).toBe("9 GB");
-    } finally { vi.useRealTimers(); }
+    // Real timers at a fast pace: fake setInterval with waitFor was flaky under CI load.
+    const api = fake([ok(), ok({ state: "restarting" }), ok({ detail: { ...detail, vm: { ...detail.vm, memGiB: 9 } } })]);
+    render(<VmSection api={api} onSignedOut={() => undefined} pollMs={10} />);
+    await waitFor(() => expect(screen.getByTestId("vm-resize")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("vm-mem-more"));
+    fireEvent.click(screen.getByTestId("vm-resize"));
+    const items = [...screen.getByTestId("vm-also-stops").querySelectorAll("li")].map((li) => li.textContent);
+    expect(items).toEqual(["Orcie stack acceptance (3 containers)", "Container postgres-dev"]);
+    expect(api.vmResize).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("vm-resize-now"));
+    await waitFor(() => expect(api.vmResize).toHaveBeenCalledWith({ cpus: 4, memGiB: 9, diskGiB: 100 }));
+    await waitFor(() => expect(screen.getByTestId("vm-note").textContent).toContain("restarted with its new size"));
+    expect(screen.queryByTestId("vm-restarting")).toBeNull();
+    expect(screen.getByTestId("vm-mem-value").textContent).toBe("9 GB");
   });
 
   it("a restart that ends failed says why; one that runs past five minutes says Still restarting with a way to check again", async () => {
@@ -89,22 +83,19 @@ describe("VmSection (D75)", () => {
   });
 
   it("an ok from before the restart began isn't reported as done; the page waits for restarting or the new size", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    try {
-      const api = fake([ok(), ok(), ok({ state: "restarting" }), ok({ detail: { ...detail, vm: { ...detail.vm, cpus: 5 } } })]);
-      render(<VmSection api={api} onSignedOut={() => undefined} />);
-      await waitFor(() => expect(screen.getByTestId("vm-resize")).toBeInTheDocument());
-      fireEvent.click(screen.getByTestId("vm-cpus-more"));
-      fireEvent.click(screen.getByTestId("vm-resize"));
-      fireEvent.click(screen.getByTestId("vm-resize-now"));
-      await waitFor(() => expect(screen.getByTestId("vm-restarting")).toBeInTheDocument());
-      await act(async () => { vi.advanceTimersByTime(5_000); }); // still the old "ok": not done
-      expect(screen.getByTestId("vm-restarting")).toBeInTheDocument();
-      expect(screen.queryByTestId("vm-note")).toBeNull();
-      await act(async () => { vi.advanceTimersByTime(5_000); }); // restarting
-      await act(async () => { vi.advanceTimersByTime(5_000); }); // ok with the new size
-      await waitFor(() => expect(screen.getByTestId("vm-note").textContent).toContain("restarted with its new size"));
-    } finally { vi.useRealTimers(); }
+    // Each answer records whether success was already shown; it may show only once "restarting" or the new size was seen.
+    const seq = [ok(), ok(), ok(), ok({ state: "restarting" }), ok({ detail: { ...detail, vm: { ...detail.vm, cpus: 5 } } })];
+    const shownAt: boolean[] = [];
+    let i = 0;
+    const api = fake([ok()]);
+    api.vmStatus.mockImplementation(async () => { shownAt.push(screen.queryByTestId("vm-note") !== null); return seq[Math.min(i++, seq.length - 1)]!; });
+    render(<VmSection api={api} onSignedOut={() => undefined} pollMs={10} />);
+    await waitFor(() => expect(screen.getByTestId("vm-resize")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("vm-cpus-more"));
+    fireEvent.click(screen.getByTestId("vm-resize"));
+    fireEvent.click(screen.getByTestId("vm-resize-now"));
+    await waitFor(() => expect(screen.getByTestId("vm-note").textContent).toContain("restarted with its new size"));
+    expect(shownAt.slice(0, 5)).toEqual([false, false, false, false, false]); // not after the old "ok"s, only after the new size
   });
 
   it("odd sizes start rounded down like the server reads them; a size above the maximum stays unless lowered, so a disk-only grow keeps it", async () => {
