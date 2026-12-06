@@ -4,15 +4,25 @@
 // turn's own stream), by the fake provider before its own tools, and by the router before a platform tool runs. Once a turn has
 // fetched a secret, and for as long as that turn is in flight, the agent may:
 // - reach the web or the browser only at the https host of the entry it fetched (an entry without a URL allows none, and with
-//   several entries held, a host must be every entry's host);
+//   several entries held, a host must be every entry's host); a browser step on the open page only if it acts as a user would
+//   or reads the page (no page script, request bodies, other tabs or going back);
 // - not use Bash, file writes or edits, its exec tool, web search, or `remember`;
 // - use only tools known to be harmless (reading files, its own memory and rooms, sending messages, which are redacted).
 // The rule is agent-wide while a holding turn runs: every turn of an agent shares one container and one user, so another turn's
 // shell could read the holding turn's process. Refusals are audited as vault.egress_refused, with the tool name only.
 import { isBrowserTool } from "./activity.js";
 
-/** Provider-native tools allowed after a get (anything else native is refused: default deny). */
-const NATIVE_SAFE: ReadonlySet<string> = new Set(["Read", "Glob", "Grep", "LS", "TodoWrite"]);
+/** Provider-native tools allowed after a get (anything else native is refused: default deny). ToolSearch only loads deferred
+ *  tool definitions in the CLI and sends nothing out; each tool it loads is decided here again when called (QA, 0.0.80 audit). */
+const NATIVE_SAFE: ReadonlySet<string> = new Set(["Read", "Glob", "Grep", "LS", "TodoWrite", "ToolSearch"]);
+/**
+ * Browser steps on the page already open that are allowed after a get (QA on D37, 0.0.80): ones that act on the page as a user
+ * would or read it. Not browser_evaluate (page script can fetch anywhere with the password), browser_network_request(s) (request
+ * bodies), browser_tabs or browser_navigate_back (another page, maybe on another host) or anything unknown: default deny. A step
+ * that names a URL is held to the entry's host as before. The page's own loads are the proxy hold's (D69).
+ */
+const BROWSER_SAFE_AFTER_GET: ReadonlySet<string> = new Set(["snapshot", "take_screenshot", "click", "type", "fill_form", "press_key",
+  "hover", "select_option", "wait_for", "find", "handle_dialog", "resize", "close", "console_messages", "drag", "emulate_media"]);
 /** Platform tools refused after a get. Every other platform tool is allowed (they never write outside the platform). */
 // share_file (D63): a file is not redacted the way a message is, so after vault_get it is refused outright (its secret check also applies).
 const PLATFORM_REFUSED: ReadonlySet<string> = new Set(["remember", "exec", "share_file"]);
@@ -79,7 +89,10 @@ export function createVaultEgress(): VaultEgress {
         // arguments with their URL. A browser step that names neither works on the page already open, reached under this rule.
         const o = typeof input === "object" && input !== null && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
         const url = callUrl(input);
-        if (url === undefined && !("host" in o) && isBrowserTool(tool)) return { allow: true };
+        if (url === undefined && !("host" in o) && isBrowserTool(tool)) {
+          const step = tool.slice(tool.lastIndexOf("__") + 2).replace(/^browser_/, "");
+          return BROWSER_SAFE_AFTER_GET.has(step) ? { allow: true } : refuse(`${step.slice(0, 60)} is not allowed after vault_get`);
+        }
         const host = "host" in o ? (typeof o["host"] === "string" ? o["host"].toLowerCase() : undefined) : httpsHost(url);
         const ok = host !== undefined && held.every((h) => h.host !== undefined && h.host === host);
         return ok ? { allow: true } : refuse("only the login's own https host can be reached after vault_get");
