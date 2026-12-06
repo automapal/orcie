@@ -130,9 +130,27 @@ describe("browser routes (B3)", () => {
     expect([bad.status, (await bad.json() as { code: string }).code]).toEqual([502, "bad_screenshot"]);
     sc.s.badJpeg = false;
     expect((await thumb("w=480")).status).toBe(200);
+    // A capture in flight across a take: that frame is from before, so it is neither shown nor kept (QA on #126).
+    expect((await call("POST", "/api/agents/cy/browser/restart", {})).status).toBe(200);
+    let release!: () => void; sc.s.gate = new Promise((r) => { release = r; });
+    const pending = thumb("w=320");
+    await new Promise((r) => setTimeout(r, 50));
+    expect((await call("POST", "/api/agents/cy/browser/take", {})).status).toBe(200);
+    release(); sc.s.gate = undefined;
+    const stale = await pending;
+    expect([stale.status, (await stale.json() as { code: string }).code]).toEqual([503, "browser_down"]);
+    const fresh = sc.s.widths.length;
+    expect((await thumb("w=320")).status).toBe(200);
+    expect(sc.s.widths.length).toBe(fresh + 1);
     // The PNG path is unchanged.
     const png = await call("GET", "/api/agents/cy/browser/screenshot");
     expect([png.status, png.headers.get("content-type")]).toEqual([200, "image/png"]);
+    // The sidecar not answering: 503 browser_down, the same as the PNG route (QA on #126).
+    sc.s.up = false;
+    const gone = await thumb("w=960&n=9");
+    expect([gone.status, (await gone.json() as { code: string }).code]).toEqual([503, "browser_down"]);
+    const gonePng = await call("GET", "/api/agents/cy/browser/screenshot");
+    expect(gonePng.status).toBe(503);
   });
   it("while the browser is held, every route is browser_off and the sidecar is never asked", async () => {
     const { sc, call } = await boot(false);
