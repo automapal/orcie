@@ -116,6 +116,12 @@ describe("code-host credential through the server (D66, scenario 29)", () => {
     expect((await createToken(s, { service: "gh3", host: undefined })).status).toBe(400);
     expect((await createToken(s, { service: "gh4", url: "https://github.com/login" })).status).toBe(400);
     expect((await createToken(s, { service: "gh5", access: "admin" })).status).toBe(400);
+    // github.com needs a token, never the account password (owner's note on D66); other hosts aren't checked.
+    const pw = await createToken(s, { service: "gh6", secret: "my-account-password-1" });
+    expect([pw.status, await j(pw)]).toEqual([400, { error: "not_a_token" }]);
+    expect((await createToken(s, { service: "gl", host: "gitlab.example", secret: "glpat-something-long" })).status).toBe(201);
+    const pw2 = await call(s, "PATCH", `/api/vault/${e.id}`, { secret: "my-account-password-1" });
+    expect([pw2.status, await j(pw2)]).toEqual([400, { error: "not_a_token" }]);
     expect((await call(s, "POST", "/api/vault", { service: "login1", account: "a", secret: TOKEN, host: "github.com" })).status).toBe(400); // host is code-host only
     const w = await j(await createToken(s, { service: "gh-write", account: "bot", access: "write" }));
     expect(w).toMatchObject({ account: "bot", access: "write" });

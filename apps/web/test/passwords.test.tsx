@@ -313,25 +313,32 @@ describe("Passwords: the sign-in site (owner's Gmail report, 0.0.78)", () => {
 describe("Passwords: code-host tokens (D66)", () => {
   const code = (service: string, over: Partial<VaultEntryView> = {}) =>
     entry(service, { kind: "code_host", host: "github.com", access: "read", account: "x-access-token", ...over });
+  const PAT = "github_pat_UnitCanary0123456789abcdef";
   const WITH_HR: VaultAgent[] = [...AGENTS, { id: "hr", name: "HR", external: false, hr: true }];
 
   it("adds one with the guidance, the host, the access label and the masked token, which is cleared and never shown", async () => {
     const api = fakeApi([], { vaultCreateCodeHost: vi.fn(async (v: { service: string; host: string; access: "read" | "write" }) => code(v.service, { host: v.host, access: v.access })) });
     page(api);
     fireEvent.click(await screen.findByTestId("vault-add-codehost"));
-    expect(screen.getByTestId("codehost-new-guide")).toHaveTextContent("fine-grained token");
+    expect(screen.getByTestId("codehost-new-guide")).toHaveTextContent("fine-grained personal access token");
     expect(screen.getByTestId("codehost-new-guide")).toHaveTextContent("only the repositories");
+    expect(screen.getByTestId("codehost-new-guide")).toHaveTextContent("not your account password");
     expect(screen.getByTestId("codehost-new-save")).toBeDisabled();
     fireEvent.click(screen.getByTestId("codehost-new-access-write"));
     const secret = screen.getByTestId("codehost-new-secret") as HTMLInputElement;
+    // The account password is refused here: GitHub needs a token for git.
     fireEvent.change(secret, { target: { value: CANARY } });
-    noLeak();
+    fireEvent.click(screen.getByTestId("codehost-new-save"));
+    expect(screen.getByTestId("codehost-new-problem")).toHaveTextContent("fine-grained personal access token");
+    expect(secret.value).toBe("");
+    fireEvent.change(secret, { target: { value: PAT } });
+    expect(document.body.innerHTML).not.toContain(PAT);
     fireEvent.click(screen.getByTestId("codehost-new-save"));
     expect(secret.value).toBe("");
     await screen.findByTestId("vault-entry-github.com");
-    expect(api.vaultCreateCodeHost).toHaveBeenCalledWith({ service: "github.com", host: "github.com", account: "", secret: CANARY, access: "write" });
+    expect(api.vaultCreateCodeHost).toHaveBeenCalledWith({ service: "github.com", host: "github.com", account: "", secret: PAT, access: "write" });
     expect(screen.getByTestId("vault-codehost-github.com")).toHaveTextContent("Code-host token for git on github.com, read and write");
-    noLeak();
+    expect(document.body.innerHTML).not.toContain(PAT);
   });
   it("checks the host and the token length here, without sending", async () => {
     const create = vi.fn();
@@ -363,8 +370,14 @@ describe("Passwords: code-host tokens (D66)", () => {
     fireEvent.click(screen.getByTestId("vault-share-save-gh"));
     await waitFor(() => expect(setGrants).toHaveBeenCalledWith(e.id, ["a_ada", "a_bob"], { grantPrefixes: ["dev-", "build-"], excludePrefixes: ["intern", "bo"] }));
   });
-  it("tells the owner the HR agent and outside agents can't have one", () => {
+  it("tells the owner the HR agent and outside agents can't have one, and that GitHub needs a token", () => {
     expect(vaultErrorText(new ApiError(400, "grant_not_eligible"))).toContain("HR agent");
+    expect(vaultErrorText(new ApiError(400, "not_a_token"))).toContain("not the account password");
+  });
+  it("a GitHub login password says git can't use it and points to a code-host token", async () => {
+    page(fakeApi([entry("automapal github", { url: "https://github.com/login" }), entry("mail", { url: "https://mail.example/" })]));
+    expect(await screen.findByTestId("vault-git-hint-automapal github")).toHaveTextContent("Git can't use it");
+    expect(screen.queryByTestId("vault-git-hint-mail")).toBeNull();
   });
   it("reads a code-host entry from the server, and drops a site or prefixes on a login entry", () => {
     expect(normalizeVaultEntry({ ...code("gh"), url: "https://github.com/login", grantPrefixes: ["dev", 3], excludePrefixes: ["x"] }))

@@ -20,6 +20,12 @@ export type CodeHostAccess = "read" | "write";
 export const CODE_HOST_DEFAULT_ACCOUNT = "x-access-token";
 /** A code host's name: lower-case DNS labels, at least one dot (the proto's pattern). */
 export const CODE_HOST_PATTERN = /^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+$/;
+/**
+ * D66: GitHub refuses account passwords for git over https; a code_host entry for github.com must hold a token: a fine-grained
+ * one (github_pat_) as the Passwords page asks, or a classic one (ghp_). Other hosts are not checked.
+ */
+export const GITHUB_TOKEN_PATTERN = /^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/;
+export const codeHostSecretOk = (host: string, secret: string): boolean => host !== "github.com" || GITHUB_TOKEN_PATTERN.test(secret);
 export const isCodeHost = (v: unknown): v is string => typeof v === "string" && v.length <= 253 && CODE_HOST_PATTERN.test(v);
 /** An agent name prefix in a code-host grant or exclusion: 1 to 64 characters, no control characters. */
 export const isAgentPrefix = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0 && v.length <= 64 && !/[\0-\x1f\x7f]/.test(v);

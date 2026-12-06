@@ -73,7 +73,7 @@ const TWO_FACTOR_CODES = ["bad_code", "not_enrolled", "already_enrolled", "2fa_k
   // People and sessions (L2.2) use the same {error: code} shape.
   "pending", "not_found", "owner_record", "bad_request",
   // The vault's refusals (contract vault.ts) are {error: code} too.
-  "secret_too_short", "duplicate_service", "vault_unavailable"] as const satisfies readonly (TwoFactorRefusal | PeopleRefusal | VaultRefusal)[];
+  "secret_too_short", "duplicate_service", "vault_unavailable", "not_a_token"] as const satisfies readonly (TwoFactorRefusal | PeopleRefusal | VaultRefusal)[];
 
 const PROFILE_FIELDS: readonly (keyof AgentProfile)[] = ["role", "description", "instructions", "skills", "startingMemory"];
 

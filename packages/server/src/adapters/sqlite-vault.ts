@@ -12,11 +12,11 @@ import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { derive, keyFingerprint, type ServerKey } from "./server-key.js";
-import { CODE_HOST_DEFAULT_ACCOUNT, VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryKind, type VaultEntryView } from "@orcie/contract";
+import { codeHostSecretOk, CODE_HOST_DEFAULT_ACCOUNT, VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryKind, type VaultEntryView } from "@orcie/contract";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
-export type VaultRefusalCode = "secret_too_short" | "duplicate_service" | "not_found" | "bad_request";
+export type VaultRefusalCode = "secret_too_short" | "duplicate_service" | "not_found" | "bad_request" | "not_a_token";
 
 /** A refusal the routes map to the contract's {error}. The message is the code; it never holds a value. */
 export class VaultRefused extends Error {
@@ -210,6 +210,7 @@ export function openSqliteVault(opts: { dataDir: string; workspaceId: string; se
       if (e && code && (!isCodeHost(e.host) || e.url !== undefined || (e.access !== undefined && e.access !== "read" && e.access !== "write"))) throw new VaultRefused("bad_request");
       if (e && !code && (e.host !== undefined || e.access !== undefined)) throw new VaultRefused("bad_request");
       if (e && code && (e.account === undefined || e.account === "")) e = { ...e, account: CODE_HOST_DEFAULT_ACCOUNT };
+      if (e && code && typeof e.secret === "string" && e.secret.length > 0 && !codeHostSecretOk(e.host!, e.secret)) throw new VaultRefused("not_a_token");
       if (!e || !SERVICE.test(e.service ?? "") || !text(e.account) || typeof e.secret !== "string" || e.secret.length === 0 || e.secret.length > VAULT_SECRET_MAX
         || (e.url !== undefined && !URL_RE.test(e.url))) throw new VaultRefused("bad_request");
       const k = key();
@@ -233,6 +234,7 @@ export function openSqliteVault(opts: { dataDir: string; workspaceId: string; se
         // D66: the access label is a code-host field; a code-host entry has no sign-in page.
         if (p.access !== undefined && r.kind !== "code_host") throw new VaultRefused("bad_request");
         if (p.url !== undefined && p.url !== "" && r.kind === "code_host") throw new VaultRefused("bad_request");
+        if (p.secret !== undefined && r.kind === "code_host" && !codeHostSecretOk(r.host ?? "", p.secret)) throw new VaultRefused("not_a_token");
         if (p.secret !== undefined && p.secret.length < VAULT_MIN_GRANTABLE && (grantsOf(id).length > 0 || prefixList(r.grant_prefixes).length > 0)) throw new VaultRefused("secret_too_short");
         const at = now();
         if (p.account !== undefined) q("UPDATE vault_entries SET account=? WHERE id=?").run(p.account, id);

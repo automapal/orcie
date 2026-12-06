@@ -4,7 +4,7 @@
 // address or the page's text. No route ever sends a secret back, so the page can't show one.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, SignedOutError, isVaultService, isVaultUrl, type Api } from "./api";
-import { CODE_HOST_DEFAULT_ACCOUNT, VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView } from "./contract";
+import { codeHostSecretOk, CODE_HOST_DEFAULT_ACCOUNT, VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView } from "./contract";
 import { SecretInput, clearSecret } from "./SecretInput";
 
 /** `hr`: the HR agent, which is never given a code-host token (D66). */
@@ -19,12 +19,16 @@ export function vaultErrorText(e: unknown, service?: string): string {
     if (e.code === "not_found") return "That password isn't there any more. It may have been removed in another tab.";
     if (e.code === "vault_unavailable") return "The password vault can't be opened right now. The Orcie log on the computer running Orcie says why.";
     if (e.code === "grant_not_container") return "Agents that run on other computers can't be given passwords.";
+    if (e.code === "not_a_token") return GITHUB_NEEDS_TOKEN;
     if (e.code === "grant_not_eligible") return "The HR agent and agents that run on other computers can't be given a code-host token.";
     if (e.code === "bad_request") return "Orcie didn't accept that. Check the name, the account and the site (it must start with https://), then try again.";
     if (e.status === 403) return "You are not allowed to do that.";
   }
   return "That didn't work. Try again.";
 }
+
+/** D66: GitHub refuses the account password for git over https. */
+export const GITHUB_NEEDS_TOKEN = "GitHub needs a fine-grained personal access token here (it starts with github_pat_), not the account password. Git can't sign in with a password.";
 
 /** Google accounts sign in at accounts.google.com (not mail.google.com): suggest it for a Gmail account or a Google-named entry. */
 export const GOOGLE_SIGNIN = "https://accounts.google.com";
@@ -115,7 +119,11 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, onN
                   <div className="vault-main">
                     <span className="vault-service">{e.service}</span>
                     <span className="admin-sub vault-account">{e.account}</span>
-                    {code ? <span className="admin-sub vault-site" data-testid={`vault-codehost-${e.service}`}>Code-host token for git on {e.host}, {e.access === "write" ? "read and write" : "read only"}</span> : e.url ? <a className="admin-sub vault-site" href={e.url} target="_blank" rel="noopener noreferrer">{hostOf(e.url)}</a> : (
+                    {code ? <span className="admin-sub vault-site" data-testid={`vault-codehost-${e.service}`}>Code-host token for git on {e.host}, {e.access === "write" ? "read and write" : "read only"}</span> : null}
+                    {!code && e.url && hostOf(e.url).toLowerCase() === "github.com" ? (
+                      <span className="admin-sub" data-testid={`vault-git-hint-${e.service}`}>This password is for signing in on the web page. Git can't use it: for git, add a code-host token (a fine-grained token, not this password).</span>
+                    ) : null}
+                    {code ? null : e.url ? <a className="admin-sub vault-site" href={e.url} target="_blank" rel="noopener noreferrer">{hostOf(e.url)}</a> : (
                       <span className="admin-sub vault-site vault-no-site" data-testid={`vault-no-site-${e.service}`}>No sign-in site, so agents can't use it.{" "}
                         {mode.kind === "edit" && mode.id === e.id ? null : <button type="button" className="link" data-testid={`vault-set-site-${e.service}`} onClick={() => open({ kind: "edit", id: e.id, site: true })}>Set the sign-in site</button>}</span>
                     )}
@@ -329,16 +337,18 @@ function CodeHostForm({ entry, busy, onSave, onCancel }: {
     if (adding && typed === "") { setProblem("Paste the token."); return; }
     if (typed.length > VAULT_SECRET_MAX) { setProblem(`That token is longer than ${VAULT_SECRET_MAX} characters.`); return; }
     if (typed !== "" && typed.length < VAULT_MIN_GRANTABLE) { setProblem(`Tokens shorter than ${VAULT_MIN_GRANTABLE} characters can't be given to agents.`); return; }
+    if (typed !== "" && !codeHostSecretOk(adding ? h : entry.host ?? h, typed)) { setProblem(GITHUB_NEEDS_TOKEN); return; }
     await onSave({ service: s, host: adding ? h : entry.host ?? h, account: a, secret: typed, access });
   }
 
   return (
     <div className={adding ? "provider-signin vault-form vault-new" : "provider-signin vault-form"} data-testid={adding ? "codehost-form-new" : `codehost-form-${entry.service}`}>
       <p className="admin-sub codehost-guide" data-testid={`${id}-guide`}>
-        Agents you choose get this token for git over https on this host, from inside their own container. It never shows in their
-        chat, tools or files. Orcie can't narrow what a token may do: create a fine-grained token on the code host (on GitHub: Settings,
-        Developer settings, Fine-grained tokens) limited to only the repositories these agents need, with Contents read-only for
-        “read”, or read and write for “write”. The HR agent and agents on other computers never get it.
+        Paste a token here, not your account password: GitHub needs a fine-grained personal access token for git (it starts with
+        github_pat_). Create it on GitHub under Settings, Developer settings, Fine-grained tokens, limited to only the repositories
+        these agents need, with Contents read-only for “read”, or read and write for “write”. Orcie can't narrow what a token may do;
+        its permissions on GitHub are what count. Agents you choose get it for git over https from inside their own container; it never
+        shows in their chat, tools or files. The HR agent and agents on other computers never get it.
       </p>
       {adding ? (
         <>
