@@ -5,7 +5,7 @@ import type { HiringTools } from "./agent-tools.js";
 import { agentNameKey, parseCreateAgent, parseCreateRoom } from "./agents.js";
 import type { HostResources } from "./resources.js";
 import { defaultModel } from "@orcie/contract";
-import { checkModelFor, providerNotSignedIn } from "./provider-models.js";
+import { checkModelFor, listsWith, providerNotSignedIn } from "./provider-models.js";
 import { parseHirePlan, type HirePlans } from "./hire-plan.js";
 
 /** Spec 02.3: a cap on total agents and on hires per hour. Both are configurable defaults (00.4.9). */
@@ -29,6 +29,8 @@ export function createHiring(d: {
   providerIds: () => readonly string[];
   /** P0: only a signed-in provider can be hired for. */
   signedIn: (providerId: string) => Promise<boolean>;
+  /** The provider's models offered now (per account); without it, the built-in list. */
+  models?: (providerId: string) => Promise<readonly string[]>;
   host: HostResources;
   audit: AuditLog;
   clock: Clock;
@@ -68,8 +70,9 @@ export function createHiring(d: {
         if (!parsed.ok) return refuse(ctx, name, parsed.error);
         // P0: the same refusals as the web route, as tool errors with the code first.
         const pid = parsed.value.providerId;
-        const model = parsed.value.model ?? (pid === caller.providerId ? caller.model : defaultModel(pid) ?? caller.model);
-        const wrong = checkModelFor(pid, model);
+        return (d.models?.(pid) ?? Promise.resolve(undefined)).then((offered) => {
+        const model = parsed.value.model ?? (pid === caller.providerId ? caller.model : offered?.[0] ?? defaultModel(pid) ?? caller.model);
+        const wrong = checkModelFor(pid, model, offered ? listsWith(pid, offered) : undefined);
         if (wrong) return refuse(ctx, name, `${wrong.code}: ${wrong.error}`);
         return d.signedIn(pid).then((ok) => {
         if (!ok) { const r = providerNotSignedIn(pid); return refuse(ctx, name, `${r.code}: ${r.error}`); }
@@ -86,6 +89,7 @@ export function createHiring(d: {
         d.store.publishEvent({ type: "conversation", conversationId: a.dmId, unread: 0 });
         d.started?.(a.id);
         return `hired ${a.name} (id ${a.id}, ${a.cpus} CPU, ${a.memoryMb} MB); the owner can talk to it in its direct message ${a.dmId}`;
+        });
         });
       }
       const parsed = parseCreateRoom(args);

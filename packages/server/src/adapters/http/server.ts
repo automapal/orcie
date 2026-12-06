@@ -46,7 +46,7 @@ import { createPeerLink, type PeerLink } from "../peer-link.js";
 import { allowedExternalHost, startExternalApi, type ExternalApi } from "./external-api.js";
 import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
 import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, defaultModel } from "@orcie/contract";
-import { PROVIDER_FIXED, checkModelFor, crossProviderModels, providerNotSignedIn, touchesProvider } from "../../domain/provider-models.js";
+import { PROVIDER_FIXED, checkModelFor, crossProviderModels, listsWith, providerNotSignedIn, touchesProvider } from "../../domain/provider-models.js";
 import { BROWSER_LIMITS, BROWSER_LIVE_REPLACED, type AgentBrowserStatus, type BrowserHolder, type BrowserState } from "@orcie/contract";
 import { acceptUpgrade, refuseUpgrade, type WsConn } from "./ws.js";
 import { RfbClientFilter, RfbRefused } from "../../domain/rfb-filter.js";
@@ -523,7 +523,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const hirePlans = createHirePlans((plan) => store.publishEvent({ type: "hire_plan", plan }));
   const hiring = createHiring({
     plans: hirePlans,
-    store, providerIds: hireableProviderIds, signedIn: providerSignedIn, host: hostSize, audit, clock, ...(opts.hireCaps ? { caps: opts.hireCaps } : {}),
+    store, providerIds: hireableProviderIds, signedIn: providerSignedIn, models: (pid) => providers.models(pid), host: hostSize, audit, clock, ...(opts.hireCaps ? { caps: opts.hireCaps } : {}),
     started: (id) => {
       if (!opts.containers) return;
       const p = opts.containers.ensure(id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
@@ -1960,7 +1960,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         }
         case "GET /api/resources": return send(res, 200, hostView(await engineSize()));
         case "GET /api/models": {
-          const groups = await Promise.all(Object.entries(PROVIDERS).map(async ([pid, p]) => ({ id: pid, name: p.name, signedIn: providers.ids().includes(pid) && await providerSignedIn(pid), models: p.models, defaultModel: p.models[0]! })));
+          // Per account: the built-in list narrowed to what the signed-in account offers (OpenAI's ChatGPT list), when known.
+          const groups = await Promise.all(Object.entries(PROVIDERS).map(async ([pid, p]) => {
+            const signedIn = providers.ids().includes(pid) && await providerSignedIn(pid);
+            const models = signedIn ? await providers.models(pid) : p.models;
+            return { id: pid, name: p.name, signedIn, models, defaultModel: models[0]! };
+          }));
           return send(res, 200, { providers: groups, models: AGENT_MODELS });
         }
         case "PUT /api/agents/:id/resources": {
@@ -1972,7 +1977,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (touchesProvider(body.value)) return send(res, 400, PROVIDER_FIXED);
           // P0: the model must be one of the agent's own provider's (a test provider without a built-in list keeps Claude's).
           const bodyModel = typeof body.value === "object" && body.value !== null ? (body.value as Record<string, unknown>)["model"] : undefined;
-          if (typeof bodyModel === "string") { const wrong = checkModelFor(a.providerId, bodyModel); if (wrong) return send(res, 400, wrong); }
+          // A model the agent already has stays allowed even if its account no longer offers it (nothing resets from a fetched list).
+          if (typeof bodyModel === "string" && bodyModel !== a.model) { const wrong = checkModelFor(a.providerId, bodyModel, listsWith(a.providerId, await providers.models(a.providerId))); if (wrong) return send(res, 400, wrong); }
           const checked = checkResourceChange(body.value, await engineSize(), PROVIDERS[a.providerId]?.models ?? AGENT_MODELS);
           if (!checked.ok) return send(res, 400, { error: checked.error, code: "bad_resources" });
           if (checked.value.diskGb !== undefined) {
@@ -2045,8 +2051,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!parsed.ok) return send(res, 400, refusal(parsed));
           if (parsed.value.browser === true && !browserAvailable) return send(res, 409, BROWSER_HELD);
           // P0: a model of the chosen provider's, and a provider the owner has signed in to.
-          const hireModel = parsed.value.model ?? defaultModel(parsed.value.providerId) ?? parsed.value.providerId;
-          const wrongModel = checkModelFor(parsed.value.providerId, hireModel);
+          const offered = await providers.models(parsed.value.providerId);
+          const hireModel = parsed.value.model ?? offered[0] ?? defaultModel(parsed.value.providerId) ?? parsed.value.providerId;
+          const wrongModel = checkModelFor(parsed.value.providerId, hireModel, listsWith(parsed.value.providerId, offered));
           if (wrongModel) return send(res, 400, wrongModel);
           if (!(await providerSignedIn(parsed.value.providerId))) return send(res, 400, providerNotSignedIn(parsed.value.providerId));
           if (store.agents().some((a) => agentNameKey(a.name) === agentNameKey(parsed.value.name))) return send(res, 409, { error: "an agent with that name exists", code: "name_taken" });
