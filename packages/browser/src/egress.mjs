@@ -159,7 +159,8 @@ function startControl() {
   srv.listen(CTL_SOCK, () => chmodSync(CTL_SOCK, 0o600));
 }
 
-export function startEgress(host = "0.0.0.0") {
+/** The proxy itself; the resolver and the upstream openers can be stood in by a test. */
+export function createEgress({ resolve = resolvePublic, request = httpRequest, connect = netConnect } = {}) {
   const deny = (sock, why) => { refusals.count++; sock.end(`HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\nOrcie: ${why}\n`); };
   const srv = createServer(async (req, res) => {
     // Plain http:// through the proxy.
@@ -170,11 +171,14 @@ export function startEgress(host = "0.0.0.0") {
     const hv = holdVerdict(from, u.hostname);
     if (!hv.allow) { refusals.count++; log(from, u.hostname, port, false, "held"); res.writeHead(403, { "content-type": "text/plain", connection: "close" }); return res.end(`Orcie: ${hv.why}\n`); }
     if (!portAllowed(port)) { refusals.count++; log(from, u.hostname, port, false, "port"); res.writeHead(403, { "content-type": "text/plain" }); return res.end("Orcie: this browser can only open web ports (80 and 443)\n"); }
-    let ip; try { ip = await resolvePublic(u.hostname); } catch { ip = undefined; }
+    let ip; try { ip = await resolve(u.hostname); } catch { ip = undefined; }
     if (!ip) { refusals.count++; log(from, u.hostname, port, false, "address"); res.writeHead(403, { "content-type": "text/plain" }); return res.end("Orcie: this browser can only open public internet addresses\n"); }
+    // A hold set while the name was being resolved: checked again, as for CONNECT (setting it cut this socket, so nothing is sent).
+    const again = holdVerdict(from, u.hostname);
+    if (!again.allow || req.socket.destroyed) { refusals.count++; log(from, u.hostname, port, false, "held"); if (req.socket.destroyed) return; res.writeHead(403, { "content-type": "text/plain", connection: "close" }); return res.end(`Orcie: ${again.why}\n`); }
     log(from, u.hostname, port, true);
     const headers = { ...req.headers }; delete headers["proxy-connection"]; delete headers["proxy-authorization"];
-    const up = httpRequest({ host: ip, port: Number(u.port || 80), method: req.method, path: u.pathname + u.search, headers, setHost: false }, (r) => { res.writeHead(r.statusCode ?? 502, r.headers); r.pipe(res); });
+    const up = request({ host: ip, port: Number(u.port || 80), method: req.method, path: u.pathname + u.search, headers, setHost: false }, (r) => { res.writeHead(r.statusCode ?? 502, r.headers); r.pipe(res); });
     up.on("error", () => { if (!res.headersSent) res.writeHead(502); res.end(); });
     req.pipe(up);
   });
@@ -188,16 +192,20 @@ export function startEgress(host = "0.0.0.0") {
     const hv = holdVerdict(from, m[1]);
     if (!hv.allow) { log(from, m[1], port, false, "held"); return deny(sock, hv.why); }
     if (!portAllowed(port)) { log(from, m[1], port, false, "port"); return deny(sock, "this browser can only open web ports (80 and 443)"); }
-    let ip; try { ip = await resolvePublic(m[1]); } catch { ip = undefined; }
+    let ip; try { ip = await resolve(m[1]); } catch { ip = undefined; }
     if (!ip) { log(from, m[1], port, false, "address"); return deny(sock, "this browser can only open public internet addresses"); }
     // A hold set while the name was being resolved: checked again, so nothing slips through between rule 2 and rule 4.
     if (!holdVerdict(from, m[1]).allow || sock.destroyed) { log(from, m[1], port, false, "held"); return sock.destroyed ? undefined : deny(sock, "a password is in use"); }
     log(from, m[1], port, true);
-    const up = netConnect({ host: ip, port: Number(m[2]) }, () => { sock.write("HTTP/1.1 200 Connection established\r\n\r\n"); if (head?.length) up.write(head); up.pipe(sock); sock.pipe(up); });
+    const up = connect({ host: ip, port: Number(m[2]) }, () => { sock.write("HTTP/1.1 200 Connection established\r\n\r\n"); if (head?.length) up.write(head); up.pipe(sock); sock.pipe(up); });
     up.on("error", () => sock.destroy());
     sock.on("close", () => up.destroy());
   });
-  srv.listen(PORT, host);
+  return srv;
+}
+
+export function startEgress(host = "0.0.0.0") {
+  createEgress().listen(PORT, host);
   startControl();
 }
 

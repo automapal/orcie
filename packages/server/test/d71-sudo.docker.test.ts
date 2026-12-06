@@ -27,7 +27,7 @@ describe.skipIf(!ON)("D71 sudo on real Docker", () => {
     expect((await exec(["exec", name, "sudo", "-n", "id", "-u"])).stdout.trim()).toBe("0");
     // Run twice (a restart of the same container): no second passwd or shadow line.
     await exec(["exec", "-u", "0", name, "sh", "-c", sudoUserScript("1001", "1002")]);
-    expect((await exec(["exec", name, "sh", "-c", "grep -c '^agent:' /etc/passwd; grep -c '^agent:' /etc/shadow"])).stdout).toBe("1\n1\n");
+    expect((await exec(["exec", "-u", "0", name, "sh", "-c", "grep -c '^agent:' /etc/passwd; grep -c '^agent:' /etc/shadow"])).stdout).toBe("1\n1\n");
   }, 180_000);
 
   it("with sudo off (no capabilities, no-new-privileges): `sudo -n true` fails", async () => {
