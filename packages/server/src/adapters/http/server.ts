@@ -121,6 +121,8 @@ export interface ServerOptions {
   readonly ownerEmail?: string;
   /** L2.3: the server-wide switch for member posting (default off, fails closed). A member can post only with this on AND their own can-send grant. */
   readonly memberSending?: boolean;
+  /** L2.4: what one member may start per UTC day, whatever the autonomy level (spec 04 section 5). */
+  readonly memberBudget?: { readonly turns: number; readonly tokens: number };
   /** Where the Google sign-in client is kept (default: the file store in the data folder). */
   readonly credentials?: CredentialStore;
   /** Google's endpoints; tests inject one. With testLogin the fake issuer is used instead, and only then. */
@@ -461,6 +463,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       ...store.agents().map((a) => a.name), ...store.conversations().map((c) => c.title),
       ...people.list().filter((p) => p.id !== me.id).map((p) => p.displayName),
     ], me.email);
+  const MEMBER_BUDGET = opts.memberBudget ?? { turns: 100, tokens: 1_000_000 };
   const MEMBER_POST_LIMITS = [{ max: 20, windowMs: 60_000 }, { max: 200, windowMs: 3_600_000 }] as const;
   const hits = new Map<string, number[]>();
   /** With `count`, records one more and says whether that one is over `max`; without, says whether `max` is already used up. */
@@ -651,7 +654,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     for await (const c of f.stream) parts.push(c as Buffer);
     return Buffer.concat(parts).toString("base64");
   };
-  const router = createRouter({ roster: (cid) => rosterOf(cid), imageData, egress, store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? (agentId) => (opts.containers!.hasBrowser?.(agentId) === false ? Promise.resolve({ ok: false, release: () => undefined }) : sidecars.lease(agentId)) : undefined, reminders, control, activity, turns, providerSignedOut,
+  const router = createRouter({ roster: (cid) => rosterOf(cid), memberCharge: (pid, t) => people.addUsage(pid, utcDay(clock.now()), 0, t), imageData, egress, store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? (agentId) => (opts.containers!.hasBrowser?.(agentId) === false ? Promise.resolve({ ok: false, release: () => undefined }) : sidecars.lease(agentId)) : undefined, reminders, control, activity, turns, providerSignedOut,
     // V 1b (07.3): every grantable secret, opened as each turn starts; a vault error fails the turn rather than skip redaction.
     redactionFor: (id) => vault?.redactionSecrets(id) ?? [],
     containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
@@ -1439,6 +1442,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           // L2.4 (spec 04 section 5): 20 posts a minute and 200 an hour per member, counted in the database so a restart does not reset them.
           // Checked after the body is valid, so a malformed post costs nothing, and only a post that goes on is counted.
           if (!isOwner) {
+            const day = utcDay(clock.now()), used = people.dayUsage(me.id, day);
+            if (used.turns >= MEMBER_BUDGET.turns || used.tokens >= MEMBER_BUDGET.tokens) { audit.record({ kind: "member.budget_exhausted", detail: me.id }, clock.now()); return send(res, 429, { error: "daily limit reached; try again tomorrow", code: "member_budget" }); }
             const wait = people.takePost(me.id, clock.now(), MEMBER_POST_LIMITS);
             if (wait !== undefined) { audit.record({ kind: "member.rate_limited", detail: me.id }, clock.now()); res.setHeader("retry-after", String(wait)); return send(res, 429, { error: "too many messages; try again later", code: "rate_limited" }); }
           }
@@ -1454,6 +1459,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           // G5: an id that is unknown, of another conversation or already attached; nothing was posted.
           if (r.status === "bad-attachment") return send(res, 400, { error: "an attachment is not an unused upload of this conversation", code: "bad_attachment" });
           if (r.status === "created" && r.message.parentSeq === undefined) router.onMessage(id!, { senderId: r.message.senderId, senderRole: isOwner ? "owner" : "member", text: parsed.value.text, ...(isOwner ? {} : { addressable: addressableFor(me, id!) }) });
+          if (r.status === "created" && !isOwner) people.addUsage(me.id, utcDay(clock.now()), 1, 0);
           if (r.status === "created" && !isOwner) audit.record({ kind: "member.posted", detail: `${me.id} in ${id}` }, clock.now());
           return send(res, r.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), r.message), ...(r.thread ? { thread: r.thread } : {}) });
         }
