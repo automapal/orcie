@@ -1,4 +1,5 @@
 import { StatusDot } from "./Avatar";
+import { callDetail } from "./toolText";
 import { failedWords } from "./ActivityFeed";
 import type { ActivityCall } from "./stream-state";
 
@@ -19,7 +20,7 @@ export function ActivityRow({ working }: { working: readonly WorkingAgent[] }) {
               <StatusDot status="working" />
               <span className="who">{w.name}</span>{" "}
               <span className="what">
-                {running ? <>is running <code>{running.tool}</code>{running.summary ? <> “{running.summary}”</> : null}</> : "is thinking…"}
+                {running ? <>is running <code>{running.tool}</code>{callDetail(running.tool, running.summary) ? <> {callDetail(running.tool, running.summary)}</> : null}</> : "is thinking…"}
               </span>
               {n > 0 ? <span className="count" title="Show each tool call">{n} {n === 1 ? "tool call" : "tool calls"}</span> : null}
             </summary>
@@ -27,7 +28,7 @@ export function ActivityRow({ working }: { working: readonly WorkingAgent[] }) {
               <ol className="activity-calls">
                 {w.calls.map((c) => (
                   <li key={c.id} data-testid="activity-call" className={c.done ? (c.ok === false ? "failed" : "done") : "running"}>
-                    <code>{c.tool}</code>{c.summary ? ` ${c.summary}` : ""}{c.done ? (c.ok === false ? ` · ${failedWords(c.reason)}` : " · done") : " · running"}
+                    <code>{c.tool}</code>{callDetail(c.tool, c.summary) ? <span className="call-detail"> {callDetail(c.tool, c.summary)}</span> : null}{c.done ? (c.ok === false ? ` · ${failedWords(c.reason)}` : " · done") : " · running"}
                   </li>
                 ))}
               </ol>

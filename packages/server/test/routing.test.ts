@@ -156,7 +156,7 @@ beforeEach(() => {
           const r = await script(ctx);
           if (r instanceof Error) throw r;
           if (typeof r !== "string") for (const [name, args] of r.tools) await input.onToolCall!(name, args).catch(() => {});
-          if (typeof r !== "string") for (const name of r.stream ?? []) yield { type: "tool", name, summary: "secret tool output" };
+          if (typeof r !== "string") for (const name of r.stream ?? []) yield { type: "tool", name, summary: name === "Read" ? "src/\u0000app.ts" : "" };
           if (typeof r !== "string" && r.failAfter) throw new Error("provider broke mid-turn");
           if (typeof r !== "string") for (const [name, host] of r.web ?? []) yield { type: "tool", name, summary: "", ...(host ? { host } : {}) };
           if (typeof r !== "string") for (const [name, args] of r.after ?? []) await input.onToolCall!(name, args).then((out) => toolOut.push(`${name}:ok:${out}`), (e: Error) => toolOut.push(`${name}:refused:${e.message}`));
@@ -1019,14 +1019,13 @@ describe("activity events (web-ui design §8.3)", () => {
     const all = JSON.stringify(seen);
     for (const bad of ["hunter2", "private words", "saved", "not a conversation"]) expect(all).not.toContain(bad);
   });
-  it("shows provider tools from the stream by name only, ended by the next event, and skips platform tool echoes", async () => {
+  it("shows provider tools from the stream with the runner's one detail (cleaned), ended by the next event, and skips platform tool echoes", async () => {
     const { ada } = world();
     const seen = events();
     script = () => ({ text: "done", tools: [], stream: ["Bash", "mcp__orcie__remember", "Read"] });
     owner(ada.dmId, "hi"); await router.idle();
-    expect(seen.filter((e) => e.item).map((e) => e.item.summary)).toEqual(["Bash", "Read"]);
+    expect(seen.filter((e) => e.item).map((e) => e.item.summary)).toEqual(["Bash", 'Read "src/ app.ts"']);
     expect(seen.filter((e) => e.update).map((e) => e.update.ok)).toEqual([true, true]);
-    expect(JSON.stringify(seen)).not.toContain("secret tool output");
   });
   it("ends open items as not ok when the turn fails", async () => {
     const { ada } = world();
