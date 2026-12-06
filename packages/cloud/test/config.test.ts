@@ -47,6 +47,12 @@ describe("the real entry point", () => {
     const d = tmp();
     const good = env(d, { ORCIE_CLOUD_GOOGLE_CLIENT_ID: "id", ORCIE_CLOUD_GOOGLE_CLIENT_SECRET_FILE: writeSecret(d, "g.txt", "s") });
     expect(loadConfig(good).port).toBe(8443);
+    // D74: the website's folder is optional, and must be a folder if given.
+    expect(loadConfig(good).siteDir).toBeUndefined();
+    const site = join(d, "site"); mkdirSync(site);
+    expect(loadConfig({ ...good, ORCIE_CLOUD_SITE_DIR: site }).siteDir).toBe(site);
+    expect(code(() => loadConfig({ ...good, ORCIE_CLOUD_SITE_DIR: join(d, "nope") }))).toBe("config_invalid");
+    expect(code(() => loadConfig({ ...good, ORCIE_CLOUD_SITE_DIR: good["ORCIE_CLOUD_WRAPPING_KEY"]! }))).toBe("config_invalid");
     expect(code(() => loadConfig({ ...good, ORCIE_CLOUD_ROOT_PUBLIC: "short" }))).toBe("root_public_invalid");
     expect(code(() => loadConfig({ ...good, ORCIE_CLOUD_ROOT_PUBLIC: undefined }))).toBe("config_missing");
     writeFileSync(good["ORCIE_CLOUD_WRAPPING_KEY"]!, "x"); chmodSync(good["ORCIE_CLOUD_WRAPPING_KEY"]!, 0o644);

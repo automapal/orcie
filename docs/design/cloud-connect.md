@@ -193,8 +193,8 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
   - The relay ends TLS itself, with a Let's Encrypt wildcard certificate for `*.orcie.automapal.com`. It is issued and
     renewed through a DNS-01 challenge on Cloudflare DNS, which is free.
   - The wildcard record stays DNS-only (grey cloud), not proxied.
-  - The official site at `orcie.automapal.com` is a one-level name, so Cloudflare's free certificate covers it, proxied
-    or not.
+  - The official site at `orcie.automapal.com` moves to the VM with the cloud (D74): DNS only, served by the cloud behind
+    the relay, on the same Let's Encrypt certificate (it names both `orcie.automapal.com` and the wildcard).
 - **Hosting and the traffic cap (owner and lead, 2026-12-05):**
   - **Where:** Google Cloud, project `automapal-orcie`. One always-free e2-micro VM in a US region runs both the cloud
     service and the relay. The setup is in `docs/ops/cloud-vm.md`.

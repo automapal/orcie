@@ -43,9 +43,23 @@ are built and tested locally.
   - **On the VM, before go-live (QA):** as `orcie-relay`, try to read the key store, the wrapping key and the cloud's
     data folder, and confirm that all three are refused. Check the modes listed above as well.
 
+## The cloud's own host (D74)
+
+- **One origin:** `orcie.automapal.com` points at the VM too (DNS only). The relay sends a request whose Host is exactly
+  `orcie.automapal.com` to the cloud on 127.0.0.1, with the visitor's real address in `orcie-client-ip`; the cloud serves
+  sign-in, `/approve`, the API and the website there.
+- **relay.env:** `ORCIE_RELAY_API_HOST=orcie.automapal.com` and `ORCIE_RELAY_CLOUD=http://127.0.0.1:<the cloud's port>`
+  (the relay's signed lookups use it too, never the public name).
+- **cloud.env:** `ORCIE_CLOUD_SITE_DIR=/opt/orcie/cloud/site`. Deploy `site/` from main there, read-only to the service,
+  next to the code. The cloud reads it once at start: restart it after a site deploy.
+- **Fallback:** the Pages project stays deployed. If the VM is down, pointing the record back at Pages restores the website,
+  but sign-in stays down until the VM is back.
+- **Order:** QA's on-VM checks pass before either record points at the VM.
+
 ## Certificates and DNS
 
-- **The wildcard certificate:** Let's Encrypt, for `*.orcie.automapal.com`. It's issued and renewed through a DNS-01
+- **The certificate:** Let's Encrypt, for both `orcie.automapal.com` and `*.orcie.automapal.com` (a wildcard does not cover
+  the bare name; D74). It's issued and renewed through a DNS-01
   challenge on Cloudflare DNS, which is free.
 - **The API token:** the challenge needs a Cloudflare API token limited to editing DNS on `automapal.com`. The owner
   creates it and puts it straight into the VM's renewal config, mode 600. It never goes into chat, git or a container.

@@ -10,6 +10,7 @@ import { Names } from "./names.js";
 import { Registry } from "./registry.js";
 import { newWrappingKey } from "./seal.js";
 import { createCloudServer } from "./server.js";
+import { loadSite } from "./site.js";
 
 export function initWrappingKey(path: string): { id: string; publicKey: string } {
   const k = newWrappingKey();
@@ -39,7 +40,7 @@ export function start(env: NodeJS.ProcessEnv): { close(): void } {
   const googleSecret = readFileSync(cfg.googleClientSecretPath, "utf8").trim();
   if (!googleSecret) throw new ConfigError("google_not_configured");
   const google = createGoogleClient({ clientId: cfg.googleClientId, clientSecret: () => googleSecret });
-  const { server } = createCloudServer({ store, registry, names, google, subSecret: subSecret(cfg.dataDir), publicOrigin: cfg.publicOrigin, nameDomain: cfg.nameDomain });
+  const { server } = createCloudServer({ store, registry, names, google, subSecret: subSecret(cfg.dataDir), publicOrigin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.siteDir ? { site: loadSite(cfg.siteDir) } : {}) });
   server.listen(cfg.port, cfg.host);
   return { close: () => { server.close(); store.close(); registry.close(); names.close(); } };
 }

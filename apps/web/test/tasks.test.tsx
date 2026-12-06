@@ -38,11 +38,32 @@ describe("tasks page", () => {
     const api = { tasks: vi.fn(async () => []), taskAction: vi.fn(), addTask: vi.fn(async () => { throw new Error("x"); }) };
     render(<TasksPage api={api as unknown as Api} agents={agents} onSignedOut={() => undefined} />);
     await waitFor(() => expect(screen.getByTestId("tasks-empty")).toBeInTheDocument());
+    // Closed behind a button, as on the Passwords page.
+    expect(screen.queryByTestId("task-add-form")).toBeNull();
+    fireEvent.click(screen.getByTestId("task-add-open"));
     expect(screen.getByTestId("task-add")).toBeDisabled();
     fireEvent.change(screen.getByTestId("task-add-agent"), { target: { value: "echo" } });
     fireEvent.change(screen.getByTestId("task-add-title"), { target: { value: "Check the build" } });
     fireEvent.click(screen.getByTestId("task-add"));
     await waitFor(() => expect(api.addTask).toHaveBeenCalledWith({ agentId: "echo", title: "Check the build", text: "" }));
     await waitFor(() => expect(screen.getByTestId("tasks-error")).toBeInTheDocument());
+    // A refused add keeps the form open with what was typed.
+    expect(screen.getByTestId("task-add-title")).toHaveValue("Check the build");
+  });
+  it("Cancel closes the add form and clears it; a successful add closes it too", async () => {
+    const api = { tasks: vi.fn(async () => []), taskAction: vi.fn(), addTask: vi.fn(async () => ({})) };
+    render(<TasksPage api={api as unknown as Api} agents={agents} onSignedOut={() => undefined} />);
+    await waitFor(() => expect(screen.getByTestId("tasks-empty")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("task-add-open"));
+    fireEvent.change(screen.getByTestId("task-add-title"), { target: { value: "Draft" } });
+    fireEvent.click(screen.getByTestId("task-add-cancel"));
+    expect(screen.queryByTestId("task-add-form")).toBeNull();
+    fireEvent.click(screen.getByTestId("task-add-open"));
+    expect(screen.getByTestId("task-add-title")).toHaveValue("");
+    fireEvent.change(screen.getByTestId("task-add-agent"), { target: { value: "echo" } });
+    fireEvent.change(screen.getByTestId("task-add-title"), { target: { value: "Ship it" } });
+    fireEvent.click(screen.getByTestId("task-add"));
+    await waitFor(() => expect(screen.queryByTestId("task-add-form")).toBeNull());
+    expect(api.addTask).toHaveBeenCalledWith({ agentId: "echo", title: "Ship it", text: "" });
   });
 });

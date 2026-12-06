@@ -1131,6 +1131,15 @@ a.vault-site { color: var(--accent); }
 .vault-field { display: grid; gap: 4px; font-size: 13px; font-weight: 500; }
 .vault-field input { font: inherit; font-weight: 400; font-size: 15px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); min-width: 0; width: 100%; box-sizing: border-box; }
 .vault-field input[aria-invalid="true"] { border-color: var(--bad, #c0392b); }
+/* Selects and text areas in a vault-style form field look like its inputs (Tasks' add form). */
+.vault-field select, .vault-field textarea { font: inherit; font-weight: 400; font-size: 15px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); min-width: 0; width: 100%; box-sizing: border-box; }
+.vault-field textarea { resize: vertical; min-height: 88px; }
+.vault-field .field-hint { font-weight: 400; font-size: 12px; color: var(--muted); }
+/* Tasks: the add form and its button sit between the filters and the list, like the Passwords page's. */
+.tasks-add-row { display: flex; gap: 8px; margin: 16px 0; }
+.tasks-add { margin: 16px 0; padding: 16px; border: 1px solid var(--line); border-radius: 8px; }
+.tasks-add h2 { font-size: 15px; margin: 0; }
+.tasks-add .row { display: flex; flex-wrap: wrap; gap: 8px; }
 .vault-agents { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 6px 12px; }
 .vault-agent { display: flex; align-items: center; gap: 8px; min-height: 32px; overflow-wrap: anywhere; }
 .vault-agent input { width: 18px; height: 18px; flex: none; }
