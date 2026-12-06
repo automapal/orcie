@@ -21,7 +21,7 @@ Usage: ./orcie <command>
   recreate <agent> | --all [--now]              a new container for an agent, on the same storage (memory and files stay)
   status                                        show what is running
   logs [-n N] [-f]                              the server log's last lines; -f follows it
-  doctor                                        check the install and the running stack, with a fix for each problem
+  doctor [--vault-leaks]                        check the install and the running stack; --vault-leaks: any vault password in plain text?
   autostart on | off | status                   start Orcie at login and keep it up (macOS); off leaves it running
   watch                                         the watchdog autostart runs: starts Orcie, restarts it after 3 failed checks
   signin                                        print a fresh one-time sign-in link

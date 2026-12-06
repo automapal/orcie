@@ -40,6 +40,10 @@ if grep -qi 'do not release' <<<"$marker" && [ "${1:-}" != "--force" ]; then ech
 #   - tools/local-ci.sh of the release commit itself, with e2e (safety scan, clean install, build,
 #     typecheck, unit tests, codegen diff, Python conformance, strict Playwright);
 #   - tools/local-ci-docker.sh from this checkout, on that commit (hook test, Codex gate, Codex image, release package).
+#   The local suite may come from the Mac CI ledger instead of a fresh run (docs/qa/ci-ledger.md, lead and QA 2026-12-05):
+#   only a pass recorded by local-ci.sh on this macOS host, with e2e, for exactly this commit, within 2 hours, with the same
+#   OS, Node, package-lock.json and tools/versions.env. The Docker job always runs fresh, side by side with the local one.
+#   Where the local pass came from is printed and written into the release commit and the tag.
 # Each must end with its pass line naming this commit. A commit from before D50 has no tools/local-ci.sh: not releasing.
 git worktree add -q --detach "$work/check" "$sha"
 if [ ! -x "$work/check/tools/local-ci.sh" ]; then git worktree remove --force "$work/check"; echo "$short has no tools/local-ci.sh (from before D50); not releasing."; exit 1; fi
@@ -47,8 +51,16 @@ if [ ! -x "$work/check/tools/local-ci.sh" ]; then git worktree remove --force "$
 # so they run side by side; the release waits for both and reads both pass lines exactly as before.
 tools/local-ci-docker.sh "$sha" > "$work/docker-ci.log" 2>&1 &
 docker_pid=$!
-# Its e2e server stays off the ports a running Orcie uses here (8088 and its listeners), as a busy port fails the run.
-( cd "$work/check" && ORCIE_CI_E2E=1 ORCIE_PORT=18188 ORCIE_EXTERNAL_PORT=17891 ORCIE_PEER_PORT=17893 tools/local-ci.sh ) > "$work/local-ci.log" 2>&1 || true
+# The Mac CI ledger (docs/qa/ci-ledger.md; lead's and QA's conditions): a full local-ci.sh pass with e2e for exactly this
+# commit, recorded on this macOS host within 2 hours, with the same OS, Node, lockfile and tools/versions.env, stands in for
+# a fresh local run. Anything else, or no such line, runs local CI here as before. The Docker job above always runs.
+if ledger="$(tools/ci-ledger.sh lookup "$sha" 7200 2>/dev/null)"; then
+  local_src="ledger, recorded ${ledger%%$'\t'*}"; printf '%s\n' "${ledger#*$'\t'}" > "$work/local-ci.log"
+else
+  local_src="fresh run"
+  # Its e2e server stays off the ports a running Orcie uses here (8088 and its listeners), as a busy port fails the run.
+  ( cd "$work/check" && ORCIE_CI_E2E=1 ORCIE_PORT=18188 ORCIE_EXTERNAL_PORT=17891 ORCIE_PEER_PORT=17893 tools/local-ci.sh ) > "$work/local-ci.log" 2>&1 || true
+fi
 git worktree remove --force "$work/check"
 wait "$docker_pid" || true
 # The first check only decides whether to go on: 0, or 3 for a flagged line that still needs the docker line below.
@@ -59,7 +71,7 @@ fi
 if ! tools/check-pass-lines.sh "$sha" "$work/local-ci.log" "$work/docker-ci.log" >/dev/null; then
   echo "$short: the Docker and Codex jobs did not pass; not releasing. Last lines:"; tail -15 "$work/docker-ci.log" | sed 's/^/  /'; exit 1
 fi
-echo "$short: $(tail -1 "$work/local-ci.log"); $(tail -1 "$work/docker-ci.log")"
+echo "$short: $(tail -1 "$work/local-ci.log") [local: $local_src]; $(tail -1 "$work/docker-ci.log")"
 # Both passed in full (the hook test included), so the commit counts as fully green for the vault gate below.
 strict="$sha"
 
@@ -91,7 +103,7 @@ rm -rf "$work/pkg/.git"
 # controls or fake provider by default. Uses the check from the commit being released. --force does not skip it.
 if ! "$work/src/tools/check-release-package.sh" "$work/pkg"; then echo "The package for $short failed its check; not releasing."; exit 1; fi
 ( cd "$work/rel" && git rm -rq . && cp -R "$work/pkg/." . && printf '%s\n%s\n' "$ver" "$sha" > RELEASE \
-  && git add -A && git commit -q -s -m "orcie $ver (built from $SRC_REPO $short)" \
+  && git add -A && git commit -q -s -m "orcie $ver (built from $SRC_REPO $short)" -m "CI: local CI from $local_src; Docker CI fresh run." \
   && git tag "v$ver" && git push -q origin HEAD:main "v$ver" )
 # The cask pins the release commit as well as the tag: Homebrew refuses the download if the tag was moved since.
 rel_sha="$(cd "$work/rel" && git rev-parse HEAD)"
@@ -107,7 +119,7 @@ gh repo clone "$TAP_REPO" "$work/tap" -- -q
 if git ls-remote --exit-code --tags "https://github.com/$SRC_REPO.git" "refs/tags/v$ver" >/dev/null 2>&1; then
   echo "note: v$ver already exists in $SRC_REPO; left as it is."
 else
-  git tag -a "v$ver" "$sha" -m "orcie $ver (built from $short)" && git push -q "https://github.com/$SRC_REPO.git" "refs/tags/v$ver" \
+  git tag -a "v$ver" "$sha" -m "orcie $ver (built from $short)" -m "CI: local CI from $local_src; Docker CI fresh run." && git push -q "https://github.com/$SRC_REPO.git" "refs/tags/v$ver" \
     || echo "note: could not tag v$ver in $SRC_REPO; tag it by hand at $sha."
 fi
 echo "Released orcie $ver from $short. Update with: brew update && brew upgrade --cask automapal/tap/orcie"

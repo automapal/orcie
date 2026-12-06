@@ -109,11 +109,12 @@ test.describe("vault, D37", () => {
   });
 
   test("an entry with no sign-in site is refused no_site before the secret leaves, and the turn is not held (lead, owner's Gmail report)", async () => {
-    const { a, service } = await setup(request, null);
+    const { a, service, canary } = await setup(request, null);
     await script([{ text: "ok", tools: [{ name: "vault_get", args: { service } }, { name: "WebFetch", args: { url: "https://news.example/" } }] }]);
     const t = await turn(request, a.dmId, 1);
     expect(ok(t)).toEqual([["vault_get", false], ["WebFetch", true]]);
     expect(t.toolResults![0]!.out).toContain("no_site");
+    expect(JSON.stringify(t.toolResults)).not.toContain(canary); // refused before the secret leaves (QA)
   });
 
   test("a tainted turn cannot get a secret", async () => {
