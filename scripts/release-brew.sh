@@ -88,7 +88,7 @@ strict="$sha"
 defs="$(git grep -h 'VAULT_ENABLED[[:space:]]*[:=]' "$sha" -- packages/server/src 2>/dev/null | grep -v '^[[:space:]]*//' || true)"
 if [ "$(printf '%s' "$defs" | sed 's/[[:space:]]*$//')" != "export const VAULT_ENABLED = false;" ]; then
   if ! grep -qx "$sha" <<<"$strict"; then echo "Held: the vault counts as on at $short, and its local CI (with the hook test) is not fully green."; exit 0; fi
-  dep="$(git log -1 --format=%H "$sha" -- packages/agent packages/browser ':(glob)packages/server/src/**/*vault*')"
+  dep="$(git log -1 --format=%H "$sha" -- packages/agent packages/browser ':(glob)packages/server/src/**/*vault*' packages/server/src/domain/redact.ts packages/server/src/domain/scrub-tokens.ts packages/server/src/domain/conversation-router.ts packages/server/src/domain/activity.ts packages/server/src/domain/agent-tools.ts packages/server/src/adapters/sqlite-activity.ts packages/server/src/adapters/model-proxy.ts packages/contract/src/vault.ts packages/contract/src/reminders.ts)"
   # A record counts only by the commit it names. Lines saying "hook run passed" in commit messages on main up to the
   # release commit name the commit(s) that were tested; the release is covered only if one of those commits contains the
   # last hook change (dep). Where a record commit sits proves nothing: 0.0.90 and 0.0.91 went out on records whose runs
