@@ -3,6 +3,7 @@ import { BROWSER_LIMITS, isValidId, PROMISE_LIMITS, REMINDER_LIMITS } from "@orc
 import { flatten, line, neutralize, QUOTED_DATA_HEADER } from "./memory-block.js";
 import type { VaultTools } from "./vault-tools.js";
 import type { FileTools } from "./file-tools.js";
+import type { TaskTools } from "./task-tools.js";
 
 
 /** Tools refused during a tainted turn (spec 04.5): they read or write the owner's private memory and conversations. */
@@ -85,7 +86,7 @@ export function agentPairResolver(store: Pick<Store, "agents" | "ensurePair">, e
  * Executes the agent's tool calls (D29 allowlist, default deny). The caller is fixed by the running turn, never by an argument,
  * so an agent can only reach its own notes and its own conversations. Unknown tools and extra arguments are refused.
  */
-export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean, hiring?: HiringTools, reminders?: ReminderStore, browserHelp?: BrowserHelp, requests?: RequestTools, vault?: VaultTools, pair?: (agentId: string, toName: string) => string | "self" | undefined, files?: FileTools, stillWorking?: (agentId: string, minutes: number) => void): (ctx: ToolContext) => ToolHandler {
+export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean, hiring?: HiringTools, reminders?: ReminderStore, browserHelp?: BrowserHelp, requests?: RequestTools, vault?: VaultTools, pair?: (agentId: string, toName: string) => string | "self" | undefined, files?: FileTools, stillWorking?: (agentId: string, minutes: number) => void, taskTools?: TaskTools): (ctx: ToolContext) => ToolHandler {
   return (ctx) => async (name, args, io) => {
     // Defence in depth (D30): the gate already refuses these while any turn of the agent is tainted; refuse here too.
     if (ctx.tainted && GATED.has(name)) throw new Error("not available while handling untrusted input");
@@ -206,6 +207,11 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
       case "vault_fill":
         if (!vault) throw new Error("unknown tool");
         return vault.call(ctx, name, args);
+      case "task_next":
+      case "task_add":
+      case "task_finish":
+        if (!taskTools) throw new Error("unknown tool");
+        return taskTools.call(ctx, name, args);
       case "fetch_file":
       case "share_file":
         if (!files) throw new Error("unknown tool");
