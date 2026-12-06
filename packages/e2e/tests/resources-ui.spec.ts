@@ -54,3 +54,42 @@ test("Resources: a Claude agent offers only Claude's models and switches between
   const after = (await (await page.request.get("/api/agents")).json()).agents.find((a: { id: string }) => a.id === agent.id);
   expect(after).toMatchObject({ providerId: "claude", model: "opus" });
 });
+
+// The disk limit (GAPS, 1314592): the e2e server has no disks (they need Docker), so the agents list gets disk sizes added by the
+// page's own network layer, and the size change is answered the same way; this checks the screen at 1280 and 390.
+for (const [width, height] of [[1280, 800], [390, 844]] as const) {
+  test(`Resources: the disk shows its use, and a bigger disk is sent on its own (${width})`, async ({ page }) => {
+    await signInAsOwner(page.request);
+    let disk = 20;
+    await page.route("**/api/agents", async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const res = await route.fetch();
+      const body = await res.json() as { agents: { id: string; resources: object; browser?: boolean }[] };
+      for (const a of body.agents) if (a.id === "echo") a.resources = { ...a.resources, diskGb: disk, diskUsedGb: 12.4, browserDiskGb: 2 };
+      await route.fulfill({ response: res, json: body });
+    });
+    const sent: unknown[] = [];
+    await page.route("**/api/agents/echo/resources", async (route) => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      sent.push(route.request().postDataJSON());
+      disk = 40;
+      const a = (await (await page.request.get("/api/agents")).json()).agents.find((x: { id: string }) => x.id === "echo");
+      await route.fulfill({ json: { agent: { ...a, resources: { ...a.resources, diskGb: 40, diskUsedGb: 12.4 } } } });
+    });
+    await page.setViewportSize({ width, height });
+    await page.goto("/c/dm-echo");
+    if (width >= 1280) await expect(page.getByText("12.4 of 20 GB disk used", { exact: false }).first()).toBeVisible();
+    await page.getByTestId("agent-menu").click();
+    await page.getByTestId("menu-resources").click();
+    await expect(page.getByTestId("resources-disk-used")).toHaveText("12.4 of 20 GB used");
+    await expect(page.getByTestId("resources-disk-10")).toBeDisabled();
+    await page.getByTestId("resources-disk-40").click();
+    await expect(page.getByTestId("resources-disk-save")).toHaveText("Change the disk to 40 GB");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: test.info().outputPath(`disk-${width}.png`) });
+    await page.getByTestId("resources-disk-save").click();
+    await expect(page.getByTestId("resources-dialog")).toHaveCount(0);
+    await expect(page.getByTestId("agent-menu-note")).toHaveText("echo's disk is now 40 GB.");
+    expect(sent).toEqual([{ diskGb: 40 }]);
+  });
+}
