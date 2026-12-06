@@ -16,6 +16,17 @@ export interface CloudStore {
   setKeyList(l: { version: number; token: string }): void;
   /** Records a used assertion id until `expS` (seconds); false if it was already there. Expired ids are dropped first. */
   useJti(jti: string, expS: number, nowS: number): boolean;
+  /** C1: this instance's name at the cloud, and a claim still waiting for the owner's approval. */
+  nameState(): CloudName;
+  setNameState(n: CloudName): void;
+}
+
+/** C1. `active`: the name is this instance's. `pending`: a claim waits for the owner on /approve. `refused`: the last claim
+ * failed, with its code. A pending claim never replaces the active name until the cloud confirms it. */
+export interface CloudName {
+  readonly active?: string;
+  readonly pending?: { readonly name: string; readonly requestId: string; readonly approveUrl: string; readonly until: number };
+  readonly error?: string;
 }
 
 export function openSqliteCloud(dataDir: string): CloudStore & { close(): void } {
@@ -57,6 +68,10 @@ export function openSqliteCloud(dataDir: string): CloudStore & { close(): void }
       db.prepare("DELETE FROM cloud_jti WHERE exp <= ?").run(nowS);
       return Number(db.prepare("INSERT OR IGNORE INTO cloud_jti (jti, exp) VALUES (?, ?)").run(jti, expS).changes) === 1;
     },
+    nameState() {
+      try { const v = JSON.parse(get("c1_name") ?? "{}") as CloudName; return typeof v === "object" && v !== null ? v : {}; } catch { return {}; }
+    },
+    setNameState(n) { put("c1_name", JSON.stringify(n)); },
     close: () => db.close(),
   };
 }

@@ -215,6 +215,37 @@ labels are `orcie-c0-register\n`, `orcie-c0-exchange\n`, `orcie-c1-claim\n`, `or
 - **Certificates:** the relay reads its certificate and key from files and reloads them when they change. Tests use a
   throwaway CA; operations drop in the real wildcard later. The wildcard's private key lives in the relay's files only.
 
+### C1 on the instance (built)
+
+- **`POST /api/cloud/name {name}`:** the owner, past two-step sign-in. It answers:
+  - `200 {approveUrl}`;
+  - `400 name_invalid` or `name_reserved`, checked here first with the contract's `checkName`;
+  - `409 name_taken`, `name_held`, `not_registered` (before C0 registration), `same_name`, or `public_fixed` (with a fixed
+    `ORCIE_PUBLIC_HOST`);
+  - `502 cloud_unreachable`.
+  The server polls `/complete` every 3 s for 15 minutes.
+- **`GET /api/cloud`** gains:
+  - `name` and `address` (`https://{name}.orcie.automapal.com`);
+  - `nameState`: `none`, `pending`, `active` or `refused`. While pending it also has `pendingName` and `nameApproveUrl`;
+    when refused, `nameError`;
+  - `tunnel`: `off`, `connecting`, `ready`, `refused` or `offline`, and `tunnelError` when there is one;
+  - `traffic` from the relay: `{month, usedBytes, shareBytes, globalUsedBytes, globalCapBytes}`, plus `warningPct` and
+    `warningScope` after the 80% warning, which is also audited as `cloud.traffic_warning`.
+- **The tunnel:**
+  - It opens once the name is active and a relay is configured. It goes to the public listener, which starts on loopback
+    on any free port, with Host set to the public name. The public listener's own rules then apply: one exact Host, `__Host-`
+    cookies, HSTS, Origin on writes, the owner only, and two-step sign-in.
+  - It reconnects after 1 s, doubling up to a minute; after a refusal it waits 5 minutes.
+- **The visitor's address:** the relay puts it in the frame, and the tunnel client sets `orcie-client-ip` from it. A visitor's
+  own `orcie-client-ip` is dropped.
+- **The mark:** `orcie-auth: session` is set only on public responses, including the live view's 101, for the owner's session
+  past two-step sign-in.
+- **Sessions are bound to their Host:**
+  - A sign-in is stamped with the Host it was made on: the public name, or "" for the local address. It works only there.
+  - Sign-ins from before C1 work only locally.
+  - When the cloud confirms a rename (`name_changed`, or a different name than before), every session ends, the owner's
+    included, and live streams are cut.
+
 ## C2. Connections between instances (direct first, D44)
 
 **Direct pairing (no cloud, built first):**
