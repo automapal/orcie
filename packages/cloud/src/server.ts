@@ -16,6 +16,8 @@ export interface CloudServerOptions {
   readonly ratePerMinute?: number;
   /** Uploads per client address per minute: its own, tighter bucket, so strangers can't push out the Mac's daily run. */
   readonly uploadsPerMinute?: number;
+  /** Lookups signed by the relay (checked first) use their own bucket, so strangers can't spend it and the relay's own checks aren't throttled by them. */
+  readonly relayPerMinute?: number;
 }
 
 const MAX_BODY = 256 * 1024;
@@ -50,6 +52,7 @@ function limiter(perMinute: number, nowMs: () => number): (ip: string) => number
 export function createCloudServer(o: CloudServerOptions): { server: Server; bytesOut(): number } {
   const nowMs = o.nowMs ?? Date.now;
   const limit = limiter(o.ratePerMinute ?? 60, nowMs);
+  const limitRelay = limiter(o.relayPerMinute ?? 600, nowMs);
   const limitUpload = limiter(o.uploadsPerMinute ?? 10, nowMs);
   let bytesOut = 0;
 
@@ -81,7 +84,9 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
       const url = new URL(req.url ?? "/", "http://cloud.invalid");
       const path = url.pathname;
       const m = req.method ?? "GET";
-      const wait = (path === "/api/v1/keys/lists" && m === "PUT" ? limitUpload : limit)(clientAddress(req));
+      const lk = /^\/api\/v1\/names\/([a-z0-9-]{1,64})$/.exec(path);
+      const fromRelay = !!(o.names && lk && m === "GET" && o.names.relaySigned(lk[1]!, req.headers["orcie-relay-iat"], req.headers["orcie-relay-signature"]));
+      const wait = fromRelay ? limitRelay("relay") : (path === "/api/v1/keys/lists" && m === "PUT" ? limitUpload : limit)(clientAddress(req));
       if (wait > 0) return json(res, 429, { error: "rate_limited" }, { "retry-after": String(wait) });
       const nowS = Math.floor(nowMs() / 1000);
 

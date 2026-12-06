@@ -205,12 +205,17 @@ export class Names {
    * `GET /api/v1/names/{name}` for the relay. Signed by the relay's pinned key; every failure is the same bare 404 (so a probe
    * learns nothing), and with no relay key configured the route is closed.
    */
-  lookup(name: string, iatHeader: unknown, sigHeader: unknown): Reply {
+  /** True only for a fresh lookup signature from the pinned relay key. The server uses it to pick the rate-limit bucket. */
+  relaySigned(name: string, iatHeader: unknown, sigHeader: unknown): boolean {
     const key = this.o.relayPublic;
-    if (!key || checkName(name) !== "ok" || typeof iatHeader !== "string" || !/^\d{1,12}$/.test(iatHeader) || typeof sigHeader !== "string" || !B64U.test(sigHeader)) return NOT_FOUND;
-    if (Math.abs(this.nowS() - Number(iatHeader)) > SKEW_S) return NOT_FOUND;
+    if (!key || checkName(name) !== "ok" || typeof iatHeader !== "string" || !/^\d{1,12}$/.test(iatHeader) || typeof sigHeader !== "string" || !B64U.test(sigHeader)) return false;
+    if (Math.abs(this.nowS() - Number(iatHeader)) > SKEW_S) return false;
     const sig = Buffer.from(sigHeader, "base64url");
-    if (sig.length !== 64 || !verify(null, Buffer.from(`${SIGN_LOOKUP}${name}\n${iatHeader}`), key, sig)) return NOT_FOUND;
+    return sig.length === 64 && verify(null, Buffer.from(`${SIGN_LOOKUP}${name}\n${iatHeader}`), key, sig);
+  }
+
+  lookup(name: string, iatHeader: unknown, sigHeader: unknown): Reply {
+    if (!this.relaySigned(name, iatHeader, sigHeader)) return NOT_FOUND;
     const row = this.db.prepare("SELECT instance_id FROM names WHERE name = ?").get(name) as { instance_id: string } | undefined;
     const inst = row ? this.o.registry.instanceAny(row.instance_id) : undefined;
     if (!row || !inst) return NOT_FOUND;
