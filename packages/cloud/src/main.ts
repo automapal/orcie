@@ -4,6 +4,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { ConfigError, loadConfig } from "./config.js";
 import { KeyStore } from "./keystore.js";
+import { Registry } from "./registry.js";
 import { newWrappingKey } from "./seal.js";
 import { createCloudServer } from "./server.js";
 
@@ -16,9 +17,10 @@ export function initWrappingKey(path: string): { id: string; publicKey: string }
 export function start(env: NodeJS.ProcessEnv): { close(): void } {
   const cfg = loadConfig(env);
   const store = new KeyStore({ dbPath: `${cfg.dataDir}/cloud.db`, wrappingPrivatePem: readFileSync(cfg.wrappingKeyPath, "utf8"), root: cfg.root });
-  const { server } = createCloudServer({ store });
+  const registry = new Registry({ dbPath: `${cfg.dataDir}/cloud.db` });
+  const { server } = createCloudServer({ store, registry });
   server.listen(cfg.port, cfg.host);
-  return { close: () => { server.close(); store.close(); } };
+  return { close: () => { server.close(); store.close(); registry.close(); } };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

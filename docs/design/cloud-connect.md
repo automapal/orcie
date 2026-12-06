@@ -88,6 +88,16 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
        `POST /api/v1/instances/{request_id}/complete {signature}`, which returns `{instance_id}`.
 
     The instance key is the existing C2 peer identity key.
+  - **Registration (built, `packages/cloud/src/registry.ts`):** `POST /api/v1/instances {public_key}` answers `200 {request_id,
+    challenge, approve_url}` (request id 22 characters, challenge 43, `approve_url` on the cloud's own origin). `POST
+    /api/v1/instances/{request_id}/complete {signature}` answers `202` while the owner hasn't approved, `200 {instance_id}`
+    once approved (again and again with the same id), `403` if denied, `410 request_expired` after 10 minutes without approval,
+    and `404` for an unknown request **and** for a signature that doesn't verify, so only the holder of the key learns the
+    state. An approved request stays valid. A key already registered to another owner is never taken over
+    (`key_registered`); the same owner re-linking keeps the instance id; a revoked instance gets `403`. A client address holds
+    at most 20 pending requests and the cloud 5,000; requests older than an hour are forgotten. Approving is
+    `Registry.approve(request_id, owner)`, called by `/approve` after the Google step; until that exists no route approves,
+    so registration fails closed.
   - **Domain separation (QA on C0):** every signature made with the instance key covers a fixed ASCII prefix and a newline,
     followed by the bytes it signs, and the cloud checks the same prefix:
     - `orcie-c0-register\n` + the challenge string (registration `complete`);
