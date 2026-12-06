@@ -1,0 +1,20 @@
+{
+  "id": "v_code12345",
+  "service": "gh-read",
+  "account": "x-access-token",
+  "grantedTo": [
+    "dev-ada"
+  ],
+  "short": false,
+  "createdAt": "2026-12-06T10:00:00Z",
+  "updatedAt": "2026-12-06T10:00:00Z",
+  "kind": "code_host",
+  "host": "github.com",
+  "access": "read",
+  "grantPrefixes": [
+    "dev-"
+  ],
+  "excludePrefixes": [
+    "dev-intern"
+  ]
+}
