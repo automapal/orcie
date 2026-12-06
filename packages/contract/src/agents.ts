@@ -12,7 +12,18 @@ export type AgentRole = "hr" | "worker";
 export interface AgentResources {
   readonly cpus: number;
   readonly memoryMb: number;
+  /** The disk limit (GAPS): the size of the agent's /data disk. Absent when the disk limit is off or for an external agent. */
+  readonly diskGb?: number;
+  /** /data's space in use, one decimal, as last read from the running container (at most a minute old); absent if unknown. */
+  readonly diskUsedGb?: number;
+  /** The browser profile's disk, for an agent with the browser on. */
+  readonly browserDiskGb?: number;
 }
+
+/** Sizes the owner can pick for an agent's /data disk (PUT /api/agents/:id/resources `diskGb`). */
+export const DISK_SIZES_GB = [10, 20, 40] as const;
+/** A shrink must leave this much free beyond what is in use. */
+export const DISK_HEADROOM_GB = 1;
 
 /** Claude's models (aliases the Claude CLI resolves to the current release). Per provider: PROVIDERS in providers.ts. */
 export const AGENT_MODELS = ["sonnet", "opus", "haiku"] as const;
@@ -26,7 +37,14 @@ export const AGENT_MODELS = ["sonnet", "opus", "haiku"] as const;
  * from -> to); a repeat is not. 400 bad_resources with the reason, 404 for an unknown or laid-off agent.
  * Returns {agent, warning?}: the warning (not a refusal) when web access is on and memory is under 4 GB.
  */
-export interface SetResourcesBody { readonly cpus?: number; readonly memoryMb?: number; readonly model?: string }
+export interface SetResourcesBody { readonly cpus?: number; readonly memoryMb?: number; readonly model?: string; readonly diskGb?: number }
+/**
+ * `diskGb` (the disk limit), one of DISK_SIZES_GB and sent on its own (with any other field: 400 bad_resources), so a refusal
+ * leaves everything as it was. Growing applies at once, live. Shrinking: 400 disk_too_small {usedGb} when what is in use plus
+ * DISK_HEADROOM_GB does not fit; 409 disk_shrink_needs_stop while the agent is working; otherwise the container is stopped,
+ * the disk shrunk offline and the container started again in the request (10 to 30 s). 503 disk_resize_failed: the size is
+ * unchanged. 409 no_disk when the disk limit is off. Audited as agent.resources `disk A -> B GB`.
+ */
 export interface SetResourcesResult { readonly agent: AgentView; readonly warning?: string }
 /** A one-click size in the Resources dialog. */
 export interface ResourcePreset { readonly label: string; readonly cpus: number; readonly memoryMb: number }

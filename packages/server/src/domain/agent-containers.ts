@@ -44,6 +44,18 @@ export interface AgentContainers {
   halt(agentId: string): Promise<void>;
   /** Lay-off: removes the container for good and drops the agent's platform token. Storage stays on disk. */
   retire(agentId: string): Promise<void>;
+  /** The owner's /data size per agent (the store); undefined means the install's default. */
+  useDiskSize?(fn: (agentId: string) => number | undefined): void;
+  /** The disk limit's sizes for this agent; undefined when the limit is off. */
+  diskInfo?(agentId: string): { diskGb: number; browserDiskGb?: number } | undefined;
+  /** /data's space in use in GB (one decimal), read from the running container; undefined if it can't be read. */
+  diskUsedGb?(agentId: string): Promise<number | undefined>;
+  /**
+   * Resizes /data to `gb`. Growing is live. Shrinking takes the container out, shrinks the disk offline, calls `saved` (the
+   * caller stores the size) and starts the container again; on a failure `saved` is not called and the container is started
+   * again at the old size. DiskTooSmall when the files don't fit.
+   */
+  resizeDisk?(agentId: string, gb: number, saved: () => void): Promise<void>;
   /** Says which ids are agents in the database (laid off included); the disk limit runs nothing privileged for any other. */
   useKnown?(known: (agentId: string) => boolean): void;
   /** The agent's storage folder on the host (with the disk limit on: its files from before the limit, kept as they were). */
@@ -80,6 +92,9 @@ export function createAgentContainers(opts: {
 }): AgentContainers {
   const disksDir = join(opts.dataDir, "disks");
   const diskOf = (gb: number) => (opts.disks ? { disk: { dir: disksDir, gb } } : {});
+  let diskSizeFor: (agentId: string) => number | undefined = () => undefined;
+  const shrinking = new Map<string, Promise<unknown>>();
+  const dataGbOf = (agentId: string) => diskSizeFor(agentId) ?? opts.disks?.dataGb ?? 0;
   const current = new Set<string>(); // images already found to match this build; a rebuild means a server restart (up)
   const requireBuild = async (image: string) => {
     if (!opts.build || current.has(image) || !opts.runtime.imageLabel) return;
@@ -102,6 +117,36 @@ export function createAgentContainers(opts: {
     token,
     useLimits(fn) { limitsFor = fn; },
     useKnown(fn) { opts.knownAgents?.(fn); },
+    useDiskSize(fn) { diskSizeFor = fn; },
+    diskInfo(agentId) {
+      if (!opts.disks) return undefined;
+      const browserOn = !!opts.browser && (providerFor(agentId) ?? "claude") === "claude" && browserFor(agentId);
+      return { diskGb: dataGbOf(agentId), ...(browserOn ? { browserDiskGb: opts.disks.browserGb } : {}) };
+    },
+    async diskUsedGb(agentId) {
+      if (!opts.disks) return undefined;
+      try {
+        if ((await opts.runtime.inspect(agentId)).state !== "running") return undefined;
+        const r = await opts.runtime.exec(agentId, ["df", "-Pk", "/data"]);
+        const used = Number(r.stdout.trim().split("\n").pop()?.split(/\s+/)[2]);
+        return r.code === 0 && Number.isFinite(used) ? Math.round((used / 1024 / 1024) * 10) / 10 : undefined;
+      } catch { return undefined; }
+    },
+    async resizeDisk(agentId, gb, saved) {
+      if (!opts.disks || !opts.runtime.resizeDisk) throw new Error("the disk limit is off");
+      const user = opts.user ?? "1000:1000", image = imageFor(providerFor(agentId) ?? "claude");
+      if (gb >= dataGbOf(agentId)) { await opts.runtime.resizeDisk(agentId, disksDir, gb, user, image); saved(); return; }
+      const had = (await opts.runtime.inspect(agentId)).state !== "missing";
+      // While the disk is offline, a turn's ensure waits: it must never attach and mount it under resize2fs.
+      const offline = (async () => {
+        await opts.runtime.remove(agentId); // storage stays; the disk can only shrink unmounted
+        await opts.runtime.resizeDisk!(agentId, disksDir, gb, user, image);
+        saved();
+      })();
+      shrinking.set(agentId, offline.catch(() => undefined));
+      try { await offline; }
+      finally { shrinking.delete(agentId); if (had) await api.ensure(agentId); }
+    },
     useBrowser(fn) { browserFor = fn; },
     useBrowserOff(fn) { browserOffFor = fn; },
     useProvider(fn) { providerFor = fn; },
@@ -152,6 +197,7 @@ export function createAgentContainers(opts: {
       }
     },
     async ensure(agentId) {
+      await shrinking.get(agentId);
       const providerId = providerFor(agentId) ?? "claude";
       // Refused before anything is made: the provider must be signed in, and have an image (fails closed, never another one's).
       if (!opts.credentials.get("provider", providerId)) throw new Error(`${providerId.slice(0, 40)} is not signed in`);
@@ -179,7 +225,7 @@ export function createAgentContainers(opts: {
         agentId, image, storageDir, env: { AGENT_TOKEN: t, AGENT_PORT: "7000" },
         ...(limitsFor(agentId) ?? { cpus: opts.cpus ?? 1, memoryMb: opts.memoryMb ?? 2048 }), servicePort: 7000,
         ...(opts.user ? { user: opts.user } : {}),
-        ...diskOf(opts.disks?.dataGb ?? 0),
+        ...diskOf(dataGbOf(agentId)),
       });
       // D62: the sidecar starts per turn (browser-sidecars.ts), so a start here no longer says anything about the browser.
       if (browser && info.browserOff) browserOffFor?.(agentId, info.browserOff);

@@ -76,6 +76,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   if (!agentCols.includes("role")) db.exec("ALTER TABLE agents ADD COLUMN role TEXT NOT NULL DEFAULT 'worker'");
   if (!agentCols.includes("cpus")) db.exec("ALTER TABLE agents ADD COLUMN cpus REAL NOT NULL DEFAULT 1");
   if (!agentCols.includes("memory_mb")) db.exec("ALTER TABLE agents ADD COLUMN memory_mb INTEGER NOT NULL DEFAULT 2048");
+  if (!agentCols.includes("disk_gb")) db.exec("ALTER TABLE agents ADD COLUMN disk_gb INTEGER"); // the disk limit; NULL = default
   // When an agent was created, for the hourly hiring cap (spec 02.3). Older rows have none and never count as recent.
   if (!agentCols.includes("created_at")) db.exec("ALTER TABLE agents ADD COLUMN created_at TEXT NOT NULL DEFAULT ''");
   // Retired agents keep their rows and history but take part in nothing (spec 02.4).
@@ -188,7 +189,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     for (const l of listeners) l(id0.id, json);
   };
 
-  const agentRow = (r: any): AgentRow => ({ id: r.id, name: r.name, providerId: r.provider_id, model: r.model, dmId: r.dm_id, role: r.role === "hr" ? "hr" : "worker", cpus: Number(r.cpus), memoryMb: Number(r.memory_mb),
+  const agentRow = (r: any): AgentRow => ({ id: r.id, name: r.name, providerId: r.provider_id, model: r.model, dmId: r.dm_id, role: r.role === "hr" ? "hr" : "worker", cpus: Number(r.cpus), memoryMb: Number(r.memory_mb), ...(r.disk_gb != null ? { diskGb: Number(r.disk_gb) } : {}),
     profile: { role: String(r.profile_role ?? ""), description: String(r.profile_description ?? ""), instructions: String(r.profile_instructions ?? "") }, web: Number(r.web_on ?? 0) === 1,
     browser: Number(r.web_on ?? 0) === 1 && Number(r.browser_on ?? 0) === 1,
     org: { team: String(r.org_team ?? ""), manager: String(r.org_manager ?? ""), responsibilities: String(r.org_responsibilities ?? "") } });
@@ -260,6 +261,10 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       if (!q("SELECT 1 FROM agents WHERE workspace_id=? AND id=? AND retired=0").get(workspaceId, agentId)) return undefined;
       if (cols.length) q(`UPDATE agents SET ${cols.map(([c]) => `${c}=?`).join(", ")} WHERE workspace_id=? AND id=?`).run(...cols.map(([, v]) => v), workspaceId, agentId);
       return this.agent(agentId);
+    },
+    setDiskGb(agentId, gb) {
+      const res = q("UPDATE agents SET disk_gb=? WHERE workspace_id=? AND id=? AND retired=0").run(gb, workspaceId, agentId);
+      return res.changes ? this.agent(agentId) : undefined;
     },
     setResources(agentId, r) {
       const res = q("UPDATE agents SET cpus=?, memory_mb=?, model=? WHERE workspace_id=? AND id=? AND retired=0").run(r.cpus, r.memoryMb, r.model, workspaceId, agentId);

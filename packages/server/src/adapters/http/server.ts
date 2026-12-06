@@ -31,7 +31,8 @@ import { parsePostBody } from "../../domain/messages.js";
 import { sanitizeDisplayName } from "../../domain/display-name.js";
 import { cleanFileName, contentDisposition, detectType, isInlineImage, UNATTACHED_TTL_MS, UPLOAD_DRAIN_BYTES, UPLOAD_DRAIN_MS, uploadBudget } from "../../domain/files.js";
 import { openFileDisk } from "../file-disk.js";
-import { SEARCH_LIMITS, FILE_LIMITS, FILE_NAME_HEADER, fileUrl, type UploadedFile } from "@orcie/contract";
+import { SEARCH_LIMITS, FILE_LIMITS, FILE_NAME_HEADER, fileUrl, type UploadedFile, DISK_HEADROOM_GB } from "@orcie/contract";
+import { DiskTooSmall } from "../agent-disks.js";
 import { cpus, totalmem } from "node:os";
 import { checkResourceChange, hostView, type HostResources } from "../../domain/resources.js";
 import { openSqliteExternal } from "../sqlite-external.js";
@@ -292,6 +293,20 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     return engineCache ?? hostSize;
   };
   const hostSize = opts.hostResources ?? { cpus: cpus().length, memoryMb: Math.floor(totalmem() / (1024 * 1024)) };
+  opts.containers?.useDiskSize?.((id) => store.agent(id)?.diskGb);
+  // The disk limit: /data's space in use, read from the running container at most once a minute per agent, in the background,
+  // so a list of agents never waits on docker exec. The view shows the last reading.
+  // An unknown reading (no container yet) is asked again at the next view; one reading at a time per agent.
+  const diskUsed = new Map<string, { gb: number | undefined; at: number; reading: boolean }>();
+  const diskUsedNow = (agentId: string): number | undefined => {
+    const c = diskUsed.get(agentId), now = Date.now();
+    if (!c || (!c.reading && (c.gb === undefined || now - c.at > 60_000))) {
+      diskUsed.set(agentId, { gb: c?.gb, at: c?.at ?? 0, reading: true });
+      const done = (gb: number | undefined) => diskUsed.set(agentId, { gb, at: Date.now(), reading: false });
+      void (opts.containers?.diskUsedGb?.(agentId) ?? Promise.resolve(undefined)).then(done, () => done(undefined));
+    }
+    return c?.gb;
+  };
   opts.containers?.useKnown?.((id) => store.agent(id) !== undefined || store.retiredAgents().some((a) => a.id === id));
   opts.containers?.useLimits((id) => { const a = store.agent(id); return a ? { cpus: a.cpus, memoryMb: a.memoryMb } : undefined; });
   const browserAvailable = opts.browserAvailable ?? BROWSER_AVAILABLE;
@@ -589,7 +604,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const level = control.autonomy(a.id);
     const stop = router.blocked(a.id);
     const bs = browserStatusOf(a);
-    return { ...agentViewOf(a, browserAvailable, router.status(a.id), store.lastReplyAt(a.id), router.workingIn(a.id)), ...(bs ? { browserStatus: bs } : {}), ...(level !== "off" ? { autonomy: level } : {}),
+    const view = agentViewOf(a, browserAvailable, router.status(a.id), store.lastReplyAt(a.id), router.workingIn(a.id));
+    const disk = a.providerId === EXTERNAL_PROVIDER ? undefined : opts.containers?.diskInfo?.(a.id);
+    const used = disk ? diskUsedNow(a.id) : undefined;
+    const resources = disk ? { ...view.resources, ...disk, ...(used !== undefined ? { diskUsedGb: used } : {}) } : view.resources;
+    return { ...view, resources, ...(bs ? { browserStatus: bs } : {}), ...(level !== "off" ? { autonomy: level } : {}),
       ...(stop === "paused" ? { paused: true as const } : stop ? { overLimit: stop } : {}),
       ...(a.providerId === EXTERNAL_PROVIDER && external.lastSeen(a.id) ? { lastSeenAt: external.lastSeen(a.id)! } : {}) };
   };
@@ -1791,6 +1810,27 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (typeof bodyModel === "string") { const wrong = checkModelFor(a.providerId, bodyModel); if (wrong) return send(res, 400, wrong); }
           const checked = checkResourceChange(body.value, await engineSize(), PROVIDERS[a.providerId]?.models ?? AGENT_MODELS);
           if (!checked.ok) return send(res, 400, { error: checked.error, code: "bad_resources" });
+          if (checked.value.diskGb !== undefined) {
+            const to = checked.value.diskGb, c = opts.containers, info = c?.diskInfo?.(a.id);
+            if (!c?.resizeDisk || !info) return send(res, 409, { error: "the disk limit is off on this Orcie", code: "no_disk" });
+            const from = info.diskGb;
+            if (to === from) return send(res, 200, { agent: agentView(a) });
+            if (to < from) {
+              const usedGb = await c.diskUsedGb?.(a.id);
+              if (usedGb !== undefined && usedGb + DISK_HEADROOM_GB > to) return send(res, 400, { error: `${a.name} has ${usedGb} GB of files, which doesn't fit in ${to} GB`, code: "disk_too_small", usedGb });
+              if (router.workingIn(a.id).length > 0 || ["working", "browsing", "queued"].includes(router.status(a.id))) return send(res, 409, { error: `${a.name} is working; try again when it's idle`, code: "disk_shrink_needs_stop" });
+            }
+            try {
+              await c.resizeDisk(a.id, to, () => { store.setDiskGb(a.id, to); });
+            } catch (e) {
+              if (e instanceof DiskTooSmall) return send(res, 400, { error: `${a.name}'s files don't fit in ${to} GB`, code: "disk_too_small" });
+              console.error("disk resize failed:", e instanceof Error ? e.message : "unknown error");
+              return send(res, 503, { error: "resizing the agent's disk failed; it keeps its size", code: "disk_resize_failed" });
+            }
+            diskUsed.delete(a.id);
+            audit.record({ kind: "agent.resources", agentId: a.id, detail: `disk ${from} -> ${to} GB` }, clock.now());
+            return send(res, 200, { agent: agentView(store.agent(a.id) ?? a) });
+          }
           const next = { cpus: checked.value.cpus ?? a.cpus, memoryMb: checked.value.memoryMb ?? a.memoryMb, model: checked.value.model ?? a.model };
           const limitsChanged = next.cpus !== a.cpus || next.memoryMb !== a.memoryMb;
           let current = a;
