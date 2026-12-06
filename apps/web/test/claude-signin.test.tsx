@@ -155,9 +155,10 @@ describe("recovery codes: leaving asks first (QA)", () => {
     fireEvent.change(await screen.findByTestId("twofa-code"), { target: { value: "654321" } });
     fireEvent.click(screen.getByTestId("twofa-confirm"));
     await screen.findByTestId("recovery-codes");
-    expect(leave()).toBe(true);
+    // The guard is attached in an effect, which can run just after the codes render (it flaked under full-CI load).
+    await waitFor(() => expect(leave()).toBe(true));
     fireEvent.click(screen.getByTestId("recovery-saved"));
-    expect(leave()).toBe(false);
+    await waitFor(() => expect(leave()).toBe(false));
   });
 });
 
