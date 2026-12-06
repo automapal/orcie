@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { BROWSER_APPARMOR_CURRENT, BROWSER_LABEL, containerName, createDockerRuntime, ENV_LABEL, envLabel, loadEnvLabelKey, LOG_LIMIT, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
+import { withNets } from "./fake-nets.js";
 import type { ContainerSpec } from "../src/ports.js";
 
 const spec: ContainerSpec = { agentId: "alice", image: "orcie-agent:1", storageDir: "/srv/a", env: { AGENT_TOKEN: "tok-secret", CLAUDE_CODE_OAUTH_TOKEN: "oauth-secret" }, cpus: 1, memoryMb: 512, servicePort: 7000 };
@@ -43,7 +44,7 @@ describe("docker runtime", () => {
   it("recreates a running container whose environment keys changed (a pre-D46 container keeps no token)", async () => {
     const s = docker({ container: { running: true, id: "sha256:aaa" } });
     const d46 = { ...spec, env: { AGENT_TOKEN: "tok-secret" } };
-    await createDockerRuntime({ workspaceId: "default", exec: s.exec }).ensure(d46);
+    await createDockerRuntime({ workspaceId: "default", exec: withNets(s.exec)}).ensure(d46);
     expect(s.calls.some((c) => c[0] === "rm")).toBe(true);
     expect(s.calls.some((c) => c[0] === "run")).toBe(true);
     expect(s.envFiles.at(-1)?.body ?? "").not.toMatch(/CLAUDE_CODE_OAUTH_TOKEN|oauth-secret/);
@@ -54,12 +55,12 @@ describe("docker runtime", () => {
     const runtime = (container: { running: boolean; id: string; labels?: Record<string, string> }) => docker({ container });
     // First ensure creates the container and labels it; read that label back as the existing container's.
     const first = docker({});
-    await createDockerRuntime({ workspaceId: "default", exec: first.exec }).ensure(spec);
+    await createDockerRuntime({ workspaceId: "default", exec: withNets(first.exec)}).ensure(spec);
     const run = first.calls.find((c) => c[0] === "run")!;
     const labels: Record<string, string> = { [WORKSPACE_LABEL]: "default" };
     for (let i = 0; i < run.length - 1; i++) if (run[i] === "--label") { const [k, ...v] = run[i + 1]!.split("="); labels[k!] = v.join("="); }
     const s = runtime({ running: true, id: "sha256:aaa", labels });
-    await createDockerRuntime({ workspaceId: "default", exec: s.exec }).ensure({ ...spec, env: { ...spec.env, AGENT_TOKEN: "tok-rotated" } });
+    await createDockerRuntime({ workspaceId: "default", exec: withNets(s.exec)}).ensure({ ...spec, env: { ...spec.env, AGENT_TOKEN: "tok-rotated" } });
     expect(s.calls.some((c) => c[0] === "rm")).toBe(true);
     expect(s.envFiles.at(-1)?.body ?? "").toContain("AGENT_TOKEN=tok-rotated");
     // The label must not carry a value in the clear.
@@ -67,7 +68,7 @@ describe("docker runtime", () => {
   });
   it("creates a hardened container, loopback-only, secrets only via a private env file", async () => {
     const s = docker({});
-    const info = await createDockerRuntime({ workspaceId: "default", exec: s.exec }).ensure(spec);
+    const info = await createDockerRuntime({ workspaceId: "default", exec: withNets(s.exec)}).ensure(spec);
     expect(info).toEqual({ state: "running", image: "orcie-agent:1", imageId: "sha256:aaa", hostPort: 49152 });
     const run = s.calls.find((c) => c[0] === "run")!;
     expect(run.slice(0, 3)).toEqual(["run", "--detach", "--init"]); // D39 rule 3
@@ -97,7 +98,7 @@ describe("docker runtime", () => {
       if (a[0] === "exec" && a.at(-1) === "/proc/1/attr/current") return { code: 0, stdout: `${BROWSER_APPARMOR_CURRENT}\n`, stderr: "" };
       return { code: 0, stdout: "", stderr: "" };
     };
-    const rt = createDockerRuntime({ workspaceId: "default", exec });
+    const rt = createDockerRuntime({ workspaceId: "default", exec: withNets(exec) });
     await rt.ensure({ ...spec, browser: { image: "orcie-browser:1", storageDir: "/srv/browser/alice", seccompProfile: "/opt/orcie/packages/browser/seccomp/chromium.json" } });
     // D62: ensure only mounts the socket volume (made first, labelled ours); the sidecar starts per turn.
     expect(calls.filter((c) => c[0] === "run").map((c) => c.at(-1))).toEqual(["orcie-agent:1"]);
@@ -105,7 +106,12 @@ describe("docker runtime", () => {
     await rt.startBrowser!({ agentId: "alice", cpus: 1, image: "orcie-browser:1", storageDir: "/srv/browser/alice", seccompProfile: "/opt/orcie/packages/browser/seccomp/chromium.json" });
     const base = containerName("default", "alice");
     // An internal network (no route out); the workspace's egress proxy joins it and is the only way out (QA on 6709669).
-    expect(calls).toContainEqual(["network", "create", "--internal", "--label", `${WORKSPACE_LABEL}=default`, `${base}-browser-net`]);
+    // D69: on its own /28 of the pool, so the sidecar sits at a fixed address (.10) the egress proxy knows it by.
+    const nc = calls.find((c) => c[0] === "network" && c[1] === "create")!;
+    expect(nc).toEqual(["network", "create", "--internal", "--subnet", expect.stringMatching(/^10\.213\.\d+\.\d+\/28$/), "--label", `${WORKSPACE_LABEL}=default`, `${base}-browser-net`]);
+    const sub = nc[4]!.split("/")[0]!.split(".").map(Number);
+    const scRun = calls.find((c) => c[0] === "run" && c.includes("orcie-browser:1") && !c.includes("/app/src/egress.mjs"))!;
+    expect(scRun[scRun.indexOf("--ip") + 1]).toBe(`10.213.${sub[2]}.${sub[3]! + 10}`);
     const runs = calls.filter((c) => c[0] === "run");
     const eg = runs.find((c) => c.includes("/app/src/egress.mjs"))!;
     expect(eg).toEqual(expect.arrayContaining(["--cap-drop", "ALL", "no-new-privileges", "--read-only", "--memory-swap", "256m"]));
@@ -151,7 +157,7 @@ describe("docker runtime", () => {
       if (a[0] === "image") return { code: 0, stdout: "sha256:aaa\n", stderr: "" };
       return { code: 0, stdout: "", stderr: "" };
     };
-    await createDockerRuntime({ workspaceId: "default", exec }).ensure(spec);
+    await createDockerRuntime({ workspaceId: "default", exec: withNets(exec) }).ensure(spec);
     const base = containerName("default", "alice");
     const i = (pred: (c: string[]) => boolean) => calls.findIndex(pred);
     const run = i((c) => c[0] === "run");
@@ -163,7 +169,7 @@ describe("docker runtime", () => {
   it("keeps a running container with the current image id and the same environment (its label matches, under the same key)", async () => {
     const envKey = Buffer.alloc(32, 7);
     const s = docker({ container: { running: true, id: "sha256:aaa", labels: { [WORKSPACE_LABEL]: "default", [ENV_LABEL]: envLabel(envKey, "sha256:aaa", spec.env) } } });
-    await createDockerRuntime({ workspaceId: "default", exec: s.exec, envKey }).ensure(spec);
+    await createDockerRuntime({ workspaceId: "default", exec: withNets(s.exec), envKey }).ensure(spec);
     expect(s.calls.map((c) => c[0])).toEqual(["container", "container", "image"]);
   });
   it("the env label: keyed, over the image id and every name=value; reveals nothing without the key", async () => {
@@ -175,11 +181,11 @@ describe("docker runtime", () => {
       envLabel(k1, "sha256:aaa", { A: "1" }), envLabel(k1, "sha256:aaa", { A: "1", B: "2", C: "" }), envLabel(k1, "sha256:aaa", { A: "1=B=2" })]) expect(other).not.toBe(base);
     // A label under another key (another runtime, a lost key file) means recreate, never reuse.
     const s = docker({ container: { running: true, id: "sha256:aaa", labels: { [WORKSPACE_LABEL]: "default", [ENV_LABEL]: envLabel(k2, "sha256:aaa", spec.env) } } });
-    await createDockerRuntime({ workspaceId: "default", exec: s.exec, envKey: k1 }).ensure(spec);
+    await createDockerRuntime({ workspaceId: "default", exec: withNets(s.exec), envKey: k1 }).ensure(spec);
     const run = s.calls.find((c) => c[0] === "run")!;
     expect(s.calls.some((c) => c[0] === "rm")).toBe(true);
     expect(run).toContain(`${ENV_LABEL}=${envLabel(k1, "sha256:aaa", spec.env)}`);
-    expect(() => createDockerRuntime({ workspaceId: "default", exec: s.exec, envKey: Buffer.alloc(16) })).toThrow(/too short/);
+    expect(() => createDockerRuntime({ workspaceId: "default", exec: withNets(s.exec), envKey: Buffer.alloc(16) })).toThrow(/too short/);
   });
   it("the env label key is made once in the data folder, private, and the same on the next start", () => {
     const dir = mkdtempSync(join(tmpdir(), "orcie-envkey-"));
@@ -195,20 +201,20 @@ describe("docker runtime", () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
   it("refuses a NUL in an environment value (it would blur the label's name=value boundaries)", async () => {
-    await expect(createDockerRuntime({ workspaceId: "default", exec: docker({}).exec }).ensure({ ...spec, env: { A: "1\u0000B=2" } })).rejects.toThrow(/invalid environment value/);
+    await expect(createDockerRuntime({ workspaceId: "default", exec: withNets(docker({}).exec)}).ensure({ ...spec, env: { A: "1\u0000B=2" } })).rejects.toThrow(/invalid environment value/);
   });
   it("recreates when the same tag now points at a rebuilt image", async () => {
     const s = docker({ container: { running: true, id: "sha256:old" }, imageId: "sha256:new" });
-    await createDockerRuntime({ workspaceId: "default", exec: s.exec }).ensure(spec);
+    await createDockerRuntime({ workspaceId: "default", exec: withNets(s.exec)}).ensure(spec);
     expect(s.calls.map((c) => c[0])).toEqual(["container", "container", "image", "rm", "run", "container"]);
   });
   it("fails clearly when the image is not built", async () => {
     const s = docker({ imageId: "" });
-    await expect(createDockerRuntime({ workspaceId: "default", exec: s.exec }).ensure(spec)).rejects.toThrow(/image not found/);
+    await expect(createDockerRuntime({ workspaceId: "default", exec: withNets(s.exec)}).ensure(spec)).rejects.toThrow(/image not found/);
     expect(s.calls.some((c) => c[0] === "run")).toBe(false);
   });
   it("rejects ids, images, folders, env names and limits that could inject arguments", async () => {
-    const rt = createDockerRuntime({ workspaceId: "default", exec: docker({}).exec });
+    const rt = createDockerRuntime({ workspaceId: "default", exec: withNets(docker({}).exec)});
     await expect(rt.ensure({ ...spec, agentId: "a b" })).rejects.toThrow(/agent id/);
     await expect(rt.inspect("a/b")).rejects.toThrow();
     for (const image of ["--privileged", "-x", "", "img name", "img;rm", "a\nb"]) await expect(rt.ensure({ ...spec, image })).rejects.toThrow(/image reference/);
@@ -220,22 +226,22 @@ describe("docker runtime", () => {
   });
   it("runs as the given uid:gid and rejects anything else", async () => {
     const s = docker({});
-    await createDockerRuntime({ workspaceId: "default", exec: s.exec }).ensure({ ...spec, user: "1001:1002" });
+    await createDockerRuntime({ workspaceId: "default", exec: withNets(s.exec)}).ensure({ ...spec, user: "1001:1002" });
     expect(s.calls.find((c) => c[0] === "run")!).toEqual(expect.arrayContaining(["--user", "1001:1002"]));
-    const rt = createDockerRuntime({ workspaceId: "default", exec: docker({}).exec });
+    const rt = createDockerRuntime({ workspaceId: "default", exec: withNets(docker({}).exec)});
     for (const user of ["root", "0:0 --privileged", "1000", "-1:5"]) await expect(rt.ensure({ ...spec, user })).rejects.toThrow(/invalid user/);
     for (const user of ["0:0", "0:1000", "1000:0", "00:5", "1000:000"]) await expect(rt.ensure({ ...spec, user })).rejects.toThrow(/as root/);
   });
   it("accepts normal image references", async () => {
     for (const image of ["orcie-agent:1", "registry.local:5000/team/orcie-agent:1.2", "orcie-agent@sha256:abc123"]) {
-      await createDockerRuntime({ workspaceId: "default", exec: docker({}).exec }).ensure({ ...spec, image });
+      await createDockerRuntime({ workspaceId: "default", exec: withNets(docker({}).exec)}).ensure({ ...spec, image });
     }
   });
   it("reports missing and stopped, and failure messages carry no secrets", async () => {
-    expect(await createDockerRuntime({ workspaceId: "w", exec: docker({ ws: "w" }).exec }).inspect("alice")).toEqual({ state: "missing" });
-    const stopped = createDockerRuntime({ workspaceId: "w", exec: docker({ ws: "w", container: { running: false, id: "sha256:aaa" } }).exec });
+    expect(await createDockerRuntime({ workspaceId: "w", exec: withNets(docker({ ws: "w" }).exec)}).inspect("alice")).toEqual({ state: "missing" });
+    const stopped = createDockerRuntime({ workspaceId: "w", exec: withNets(docker({ ws: "w", container: { running: false, id: "sha256:aaa" } }).exec)});
     expect(await stopped.inspect("alice")).toEqual({ state: "stopped", image: "orcie-agent:1", imageId: "sha256:aaa" });
-    const failing = createDockerRuntime({ workspaceId: "w", exec: docker({ ws: "w", runCode: 125, runErr: "boom" }).exec });
+    const failing = createDockerRuntime({ workspaceId: "w", exec: withNets(docker({ ws: "w", runCode: 125, runErr: "boom" }).exec)});
     const err = await failing.ensure(spec).catch((e: Error) => e.message);
     expect(err).toMatch(/boom/);
     expect(err).not.toMatch(/tok-secret|oauth-secret/);
@@ -246,7 +252,7 @@ describe("docker runtime: containers are ours only by label (D34)", () => {
   const foreign = { [WORKSPACE_LABEL]: "other" };
   it("names and labels every container it starts, and makes memory a hard limit", async () => {
     const s = docker({});
-    await createDockerRuntime({ workspaceId: "default", exec: s.exec }).ensure(spec);
+    await createDockerRuntime({ workspaceId: "default", exec: withNets(s.exec)}).ensure(spec);
     const run = s.calls.find((c) => c[0] === "run")!;
     expect(run[run.indexOf("--name") + 1]).toBe("automapal-orcie-default-alice");
     expect(run[run.indexOf("--label") + 1]).toBe(`${WORKSPACE_LABEL}=default`);
@@ -257,7 +263,7 @@ describe("docker runtime: containers are ours only by label (D34)", () => {
   it("never replaces, stops, removes, updates, reads or execs a same-named container without our label", async () => {
     for (const labels of [foreign, {}]) {
       const s = docker({ container: { running: true, id: "sha256:aaa", labels } });
-      const rt = createDockerRuntime({ workspaceId: "default", exec: s.exec });
+      const rt = createDockerRuntime({ workspaceId: "default", exec: withNets(s.exec)});
       expect(await rt.inspect("alice")).toEqual({ state: "missing" });
       await expect(rt.ensure(spec)).rejects.toThrow(/not ours/);
       await expect(rt.stop("alice")).rejects.toThrow(/not ours/);
@@ -270,7 +276,7 @@ describe("docker runtime: containers are ours only by label (D34)", () => {
   });
   it("acts on its own container after checking the label", async () => {
     const s = docker({ container: { running: true, id: "sha256:aaa" } });
-    const rt = createDockerRuntime({ workspaceId: "default", exec: s.exec });
+    const rt = createDockerRuntime({ workspaceId: "default", exec: withNets(s.exec)});
     await rt.stop("alice"); await rt.setLimits("alice", { cpus: 2, memoryMb: 1024 }); await rt.remove("alice");
     expect(s.calls.find((c) => c[0] === "stop")).toEqual(["stop", "automapal-orcie-default-alice"]);
     expect(s.calls.find((c) => c[0] === "update")).toEqual(["update", "--cpus", "2", "--memory", "1024m", "--memory-swap", "1024m", "automapal-orcie-default-alice"]);
@@ -279,7 +285,7 @@ describe("docker runtime: containers are ours only by label (D34)", () => {
   it("live view (B3): docker exec -i into its own running sidecar only, running vncpipe; nothing for a foreign or stopped one", async () => {
     const argvs: string[][] = [];
     const fakeSpawn = (argv: readonly string[]) => { argvs.push([...argv]); return { stdin: new PassThrough(), stdout: new PassThrough(), kill: () => undefined, on: () => undefined }; };
-    const mk = (labels: Record<string, string>, running: boolean) => createDockerRuntime({ workspaceId: "default", spawn: fakeSpawn as never, exec: script([(a) => (a[0] === "container" && a[1] === "inspect" ? { code: 0, stdout: inspectJson(running, "sha256:aaa", labels) } : a.at(-1) === "/proc/1/attr/current" ? { code: 0, stdout: `${BROWSER_APPARMOR_CURRENT}\n` } : { code: 0 })]).exec });
+    const mk = (labels: Record<string, string>, running: boolean) => createDockerRuntime({ workspaceId: "default", spawn: fakeSpawn as never, exec: withNets(script([(a) => (a[0] === "container" && a[1] === "inspect" ? { code: 0, stdout: inspectJson(running, "sha256:aaa", labels) } : a.at(-1) === "/proc/1/attr/current" ? { code: 0, stdout: `${BROWSER_APPARMOR_CURRENT}\n` } : { code: 0 })]).exec)});
     expect(await mk({ [WORKSPACE_LABEL]: "default" }, true).browserLive!("alice")).toBeDefined();
     expect(argvs).toEqual([["exec", "-i", "cid-1", "node", "/app/src/vncpipe.mjs"] /* by the container id that was checked (QA on #96) */]);
     expect(await mk({ [WORKSPACE_LABEL]: "other" }, true).browserLive!("alice")).toBeUndefined();
@@ -293,7 +299,7 @@ describe("docker runtime: containers are ours only by label (D34)", () => {
       if (a[0] === "container" && a[1] === "inspect") return { code: 0, stdout: `${labelOf[a.at(-1)!] ?? ""}\n` };
       return { code: 0 };
     }]);
-    const n = await createDockerRuntime({ workspaceId: "default", exec: s.exec }).stopAll();
+    const n = await createDockerRuntime({ workspaceId: "default", exec: withNets(s.exec)}).stopAll();
     expect(n).toBe(1);
     const ps = s.calls.find((c) => c[0] === "ps")!;
     expect(ps).toEqual(["ps", "--filter", `label=${WORKSPACE_LABEL}=default`, "--format", "{{.ID}}"]);
@@ -309,7 +315,7 @@ describe("docker runtime: containers are ours only by label (D34)", () => {
       if (a[1] === "inspect") return { code: 0, stdout: `${labelOf[a.at(-1)!] ?? ""}\n` };
       return { code: 0 };
     }]);
-    const r = await createDockerRuntime({ workspaceId: "default", exec: s.exec }).removeWorkspace!();
+    const r = await createDockerRuntime({ workspaceId: "default", exec: withNets(s.exec)}).removeWorkspace!();
     expect(r).toEqual({ containers: 1, networks: 1, volumes: 1 });
     expect(s.calls.filter((c) => c[0] === "rm" || c[1] === "rm")).toEqual([["rm", "--force", "aaaaaaaaaaaa"], ["network", "rm", "netours"], ["volume", "rm", "volours"]]);
     for (const c of s.calls.filter((c) => c.includes("--filter"))) expect(c.join(" ")).toContain(`label=${WORKSPACE_LABEL}=default`);
@@ -350,7 +356,7 @@ describe("D48: moving this install's containers out of the old shared namespace"
       if (a[0] === "rm") { removed.push(String(a.at(-1))); return { code: 0, stdout: "", stderr: "" }; }
       return { code: 0, stdout: "", stderr: "" };
     };
-    return { rt: createDockerRuntime({ workspaceId: "i0123456789", exec }), removed, calls };
+    return { rt: createDockerRuntime({ workspaceId: "i0123456789", exec: withNets(exec) }), removed, calls };
   }
   it("removes only old-namespace containers whose bind mounts are all in this data folder (and volumes all the old namespace's)", async () => {
     const { rt, removed, calls } = fake();
@@ -373,7 +379,7 @@ describe("D48: moving this install's containers out of the old shared namespace"
     await rt.removeLegacy!("default", "/data/mine");
     expect(removed).not.toContain("111111111111");
     delete containers["111111111111"];
-    const same = createDockerRuntime({ workspaceId: "default", exec: async () => { throw new Error("must not run"); } });
+    const same = createDockerRuntime({ workspaceId: "default", exec: withNets(async () => { throw new Error("must not run"); })});
     expect(await same.removeLegacy!("default", "/data/mine")).toEqual({ removed: [], left: [] });
   });
   it("a data folder reached through a symlink: Docker's form of the path (real or as given) both count", async () => {
@@ -449,7 +455,7 @@ describe("browser sidecar AppArmor check (D58(d))", () => {
   it("wrong_profile: the sidecar is removed, and the start fails saying why (D62: the agent's turn goes on without it)", async () => {
     for (const bad of ["unconfined\n", "docker-default (enforce)\n", "orcie-browser (complain)\n", "orcie-browser (enforce) extra\n", " orcie-browser (enforce)\n", "", undefined]) {
       const e = engine(() => bad);
-      const info = { browserOff: await startOff(createDockerRuntime({ workspaceId: "default", exec: e.exec })) };
+      const info = { browserOff: await startOff(createDockerRuntime({ workspaceId: "default", exec: withNets(e.exec)})) };
       expect(info.browserOff, JSON.stringify(bad)).toEqual({ code: "wrong_profile", removal: "removed" });
       const r = runs(e.calls);
       expect(r.map((c) => c.at(-1))).toEqual(["orcie-browser:1"]);
@@ -460,15 +466,15 @@ describe("browser sidecar AppArmor check (D58(d))", () => {
   });
   it("a failed rm is not ignored: the sidecar is kept from restarting and killed, and the outcome is reported", async () => {
     const e = engine(() => "unconfined\n", undefined, { rm: 1 });
-    expect((await startOff(createDockerRuntime({ workspaceId: "default", exec: e.exec })))).toEqual({ code: "wrong_profile", removal: "killed" });
+    expect((await startOff(createDockerRuntime({ workspaceId: "default", exec: withNets(e.exec)})))).toEqual({ code: "wrong_profile", removal: "killed" });
     expect(e.calls).toContainEqual(["update", "--restart=no", "c1"]);
     expect(e.calls).toContainEqual(["kill", "c1"]);
     const f = engine(() => "unconfined\n", undefined, { rm: 1, kill: 1 });
-    expect((await startOff(createDockerRuntime({ workspaceId: "default", exec: f.exec })))).toEqual({ code: "wrong_profile", removal: "kill_failed" });
+    expect((await startOff(createDockerRuntime({ workspaceId: "default", exec: withNets(f.exec)})))).toEqual({ code: "wrong_profile", removal: "kill_failed" });
   });
   it("a sidecar that is not running right after its start is browser_start_failed, not wrong_profile, and its profile is not read", async () => {
     const e = engine(() => `${BROWSER_APPARMOR_CURRENT}\n`, undefined, { exitsAtStart: true });
-    const info = { browserOff: await startOff(createDockerRuntime({ workspaceId: "default", exec: e.exec })) };
+    const info = { browserOff: await startOff(createDockerRuntime({ workspaceId: "default", exec: withNets(e.exec)})) };
     expect(info.browserOff).toEqual({ code: "browser_start_failed", removal: "removed" });
     expect(e.calls).toContainEqual(["rm", "--force", "c1"]);
     expect(reads(e.calls)).toHaveLength(0);
@@ -477,27 +483,27 @@ describe("browser sidecar AppArmor check (D58(d))", () => {
   it("classifies an exited sidecar by its exit code: the entrypoint's 78 is wrong_profile, any other exit is browser_start_failed", async () => {
     for (const [exitCode, code] of [[78, "wrong_profile"], [1, "browser_start_failed"], [139, "browser_start_failed"]] as const) {
       const e = engine(() => `${BROWSER_APPARMOR_CURRENT}\n`, undefined, { exitsAtStart: true, exitCode });
-      const info = { browserOff: await startOff(createDockerRuntime({ workspaceId: "default", exec: e.exec })) };
+      const info = { browserOff: await startOff(createDockerRuntime({ workspaceId: "default", exec: withNets(e.exec)})) };
       expect(info.browserOff?.code, String(exitCode)).toBe(code);
       expect(reads(e.calls)).toHaveLength(0);
     }
   });
   it("a sidecar that crashes while its profile is read is browser_start_failed, not wrong_profile (commander's real-Docker run on #96)", async () => {
     const e = engine(() => undefined, undefined, { crashOnRead: 1 });
-    const info = { browserOff: await startOff(createDockerRuntime({ workspaceId: "default", exec: e.exec })) };
+    const info = { browserOff: await startOff(createDockerRuntime({ workspaceId: "default", exec: withNets(e.exec)})) };
     expect(info.browserOff).toEqual({ code: "browser_start_failed", removal: "removed" });
     expect(runs(e.calls).map((c) => c.at(-1))).toEqual(["orcie-browser:1"]); // the agent still starts
     // A failed read, then exit 78 on the re-inspect: the entrypoint refused, so wrong_profile (QA).
     const g = engine(() => undefined, undefined, { crashOnRead: 78 });
-    expect((await startOff(createDockerRuntime({ workspaceId: "default", exec: g.exec })))?.code).toBe("wrong_profile");
+    expect((await startOff(createDockerRuntime({ workspaceId: "default", exec: withNets(g.exec)})))?.code).toBe("wrong_profile");
     // A failed read while the sidecar is still running stays wrong_profile.
     const f = engine(() => undefined);
-    expect((await startOff(createDockerRuntime({ workspaceId: "default", exec: f.exec })))?.code).toBe("wrong_profile");
+    expect((await startOff(createDockerRuntime({ workspaceId: "default", exec: withNets(f.exec)})))?.code).toBe("wrong_profile");
   });
   it("starts the browser when the profile reads exactly orcie-browser (enforce), with or without a trailing NUL", async () => {
     for (const ok of [`${BROWSER_APPARMOR_CURRENT}\n`, `${BROWSER_APPARMOR_CURRENT}\0\n`, BROWSER_APPARMOR_CURRENT]) {
       const e = engine(() => ok);
-      const info = { browserOff: await startOff(createDockerRuntime({ workspaceId: "default", exec: e.exec })) };
+      const info = { browserOff: await startOff(createDockerRuntime({ workspaceId: "default", exec: withNets(e.exec)})) };
       expect(info.browserOff).toBeUndefined();
       expect(runs(e.calls).map((c) => c.at(-1))).toEqual(["orcie-browser:1"]);
       expect(e.calls.some((c) => c[0] === "rm" && (c.at(-1) === sc || c.at(-1) === "c1"))).toBe(false);
@@ -506,7 +512,7 @@ describe("browser sidecar AppArmor check (D58(d))", () => {
   });
   it("recreates a running sidecar that isn't under the profile (one from before D58), and checks the new one", async () => {
     const e = engine((n) => (n === 0 ? "docker-default (enforce)\n" : `${BROWSER_APPARMOR_CURRENT}\n`), { id: "old" });
-    await createDockerRuntime({ workspaceId: "default", exec: e.exec }).startBrowser!(bspec);
+    await createDockerRuntime({ workspaceId: "default", exec: withNets(e.exec)}).startBrowser!(bspec);
     expect(e.calls).toContainEqual(["rm", "--force", sc]);
     expect(runs(e.calls)[0]).toEqual(expect.arrayContaining(["apparmor=orcie-browser"]));
     expect(reads(e.calls).map((c) => c[1])).toEqual(["old", "c1"]);
@@ -514,7 +520,7 @@ describe("browser sidecar AppArmor check (D58(d))", () => {
   it("the live view and control commands refuse a sidecar that reports unconfined, and never reach it", async () => {
     const argvs: string[][] = [];
     const e = engine(() => "unconfined\n", { id: "c9" });
-    const rt = createDockerRuntime({ workspaceId: "default", exec: e.exec, spawn: fakeSpawn(argvs) as never });
+    const rt = createDockerRuntime({ workspaceId: "default", exec: withNets(e.exec), spawn: fakeSpawn(argvs) as never });
     expect(await rt.browserLive!("alice")).toBeUndefined();
     expect(await rt.browserControl!("alice", { cmd: "state" })).toBeUndefined();
     expect(argvs).toEqual([]);
@@ -523,14 +529,14 @@ describe("browser sidecar AppArmor check (D58(d))", () => {
   it("the view and commands go to the container id that was checked, never the name", async () => {
     const argvs: string[][] = [];
     const e = engine(() => `${BROWSER_APPARMOR_CURRENT}\n`, { id: "c9" });
-    const rt = createDockerRuntime({ workspaceId: "default", exec: e.exec, spawn: fakeSpawn(argvs) as never });
+    const rt = createDockerRuntime({ workspaceId: "default", exec: withNets(e.exec), spawn: fakeSpawn(argvs) as never });
     await rt.browserLive!("alice"); await rt.browserControl!("alice", { cmd: "state" });
     expect(argvs[0]!.slice(0, 3)).toEqual(["exec", "-i", "c9"]);
     expect(e.calls.find((c) => c.includes("/app/src/ctl.mjs"))!.slice(0, 3)).toEqual(["exec", "-i", "c9"]);
   });
   it("the same container id started again (a daemon restart) is read again, and refused if it came back unconfined (QA on #96)", async () => {
     const e = engine((n) => (n === 0 ? `${BROWSER_APPARMOR_CURRENT}\n` : "unconfined\n"), { id: "c9" });
-    const rt = createDockerRuntime({ workspaceId: "default", exec: e.exec, spawn: fakeSpawn() as never });
+    const rt = createDockerRuntime({ workspaceId: "default", exec: withNets(e.exec), spawn: fakeSpawn() as never });
     expect(await rt.browserLive!("alice")).toBeDefined();
     e.restart("2026-12-05T11:00:00Z"); // same id, a new run
     expect(await rt.browserLive!("alice")).toBeUndefined();
@@ -539,7 +545,7 @@ describe("browser sidecar AppArmor check (D58(d))", () => {
   });
   it("a sidecar removed and recreated under the same name is read again: the cache is by container run, not name (commander on #96)", async () => {
     const e = engine(() => `${BROWSER_APPARMOR_CURRENT}\n`, { id: "c9" });
-    const rt = createDockerRuntime({ workspaceId: "default", exec: e.exec, spawn: fakeSpawn() as never });
+    const rt = createDockerRuntime({ workspaceId: "default", exec: withNets(e.exec), spawn: fakeSpawn() as never });
     expect(await rt.browserLive!("alice")).toBeDefined(); // c9 read and cached
     await rt.remove("alice"); // the sidecar goes, and its cache entry with it
     await rt.startBrowser!(bspec); // a new sidecar, c1, under the same name
@@ -549,11 +555,44 @@ describe("browser sidecar AppArmor check (D58(d))", () => {
   it("reads a confined sidecar's profile once per container run, not at every view or command", async () => {
     const argvs: string[][] = [];
     const e = engine(() => `${BROWSER_APPARMOR_CURRENT}\n`, { id: "c9" });
-    const rt = createDockerRuntime({ workspaceId: "default", exec: e.exec, spawn: fakeSpawn(argvs) as never });
+    const rt = createDockerRuntime({ workspaceId: "default", exec: withNets(e.exec), spawn: fakeSpawn(argvs) as never });
     expect(await rt.browserLive!("alice")).toBeDefined();
     await rt.browserControl!("alice", { cmd: "state" });
     await rt.browserLive!("alice");
     expect(reads(e.calls)).toHaveLength(1);
     expect(argvs).toHaveLength(2);
+  });
+});
+
+describe("D69: the egress proxy's hold, by the sidecar's fixed address", () => {
+  const base = containerName("default", "alice");
+  function eng(answer: string | undefined) {
+    const calls: Array<{ argv: string[]; input?: string }> = [];
+    const nets = new Map([[`${base}-browser-net`, "10.213.7.32/28"]]);
+    const exec: Exec = withNets(async (argv, input) => {
+      calls.push({ argv: [...argv], ...(input !== undefined ? { input } : {}) });
+      if (argv[0] === "container" && argv[1] === "inspect" && String(argv.at(-1)).endsWith("-browser-egress")) return { code: 0, stdout: JSON.stringify({ Id: "egress1", State: { Running: true }, Config: { Labels: { [WORKSPACE_LABEL]: "default" } } }), stderr: "" };
+      if (argv[0] === "exec") return answer === undefined ? { code: 1, stdout: "", stderr: "" } : { code: 0, stdout: `${answer}\n`, stderr: "" };
+      return { code: 1, stdout: "", stderr: "" };
+    }, nets);
+    return { rt: createDockerRuntime({ workspaceId: "default", exec }), calls, nets };
+  }
+  it("sends hold with the sidecar's fixed address and the hosts to the proxy's control, by container id; true only when it says held", async () => {
+    const e = eng(JSON.stringify({ held: true, cut: true }));
+    expect(await e.rt.egressHold!("alice", ["login.example"])).toBe(true);
+    const ex = e.calls.find((c) => c.argv[0] === "exec")!;
+    expect(ex.argv).toEqual(["exec", "-i", "egress1", "node", "/app/src/ctl.mjs", "egress"]);
+    expect(JSON.parse(ex.input!)).toEqual({ cmd: "hold", addr: "10.213.7.42", hosts: ["login.example"] });
+    expect(await eng(JSON.stringify({ held: false })).rt.egressHold!("alice", ["login.example"])).toBe(false);
+    expect(await eng(undefined).rt.egressHold!("alice", ["login.example"])).toBe(false);
+    const u = eng(JSON.stringify({ held: false }));
+    expect(await u.rt.egressHold!("alice", null)).toBe(true);
+    expect(JSON.parse(u.calls.find((c) => c.argv[0] === "exec")!.input!)).toEqual({ cmd: "unhold", addr: "10.213.7.42" });
+  });
+  it("no sidecar network on a pool subnet (none yet, or one from before D69): false, and the proxy is not asked", async () => {
+    const e = eng(JSON.stringify({ held: true }));
+    e.nets.clear();
+    expect(await e.rt.egressHold!("alice", ["login.example"])).toBe(false);
+    expect(e.calls.some((c) => c.argv[0] === "exec")).toBe(false);
   });
 });

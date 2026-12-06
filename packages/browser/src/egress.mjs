@@ -2,8 +2,9 @@
 // an --internal network of its own with this container, so nothing in a sidecar (Chromium, the MCP server, any Node code)
 // reaches anything but this proxy, and the proxy reaches only the public internet. Run by the server as its own hardened
 // container on the default bridge plus every sidecar's network: `node /app/src/egress.mjs`.
+import { chmodSync, rmSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
-import { connect as netConnect, isIP } from "node:net";
+import { connect as netConnect, createServer as netServer, isIP } from "node:net";
 import { lookup } from "node:dns/promises";
 
 const PORT = 3128;
@@ -77,15 +78,101 @@ export async function resolvePublic(host) {
   return all[0].address;
 }
 export const refusals = { count: 0 };
+
+// ---- D69: the proxy hold (QA's five rules) ----
+// 1. The server sets the hold here before a password leaves (vault_get waits for this answer, or is refused).
+// 2. Setting it cuts every connection already open from that sidecar, so nothing opened before carries on unheld.
+// 3. A sidecar is known by its fixed internal address: each sidecar sits alone with this proxy on its own internal network, at
+//    an address the server pins (--ip), and it has no capability to change it.
+// 4. While held, a request goes through only if its host NAME is the held entry's host (every held entry's, with several);
+//    an address literal is refused, and the name is never compared by what it resolves to.
+// 5. Every connection is logged, allowed or refused, with the sidecar's address, host and port, never the path or query.
+const CTL_SOCK = "/tmp/orcie-egress-ctl.sock";
+/** Sidecar address -> held host names. */
+export const holds = new Map();
+/**
+ * Sidecar addresses the server has told the hold to (held or not). Any other source is refused: after a restart of this proxy
+ * (which loses `holds`) nothing goes out until the server's next sync, so a hold is never dropped by a crash.
+ */
+export const told = new Set();
+/** Sidecar address -> its open client sockets (tunnels and plain requests). */
+const open = new Map();
+/** The address a connection comes from, without the IPv4-mapped prefix. */
+export const sourceOf = (sock) => String(sock?.remoteAddress ?? "").replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, "");
+/** A host name as compared under a hold: lower case, no trailing dot, no IPv6 brackets. */
+const hostName = (h) => String(h ?? "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+/** Rule 4: the verdict for a request to `host` from `from`, before any port or address check. */
+export function holdVerdict(from, host) {
+  if (!told.has(from)) return { allow: false, why: "the browser is starting; try again in a moment" };
+  const held = holds.get(from);
+  if (!held) return { allow: true };
+  const name = hostName(host);
+  if (isIP(name)) return { allow: false, why: "a password is in use: only the login's own site, by name" };
+  return held.every((h) => h === name) ? { allow: true } : { allow: false, why: "a password is in use: only the login's own site can be reached" };
+}
+/** Rules 1 and 2: set or lift the hold for one sidecar; setting it cuts its open connections. */
+export function setHold(addr, hosts) {
+  told.add(addr);
+  if (hosts === null) { holds.delete(addr); return { held: false }; }
+  holds.set(addr, hosts);
+  for (const s of open.get(addr) ?? []) s.destroy();
+  open.get(addr)?.clear();
+  return { held: true, cut: true };
+}
+/** Rule 5: one line per connection; the path never. */
+export function logLine(from, host, port, allowed, why) {
+  return JSON.stringify({ t: new Date().toISOString(), from, host: hostName(host).slice(0, 253), port, allowed, ...(why ? { why } : {}) });
+}
+const log = (...a) => { try { console.log(logLine(...a)); } catch { /* never stops the proxy */ } };
+export const track = (sock) => {
+  const from = sourceOf(sock);
+  if (!open.has(from)) open.set(from, new Set());
+  open.get(from).add(sock);
+  sock.once("close", () => { open.get(from)?.delete(sock); if (open.get(from)?.size === 0) open.delete(from); });
+  return from;
+};
+const ADDR = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
+/** A control command from the server (`docker exec ... node /app/src/ctl.mjs egress`): hold, unhold or state. */
+export function egressCommand(c) {
+  const addr = typeof c?.addr === "string" && ADDR.test(c.addr) && isIP(c.addr) === 4 ? c.addr : undefined;
+  if (c?.cmd === "state") return { holds: [...holds.keys()], told: [...told] };
+  if (!addr) return { error: "bad addr" };
+  if (c.cmd === "unhold") return setHold(addr, null);
+  if (c.cmd === "hold") {
+    const hosts = Array.isArray(c.hosts) && c.hosts.length >= 1 && c.hosts.length <= 8 && c.hosts.every((h) => typeof h === "string" && /^[a-z0-9.-]{1,253}$/.test(h) && !isIP(h)) ? c.hosts : undefined;
+    return hosts ? setHold(addr, hosts) : { error: "bad hosts" };
+  }
+  return { error: "unknown command" };
+}
+function startControl() {
+  rmSync(CTL_SOCK, { force: true });
+  const srv = netServer((sock) => {
+    let buf = "";
+    sock.on("data", (d) => {
+      buf += d; if (buf.length > 16 * 1024) return sock.destroy();
+      const nl = buf.indexOf("\n"); if (nl < 0) return;
+      let out; try { out = egressCommand(JSON.parse(buf.slice(0, nl))); } catch { out = { error: "bad command" }; }
+      sock.end(`${JSON.stringify(out)}\n`);
+    });
+    sock.on("error", () => {});
+  });
+  srv.listen(CTL_SOCK, () => chmodSync(CTL_SOCK, 0o600));
+}
+
 export function startEgress(host = "0.0.0.0") {
   const deny = (sock, why) => { refusals.count++; sock.end(`HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\nOrcie: ${why}\n`); };
   const srv = createServer(async (req, res) => {
     // Plain http:// through the proxy.
+    const from = track(req.socket);
     let u; try { u = new URL(req.url ?? ""); } catch { res.writeHead(400); return res.end(); }
     if (u.protocol !== "http:") { res.writeHead(400); return res.end(); }
-    if (!portAllowed(Number(u.port || 80))) { refusals.count++; res.writeHead(403, { "content-type": "text/plain" }); return res.end("Orcie: this browser can only open web ports (80 and 443)\n"); }
+    const port = Number(u.port || 80);
+    const hv = holdVerdict(from, u.hostname);
+    if (!hv.allow) { refusals.count++; log(from, u.hostname, port, false, "held"); res.writeHead(403, { "content-type": "text/plain", connection: "close" }); return res.end(`Orcie: ${hv.why}\n`); }
+    if (!portAllowed(port)) { refusals.count++; log(from, u.hostname, port, false, "port"); res.writeHead(403, { "content-type": "text/plain" }); return res.end("Orcie: this browser can only open web ports (80 and 443)\n"); }
     let ip; try { ip = await resolvePublic(u.hostname); } catch { ip = undefined; }
-    if (!ip) { refusals.count++; res.writeHead(403, { "content-type": "text/plain" }); return res.end("Orcie: this browser can only open public internet addresses\n"); }
+    if (!ip) { refusals.count++; log(from, u.hostname, port, false, "address"); res.writeHead(403, { "content-type": "text/plain" }); return res.end("Orcie: this browser can only open public internet addresses\n"); }
+    log(from, u.hostname, port, true);
     const headers = { ...req.headers }; delete headers["proxy-connection"]; delete headers["proxy-authorization"];
     const up = httpRequest({ host: ip, port: Number(u.port || 80), method: req.method, path: u.pathname + u.search, headers, setHost: false }, (r) => { res.writeHead(r.statusCode ?? 502, r.headers); r.pipe(res); });
     up.on("error", () => { if (!res.headersSent) res.writeHead(502); res.end(); });
@@ -94,16 +181,24 @@ export function startEgress(host = "0.0.0.0") {
   // https:// and anything else: CONNECT host:port.
   srv.on("connect", async (req, sock, head) => {
     sock.on("error", () => {});
+    const from = track(sock);
     const m = /^(\[[0-9a-fA-F:.]+\]|[^:\s]+):(\d{1,5})$/.exec(req.url ?? "");
-    if (!m) return deny(sock, "bad request");
-    if (!portAllowed(Number(m[2]))) return deny(sock, "this browser can only open web ports (80 and 443)");
+    if (!m) { log(from, "", 0, false, "bad request"); return deny(sock, "bad request"); }
+    const port = Number(m[2]);
+    const hv = holdVerdict(from, m[1]);
+    if (!hv.allow) { log(from, m[1], port, false, "held"); return deny(sock, hv.why); }
+    if (!portAllowed(port)) { log(from, m[1], port, false, "port"); return deny(sock, "this browser can only open web ports (80 and 443)"); }
     let ip; try { ip = await resolvePublic(m[1]); } catch { ip = undefined; }
-    if (!ip) return deny(sock, "this browser can only open public internet addresses");
+    if (!ip) { log(from, m[1], port, false, "address"); return deny(sock, "this browser can only open public internet addresses"); }
+    // A hold set while the name was being resolved: checked again, so nothing slips through between rule 2 and rule 4.
+    if (!holdVerdict(from, m[1]).allow || sock.destroyed) { log(from, m[1], port, false, "held"); return sock.destroyed ? undefined : deny(sock, "a password is in use"); }
+    log(from, m[1], port, true);
     const up = netConnect({ host: ip, port: Number(m[2]) }, () => { sock.write("HTTP/1.1 200 Connection established\r\n\r\n"); if (head?.length) up.write(head); up.pipe(sock); sock.pipe(up); });
     up.on("error", () => sock.destroy());
     sock.on("close", () => up.destroy());
   });
   srv.listen(PORT, host);
+  startControl();
 }
 
 

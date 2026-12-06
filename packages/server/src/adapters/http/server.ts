@@ -579,6 +579,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const syncBrowserHold = (agentId: string): Promise<boolean> => {
     const next = (holdChain.get(agentId) ?? Promise.resolve(true)).catch(() => false).then(async () => {
       const hosts = egress.hosts(agentId);
+      // D69: the egress proxy first (QA's rule 1: it cuts the sidecar's open connections when set), then the MCP bridge.
+      if (opts.containers && !(await opts.containers.egressHold(agentId, hosts.length > 0 ? hosts : null).catch(() => false))) return false;
       const r = await (opts.containers?.browserControl?.(agentId, hosts.length > 0 ? { cmd: "hold", hosts } : { cmd: "unhold" }, 10_000) ?? Promise.resolve(undefined)).catch(() => undefined);
       return r?.["held"] === (hosts.length > 0);
     });

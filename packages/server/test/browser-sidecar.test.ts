@@ -135,3 +135,49 @@ describe("D69 hold in the sidecar's MCP bridge", () => {
     expect([...SAFE_AFTER_GET].sort()).toEqual([...BROWSER_SAFE_AFTER_GET].sort());
   });
 });
+
+// D69: the egress proxy's hold, QA's five rules (packages/browser/src/egress.mjs).
+// @ts-expect-error plain JS module without types
+import { egressCommand, holdVerdict, holds, logLine, told, track } from "../../browser/src/egress.mjs";
+import { EventEmitter } from "node:events";
+
+describe("D69 the egress proxy's hold", () => {
+  const SC = "10.213.4.26";
+  const fakeSock = (addr: string) => Object.assign(new EventEmitter(), { remoteAddress: addr, destroyed: false, destroy() { this.destroyed = true; this.emit("close"); } });
+  it("rule 3: a sidecar is known by its fixed address, and one the server hasn't told yet is refused (a restarted proxy holds everyone)", () => {
+    holds.clear(); told.clear();
+    expect(holdVerdict(SC, "example.com").allow).toBe(false);
+    expect(egressCommand({ cmd: "unhold", addr: SC })).toEqual({ held: false });
+    expect(holdVerdict(SC, "example.com").allow).toBe(true);
+    expect(holdVerdict("10.213.9.10", "example.com").allow).toBe(false); // another sidecar, not told
+    for (const bad of [{ cmd: "hold", addr: "::1", hosts: ["a.example"] }, { cmd: "hold", addr: "999.1.1.1", hosts: ["a.example"] }, { cmd: "hold", addr: SC, hosts: [] }, { cmd: "hold", addr: SC, hosts: ["1.2.3.4"] }, { cmd: "hold", addr: SC, hosts: ["A.example"] }, { cmd: "nope", addr: SC }]) {
+      expect(egressCommand(bad)).toHaveProperty("error");
+    }
+  });
+  it("rules 1 and 2: setting the hold cuts every open connection from that sidecar, and only from it", () => {
+    holds.clear(); told.clear();
+    egressCommand({ cmd: "unhold", addr: SC });
+    const mine = [fakeSock(SC), fakeSock(`::ffff:${SC}`)], other = fakeSock("10.213.9.10");
+    for (const s of [...mine, other]) track(s);
+    expect(egressCommand({ cmd: "hold", addr: SC, hosts: ["login.example"] })).toEqual({ held: true, cut: true });
+    expect(mine.map((s) => s.destroyed)).toEqual([true, true]);
+    expect(other.destroyed).toBe(false);
+  });
+  it("rule 4: while held, only the held host name, never an address literal; several held entries must all match", () => {
+    holds.clear(); told.clear();
+    egressCommand({ cmd: "hold", addr: SC, hosts: ["login.example"] });
+    expect(holdVerdict(SC, "login.example").allow).toBe(true);
+    expect(holdVerdict(SC, "LOGIN.example.").allow).toBe(true);
+    for (const h of ["evil.example", "login.example.evil.example", "sub.login.example", "93.184.215.14", "[2606:4700::1111]"]) expect(holdVerdict(SC, h).allow, h).toBe(false);
+    egressCommand({ cmd: "hold", addr: SC, hosts: ["login.example", "other.example"] });
+    expect(holdVerdict(SC, "login.example").allow).toBe(false);
+    egressCommand({ cmd: "unhold", addr: SC });
+    expect(holdVerdict(SC, "evil.example").allow).toBe(true);
+  });
+  it("rule 5: each connection's log line has the sidecar, host and port, never a path or query", () => {
+    const l = JSON.parse(logLine(SC, "Login.Example", 443, false, "held"));
+    expect(Object.keys(l).sort()).toEqual(["allowed", "from", "host", "port", "t", "why"]);
+    expect(l).toMatchObject({ from: SC, host: "login.example", port: 443, allowed: false, why: "held" });
+    expect(JSON.parse(logLine(SC, "a.example", 80, true))).not.toHaveProperty("why");
+  });
+});

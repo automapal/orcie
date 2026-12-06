@@ -417,6 +417,8 @@ export interface ContainerRuntime {
   freeMemoryMb?(): Promise<number | undefined>;
   /** One control command to the agent's browser sidecar (B3, B4); undefined when it has none. */
   browserControl?(agentId: string, command: Record<string, unknown>, timeoutMs?: number): Promise<Record<string, unknown> | undefined>;
+  /** D69: the egress proxy's hold for the agent's sidecar (hosts) or none (null); true once the proxy confirms it. */
+  egressHold?(agentId: string, hosts: readonly string[] | null): Promise<boolean>;
   /** A byte stream to the sidecar's VNC socket (B3 live view), over `docker exec -i`; undefined when it has no browser. */
   browserLive?(agentId: string): Promise<BrowserLiveStream | undefined>;
 }
