@@ -50,6 +50,11 @@ const pass = (h: IncomingHttpHeaders | Record<string, unknown>): Record<string, 
 const CLAIMED_ADDRESS = ["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "forwarded", "true-client-ip", "cf-connecting-ip"];
 /** The address the cloud keys its limits by: an IPv4 client seen on a dual-stack socket as `::ffff:a.b.c.d` is just `a.b.c.d`. */
 const plainAddress = (ip: string) => (/^::ffff:\d+\.\d+\.\d+\.\d+$/i.test(ip) ? ip.slice(7) : ip);
+/**
+ * The relay's own marks and credentials: never taken from a visitor on the way to the cloud. Every other header goes on as sent,
+ * including `orcie-instance-signature` (an instance's signed claim, name completion and sign-in exchange).
+ */
+const RELAY_OWN = ["orcie-client-ip", "orcie-auth", "orcie-relay-iat", "orcie-relay-signature"];
 /** The relay's signed name lookup at the cloud: never reachable through the cloud's own host. */
 const LOOKUP_PATH = /^\/api\/v1\/names\/[^/]+\/?$/;
 /** The cloud's own bodies are small (its own cap is 256 KB); a request for its host is cut past this. */
@@ -154,7 +159,7 @@ export function createRelay(o: RelayOptions): Relay {
    * D74: a request for the cloud's own host goes to the cloud on loopback. `orcie-client-ip` is always the address this socket
    * came from (a visitor's own value, or any forwarded-for header, is dropped), so the cloud's per-address limits hold. Its bytes
    * count toward the global cap only, never a name's share; past the global cap it is refused like every name. The relay's own
-   * signed lookups are not reachable this way, a body is at most CLOUD_BODY_MAX, and the whole request at most CLOUD_REQUEST_MS.
+   * signed lookups are not reachable this way (nor are its headers passed on: RELAY_OWN), a body is at most CLOUD_BODY_MAX, and the whole request at most CLOUD_REQUEST_MS.
    */
   function toCloud(req: IncomingMessage, res: ServerResponse, ip: string, api: { host: string; port: number }) {
     const refuse = (code: RelayError) => { stopReading(req, res); page(res, code); };
@@ -171,7 +176,7 @@ export function createRelay(o: RelayOptions): Relay {
     let open = true;
     const settle = () => { if (open) { open = false; drop(preOpen, ip); } };
     const headers = pass(req.headers);
-    for (const k of Object.keys(headers)) if (CLAIMED_ADDRESS.includes(k) || k.startsWith("orcie-")) delete headers[k];
+    for (const k of Object.keys(headers)) if (CLAIMED_ADDRESS.includes(k) || RELAY_OWN.includes(k)) delete headers[k];
     headers["host"] = api.host;
     headers["orcie-client-ip"] = plainAddress(ip);
     const up = httpRequest({ host: "127.0.0.1", port: api.port, method: req.method, path: req.url ?? "/", headers });

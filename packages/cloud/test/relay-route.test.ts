@@ -1,7 +1,7 @@
 // D74: the cloud's own host through the real relay, as on the VM. The relay sends `orcie.automapal.com` (exact) to the cloud on
 // loopback with the visitor's real address in `orcie-client-ip`; the cloud serves sign-in and the website on that one origin.
 // Two visitors with different addresses: IPv4 and IPv6 loopback, which exist on Linux and macOS alike.
-import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { request, type IncomingHttpHeaders, type Server } from "node:http";
 import { connect } from "node:net";
@@ -12,10 +12,11 @@ import { TrafficCap } from "../../relay/src/cap.js";
 import type { Lookups } from "../../relay/src/lookup.js";
 import { CLOUD_BODY_MAX, createRelay, HEADERS_MS, PRE_SESSION_STREAMS_PER_IP, type Relay } from "../../relay/src/relay.js";
 import { createGoogleClient } from "../src/google.js";
-import { Names } from "../src/names.js";
+import { Names, SIGN_CLAIM } from "../src/names.js";
 import { Registry } from "../src/registry.js";
 import { createCloudServer } from "../src/server.js";
 import { loadSite } from "../src/site.js";
+import { SIGN_EXCHANGE } from "../src/web.js";
 import { makeFakeGoogle } from "./fake-google.js";
 import { makeCloud, rawX, TEST_NOW } from "./helpers.js";
 
@@ -61,12 +62,12 @@ async function boot(o: { pagesPerMinute?: number; globalBytes?: number; cloudDow
   if (!s.ok) throw new Error("start");
   const a = registry.approve(s.requestId, "google:google-sub-1");
   if (!a.ok) throw new Error("approve");
-  return { port, cap, seen, counts, relay, instanceId: a.instanceId };
+  return { port, cap, seen, counts, relay, now, instanceId: a.instanceId, instanceKey: inst.privateKey as KeyObject };
 }
 type T = Awaited<ReturnType<typeof boot>>;
 
 /** A visitor's request to the relay, from `from` (127.0.0.1 or ::1), with exactly the Host given. */
-function visit(t: T, host: string, path = "/", o: { from?: string; headers?: Record<string, string>; method?: string; body?: Buffer } = {}) {
+function visit(t: T, host: string, path = "/", o: { from?: string; headers?: Record<string, string>; method?: string; body?: Buffer | string } = {}) {
   const from = o.from ?? "127.0.0.1";
   return new Promise<{ status: number; headers: IncomingHttpHeaders; body: string }>((resolve, reject) => {
     const req = request({ host: from, port: t.port, path, method: o.method ?? "GET", localAddress: from, headers: { ...o.headers, host }, setHost: false }, (res) => {
@@ -141,7 +142,27 @@ describe("D74: the cloud's own host through the relay", () => {
     expect(t.seen).toHaveLength(6);
   });
 
-  it("the relay's own name lookup can't be reached through the cloud's host, signed headers or not; orcie-* headers are dropped", async () => {
+  it("an instance's signed calls get through: a real claim and a signed exchange, with a forged orcie-client-ip still ignored", async () => {
+    const t = await boot();
+    const signed = (label: string, body: Record<string, unknown>) => {
+      const raw = JSON.stringify(body);
+      return { raw, sig: sign(null, Buffer.concat([Buffer.from(label), Buffer.from(raw)]), t.instanceKey).toString("base64url") };
+    };
+    const claim = signed(SIGN_CLAIM, { instance_id: t.instanceId, name: "ann", nonce: randomBytes(16).toString("base64url"), iat: t.now });
+    const r = await visit(t, HOST, "/api/v1/names", { method: "POST", body: claim.raw, headers: { "content-type": "application/json", "orcie-instance-signature": claim.sig, "orcie-client-ip": "203.0.113.9" } });
+    expect(r.status).toBe(200);
+    expect(JSON.parse(r.body)["request_id"]).toEqual(expect.any(String));
+    expect(t.seen.at(-1)!["orcie-instance-signature"]).toBe(claim.sig);
+    expect(t.seen.at(-1)!["orcie-client-ip"]).toBe("127.0.0.1");
+    // The exchange: a good signature reaches the code check (invalid_code); without the header it would be 404 not_found.
+    const ex = signed(SIGN_EXCHANGE, { instance_id: t.instanceId, code: "x".repeat(43), nonce: "n".repeat(32), iat: t.now });
+    const e = await visit(t, HOST, "/api/v1/signin/exchange", { method: "POST", body: ex.raw, headers: { "content-type": "application/json", "orcie-instance-signature": ex.sig } });
+    expect([e.status, JSON.parse(e.body).error]).toEqual([400, "invalid_code"]);
+    const unsigned = await visit(t, HOST, "/api/v1/signin/exchange", { method: "POST", body: ex.raw, headers: { "content-type": "application/json" } });
+    expect([unsigned.status, JSON.parse(unsigned.body).error]).toEqual([404, "not_found"]);
+  });
+
+  it("the relay's own name lookup can't be reached through the cloud's host, signed headers or not; the relay's own headers are dropped", async () => {
     const t = await boot();
     const sig = { "orcie-relay-iat": "1800000000", "orcie-relay-signature": "a".repeat(86) };
     for (const p of ["/api/v1/names/ann", "/api/v1/names/ann/", "/api/v1/names/ann?x=1", "/api/v1/x/../names/ann", "/api/v1/names/%61nn", "/api/v1/%2e%2e/v1/names/ann"]) {
@@ -149,8 +170,10 @@ describe("D74: the cloud's own host through the relay", () => {
       expect([p, r.status, r.headers["x-orcie-relay-error"]]).toEqual([p, 404, "not_found"]);
     }
     expect(t.seen).toHaveLength(0);
-    await visit(t, HOST, "/", { headers: { ...sig, "orcie-instance-signature": "x", "orcie-auth": "session" } });
-    expect(Object.keys(t.seen.at(-1)!).filter((k) => k.startsWith("orcie-"))).toEqual(["orcie-client-ip"]);
+    await visit(t, HOST, "/", { headers: { ...sig, "orcie-instance-signature": "x", "orcie-auth": "session", "orcie-client-ip": "203.0.113.9" } });
+    // The relay's own credentials and marks never reach the cloud from a visitor; an instance's signature does.
+    expect(Object.keys(t.seen.at(-1)!).filter((k) => k.startsWith("orcie-")).sort()).toEqual(["orcie-client-ip", "orcie-instance-signature"]);
+    expect(t.seen.at(-1)!["orcie-client-ip"]).toBe("127.0.0.1");
   });
 
   it("the website: a fixed folder, no traversal; every answer on the host carries HSTS", async () => {
