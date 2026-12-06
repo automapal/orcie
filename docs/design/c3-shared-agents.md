@@ -91,6 +91,12 @@ One `peerdm` per (peer, agent), keyed by both ids. Two peers sharing one agent n
 ## 12. Contract (`packages/contract/src/shared-agents.ts`)
 `SHARED_AGENT_LIMITS`, `SharedAgentRef` `{ref, name, role}`, `SharedAgentsView`, `OwnSharedAgentsView`, `SharedAgentFrame` (the table in § 4), `SharedAgentRefusal`, `PEER_DM_UNAVAILABLE_TEXT`, `SHARED_AGENT_LIMITS.replyMaxBytes`, `peerBudgetPctDefault`. Frame types are added next to `PeerFrame`, not inside it, so C2's frame union and tests don't change. Route table in the file header, in the style of `peers.ts`.
 
+## 12b. Web contract rulings (lead, 2026-12-06)
+- **Gating:** `GET /api/session` has `features.sharedAgents`, true only when the C3 routes are served; the page calls none of them otherwise.
+- **"From other orgs":** `GET /api/agents/:id/peer-conversations` (owner-only, 2FA) returns `[{conversationId, peerId, peerName, lastAt}]`. Messages load through the existing conversation messages route; `peerdm` is a regular read-only conversation kind.
+- **Replies:** the event `remotedm.updated {peerId, ref, dmId}` on the existing event stream, then the page refetches `GET /api/peers/:id/agents/:ref/messages`. No polling.
+- **Pending:** each of the asker's own messages carries `state: "sent" | "answered" | "refused"`, plus `reason` when refused.
+
 ## 13. Tests (QA's seven checks are 1 to 7)
 In `packages/server/test/shared-agents.test.ts`, one body of tests run over a direct link and over a relayed link (`describe.each`); the relayed run is skipped until the relay transport is on main.
 1. **Turn rules:** a note saved in another conversation, a related message, an open promise and a reminder are all absent from the peer turn's prompt; the tool list is exactly `still_working`; vault, `recall`, `read_room`, shell and file reads are refused in it.
