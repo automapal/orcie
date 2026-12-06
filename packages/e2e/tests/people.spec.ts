@@ -48,7 +48,7 @@ test.describe("L2.2 people and sessions, scenario 12", () => {
     expect(me).toMatchObject({ role: "member", personState: "pending" });
     for (const route of ["/api/agents", "/api/conversations", "/api/events", "/api/people"]) {
       const r = await ctx.get(route);
-      expect([route, r.status(), await r.json().catch(() => null)]).toEqual([route, 403, { error: "pending" }]);
+      expect([route, r.status(), await r.json().catch(() => null)]).toEqual([route, 403, { error: "pending", code: "pending" }]);
     }
     expect((await ctx.get("/api/auth/methods")).status()).toBe(200);
     expect((await ctx.post("/api/session/logout", { headers: { [CSRF]: me.csrfToken } })).status()).toBe(204);

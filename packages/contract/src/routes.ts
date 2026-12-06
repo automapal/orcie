@@ -54,6 +54,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "PATCH", pattern: "/api/people/:id", access: "owner" },
   /** L2.3: role (member or viewer), can-send, and the rooms and agents a member is granted. The owner's record is never changed. */
   { method: "PUT", pattern: "/api/people/:id/access", access: "owner" },
+  /** D78: a member lost their phone. Deletes their secret and recovery codes, ends their sessions. The owner's own is `orcie 2fa-reset`. */
+  { method: "POST", pattern: "/api/people/:id/2fa/reset", access: "owner" },
   { method: "GET", pattern: "/api/sessions", access: "owner" },
   { method: "POST", pattern: "/api/sessions/:id/revoke", access: "owner" },
   /** Lost phone: `orcie 2fa-reset` on the machine (local request and the service token). The only way to remove 2FA. */

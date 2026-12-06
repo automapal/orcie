@@ -46,7 +46,7 @@ export interface TwoFactor {
   reset(): void;
 }
 
-export function createTwoFactor(d: { store: TwoFactorStore; key: ServerKey; clock: Clock; audit: AuditLog; alwaysRequired: boolean }): TwoFactor {
+export function createTwoFactor(d: { store: TwoFactorStore; key: ServerKey; clock: Clock; audit: AuditLog; alwaysRequired: boolean; label?: string }): TwoFactor {
   const now = () => d.clock.now().getTime();
   const audit = (kind: string, detail = "") => d.audit.record({ kind, detail }, d.clock.now());
   const locked = (s: Scopes) => {
@@ -80,7 +80,7 @@ export function createTwoFactor(d: { store: TwoFactorStore; key: ServerKey; cloc
       const secret = newTotpSecret();
       d.store.setPending(seal(key, secret), keyFingerprint(key));
       audit("2fa.enroll_started");
-      return { ok: true, secret, otpauthUri: otpauthUri(secret, "owner") };
+      return { ok: true, secret, otpauthUri: otpauthUri(secret, d.label ?? "owner") };
     },
     confirm(code, scopes) {
       const row = d.store.get();
