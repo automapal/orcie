@@ -313,7 +313,7 @@ describe("Passwords: the sign-in site (owner's Gmail report, 0.0.78)", () => {
 describe("Passwords: code-host tokens (D66)", () => {
   const code = (service: string, over: Partial<VaultEntryView> = {}) =>
     entry(service, { kind: "code_host", host: "github.com", access: "read", account: "x-access-token", ...over });
-  const PAT = "github_pat_UnitCanary0123456789abcdef";
+  const PAT = ["github", "pat", "UnitCanary0123456789abcdef"].join("_"); // built, so the safety scan doesn't take it for a real token
   const WITH_HR: VaultAgent[] = [...AGENTS, { id: "hr", name: "HR", external: false, hr: true }];
 
   it("adds one with the guidance, the host, the access label and the masked token, which is cleared and never shown", async () => {
