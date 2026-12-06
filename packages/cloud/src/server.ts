@@ -172,6 +172,13 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
         const r = nm.claim(raw, req.headers["orcie-instance-signature"]);
         return json(res, r.status, r.body);
       }
+      if (nm && path === "/api/v1/instances/delete") {
+        if (m !== "POST") return json(res, 405, { error: "method" });
+        const raw = await readBody(req, 4096);
+        if (!raw) return json(res, 413, { error: "too_large" }, { connection: "close" });
+        const r = nm.deleteInstance(raw, req.headers["orcie-instance-signature"]);
+        return json(res, r.status, r.body);
+      }
       const comp = /^\/api\/v1\/names\/([A-Za-z0-9_-]{1,64})\/complete$/.exec(path);
       if (nm && comp) {
         if (m !== "POST") return json(res, 405, { error: "method" });

@@ -19,6 +19,9 @@ export interface CloudStore {
   /** C1: this instance's name at the cloud, and a claim still waiting for the owner's approval. */
   nameState(): CloudName;
   setNameState(n: CloudName): void;
+  /** Disconnect: the instance id whose registration the cloud has not yet confirmed deleted. Survives a restart. */
+  pendingDelete(): string | undefined;
+  setPendingDelete(instanceId: string | undefined): void;
 }
 
 /** C1. `active`: the name is this instance's. `pending`: a claim waits for the owner on /approve. `refused`: the last claim
@@ -72,6 +75,8 @@ export function openSqliteCloud(dataDir: string): CloudStore & { close(): void }
       try { const v = JSON.parse(get("c1_name") ?? "{}") as CloudName; return typeof v === "object" && v !== null ? v : {}; } catch { return {}; }
     },
     setNameState(n) { put("c1_name", JSON.stringify(n)); },
+    pendingDelete() { const v = get("pending_delete"); return v !== undefined && /^[A-Za-z0-9_-]{1,64}$/.test(v) ? v : undefined; },
+    setPendingDelete(id) { if (id === undefined) del("pending_delete"); else put("pending_delete", id); },
     close: () => db.close(),
   };
 }

@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { HOLD_S, Names, SIGN_CLAIM, SIGN_LOOKUP, CLAIM_TTL_S } from "../src/names.js";
+import { DISCONNECT_HOLD_S, HOLD_S, Names, SIGN_CLAIM, SIGN_DELETE, SIGN_LOOKUP, CLAIM_TTL_S } from "../src/names.js";
 import { Registry } from "../src/registry.js";
 import { createCloudServer } from "../src/server.js";
 import { makeCloud, rawX, TEST_NOW } from "./helpers.js";
@@ -242,6 +242,31 @@ describe("name routes over HTTP", () => {
   });
 });
 
+describe("Disconnect over HTTP", () => {
+  it("POST /api/v1/instances/delete deletes with a valid signature, then the name is unknown; GET is 405, an oversized body 413", async () => {
+    clock.s = TEST_NOW;
+    const w = world(); const i = w.enroll("o1");
+    w.names.approve(rid(claim(w, i, "alice")), "o1");
+    const { store } = makeCloud();
+    const { server } = createCloudServer({ store, registry: w.registry, names: w.names, nowMs: () => clock.s * 1000 });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const sg = sign(null, Buffer.from(`${SIGN_LOOKUP}alice\n${clock.s}`), relay.privateKey).toString("base64url");
+    const look = () => fetch(`${base}/api/v1/names/alice`, { headers: { "orcie-relay-iat": String(clock.s), "orcie-relay-signature": sg } });
+    try {
+      expect((await look()).status).toBe(200);
+      expect((await fetch(`${base}/api/v1/instances/delete`)).status).toBe(405);
+      expect((await fetch(`${base}/api/v1/instances/delete`, { method: "POST", body: "x".repeat(5000) })).status).toBe(413);
+      const s = signed(i, { instance_id: i.id, nonce: nonce(), iat: clock.s }, SIGN_DELETE);
+      expect((await fetch(`${base}/api/v1/instances/delete`, { method: "POST", body: s.raw, headers: { "orcie-instance-signature": "x".repeat(86) } })).status).toBe(404);
+      const r = await fetch(`${base}/api/v1/instances/delete`, { method: "POST", body: s.raw, headers: { "orcie-instance-signature": s.sig } });
+      expect(r.status).toBe(200);
+      expect(await r.json()).toEqual({ deleted: true });
+      expect((await look()).status).toBe(404);
+    } finally { server.close(); }
+  });
+});
+
 describe("relay rate-limit bucket", () => {
   it("a valid relay signature uses its own bucket; a forged header still counts against the address", async () => {
     clock.s = TEST_NOW;
@@ -261,5 +286,96 @@ describe("relay rate-limit bucket", () => {
       expect(last).toBe(429);
       expect((await fetch(`${base}/api/v1/names/alice`, { headers: hdr(good) })).status).toBe(200); // relay still served
     } finally { server.close(); }
+  });
+});
+
+describe("Disconnect: the instance's own signed delete", () => {
+  const del = (w: ReturnType<typeof world>, i: Inst, o: Record<string, unknown> = {}, label = SIGN_DELETE, key = i.priv) => {
+    const raw = body({ instance_id: i.id, nonce: nonce(), iat: clock.s, ...o });
+    return w.names.deleteInstance(raw, sign(null, Buffer.concat([Buffer.from(label), raw]), key).toString("base64url"));
+  };
+  const named = (w: ReturnType<typeof world>, i: Inst, name: string) => { const c = claim(w, i, name); w.names.approve(rid(c), "o1"); };
+
+  it("removes the instance and its name: a lookup answers as for a name that never existed", () => {
+    const w = world(); const i = w.enroll("o1");
+    named(w, i, "alice");
+    expect(lookup(w, "alice").status).toBe(200);
+    expect(del(w, i)).toEqual({ status: 200, body: { deleted: true } });
+    expect(lookup(w, "alice")).toEqual(lookup(w, "neverexisted"));
+    expect(w.registry.instanceAny(i.id)).toBeUndefined();
+  });
+
+  it("holds the name for 30 days against other keys; the same key claims it at once (also after registering again)", () => {
+    const w = world(); const i = w.enroll("o1"), j = w.enroll("o2");
+    named(w, i, "alice");
+    expect(del(w, i).status).toBe(200);
+    expect(claim(w, j, "alice")).toMatchObject({ status: 409, body: { error: "name_held" } });
+    clock.s += DISCONNECT_HOLD_S - 24 * 3600; // day 29
+    try { expect(claim(w, j, "alice")).toMatchObject({ status: 409, body: { error: "name_held" } }); } finally { clock.s = TEST_NOW; }
+    const s = w.registry.start(i.x, "c");
+    if (!s.ok) throw new Error("start");
+    const a = w.registry.approve(s.requestId, "o1");
+    if (!a.ok) throw new Error("approve");
+    expect(claim(w, { ...i, id: a.instanceId }, "alice").status).toBe(200);
+    // Day 31, in a fresh world: another key may have it.
+    const w2 = world(); const k = w2.enroll("o1"), m = w2.enroll("o2");
+    named(w2, k, "alice");
+    expect(del(w2, k).status).toBe(200);
+    clock.s += DISCONNECT_HOLD_S + 24 * 3600;
+    try { expect(claim(w2, m, "alice").status).toBe(200); } finally { clock.s = TEST_NOW; }
+  });
+
+  it("answers an instance it doesn't have with its own body (unknown_instance), unlike a bad signature for one it has", () => {
+    const w = world(); const i = w.enroll("o1");
+    expect(del(w, i).status).toBe(200);
+    expect(del(w, i)).toEqual({ status: 404, body: { error: "unknown_instance" } }); // already deleted
+    expect(del(w, { ...i, id: "no_such_instance_id" })).toEqual({ status: 404, body: { error: "unknown_instance" } });
+    const j = w.enroll("o2");
+    expect(del(w, j, {}, SIGN_CLAIM)).toEqual({ status: 404, body: { error: "not_found" } }); // exists, wrong signature: the bare 404
+  });
+
+  it("the same key can register again afterwards", () => {
+    const w = world(); const i = w.enroll("o1");
+    expect(del(w, i).status).toBe(200);
+    const s = w.registry.start(i.x, "c");
+    if (!s.ok) throw new Error("start");
+    expect(w.registry.approve(s.requestId, "o1")).toMatchObject({ ok: true });
+  });
+
+  it("refuses a time more than 5 minutes off (and takes 4 minutes), and changes nothing when refused", () => {
+    const w = world(); const i = w.enroll("o1");
+    named(w, i, "alice");
+    expect(del(w, i, { iat: clock.s - 301 })).toMatchObject({ status: 400, body: { error: "request_expired" } });
+    expect(del(w, i, { iat: clock.s + 301 })).toMatchObject({ status: 400 });
+    expect(lookup(w, "alice").status).toBe(200);
+    expect(del(w, i, { iat: clock.s - 240 }).status).toBe(200);
+  });
+
+  it("a replay finds nothing: the same signed request twice is a 404 the second time", () => {
+    const w = world(); const i = w.enroll("o1");
+    const raw = body({ instance_id: i.id, nonce: nonce(), iat: clock.s });
+    const sig = sign(null, Buffer.concat([Buffer.from(SIGN_DELETE), raw]), i.priv).toString("base64url");
+    expect(w.names.deleteInstance(raw, sig).status).toBe(200);
+    expect(w.names.deleteInstance(raw, sig).status).toBe(404);
+  });
+
+  it("another key, a claim-domain signature, a repeated nonce and a missing signature delete nothing", () => {
+    const w = world(); const i = w.enroll("o1"), j = w.enroll("o2");
+    named(w, i, "alice");
+    expect(del(w, i, {}, SIGN_DELETE, j.priv).status).toBe(404);
+    expect(del(w, i, {}, SIGN_CLAIM).status).toBe(404); // a signature meant for a claim can't be turned into a delete
+    expect(w.names.deleteInstance(body({ instance_id: i.id, nonce: nonce(), iat: clock.s }), undefined).status).toBe(404);
+    expect(w.registry.instanceAny(i.id)).toBeDefined();
+    expect(lookup(w, "alice").status).toBe(200);
+  });
+
+  it("one instance cannot delete another, and its own name stays", () => {
+    const w = world(); const i = w.enroll("o1"), j = w.enroll("o2");
+    named(w, i, "alice"); named(w, j, "bobby");
+    expect(del(w, j, { instance_id: i.id }).status).toBe(404); // j signs a body naming i
+    expect(lookup(w, "alice").status).toBe(200);
+    expect(del(w, j).status).toBe(200);
+    expect(lookup(w, "alice").status).toBe(200);
+    expect(lookup(w, "bobby").status).toBe(404);
   });
 });

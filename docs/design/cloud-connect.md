@@ -321,6 +321,16 @@ labels are `orcie-c0-register\n`, `orcie-c0-exchange\n`, `orcie-c1-claim\n`, `or
   - When the cloud confirms a rename (`name_changed`, or a different name than before), every session ends, the owner's
     included, and live streams are cut.
 
+### Disconnect (built)
+
+`DELETE /api/cloud` on the instance (owner, two-step sign-in, CSRF; contract `cloud-disconnect.ts`). In this order, before it answers:
+1. the tunnel closes and nothing reconnects it;
+2. the instance id, the name and any pending claim are cleared, so every cloud sign-in token is refused from then on, issued ones too (the instance checks them itself and never waits for the cloud);
+3. every sign-in made through the public address ends (each session records the Host it was made on; local ones stay);
+4. a signed delete goes to the cloud: `POST /api/v1/instances/delete`, the instance key over `orcie-c1-delete\n` + `{instance_id, iat, nonce}`, `iat` within 5 minutes. The old instance id is kept in `cloud_state` until the cloud says `deleted` or `404` (nothing left), retried with a backoff (also after a restart). **Connect waits for it** (`409 disconnect_pending`), so a late retry can't delete a new registration.
+
+On the cloud the delete removes the instance, its name, the name's hold and its claims in one call: the name stays held for 10 minutes for the same key only (it can reconnect under its own name; any other key gets `name_held`; the hold covers the relay's two-minute window), a lookup answers exactly as for a name that never existed, and the same key can register again (`revoked=1` stays for compromised keys). The relay closes the open tunnel on its next recheck (a lookup cache of 60 s plus the 60 s recheck, so up to about two minutes); the instance has already closed its side. A repeat, a stale time, another key, a claim signature or no signature is the bare 404 and changes nothing.
+
 ## C2. Connections between instances (direct first, D44)
 
 **Direct pairing (no cloud, built first):**

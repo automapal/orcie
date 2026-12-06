@@ -29,6 +29,8 @@ export interface WebSessionStore {
   deletePerson(personId: string): string[];
   /** Ends every sign-in (C1: the instance's name changed); returns their key hashes, so live streams can be cut. */
   deleteAll(): string[];
+  /** Disconnect: ends every sign-in made through a public address (a non-empty Host); local ones stay. Returns their key hashes. */
+  deletePublic(): string[];
   /** Removes every sign-in past the idle or absolute limit. */
   purge(now: number, idleMs: number, maxMs: number): void;
   close(): void;
@@ -86,6 +88,11 @@ export function openSqliteWebSessions(dataDir: string, workspaceId: string): Web
     deleteAll() {
       const keys = (q("SELECT key_hash FROM web_sessions WHERE workspace_id=?").all(workspaceId) as Array<{ key_hash: string }>).map((r) => r.key_hash);
       q("DELETE FROM web_sessions WHERE workspace_id=?").run(workspaceId);
+      return keys;
+    },
+    deletePublic() {
+      const keys = (q("SELECT key_hash FROM web_sessions WHERE workspace_id=? AND host<>''").all(workspaceId) as Array<{ key_hash: string }>).map((r) => r.key_hash);
+      q("DELETE FROM web_sessions WHERE workspace_id=? AND host<>''").run(workspaceId);
       return keys;
     },
     purge(now, idleMs, maxMs) { q("DELETE FROM web_sessions WHERE workspace_id=? AND (? - last > ? OR ? - created > ?)").run(workspaceId, now, idleMs, now, maxMs); },
