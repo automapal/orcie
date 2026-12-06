@@ -167,13 +167,13 @@ export type Runner = TurnFn & { readonly decide: Decide };
 export const withDecide = (fn: TurnFn, decide: Decide): Runner => Object.assign(fn, { decide });
 
 /**
- * The environment the CLI gets: PATH, HOME, LANG and TERM, the hook's port and per-turn token, and (D46) the tunnel's base URL
+ * The environment the CLI gets: PATH, HOME, LANG, TERM and GIT_TERMINAL_PROMPT (D66), the hook's port and per-turn token, and (D46) the tunnel's base URL
  * with the turn's model key. No provider credential is ever passed on: the container has none, and any key or token in the
  * service's own environment is dropped.
  */
 export function claudeEnv(src: NodeJS.ProcessEnv, hook?: HookAccess, model?: ModelAccess): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const k of ["PATH", "HOME", "LANG", "TERM"]) if (src[k] !== undefined) env[k] = src[k];
+  for (const k of ["PATH", "HOME", "LANG", "TERM", "GIT_TERMINAL_PROMPT"]) if (src[k] !== undefined) env[k] = src[k];
   if (hook) { env["AGENT_PORT"] = String(hook.port); env["ORCIE_HOOK_TOKEN"] = hook.token; }
   if (model) { env["ANTHROPIC_BASE_URL"] = `${model.root}/anthropic`; env["ANTHROPIC_API_KEY"] = model.key; }
   return env;

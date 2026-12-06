@@ -42,7 +42,7 @@ export class FakeProvider implements AiProvider {
   constructor(readonly id = "fake") {}
   async signIn() { this.login = "ok"; }
   async checkLogin() { return this.login; }
-  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string; web?: boolean; browser?: boolean; decide?: DecideTool }) {
+  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string; web?: boolean; browser?: boolean; decide?: DecideTool; codeHost?: (host: string) => { readonly username: string; readonly password: string } | undefined }) {
     const session: SessionRef = input.sessionRef ?? { providerId: this.id, value: `fake-session-${++this.n}` };
     const toolResults: Array<{ name: string; ok: boolean; out: string }> = [];
     this.turns.push({ ...input, sessionOut: session.value, toolResults });
@@ -86,6 +86,13 @@ export class FakeProvider implements AiProvider {
             try { const u = new URL(String(c.args["url"] ?? "")); if (u.protocol === "https:" || u.protocol === "http:") host = u.hostname; } catch { /* no host */ }
             yield { type: "tool" as const, name: c.name, summary: "", ...(host ? { host } : {}) };
             toolResults.push({ name: c.name, ok: true, out: "page read" });
+            continue;
+          }
+          // D66: what git's credential helper does in a container: asks for the code-host credential for a host. The result
+          // says only whether one came and its user name, never the token.
+          if (c.name === "git_credential") {
+            const got = input.codeHost?.(String(c.args["host"] ?? ""));
+            toolResults.push({ name: c.name, ok: got !== undefined, out: got ? `credential for ${got.username}` : "no credential" });
             continue;
           }
           // A provider-own call that says how it ended (the agent service's tool_end), e.g. a ToolSearch the CLI refused.

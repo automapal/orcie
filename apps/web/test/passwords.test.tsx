@@ -10,10 +10,10 @@ import type { VaultEntryView } from "../src/contract";
 const CANARY = "unitVaultCanary9";
 const AT = "2026-12-05T10:00:00.000Z";
 const entry = (service: string, over: Partial<VaultEntryView> = {}): VaultEntryView =>
-  ({ id: `v_${service.replace(/[^A-Za-z0-9]/g, "")}00000000`, service, account: `${service}@example.com`, grantedTo: [], short: false, createdAt: AT, updatedAt: AT, ...over }) as VaultEntryView;
+  ({ id: `v_${service.replace(/[^A-Za-z0-9]/g, "")}00000000`, service, account: `${service}@example.com`, grantedTo: [], short: false, createdAt: AT, updatedAt: AT, kind: "login", grantPrefixes: [], excludePrefixes: [], ...over }) as VaultEntryView;
 const AGENTS: VaultAgent[] = [{ id: "a_ada", name: "Ada", external: false }, { id: "a_bob", name: "Bob", external: false }, { id: "a_ext", name: "Remote", external: true }];
 
-type Fake = Api & { [K in "vaultList" | "vaultCreate" | "vaultUpdate" | "vaultRemove" | "vaultSetGrants"]: ReturnType<typeof vi.fn> };
+type Fake = Api & { [K in "vaultList" | "vaultCreate" | "vaultCreateCodeHost" | "vaultUpdate" | "vaultRemove" | "vaultSetGrants"]: ReturnType<typeof vi.fn> };
 function fakeApi(list: VaultEntryView[] = [], over: Partial<Record<keyof Fake, unknown>> = {}): Fake {
   return {
     vaultList: vi.fn(async () => list),
@@ -307,5 +307,70 @@ describe("Passwords: the sign-in site (owner's Gmail report, 0.0.78)", () => {
     expect(suggestedSite("Google Workspace", "me@corp.example")).toBe("https://accounts.google.com");
     expect(suggestedSite("github", "me@example.com")).toBeUndefined();
     expect(suggestedSite("googlish", "me@notgmail.com")).toBeUndefined();
+  });
+});
+
+describe("Passwords: code-host tokens (D66)", () => {
+  const code = (service: string, over: Partial<VaultEntryView> = {}) =>
+    entry(service, { kind: "code_host", host: "github.com", access: "read", account: "x-access-token", ...over });
+  const WITH_HR: VaultAgent[] = [...AGENTS, { id: "hr", name: "HR", external: false, hr: true }];
+
+  it("adds one with the guidance, the host, the access label and the masked token, which is cleared and never shown", async () => {
+    const api = fakeApi([], { vaultCreateCodeHost: vi.fn(async (v: { service: string; host: string; access: "read" | "write" }) => code(v.service, { host: v.host, access: v.access })) });
+    page(api);
+    fireEvent.click(await screen.findByTestId("vault-add-codehost"));
+    expect(screen.getByTestId("codehost-new-guide")).toHaveTextContent("fine-grained token");
+    expect(screen.getByTestId("codehost-new-guide")).toHaveTextContent("only the repositories");
+    expect(screen.getByTestId("codehost-new-save")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("codehost-new-access-write"));
+    const secret = screen.getByTestId("codehost-new-secret") as HTMLInputElement;
+    fireEvent.change(secret, { target: { value: CANARY } });
+    noLeak();
+    fireEvent.click(screen.getByTestId("codehost-new-save"));
+    expect(secret.value).toBe("");
+    await screen.findByTestId("vault-entry-github.com");
+    expect(api.vaultCreateCodeHost).toHaveBeenCalledWith({ service: "github.com", host: "github.com", account: "", secret: CANARY, access: "write" });
+    expect(screen.getByTestId("vault-codehost-github.com")).toHaveTextContent("Code-host token for git on github.com, read and write");
+    noLeak();
+  });
+  it("checks the host and the token length here, without sending", async () => {
+    const create = vi.fn();
+    page(fakeApi([], { vaultCreateCodeHost: create }));
+    fireEvent.click(await screen.findByTestId("vault-add-codehost"));
+    fireEvent.change(screen.getByTestId("codehost-host"), { target: { value: "not a host" } });
+    fireEvent.change(screen.getByTestId("codehost-new-secret"), { target: { value: CANARY } });
+    fireEvent.click(screen.getByTestId("codehost-new-save"));
+    expect(screen.getByTestId("codehost-new-problem")).toHaveTextContent("github.com");
+    fireEvent.change(screen.getByTestId("codehost-host"), { target: { value: "github.com" } });
+    fireEvent.change(screen.getByTestId("codehost-new-secret"), { target: { value: "short" } });
+    fireEvent.click(screen.getByTestId("codehost-new-save"));
+    expect(screen.getByTestId("codehost-new-problem")).toHaveTextContent("8 characters");
+    expect(create).not.toHaveBeenCalled();
+  });
+  it("says who gets it, by name, prefix and exclusion; the share form never offers HR or external agents and sends the prefixes", async () => {
+    const e = code("gh", { grantedTo: ["a_ada"], grantPrefixes: ["dev-"], excludePrefixes: ["intern"] });
+    const setGrants = vi.fn(async (_id: string, ids: string[], p: { grantPrefixes: string[]; excludePrefixes: string[] }) => ({ ...e, grantedTo: ids, ...p }));
+    page(fakeApi([e], { vaultSetGrants: setGrants }), { agents: WITH_HR });
+    expect(await screen.findByTestId("vault-who-gh")).toHaveTextContent("Given to Ada and agents whose names start with “dev-”. Never to agents whose names start with “intern”.");
+    expect(screen.queryByTestId("vault-no-site-gh")).toBeNull();
+    fireEvent.click(screen.getByTestId("vault-share-gh"));
+    expect(screen.queryByTestId("vault-grant-gh-HR")).toBeNull();
+    expect(screen.queryByTestId("vault-grant-gh-Remote")).toBeNull();
+    fireEvent.click(screen.getByTestId("vault-grant-gh-Bob"));
+    fireEvent.change(screen.getByTestId("codehost-prefixes-gh"), { target: { value: "dev-, build- ,," } });
+    fireEvent.change(screen.getByTestId("codehost-exclude-gh"), { target: { value: "intern, bo" } });
+    expect(screen.getByTestId("vault-excluded-gh-Bob")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("vault-share-save-gh"));
+    await waitFor(() => expect(setGrants).toHaveBeenCalledWith(e.id, ["a_ada", "a_bob"], { grantPrefixes: ["dev-", "build-"], excludePrefixes: ["intern", "bo"] }));
+  });
+  it("tells the owner the HR agent and outside agents can't have one", () => {
+    expect(vaultErrorText(new ApiError(400, "grant_not_eligible"))).toContain("HR agent");
+  });
+  it("reads a code-host entry from the server, and drops a site or prefixes on a login entry", () => {
+    expect(normalizeVaultEntry({ ...code("gh"), url: "https://github.com/login", grantPrefixes: ["dev", 3], excludePrefixes: ["x"] }))
+      .toMatchObject({ kind: "code_host", host: "github.com", access: "read", grantPrefixes: ["dev"], excludePrefixes: ["x"] });
+    expect(normalizeVaultEntry({ ...code("gh"), url: "https://github.com/login" })!.url).toBeUndefined();
+    expect(normalizeVaultEntry({ ...entry("site"), grantPrefixes: ["dev"] })).toMatchObject({ kind: "login", grantPrefixes: [] });
+    expect(normalizeVaultEntry({ ...code("gh"), host: "bad host" })).toMatchObject({ kind: "login" });
   });
 });

@@ -62,6 +62,7 @@ import { openSqliteAudit } from "../sqlite-audit.js";
 import { openSqliteVault, VaultRefused, VaultUnavailable, type VaultStore } from "../sqlite-vault.js";
 import { parseVaultCreate, parseVaultGrants, parseVaultUpdate } from "../../domain/vault-routes.js";
 import { createVaultTools } from "../../domain/vault-tools.js";
+import { createCodeHost } from "../../domain/code-host.js";
 import { createVaultEgress } from "../../domain/vault-egress.js";
 import { VAULT_ENABLED, VAULT_FILL_ENABLED } from "../../vault-flag.js";
 import { openSqliteReminders } from "../sqlite-reminders.js";
@@ -725,7 +726,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     for await (const c of f.stream) parts.push(c as Buffer);
     return Buffer.concat(parts).toString("base64");
   };
-  const router = createRouter({ roster: (cid) => rosterOf(cid), memberCharge: (pid, t) => people.addUsage(pid, utcDay(clock.now()), 0, t), imageData, egress, store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? (agentId) => (opts.containers!.hasBrowser?.(agentId) === false ? Promise.resolve({ ok: false, release: () => undefined }) : sidecars.lease(agentId)) : undefined, reminders, control, activity, turns, providerSignedOut,
+  // D66: the code-host credential for git in an agent's container. Only providers whose turns run in an agent container count
+  // (external and any host-session agent never do); the test provider only on a test server.
+  const codeHost = createCodeHost({ enabled: VAULT_ENABLED, vault: () => vault, agent: (id) => store.agent(id), audit, clock,
+    containerProviders: new Set(["claude", "openai", ...(defaultFake ? [defaultFake.id] : [])]) });
+  const router = createRouter({ codeHost: (ctx, host) => codeHost.credential(ctx, host), roster: (cid) => rosterOf(cid), memberCharge: (pid, t) => people.addUsage(pid, utcDay(clock.now()), 0, t), imageData, egress, store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? (agentId) => (opts.containers!.hasBrowser?.(agentId) === false ? Promise.resolve({ ok: false, release: () => undefined }) : sidecars.lease(agentId)) : undefined, reminders, control, activity, turns, providerSignedOut,
     // V 1b (07.3): every grantable secret, opened as each turn starts; a vault error fails the turn rather than skip redaction.
     redactionFor: (id) => vault?.redactionSecrets(id) ?? [],
     containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
@@ -2433,13 +2438,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
                 if (!body.ok) return send(res, body.status, { error: "bad_request" });
                 const p = parseVaultGrants(body.value);
                 if (!p.ok) return bad();
+                const ids = p.value.agentIds;
                 // Grants are by the id of an agent working here now: never a name, never a laid-off agent.
                 const active = new Map(store.agents().map((a) => [a.id, a]));
-                if (p.value.some((a) => !active.has(a))) return bad();
+                if (ids.some((a) => !active.has(a))) return bad();
                 // An external agent runs off this machine, outside every egress rule (D37): it never gets a vault entry.
-                if (p.value.some((a) => active.get(a)!.providerId === EXTERNAL_PROVIDER)) return send(res, 400, { error: "bad_request", code: "grant_not_container" });
-                const e = v.setGrants(vid, p.value);
-                audit.record({ kind: "vault.grants", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}` }, clock.now());
+                if (ids.some((a) => active.get(a)!.providerId === EXTERNAL_PROVIDER)) return send(res, 400, { error: "bad_request", code: "grant_not_container" });
+                // D66: a code-host token never goes to the HR agent or an agent outside an agent container (checked again at every use).
+                if (v.get(vid)?.kind === "code_host" && ids.some((a) => !codeHost.eligible(active.get(a)!).ok)) return send(res, 400, { error: "bad_request", code: "grant_not_eligible" });
+                const e = v.setGrants(vid, ids, { grantPrefixes: p.value.grantPrefixes, excludePrefixes: p.value.excludePrefixes });
+                audit.record({ kind: "vault.grants", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}${e.kind === "code_host" ? ` prefixes ${e.grantPrefixes.length} excluded ${e.excludePrefixes.length}` : ""}` }, clock.now());
                 return send(res, 200, e);
               }
             }

@@ -25,7 +25,7 @@ _sym_db = _symbol_database.Default()
 from orcie.v1 import options_pb2 as orcie_dot_v1_dot_options__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x14orcie/v1/vault.proto\x12\x08orcie.v1\x1a\x16orcie/v1/options.proto\"\xd5\x02\n\x0eVaultEntryView\x12/\n\x02id\x18\x01 \x01(\tB\x1f\x8a\xb5\x18\x1b\x12\x17^v_[A-Za-z0-9_-]{8,32}$ \x01R\x02id\x12\x46\n\x07service\x18\x02 \x01(\tB,\x8a\xb5\x18(\x12$^[A-Za-z0-9][A-Za-z0-9 ._@+-]{0,63}$ \x01R\x07service\x12 \n\x07\x61\x63\x63ount\x18\x03 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x07\x61\x63\x63ount\x12\x15\n\x03url\x18\x04 \x01(\tH\x00R\x03url\x88\x01\x01\x12\x1d\n\ngranted_to\x18\x05 \x03(\tR\tgrantedTo\x12\x1c\n\x05short\x18\x06 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x05short\x12%\n\ncreated_at\x18\x07 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\tcreatedAt\x12%\n\nupdated_at\x18\x08 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\tupdatedAtB\x06\n\x04_url\"?\n\tVaultList\x12\x32\n\x07\x65ntries\x18\x01 \x03(\x0b\x32\x18.orcie.v1.VaultEntryViewR\x07\x65ntries\"\xe0\x01\n\x10VaultEntryCreate\x12\x46\n\x07service\x18\x01 \x01(\tB,\x8a\xb5\x18(\x12$^[A-Za-z0-9][A-Za-z0-9 ._@+-]{0,63}$ \x01R\x07service\x12 \n\x07\x61\x63\x63ount\x18\x02 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x07\x61\x63\x63ount\x12\x1e\n\x06secret\x18\x03 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x06secret\x12:\n\x03url\x18\x04 \x01(\tB#\x8a\xb5\x18\x1f\x12\x1d^https://[^\\s/]{1,253}(/.*)?$H\x00R\x03url\x88\x01\x01\x42\x06\n\x04_url\"\xac\x01\n\x10VaultEntryUpdate\x12\x1d\n\x07\x61\x63\x63ount\x18\x01 \x01(\tH\x00R\x07\x61\x63\x63ount\x88\x01\x01\x12\x1b\n\x06secret\x18\x02 \x01(\tH\x01R\x06secret\x88\x01\x01\x12=\n\x03url\x18\x03 \x01(\tB&\x8a\xb5\x18\"\x12 ^(https://[^\\s/]{1,253}(/.*)?)?$H\x02R\x03url\x88\x01\x01\x42\n\n\x08_accountB\t\n\x07_secretB\x06\n\x04_url\"*\n\x0bVaultGrants\x12\x1b\n\tagent_ids\x18\x01 \x03(\tR\x08\x61gentIds\"\xa7\x01\n\x0cVaultRefusal\x12l\n\x05\x65rror\x18\x01 \x01(\tBV\x8a\xb5\x18R\n\x10secret_too_short\n\x11\x64uplicate_service\n\tnot_found\n\x0b\x62\x61\x64_request\n\x11vault_unavailable \x01R\x05\x65rror\x12\x1d\n\x07message\x18\x02 \x01(\tH\x00R\x07message\x88\x01\x01\x42\n\n\x08_message\"T\n\x0cToolDecision\x12\x1c\n\x05\x61llow\x18\x01 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x05\x61llow\x12\x1b\n\x06reason\x18\x02 \x01(\tH\x00R\x06reason\x88\x01\x01\x42\t\n\x07_reason\"s\n\x0eVaultToolEntry\x12 \n\x07service\x18\x01 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x07service\x12 \n\x07\x61\x63\x63ount\x18\x02 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x07\x61\x63\x63ount\x12\x15\n\x03url\x18\x03 \x01(\tH\x00R\x03url\x88\x01\x01\x42\x06\n\x04_url\"C\n\rVaultToolList\x12\x32\n\x07\x65ntries\x18\x01 \x03(\x0b\x32\x18.orcie.v1.VaultToolEntryR\x07\x65ntries\"\x91\x01\n\x0cVaultToolGet\x12 \n\x07service\x18\x01 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x07service\x12 \n\x07\x61\x63\x63ount\x18\x02 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x07\x61\x63\x63ount\x12\x1e\n\x06secret\x18\x03 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x06secret\x12\x15\n\x03url\x18\x04 \x01(\tH\x00R\x03url\x88\x01\x01\x42\x06\n\x04_urlb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x14orcie/v1/vault.proto\x12\x08orcie.v1\x1a\x16orcie/v1/options.proto\"\xb2\x04\n\x0eVaultEntryView\x12/\n\x02id\x18\x01 \x01(\tB\x1f\x8a\xb5\x18\x1b\x12\x17^v_[A-Za-z0-9_-]{8,32}$ \x01R\x02id\x12\x46\n\x07service\x18\x02 \x01(\tB,\x8a\xb5\x18(\x12$^[A-Za-z0-9][A-Za-z0-9 ._@+-]{0,63}$ \x01R\x07service\x12 \n\x07\x61\x63\x63ount\x18\x03 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x07\x61\x63\x63ount\x12\x15\n\x03url\x18\x04 \x01(\tH\x00R\x03url\x88\x01\x01\x12\x1d\n\ngranted_to\x18\x05 \x03(\tR\tgrantedTo\x12\x1c\n\x05short\x18\x06 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x05short\x12%\n\ncreated_at\x18\x07 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\tcreatedAt\x12%\n\nupdated_at\x18\x08 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\tupdatedAt\x12,\n\x04kind\x18\t \x01(\tB\x18\x8a\xb5\x18\x14\n\x05login\n\tcode_host \x01R\x04kind\x12\x17\n\x04host\x18\n \x01(\tH\x01R\x04host\x88\x01\x01\x12.\n\x06\x61\x63\x63\x65ss\x18\x0b \x01(\tB\x11\x8a\xb5\x18\r\n\x04read\n\x05writeH\x02R\x06\x61\x63\x63\x65ss\x88\x01\x01\x12%\n\x0egrant_prefixes\x18\x0c \x03(\tR\rgrantPrefixes\x12)\n\x10\x65xclude_prefixes\x18\r \x03(\tR\x0f\x65xcludePrefixesB\x06\n\x04_urlB\x07\n\x05_hostB\t\n\x07_access\"?\n\tVaultList\x12\x32\n\x07\x65ntries\x18\x01 \x03(\x0b\x32\x18.orcie.v1.VaultEntryViewR\x07\x65ntries\"\xca\x03\n\x10VaultEntryCreate\x12\x46\n\x07service\x18\x01 \x01(\tB,\x8a\xb5\x18(\x12$^[A-Za-z0-9][A-Za-z0-9 ._@+-]{0,63}$ \x01R\x07service\x12 \n\x07\x61\x63\x63ount\x18\x02 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x07\x61\x63\x63ount\x12\x1e\n\x06secret\x18\x03 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x06secret\x12:\n\x03url\x18\x04 \x01(\tB#\x8a\xb5\x18\x1f\x12\x1d^https://[^\\s/]{1,253}(/.*)?$H\x00R\x03url\x88\x01\x01\x12/\n\x04kind\x18\x05 \x01(\tB\x16\x8a\xb5\x18\x12\n\x05login\n\tcode_hostH\x01R\x04kind\x88\x01\x01\x12j\n\x04host\x18\x06 \x01(\tBQ\x8a\xb5\x18M\x12K^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+$H\x02R\x04host\x88\x01\x01\x12.\n\x06\x61\x63\x63\x65ss\x18\x07 \x01(\tB\x11\x8a\xb5\x18\r\n\x04read\n\x05writeH\x03R\x06\x61\x63\x63\x65ss\x88\x01\x01\x42\x06\n\x04_urlB\x07\n\x05_kindB\x07\n\x05_hostB\t\n\x07_access\"\xe7\x01\n\x10VaultEntryUpdate\x12\x1d\n\x07\x61\x63\x63ount\x18\x01 \x01(\tH\x00R\x07\x61\x63\x63ount\x88\x01\x01\x12\x1b\n\x06secret\x18\x02 \x01(\tH\x01R\x06secret\x88\x01\x01\x12=\n\x03url\x18\x03 \x01(\tB&\x8a\xb5\x18\"\x12 ^(https://[^\\s/]{1,253}(/.*)?)?$H\x02R\x03url\x88\x01\x01\x12.\n\x06\x61\x63\x63\x65ss\x18\x04 \x01(\tB\x11\x8a\xb5\x18\r\n\x04read\n\x05writeH\x03R\x06\x61\x63\x63\x65ss\x88\x01\x01\x42\n\n\x08_accountB\t\n\x07_secretB\x06\n\x04_urlB\t\n\x07_access\"|\n\x0bVaultGrants\x12\x1b\n\tagent_ids\x18\x01 \x03(\tR\x08\x61gentIds\x12%\n\x0egrant_prefixes\x18\x02 \x03(\tR\rgrantPrefixes\x12)\n\x10\x65xclude_prefixes\x18\x03 \x03(\tR\x0f\x65xcludePrefixes\"\xa7\x01\n\x0cVaultRefusal\x12l\n\x05\x65rror\x18\x01 \x01(\tBV\x8a\xb5\x18R\n\x10secret_too_short\n\x11\x64uplicate_service\n\tnot_found\n\x0b\x62\x61\x64_request\n\x11vault_unavailable \x01R\x05\x65rror\x12\x1d\n\x07message\x18\x02 \x01(\tH\x00R\x07message\x88\x01\x01\x42\n\n\x08_message\"T\n\x0cToolDecision\x12\x1c\n\x05\x61llow\x18\x01 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x05\x61llow\x12\x1b\n\x06reason\x18\x02 \x01(\tH\x00R\x06reason\x88\x01\x01\x42\t\n\x07_reason\"s\n\x0eVaultToolEntry\x12 \n\x07service\x18\x01 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x07service\x12 \n\x07\x61\x63\x63ount\x18\x02 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x07\x61\x63\x63ount\x12\x15\n\x03url\x18\x03 \x01(\tH\x00R\x03url\x88\x01\x01\x42\x06\n\x04_url\"C\n\rVaultToolList\x12\x32\n\x07\x65ntries\x18\x01 \x03(\x0b\x32\x18.orcie.v1.VaultToolEntryR\x07\x65ntries\"\x91\x01\n\x0cVaultToolGet\x12 \n\x07service\x18\x01 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x07service\x12 \n\x07\x61\x63\x63ount\x18\x02 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x07\x61\x63\x63ount\x12\x1e\n\x06secret\x18\x03 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x06secret\x12\x15\n\x03url\x18\x04 \x01(\tH\x00R\x03url\x88\x01\x01\x42\x06\n\x04_urlb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -44,6 +44,10 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_VAULTENTRYVIEW'].fields_by_name['created_at']._serialized_options = b'\212\265\030\002 \001'
   _globals['_VAULTENTRYVIEW'].fields_by_name['updated_at']._loaded_options = None
   _globals['_VAULTENTRYVIEW'].fields_by_name['updated_at']._serialized_options = b'\212\265\030\002 \001'
+  _globals['_VAULTENTRYVIEW'].fields_by_name['kind']._loaded_options = None
+  _globals['_VAULTENTRYVIEW'].fields_by_name['kind']._serialized_options = b'\212\265\030\024\n\005login\n\tcode_host \001'
+  _globals['_VAULTENTRYVIEW'].fields_by_name['access']._loaded_options = None
+  _globals['_VAULTENTRYVIEW'].fields_by_name['access']._serialized_options = b'\212\265\030\r\n\004read\n\005write'
   _globals['_VAULTENTRYCREATE'].fields_by_name['service']._loaded_options = None
   _globals['_VAULTENTRYCREATE'].fields_by_name['service']._serialized_options = b'\212\265\030(\022$^[A-Za-z0-9][A-Za-z0-9 ._@+-]{0,63}$ \001'
   _globals['_VAULTENTRYCREATE'].fields_by_name['account']._loaded_options = None
@@ -52,8 +56,16 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_VAULTENTRYCREATE'].fields_by_name['secret']._serialized_options = b'\212\265\030\002 \001'
   _globals['_VAULTENTRYCREATE'].fields_by_name['url']._loaded_options = None
   _globals['_VAULTENTRYCREATE'].fields_by_name['url']._serialized_options = b'\212\265\030\037\022\035^https://[^\\s/]{1,253}(/.*)?$'
+  _globals['_VAULTENTRYCREATE'].fields_by_name['kind']._loaded_options = None
+  _globals['_VAULTENTRYCREATE'].fields_by_name['kind']._serialized_options = b'\212\265\030\022\n\005login\n\tcode_host'
+  _globals['_VAULTENTRYCREATE'].fields_by_name['host']._loaded_options = None
+  _globals['_VAULTENTRYCREATE'].fields_by_name['host']._serialized_options = b'\212\265\030M\022K^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+$'
+  _globals['_VAULTENTRYCREATE'].fields_by_name['access']._loaded_options = None
+  _globals['_VAULTENTRYCREATE'].fields_by_name['access']._serialized_options = b'\212\265\030\r\n\004read\n\005write'
   _globals['_VAULTENTRYUPDATE'].fields_by_name['url']._loaded_options = None
   _globals['_VAULTENTRYUPDATE'].fields_by_name['url']._serialized_options = b'\212\265\030\"\022 ^(https://[^\\s/]{1,253}(/.*)?)?$'
+  _globals['_VAULTENTRYUPDATE'].fields_by_name['access']._loaded_options = None
+  _globals['_VAULTENTRYUPDATE'].fields_by_name['access']._serialized_options = b'\212\265\030\r\n\004read\n\005write'
   _globals['_VAULTREFUSAL'].fields_by_name['error']._loaded_options = None
   _globals['_VAULTREFUSAL'].fields_by_name['error']._serialized_options = b'\212\265\030R\n\020secret_too_short\n\021duplicate_service\n\tnot_found\n\013bad_request\n\021vault_unavailable \001'
   _globals['_TOOLDECISION'].fields_by_name['allow']._loaded_options = None
@@ -69,23 +81,23 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_VAULTTOOLGET'].fields_by_name['secret']._loaded_options = None
   _globals['_VAULTTOOLGET'].fields_by_name['secret']._serialized_options = b'\212\265\030\002 \001'
   _globals['_VAULTENTRYVIEW']._serialized_start=59
-  _globals['_VAULTENTRYVIEW']._serialized_end=400
-  _globals['_VAULTLIST']._serialized_start=402
-  _globals['_VAULTLIST']._serialized_end=465
-  _globals['_VAULTENTRYCREATE']._serialized_start=468
-  _globals['_VAULTENTRYCREATE']._serialized_end=692
-  _globals['_VAULTENTRYUPDATE']._serialized_start=695
-  _globals['_VAULTENTRYUPDATE']._serialized_end=867
-  _globals['_VAULTGRANTS']._serialized_start=869
-  _globals['_VAULTGRANTS']._serialized_end=911
-  _globals['_VAULTREFUSAL']._serialized_start=914
-  _globals['_VAULTREFUSAL']._serialized_end=1081
-  _globals['_TOOLDECISION']._serialized_start=1083
-  _globals['_TOOLDECISION']._serialized_end=1167
-  _globals['_VAULTTOOLENTRY']._serialized_start=1169
-  _globals['_VAULTTOOLENTRY']._serialized_end=1284
-  _globals['_VAULTTOOLLIST']._serialized_start=1286
-  _globals['_VAULTTOOLLIST']._serialized_end=1353
-  _globals['_VAULTTOOLGET']._serialized_start=1356
-  _globals['_VAULTTOOLGET']._serialized_end=1501
+  _globals['_VAULTENTRYVIEW']._serialized_end=621
+  _globals['_VAULTLIST']._serialized_start=623
+  _globals['_VAULTLIST']._serialized_end=686
+  _globals['_VAULTENTRYCREATE']._serialized_start=689
+  _globals['_VAULTENTRYCREATE']._serialized_end=1147
+  _globals['_VAULTENTRYUPDATE']._serialized_start=1150
+  _globals['_VAULTENTRYUPDATE']._serialized_end=1381
+  _globals['_VAULTGRANTS']._serialized_start=1383
+  _globals['_VAULTGRANTS']._serialized_end=1507
+  _globals['_VAULTREFUSAL']._serialized_start=1510
+  _globals['_VAULTREFUSAL']._serialized_end=1677
+  _globals['_TOOLDECISION']._serialized_start=1679
+  _globals['_TOOLDECISION']._serialized_end=1763
+  _globals['_VAULTTOOLENTRY']._serialized_start=1765
+  _globals['_VAULTTOOLENTRY']._serialized_end=1880
+  _globals['_VAULTTOOLLIST']._serialized_start=1882
+  _globals['_VAULTTOOLLIST']._serialized_end=1949
+  _globals['_VAULTTOOLGET']._serialized_start=1952
+  _globals['_VAULTTOOLGET']._serialized_end=2097
 # @@protoc_insertion_point(module_scope)

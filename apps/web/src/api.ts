@@ -3,7 +3,7 @@
 // (from the session body, never a URL), and a 401 anywhere means signed out.
 import { isAgentBrowserStatus } from "./browser-status";
 import { isClaudeToken, normalizeClaudeToken } from "./contract";
-import { VAULT_SECRET_MAX, DISK_SIZES_GB, type VaultEntryView, type VaultRefusal } from "./contract";
+import { VAULT_SECRET_MAX, DISK_SIZES_GB, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentBrowserStatus } from "./contract";
 import { endReason } from "./activity-reason";
 import {
@@ -321,14 +321,20 @@ export function isVaultService(s: string): boolean { return VAULT_SERVICE.test(s
 export function isVaultUrl(s: string): boolean { return s.length <= 2048 && VAULT_URL.test(s) && !/^https:\/\/[^/]*@/.test(s); } // no user-info: it hides the real host
 /** A vault entry from the server, or undefined if it isn't one. Anything extra (never a secret, but still) is dropped. */
 export function normalizeVaultEntry(raw: unknown): VaultEntryView | undefined {
-  const e = raw as { id?: unknown; service?: unknown; account?: unknown; url?: unknown; grantedTo?: unknown; short?: unknown; createdAt?: unknown; updatedAt?: unknown } | null;
+  const e = raw as { id?: unknown; service?: unknown; account?: unknown; url?: unknown; grantedTo?: unknown; short?: unknown; createdAt?: unknown; updatedAt?: unknown;
+    kind?: unknown; host?: unknown; access?: unknown; grantPrefixes?: unknown; excludePrefixes?: unknown } | null;
   if (!e || typeof e !== "object") return undefined;
   if (typeof e.id !== "string" || !VAULT_ID.test(e.id) || typeof e.service !== "string" || !VAULT_SERVICE.test(e.service)) return undefined;
   if (typeof e.account !== "string") return undefined;
   const grantedTo = Array.isArray(e.grantedTo) ? e.grantedTo.filter((a): a is string => typeof a === "string" && isValidId(a)) : [];
   const url = typeof e.url === "string" && isVaultUrl(e.url) ? e.url : undefined;
-  return { id: e.id, service: e.service, account: e.account, ...(url ? { url } : {}), grantedTo, short: e.short === true,
-    createdAt: typeof e.createdAt === "string" ? e.createdAt : "", updatedAt: typeof e.updatedAt === "string" ? e.updatedAt : "" } as VaultEntryView;
+  // D66: a code-host entry, with its host, access label and prefix lists; anything else is a login entry.
+  const code = e.kind === "code_host" && isCodeHost(e.host);
+  const prefixes = (v: unknown) => (code && Array.isArray(v) ? v.filter(isAgentPrefix) : []);
+  return { id: e.id, service: e.service, account: e.account, ...(url && !code ? { url } : {}), grantedTo, short: e.short === true,
+    createdAt: typeof e.createdAt === "string" ? e.createdAt : "", updatedAt: typeof e.updatedAt === "string" ? e.updatedAt : "",
+    kind: code ? "code_host" : "login", ...(code ? { host: e.host as string, access: e.access === "write" ? "write" : "read" } : {}),
+    grantPrefixes: prefixes(e.grantPrefixes), excludePrefixes: prefixes(e.excludePrefixes) } as VaultEntryView;
 }
 
 export type DeviceSignInStatus = "waiting" | "done" | "expired" | "denied";
@@ -568,15 +574,24 @@ export class Api {
     if (entry.url !== undefined && entry.url !== "" && !isVaultUrl(entry.url)) throw new ApiError(400, "bad_request");
     return this.vaultEntry(await this.call("POST", "/api/vault", { service: entry.service, account: entry.account, secret: entry.secret, ...(entry.url ? { url: entry.url } : {}) }));
   }
-  /** Changes only the fields given; an empty `url` clears it. */
-  async vaultUpdate(id: string, change: { account?: string; secret?: string; url?: string }): Promise<VaultEntryView> {
+  /** D66: a code-host token for git; the account may be empty (the server then uses its default). */
+  async vaultCreateCodeHost(entry: { service: string; host: string; account: string; secret: string; access: CodeHostAccess }): Promise<VaultEntryView> {
+    if (!isVaultService(entry.service) || !isCodeHost(entry.host)) throw new ApiError(400, "bad_request");
+    if (entry.secret.length < 1 || entry.secret.length > VAULT_SECRET_MAX) throw new ApiError(400, "bad_request");
+    return this.vaultEntry(await this.call("POST", "/api/vault", { kind: "code_host", service: entry.service, host: entry.host, secret: entry.secret, access: entry.access,
+      ...(entry.account !== "" ? { account: entry.account } : {}) }));
+  }
+  /** Changes only the fields given; an empty `url` clears it; `access` is for code-host entries. */
+  async vaultUpdate(id: string, change: { account?: string; secret?: string; url?: string; access?: CodeHostAccess }): Promise<VaultEntryView> {
     if (change.secret !== undefined && (change.secret.length < 1 || change.secret.length > VAULT_SECRET_MAX)) throw new ApiError(400, "bad_request");
     if (change.url !== undefined && change.url !== "" && !isVaultUrl(change.url)) throw new ApiError(400, "bad_request");
     return this.vaultEntry(await this.call("PATCH", `/api/vault/${Api.vaultId(id)}`, change));
   }
   async vaultRemove(id: string): Promise<void> { await this.call("DELETE", `/api/vault/${Api.vaultId(id)}`); }
-  async vaultSetGrants(id: string, agentIds: readonly string[]): Promise<VaultEntryView> {
-    return this.vaultEntry(await this.call("PUT", `/api/vault/${Api.vaultId(id)}/grants`, { agentIds: agentIds.map((a) => Api.id(a)) }));
+  /** The full lists; the prefixes only for a code-host entry (D66). */
+  async vaultSetGrants(id: string, agentIds: readonly string[], prefixes?: { grantPrefixes: readonly string[]; excludePrefixes: readonly string[] }): Promise<VaultEntryView> {
+    if (prefixes && ![...prefixes.grantPrefixes, ...prefixes.excludePrefixes].every(isAgentPrefix)) throw new ApiError(400, "bad_request");
+    return this.vaultEntry(await this.call("PUT", `/api/vault/${Api.vaultId(id)}/grants`, { agentIds: agentIds.map((a) => Api.id(a)), ...(prefixes ? { grantPrefixes: prefixes.grantPrefixes, excludePrefixes: prefixes.excludePrefixes } : {}) }));
   }
   private vaultEntry(raw: unknown): VaultEntryView {
     const e = normalizeVaultEntry(raw);
