@@ -1,6 +1,20 @@
 import { useCallback, useEffect, useState } from "react";
 import type { AgentView } from "@orcie/contract";
 import { ApiError, SignedOutError, type Api } from "./api";
+import type { VaultEntryView } from "./contract";
+
+const startsWithAny = (name: string, prefixes: readonly string[]) =>
+  prefixes.some((p) => p.trim() !== "" && name.toLowerCase().startsWith(p.trim().toLowerCase()));
+
+/**
+ * The code-host tokens that reach this agent, by the server's rule (packages/server/src/domain/code-host.ts codeHostGrant): an
+ * excluded prefix wins, then a grant by id, then a granted prefix; short entries and HR never get one (owner, #59: shown beside sudo).
+ */
+export function codeHostTokensFor(a: Pick<AgentView, "id" | "name" | "role">, entries: readonly VaultEntryView[]): VaultEntryView[] {
+  if (a.role === "hr") return [];
+  return entries.filter((e) => e.kind === "code_host" && !e.short && !startsWithAny(a.name, e.excludePrefixes)
+    && (e.grantedTo.includes(a.id) || startsWithAny(a.name, e.grantPrefixes)));
+}
 
 /**
  * D71, Settings → Agents: the owner's per-agent sudo switch, off for a new agent. With sudo an agent can install what it needs
@@ -12,10 +26,13 @@ export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSig
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
   const [confirming, setConfirming] = useState<{ agent: AgentView; grants: readonly string[] } | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  const [entries, setEntries] = useState<readonly VaultEntryView[]>([]);
   const fail = useCallback((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: "That didn't work. Try again." }); }, [onSignedOut]);
   const load = useCallback(async () => {
     try { setAgents((await api.agents()).filter((a) => a.kind === "container")); } catch (e) { fail(e); }
-  }, [api, fail]);
+    // The tokens beside each card; without the vault (or if it can't be read) the cards simply show none.
+    if (vault) { try { setEntries(await api.vaultList()); } catch (e) { if (e instanceof SignedOutError) onSignedOut(); } }
+  }, [api, fail, vault, onSignedOut]);
   useEffect(() => { void load(); }, [load]);
 
   async function set(a: AgentView, on: boolean, confirm = false) {
@@ -28,7 +45,7 @@ export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSig
     } catch (e) {
       if (e instanceof ApiError && e.code === "sudo_has_grants") {
         let grants: readonly string[] = [];
-        try { grants = vault ? (await api.vaultList()).filter((x) => x.grantedTo.includes(a.id)).map((x) => x.service) : []; } catch { /* listed by name below if known */ }
+        try { grants = vault ? (await api.vaultList()).filter((x) => x.kind !== "code_host" && x.grantedTo.includes(a.id)).map((x) => x.service) : []; } catch { /* listed by name below if known */ }
         setConfirming({ agent: a, grants });
       } else fail(e);
     } finally { setBusy(false); }
@@ -50,6 +67,7 @@ export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSig
         <ul className="provider-list" data-testid="sudo-agents">
           {agents.map((a) => {
             const on = a.sudo === true;
+            const tokens = codeHostTokensFor(a, entries);
             return (
               <li key={a.id} className="provider-row sudo-row">
                 <label className="sudo-label">
@@ -60,6 +78,12 @@ export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSig
                   <input type="checkbox" role="switch" className="switch" data-testid={`sudo-${a.name}`} checked={on} disabled={busy}
                     aria-label={`Sudo for ${a.name} in its own container`} onChange={(ev) => void set(a, ev.currentTarget.checked)} />
                 </label>
+                {tokens.length > 0 ? (
+                  <p className="admin-sub sudo-token" data-testid={`sudo-token-${a.name}`}>
+                    {tokens.map((t) => `${t.service} (${t.host}, ${t.access === "write" ? "read and write" : "read only"})`).join("; ")}
+                    {on ? " · with sudo it could read this token, so keep it limited to one repository" : ""}
+                  </p>
+                ) : null}
               </li>
             );
           })}

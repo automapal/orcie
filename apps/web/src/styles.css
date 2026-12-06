@@ -843,6 +843,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .provider-row > :last-child { margin-bottom: 0; }
 /* Settings → Agents (D71): one card per agent, like AI providers, with a switch on the right (PM, 0.0.86). */
 .sudo-label { display: flex; align-items: center; gap: 12px; cursor: pointer; }
+.sudo-token { margin: 4px 0 0; overflow-wrap: anywhere; }
 .sudo-text { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; overflow-wrap: anywhere; }
 input.switch { appearance: none; -webkit-appearance: none; flex: 0 0 auto; position: relative; width: 44px; height: 26px; min-height: 0; margin: 0;
   border-radius: 999px; background: color-mix(in srgb, var(--fg) 22%, var(--bg)); cursor: pointer; transition: background .15s; }
