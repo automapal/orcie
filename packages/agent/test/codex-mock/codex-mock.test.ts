@@ -34,7 +34,7 @@ describe("Responses mock (P1 harness)", () => {
 // list gets its own run. A model passes only with its own recorded run.
 const CODEX = process.env["CODEX_BIN"];
 const REQUIRED = process.env["CODEX_REQUIRED"] === "1";
-const HARNESS_MODEL = "gpt-5.5";
+const HARNESS_MODEL = "gpt-6-sol";
 const MODELS = [...new Set([HARNESS_MODEL, ...(PROVIDERS["openai"]?.models ?? [])])];
 
 describe.runIf(REQUIRED)("codex-gate preconditions", () => {

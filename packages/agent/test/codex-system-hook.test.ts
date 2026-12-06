@@ -50,7 +50,7 @@ async function turn(port: number) {
     { call: { name: "request_user_input", args: { questions: [{ id: "q", header: "h", question: "ok?", options: [{ label: "a", description: "a" }, { label: "b", description: "b" }] }] } } },
     { text: "done" }]);
   const run = createCodexRunner({ bin: CODEX!, codexHome: dir, cwd: dir, reaper, mcpPath: join(DIST, "mcp.js"), env: { PATH: process.env["PATH"] ?? "", HOME: dir } });
-  const input: RunInput = { prompt: "go", model: "gpt-5.5", modelAccess: { root: mock.url.replace(/\/v1$/, ""), key: "turnkey" },
+  const input: RunInput = { prompt: "go", model: "gpt-6-sol", modelAccess: { root: mock.url.replace(/\/v1$/, ""), key: "turnkey" },
     tools: { url: "http://127.0.0.1:9/tool", token: "tooltoken" }, hook: { port, token: "hooktok" } };
   const lines: TurnLine[] = [];
   for await (const l of run(input, new AbortController().signal)) lines.push(l);

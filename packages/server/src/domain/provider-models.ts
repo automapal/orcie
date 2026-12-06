@@ -28,11 +28,12 @@ export const touchesProvider = (raw: unknown) => typeof raw === "object" && raw 
  * Start-up reset (a): agents whose stored model is in another provider's built-in list (clearly the wrong provider) move to
  * their own provider's default. A model in no built-in list is left alone: the owner chose it and the provider accepted it.
  */
-export function crossProviderModels(agents: ReadonlyArray<{ id: string; providerId: string; model: string }>, lists: Readonly<Record<string, ProviderInfo>> = PROVIDERS): Array<{ agentId: string; from: string; to: string }> {
-  const out: Array<{ agentId: string; from: string; to: string }> = [];
+export function crossProviderModels(agents: ReadonlyArray<{ id: string; providerId: string; model: string }>, lists: Readonly<Record<string, ProviderInfo>> = PROVIDERS): Array<{ agentId: string; from: string; to: string; retired?: boolean }> {
+  const out: Array<{ agentId: string; from: string; to: string; retired?: boolean }> = [];
   for (const a of agents) {
     const own = lists[a.providerId];
     if (!own || own.models.includes(a.model)) continue;
+    if (own.retired?.includes(a.model) && own.models[0]) { out.push({ agentId: a.id, from: a.model, to: own.models[0], retired: true }); continue; }
     const elsewhere = Object.entries(lists).some(([id, p]) => id !== a.providerId && p.models.includes(a.model));
     if (elsewhere && own.models[0]) out.push({ agentId: a.id, from: a.model, to: own.models[0] });
   }
