@@ -33,6 +33,8 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
   const [newAgent, setNewAgent] = useState("");
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
+  /** The add form is closed behind an "Add a task" button, as on the Passwords page. */
+  const [adding, setAdding] = useState(false);
   const name = (id: string) => agents.find((a) => a.id === id)?.name ?? id;
 
   const load = useCallback(async () => {
@@ -51,8 +53,9 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
   }
   async function add() {
     if (newAgent === "" || title.trim() === "") return;
-    await run(async () => { await api.addTask({ agentId: newAgent, title, text }); setTitle(""); setText(""); });
+    await run(async () => { await api.addTask({ agentId: newAgent, title, text }); setTitle(""); setText(""); setAdding(false); });
   }
+  function closeAdd() { setAdding(false); setNewAgent(""); setTitle(""); setText(""); }
 
   return (
     <section className="admin plans-page tasks-page" data-testid="tasks-page" aria-label="Tasks">
@@ -78,22 +81,32 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
       </div>
       {error ? <p className="error" role="alert" data-testid="tasks-error">{error}</p> : null}
 
-      <form className="tasks-add" data-testid="task-add-form" onSubmit={(e) => { e.preventDefault(); void add(); }}>
-        <h2>Add a task</h2>
-        <label>Agent
-          <select data-testid="task-add-agent" value={newAgent} onChange={(e) => setNewAgent(e.target.value)}>
-            <option value="">Choose an agent</option>
-            {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-          </select>
-        </label>
-        <label>Title
-          <input data-testid="task-add-title" value={title} maxLength={TASK_LIMITS.title} onChange={(e) => setTitle(e.target.value)} />
-        </label>
-        <label>What to do
-          <textarea data-testid="task-add-text" rows={3} value={text} maxLength={TASK_LIMITS.text} onChange={(e) => setText(e.target.value)} />
-        </label>
-        <button type="submit" data-testid="task-add" disabled={busy || newAgent === "" || title.trim() === ""}>Add task</button>
-      </form>
+      {adding ? (
+        <form className="provider-signin vault-form tasks-add" data-testid="task-add-form" onSubmit={(e) => { e.preventDefault(); void add(); }}
+          onKeyDown={(e) => { if (e.key === "Escape") closeAdd(); }}>
+          <h2>Add a task</h2>
+          <label className="vault-field">Agent
+            <select data-testid="task-add-agent" value={newAgent} onChange={(e) => setNewAgent(e.target.value)} autoFocus>
+              <option value="">Choose an agent</option>
+              {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+          </label>
+          <label className="vault-field">Title
+            <input data-testid="task-add-title" value={title} maxLength={TASK_LIMITS.title} onChange={(e) => setTitle(e.target.value)} />
+          </label>
+          <label className="vault-field"><span>What to do <span className="field-hint">(optional)</span></span>
+            <textarea data-testid="task-add-text" rows={4} value={text} maxLength={TASK_LIMITS.text} onChange={(e) => setText(e.target.value)} />
+          </label>
+          <div className="row">
+            <button type="submit" className="primary" data-testid="task-add" disabled={busy || newAgent === "" || title.trim() === ""}>{busy ? "Adding…" : "Add task"}</button>
+            <button type="button" data-testid="task-add-cancel" disabled={busy} onClick={closeAdd}>Cancel</button>
+          </div>
+        </form>
+      ) : (
+        <div className="row tasks-add-row">
+          <button type="button" className="gs-action primary" data-testid="task-add-open" onClick={() => setAdding(true)}>Add a task</button>
+        </div>
+      )}
 
       {!loading && tasks.length === 0 ? <p className="admin-note" data-testid="tasks-empty">No tasks yet.</p> : null}
       <ul className="plans-list">
