@@ -99,7 +99,7 @@ describe("CallDetail (D77)", () => {
 
 describe("D77 data", () => {
   it("plainText strips colour codes and control characters, keeps newlines and tabs", () => {
-    expect(plainText("\u001b[31mred\u001b[0m\tok\nnext\u0007‮")).toBe("red\tok\nnext");
+    expect(plainText("\u001b[31mred\u001b[0m\tok\nnext\u0007\u202e")).toBe("red\tok\nnext");
   });
   it("normalizeActivityDetail keeps only well-typed fields", () => {
     expect(normalizeActivityDetail({ input: 5, inputBytes: -1, output: "o", outputBytes: 2.5, withheld: "yes" })).toEqual({ input: null, inputBytes: 0, inputTruncated: false, output: "o", outputBytes: 0, outputTruncated: false, withheld: false });
