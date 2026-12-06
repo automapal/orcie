@@ -73,7 +73,7 @@ export const apiHostOf = (host: unknown): string | undefined => {
 };
 const hostCount = (raw: string[]) => raw.filter((_, i) => i % 2 === 0 && raw[i]!.toLowerCase() === "host").length;
 
-type HttpStream = { kind: "http"; res: ServerResponse; ip: string; path: string; session?: boolean; bodyOk: boolean; answered: boolean; pre: number; preMax: number; charged: boolean; sent: number; limit: number; stop?: () => void; release?: () => void };
+type HttpStream = { kind: "http"; res: ServerResponse; ip: string; path: string; page: boolean; session?: boolean; bodyOk: boolean; answered: boolean; pre: number; preMax: number; charged: boolean; sent: number; limit: number; stop?: () => void; release?: () => void };
 type UpStream = { kind: "up"; sock: Duplex; head: Buffer | undefined; pending: Buffer[]; pendingBytes: number };
 /** Bytes of a visitor's body (or, for an upgrade, of what it sends before the 101) let through before the instance says it is a session's. */
 export const PRE_SESSION_BODY = 256 * 1024;
@@ -220,7 +220,9 @@ export function createRelay(o: RelayOptions): Relay {
     bump(preOpen, ip);
     let pending = true;
     const settle = () => { if (pending) { pending = false; drop(preOpen, ip); } };
-    const s: HttpStream = { kind: "http", res, ip, path, bodyOk: false, answered: false, pre: 0, preMax: PRE_SESSION_BODY, charged: false, sent: 0, limit: Infinity };
+    // A page load (the app shell, its assets, the icon) is counted apart from the API (0.0.102): GET or HEAD, outside /api.
+    const isPage = (req.method === "GET" || req.method === "HEAD") && path !== "/api" && !path.startsWith("/api/") && !path.startsWith("/api?");
+    const s: HttpStream = { kind: "http", res, ip, path, page: isPage, bodyOk: false, answered: false, pre: 0, preMax: PRE_SESSION_BODY, charged: false, sent: 0, limit: Infinity };
     const id = t.open(s);
     // The visitor's address goes in the frame, never as a header the visitor could have set (pass() drops orcie-client-ip).
     t.send(FRAME.REQUEST, id, { method: req.method, path, headers: pass(req.headers), ip: s.ip });
@@ -290,7 +292,7 @@ export function createRelay(o: RelayOptions): Relay {
       else s.stop?.();
       if (!s.session) {
         // A request already charged for its body isn't charged again.
-        const refuse = !s.charged && !o.cap.allowUnauthRequest(s.ip) ? "rate_limited" : !o.cap.openUnauth(t.name) ? "cap_reached" : undefined;
+        const refuse = !s.charged && !o.cap.allowUnauthRequest(s.ip, s.page ? "page" : "api") ? "rate_limited" : !o.cap.openUnauth(t.name) ? "cap_reached" : undefined;
         if (refuse) { t.streams.delete(f.stream); t.send(FRAME.RESET, f.stream); return page(res, refuse); }
         s.limit = hashedAsset(s.path) ? Infinity : o.cap.cfg.unauthResponseBytes;
         const cl = Number(headers["content-length"]);
@@ -340,6 +342,9 @@ export function createRelay(o: RelayOptions): Relay {
     };
     if (head.length) fromVisitor(head);
     sock.on("data", fromVisitor);
+    // This server keeps sockets half-open, so a visitor that ends its side gives "end", never "close": pass the end down (the
+    // instance's side ends too) and end ours. Without this an upgraded stream stayed open at the instance until it timed out.
+    sock.on("end", () => { if (t.streams.delete(id)) t.send(FRAME.END, id); sock.end(); });
     sock.on("close", () => { if (t.streams.delete(id)) t.send(FRAME.RESET, id); });
   }
 
@@ -404,6 +409,9 @@ export function createRelay(o: RelayOptions): Relay {
       t.name = typeof name === "string" ? name : "-";
       const no = (why: string) => { log({ ev: "tunnel_refused", name: typeof name === "string" ? name.slice(0, 40) : "", why }); t.send(FRAME.NOTICE, 0, { kind: "refused", why }); t.sock.end(); };
       if (typeof name !== "string" || checkName(name) !== "ok" || typeof instanceId !== "string") return no("bad_hello");
+      // A held "not found" is never trusted for a tunnel: the owner may have claimed the name seconds ago, while a visitor's
+      // request (or an earlier HELLO) filled the cache. Dropping it makes this a new lookup, so the per-address limit below applies.
+      if (o.lookups.cachedUnknown?.(name)) o.lookups.forget(name);
       // Same rule as a visitor's request: a name not in the cache costs the cloud a lookup, a few a minute per address.
       if (!o.lookups.cached(name) && !o.lookups.allowNew(t.ip)) return no("rate_limited");
       const l = await o.lookups.get(name);

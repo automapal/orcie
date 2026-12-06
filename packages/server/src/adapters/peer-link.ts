@@ -78,6 +78,8 @@ export interface PeerLink {
   reconnectNow(): Promise<void>;
   /** Ends every open session (tests: a redial then has to go through again). */
   dropSessions(): void;
+  /** Tests only (test login): the relay gate lets every well-formed header through, to drive the inner key pin. */
+  openGateForTest(): void;
   stop(): Promise<void>;
 }
 
@@ -95,6 +97,7 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
   const nonces = new Map<string, number>(); // D80: orcie-peer-auth nonces seen -> when they can be forgotten
   const pairFails = new Map<string, number>(); // D80: wrong first-contact HMACs per code id, from any address
   const relayNext = new Map<string, { at: number; wait: number }>(); // D80: redial backoff for peers behind the relay
+  let gateOpenForTest = false;
 
   const fingerprint = async (p: PeerRow) => {
     let f = fps.get(p.id);
@@ -281,9 +284,11 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
 
   // ---- D80: the gate in front of the peer code on the public listener ----
   const rawToKey = (raw: Uint8Array) => createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), Buffer.from(raw)]), format: "der", type: "spki" });
-  function relayGate(h: unknown): boolean {
+  /** The gate's answer: false, or what passed (for a `key.` header, the instance the inner TLS must then prove to be). */
+  function relayGate(h: unknown): false | { instanceId?: string } {
     const a = parsePeerRelayAuth(h);
     if (!a || stopped) return false;
+    if (gateOpenForTest) return {};
     const t = now().getTime();
     if (Math.abs(a.ts - t) > PEER_RELAY_SKEW_MS) return false;
     for (const [n, until] of nonces) if (until <= t) nonces.delete(n);
@@ -312,10 +317,12 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
       if (!ok) return false;
     }
     nonces.set(a.nonce, t + PEER_RELAY_NONCE_KEEP_MS);
-    return true;
+    return a.kind === "key" ? { instanceId: a.instanceId } : {};
   }
   function relayUpgrade(upgrade: unknown, auth: unknown, sock: Duplex, head: Buffer): boolean {
-    if (String(upgrade ?? "").toLowerCase() !== PEER_RELAY_UPGRADE || !relayGate(auth)) return false;
+    if (String(upgrade ?? "").toLowerCase() !== PEER_RELAY_UPGRADE) return false;
+    const passed = relayGate(auth);
+    if (!passed) return false;
     // The relay passes a 101 only when the instance marks it as a session's; the mark is stripped there. No cookie is read or set.
     sock.write(`HTTP/1.1 101 Switching Protocols\r\nupgrade: ${PEER_RELAY_UPGRADE}\r\nconnection: Upgrade\r\norcie-auth: session\r\n\r\n`);
     if (head.length) sock.unshift(head);
@@ -325,7 +332,17 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
     const timer = setTimeout(() => t.destroy(), PEER_LIMITS.handshakeMs);
     t.on("error", () => undefined);
     t.once("close", () => { clearTimeout(timer); sock.destroy(); });
-    t.once("secure", () => { clearTimeout(timer); onIncoming(t); });
+    // The HTTP server keeps an upgraded socket half-open: the other end finishing (the relay's END or RESET) would leave this
+    // session looking connected until a ping failed. A peer stream has no half-close, so its end is the session's end.
+    sock.once("end", () => t.destroy());
+    t.once("end", () => t.destroy()); // the TLS layer takes over the socket's reads, and keeps its half-open setting
+    t.once("secure", () => {
+      clearTimeout(timer);
+      // A `key.` header opens a stream only for the instance that signed it: the client certificate must hold that same key.
+      const k = keyOf(t);
+      if (passed.instanceId && (!k || instanceIdOf(k) !== passed.instanceId)) { audit("peer.refused", "a relay stream whose certificate is not the key that signed its header"); t.destroy(); return; }
+      onIncoming(t);
+    });
     return true;
   }
   const nonce = () => toBase64Url(randomBytes(16));
@@ -367,19 +384,24 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
         if (!raw) { finish(undefined); return; }
         if (done) { raw.destroy(); return; }
         go({ socket: raw });
+        // The TLS layer over a stream doesn't end the stream: closing the session must close the relay stream too, or the other
+        // side would keep a session that is gone.
+        socket!.once("close", () => raw.destroy());
+        raw.once("end", () => socket!.destroy());
+        socket!.once("end", () => socket!.destroy());
       }, () => finish(undefined));
     });
   }
   async function reconnect(p: PeerRow) {
     const relayed = parseRelayAddress(p.address) !== undefined;
-    const t = Date.now(), next = relayNext.get(p.id);
+    const t = now().getTime(), next = relayNext.get(p.id);
     // Behind the relay an offline peer (Disconnected, or its tunnel down) is retried after 10 s, doubling to 10 minutes: the
     // pairing shows "offline", never a stream of errors.
     if (relayed && next && t < next.at) return;
     const c = await dial(p.address, p.key, relayed ? keyAuth(p.instanceId) : undefined);
     if (relayed) {
       const wait = c ? 0 : Math.min((next?.wait ?? 5_000) * 2, 600_000);
-      if (c) relayNext.delete(p.id); else relayNext.set(p.id, { at: Date.now() + wait, wait });
+      if (c) relayNext.delete(p.id); else relayNext.set(p.id, { at: now().getTime() + wait, wait });
     }
     if (!c) return;
     const cur = d.store.peer(p.id);
@@ -405,7 +427,7 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
 
   async function acceptOnce(raw: string): Promise<PeerResult<PeerRow>> {
     const b = decodePairingCode(raw); // also refuses an address outside the rules (public, link-local, 0.0.0.0, bad port)
-    if (!b) return fail(400, "bad_code", "that is not a pairing code, or its address is not a private-network address");
+    if (!b) return fail(400, "bad_code", "that is not a pairing code, or its address is neither a private-network address nor an Automapal cloud name");
     const at = parsePeerAddress(b.a), relayName = parseRelayAddress(b.a);
     // Loopback is a target too: only while our own listener is on loopback (dev and tests), never otherwise.
     if (at && isLoopbackHost(at.host) && !(d.listen && isLoopbackHost(d.listen.host))) return fail(400, "bad_code", "that code points at this machine's loopback address");
@@ -523,6 +545,7 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
     async reconnectNow() {
       await Promise.all(d.store.peers().filter((p) => p.state !== "cut" && p.address && !sessions.has(p.id)).map((p) => reconnect(p)));
     },
+    openGateForTest() { gateOpenForTest = true; },
     dropSessions() { for (const c of sessions.values()) c.socket.destroy(); sessions.clear(); relayNext.clear(); },
     async stop() {
       stopped = true;

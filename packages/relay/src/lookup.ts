@@ -13,6 +13,9 @@ export interface Lookups {
   cached(name: string): boolean;
   /** A visitor's lookup of a name not held: at most `newPerMinute` a minute per address. True: allowed (and counted). */
   allowNew(ip: string): boolean;
+  /** Whether the answer held for `name` is "unknown". A tunnel's HELLO never trusts it: a name claimed a moment ago would
+   *  otherwise be refused for up to a minute (0.0.102). */
+  cachedUnknown?(name: string): boolean;
 }
 
 export const LOOKUP_TTL_MS = 60_000;
@@ -66,6 +69,7 @@ export function createLookups(o: { cloud: string; key: KeyObject; fetch?: typeof
     },
     forget(name) { cache.delete(name); },
     cached(name) { const c = cache.get(name); return c !== undefined && now() - c.at < ttl; },
+    cachedUnknown(name) { const c = cache.get(name); return c !== undefined && now() - c.at < ttl && c.v.kind === "unknown"; },
     allowNew(ip) {
       const t = now();
       const list = (hits.get(ip) ?? []).filter((x) => x > t - 60_000);
