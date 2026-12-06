@@ -88,11 +88,23 @@ describe("tools/cloud-root.mjs", () => {
       p.stdout.on("data", (b: Buffer) => (stdout += b)); p.stderr.on("data", (b: Buffer) => (stderr += b));
       p.on("close", (status: number | null) => res({ status, stdout, stderr }));
     });
+    // A PUT that fails (the cloud is down) keeps upload.json as it was, so the retry sends the same body (QA).
+    const sent = readFileSync(join(d, "mac", "upload.json"), "utf8");
+    const down = await serve(store); const downUrl = down.url; await new Promise<void>((r) => down.server.close(() => r()));
+    const failed = await runAsync("upload", downUrl);
+    expect(failed.status).toBe(1);
+    expect(failed.stderr).toMatch(/could not read the cloud's wrapping key/);
+    expect(readFileSync(join(d, "mac", "upload.json"), "utf8")).toBe(sent);
     const good = await serve(store);
     try {
       const r = await runAsync("upload", good.url);
       expect(r.status).toBe(0);
       expect(store.currentList(now())).toBeDefined();
+      // A PUT the cloud refuses (the same run again: versions not higher) fails loudly and leaves upload.json alone.
+      const again = await runAsync("upload", good.url);
+      expect(again.status).toBe(1);
+      expect(again.stderr).toMatch(/refused the upload: HTTP 409/);
+      expect(readFileSync(join(d, "mac", "upload.json"), "utf8")).toBe(sent);
     } finally { good.server.close(); }
     const other = newWrappingKey();
     const otherStore = new KeyStore({ dbPath: join(d, "cloud", "other.db"), wrappingPrivatePem: other.privatePem, root });
