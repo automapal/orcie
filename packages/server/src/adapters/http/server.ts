@@ -271,6 +271,9 @@ const PUBLIC_ACCESS = new Set(["health", "public", "session", "viewer", "member"
 const PUBLIC_DENY = ["/api/peers", "/api/external", "/api/2fa/enroll", "/api/2fa/confirm", "/api/2fa/reset", "/api/local-signin", "/api/fleet", "/api/test", "/api/status"];
 const publicRouteAllowed = (p: RoutePolicy) => PUBLIC_ACCESS.has(p.access) && !PUBLIC_DENY.some((d) => p.pattern === d || p.pattern.startsWith(`${d}/`));
 const MAX_PENDING_LINKS = 20;
+/** 0.0.102: for this long after a name is approved, a tunnel refused with name_unknown is retried every C1_FRESH_RETRY_MS. */
+export const C1_FRESH_CLAIM_MS = 60_000;
+export const C1_FRESH_RETRY_MS = 10_000;
 const MAX_SESSIONS = 10; // spec 04 section 1: the oldest end first
 const DEFAULT_SESSION_IDLE_MS = 14 * 24 * 3600_000; // D33 (lead): configurable defaults, 00.4.9
 const DEFAULT_SESSION_MAX_MS = 30 * 24 * 3600_000;
@@ -2939,6 +2942,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   let c1Why = "";
   let c1Traffic: Record<string, unknown> | undefined;
   let c1Backoff = 1000;
+  /** When the cloud last approved a name (ms, this server's clock). For a minute after it, name_unknown is retried quickly. */
+  let c1ApprovedAt = -Infinity;
   let c1Timer: NodeJS.Timeout | undefined;
   let c1Stopped = false;
   let c1Polling = false;
@@ -2971,8 +2976,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (c1Tunnel !== t) return;
     c1Tunnel = undefined;
     if (end.kind === "closed") { c1Tunnel_state = "offline"; if (!c1Why) c1Why = end.why.slice(0, 40); }
-    // Reconnect with a backoff: 1 s doubling to a minute; a refusal (cap reached, name not known) waits 5 minutes.
-    c1Again(end.kind === "refused" || c1Why === "cap_reached" ? 5 * 60_000 : c1Backoff);
+    // Reconnect with a backoff: 1 s doubling to a minute; a refusal (cap reached, name not known) waits 5 minutes. Except
+    // name_unknown in the first minute after the approve: the cloud and relay may not have caught up yet, so retry in 10 s
+    // (0.0.102: one refusal 2 s after the approve used to cost the owner 5 minutes).
+    const fresh = end.kind === "refused" && c1Why === "name_unknown" && clock.now().getTime() - c1ApprovedAt < C1_FRESH_CLAIM_MS;
+    c1Again(fresh ? C1_FRESH_RETRY_MS : end.kind === "refused" || c1Why === "cap_reached" ? 5 * 60_000 : c1Backoff);
     c1Backoff = Math.min(c1Backoff * 2, 60_000);
   };
   /** Disconnect step 4: the signed delete for the instance id kept in `pendingDelete`. Cleared once the cloud says deleted or unknown. */
@@ -3011,6 +3019,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         if (r.kind === "approved") {
           const changed = r.changed || (st.active !== undefined && st.active !== r.name);
           cloudStore.setNameState({ active: r.name });
+          c1ApprovedAt = clock.now().getTime();
           publicHost = c1PublicHost(r.name);
           audit.record({ kind: "cloud.name_active", detail: changed ? `${st.active ?? ""} -> ${r.name}` : r.name }, clock.now());
           // QA: renaming ends every session on this instance, the owner's own included.
