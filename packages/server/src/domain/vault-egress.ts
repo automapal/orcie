@@ -18,11 +18,11 @@ const NATIVE_SAFE: ReadonlySet<string> = new Set(["Read", "Glob", "Grep", "LS", 
 /**
  * Browser steps on the page already open that are allowed after a get (QA on D37, 0.0.80): ones that act on the page as a user
  * would or read it. Not browser_evaluate (page script can fetch anywhere with the password), browser_network_request(s) (request
- * bodies), browser_tabs or browser_navigate_back (another page, maybe on another host) or anything unknown: default deny. A step
+ * bodies), browser_console_messages (a page can log the password; QA), browser_tabs or browser_navigate_back (another page, maybe on another host) or anything unknown: default deny. A step
  * that names a URL is held to the entry's host as before. The page's own loads are the proxy hold's (D69).
  */
 const BROWSER_SAFE_AFTER_GET: ReadonlySet<string> = new Set(["snapshot", "take_screenshot", "click", "type", "fill_form", "press_key",
-  "hover", "select_option", "wait_for", "find", "handle_dialog", "resize", "close", "console_messages", "drag", "emulate_media"]);
+  "hover", "select_option", "wait_for", "find", "handle_dialog", "resize", "close", "drag", "emulate_media"]);
 /** Platform tools refused after a get. Every other platform tool is allowed (they never write outside the platform). */
 // share_file (D63): a file is not redacted the way a message is, so after vault_get it is refused outright (its secret check also applies).
 const PLATFORM_REFUSED: ReadonlySet<string> = new Set(["remember", "exec", "share_file"]);
