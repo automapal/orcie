@@ -422,7 +422,7 @@ export interface MemoryStore {
   touch(agentId: string, conversationId: string, at: Date): void;
 }
 
-export interface DeliveredMessage { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly text: string; readonly createdAt: string; readonly tainted: boolean }
+export interface DeliveredMessage { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly text: string; readonly createdAt: string; readonly tainted: boolean; /** Files attached to it (D63): the agent sees id, name and size. */ readonly files?: ReadonlyArray<{ readonly id: string; readonly name: string; readonly size: number }> }
 
 /** Who is in a conversation, what each agent has seen, and what the loop guard needs (spec 01 sections 3 and 5). */
 export interface DeliveryStore {
