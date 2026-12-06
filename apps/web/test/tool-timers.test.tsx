@@ -53,6 +53,13 @@ describe("ActivityRow timers", () => {
     expect(screen.getByTestId("activity-elapsed")).toHaveTextContent(/^running$/);
     expect(screen.getByTestId("activity-turn")).toHaveTextContent(/^1 tool call$/);
   });
+  it("the live clock counts from when the page saw the call, so a server clock hours ahead doesn't freeze it", async () => {
+    render(<ActivityRow tickMs={50} working={[{ agentId: "ada", name: "ada", calls: [{ id: "c", tool: "t", summary: "", startedAt: ago(-3 * 3_600_000), seenAt: Date.now() - 2_000, done: false }] }]} />);
+    expect(screen.getByTestId("activity-elapsed")).toHaveTextContent(/^running for 2s$/);
+    expect(screen.getByTestId("activity-turn")).toHaveTextContent(/^1 tool call · 2s$/);
+    await act(() => sleep(1100));
+    expect(screen.getByTestId("activity-elapsed")).toHaveTextContent(/^running for 3s$/);
+  });
   it("a server clock slightly ahead reads as 0s, never negative", () => {
     render(<ActivityRow working={[{ agentId: "ada", name: "ada", calls: [{ id: "c", tool: "t", summary: "", startedAt: ago(-3000), done: false }] }]} />);
     expect(screen.getByTestId("activity-elapsed")).toHaveTextContent(/^running for 0s$/);
@@ -62,6 +69,7 @@ describe("ActivityRow timers", () => {
     s = reduce(s, { id: 1, type: "activity", conversationId: "r", agentId: "ada", item: { id: "c", tool: "t", summary: "s", startedAt: "2026-12-06T10:00:00.000Z" } } as never);
     s = reduce(s, { id: 2, type: "activity", conversationId: "r", agentId: "ada", update: { id: "c", ok: true, endedAt: "2026-12-06T10:00:02.000Z" } } as never);
     expect(s.activity.r?.ada?.[0]).toMatchObject({ done: true, endedAt: "2026-12-06T10:00:02.000Z" });
+    expect(Math.abs((s.activity.r?.ada?.[0]?.seenAt ?? 0) - Date.now())).toBeLessThan(5_000);
   });
 });
 
