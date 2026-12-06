@@ -145,6 +145,17 @@ const AGENT_READY_EVERY_MS = 250;
  * `waitReady` (main.ts sets it): after starting an agent container, ensure returns only once the service answers `/health` with
  * 200 and the run id given to this start, so the first turn doesn't fail with "fetch failed" (commander's step-2 run, item B).
  */
+/**
+ * D71: the container's user (the server's uid, any number) as an account sudo accepts. /etc/passwd alone isn't enough: pam_unix's
+ * account check fails without a shadow line ("account validation failure, is your account locked?") before sudoers is read.
+ * `*` is no password, not locked (`!` would be locked). An existing passwd entry for the uid keeps its name. Run as root.
+ */
+export function sudoUserScript(uid: string, gid: string): string {
+  if (!/^\d{1,10}$/.test(uid) || !/^\d{1,10}$/.test(gid)) throw new Error("bad uid or gid");
+  return `u=$(getent passwd ${uid} | cut -d: -f1); if [ -z "$u" ]; then u=agent; echo "agent:x:${uid}:${gid}:agent:/data:/bin/bash" >> /etc/passwd; fi; `
+    + `grep -q "^$u:" /etc/shadow || echo "$u:*:20000:0:99999:7:::" >> /etc/shadow`;
+}
+
 export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; spawn?: Spawn; envKey?: Buffer; waitReady?: { fetch?: typeof fetch; timeoutMs?: number; everyMs?: number }; onDisk?: (e: DiskEvent) => void; agentKnown?: (agentId: string) => boolean }): ContainerRuntime {
   if (!isValidId(opts.workspaceId)) throw new Error("invalid workspace id");
   const envKey = opts.envKey ?? randomBytes(32);
@@ -573,11 +584,11 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
-      // D71: sudo needs the container's user in /etc/passwd, and the container runs as the server's own uid (any number). Added
+      // D71: sudo needs the container's user in /etc/passwd and /etc/shadow, and the container runs as the server's own uid (any number). Added
       // as root once, right after the start (the root filesystem is writable only in a sudo container).
       if (spec.sudo === true) {
         const m = /^(\d{1,10}):(\d{1,10})$/.exec(user);
-        if (m) await must(["exec", "-u", "0", name, "sh", "-c", `getent passwd ${m[1]} >/dev/null || echo "agent:x:${m[1]}:${m[2]}:agent:/data:/bin/bash" >> /etc/passwd`]);
+        if (m) await must(["exec", "-u", "0", name, "sh", "-c", sudoUserScript(m[1]!, m[2]!)]);
       }
       // Turned off: the sidecar, its network and socket volume go once the agent's container no longer mounts the volume.
       if (hadBrowser && !withBrowser) await removeBrowserAll(spec.agentId);

@@ -27,6 +27,7 @@ async function boot(available = true) {
     },
     removeBrowser: async (id: string) => { up.delete(id); },
     browserControl: async (id: string, c: Record<string, unknown>) => (!up.has(id) ? undefined : c["cmd"] === "state" ? { running: true, control: { holder: "agent", since: 1, pending: false }, active: false, session: 1 } : { ok: true }),
+    egressHold: async () => true,
   } as unknown as AgentContainers;
   srv = await startServer({ port: 0, dataDir: dir, testLogin: true, containers, browserAvailable: available, serverKeyPath: keyPath() });
   const { cookie, csrf } = await ownerSession(srv.url, dir, true);
