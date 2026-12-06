@@ -1,0 +1,35 @@
+# Orcie Cloud (packages/cloud) on the Google Cloud VM (docs/ops/cloud-vm.md). Its own user, no root, sandboxed; it listens on
+# 127.0.0.1 only and is reached through the relay's signed lookup. tools/check-vm-units.mjs checks this file in CI.
+[Unit]
+Description=Orcie Cloud (sign-in, approve, names, key lists)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=orcie-cloud
+Group=orcie-cloud
+WorkingDirectory=/opt/orcie/cloud
+EnvironmentFile=/etc/orcie/cloud.env
+ExecStart=/usr/bin/node /opt/orcie/cloud/dist/main.js
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+# Sandbox (lead, 2026-12-05)
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/orcie-cloud
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

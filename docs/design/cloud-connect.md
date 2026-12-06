@@ -33,6 +33,33 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
 - **Cloud signing keys:**
   - **Root key:** pinned in each release and confirmed at registration. It never signs assertions, only the list of current signing keys. Changing it means a new release.
   - **Signing keys:** each lives at most 7 days. The cloud rotates them on a schedule, and during a rotation the list holds at least two keys.
+  - **Rotation and the daily signing run (lead, 2026-12-05; replaces the weekly idea):**
+    - **Keys made ahead:** the cloud generates its signing keys 4 weeks ahead, a new one about every 4 days, each live
+      at most 7 days, so two overlap. It sends only their public halves `{kid, x, exp}` to the Mac.
+    - **Daily run on the Mac:** a LaunchAgent runs `tools/cloud-root.mjs sign-lists` once a day. It signs one list for
+      each day from today to day +28. Each list has its own future `iat` and holds only the keys live at that `iat`
+      that expire within 8 days of it.
+    - **What the cloud serves:** only the current list, the one with the highest `version` whose `iat` has come. An
+      instance refuses a list whose `iat` is ahead of its own clock by more than the allowed drift.
+    - **If the Mac is off:** cloud sign-in keeps working for about 4 weeks. When 7 days are left, the owner's DM and
+      `orcie doctor` warn.
+    - **The root key** never leaves the Mac (`tools/cloud-root.mjs`: the owner's config folder, mode 600, refused
+      inside a git repository or under `/data`).
+  - **Revoking a signing key (QA, 2026-12-05):**
+    - **Versions only go up across every run.** A list's version is the run's Unix time × 100 plus its day index (0 to
+      28), and above the highest the Mac has signed, which is kept only as an extra check. So a run's lists outrank every
+      list signed before, the pre-signed future ones included, even after the Mac is restored or replaced (lead).
+    - **To revoke a key,** run the signing again at once without it. The new lists outrank every pre-signed list that
+      still holds the leaked key, and the run re-signs the next 28 days too.
+    - **Revoked keys never come back.** An instance that has seen a newer list refuses every lower version, so a cloud
+      under an attacker's control can't serve an older pre-signed list to it.
+    - **List age, 48 h (QA, lead):** an instance refuses a list whose `iat` is more than 48 hours old. The cloud
+      serves a fresh pre-signed list every day, so this holds while the Mac is off. If the cloud itself is down or
+      frozen, cloud sign-in stops after 48 h, and local sign-in keeps working.
+    - **Minimum version per release (QA, lead):** each release carries a minimum list version next to the pinned root
+      public key, and an instance refuses any list below it. A revocation run prints the new minimum (the version of
+      that day's list), and the next release must carry it. A fresh install therefore can't be handed a list from
+      before the revocation.
   - **Fetching the list:** only from the pinned address, accepted only if the root signature checks out. A background job refreshes it at most once every 5 minutes, and an unknown `kid` triggers at most one refetch in that window. A key dropped from the list is refused from then on.
   - **No rollback:** the root-signed list carries a version number that only goes up. The instance keeps the highest version it has accepted in SQLite, so the record survives a restart. It refuses any list with the same or a lower version, unless that list is identical to the one it holds. A stale cache or proxy therefore can't bring back revoked keys.
   - **Check on the instance:** every key must carry its own expiry. A key with none, or one valid for more than 8 days after the list was signed, is refused. A misconfigured cloud therefore can't issue long-lived keys, and a revoked key stops working within a week even on an instance that couldn't refresh.
@@ -110,6 +137,28 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
   - The wildcard record stays DNS-only (grey cloud), not proxied.
   - The official site at `orcie.automapal.com` is a one-level name, so Cloudflare's free certificate covers it, proxied
     or not.
+- **Hosting and the traffic cap (owner and lead, 2026-12-05):**
+  - **Where:** Google Cloud, project `automapal-orcie`. One always-free e2-micro VM in a US region runs both the cloud
+    service and the relay. The setup is in `docs/ops/cloud-vm.md`.
+  - **Before the VM exists:** the owner attaches billing and sets a budget alert, so any charge is caught at once.
+  - **Why there's a cap:** the free tier includes 1 GB of outbound traffic a month. Going over costs money, and the owner
+    said no spending. Relay traffic, screenshots and shared files all count.
+  - **The cap (C1 release gate):**
+    - **Monthly limit:** 900 MB by default, set in config. The relay counts the VM's whole network interface
+      (`/proc/net/dev`) as well as its own traffic, and stops at whichever reaches the cap first. Package updates, logs
+      and the cloud's own replies count too.
+    - **When the cap is reached:** new connections are refused and open tunnels are closed, with a clear page
+      (`cap_reached`, 503).
+    - **Warning:** the owner's DM is warned at 80%.
+    - **Persistence:** the counter is kept on disk, so it survives a restart. It resets on the 1st of each month, UTC.
+    - **A share per name:** each name gets its own monthly share, a third of the global cap by default and set in
+      config. One name can't use up the cap for everyone.
+    - **Traffic without a session:** it gets 30 requests a minute per IP and 256 KB per response, except hashed static
+      assets, plus a 50 MB monthly budget per name. The instance marks a valid session with `orcie-auth: session`, and the
+      relay limits every response without it and strips the header in both directions.
+  - **What this means for the owner:** the free tier suits a trial or light use. Normal use (chat, screenshots, shared
+    files) could reach 900 MB within days. Once the C2 run on two machines gives real numbers, the owner decides between
+    paying for outbound traffic and sending some traffic directly between machines.
 - **Relay visibility:** first version, the relay terminates TLS and forwards (stated plainly in the UI). Later, a private mode passes TLS through to the instance, which gets its own certificate through the cloud.
 - **Abuse:** reserved names, a report link, takedown, and a limit on namespaces per account.
 - This replaces the third-party tunnel planned for L2.5 public mode.
@@ -203,8 +252,6 @@ X (external agents) is unchanged: an external agent is a remote client of one ho
 
 ## Open decisions for the owner
 
-- ~~Hosting~~ **Decided (owner, 2026-12-05): Google Cloud**, project `automapal-orcie`, one always-free e2-micro VM in a US
-  region running the cloud service and the relay. The free tier includes 1 GB of outbound traffic a month (North America), so
-  relay traffic is measured; a budget alert catches any charge. The certificate is free, from Let's Encrypt (C1, Certificates).
+- ~~Hosting~~ Decided: Google Cloud's free tier (C1, "Hosting and the traffic cap").
 - Which sign-in methods besides Google.
 - Whether members (people, not only agents) of one instance can join a network room on another.
