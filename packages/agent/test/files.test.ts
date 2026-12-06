@@ -112,3 +112,42 @@ describe("the service's file routes need the agent token", () => {
     expect(await r.text()).not.toContain(TOKEN);
   });
 });
+
+// QA on D63 (cea4ef5): the per-turn secrets an agent can read while its turn runs (the tool token, the hook token and the
+// model key) are refused too. Each case fails if its key list is dropped from the service check.
+describe("share_file and a live turn's own tokens (QA)", () => {
+  it("refuses a file holding the turn's tool token, hook token or model key while the turn runs", async () => {
+    const root = fresh();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let seen: { tool?: string; hook?: string; model?: string } | undefined;
+    const started = new Promise<void>((ready) => {
+      const runner: TurnFn = async function* (input) {
+        seen = { tool: input.tools?.token, hook: input.hook?.token, model: input.modelAccess?.key };
+        ready();
+        await gate;
+        yield { type: "text", text: "ok" };
+      };
+      server = createAgentService({ token: TOKEN, filesDir: join(root, "files"), storageRoot: root, toolUrl: "http://127.0.0.1:1/tools", port: 1, runner: withDecide(runner, toolAllowed) });
+    });
+    server!.listen(0, "127.0.0.1"); await once(server!, "listening");
+    const url = `http://127.0.0.1:${(server!.address() as AddressInfo).port}`;
+    const turn = fetch(`${url}/turn`, { method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ prompt: "p", model: "m" }) }).then((r) => r.text());
+    await started;
+    const { tool, hook, model } = seen!;
+    for (const [name, secret] of [["tool token", tool], ["hook token", hook], ["model key", model]] as const) {
+      expect(secret, `${name} is given to the turn`).toMatch(/.{16,}/);
+      const f = join(root, `${name.replace(" ", "-")}.txt`);
+      writeFileSync(f, `before\n${secret!}\nafter\n`);
+      const r = await fetch(`${url}/files/out?path=${encodeURIComponent(f)}`, { headers: { Authorization: `Bearer ${TOKEN}` } });
+      expect(r.status, `a file holding the ${name} is refused`).toBe(403);
+      expect(await r.text()).not.toContain(secret!);
+    }
+    // An ordinary file is still shared during the turn.
+    writeFileSync(join(root, "plain.txt"), "quarterly numbers\n");
+    const ok = await fetch(`${url}/files/out?path=${encodeURIComponent(join(root, "plain.txt"))}`, { headers: { Authorization: `Bearer ${TOKEN}` } });
+    expect(ok.status).toBe(200);
+    expect(await ok.text()).toBe("quarterly numbers\n");
+    release(); await turn;
+  });
+});
