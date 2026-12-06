@@ -48,6 +48,14 @@ export function SettingsPage({ api, version, onSignedOut, onBack, linkPending, l
     api.completeGoogleLink().then(() => { setNote({ ok: true, text: "Your Google account is linked. You can now sign in with it." }); void load(); }).catch(fail);
   }, [linkPending, api, load, fail]);
 
+  // The cloud section sits further down (owner, 0.0.96: the Connect button wasn't found); bring it into view and to the name field.
+  function toCloud() {
+    const el = document.getElementById("cloud-section");
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+    el.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true });
+  }
+
   async function unlink() {
     setBusy(true); setNote(undefined);
     try { await api.unlinkGoogle(); setNote({ ok: true, text: "Your Google account is no longer linked." }); await load(); }
@@ -65,7 +73,7 @@ export function SettingsPage({ api, version, onSignedOut, onBack, linkPending, l
         ? <p>Linked. Signing in with it still asks for your two-factor code. <button type="button" className="link" data-testid="google-unlink" disabled={busy} onClick={() => void unlink()}>Unlink</button></p>
         : google
           ? <p>Link your Google account to sign in as the owner from other devices. <a className="google-signin" data-testid="google-link" href="/api/auth/google/link">Link my Google account</a></p>
-          : <p className="admin-sub" data-testid="google-status">Signing in with Google isn't set up on this Orcie yet: it comes with connecting this Orcie to the Automapal cloud. For now, get a sign-in link by running <code>./orcie signin</code> in the Orcie folder on the computer running Orcie.</p>}
+          : <p className="admin-sub" data-testid="google-status">Signing in with Google isn't set up on this Orcie yet: it comes with <button type="button" className="link" data-testid="google-to-cloud" onClick={toCloud}>connecting this Orcie to the Automapal cloud</button>. For now, get a sign-in link on the computer running Orcie: run <code>orcie signin</code> in Terminal (installed with Homebrew), or <code>./orcie signin</code> in the Orcie folder.</p>}
       <ProvidersSection api={api} onSignedOut={onSignedOut} onNeedTwoFactor={onNeedTwoFactor} onChanged={onProvidersChanged} claudeOpen={claudeOpen} onClaudeOpened={onClaudeOpened} />
       <AgentsSudoSection api={api} onSignedOut={onSignedOut} vault={onOpenPasswords !== undefined} />
       {onOpenPasswords ? <>

@@ -1281,3 +1281,9 @@ select:disabled { opacity: .55; cursor: default; }
 .confirm-card { margin: 8px 0 12px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--bad) 45%, var(--line)); border-radius: 8px; background: color-mix(in srgb, var(--bad) 5%, var(--bg)); display: grid; gap: 10px; max-width: 760px; }
 .confirm-card p { margin: 0; font-size: 14px; line-height: 1.45; }
 .confirm-card .row { display: flex; flex-wrap: wrap; gap: 8px; }
+/* C1: the name field and the address in Settings → Automapal cloud. */
+.cloud-name { display: grid; gap: 4px; margin: 8px 0; max-width: 420px; }
+.cloud-name label { font-weight: 600; }
+.cloud-name p { margin: 0; overflow-wrap: anywhere; }
+.cloud-address { overflow-wrap: anywhere; }
+.cloud-address a { word-break: break-all; }

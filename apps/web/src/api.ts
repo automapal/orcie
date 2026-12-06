@@ -6,6 +6,7 @@ import { isClaudeToken, normalizeClaudeToken } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentBrowserStatus } from "./contract";
 import { endReason } from "./activity-reason";
+import { checkName, NAME_DOMAIN } from "./contract";
 import {
   AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView, type TaskView, TASK_LIMITS,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
@@ -56,7 +57,14 @@ const CODE_STATES = new Set(["waiting", "accepted", "expired", "cancelled", "spo
 export class SignedOutError extends Error {
   constructor() { super("signed out"); }
 }
-export interface CloudStatus { offered: boolean; registered: boolean; signInReady: boolean; instanceId?: string; approveUrl?: string }
+/** C1 (GET /api/cloud): the instance's name, its address and the tunnel. `nameState` "pending" waits for the cloud's approve. */
+export type CloudNameState = "none" | "pending" | "active" | "refused";
+export type CloudTunnel = "off" | "connecting" | "on" | "error";
+export interface CloudStatus {
+  offered: boolean; registered: boolean; signInReady: boolean; instanceId?: string; approveUrl?: string;
+  nameState?: CloudNameState; name?: string; address?: string; pendingName?: string; nameApproveUrl?: string; nameError?: string;
+  tunnel?: CloudTunnel; tunnelError?: string;
+}
 /** An address from the server, made into a link only when it is plain https (never javascript:, data: or http). */
 export function safeHttpsUrl(v: unknown): string | undefined {
   if (typeof v !== "string" || v.length > 2000) return undefined;
@@ -727,11 +735,28 @@ export class Api {
     const r = await this.call<Record<string, unknown>>("GET", "/api/cloud");
     const approveUrl = safeHttpsUrl(r.approveUrl);
     const instanceId = typeof r.instanceId === "string" && /^[A-Za-z0-9_.:-]{1,128}$/.test(r.instanceId) ? r.instanceId : undefined;
-    return { offered: r.offered === true, registered: r.registered === true, signInReady: r.signInReady === true, ...(instanceId ? { instanceId } : {}), ...(approveUrl ? { approveUrl } : {}) };
+    const label = (v: unknown) => (typeof v === "string" && checkName(v) !== "name_invalid" ? v : undefined);
+    const code = (v: unknown) => (typeof v === "string" && /^[a-z0-9_]{1,40}$/.test(v) ? v : undefined);
+    const nameState = (["none", "pending", "active", "refused"] as const).find((x) => x === r.nameState);
+    const tunnel = (["off", "connecting", "on", "error"] as const).find((x) => x === r.tunnel) ?? (typeof r.tunnel === "string" ? "connecting" : undefined);
+    const name = label(r.name), pendingName = label(r.pendingName), nameError = code(r.nameError);
+    // The address is shown only when it is exactly the name under the cloud's domain: never a link the server didn't mean.
+    const address = name && r.address === `https://${name}.${NAME_DOMAIN}` ? r.address : undefined;
+    const nameApproveUrl = safeHttpsUrl(r.nameApproveUrl);
+    const tunnelError = typeof r.tunnelError === "string" && r.tunnelError.trim() ? r.tunnelError.slice(0, 200) : undefined;
+    return { offered: r.offered === true, registered: r.registered === true, signInReady: r.signInReady === true, ...(instanceId ? { instanceId } : {}), ...(approveUrl ? { approveUrl } : {}),
+      ...(nameState ? { nameState } : {}), ...(name ? { name } : {}), ...(address ? { address } : {}), ...(pendingName ? { pendingName } : {}),
+      ...(nameApproveUrl ? { nameApproveUrl } : {}), ...(nameError ? { nameError } : {}), ...(tunnel ? { tunnel } : {}), ...(tunnelError ? { tunnelError } : {}) };
+  }
+  /** C1: claim (or change) this Orcie's name; the owner approves it at the returned cloud address. Throws ApiError with a refusal code. */
+  async cloudClaimName(name: string): Promise<string | undefined> {
+    const r = await this.call<Record<string, unknown>>("POST", "/api/cloud/name", { name });
+    return safeHttpsUrl(r?.approveUrl);
   }
   /** C0: start connecting; the owner approves at the returned cloud address. Throws ApiError with 2fa_required, cloud_unavailable, already_registered or cloud_unreachable. */
-  async cloudRegister(): Promise<string> {
-    const r = await this.call<Record<string, unknown>>("POST", "/api/cloud/register", {});
+  async cloudRegister(name?: string): Promise<string> {
+    // The name rides along so the server can claim it right after the approve (older servers ignore it).
+    const r = await this.call<Record<string, unknown>>("POST", "/api/cloud/register", name ? { name } : {});
     const url = safeHttpsUrl(r.approveUrl);
     if (!url) throw new ApiError(502, "cloud_unreachable");
     return url;
