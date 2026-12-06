@@ -141,6 +141,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/requests/:id/dismiss", access: "owner" },
   /** The activity feed (U11): agents' tool calls, newest first. */
   { method: "GET", pattern: "/api/activity", access: "owner" },
+  /** One tool call's redacted input and output, on demand, owner only (D77). */
+  { method: "GET", pattern: "/api/activity/:id/detail", access: "owner" },
   { method: "POST", pattern: "/api/files", access: "owner" },
   { method: "GET", pattern: "/api/files/:id", access: "viewer" },
 ];

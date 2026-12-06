@@ -1,7 +1,8 @@
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { ACTIVITY_MAX_ROWS, ACTIVITY_RETENTION_DAYS, isActivityEndReason, type ActivityEntry } from "@orcie/contract";
+import { ACTIVITY_DETAIL_MAX_BYTES, ACTIVITY_DETAIL_WITHHELD, ACTIVITY_MAX_ROWS, ACTIVITY_RETENTION_DAYS, isActivityEndReason, type ActivityDetailBody, type ActivityEntry } from "@orcie/contract";
+import { capUtf8 } from "../domain/scrub-tokens.js";
 import type { ActivityLog } from "../ports.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
@@ -24,12 +25,19 @@ export function openSqliteActivity(dataDir: string, workspaceId: string): Activi
   if (!cols.includes("args_hash")) db.exec("ALTER TABLE activity_log ADD COLUMN args_hash TEXT");
   if (!cols.includes("reason")) db.exec("ALTER TABLE activity_log ADD COLUMN reason TEXT");
   db.exec("CREATE INDEX IF NOT EXISTS activity_log_turn ON activity_log (workspace_id, turn_id)"); // calls() and attachReply
+  // D77: a call's redacted input and output, apart from the feed's line so nothing that lists the feed ever reads them.
+  db.exec(`CREATE TABLE IF NOT EXISTS activity_detail (workspace_id TEXT NOT NULL, call_id TEXT NOT NULL,
+    input TEXT, input_bytes INTEGER NOT NULL DEFAULT 0, input_truncated INTEGER NOT NULL DEFAULT 0,
+    output TEXT, output_bytes INTEGER NOT NULL DEFAULT 0, output_truncated INTEGER NOT NULL DEFAULT 0,
+    withheld INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (workspace_id, call_id))`);
   let inserts = 0;
   const prune = (now: Date) => {
     const cutoff = new Date(now.getTime() - ACTIVITY_RETENTION_DAYS * 86_400_000).toISOString();
     db.prepare("DELETE FROM activity_log WHERE workspace_id=? AND started_at<?").run(workspaceId, cutoff);
     db.prepare("DELETE FROM activity_log WHERE workspace_id=? AND id <= (SELECT id FROM activity_log WHERE workspace_id=? ORDER BY id DESC LIMIT 1 OFFSET ?)")
       .run(workspaceId, workspaceId, ACTIVITY_MAX_ROWS);
+    // Detail goes with its feed line: kept no longer than the feed (30 days, D77).
+    db.prepare("DELETE FROM activity_detail WHERE workspace_id=? AND call_id NOT IN (SELECT call_id FROM activity_log WHERE workspace_id=?)").run(workspaceId, workspaceId);
   };
   type Row = { id: number; agent_id: string; conversation_id: string; tool: string; summary: string; started_at: string; ended_at: string | null; ok: number | null; reason: string | null; reply_seq: number | null };
   return {
@@ -58,6 +66,35 @@ export function openSqliteActivity(dataDir: string, workspaceId: string): Activi
       return (db.prepare(`SELECT id, agent_id, conversation_id, tool, summary, started_at, ended_at, ok, reason, reply_seq FROM activity_log WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT ?`).all(...args) as Row[])
         .map((r): ActivityEntry => ({ id: Number(r.id), agentId: r.agent_id, conversationId: r.conversation_id, tool: r.tool, summary: r.summary, startedAt: r.started_at,
           ...(r.ended_at ? { endedAt: r.ended_at } : {}), ...(r.ok !== null ? { ok: r.ok === 1 } : {}), ...(r.ok === 0 && isActivityEndReason(r.reason) ? { reason: r.reason } : {}), ...(r.reply_seq !== null ? { replySeq: Number(r.reply_seq) } : {}) }));
+    },
+    detail(callId, part) {
+      db.prepare("INSERT OR IGNORE INTO activity_detail (workspace_id, call_id) VALUES (?, ?)").run(workspaceId, callId);
+      if ("input" in part) {
+        const c = capUtf8(part.input, ACTIVITY_DETAIL_MAX_BYTES);
+        db.prepare("UPDATE activity_detail SET input=?, input_bytes=?, input_truncated=? WHERE workspace_id=? AND call_id=?").run(c.text, c.bytes, c.truncated ? 1 : 0, workspaceId, callId);
+      } else if ("output" in part) {
+        const c = capUtf8(part.output, ACTIVITY_DETAIL_MAX_BYTES);
+        // A withheld call keeps its marker: nothing written later replaces it.
+        db.prepare("UPDATE activity_detail SET output=?, output_bytes=?, output_truncated=? WHERE workspace_id=? AND call_id=? AND withheld=0").run(c.text, c.bytes, c.truncated ? 1 : 0, workspaceId, callId);
+      } else {
+        db.prepare("UPDATE activity_detail SET withheld=1, output=?, output_bytes=0, output_truncated=0 WHERE workspace_id=? AND call_id=?").run(ACTIVITY_DETAIL_WITHHELD, workspaceId, callId);
+      }
+    },
+    getDetail(id) {
+      const byNumber = /^[0-9]{1,15}$/.test(id);
+      const r = db.prepare(`SELECT l.id, l.agent_id, l.conversation_id, l.tool, l.started_at, l.ended_at, l.ok, d.input, d.input_bytes, d.input_truncated, d.output, d.output_bytes, d.output_truncated, d.withheld
+        FROM activity_log l LEFT JOIN activity_detail d ON d.workspace_id=l.workspace_id AND d.call_id=l.call_id
+        WHERE l.workspace_id=? AND ${byNumber ? "l.id=?" : "l.call_id=?"} LIMIT 1`).get(workspaceId, byNumber ? Number(id) : id) as
+        { id: number; agent_id: string; conversation_id: string; tool: string; started_at: string; ended_at: string | null; ok: number | null; input: string | null; input_bytes: number | null; input_truncated: number | null; output: string | null; output_bytes: number | null; output_truncated: number | null; withheld: number | null } | undefined;
+      if (!r) return undefined;
+      const out: ActivityDetailBody = {
+        id: Number(r.id), agentId: r.agent_id, conversationId: r.conversation_id, tool: r.tool, startedAt: r.started_at,
+        ...(r.ended_at ? { endedAt: r.ended_at } : {}), ...(r.ok !== null ? { ok: r.ok === 1 } : {}),
+        input: r.input ?? null, inputBytes: Number(r.input_bytes ?? 0), inputTruncated: r.input_truncated === 1,
+        output: r.output ?? null, outputBytes: Number(r.output_bytes ?? 0), outputTruncated: r.output_truncated === 1,
+        withheld: r.withheld === 1,
+      };
+      return out;
     },
     close: () => db.close(),
   };

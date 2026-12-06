@@ -2315,6 +2315,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (kind !== undefined && !/^[a-z0-9_]+(\.[a-z0-9_]+)*\.?$/.test(kind)) return send(res, 400, { error: "kind is not a valid kind" });
           return send(res, 200, { entries: audit.page({ limit: limit ?? 100, ...(before !== undefined ? { before } : {}), ...(kind !== undefined ? { kind } : {}) }) });
         }
+        case "GET /api/activity/:id/detail": {
+          // D77: owner only (members never reach an owner route: they get this same 404 above), on demand, never on the stream.
+          // An unknown, pruned or malformed id is the same 404 as a member's.
+          const d = id ? activity.getDetail?.(id) : undefined;
+          return d ? send(res, 200, d) : notFound(res);
+        }
         case "GET /api/activity": {
           const p = url.searchParams;
           const num = (k: string) => (p.has(k) ? (/^[0-9]{1,15}$/.test(p.get(k)!) ? Number(p.get(k)) : NaN) : undefined);

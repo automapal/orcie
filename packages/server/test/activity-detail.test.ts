@@ -1,0 +1,185 @@
+// D77: tool-call detail for the owner, on demand. Through the router with the real fake provider, real stores, a real sealed
+// vault and the real activity log: input and output are redacted (vault values, then token patterns) before they are stored,
+// capped at 16 KB with outputTruncated/outputBytes, vault tools store only the "withheld" marker, and detail never feeds the
+// journal, recall, read_room or the memory block. The route itself (owner only, uniform 404) is tested through the server below.
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ACTIVITY_DETAIL_MAX_BYTES, ACTIVITY_DETAIL_WITHHELD } from "@orcie/contract";
+import { createRouter, type Router } from "../src/domain/conversation-router.js";
+import { createProviderRegistry } from "../src/domain/provider-registry.js";
+import { createToolHandlers } from "../src/domain/agent-tools.js";
+import { createVaultTools } from "../src/domain/vault-tools.js";
+import { buildMemoryBlock } from "../src/domain/memory-block.js";
+import { capUtf8, scrubTokens } from "../src/domain/scrub-tokens.js";
+import { FakeProvider } from "../src/adapters/fake-provider.js";
+import { openSqliteStore } from "../src/adapters/sqlite-store.js";
+import { openSqliteMemory } from "../src/adapters/sqlite-memory.js";
+import { openSqliteSessions } from "../src/adapters/sqlite-sessions.js";
+import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
+import { openSqliteDelivery } from "../src/adapters/sqlite-delivery.js";
+import { openSqliteActivity } from "../src/adapters/sqlite-activity.js";
+import { openSqliteVault, type VaultStore } from "../src/adapters/sqlite-vault.js";
+import { openServerKey } from "../src/adapters/server-key.js";
+import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import type { ActivityLog, MemoryStore, Store } from "../src/ports.js";
+
+const CANARY = "Canary-D77-long-enough";
+const ANTHROPIC = `sk-ant-oat01-${"a".repeat(40)}`, GITHUB = `ghp_${"b".repeat(36)}`, HEX = "c".repeat(64);
+let dir: string; let keyDir: string; let store: Store; let router: Router; let vault: VaultStore; let fake: FakeProvider;
+let memory: MemoryStore & { close(): void }; let activity: ActivityLog & { close(): void }; let handles: Array<{ close(): void }>; let n = 0;
+const clock = { now: () => new Date(Date.UTC(2026, 11, 6, 12, 0, n++)) };
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "orcie-d77-")); keyDir = mkdtempSync(join(tmpdir(), "orcie-d77-key-")); n = 0;
+  store = openSqliteStore(dir, clock, "w");
+  memory = openSqliteMemory(dir, "w");
+  const sessions = openSqliteSessions(dir, "w"), delivery = openSqliteDelivery(dir, "w"), audit = openSqliteAudit(dir, "w");
+  activity = openSqliteActivity(dir, "w");
+  vault = openSqliteVault({ dataDir: dir, workspaceId: "w", serverKey: openServerKey({ dataDir: dir, path: join(keyDir, "server.key") }) });
+  handles = [memory, sessions, delivery, audit, activity, vault];
+  fake = new FakeProvider();
+  const providers = createProviderRegistry(); providers.register(fake);
+  const vaultTools = createVaultTools({ enabled: true, vault: () => vault, audit, clock, serverDecides: () => true });
+  const tools = createToolHandlers(memory, clock, (a, c, t, taint) => router.post(a, c, t, taint), undefined, undefined, undefined, undefined, vaultTools);
+  router = createRouter({ store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, activity, redactionFor: (id) => vault.redactionSecrets(id), onError: () => {} });
+});
+afterEach(() => { for (const h of handles) h.close(); store.close(); rmSync(dir, { recursive: true, force: true }); rmSync(keyDir, { recursive: true, force: true }); });
+
+function setup() {
+  const a = store.createAgent({ name: "Dee", providerId: "fake", model: "m" });
+  const e = vault.create({ service: "svc", account: "qa@example.com", secret: CANARY, url: "https://login.example/" });
+  vault.setGrants(e.id, [a.id]);
+  return a;
+}
+async function turn(dmId: string, tools: Array<{ name: string; args: Record<string, unknown> }>) {
+  fake.script([{ text: "ok", tools }]);
+  store.append({ conversationId: dmId, senderId: "owner", senderName: "Owner", senderRole: "owner", text: "go" });
+  router.onMessage(dmId, { senderId: "owner", senderRole: "owner", text: "go" });
+  await router.idle();
+  return activity.page({ limit: 50 }).reverse(); // oldest first
+}
+const detail = (id: number) => activity.getDetail!(String(id))!;
+
+describe("tool-call detail (D77)", () => {
+  it("stores input and output redacted: vault values first, then token patterns; the id of the feed line finds it", async () => {
+    const a = setup();
+    const [row] = await turn(a.dmId, [{ name: "remember", args: { text: `the pin is ${CANARY}, key ${ANTHROPIC}, gh ${GITHUB}, agent ${HEX}` } }]);
+    const d = detail(row!.id);
+    expect(d).toMatchObject({ id: row!.id, agentId: a.id, conversationId: a.dmId, tool: "remember", ok: true, withheld: false, inputTruncated: false, outputTruncated: false });
+    expect(d.input).toContain("[password:svc]");
+    expect(d.input).toContain("[token:anthropic]"); expect(d.input).toContain("[token:github]"); expect(d.input).toContain("[token:hex]");
+    for (const s of [CANARY, ANTHROPIC, GITHUB, HEX]) expect(JSON.stringify(d), s.slice(0, 10)).not.toContain(s);
+    expect(d.output).toBe("saved");
+    expect(d.outputBytes).toBe(5);
+  });
+  it("caps input and output at 16 KB of UTF-8, says so, and keeps the full size", async () => {
+    const a = setup();
+    const big = "é".repeat(12_000); // 24,000 bytes
+    const [row] = await turn(a.dmId, [{ name: "recall", args: { query: big.slice(0, 190) } }, { name: "remember", args: { text: big.slice(0, 2000) } }]);
+    expect(detail(row!.id).inputTruncated).toBe(false);
+    const c = capUtf8(big, ACTIVITY_DETAIL_MAX_BYTES);
+    expect(c).toMatchObject({ bytes: 24_000, truncated: true });
+    expect(Buffer.byteLength(c.text)).toBeLessThanOrEqual(ACTIVITY_DETAIL_MAX_BYTES);
+    expect(c.text.endsWith("é")).toBe(true); // never half a character
+    activity.detail!("x-1", { output: big }); // the store caps whatever it is given
+  });
+  it("a too-long output is cut at 16 KB with outputTruncated and the real outputBytes", () => {
+    activity.start({ callId: "t-1", turnId: "t", agentId: "a", conversationId: "c", tool: "recall", summary: "recall" }, clock.now());
+    activity.detail!("t-1", { input: "{}" });
+    activity.detail!("t-1", { output: "x".repeat(40_000) });
+    const d = activity.getDetail!("t-1")!;
+    expect(d).toMatchObject({ outputTruncated: true, outputBytes: 40_000 });
+    expect(d.output!.length).toBe(ACTIVITY_DETAIL_MAX_BYTES);
+  });
+  it("vault_get and vault_list never store output, only the fixed withheld marker, on success and on refusal", async () => {
+    const a = setup();
+    const rows = await turn(a.dmId, [{ name: "vault_get", args: { service: "svc" } }, { name: "vault_list", args: {} }, { name: "vault_get", args: { service: "nope" } }]);
+    expect(fake.turns.at(-1)!.toolResults.map((r) => r.ok)).toEqual([true, true, false]); // the agent did get the secret
+    for (const r of rows) {
+      const d = detail(r.id);
+      expect(d.withheld, r.tool).toBe(true);
+      expect(d.output).toBe(ACTIVITY_DETAIL_WITHHELD);
+      expect(JSON.stringify(d)).not.toContain(CANARY);
+      expect(JSON.stringify(d)).not.toContain("qa@example.com");
+    }
+    // A later output write never replaces the marker.
+    const callId = "w-1";
+    activity.start({ callId, turnId: "t", agentId: "a", conversationId: "c", tool: "vault_get", summary: "vault_get" }, clock.now());
+    activity.detail!(callId, { withheld: true }); activity.detail!(callId, { output: CANARY });
+    expect(activity.getDetail!(callId)).toMatchObject({ withheld: true, output: ACTIVITY_DETAIL_WITHHELD });
+  });
+  it("a refused or failed call stores its refusal text as output, redacted", async () => {
+    const a = setup();
+    const [row] = await turn(a.dmId, [{ name: "read_room", args: { conversationId: "nope", extra: CANARY } }]);
+    const d = detail(row!.id);
+    expect(d.ok).toBe(false);
+    expect(d.output).toMatch(/unexpected argument/);
+    expect(JSON.stringify(d)).not.toContain(CANARY);
+  });
+  it("detail never feeds the journal, recall, read_room or the memory block", async () => {
+    const a = setup();
+    const TOKEN = "Zxqyv-only-in-detail";
+    const [row] = await turn(a.dmId, [{ name: "recall", args: { query: TOKEN } }]);
+    expect(detail(row!.id).input).toContain(TOKEN); // it is stored as detail...
+    expect(JSON.stringify(memory.recall(a.id, TOKEN, 20))).not.toContain(TOKEN); // ...and reaches no memory path
+    expect(JSON.stringify(memory.readRoom(a.id, a.dmId, 50))).not.toContain(TOKEN);
+    expect(buildMemoryBlock(memory, { agentId: a.id, conversationId: "elsewhere", prompt: TOKEN, sessionIsNew: true })).not.toContain(TOKEN);
+    expect(JSON.stringify(store.messages(a.dmId, {}))).not.toContain(TOKEN);
+  });
+  it("scrubTokens leaves ordinary text alone", () => {
+    expect(scrubTokens("deploy at 10:00, ticket 1234, sha abc123")).toBe("deploy at 10:00, ticket 1234, sha abc123");
+    expect(scrubTokens("Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345")).toBe("Authorization: Bearer [token]");
+    expect(scrubTokens("-----BEGIN RSA PRIVATE KEY-----\nMIIB\n-----END RSA PRIVATE KEY-----")).toBe("[private key]");
+  });
+});
+
+describe("GET /api/activity/:id/detail (D77)", () => {
+  let srv: RunningServer; let sdir: string; let skey: string;
+  beforeEach(async () => { sdir = mkdtempSync(join(tmpdir(), "orcie-d77s-")); skey = mkdtempSync(join(tmpdir(), "orcie-d77s-key-")); srv = await startServer({ port: 0, dataDir: sdir, testLogin: true, serverKeyPath: join(skey, "server.key") }); });
+  afterEach(async () => { await srv.stop(); rmSync(sdir, { recursive: true, force: true }); rmSync(skey, { recursive: true, force: true }); });
+  const token = () => readFileSync(join(sdir, "service-token"), "utf8").trim();
+  async function login(as: unknown) {
+    const r = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token()}` }, body: JSON.stringify(as) });
+    const cookie = (r.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
+    const me = await (await fetch(`${srv.url}/api/session`, { headers: { cookie } })).json() as { csrfToken: string; personId: string };
+    return { cookie, csrf: me.csrfToken, id: me.personId };
+  }
+  const call = (s: { cookie: string; csrf: string }, method: string, path: string, body?: unknown) =>
+    fetch(`${srv.url}${path}`, { method, headers: { cookie: s.cookie, "x-csrf-token": s.csrf, ...(body !== undefined ? { "content-type": "application/json" } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+  const control = (route: string, body: unknown) => fetch(`${srv.url}${route}`, { method: "POST", headers: { authorization: `Bearer ${token()}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+
+  it("the owner gets a call's detail by feed id and by live id; never on the stream; members and unknown ids get the same 404", async () => {
+    const owner = await login({ as: "owner" });
+    const seen: string[] = [];
+    const ac = new AbortController();
+    void fetch(`${srv.url}/api/events`, { headers: { cookie: owner.cookie }, signal: ac.signal }).then(async (r) => { const rd = r.body!.getReader(); for (;;) { const x = await rd.read(); if (x.done) break; seen.push(Buffer.from(x.value).toString()); } }).catch(() => {});
+    expect((await control("/api/test/script", { replies: [{ text: "ok", tools: [{ name: "remember", args: { text: "Qwerty-detail-only" } }] }] })).status).toBe(200);
+    expect((await call(owner, "POST", "/api/conversations/dm-echo/messages", { text: "go", clientMessageId: "c1" })).status).toBe(201);
+    await srv.idle();
+    await new Promise((r) => setTimeout(r, 200)); ac.abort();
+    const [entry] = (await (await call(owner, "GET", "/api/activity?limit=1")).json() as { entries: Array<{ id: number }> }).entries;
+    const r = await call(owner, "GET", `/api/activity/${entry!.id}/detail`);
+    expect(r.status).toBe(200);
+    expect(r.headers.get("cache-control")).toBe("no-store");
+    const d = await r.json() as { input: string; tool: string };
+    expect(d).toMatchObject({ tool: "remember", withheld: false, output: "saved" });
+    expect(d.input).toContain("Qwerty-detail-only");
+    expect(seen.join("")).not.toContain("Qwerty-detail-only"); // the stream carries the summary only
+    const liveId = (seen.join("").match(/"item":\{"id":"([^"]+)"/) ?? [])[1];
+    expect(liveId).toBeDefined();
+    expect((await (await call(owner, "GET", `/api/activity/${liveId}/detail`)).json() as { id: number }).id).toBe(entry!.id);
+
+    const unknown = await call(owner, "GET", "/api/activity/999999/detail");
+    const bad = await call(owner, "GET", "/api/activity/..%2F1/detail");
+    const mia = await login({ as: "person", email: "mia@example.com" });
+    expect((await call(owner, "PATCH", `/api/people/${mia.id}`, { state: "approved" })).status).toBe(200);
+    expect((await call(owner, "PUT", `/api/people/${mia.id}/access`, { role: "member", canSend: true, rooms: [], agents: ["echo"] })).status).toBe(200);
+    const asMember = await call(mia, "GET", `/api/activity/${entry!.id}/detail`);
+    const bodies = await Promise.all([unknown, asMember].map(async (x) => [x.status, await x.text()]));
+    expect(bodies).toEqual([[404, '{"error":"not_found"}'], [404, '{"error":"not_found"}']]);
+    expect(bad.status).toBe(404);
+    expect((await fetch(`${srv.url}/api/activity/${entry!.id}/detail`)).status).toBe(401); // no session at all: the usual 401
+  });
+});

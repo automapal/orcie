@@ -1,4 +1,5 @@
 import type { ActivityEndReason, NoticeCode, ReminderView } from "@orcie/contract";
+import { scrubTokens } from "./scrub-tokens.js";
 import type { VaultEgress } from "./vault-egress.js";
 import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js";
 import { ProviderTurnError } from "../ports.js";
@@ -21,6 +22,9 @@ export const EXTERNAL_PROVIDER = "external";
 export const WAKE_LIMITS = { inARow: 3, perDay: 48, quietMs: 30 * 60_000 } as const;
 export const LOOP_LIMITS = { room: 12, "agent-pair": 10, "owner-dm": 25 } as const;
 const BATCH = 50;
+
+/** D77: tools whose output is never stored as detail, only a fixed marker. */
+const VAULT_DETAIL_WITHHELD: ReadonlySet<string> = new Set(["vault_get", "vault_list"]);
 
 export interface RouterDeps {
   /** D66: the code-host credential for git in this turn's container (domain/code-host.ts); absent, none is ever given. */
@@ -439,7 +443,15 @@ export function createRouter(d: RouterDeps): Router {
               }
               if (!takeAction()) throw new Error("the daily action limit was reached; this turn is cancelled");
               const id = startItem(n, a, undefined, argsHash);
-              try { const r = await handler(n, a, io); endItem(id, true); return r; } catch (e) { endItem(id, false); throw e; }
+              // D77: the owner's on-demand detail. Arguments are already vault-redacted (above); output is redacted the same way;
+              // both get the token scrubber. Vault tools never store output, only the fixed marker. Stored apart from the feed
+              // line, and never read by the journal, recall, read_room or the memory block.
+              const clean = (t: string) => scrubTokens(redactor.quiet(t));
+              const withheld = VAULT_DETAIL_WITHHELD.has(toolLabel(n));
+              try { d.activity?.detail?.(id, { input: clean(JSON.stringify(a) ?? "") }); if (withheld) d.activity?.detail?.(id, { withheld: true }); } catch { /* detail is best effort: never fails the call */ }
+              const keep = (out: unknown) => { if (withheld) return; try { d.activity?.detail?.(id, { output: clean(typeof out === "string" ? out : JSON.stringify(out) ?? "") }); } catch { /* best effort */ } };
+              try { const r = await handler(n, a, io); endItem(id, true); keep(r); return r; }
+              catch (e) { endItem(id, false); keep(e instanceof Error ? e.message : "error"); throw e; }
             },
           } : {}),
         });

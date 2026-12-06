@@ -1,5 +1,5 @@
 import type { Ask } from "./domain/requests.js";
-import type { NoticeCode, ActivityEndReason, ActivityEntry, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent, SearchHit } from "@orcie/contract";
+import type { NoticeCode, ActivityEndReason, ActivityEntry, ActivityDetailBody, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent, SearchHit } from "@orcie/contract";
 
 export interface NewMessage {
   readonly conversationId: string;
@@ -524,6 +524,13 @@ export interface ActivityLog {
   /** Ties every call of a turn to the reply that turn posted (its seq in the conversation). */
   attachReply(turnId: string, replySeq: number): void;
   page(q: { limit: number; before?: number; agentId?: string; conversationId?: string; replySeq?: number }): ActivityEntry[];
+  /**
+   * D77: stores one part of a call's detail. The text must already be redacted (vault values, token patterns); it is cut to
+   * ACTIVITY_DETAIL_MAX_BYTES here. `withheld` stores the fixed marker instead of any output (vault tools).
+   */
+  detail?(callId: string, part: { input: string } | { output: string } | { withheld: true }): void;
+  /** D77: a call's detail by feed entry id or live call id; undefined if unknown or pruned. */
+  getDetail?(id: string): ActivityDetailBody | undefined;
 }
 
 /**

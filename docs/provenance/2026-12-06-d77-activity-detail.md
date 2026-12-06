@@ -1,0 +1,7 @@
+- 2026-12-06, `automapal-backend-dev`: D77, owner-only tool-call detail on demand.
+  - `GET /api/activity/:id/detail` (`packages/contract/src/routes.ts`) takes a feed entry id or a live call id. Members and unknown ids get the same 404.
+  - `ActivityDetailBody`, `ACTIVITY_DETAIL_MAX_BYTES` and `ACTIVITY_DETAIL_WITHHELD` are in `packages/contract/src/reminders.ts`.
+  - An `activity_detail` table sits beside the feed in `packages/server/src/adapters/sqlite-activity.ts` and is pruned with it (30 days).
+  - Capture in `packages/server/src/domain/conversation-router.ts`: the vault redactor, then `domain/scrub-tokens.ts`, then a cap at 16 KB of UTF-8. `vault_get` and `vault_list` store only the withheld marker.
+  - Tests: `packages/server/test/activity-detail.test.ts`.
+  - Written from `docs/ARCHITECTURE.md` D77 and `docs/design/web-ui.md` §8.3. No legacy code.

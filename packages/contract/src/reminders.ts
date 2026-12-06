@@ -111,4 +111,33 @@ export interface ActivityEntry {
  */
 export interface ActivityListBody { readonly entries: readonly ActivityEntry[] }
 export const ACTIVITY_RETENTION_DAYS = 30;
+
+/**
+ * GET /api/activity/:id/detail, owner only (D77). `:id` is a feed entry's `id` or a live `activity` item's id. One tool call's input
+ * and output, fetched on demand and never sent on the stream. Both are redacted before they are stored (vault values and known
+ * token patterns), cut at ACTIVITY_DETAIL_MAX_BYTES of UTF-8 each, and kept as long as the feed (30 days). Plain text: the page
+ * shows it as text only, never markdown, links or HTML. `vault_get` and `vault_list` store no output: `withheld` is true and
+ * `output` is ACTIVITY_DETAIL_WITHHELD. A tool the provider runs itself (files, shell) has no detail: `input` and `output` are null.
+ * Anyone else, and an unknown id, get the same 404 {error: "not_found"}.
+ */
+export interface ActivityDetailBody {
+  readonly id: number;
+  readonly agentId: string;
+  readonly conversationId: string;
+  readonly tool: string;
+  readonly startedAt: string;
+  readonly endedAt?: string;
+  readonly ok?: boolean;
+  /** The call's arguments as JSON text, redacted; null when not recorded. */
+  readonly input: string | null;
+  readonly inputBytes: number;
+  readonly inputTruncated: boolean;
+  /** What the tool returned (or the refusal or error text), redacted; null while running or when not recorded. */
+  readonly output: string | null;
+  readonly outputBytes: number;
+  readonly outputTruncated: boolean;
+  readonly withheld: boolean;
+}
+export const ACTIVITY_DETAIL_MAX_BYTES = 16 * 1024;
+export const ACTIVITY_DETAIL_WITHHELD = "[withheld: vault output is never stored]";
 export const ACTIVITY_MAX_ROWS = 20_000;
