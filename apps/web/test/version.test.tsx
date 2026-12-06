@@ -15,6 +15,15 @@ describe("version", () => {
     for (const s of [{ version: "0.0.0", build: "dev" }, { version: "<b>1</b>" }, { version: 5 }, { version: "dev", build: "dev+<x>" }, {}, undefined]) expect(parseVersion(s as never)).toBeUndefined();
     expect(versionText({ version: "0.0.53", build: "0d41ba1" })).toBe("Orcie 0.0.53 (0d41ba1)");
   });
+  it("the top left shows the version beside the name, with the full build as its tooltip; none known, nothing", () => {
+    const { unmount } = render(<Sidebar conversations={[]} selectedId={undefined} onSelect={() => undefined} version={{ version: "0.0.78", build: "f46f4b7" }} />);
+    const v = screen.getByTestId("top-version");
+    expect(v.textContent).toBe("0.0.78");
+    expect(v.getAttribute("title")).toBe("Orcie 0.0.78 (f46f4b7)");
+    unmount();
+    render(<Sidebar conversations={[]} selectedId={undefined} onSelect={() => undefined} />);
+    expect(screen.queryByTestId("top-version")).toBeNull();
+  });
   it("the Account menu shows it at the bottom; with none known it shows nothing", () => {
     const { unmount } = render(<Sidebar conversations={[]} selectedId={undefined} onSelect={() => undefined} onSignOut={() => undefined} version={{ version: "0.0.53", build: "0d41ba1" }} />);
     fireEvent.click(screen.getByTestId("tools-more"));

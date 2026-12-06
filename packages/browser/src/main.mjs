@@ -12,6 +12,7 @@ import { createServer } from "node:http";
 import { createServer as netServer } from "node:net";
 export { publicAddress } from "./egress.mjs";
 import { upgrade } from "./ws-lite.mjs";
+import { FILL_FN } from "./fill.mjs";
 
 const DISPLAY = ":99", PROXY = 9223;
 /** The egress proxy container, the only thing this sidecar's network reaches (set by the server; host:port). */
@@ -306,6 +307,7 @@ async function command(c) {
       if (c.submit) for (const type of ["keyDown", "keyUp"]) await cdpCall("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, ...(type === "keyDown" ? { text: "\r" } : {}) }, sid);
       return { ok: true };
     }
+    case "fill": return fill(c);
     case "screenshot": return { png: (await run("import", ["-window", "root", "png:-"])).toString("base64") };
     case "restart":
       Object.assign(control, { holder: "agent", pending: false, reason: null, note: null }); settle();
@@ -313,6 +315,28 @@ async function command(c) {
     default: return { error: "unknown command" };
   }
 }
+// ---- vault_fill (D67): the server, never the model, puts a saved login into the open page ----
+// Runs in an isolated world over this process's own CDP session, so the page's scripts can't fake location, the form's submit
+// address or the value setter. The values are set with the native setter plus input/change events (no typing, so a page can't
+// move the focus to another frame mid-way). The origin is checked again in the same call that sets each value.
+
+async function fill(c) {
+  if (control.holder === "human") return { error: "owner_holds" };
+  const want = typeof c.origin === "string" ? c.origin : "";
+  if (!/^https?:\/\/[^/]+$/.test(want)) return { error: "bad_origin" };
+  const sid = await pageSessionId();
+  const { frameTree } = await cdpCall("Page.getFrameTree", {}, sid);
+  const frameId = frameTree?.frame?.id;
+  const url = frameTree?.frame?.url ?? "";
+  let origin = ""; try { origin = new URL(url).origin; } catch { /* no page */ }
+  if (origin !== want) return { error: "origin_mismatch" };
+  const { executionContextId } = await cdpCall("Page.createIsolatedWorld", { frameId, worldName: "orcie-fill" }, sid);
+  const r = await cdpCall("Runtime.callFunctionOn", { functionDeclaration: FILL_FN, executionContextId, returnByValue: true,
+    arguments: [{ value: want }, { value: String(c.account ?? "") }, { value: String(c.secret ?? "") }] }, sid);
+  const v = r?.result?.value;
+  return typeof v === "object" && v !== null ? (v.ok ? { filled: true, password: v.password === true, account: v.account === true } : { error: String(v.error ?? "failed") }) : { error: "failed" };
+}
+
 function startControl() {
   rmSync(CTL_SOCK, { force: true });
   const srv = netServer((sock) => {

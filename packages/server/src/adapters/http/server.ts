@@ -11,7 +11,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import type { AddressInfo } from "node:net";
-import { AUTONOMY_LEVELS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView } from "@orcie/contract";
+import { AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
 import { FakeProvider, type ScriptedReply } from "../fake-provider.js";
@@ -62,6 +62,8 @@ import { createVaultTools } from "../../domain/vault-tools.js";
 import { createVaultEgress } from "../../domain/vault-egress.js";
 import { VAULT_ENABLED } from "../../vault-flag.js";
 import { openSqliteReminders } from "../sqlite-reminders.js";
+import { openSqliteTasks } from "../sqlite-tasks.js";
+import { createTaskTools } from "../../domain/task-tools.js";
 import { openSqliteRequests } from "../sqlite-requests.js";
 import { answerMessage, parseAnswer, parseAsk, parseSnooze } from "../../domain/requests.js";
 import type { RequestTools } from "../../domain/agent-tools.js";
@@ -420,6 +422,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (d) deviceSignIns.set(pid, d);
   }
   const reminders = openSqliteReminders(opts.dataDir, workspaceId);
+  const tasks = openSqliteTasks(opts.dataDir, workspaceId);
   const requests = openSqliteRequests(opts.dataDir, workspaceId);
   const control = openSqliteControl(opts.dataDir, workspaceId);
   const external = openSqliteExternal(opts.dataDir, workspaceId);
@@ -546,6 +549,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const vaultTools = createVaultTools({ enabled: VAULT_ENABLED, vault: () => vault, audit, clock,
     serverDecides: (agentId) => { const p = store.agent(agentId)?.providerId; return p === "claude" || p === "fake"; },
     onGet: (ctx, held) => { if (ctx.turnKey) egress.hold(ctx.agentId, ctx.turnKey, held); },
+    // D67: only to the agent's own running sidecar, over docker exec stdin; nothing of it is logged.
+    ...(opts.containers ? { fill: (agentId: string, cmd: { cmd: "fill"; origin: string; account: string; secret: string }) => opts.containers!.browserControl(agentId, cmd, 15_000) } : {}),
   });
   // Requests for input and approvals (spec 05, G1). Every change is an owner-only `request` event with the open count; audit rows
   // carry ids, kind and agent, never title or body (05.6). Expiry and snooze wake-up run on the 5 s tick and before every read
@@ -633,7 +638,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     post: (agentId, cid, text, tainted, fileId) => router.post(agentId, cid, text, tainted, [fileId]),
   });
   const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring, reminders, browserHelp, requestTools, vaultTools,
-    agentPairResolver(store, EXTERNAL_PROVIDER), fileTools, (agentId, minutes) => router.stillWorking(agentId, minutes));
+    agentPairResolver(store, EXTERNAL_PROVIDER), fileTools, (agentId, minutes) => router.stillWorking(agentId, minutes),
+    createTaskTools({ tasks, clock, audit, autonomy: (a) => control.autonomy(a),
+      blocked: (a) => { const b = router.blocked(a); return control.paused() ? "everything is paused" : b === "paused" ? "you are paused" : b === "tokens" ? "your daily token limit is reached" : b === "actions" ? "your daily action limit is reached" : undefined; },
+      noteOwner: (a, text) => { const ag = store.agent(a); if (ag) store.append({ conversationId: ag.dmId, senderId: "system", senderName: "System", senderRole: "system", text }); } }));
   // An agent as the API shows it: its live status from the router and the time of its last reply.
   /** D58(d), D62: the agent's browser as the page shows it (contract AgentBrowserStatus). */
   const browserStatusOf = (a: AgentRow): AgentBrowserStatus | undefined => {
@@ -1771,6 +1779,37 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (before !== level) audit.record({ kind: "agent.autonomy", agentId: a.id, detail: `${before} -> ${level}` }, clock.now());
           return send(res, 200, agentView(a));
         }
+        case "GET /api/tasks": {
+          const u = new URL(req.url ?? "/", "http://x"), st = u.searchParams.get("state"), ag = u.searchParams.get("agentId");
+          const states = ["queued", "running", "done", "failed", "blocked"];
+          if (st !== null && !states.includes(st)) return send(res, 400, { error: "bad state" });
+          return send(res, 200, { tasks: tasks.list({ agentId: ag ?? undefined, state: (st ?? undefined) as any }) });
+        }
+        case "POST /api/tasks": {
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const b = body.value as Record<string, unknown> | null;
+          // Source, state, attempts, held and the rest are the server's: a body that names any of them is refused.
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !["agentId", "title", "text", "dueAt"].includes(k))) return send(res, 400, { error: "send {agentId, title, text, dueAt?}" });
+          const a = typeof b["agentId"] === "string" ? store.agents().find((x) => x.id === b["agentId"]) : undefined;
+          if (!a) return send(res, 404, { error: "not_found" });
+          if (typeof b["title"] !== "string" || !b["title"].trim() || b["title"].length > TASK_LIMITS.title || typeof b["text"] !== "string" || !b["text"].trim() || b["text"].length > TASK_LIMITS.text) return send(res, 400, { error: "title and text are required and within their limits" });
+          let due = clock.now();
+          if (b["dueAt"] !== undefined) { const ms = typeof b["dueAt"] === "string" ? Date.parse(b["dueAt"]) : NaN; if (!Number.isFinite(ms)) return send(res, 400, { error: "dueAt must be a UTC time" }); due = new Date(ms); }
+          const t = tasks.add({ agentId: a.id, source: "user", title: b["title"], text: b["text"], dueAt: due, held: false }, clock.now());
+          if (t === "limit") return send(res, 409, { error: "that agent already has too many open tasks", code: "limit" });
+          audit.record({ kind: "task.created", agentId: a.id, detail: `${t.id} source user` }, clock.now());
+          return send(res, 201, t);
+        }
+        case "POST /api/tasks/:id/cancel":
+        case "POST /api/tasks/:id/approve":
+        case "POST /api/tasks/:id/retry": {
+          const verb = key.endsWith("/cancel") ? "cancel" : key.endsWith("/approve") ? "approve" : "retry";
+          const t = verb === "cancel" ? tasks.cancel(id!, clock.now()) : verb === "approve" ? tasks.approve(id!, clock.now()) : tasks.retry(id!, clock.now());
+          if (!t) return notFound(res);
+          audit.record({ kind: `task.${verb}`, agentId: t.agentId, detail: t.id }, clock.now());
+          return send(res, 200, t);
+        }
         case "GET /api/agents/:id/limits": {
           const a = store.agents().find((x) => x.id === id);
           return a ? send(res, 200, limitsView(a)) : notFound(res);
@@ -2518,7 +2557,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       memory.close();
       delivery.close();
       audit.close();
-      reminders.close();
+      reminders.close(); tasks.close();
       requests.close();
       control.close();
       activity.close();

@@ -84,6 +84,12 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/promises", access: "owner" },
   /** Autonomy and Pause all (U8, spec 06). */
   { method: "PUT", pattern: "/api/agents/:id/autonomy", access: "owner" },
+  /** The task queue (spec 06.3, tasks.ts): owner only, 2FA session; a member gets the same 404 as an unknown route. */
+  { method: "GET", pattern: "/api/tasks", access: "owner" },
+  { method: "POST", pattern: "/api/tasks", access: "owner" },
+  { method: "POST", pattern: "/api/tasks/:id/cancel", access: "owner" },
+  { method: "POST", pattern: "/api/tasks/:id/approve", access: "owner" },
+  { method: "POST", pattern: "/api/tasks/:id/retry", access: "owner" },
   /** Per-agent CPU and memory after hire (D33). */
   { method: "PUT", pattern: "/api/agents/:id/resources", access: "owner" },
   { method: "GET", pattern: "/api/resources", access: "owner" },
