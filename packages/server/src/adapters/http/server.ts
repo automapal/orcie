@@ -43,7 +43,7 @@ import { checkResourceChange, hostView, type HostResources } from "../../domain/
 import { openSqliteExternal } from "../sqlite-external.js";
 import { openSqlitePeers } from "../sqlite-peers.js";
 import { loadPeerIdentity } from "../peer-identity.js";
-import { createCloudSignIn, pinnedCloudRoot, RELAY_URL, type CloudSignIn, type NameClaimRefusal } from "../cloud-client.js";
+import { createCloudSignIn, pinnedCloudRoot, RELAY_URL, type CloudSignIn, type DisconnectReason, type NameClaimRefusal } from "../cloud-client.js";
 import { openTunnel } from "@orcie/relay";
 import { openSqliteCloud } from "../sqlite-cloud.js";
 import { createInProcessCloud } from "../test-cloud.js";
@@ -199,7 +199,7 @@ export interface RunningServer {
   /** The public listener's loopback address (L2.5), when public mode is on: where the tunnel points. */
   readonly publicListenUrl?: string | undefined;
   /** Test login only: the in-process cloud's C1 names (hold claims, look a name up as the relay does, revoke). */
-  readonly testCloudNames?: { hold(on: boolean): void; failDelete(on: boolean): void; lookup(name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined; revoke(name: string): void };
+  readonly testCloudNames?: { hold(on: boolean): void; failDelete(on: boolean): void; oldCloud(on: boolean): void; lookup(name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined; revoke(name: string): void };
   readonly store: Store;
   /** Test seam: link tokens that are still pending. */
   pendingSignInLinks(): number;
@@ -1631,6 +1631,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           keyPrefix: peerKeyPrefix,
           ...(cloud?.instanceId() ? { instanceId: cloud.instanceId() } : {}),
           ...(cloudPending && cloudPending.until > clock.now().getTime() ? { approveUrl: cloudPending.approveUrl } : {}),
+          ...(cloudStore.pendingDelete() ? { disconnectPending: true, ...(c1DelReason ? { disconnectReason: c1DelReason } : {}) } : {}),
           ...c1View(),
         });
         case "DELETE /api/cloud": {
@@ -1653,7 +1654,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           }
           const result = await c1Deregister();             // 4. the signed delete; "pending" is retried in the background
           if (result === "pending") c1DeregisterLater();
-          return send(res, 200, { disconnected: true, cloud: result });
+          return send(res, 200, { disconnected: true, cloud: result, ...(result === "pending" && c1DelReason ? { reason: c1DelReason } : {}) });
         }
         case "POST /api/cloud/name": {
           // C1: claim (or change) this instance's name. The owner, past two-step sign-in, as for registering.
@@ -2961,14 +2962,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     c1Backoff = Math.min(c1Backoff * 2, 60_000);
   };
   /** Disconnect step 4: the signed delete for the instance id kept in `pendingDelete`. Cleared once the cloud says deleted or unknown. */
+  let c1DelReason: DisconnectReason | undefined;
   const c1Deregister = async (): Promise<"deleted" | "pending"> => {
     const id = cloudStore.pendingDelete();
     if (!id) return "deleted";
     if (!cloud) return "pending";
-    const r = await cloud.deregister(id).catch(() => "retry" as const);
-    if (r === "retry") return "pending";
+    const r = await cloud.deregister(id).catch(() => ({ result: "retry", reason: "cloud_unreachable" }) as const);
+    if (r.result === "retry") { c1DelReason = r.reason; return "pending"; }
+    c1DelReason = undefined;
     if (cloudStore.pendingDelete() === id) cloudStore.setPendingDelete(undefined);
-    audit.record({ kind: "cloud.disconnect_confirmed", detail: r }, clock.now());
+    audit.record({ kind: "cloud.disconnect_confirmed", detail: r.result }, clock.now());
     return "deleted";
   };
   let c1DelTimer: NodeJS.Timeout | undefined;

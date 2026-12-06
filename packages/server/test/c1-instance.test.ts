@@ -259,7 +259,7 @@ describe("Disconnect (DELETE /api/cloud)", () => {
     const o = await live();
     srv!.testCloudNames!.failDelete(true);
     const r = await disconnect(o);
-    expect([r.status, await r.json()]).toEqual([200, { disconnected: true, cloud: "pending" }]);
+    expect([r.status, await r.json()]).toEqual([200, { disconnected: true, cloud: "pending", reason: "cloud_unreachable" }]);
     await until(() => relay!.tunnels().length === 0);
     expect(await cloudState(o.cookie)).toMatchObject({ registered: false, tunnel: "off" });
     expect(openSqliteCloud(dir).pendingDelete()).toBe("inst_test");
@@ -270,6 +270,20 @@ describe("Disconnect (DELETE /api/cloud)", () => {
     srv!.testCloudNames!.failDelete(false);
     const reg2 = await fetch(`${srv!.url}/api/cloud/register`, { method: "POST", headers: o.h(), body: "{}" });
     expect(reg2.status).not.toBe(409);
+    expect(openSqliteCloud(dir).pendingDelete()).toBeUndefined();
+  });
+
+  it("an older cloud without the delete route (a plain 404) stays pending with the reason; Disconnect never says deleted", async () => {
+    const o = await live();
+    srv!.testCloudNames!.oldCloud(true);
+    const r = await disconnect(o);
+    expect([r.status, await r.json()]).toEqual([200, { disconnected: true, cloud: "pending", reason: "cloud_not_updated" }]);
+    expect(await cloudState(o.cookie)).toMatchObject({ registered: false, disconnectPending: true, disconnectReason: "cloud_not_updated" });
+    expect(openSqliteCloud(dir).pendingDelete()).toBe("inst_test");
+    expect(srv!.testCloudNames!.lookup("ann")).toBeDefined(); // the cloud still has it: nothing was deleted
+    srv!.testCloudNames!.oldCloud(false);
+    const reg = await fetch(`${srv!.url}/api/cloud/register`, { method: "POST", headers: o.h(), body: "{}" });
+    expect(reg.status).not.toBe(409); // the retry reaches the new cloud first, then Connect goes on
     expect(openSqliteCloud(dir).pendingDelete()).toBeUndefined();
   });
 

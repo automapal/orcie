@@ -305,24 +305,33 @@ describe("Disconnect: the instance's own signed delete", () => {
     expect(w.registry.instanceAny(i.id)).toBeUndefined();
   });
 
-  it("holds the name for 10 minutes after a delete: another key's claim is refused, the same key's succeeds (also after registering again), and everyone may after 10 minutes", () => {
+  it("holds the name for 30 days against other keys; the same key claims it at once (also after registering again)", () => {
     const w = world(); const i = w.enroll("o1"), j = w.enroll("o2");
     named(w, i, "alice");
     expect(del(w, i).status).toBe(200);
     expect(claim(w, j, "alice")).toMatchObject({ status: 409, body: { error: "name_held" } });
-    // The same key registers again (a new instance id) and claims its own name straight away.
+    clock.s += DISCONNECT_HOLD_S - 24 * 3600; // day 29
+    try { expect(claim(w, j, "alice")).toMatchObject({ status: 409, body: { error: "name_held" } }); } finally { clock.s = TEST_NOW; }
     const s = w.registry.start(i.x, "c");
     if (!s.ok) throw new Error("start");
     const a = w.registry.approve(s.requestId, "o1");
     if (!a.ok) throw new Error("approve");
-    const i2 = { ...i, id: a.instanceId };
-    expect(claim(w, i2, "alice").status).toBe(200);
-    // Past the 10 minutes another key may take a name that is still free (a fresh world: nobody re-claimed it).
+    expect(claim(w, { ...i, id: a.instanceId }, "alice").status).toBe(200);
+    // Day 31, in a fresh world: another key may have it.
     const w2 = world(); const k = w2.enroll("o1"), m = w2.enroll("o2");
     named(w2, k, "alice");
     expect(del(w2, k).status).toBe(200);
-    clock.s += DISCONNECT_HOLD_S + 1;
+    clock.s += DISCONNECT_HOLD_S + 24 * 3600;
     try { expect(claim(w2, m, "alice").status).toBe(200); } finally { clock.s = TEST_NOW; }
+  });
+
+  it("answers an instance it doesn't have with its own body (unknown_instance), unlike a bad signature for one it has", () => {
+    const w = world(); const i = w.enroll("o1");
+    expect(del(w, i).status).toBe(200);
+    expect(del(w, i)).toEqual({ status: 404, body: { error: "unknown_instance" } }); // already deleted
+    expect(del(w, { ...i, id: "no_such_instance_id" })).toEqual({ status: 404, body: { error: "unknown_instance" } });
+    const j = w.enroll("o2");
+    expect(del(w, j, {}, SIGN_CLAIM)).toEqual({ status: 404, body: { error: "not_found" } }); // exists, wrong signature: the bare 404
   });
 
   it("the same key can register again afterwards", () => {

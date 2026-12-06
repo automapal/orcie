@@ -15,8 +15,8 @@ export const SIGN_CLAIM = "orcie-c1-claim\n";
 export const SIGN_DELETE = "orcie-c1-delete\n";
 export const SIGN_LOOKUP = "orcie-c1-lookup\n";
 export const HOLD_S = 30 * 24 * 3600;
-/** After a Disconnect the name stays held this long, for the same key only (it can reconnect under its own name). */
-export const DISCONNECT_HOLD_S = 10 * 60;
+/** After a Disconnect the name is held like a rename's: 30 days against every other key; the same key can reconnect at once. */
+export const DISCONNECT_HOLD_S = HOLD_S;
 export const CLAIM_TTL_S = 10 * 60;
 export const SKEW_S = 30;
 /** Disconnect tolerates a Mac clock further off than a claim does, and is not replayable: the instance row is gone after it. */
@@ -212,6 +212,13 @@ export class Names {
    * closes any open tunnel on its next check). Anything unsigned, stale or for another key is the bare 404, and so is a repeat.
    */
   deleteInstance(raw: Buffer, sigHeader: unknown): Reply {
+    // An instance the cloud doesn't have (never registered, already deleted, revoked) gets its own answer, so the Mac can tell
+    // "nothing left to delete" from a cloud that doesn't know this route (a plain 404). Ids are random; this probes nothing useful.
+    let asked: unknown; try { asked = (JSON.parse(raw.toString("utf8")) as Record<string, unknown> | null)?.["instance_id"]; } catch { asked = undefined; }
+    if (typeof asked === "string" && INSTANCE_ID.test(asked)) {
+      const have = this.o.registry.instanceAny(asked);
+      if (!have || have.revoked) return reply(404, { error: "unknown_instance" });
+    }
     const s = this.signed(raw, sigHeader, SIGN_DELETE);
     if (!s) return NOT_FOUND;
     const f = this.fresh(s.instanceId, s.body, DELETE_SKEW_S);

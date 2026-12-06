@@ -62,7 +62,7 @@ export function createInProcessCloud(nowS: () => number) {
   const names = new Map<string, { name: string; revoked: boolean }>(); // by instance id
   const nameRequests = new Map<string, { instanceId: string; name: string }>();
   const nonces = new Set<string>();
-  const state = { holdNames: false, failDelete: false };
+  const state = { holdNames: false, failDelete: false, oldCloud: false };
   const base = "https://cloud.test.invalid";
   let list: string | undefined; // signed once: the same list again is accepted, a re-signed one of the same version is not
   const fetchFn = (async (url: string | URL, init?: RequestInit) => {
@@ -122,12 +122,14 @@ export function createInProcessCloud(nowS: () => number) {
     }
     // Disconnect: the same checks, over orcie-c1-delete\n; the instance and its name are gone, and every later call is a 404.
     if (u.pathname === "/api/v1/instances/delete" && init?.method === "POST") {
+      if (state.oldCloud) return Response.json({ error: "not_found" }, { status: 404 });
       const raw = String(init.body ?? "");
       let b: Record<string, unknown>; try { b = JSON.parse(raw) as Record<string, unknown>; } catch { return new Response("", { status: 404 }); }
       const id = typeof b["instance_id"] === "string" ? b["instance_id"] : "";
       const pk = instances.get(id);
+      if (!pk) return Response.json({ error: "unknown_instance" }, { status: 404 });
       const sig = new Headers(init.headers).get("orcie-instance-signature") ?? "";
-      if (!pk || typeof b["iat"] !== "number" || Math.abs(b["iat"] - nowS()) > 300 || typeof b["nonce"] !== "string" || nonces.has(b["nonce"])) return new Response("", { status: 404 });
+      if (typeof b["iat"] !== "number" || Math.abs(b["iat"] - nowS()) > 300 || typeof b["nonce"] !== "string" || nonces.has(b["nonce"])) return new Response("", { status: 404 });
       if (!verify(null, Buffer.from(`orcie-c1-delete\n${raw}`), createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: pk }, format: "jwk" }), Buffer.from(sig, "base64url"))) return new Response("", { status: 404 });
       nonces.add(b["nonce"]);
       if (state.failDelete) return new Response("", { status: 503 });
@@ -157,6 +159,8 @@ export function createInProcessCloud(nowS: () => number) {
       hold(on: boolean) { state.holdNames = on; },
       /** The cloud answers 503 to a signed delete (the instance and name stay), until turned off. */
       failDelete(on: boolean) { state.failDelete = on; },
+      /** The cloud has no delete route yet: a plain 404, as the VM answers before the cloud part is deployed. */
+      oldCloud(on: boolean) { state.oldCloud = on; },
       /** What the relay's lookup gets. */
       lookup(name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined {
         for (const [id, v] of names) if (v.name === name) return { instanceId: id, publicKey: instances.get(id)!, revoked: v.revoked };
