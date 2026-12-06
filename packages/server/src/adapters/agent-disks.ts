@@ -10,7 +10,7 @@
 // - its image is pinned by id (`sha256:...`, never pulled), and its only argument from outside is a validated id;
 // - only the server's start path calls it; there is no route for it.
 // Formatting, the copy from the old folder and the archive run in unprivileged containers (no network, no capabilities).
-import { closeSync, existsSync, ftruncateSync, mkdirSync, openSync, rmSync, statSync } from "node:fs";
+import { closeSync, existsSync, ftruncateSync, mkdirSync, openSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isValidId } from "@orcie/contract";
 import type { Exec } from "./docker-runtime.js";
@@ -109,6 +109,11 @@ export function createDisks(opts: {
       mkdirSync(s.dir, { recursive: true, mode: 0o700 });
       const name = fileName(s.agentId, s.kind), path = join(s.dir, name), bytes = s.gb * 1024 ** 3;
       const fresh = !existsSync(path);
+      // QA (30744ee): the copy from the old folder is owed until one has been checked. The mark is made before the image and
+      // removed only after the manifest matches, so a start that failed in between copies again next time. It lives beside
+      // disks/, never in it (disks/ holds only images, lead's rule); an image made before this mark existed is never copied over.
+      const pendingDir = `${s.dir}-pending`, pending = join(pendingDir, name);
+      if (fresh && s.migrateFrom && existsSync(s.migrateFrom)) { mkdirSync(pendingDir, { recursive: true, mode: 0o700 }); writeFileSync(pending, "", { mode: 0o600 }); }
       if (fresh) {
         // Sparse: only what is written takes space on the host. Formatted as the container's user, so its root folder is theirs.
         const fd = openSync(path, "wx", 0o600);
@@ -157,14 +162,16 @@ export function createDisks(opts: {
       if (vi.code !== 0 || vi.stdout.trim().split(" ")[0] !== dev) {
         await must(["volume", "create", "--driver", "local", "--label", opts.label, "--opt", "type=ext4", "--opt", "o=nosuid,nodev", "--opt", `device=${dev}`, vol], "creating the disk's volume");
       }
-      // Once, when the disk is new: the old folder's files, read-only, copied without following links, then checked by manifest.
-      if (fresh && s.migrateFrom && existsSync(s.migrateFrom)) {
+      // Once per disk (until one copy is checked): the old folder's files, read-only, copied without following links, then
+      // checked by manifest.
+      if (existsSync(pending) && s.migrateFrom && existsSync(s.migrateFrom)) {
         dirOk(s.migrateFrom);
         const mounts = [`type=bind,src=${s.migrateFrom},dst=/from,readonly`, `type=volume,src=${vol},dst=/to`];
         await must(plain(img, s.user, mounts, ["cp", "-a", "--no-dereference", "/from/.", "/to/"]), "copying the agent's files onto its disk");
         const manifest = async (d: string) => (await must(plain(img, s.user, mounts, // files by size, everything else by type only (folder sizes differ between filesystems)
           ["find", d, "-mindepth", "1", "-path", `${d}/lost+found`, "-prune", "-o", "-type", "f", "-printf", "f %s %P\\n", "-o", "-printf", "%y %P\\n"]), "checking the copy")).stdout.split("\n").filter(Boolean).sort().join("\n");
         if (await manifest("/from") !== await manifest("/to")) throw new Error("the copy onto the agent's disk did not match; the old folder is untouched");
+        rmSync(pending, { force: true });
         opts.onEvent?.({ kind: "disk.migrate", agentId: s.agentId });
       }
       return vol;

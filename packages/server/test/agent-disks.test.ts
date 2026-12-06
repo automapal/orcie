@@ -82,7 +82,7 @@ describe("disk limit wiring (scripted Docker)", () => {
   // QA: the copy runs only when the image file is new. If the first start fails after the file is made (the copy, or the
   // manifest check, or anything between), the next start sees an existing file, skips the copy, and the agent runs on an empty
   // disk while its files sit in the old folder. The fix must retry the copy until one has been checked and recorded.
-  it.fails("a migration that failed once is tried again on the next start, never skipped", async () => {
+  it("a migration that failed once is tried again on the next start, never skipped", async () => {
     const { mkdirSync, writeFileSync } = await import("node:fs");
     mkdirSync(join(root, "agents", "alice"), { recursive: true }); writeFileSync(join(root, "agents", "alice", "notes.txt"), "hello\n");
     const bad = engine();
