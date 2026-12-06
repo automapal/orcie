@@ -15,8 +15,9 @@ export function hueOf(name: string): number {
 
 /**
  * Up to two characters: the first letter of the first and last word ("automapal-orcie-lead" -> "AL",
- * "test-agent-2" -> "T2"); one word: its first letter and its last digit if it ends in one ("open1"
- * -> "O1"), else its first two letters ("ada" -> "Ad"); a short all-capitals name stays as it is ("HR").
+ * "test-agent-2" -> "T2"); one word: its first letter, plus its last digit if it ends in one ("open1" -> "O1",
+ * "echo" -> "E"); a short all-capitals name stays as it is ("HR"). One word gets one letter because "Ec" or
+ * "Ow" (for "Owner") read like typos.
  */
 export function initialsOf(name: string): string {
   const n = name.trim();
@@ -28,7 +29,7 @@ export function initialsOf(name: string): string {
   if (words.length > 1) return first + [...words[words.length - 1]!][0]!.toUpperCase();
   const w = [...words[0]!];
   const digit = /\p{N}$/u.test(words[0]!) && w.length > 1 ? w[w.length - 1]! : undefined;
-  return first + (digit ?? (w[1] ?? ""));
+  return first + (digit ?? "");
 }
 
 export function StatusDot({ status }: { status: UiStatus }) {
