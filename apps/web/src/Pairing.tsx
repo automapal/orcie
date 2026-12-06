@@ -4,26 +4,26 @@
 // and is forgotten when its panel closes. Every text shown for a refusal is written here; the server's words are never shown.
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
-import { decodePairingCode, PEER_LIMITS, type CodeStateView, type PeerView, type PendingCodeView } from "./contract";
+import { decodePairingCode, NAME_DOMAIN, parseRelayAddress, PEER_LIMITS, type CodeStateView, type PeerView, type PendingCodeView } from "./contract";
 import { QrCode } from "./QrCode";
 import { ago } from "./relativeTime";
 
-export const SPOILED_TEXT = "This code was used up by a failed pairing attempt from another device on your network. Make a new code, and check who can reach this machine.";
+export const SPOILED_TEXT = "This code was used up by a failed pairing attempt from another device. Make a new code, and check who can reach this machine.";
 
 /** Our own text for a pairing refusal. */
 export function pairingErrorText(e: unknown): string {
   if (e instanceof ApiError) {
     switch (e.code) {
-      case "bad_code": return "That isn't a pairing code this Orcie can use. Codes must point to a private-network or Tailscale address.";
+      case "bad_code": return "That isn't a pairing code this Orcie can use. Codes must point to a private-network or Tailscale address, or to an Orcie connected to the Automapal cloud.";
       case "code_expired": return "That code has expired. Ask for a new one.";
       case "code_spoiled": return "That code was used up by a failed pairing attempt. Ask for a new one, and check who can reach the other machine.";
       case "already_paired": return "You're already paired with that Orcie.";
       case "peer_refused": return "The other Orcie refused. The code may already have been used or cancelled.";
       case "peer_closed": return "The other Orcie stopped answering. Check that both computers' clocks are right, within 5 minutes of each other.";
-      case "peer_unreachable": return "Couldn't reach the other Orcie. Check that both machines are on the same private network or Tailscale, and that it's running.";
+      case "peer_unreachable": return "Couldn't reach the other Orcie. Check that it's running, and that both machines are on the same private network or Tailscale, or both connected to the Automapal cloud.";
       case "too_many": return "Too many attempts. Wait a minute and try again.";
       case "fingerprint_mismatch": return "The fingerprint no longer matches. Cut this pairing and start again.";
-      case "no_listener": return "This Orcie isn't listening for other Orcies. Check ORCIE_PEER_HOST and ORCIE_PEER_PORT, then restart it.";
+      case "no_listener": return "This Orcie can't take pairings yet. Connect it to the Automapal cloud in Settings, or set ORCIE_PEER_HOST and ORCIE_PEER_PORT and restart it.";
       case "2fa_required": return "Pairing needs two-step sign-in. Turn it on in Settings, then try again.";
       case "not_found": return "That pairing or code no longer exists.";
       default: break;
@@ -209,7 +209,15 @@ export function FingerprintPanel({ api, peer, onDone, onFail }: { api: Api; peer
 function statusLine(p: PeerView, now: number): string {
   if (p.state === "pending_confirm") return p.confirmedByMe ? "Waiting for the other owner to confirm" : "Fingerprint not checked yet";
   if (p.connected) return "Connected";
+  if (p.state === "active" && p.via === "tunnel") return p.lastSeenAt ? `This Orcie is offline · last seen ${ago(p.lastSeenAt, now)}` : "This Orcie is offline";
   return p.lastSeenAt ? `Last seen ${ago(p.lastSeenAt, now)}` : "Not connected yet";
+}
+
+/** How this side reaches the peer: through the Automapal cloud (with its cloud address when known) or directly. */
+export function routeLine(p: PeerView): string {
+  if (p.via !== "tunnel") return "Direct";
+  const name = parseRelayAddress(p.address);
+  return name ? `Through the Automapal cloud (${name}.${NAME_DOMAIN})` : "Through the Automapal cloud";
 }
 
 function PeerRow({ p, now, onCheck, onCut }: { p: PeerView; now: number; onCheck: () => void; onCut: () => Promise<void> }) {
@@ -220,7 +228,7 @@ function PeerRow({ p, now, onCheck, onCut }: { p: PeerView; now: number; onCheck
       <div className="pair-row-main">
         <b className="pair-name" data-testid="pair-row-name">{p.name}</b>
         <span className={`pair-status${p.state === "pending_confirm" ? " todo" : p.connected ? " on" : ""}`} data-testid="pair-row-status">{statusLine(p, now)}</span>
-        <span className="muted pair-meta">{p.via === "tunnel" ? "Through the cloud" : "Direct"} · <span className="pair-fp-small">{p.fingerprint}</span></span>
+        <span className="muted pair-meta"><span data-testid="pair-row-route">{routeLine(p)}</span> · <span className="pair-fp-small">{p.fingerprint}</span></span>
       </div>
       <div className="pair-row-actions">
         {p.state === "pending_confirm" && !p.confirmedByMe ? <button type="button" data-testid="pair-row-check" onClick={onCheck}>Check fingerprint</button> : null}
