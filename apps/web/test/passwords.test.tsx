@@ -386,6 +386,7 @@ describe("Passwords: code-host tokens (D66)", () => {
   });
   it("tells the owner the HR agent and outside agents can't have one, and that GitHub needs a token", () => {
     expect(vaultErrorText(new ApiError(400, "grant_not_eligible"))).toContain("HR agent");
+    expect(vaultErrorText(new ApiError(400, "token_scope"))).toContain("limited to one repository");
     expect(vaultErrorText(new ApiError(400, "not_a_token"))).toContain("not the account password");
   });
   it("a GitHub login password says git can't use it and points to a code-host token", async () => {
