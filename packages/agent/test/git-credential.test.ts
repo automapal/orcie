@@ -6,13 +6,19 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { existsSync } from "node:fs";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { withDecide, toolAllowed, type HookAccess, type TurnFn } from "../src/claude.js";
 import { credentialHost, parseCredentialInput } from "../src/git-credential.js";
 import { createAgentService } from "../src/service.js";
 
 const TOKEN = "t".repeat(32);
 const HELPER = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "git-credential.js");
+// The helper runs as the built file, the way git runs it in the container. Without a build the tests below would fail for no
+// real reason, so say so plainly. (A build older than the source fails them too: rebuild before chasing a bug.)
+beforeAll(() => {
+  if (!existsSync(HELPER)) throw new Error("packages/agent/dist/git-credential.js is missing: build packages/agent first (npm run build -w packages/agent)");
+});
 const SECRET = "github_pat_CanaryCodeHost0123456789";
 
 describe("git credential input", () => {
