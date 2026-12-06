@@ -527,6 +527,12 @@ export function createRouter(d: RouterDeps): Router {
       notice(conversationId, `${agent.name} could not answer: its model no longer exists. It now uses ${to}; send the message again.`);
       return;
     }
+    // D69: another turn of this agent got a password, and the container was cleared for it, this turn's CLI with it.
+    if (e instanceof ProviderTurnError && e.code === "stopped_vault") {
+      d.audit.record({ kind: "vault.turn_stopped", agentId: agent.id, conversationId, detail: "another turn signed in with a password" }, d.clock.now());
+      notice(conversationId, `${agent.name} stopped: another turn signed in with a password. Send the message again when it is done.`, undefined, true);
+      return;
+    }
     // One notice per failed turn (owner's open1: seven "hi", one notice): a failure is said again after each new message.
     // The provider's own text is not shown (it can quote the agent's text); only a reason we recognise, in our words.
     const why = failureReason(e);

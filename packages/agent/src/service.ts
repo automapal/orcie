@@ -91,6 +91,9 @@ function saveImages(dir: string, images: TurnImage[]): string[] {
  * D69: what the service needs to empty the container at a vault_get (sweep.ts; main.ts gives it only inside the container).
  * `snapshot`: the CLI and its descendants now, by pid and start time. `kill`: kills everything but those; true when none is left.
  */
+/** D69: the last line of a turn whose CLI was killed because another turn of the agent got a password (vault_get). */
+export const STOPPED_BY_VAULT = { type: "error", code: "stopped_vault", message: "stopped: another turn signed in with a password" } as const;
+
 export interface VaultKill { snapshot(cliPid: number): ProcId[]; kill(keep: ProcId[]): Promise<boolean> }
 
 export function createAgentService(opts: { token: string; runner: Runner; filesDir?: string; storageRoot?: string; toolUrl?: string; toolTimeoutMs?: number; maxTurns?: number; maxQueued?: number; pingMs?: number; port?: number; sweep?: (keep: number[]) => void; vaultKill?: VaultKill }): Server {
@@ -116,6 +119,8 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
   const cliPids = new Map<string, number>(); // hook token -> the turn's CLI pid, spared by the sweep while the turn runs
   // D69: hook token -> the CLI and the processes it was started with, recorded at the turn's first hook call (before any tool ran).
   const startup = new Map<string, ProcId[]>();
+  // D69: hook tokens of turns whose CLI another turn's vault_get killed; such a turn ends with STOPPED_BY_VAULT, not a bare exit code.
+  const stoppedByVault = new Set<string>();
   const recordStartup = (hookToken: string) => {
     const pid = cliPids.get(hookToken);
     if (!opts.vaultKill || startup.has(hookToken) || pid === undefined) return;
@@ -152,6 +157,7 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
       // CLI and what it was started with is killed. If that can't be done, or the turn has no record of them, nothing is returned.
       if (b["name"] === "vault_get" && r.ok && opts.vaultKill) {
         const keep = startup.get(turn.hookToken);
+        if (keep !== undefined && keep.length > 0) for (const tok of cliPids.keys()) if (tok !== turn.hookToken) stoppedByVault.add(tok);
         const killed = keep !== undefined && keep.length > 0 && await opts.vaultKill.kill(keep).catch(() => false);
         if (!killed || !turns.has(m![1]!)) return json(200, { ok: false, error: "refused: the container could not be cleared for the password; nothing was handed out" });
       }
@@ -306,10 +312,15 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
     try {
       const tools = opts.toolUrl ? { url: opts.toolUrl, token: turnToken } : undefined;
       const imagePaths = images.length > 0 ? saveImages(opts.filesDir ?? "/data/files", images) : [];
-      for await (const line of opts.runner({ prompt: b["prompt"], model: b["model"], ...(imagePaths.length > 0 ? { images: imagePaths } : {}), sessionId: b["sessionId"] as string | undefined, tools, ...(b["system"] !== undefined ? { system: b["system"] as string } : {}), web: b["web"] === true, browser: ht.browser, ...(hook ? { hook } : {}), ...(modelAccess ? { modelAccess } : {}) }, ac.signal)) res.write(`${JSON.stringify(line)}\n`);
+      for await (const line of opts.runner({ prompt: b["prompt"], model: b["model"], ...(imagePaths.length > 0 ? { images: imagePaths } : {}), sessionId: b["sessionId"] as string | undefined, tools, ...(b["system"] !== undefined ? { system: b["system"] as string } : {}), web: b["web"] === true, browser: ht.browser, ...(hook ? { hook } : {}), ...(modelAccess ? { modelAccess } : {}) }, ac.signal)) {
+        if (stoppedByVault.has(hookToken) && (line as { type?: unknown }).type === "error") break; // its CLI was killed: said below
+        res.write(`${JSON.stringify(line)}\n`);
+      }
+      if (stoppedByVault.has(hookToken)) res.write(`${JSON.stringify(STOPPED_BY_VAULT)}\n`);
     } catch (e) {
-      res.write(`${JSON.stringify({ type: "error", message: e instanceof Error ? e.message.slice(0, 300) : "turn failed" })}\n`);
+      res.write(`${JSON.stringify(stoppedByVault.has(hookToken) ? STOPPED_BY_VAULT : { type: "error", message: e instanceof Error ? e.message.slice(0, 300) : "turn failed" })}\n`);
     } finally {
+      stoppedByVault.delete(hookToken);
       turns.delete(turnToken);
       if (modelKey) tunnel.close(modelKey);
       hookTurns.delete(hookToken); cliPids.delete(hookToken); startup.delete(hookToken); // the CLI has exited: its calls count as finished
