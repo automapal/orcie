@@ -372,7 +372,12 @@ async function command(c) {
       return { ok: true };
     }
     case "fill": return fill(c);
-    case "screenshot": return { png: (await run("import", ["-window", "root", "png:-"])).toString("base64") };
+    case "screenshot": {
+      // A thumbnail (bundle ruling, 2026-12-06): only the server's three widths, as JPEG at quality 70; otherwise the full PNG.
+      const w = [320, 480, 960].includes(c.width) ? c.width : 0;
+      if (w) return { jpeg: (await run("import", ["-window", "root", "-resize", `${w}x`, "-quality", "70", "jpeg:-"])).toString("base64") };
+      return { png: (await run("import", ["-window", "root", "png:-"])).toString("base64") };
+    }
     case "restart":
       Object.assign(control, { holder: "agent", pending: false, reason: null, note: null }); settle();
       procs.get("chromium")?.kill("SIGTERM"); return { restarted: true };

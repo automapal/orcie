@@ -12,8 +12,9 @@ let dir = ""; let srv: RunningServer | undefined;
 afterEach(async () => { await srv?.stop(); srv = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); });
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("rest")]);
+const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70]);
 function sidecar() {
-  const s = { holder: "agent", pending: false, reason: null as string | null, note: null as string | null, typed: [] as unknown[], up: true, calls: [] as string[],
+  const s = { holder: "agent", pending: false, reason: null as string | null, note: null as string | null, typed: [] as unknown[], up: true, calls: [] as string[], widths: [] as number[],
     title: "Bank \u202eevil\u0007 login", host: "Example.COM" };
   const answer = (c: Record<string, unknown>): Record<string, unknown> | undefined => {
     s.calls.push(String(c["cmd"]));
@@ -25,7 +26,7 @@ function sidecar() {
       case "release": s.holder = "agent"; s.note = (c["note"] as string) ?? null; return control;
       case "restart": s.holder = "agent"; return { restarted: true };
       case "type": if (s.holder !== "human") return { error: "take control first" }; s.typed.push(c); return { ok: true };
-      case "screenshot": return { png: PNG.toString("base64") };
+      case "screenshot": if (c["width"] !== undefined) { s.widths.push(c["width"] as number); return { jpeg: JPG.toString("base64") }; } return { png: PNG.toString("base64") };
     }
     return { error: "unknown command" };
   };
@@ -79,6 +80,18 @@ describe("browser routes (B3)", () => {
     const shot = await call("GET", "/api/agents/cy/browser/screenshot");
     expect([shot.status, shot.headers.get("content-type"), shot.headers.get("cache-control")]).toEqual([200, "image/png", "no-store"]);
     expect(Buffer.from(await shot.arrayBuffer()).equals(PNG)).toBe(true);
+    // Thumbnails (bundle ruling): only w=320, 480 or 960, as JPEG; one capture per width within the cache window.
+    for (const w of ["100", "481", "abc", "0960", ""]) {
+      const bad = await call("GET", `/api/agents/cy/browser/screenshot?w=${w}`);
+      expect([bad.status, (await bad.json() as { code: string }).code], w).toEqual([400, "bad_width"]);
+    }
+    expect(sc.s.widths).toEqual([]);
+    const th = await call("GET", "/api/agents/cy/browser/screenshot?w=480&n=1");
+    expect([th.status, th.headers.get("content-type"), th.headers.get("cache-control")]).toEqual([200, "image/jpeg", "no-store"]);
+    expect(Buffer.from(await th.arrayBuffer()).equals(JPG)).toBe(true);
+    expect((await call("GET", "/api/agents/cy/browser/screenshot?w=480&n=2")).status).toBe(200);
+    expect((await call("GET", "/api/agents/cy/browser/screenshot?w=960&n=2")).status).toBe(200);
+    expect(sc.s.widths).toEqual([480, 960]);
     sc.s.up = false;
     const d = await call("GET", "/api/agents/cy/browser");
     expect([d.status, (await d.json() as { code: string }).code]).toEqual([503, "browser_down"]);

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { RfbInputGate } from "../src/browser/rfb-gate";
-import { GatedChannel, LIVE_CONNECT_MS, LIVE_FIRST_FRAME_MS, startLive, type LiveStatus, type RfbCtor, type SocketLike } from "../src/browser/live";
+import { GatedChannel, LIGHT_STREAM, LIVE_CONNECT_MS, LIVE_FIRST_FRAME_MS, startLive, type LiveStatus, type RfbCtor, type SocketLike } from "../src/browser/live";
 import { normalizeBrowserState } from "../src/browser/state";
 import { applyEvent, initialState } from "../src/stream-state";
 
@@ -65,11 +65,11 @@ describe("GatedChannel (B3)", () => {
   });
 });
 
-function harness() {
+function harness(light = false) {
   const timers: Array<{ fn: () => void; ms: number; on: boolean }> = [];
   const listeners: Record<string, (e: Event & { detail?: { clean?: boolean } }) => void> = {};
   let channel: GatedChannel | undefined; let ws: FakeSocket | undefined;
-  const rfb = { viewOnly: true, scaleViewport: false, background: "", focusOnClick: false, disconnect: vi.fn(), addEventListener: (t: string, fn: (e: Event) => void) => { listeners[t] = fn; } };
+  const rfb = { viewOnly: true, scaleViewport: false, background: "", focusOnClick: false, qualityLevel: 6, compressionLevel: 2, disconnect: vi.fn(), addEventListener: (t: string, fn: (e: Event) => void) => { listeners[t] = fn; } };
   const Rfb = vi.fn(function (this: unknown, _t: HTMLElement, c: GatedChannel) { channel = c; return rfb; }) as unknown as RfbCtor;
   const statuses: LiveStatus[] = [];
   const h = startLive(document.createElement("div"), "/api/agents/a_1/browser/live", false, (s) => statuses.push(s), {
@@ -77,13 +77,20 @@ function harness() {
     openSocket: () => (ws = new FakeSocket()),
     setTimer: (fn, ms) => { const t = { fn, ms, on: true }; timers.push(t); return t; },
     clearTimer: (t) => { (t as { on: boolean }).on = false; },
-  });
+  }, light);
   const fire = (ms: number) => { for (const t of timers.filter((x) => x.on && x.ms === ms)) { t.on = false; t.fn(); } };
   const flush = () => new Promise((r) => setTimeout(r, 0));
   return { h, rfb, listeners, statuses, fire, flush, get channel() { return channel!; }, get ws() { return ws!; } };
 }
 
 describe("startLive (B3, timeouts from legacy/import @ 6e5c523 web/app.js)", () => {
+  it("on the public address asks for the lighter stream; locally keeps noVNC's defaults", async () => {
+    const pub = harness(true); await pub.flush();
+    expect(pub.rfb.qualityLevel).toBe(LIGHT_STREAM.qualityLevel); expect(pub.rfb.compressionLevel).toBe(LIGHT_STREAM.compressionLevel);
+    expect(LIGHT_STREAM).toEqual({ qualityLevel: 3, compressionLevel: 6 });
+    const local = harness(); await local.flush();
+    expect(local.rfb.qualityLevel).toBe(6); expect(local.rfb.compressionLevel).toBe(2);
+  });
   it("no answer in 10 s falls back to screenshots", async () => {
     const x = harness(); await x.flush();
     expect(x.rfb.viewOnly).toBe(true);

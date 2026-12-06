@@ -14,6 +14,8 @@
 // POST /api/agents/:id/browser/restart  {}    -> BrowserView. Restarts Chromium (the profile stays); control returns to the agent.
 // GET  /api/agents/:id/browser/screenshot     -> image/png, `cache-control: no-store`. The fallback when the live view fails;
 //                                                the page polls it every BROWSER_LIMITS.screenshotEveryMs.
+//                                                `?w=320|480|960`: a JPEG (quality 70) that wide instead, kept 2 s per agent and
+//                                                width on the server; any other w is 400 `bad_width`. No w: the full PNG.
 // GET  /api/agents/:id/browser/live           -> WebSocket (same origin; the server checks the session cookie and Origin),
 //                                                subprotocol "binary". Raw RFB (VNC) both ways, relayed by the server over
 //                                                `docker exec`; no port is published and VNC has no password of its own.

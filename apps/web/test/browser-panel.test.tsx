@@ -127,6 +127,8 @@ describe("BrowserPanel (B3)", () => {
 describe("browser routes in the api client (B3)", () => {
   it("screenshot and live paths are same-origin, with a checked id", () => {
     expect(Api.browserScreenshotPath("a_1", 3)).toBe("/api/agents/a_1/browser/screenshot?n=3");
+    expect(Api.browserScreenshotPath("a_1", 3, 480)).toBe("/api/agents/a_1/browser/screenshot?n=3&w=480");
+    expect([Api.thumbWidth(300), Api.thumbWidth(320), Api.thumbWidth(400), Api.thumbWidth(400, 2), Api.thumbWidth(2000), Api.thumbWidth(0)]).toEqual([320, 320, 480, 960, 960, 320]);
     expect(Api.browserLivePath("a_1")).toBe("/api/agents/a_1/browser/live");
     expect(() => Api.browserLivePath("../x")).toThrow();
   });

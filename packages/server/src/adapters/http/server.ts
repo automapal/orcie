@@ -3,7 +3,7 @@ import { createBrowserOffNotice } from "../../domain/browser-off.js";
 import { createBrowserSidecars } from "../../domain/browser-sidecars.js";
 import { BROWSER_AVAILABLE } from "../../browser-flag.js";
 import type { Duplex } from "node:stream";
-import { browserStateOf, createBrowserHelp, screenshotOf } from "../../domain/browser-state.js";
+import { browserStateOf, createBrowserHelp, screenshotOf, thumbnailOf, thumbWidthOf } from "../../domain/browser-state.js";
 import { execFile } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { keepAlive } from "./keep-alive.js";
@@ -866,6 +866,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     })().catch((e: unknown) => { console.error("browser state check failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => { browserPolling = false; });
   }, 2000);
   browserPoll.unref();
+  const THUMB_CACHE_MS = 2_000;
+  const thumbCache = new Map<string, { at: number; jpg: Buffer }>();
   const webRoot = opts.webDir && existsSync(opts.webDir) ? realpathSync(opts.webDir) : undefined;
 
   const baseHeaders = (res: ServerResponse) => {
@@ -1662,6 +1664,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             personState: me.state,
             // Route groups served here. The page calls one only when its flag is on (no 501s at start-up).
             features: { requests: true, files: true, browser: browserAvailable && !!opts.containers, vault: VAULT_ENABLED }, // the same pair the browser routes check
+            // The page asks for a lighter live browser stream here (bundle ruling, 2026-12-06).
+            ...(isPub(req) ? { publicAddress: true } : {}),
           };
           return send(res, 200, body);
         }
@@ -2365,6 +2369,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           switch (key) {
             case "GET /api/agents/:id/browser": { const v = await viewNow(); return v ? send(res, 200, v) : down(); }
             case "GET /api/agents/:id/browser/screenshot": {
+              // ?w=320|480|960: a JPEG thumbnail, kept THUMB_CACHE_MS per agent and width so several viewers cost one capture.
+              const w = thumbWidthOf(url.searchParams.get("w"));
+              if (w === "bad") return send(res, 400, { error: "w must be 320, 480 or 960", code: "bad_width" });
+              if (w) {
+                const ck = `${a.id}:${w}`, now = clock.now().getTime(), hit = thumbCache.get(ck);
+                const jpg = hit && now - hit.at < THUMB_CACHE_MS ? hit.jpg : thumbnailOf(await ctl({ cmd: "screenshot", width: w }));
+                if (!jpg) return down();
+                if (hit?.jpg !== jpg) { thumbCache.delete(ck); thumbCache.set(ck, { at: now, jpg }); while (thumbCache.size > 64) thumbCache.delete(thumbCache.keys().next().value!); }
+                res.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": jpg.length, "Cache-Control": "no-store" });
+                return res.end(jpg);
+              }
               const png = screenshotOf(await ctl({ cmd: "screenshot" }));
               if (!png) return down();
               res.writeHead(200, { "Content-Type": "image/png", "Content-Length": png.length, "Cache-Control": "no-store" });

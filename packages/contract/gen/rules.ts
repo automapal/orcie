@@ -561,6 +561,9 @@ export const RULES = {
     "features": {
       "kind": "message",
       "message": "orcie.v1.SessionFeatures"
+    },
+    "publicAddress": {
+      "kind": "bool"
     }
   },
   "orcie.v1.SessionFeatures": {

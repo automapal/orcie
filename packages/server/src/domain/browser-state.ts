@@ -50,6 +50,22 @@ export function screenshotOf(raw: unknown): Buffer | undefined {
   return buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? buf : undefined;
 }
 
+/** Widths a browser thumbnail may have (bundle ruling): anything else is refused, so a caller can't ask for any size. */
+export const THUMB_WIDTHS = [320, 480, 960] as const;
+export type ThumbWidth = (typeof THUMB_WIDTHS)[number];
+export const thumbWidthOf = (v: string | null): ThumbWidth | undefined | "bad" => {
+  if (v === null) return undefined;
+  const n = /^[0-9]{3}$/.test(v) ? Number(v) : NaN;
+  return (THUMB_WIDTHS as readonly number[]).includes(n) ? (n as ThumbWidth) : "bad";
+};
+/** The sidecar's JPEG thumbnail, checked like the PNG: base64, bounded, and a JPEG start. */
+export function thumbnailOf(raw: unknown): Buffer | undefined {
+  const b64 = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>)["jpeg"] : undefined;
+  if (typeof b64 !== "string" || b64.length > 8_000_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) return undefined;
+  const buf = Buffer.from(b64, "base64");
+  return buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff ? buf : undefined;
+}
+
 /**
  * B4: request_browser_help. Refused in a tainted turn (GATED, before this runs) and for an agent without its browser. The first
  * call marks help pending in the sidecar and tells the owner in the turn's conversation; every call then waits up to
