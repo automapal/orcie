@@ -3,8 +3,10 @@ import { createPublicKey, verify, type KeyObject } from "node:crypto";
 import { isIP } from "node:net";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { KeyStore } from "./keystore.js";
+import type { GoogleClient } from "./google.js";
 import type { NameStore } from "./names.js";
 import type { Registry } from "./registry.js";
+import { createWeb } from "./web.js";
 
 export interface CloudServerOptions {
   readonly store: KeyStore;
@@ -20,7 +22,17 @@ export interface CloudServerOptions {
   readonly names?: NameStore;
   /** The relay's public key, pinned in config (never fetched): only it may look names up. */
   readonly relayKey?: KeyObject;
+  /** C0's Google step. With the registry and `subSecret`, it turns on /signin, /approve, Google's callback and the exchange. */
+  readonly google?: GoogleClient;
+  /** The cloud-only secret the per-instance `sub` is keyed with (32 bytes or more). */
+  readonly subSecret?: Buffer;
+  /** The domain instance names live under. Default orcie.automapal.com. */
+  readonly nameDomain?: string;
+  /** Requests per client address per minute on the browser pages (/signin, /approve, Google's callback): each costs a Google round trip. */
+  readonly pagesPerMinute?: number;
 }
+
+const PAGES = new Set(["/signin", "/approve", "/auth/google/callback"]);
 
 export const LABEL_CLAIM = "orcie-c1-claim\n";
 export const LABEL_LOOKUP = "orcie-c1-lookup\n";
@@ -67,6 +79,7 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
   const nowMs = o.nowMs ?? Date.now;
   const limit = limiter(o.ratePerMinute ?? 60, nowMs);
   const limitUpload = limiter(o.uploadsPerMinute ?? 10, nowMs);
+  const limitPages = limiter(o.pagesPerMinute ?? 20, nowMs);
   let bytesOut = 0;
 
   const send = (res: ServerResponse, status: number, body: string, type = "application/json", extra: Record<string, string> = {}): void => {
@@ -147,6 +160,10 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
     return nf();
   };
 
+  const web = o.google && o.registry && o.subSecret && o.subSecret.length >= 32
+    ? createWeb({ google: o.google, registry: o.registry, store: o.store, ...(o.names ? { names: o.names } : {}), origin: (o.publicOrigin ?? "https://orcie.automapal.com").replace(/\/+$/, ""), nameDomain: o.nameDomain ?? "orcie.automapal.com", subSecret: o.subSecret, nowMs }, { send, json, readBody })
+    : undefined;
+
   const readJson = async (req: IncomingMessage, res: ServerResponse): Promise<unknown> => {
     const raw = await readBody(req, 4096);
     if (!raw) { json(res, 413, { error: "too_large" }, { connection: "close" }); return undefined; }
@@ -160,7 +177,7 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
       const m = req.method ?? "GET";
       // The relay's lookups come from one address for every name; they are signed, so they skip the per-address limit.
       const relayLookup = m === "GET" && path.startsWith("/api/v1/names/") && req.headers["orcie-relay-signature"] !== undefined;
-      const wait = relayLookup ? 0 : (path === "/api/v1/keys/lists" && m === "PUT" ? limitUpload : limit)(clientAddress(req));
+      const wait = relayLookup ? 0 : (path === "/api/v1/keys/lists" && m === "PUT" ? limitUpload : PAGES.has(path) ? limitPages : limit)(clientAddress(req));
       if (wait > 0) return json(res, 429, { error: "rate_limited" }, { "retry-after": String(wait) });
       const nowS = Math.floor(nowMs() / 1000);
 
@@ -184,8 +201,9 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
         const r = o.store.importRun(body);
         return r.ok ? json(res, 200, { lists: r.lists, keys: r.keys }) : json(res, r.code === "version_not_higher" || r.code === "key_conflict" ? 409 : 400, { error: r.code });
       }
-      // /approve (registration and purpose=name) needs the owner signed in to their cloud account, C0's Google step. Until it
-      // exists there is no page: 404, so nothing can be approved and no name taken without its owner.
+      // C0's pages and the exchange. Without the Google client they don't exist (404), so nothing can be approved and no name
+      // taken without its owner signing in.
+      if (web && await web.handle(req, res, url, m)) return;
       if (o.names && (path === "/api/v1/names" || path.startsWith("/api/v1/names/"))) return names(req, res, path, m, nowS);
       if (o.registry && path === "/api/v1/instances") {
         if (m !== "POST") return json(res, 405, { error: "method" });

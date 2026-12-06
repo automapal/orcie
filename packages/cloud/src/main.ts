@@ -1,8 +1,10 @@
 // Entry point. `node dist/main.js` starts the cloud; `node dist/main.js init-wrapping-key <path>` makes the wrapping key and
 // prints only its public half and id (the owner puts them in the Mac's cloud-root config). Real Google is required: there is no
 // environment switch for a fake.
+import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { ConfigError, loadConfig } from "./config.js";
+import { createGoogleClient } from "./google.js";
+import { checkSecretFile, ConfigError, loadConfig } from "./config.js";
 import { KeyStore } from "./keystore.js";
 import { NameStore } from "./names.js";
 import { Registry } from "./registry.js";
@@ -15,13 +17,30 @@ export function initWrappingKey(path: string): { id: string; publicKey: string }
   return { id: k.id, publicKey: k.publicRaw };
 }
 
+/**
+ * The cloud-only secret each instance's `sub` is keyed with: made once in the data directory (mode 600) and kept. Losing it
+ * changes every person's `sub` at every instance, so it is never replaced if present.
+ */
+export function subSecret(dataDir: string): Buffer {
+  const path = `${dataDir}/sub-secret`;
+  try { writeFileSync(path, randomBytes(32).toString("base64url"), { flag: "wx", mode: 0o600 }); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; }
+  checkSecretFile(path);
+  const s = Buffer.from(readFileSync(path, "utf8").trim(), "base64url");
+  if (s.length < 32) throw new ConfigError("secret_invalid", path);
+  return s;
+}
+
 export function start(env: NodeJS.ProcessEnv): { close(): void } {
   const cfg = loadConfig(env);
   const store = new KeyStore({ dbPath: `${cfg.dataDir}/cloud.db`, wrappingPrivatePem: readFileSync(cfg.wrappingKeyPath, "utf8"), root: cfg.root });
   const registry = new Registry({ dbPath: `${cfg.dataDir}/cloud.db` });
   // C1 names take each instance's key and owner from the C0 registry (a revoked instance has none).
   const names = new NameStore({ dbPath: `${cfg.dataDir}/names.db`, instances: (id) => registry.instance(id) });
-  const { server } = createCloudServer({ store, registry, names, ...(cfg.relayPublic ? { relayKey: cfg.relayPublic } : {}) });
+  // The Google client secret is read once into memory and only ever sent to Google's token endpoint.
+  const googleSecret = readFileSync(cfg.googleClientSecretPath, "utf8").trim();
+  if (!googleSecret) throw new ConfigError("google_not_configured");
+  const google = createGoogleClient({ clientId: cfg.googleClientId, clientSecret: () => googleSecret });
+  const { server } = createCloudServer({ store, registry, names, google, subSecret: subSecret(cfg.dataDir), publicOrigin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.relayPublic ? { relayKey: cfg.relayPublic } : {}) });
   server.listen(cfg.port, cfg.host);
   return { close: () => { server.close(); store.close(); registry.close(); names.close(); } };
 }

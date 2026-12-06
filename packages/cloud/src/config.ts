@@ -52,6 +52,10 @@ export interface CloudConfig {
   readonly googleClientSecretPath: string;
   /** C1: the relay's public key (raw, base64url), pinned here; without it no lookup is answered. */
   readonly relayPublic?: KeyObject;
+  /** The cloud's public origin (links it hands out, Google's redirect address). Default https://orcie.automapal.com. */
+  readonly publicOrigin: string;
+  /** The domain instance names live under. Default orcie.automapal.com. */
+  readonly nameDomain: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv): CloudConfig {
@@ -70,5 +74,11 @@ export function loadConfig(env: NodeJS.ProcessEnv): CloudConfig {
   const port = Number(env["ORCIE_CLOUD_PORT"] ?? 8443);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ConfigError("config_invalid", "ORCIE_CLOUD_PORT");
   const relayX = env["ORCIE_CLOUD_RELAY_PUBLIC"] ?? (env["ORCIE_CLOUD_RELAY_PUBLIC_FILE"] ? readFileSync(env["ORCIE_CLOUD_RELAY_PUBLIC_FILE"], "utf8").trim() : undefined);
-  return { ...(relayX ? { relayPublic: ed25519Public(relayX) } : {}), dataDir, wrappingKeyPath, root: ed25519Public(rootX), host: env["ORCIE_CLOUD_HOST"] ?? "127.0.0.1", port, googleClientId, googleClientSecretPath: resolve(googleClientSecretPath) };
+  const publicOrigin = env["ORCIE_CLOUD_PUBLIC_ORIGIN"] ?? "https://orcie.automapal.com";
+  let po: URL;
+  try { po = new URL(publicOrigin); } catch { throw new ConfigError("config_invalid", "ORCIE_CLOUD_PUBLIC_ORIGIN"); }
+  if (po.protocol !== "https:" || po.origin !== publicOrigin) throw new ConfigError("config_invalid", "ORCIE_CLOUD_PUBLIC_ORIGIN");
+  const nameDomain = env["ORCIE_CLOUD_NAME_DOMAIN"] ?? "orcie.automapal.com";
+  if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/.test(nameDomain)) throw new ConfigError("config_invalid", "ORCIE_CLOUD_NAME_DOMAIN");
+  return { publicOrigin, nameDomain, ...(relayX ? { relayPublic: ed25519Public(relayX) } : {}), dataDir, wrappingKeyPath, root: ed25519Public(rootX), host: env["ORCIE_CLOUD_HOST"] ?? "127.0.0.1", port, googleClientId, googleClientSecretPath: resolve(googleClientSecretPath) };
 }
