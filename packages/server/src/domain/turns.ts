@@ -4,7 +4,7 @@ import { flatten, neutralize, normalizeText } from "./memory-block.js";
 export const NO_REPLY = "NO_REPLY";
 const ACK_PHRASES = ["ok", "okay", "thanks", "thank you", "got it", "noted", "will do", "sounds good", "agreed"];
 
-export interface Delivered { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly text: string; readonly files?: ReadonlyArray<{ readonly id: string; readonly name: string; readonly size: number; readonly contentType?: string }> }
+export interface Delivered { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly text: string; readonly parentSeq?: number; readonly files?: ReadonlyArray<{ readonly id: string; readonly name: string; readonly size: number; readonly contentType?: string }> }
 
 const RESERVED = ["user", "owner", "system", "platform", "you", "me", "everyone", "here"];
 const nameKey = (n: string) => n.toLowerCase().replace(/[\s_-]+/g, " ").trim();
@@ -29,14 +29,15 @@ export function messageLine(m: Delivered): string {
     if (!FILE_ID_PATTERN.test(f.id)) continue;
     lines.push(`[file ${f.id}: ${neutralize(flatten(normalizeText(f.name))).slice(0, 120) || "file"}, ${sizeText(f.size)}]`);
   }
-  return `#${m.seq} ${who}: ${lines.join("\n    | ")}`;
+  const where = m.parentSeq !== undefined && Number.isSafeInteger(m.parentSeq) ? ` (in the thread on #${m.parentSeq})` : "";
+  return `#${m.seq} ${who}${where}: ${lines.join("\n    | ")}`;
 }
 
 const sizeText = (n: number) => (n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${Math.max(0, Math.round(n))} bytes`);
 
 /** The platform's note at the top of every turn: why the agent was woken and where its answer goes (spec 01.3). */
 /** `retry` (G4): the server's retry line, built by retryLine() from quoted data, placed first so the agent reads it before anything. */
-export function wakeNote(input: { agentName: string; conversationTitle: string; kind: "owner-dm" | "room" | "agent-pair"; asked: boolean; retry?: string }): string {
+export function wakeNote(input: { agentName: string; conversationTitle: string; kind: "owner-dm" | "room" | "agent-pair"; asked: boolean; retry?: string; thread?: number }): string {
   const where = input.kind === "room" ? `the room "${neutralize(flatten(input.conversationTitle)).slice(0, 80)}"` : input.kind === "owner-dm" ? "your direct message with the owner" : "your chat with another agent";
   const why = input.asked
     ? `You were asked something in ${where}. Your reply is posted there.`
@@ -45,7 +46,9 @@ export function wakeNote(input: { agentName: string; conversationTitle: string; 
   const pair = input.kind === "agent-pair" ? " The owner does not read this chat as you work: to tell them something, use send_message with to \"owner\". Don't reply only to thank or say goodbye." : "";
   // Wake rule (Test Room bug): agents named another agent without @ and the chain stopped after one message each.
   const wake = input.kind === "owner-dm" ? "" : " To get another agent to answer, write @name (or begin with \"name,\"); a name without @ does not wake them. A reply to an agent that asked you wakes it.";
-  const note = `[platform note for ${neutralize(flatten(input.agentName)).slice(0, 60)}] ${why}${wake}${pair}`;
+  // Owner's thread report: the last message is a reply in a thread, so the answer goes into that thread, not the main chat.
+  const thread = input.thread !== undefined && Number.isSafeInteger(input.thread) ? ` The last message is a reply in the thread on #${input.thread}, so your reply is posted in that thread.` : "";
+  const note = `[platform note for ${neutralize(flatten(input.agentName)).slice(0, 60)}] ${why}${thread}${wake}${pair}`;
   return input.retry ? `${input.retry}\n\n${note}` : note;
 }
 
