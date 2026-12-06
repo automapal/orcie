@@ -595,6 +595,19 @@ describe("thread replies in a room wake only the people involved", () => {
     await router.idle();
     expect(who()).toEqual([ada.id]);
   });
+  it("a thread under a system notice: the first reply's @names are not 'the root addressed' on later replies", async () => {
+    const w = world(); script = () => "x";
+    const n = store.append({ conversationId: w.room.id, senderId: "system", senderName: "Orcie", senderRole: "system", text: "notice", noticeCode: "test" } as any);
+    if (n.status !== "created") throw new Error(n.status);
+    await reply(w.room.id, n.message.seq, "@Bo look"); calls.length = 0;
+    await reply(w.room.id, n.message.seq, "thanks");
+    expect(who()).toEqual(["bo"]); // Bo was named in the first reply, answered in the thread, and so counts as an earlier replier
+    const none = world(); calls.length = 0;
+    const n2 = store.append({ conversationId: none.room.id, senderId: "system", senderName: "Orcie", senderRole: "system", text: "@Cy notice", noticeCode: "test" } as any);
+    if (n2.status !== "created") throw new Error(n2.status);
+    await reply(none.room.id, n2.message.seq, "thanks");
+    expect(calls, "a system root's @names add nobody").toHaveLength(0);
+  });
   it("a thread a person started, with nobody named or involved, wakes no one", async () => {
     const w = world(); script = () => "x";
     const rootMsg = post(w.room.id, "owner", "owner", "Owner", "a note for the record");

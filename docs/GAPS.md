@@ -32,6 +32,7 @@ and add the commit in the same push. Take the next open row in your own area wit
 | Security | Audit viewer gaps: refused-write rows (`vault.refused`), same 404 for members on every owner-only route | missing (after L2.3) | orcie-backend-dev |
 | Chat | Rooms, DMs, agent-to-agent chats | done | - |
 | Chat | Reply threads | done (ThreadPanel; `thread-panel.test.tsx`, `threads.spec.ts`) | - |
+| Chat | Room thread replies wake only the people involved (root author, earlier repliers, agents @named in the root or the reply; a broadcast root adds nobody; a parent outside the conversation is `400 bad_parent`) | done (`routing.test.ts` "thread replies in a room", `server.e2e.test.ts`) | - |
 | Chat | `@name` wakes, mention doesn't, reply wakes the asker, loop guard | done | - |
 | Chat | Per-conversation URLs | done (`/c/:id`, `routes.test.ts`, used by `ui-live.spec.ts`) | - |
 | Chat | Cmd/Ctrl+K search | done (FTS5 index with an insert trigger, filled from existing messages; `GET /api/search`; `search.test.ts`, `search-ui.spec.ts` at 1280 and 390) | orcie-frontend-dev |
