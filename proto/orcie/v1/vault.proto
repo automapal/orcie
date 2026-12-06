@@ -38,20 +38,21 @@ message VaultList {
   repeated VaultEntryView entries = 1;
 }
 
-// POST /api/vault. Closed body.
+// POST /api/vault. Closed body. D69: the sign-in site is required (an https URL); without one, site_required.
 message VaultEntryCreate {
   string service = 1 [(rules) = {pattern: "^[A-Za-z0-9][A-Za-z0-9 ._@+-]{0,63}$", required: true}];
   string account = 2 [(rules).required = true];
   string secret = 3 [(rules).required = true];
-  optional string url = 4 [(rules).pattern = "^https://[^\\s/]{1,253}(/.*)?$"];
+  string url = 4 [(rules) = {pattern: "^https://[^\\s/]{1,253}(/.*)?$", required: true}];
 }
 
 // PATCH /api/vault/:id. Any of the fields; a field left out is unchanged. Making a granted secret
-// shorter than 8 characters is refused with secret_too_short: remove the grants first.
+// shorter than 8 characters is refused with secret_too_short: remove the grants first. D69: the site can be
+// changed but not cleared ("" is refused with site_required).
 message VaultEntryUpdate {
   optional string account = 1;
   optional string secret = 2;
-  optional string url = 3 [(rules).pattern = "^(https://[^\\s/]{1,253}(/.*)?)?$"];
+  optional string url = 3 [(rules).pattern = "^https://[^\\s/]{1,253}(/.*)?$"];
 }
 
 // PUT /api/vault/:id/grants: the full list of agents that may get this entry. Granting a short secret
@@ -63,12 +64,13 @@ message VaultGrants {
 // Refusals on the vault routes, as {error}.
 // - secret_too_short (400): granting a secret under 8 characters, or shortening a granted one.
 // - duplicate_service (409): another entry has this service name.
+// - site_required (400, D69): a new entry without a sign-in site, or a change that clears it.
 // - not_found (404), bad_request (400).
 // - vault_unavailable (503): the vault cannot be opened (the server key was replaced, or the vault id or key
 //   fingerprint is missing under existing entries). Every vault route answers this, never an empty list; the
 //   rest of the server keeps running.
 message VaultRefusal {
-  string error = 1 [(rules) = {allowed: ["secret_too_short", "duplicate_service", "not_found", "bad_request", "vault_unavailable"], required: true}];
+  string error = 1 [(rules) = {allowed: ["secret_too_short", "duplicate_service", "site_required", "not_found", "bad_request", "vault_unavailable"], required: true}];
   // Only with vault_unavailable: why, in words the owner can act on ("restore the server key"). Never a key,
   // a secret or a path.
   optional string message = 2;

@@ -117,7 +117,8 @@ describe("D69 gate: through the agent service, with real processes", () => {
     return { pids, cli: () => cli, started, vaultGet, hookCall, release: () => release() };
   }
 
-  it("a process started before vault_get is dead after the call (from Bash, and with setsid); the CLI and its MCP server live", async () => {
+  // Reads /proc: Linux only (macOS has none; the Docker CI job runs it there). Commander, Mac CI at c8d76e7.
+  it.runIf(process.platform === "linux")("a process started before vault_get is dead after the call (from Bash, and with setsid); the CLI and its MCP server live", async () => {
     const t = await setup();
     expect((await t.hookCall()).status).toBe(200); // the turn's first hook call: the CLI and what it was started with are recorded
     const bash = await t.started("bash", "bash");

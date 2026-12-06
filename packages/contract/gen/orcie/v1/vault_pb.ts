@@ -11,7 +11,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file orcie/v1/vault.proto.
  */
 export const file_orcie_v1_vault: GenFile = /*@__PURE__*/
-  fileDesc("ChRvcmNpZS92MS92YXVsdC5wcm90bxIIb3JjaWUudjEikgIKDlZhdWx0RW50cnlWaWV3EisKAmlkGAEgASgJQh+KtRgbEhdedl9bQS1aYS16MC05Xy1dezgsMzJ9JCABEj0KB3NlcnZpY2UYAiABKAlCLIq1GCgSJF5bQS1aYS16MC05XVtBLVphLXowLTkgLl9AKy1dezAsNjN9JCABEhcKB2FjY291bnQYAyABKAlCBoq1GAIgARIQCgN1cmwYBCABKAlIAIgBARISCgpncmFudGVkX3RvGAUgAygJEhUKBXNob3J0GAYgASgIQgaKtRgCIAESGgoKY3JlYXRlZF9hdBgHIAEoCUIGirUYAiABEhoKCnVwZGF0ZWRfYXQYCCABKAlCBoq1GAIgAUIGCgRfdXJsIjYKCVZhdWx0TGlzdBIpCgdlbnRyaWVzGAEgAygLMhgub3JjaWUudjEuVmF1bHRFbnRyeVZpZXciwQEKEFZhdWx0RW50cnlDcmVhdGUSPQoHc2VydmljZRgBIAEoCUIsirUYKBIkXltBLVphLXowLTldW0EtWmEtejAtOSAuX0ArLV17MCw2M30kIAESFwoHYWNjb3VudBgCIAEoCUIGirUYAiABEhYKBnNlY3JldBgDIAEoCUIGirUYAiABEjUKA3VybBgEIAEoCUIjirUYHxIdXmh0dHBzOi8vW15ccy9dezEsMjUzfSgvLiopPyRIAIgBAUIGCgRfdXJsIpYBChBWYXVsdEVudHJ5VXBkYXRlEhQKB2FjY291bnQYASABKAlIAIgBARITCgZzZWNyZXQYAiABKAlIAYgBARI4CgN1cmwYAyABKAlCJoq1GCISIF4oaHR0cHM6Ly9bXlxzL117MSwyNTN9KC8uKik/KT8kSAKIAQFCCgoIX2FjY291bnRCCQoHX3NlY3JldEIGCgRfdXJsIiAKC1ZhdWx0R3JhbnRzEhEKCWFnZW50X2lkcxgBIAMoCSKXAQoMVmF1bHRSZWZ1c2FsEmUKBWVycm9yGAEgASgJQlaKtRhSChBzZWNyZXRfdG9vX3Nob3J0ChFkdXBsaWNhdGVfc2VydmljZQoJbm90X2ZvdW5kCgtiYWRfcmVxdWVzdAoRdmF1bHRfdW5hdmFpbGFibGUgARIUCgdtZXNzYWdlGAIgASgJSACIAQFCCgoIX21lc3NhZ2UiRQoMVG9vbERlY2lzaW9uEhUKBWFsbG93GAEgASgIQgaKtRgCIAESEwoGcmVhc29uGAIgASgJSACIAQFCCQoHX3JlYXNvbiJcCg5WYXVsdFRvb2xFbnRyeRIXCgdzZXJ2aWNlGAEgASgJQgaKtRgCIAESFwoHYWNjb3VudBgCIAEoCUIGirUYAiABEhAKA3VybBgDIAEoCUgAiAEBQgYKBF91cmwiOgoNVmF1bHRUb29sTGlzdBIpCgdlbnRyaWVzGAEgAygLMhgub3JjaWUudjEuVmF1bHRUb29sRW50cnkicgoMVmF1bHRUb29sR2V0EhcKB3NlcnZpY2UYASABKAlCBoq1GAIgARIXCgdhY2NvdW50GAIgASgJQgaKtRgCIAESFgoGc2VjcmV0GAMgASgJQgaKtRgCIAESEAoDdXJsGAQgASgJSACIAQFCBgoEX3VybGIGcHJvdG8z", [file_orcie_v1_options]);
+  fileDesc("ChRvcmNpZS92MS92YXVsdC5wcm90bxIIb3JjaWUudjEikgIKDlZhdWx0RW50cnlWaWV3EisKAmlkGAEgASgJQh+KtRgbEhdedl9bQS1aYS16MC05Xy1dezgsMzJ9JCABEj0KB3NlcnZpY2UYAiABKAlCLIq1GCgSJF5bQS1aYS16MC05XVtBLVphLXowLTkgLl9AKy1dezAsNjN9JCABEhcKB2FjY291bnQYAyABKAlCBoq1GAIgARIQCgN1cmwYBCABKAlIAIgBARISCgpncmFudGVkX3RvGAUgAygJEhUKBXNob3J0GAYgASgIQgaKtRgCIAESGgoKY3JlYXRlZF9hdBgHIAEoCUIGirUYAiABEhoKCnVwZGF0ZWRfYXQYCCABKAlCBoq1GAIgAUIGCgRfdXJsIjYKCVZhdWx0TGlzdBIpCgdlbnRyaWVzGAEgAygLMhgub3JjaWUudjEuVmF1bHRFbnRyeVZpZXcitgEKEFZhdWx0RW50cnlDcmVhdGUSPQoHc2VydmljZRgBIAEoCUIsirUYKBIkXltBLVphLXowLTldW0EtWmEtejAtOSAuX0ArLV17MCw2M30kIAESFwoHYWNjb3VudBgCIAEoCUIGirUYAiABEhYKBnNlY3JldBgDIAEoCUIGirUYAiABEjIKA3VybBgEIAEoCUIlirUYIRIdXmh0dHBzOi8vW15ccy9dezEsMjUzfSgvLiopPyQgASKTAQoQVmF1bHRFbnRyeVVwZGF0ZRIUCgdhY2NvdW50GAEgASgJSACIAQESEwoGc2VjcmV0GAIgASgJSAGIAQESNQoDdXJsGAMgASgJQiOKtRgfEh1eaHR0cHM6Ly9bXlxzL117MSwyNTN9KC8uKik/JEgCiAEBQgoKCF9hY2NvdW50QgkKB19zZWNyZXRCBgoEX3VybCIgCgtWYXVsdEdyYW50cxIRCglhZ2VudF9pZHMYASADKAkipgEKDFZhdWx0UmVmdXNhbBJ0CgVlcnJvchgBIAEoCUJlirUYYQoQc2VjcmV0X3Rvb19zaG9ydAoRZHVwbGljYXRlX3NlcnZpY2UKDXNpdGVfcmVxdWlyZWQKCW5vdF9mb3VuZAoLYmFkX3JlcXVlc3QKEXZhdWx0X3VuYXZhaWxhYmxlIAESFAoHbWVzc2FnZRgCIAEoCUgAiAEBQgoKCF9tZXNzYWdlIkUKDFRvb2xEZWNpc2lvbhIVCgVhbGxvdxgBIAEoCEIGirUYAiABEhMKBnJlYXNvbhgCIAEoCUgAiAEBQgkKB19yZWFzb24iXAoOVmF1bHRUb29sRW50cnkSFwoHc2VydmljZRgBIAEoCUIGirUYAiABEhcKB2FjY291bnQYAiABKAlCBoq1GAIgARIQCgN1cmwYAyABKAlIAIgBAUIGCgRfdXJsIjoKDVZhdWx0VG9vbExpc3QSKQoHZW50cmllcxgBIAMoCzIYLm9yY2llLnYxLlZhdWx0VG9vbEVudHJ5InIKDFZhdWx0VG9vbEdldBIXCgdzZXJ2aWNlGAEgASgJQgaKtRgCIAESFwoHYWNjb3VudBgCIAEoCUIGirUYAiABEhYKBnNlY3JldBgDIAEoCUIGirUYAiABEhAKA3VybBgEIAEoCUgAiAEBQgYKBF91cmxiBnByb3RvMw", [file_orcie_v1_options]);
 
 /**
  * One entry as the owner sees it. No secret, no secret length.
@@ -160,7 +160,7 @@ export const VaultListSchema: GenMessage<VaultList, {jsonType: VaultListJson}> =
   messageDesc(file_orcie_v1_vault, 1);
 
 /**
- * POST /api/vault. Closed body.
+ * POST /api/vault. Closed body. D69: the sign-in site is required (an https URL); without one, site_required.
  *
  * @generated from message orcie.v1.VaultEntryCreate
  */
@@ -181,13 +181,13 @@ export type VaultEntryCreate = Message<"orcie.v1.VaultEntryCreate"> & {
   secret: string;
 
   /**
-   * @generated from field: optional string url = 4;
+   * @generated from field: string url = 4;
    */
-  url?: string | undefined;
+  url: string;
 };
 
 /**
- * POST /api/vault. Closed body.
+ * POST /api/vault. Closed body. D69: the sign-in site is required (an https URL); without one, site_required.
  *
  * @generated from message orcie.v1.VaultEntryCreate
  */
@@ -208,7 +208,7 @@ export type VaultEntryCreateJson = {
   secret?: string;
 
   /**
-   * @generated from field: optional string url = 4;
+   * @generated from field: string url = 4;
    */
   url?: string;
 };
@@ -222,7 +222,8 @@ export const VaultEntryCreateSchema: GenMessage<VaultEntryCreate, {jsonType: Vau
 
 /**
  * PATCH /api/vault/:id. Any of the fields; a field left out is unchanged. Making a granted secret
- * shorter than 8 characters is refused with secret_too_short: remove the grants first.
+ * shorter than 8 characters is refused with secret_too_short: remove the grants first. D69: the site can be
+ * changed but not cleared ("" is refused with site_required).
  *
  * @generated from message orcie.v1.VaultEntryUpdate
  */
@@ -245,7 +246,8 @@ export type VaultEntryUpdate = Message<"orcie.v1.VaultEntryUpdate"> & {
 
 /**
  * PATCH /api/vault/:id. Any of the fields; a field left out is unchanged. Making a granted secret
- * shorter than 8 characters is refused with secret_too_short: remove the grants first.
+ * shorter than 8 characters is refused with secret_too_short: remove the grants first. D69: the site can be
+ * changed but not cleared ("" is refused with site_required).
  *
  * @generated from message orcie.v1.VaultEntryUpdate
  */
@@ -310,6 +312,7 @@ export const VaultGrantsSchema: GenMessage<VaultGrants, {jsonType: VaultGrantsJs
  * Refusals on the vault routes, as {error}.
  * - secret_too_short (400): granting a secret under 8 characters, or shortening a granted one.
  * - duplicate_service (409): another entry has this service name.
+ * - site_required (400, D69): a new entry without a sign-in site, or a change that clears it.
  * - not_found (404), bad_request (400).
  * - vault_unavailable (503): the vault cannot be opened (the server key was replaced, or the vault id or key
  *   fingerprint is missing under existing entries). Every vault route answers this, never an empty list; the
@@ -336,6 +339,7 @@ export type VaultRefusal = Message<"orcie.v1.VaultRefusal"> & {
  * Refusals on the vault routes, as {error}.
  * - secret_too_short (400): granting a secret under 8 characters, or shortening a granted one.
  * - duplicate_service (409): another entry has this service name.
+ * - site_required (400, D69): a new entry without a sign-in site, or a change that clears it.
  * - not_found (404), bad_request (400).
  * - vault_unavailable (503): the vault cannot be opened (the server key was replaced, or the vault id or key
  *   fingerprint is missing under existing entries). Every vault route answers this, never an empty list; the

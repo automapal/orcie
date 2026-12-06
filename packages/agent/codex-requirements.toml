@@ -11,5 +11,5 @@
 matcher = ".*"
 [[hooks.PreToolUse.hooks]]
 type = "command"
-command = "/usr/bin/env -u NODE_OPTIONS -u NODE_PATH -u LD_PRELOAD -u LD_LIBRARY_PATH node /app/dist/pretool-hook.js || exit 2"
+command = "/usr/bin/env -u NODE_OPTIONS -u NODE_PATH -u LD_PRELOAD -u LD_LIBRARY_PATH /usr/local/bin/node /app/dist/pretool-hook.js || exit 2"
 timeout = 30

@@ -56,6 +56,8 @@ export interface AgentRow {
   readonly web: boolean;
   /** Its own browser in a sidecar (agent-browser B2); only with `web`. */
   readonly browser: boolean;
+  /** D71: passwordless sudo in its own container (off unless the owner turned it on). */
+  readonly sudo: boolean;
   /** Team, manager (agent id or "" for the owner) and responsibilities, for the org chart (U3). */
   readonly org: AgentOrg;
 }
@@ -70,6 +72,8 @@ export interface Store {
   createAgent(input: { name: string; providerId: string; model: string; role?: "hr" | "worker"; cpus?: number; memoryMb?: number; profile?: Partial<AgentProfile>; web?: boolean; browser?: boolean }): AgentRow;
   /** Sets the given profile fields, web and browser; the others stay. Undefined for an unknown or retired agent. */
   updateProfile(agentId: string, profile: Partial<AgentProfile>, web?: boolean, org?: Partial<AgentOrg>, browser?: boolean): AgentRow | undefined;
+  /** D71: the owner's sudo switch; undefined for an unknown or laid-off agent. */
+  setSudo(agentId: string, on: boolean): AgentRow | undefined;
   /** D62: the active agents the one-time migration switched on whose owner hasn't been told yet (none once d62Told). */
   d62Switched(): AgentRow[];
   /** D62: the owner has been told about these; they are never listed again. */
@@ -333,6 +337,12 @@ export interface ContainerSpec {
    * are copied in once when the disk is made, and the folder is kept. Absent: storageDir is bind-mounted, with no limit.
    */
   readonly disk?: DiskLimit;
+  /**
+   * D71: passwordless sudo inside the container. Adds CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID and KILL, drops
+   * no-new-privileges and makes the root filesystem writable. Everything else stays: NET_ADMIN and NET_RAW dropped, the default
+   * seccomp profile, the limits and the network; never --privileged, never the Docker socket.
+   */
+  readonly sudo?: boolean;
 }
 
 /** A size-limited disk: its image folder (`<dataDir>/disks`) and its size in GB. */
@@ -417,6 +427,8 @@ export interface ContainerRuntime {
   freeMemoryMb?(): Promise<number | undefined>;
   /** One control command to the agent's browser sidecar (B3, B4); undefined when it has none. */
   browserControl?(agentId: string, command: Record<string, unknown>, timeoutMs?: number): Promise<Record<string, unknown> | undefined>;
+  /** D69: the egress proxy's hold for the agent's sidecar (hosts) or none (null); true once the proxy confirms it. */
+  egressHold?(agentId: string, hosts: readonly string[] | null): Promise<boolean>;
   /** A byte stream to the sidecar's VNC socket (B3 live view), over `docker exec -i`; undefined when it has no browser. */
   browserLive?(agentId: string): Promise<BrowserLiveStream | undefined>;
 }

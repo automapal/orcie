@@ -65,6 +65,7 @@ function fakes() {
         close: () => { st.closed++; end(); },
       };
     },
+    egressHold: async () => true,
   } as unknown as AgentContainers;
   return { st, containers };
 }

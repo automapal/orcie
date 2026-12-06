@@ -1,3 +1,4 @@
+import { agentPath, installEnv } from "./claude.js";
 import { spawn } from "node:child_process";
 
 /**
@@ -26,7 +27,7 @@ const live = new Set<number>();
 
 /** The command's environment: never the parent's, so no token or key can leak into it. */
 export function execEnv(src: NodeJS.ProcessEnv, home: string): NodeJS.ProcessEnv {
-  return { PATH: src["PATH"] ?? "/usr/local/bin:/usr/bin:/bin", HOME: home, LANG: src["LANG"] ?? "C.UTF-8", TERM: "dumb" };
+  return { PATH: agentPath(src["PATH"]) ?? "/usr/local/bin:/usr/bin:/bin", HOME: home, LANG: src["LANG"] ?? "C.UTF-8", TERM: "dumb", ...installEnv(src) };
 }
 
 const killGroup = (pid: number) => { try { process.kill(-pid, "SIGKILL"); } catch { /* already gone */ } };

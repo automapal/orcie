@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { createDockerRuntime, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
 import type { ContainerSpec } from "../src/ports.js";
+import { withNets } from "./fake-nets.js";
 
 const spec = (agentId: string): ContainerSpec => ({ agentId, image: "orcie-agent:1", storageDir: `/srv/${agentId}`, env: { AGENT_TOKEN: "t" }, cpus: 1, memoryMb: 512, servicePort: 7000 });
 const bspec = (agentId: string) => ({ agentId, cpus: 1, image: "orcie-browser:1", storageDir: `/srv/browser/${agentId}`, seccompProfile: "/opt/x/chromium.json" });
@@ -53,14 +54,14 @@ function engine() {
 describe("one Docker change at a time (commander's 14:44 race)", () => {
   it("two starts of the same agent at once: one container, no name conflict", async () => {
     const e = engine();
-    const rt = createDockerRuntime({ workspaceId: "default", exec: e.exec });
+    const rt = createDockerRuntime({ workspaceId: "default", exec: withNets(e.exec)});
     const [a, b] = await Promise.all([rt.ensure(spec("ann")), rt.ensure(spec("ann"))]);
     expect(a.state).toBe("running"); expect(b.state).toBe("running");
     expect(e.conflicts).toEqual([]);
   });
   it("two browsers starting together, with the egress proxy down: it is recreated once, no rm or run conflict", async () => {
     const e = engine();
-    const rt = createDockerRuntime({ workspaceId: "default", exec: e.exec });
+    const rt = createDockerRuntime({ workspaceId: "default", exec: withNets(e.exec)});
     await rt.startBrowser!(bspec("ann"));
     e.stopEgress();
     await Promise.all([rt.removeBrowser!("ann"), rt.removeBrowser!("bob")]);
@@ -70,14 +71,14 @@ describe("one Docker change at a time (commander's 14:44 race)", () => {
   });
   it("a start and a remove of the same browser at once never collide", async () => {
     const e = engine();
-    const rt = createDockerRuntime({ workspaceId: "default", exec: e.exec });
+    const rt = createDockerRuntime({ workspaceId: "default", exec: withNets(e.exec)});
     await rt.startBrowser!(bspec("ann"));
     await Promise.all([rt.removeBrowser!("ann"), rt.removeBrowser!("ann"), rt.startBrowser!(bspec("ann")).catch(() => undefined)]);
     expect(e.conflicts).toEqual([]);
   });
   it("a remove queued behind a start that hasn't begun its readiness wait still ends that wait at once", async () => {
     const e = engine();
-    const rt = createDockerRuntime({ workspaceId: "default", exec: e.exec, waitReady: { fetch: (async () => { throw new TypeError("fetch failed"); }) as unknown as typeof fetch, everyMs: 5, timeoutMs: 30_000 } });
+    const rt = createDockerRuntime({ workspaceId: "default", exec: withNets(e.exec), waitReady: { fetch: (async () => { throw new TypeError("fetch failed"); }) as unknown as typeof fetch, everyMs: 5, timeoutMs: 30_000 } });
     const t0 = Date.now();
     const p = rt.ensure(spec("ann")).catch((x: Error) => x.message);
     await tick(); // the start is still running `docker run`: no wait to abort yet

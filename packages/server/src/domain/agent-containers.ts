@@ -21,6 +21,8 @@ export interface AgentContainers {
   useProvider(providerFor: (agentId: string) => string | undefined): void;
   /** Whether the agent has its browser on (agent-browser B2), asked at every start. */
   useBrowser(browserFor: (agentId: string) => boolean): void;
+  /** D71: whether the agent's container gets sudo (the owner's switch). */
+  useSudo?(sudoFor: (agentId: string) => boolean): void;
   /** Told at each start whether the agent's browser had to stay off (D58(d)), so the server can audit it and say so once. */
   useBrowserOff?(fn: (agentId: string, off: BrowserOff | undefined) => void): void;
   /** Stops the agent's browser only (pause): no live Chromium with logged-in sites while paused. The next turn's ensure starts it. */
@@ -37,6 +39,8 @@ export interface AgentContainers {
   browserLive(agentId: string): Promise<import("../ports.js").BrowserLiveStream | undefined>;
   /** One control command to the agent's browser sidecar; undefined when it has none. */
   browserControl(agentId: string, command: Record<string, unknown>, timeoutMs?: number): Promise<Record<string, unknown> | undefined>;
+  /** D69: the egress proxy's hold for the agent's sidecar; true once confirmed. A runtime without it: true (no proxy to hold). */
+  egressHold(agentId: string, hosts: readonly string[] | null): Promise<boolean>;
   /** Applies new limits to the agent's container now if it exists; a container not yet made gets them at its start (useLimits). */
   setLimits(agentId: string, limits: { cpus: number; memoryMb: number }): Promise<void>;
   /** The engine's CPUs and memory, if the runtime can tell. */
@@ -109,6 +113,7 @@ export function createAgentContainers(opts: {
   const token = (agentId: string) => opts.credentials.get("agent", agentId);
   let limitsFor: (agentId: string) => { cpus: number; memoryMb: number } | undefined = () => undefined;
   let browserFor: (agentId: string) => boolean = () => false;
+  let sudoFor: (agentId: string) => boolean = () => false;
   let browserOffFor: ((agentId: string, off: BrowserOff | undefined) => void) | undefined;
   let providerFor: (agentId: string) => string | undefined = () => undefined;
   const imageFor = (providerId: string): string => {
@@ -120,6 +125,7 @@ export function createAgentContainers(opts: {
   const api: AgentContainers = {
     token,
     useLimits(fn) { limitsFor = fn; },
+    useSudo(fn) { sudoFor = fn; },
     useKnown(fn) { opts.knownAgents?.(fn); },
     useDiskSize(fn) { diskSizeFor = fn; },
     diskInfo(agentId) {
@@ -178,6 +184,7 @@ export function createAgentContainers(opts: {
     async stopBrowser(agentId) { try { await opts.runtime.stopBrowser?.(agentId); } catch (e) { console.error("browser stop failed:", e instanceof Error ? e.message : "unknown error"); } },
     async browserLive(agentId) { return opts.runtime.browserLive?.(agentId); },
     async browserControl(agentId, command, timeoutMs) { return opts.runtime.browserControl?.(agentId, command, timeoutMs); },
+    async egressHold(agentId, hosts) { return opts.runtime.egressHold ? opts.runtime.egressHold(agentId, hosts).catch(() => false) : true; },
     storageDir: (agentId) => join(opts.dataDir, "agents", agentId),
     async archive(agentId, outDir, name) {
       if (!opts.disks || !opts.runtime.archiveDisk) return false;
@@ -238,6 +245,7 @@ export function createAgentContainers(opts: {
         ...(limitsFor(agentId) ?? { cpus: opts.cpus ?? 1, memoryMb: opts.memoryMb ?? 2048 }), servicePort: 7000,
         ...(opts.user ? { user: opts.user } : {}),
         ...diskOf(dataGbOf(agentId)),
+        ...(sudoFor(agentId) ? { sudo: true } : {}),
       });
       // D62: the sidecar starts per turn (browser-sidecars.ts), so a start here no longer says anything about the browser.
       if (browser && info.browserOff) browserOffFor?.(agentId, info.browserOff);

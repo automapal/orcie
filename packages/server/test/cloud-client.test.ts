@@ -1,3 +1,4 @@
+import { KEY_LIST_MIN_VERSION } from "../src/domain/cloud-signin.js";
 // C0 (D40): the instance's cloud client and store: key list fetched only from the cloud and taken only with the root's
 // signature, no rollback (also across a restart), the code exchange signed with the instance key, single-use assertions that
 // survive a restart, and google offered only while a live key is held.
@@ -86,7 +87,7 @@ describe("the key list", () => {
     w.at(T0 + 301); w.answer({ status: 302 }); await client.refreshKeys();
     w.at(T0 + 602); w.answer({ throws: true }); await client.refreshKeys();
     expect(w.calls).toHaveLength(3);
-    expect(store.keyList()?.version).toBe(1);
+    expect(store.keyList()?.version).toBe(KEY_LIST_MIN_VERSION + 1);
     expect(w.calls.every((c) => c.url.startsWith("https://cloud.test/"))).toBe(true);
     store.close();
   });

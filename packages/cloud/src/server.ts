@@ -2,9 +2,15 @@
 import { isIP } from "node:net";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { KeyStore } from "./keystore.js";
+import type { Names } from "./names.js";
+import type { Registry } from "./registry.js";
 
 export interface CloudServerOptions {
   readonly store: KeyStore;
+  readonly registry?: Registry;
+  readonly names?: Names;
+  /** The cloud's own public origin, used for links it hands out (the /approve page). */
+  readonly publicOrigin?: string;
   readonly nowMs?: () => number;
   /** Requests per client address per minute on the public routes. */
   readonly ratePerMinute?: number;
@@ -13,6 +19,7 @@ export interface CloudServerOptions {
 }
 
 const MAX_BODY = 256 * 1024;
+const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 
 /**
@@ -53,15 +60,21 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
   };
   const json = (res: ServerResponse, status: number, v: unknown, extra: Record<string, string> = {}): void => send(res, status, JSON.stringify(v), "application/json", { "cache-control": "no-store", ...extra });
 
-  const readBody = (req: IncomingMessage): Promise<Buffer | undefined> => new Promise((done) => {
+  const readBody = (req: IncomingMessage, max = MAX_BODY): Promise<Buffer | undefined> => new Promise((done) => {
     const chunks: Buffer[] = [];
     let n = 0;
     let over = false;
     // Past the cap the rest is read and thrown away, so the 413 reaches the client instead of a reset connection.
-    req.on("data", (c: Buffer) => { n += c.length; if (over) return; if (n > MAX_BODY) { over = true; chunks.length = 0; done(undefined); } else chunks.push(c); });
+    req.on("data", (c: Buffer) => { n += c.length; if (over) return; if (n > max) { over = true; chunks.length = 0; done(undefined); } else chunks.push(c); });
     req.on("end", () => done(over ? undefined : Buffer.concat(chunks)));
     req.on("error", () => done(undefined));
   });
+
+  const readJson = async (req: IncomingMessage, res: ServerResponse): Promise<unknown> => {
+    const raw = await readBody(req, 4096);
+    if (!raw) { json(res, 413, { error: "too_large" }, { connection: "close" }); return undefined; }
+    try { return JSON.parse(raw.toString("utf8")); } catch { json(res, 400, { error: "malformed" }); return undefined; }
+  };
 
   const server = createServer((req, res) => {
     void (async () => {
@@ -91,6 +104,51 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
         try { body = JSON.parse(raw.toString("utf8")); } catch { return json(res, 400, { error: "malformed" }); }
         const r = o.store.importRun(body);
         return r.ok ? json(res, 200, { lists: r.lists, keys: r.keys }) : json(res, r.code === "version_not_higher" || r.code === "key_conflict" ? 409 : 400, { error: r.code });
+      }
+      if (o.registry && path === "/api/v1/instances") {
+        if (m !== "POST") return json(res, 405, { error: "method" });
+        const body = await readJson(req, res);
+        if (body === undefined) return;
+        const r = o.registry.start(isRec(body) ? body["public_key"] : undefined, clientAddress(req));
+        if (!r.ok) return r.code === "rate_limited" ? json(res, 429, { error: "rate_limited" }, { "retry-after": "60" }) : json(res, 400, { error: "malformed" });
+        const origin = o.publicOrigin ?? "https://orcie.automapal.com";
+        return json(res, 200, { request_id: r.requestId, challenge: r.challenge, approve_url: `${origin}/approve?request=${r.requestId}` });
+      }
+      const reg = /^\/api\/v1\/instances\/([A-Za-z0-9_-]{1,64})\/complete$/.exec(path);
+      if (o.registry && reg) {
+        if (m !== "POST") return json(res, 405, { error: "method" });
+        const body = await readJson(req, res);
+        if (body === undefined) return;
+        const r = o.registry.complete(reg[1]!, isRec(body) ? body["signature"] : undefined);
+        switch (r.status) {
+          case "registered": return json(res, 200, { instance_id: r.instanceId });
+          case "waiting": return json(res, 202, { status: "waiting" });
+          case "denied": return json(res, 403, { error: "refused" });
+          case "expired": return json(res, 410, { error: "request_expired" });
+          default: return json(res, 404, { error: "not_found" });
+        }
+      }
+      const nm = o.names;
+      if (nm && path === "/api/v1/names") {
+        if (m !== "POST") return json(res, 405, { error: "method" });
+        const raw = await readBody(req, 4096);
+        if (!raw) return json(res, 413, { error: "too_large" }, { connection: "close" });
+        const r = nm.claim(raw, req.headers["orcie-instance-signature"]);
+        return json(res, r.status, r.body);
+      }
+      const comp = /^\/api\/v1\/names\/([A-Za-z0-9_-]{1,64})\/complete$/.exec(path);
+      if (nm && comp) {
+        if (m !== "POST") return json(res, 405, { error: "method" });
+        const raw = await readBody(req, 4096);
+        if (!raw) return json(res, 413, { error: "too_large" }, { connection: "close" });
+        const r = nm.complete(comp[1]!, raw, req.headers["orcie-instance-signature"]);
+        return json(res, r.status, r.body);
+      }
+      const look = /^\/api\/v1\/names\/([a-z0-9-]{1,64})$/.exec(path);
+      if (nm && look) {
+        if (m !== "GET") return json(res, 405, { error: "method" });
+        const r = nm.lookup(look[1]!, req.headers["orcie-relay-iat"], req.headers["orcie-relay-signature"]);
+        return json(res, r.status, r.body);
       }
       return json(res, 404, { error: "not_found" });
     })().catch(() => { if (!res.headersSent) json(res, 500, { error: "internal" }); else res.destroy(); });

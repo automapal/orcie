@@ -13,6 +13,17 @@ export const CLOUD_ISSUER = "https://orcie.automapal.com";
 export const KEY_MAX_LIFETIME_S = 8 * 24 * 3600;
 export const ASSERTION_MAX_LIFETIME_S = 120;
 export const DRIFT_S = 30;
+/**
+ * D69 (QA): a list signed more than 48 hours ago is refused, when fetched and when held. The cloud serves a list signed for each
+ * day, so an instance that can't refresh for two days stops offering Google sign-in rather than trust old keys.
+ */
+export const KEY_LIST_MAX_AGE_S = 48 * 3600;
+/**
+ * D69 (QA): the lowest list version this release accepts, when fetched and when held. Versions are the signing time in Unix
+ * seconds × 100 plus the day's index (tools/cloud-root.mjs). Raise it in a release after a revocation, so a list from before
+ * it is refused even by an instance that holds one. 179608320000 is 2026-12-01T00:00Z: no list was signed before that.
+ */
+export const KEY_LIST_MIN_VERSION = 179_608_320_000;
 const KID = /^[A-Za-z0-9_-]{1,64}$/;
 const JTI = /^[A-Za-z0-9_-]{16,128}$/;
 const SUB = /^[A-Za-z0-9_-]{1,255}$/;
@@ -53,15 +64,20 @@ function parseJws(token: string, typ: string): Checked<{ header: Record<string, 
   return { ok: true, value: { header, payload, signed: Buffer.from(`${parts[0]}.${parts[1]}`), sig } };
 }
 
-/** The signing-key list, if the pinned root key signed it and every key has an expiry within 8 days of signing. */
-export function verifyKeyList(token: string, root: KeyObject, nowS: number): Checked<KeyList> {
+/**
+ * The signing-key list, if the pinned root key signed it, every key has an expiry within 8 days of signing, it was signed at
+ * most 48 hours ago and not in the future (beyond the drift), and its version is at least this release's minimum.
+ */
+export function verifyKeyList(token: string, root: KeyObject, nowS: number, minVersion = KEY_LIST_MIN_VERSION): Checked<KeyList> {
   const p = parseJws(token, "orcie-keys+jwt");
   if (!p.ok) return p;
   if (!verify(null, p.value.signed, root, p.value.sig)) return no("signature");
   const b = p.value.payload;
   if (b["iss"] !== CLOUD_ISSUER) return no("iss");
   if (!int(b["version"]) || b["version"] < 1) return no("version");
+  if (b["version"] < minVersion) return no("version_min");
   if (!int(b["iat"]) || b["iat"] > nowS + DRIFT_S) return no("iat");
+  if (b["iat"] < nowS - KEY_LIST_MAX_AGE_S) return no("stale");
   const raw = b["keys"];
   if (!Array.isArray(raw) || raw.length === 0 || raw.length > 10) return no("keys");
   const keys: CloudKey[] = [];
@@ -86,8 +102,15 @@ export function acceptsKeyList(held: { version: number; token: string } | undefi
   return next.version > held.version || (next.version === held.version && next.token === held.token);
 }
 
-/** The list's keys that haven't expired. Sign-in with Google is offered only while there is one. */
-export const liveKeys = (list: KeyList | undefined, nowS: number): readonly CloudKey[] => (list ? list.keys.filter((k) => k.exp > nowS) : []);
+/**
+ * The list's keys that haven't expired. Sign-in with Google is offered only while there is one. A held list is checked again
+ * here, every time (D69): one signed over 48 hours ago, in the future beyond the drift, or below this release's minimum
+ * version has no live keys.
+ */
+export const liveKeys = (list: KeyList | undefined, nowS: number, minVersion = KEY_LIST_MIN_VERSION): readonly CloudKey[] => {
+  if (!list || list.version < minVersion || list.iat > nowS + DRIFT_S || list.iat < nowS - KEY_LIST_MAX_AGE_S) return [];
+  return list.keys.filter((k) => k.exp > nowS);
+};
 
 /**
  * The sign-in assertion. `useJti` is called last, only when everything else holds: it records the id until `exp` and returns

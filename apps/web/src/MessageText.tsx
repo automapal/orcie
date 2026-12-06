@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { useContext } from "react";
+import { MentionNames, remarkMentions } from "./MentionChips";
 
 // Raw HTML in message text is never rendered: react-markdown ignores it, so markup shows as text.
 // Live links are limited to http(s), mailto, in-page anchors and same-origin paths. A path that
@@ -43,10 +45,11 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   );
 }
 
-export function MessageText({ text }: { text: string }) {
+export function MessageText({ text, mentionNames }: { text: string; mentionNames?: readonly string[] }) {
+  const known = useContext(MentionNames), names = mentionNames ?? known;
   return (
     <Markdown
-      remarkPlugins={[remarkGfm]}
+      remarkPlugins={[remarkGfm, [remarkMentions, { names }]]}
       urlTransform={safeUrl}
       components={{
         a: ({ href, children }) => (

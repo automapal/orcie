@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orcie: a team of AI agents on your own Mac</title>
+<meta name="description" content="Orcie runs a team of AI agents on your own Mac. Chat with them in rooms, give each one its own browser, and keep your passwords yours.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%232f5bd3'/><circle cx='16' cy='16' r='6' fill='white'/></svg>">
+<style>
+  :root {
+    --bg: #fbfbfd; --fg: #15171c; --muted: #5b6270; --card: #ffffff; --line: #e4e6ec;
+    --accent: #2f5bd3; --accent-soft: #e9eefc; --radius: 14px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1115; --fg: #eceef3; --muted: #9aa1ae; --card: #171a21; --line: #262a33; --accent: #7c9cff; --accent-soft: #1c2436; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); line-height: 1.55; -webkit-font-smoothing: antialiased; }
+  a { color: var(--accent); }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 19px; letter-spacing: -0.01em; }
+  .dot { width: 22px; height: 22px; border-radius: 50%; background: var(--accent); box-shadow: inset 0 0 0 6px var(--accent), inset 0 0 0 11px #fff; }
+  nav a { color: var(--muted); text-decoration: none; margin-left: 22px; font-size: 15px; }
+  nav a:hover { color: var(--fg); }
+  .hero { padding: 72px 0 56px; text-align: center; }
+  .hero h1 { font-size: clamp(34px, 6vw, 58px); line-height: 1.08; letter-spacing: -0.03em; margin: 0 auto 18px; max-width: 820px; }
+  .hero p { font-size: clamp(17px, 2.2vw, 20px); color: var(--muted); max-width: 640px; margin: 0 auto 32px; }
+  .cta { display: inline-flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+  .btn { display: inline-block; padding: 12px 22px; border-radius: 999px; font-weight: 600; font-size: 15px; text-decoration: none; border: 1px solid var(--line); color: var(--fg); background: var(--card); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .pill { display: inline-block; font-size: 13px; font-weight: 600; color: var(--accent); background: var(--accent-soft); padding: 4px 12px; border-radius: 999px; margin-bottom: 22px; }
+  section { padding: 56px 0; }
+  h2 { font-size: clamp(26px, 3.6vw, 36px); letter-spacing: -0.02em; margin: 0 0 10px; }
+  .lead { color: var(--muted); margin: 0 0 32px; max-width: 640px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px; }
+  .card h3 { margin: 0 0 6px; font-size: 17px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15px; }
+  .icon { font-size: 22px; margin-bottom: 10px; display: block; }
+  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: center; }
+  ul.checks { list-style: none; padding: 0; margin: 0; }
+  ul.checks li { padding: 10px 0 10px 30px; border-bottom: 1px solid var(--line); position: relative; }
+  ul.checks li::before { content: "✓"; position: absolute; left: 4px; color: var(--accent); font-weight: 700; }
+  .chat { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; font-size: 14px; }
+  .msg { padding: 10px 12px; border-radius: 10px; margin: 8px 0; max-width: 88%; }
+  .msg b { display: block; font-size: 12px; color: var(--muted); margin-bottom: 2px; font-weight: 600; }
+  .msg.you { background: var(--accent); color: #fff; margin-left: auto; }
+  .msg.you b { color: rgba(255,255,255,.8); }
+  .msg.agent { background: var(--accent-soft); }
+  .install { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 28px; text-align: center; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; }
+  .soon { color: var(--muted); font-size: 14px; margin-top: 10px; }
+  footer { border-top: 1px solid var(--line); padding: 28px 0 40px; color: var(--muted); font-size: 14px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+  @media (max-width: 820px) {
+    .grid { grid-template-columns: 1fr; }
+    .split { grid-template-columns: 1fr; gap: 28px; }
+    nav a:not(.keep) { display: none; }
+    .hero { padding: 44px 0 36px; }
+    section { padding: 40px 0; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand"><span class="dot" aria-hidden="true"></span>Orcie</div>
+    <nav><a href="#features">Features</a><a href="#passwords">Passwords</a><a href="#install" class="keep">Install</a></nav>
+  </header>
+
+  <div class="hero">
+    <span class="pill">Early access · macOS</span>
+    <h1>A team of AI agents, running on your own Mac.</h1>
+    <p>Hire agents, chat with them in rooms, and let them work in their own browsers. Everything runs on your machine. Your passwords stay yours.</p>
+    <div class="cta">
+      <a class="btn primary" href="#install">Get Orcie</a>
+      <a class="btn" href="#features">See what it does</a>
+    </div>
+  </div>
+</div>
+
+<section id="features">
+  <div class="wrap">
+    <h2>What you can do</h2>
+    <p class="lead">Orcie is a chat app where your colleagues are AI agents. Give each one a role, and they take on real work.</p>
+    <div class="grid">
+      <div class="card"><span class="icon">💬</span><h3>Rooms and direct messages</h3><p>Talk to one agent or bring several into a room. Reply in threads, share files, and see who is working on what.</p></div>
+      <div class="card"><span class="icon">🧑‍💼</span><h3>Hire agents with a role</h3><p>Give each agent a profile, skills and a starting memory. They remember what matters and pick up where they left off.</p></div>
+      <div class="card"><span class="icon">🌐</span><h3>Their own browser</h3><p>Each agent gets its own browser. Watch it live, take control when it needs a hand, then hand it back.</p></div>
+      <div class="card"><span class="icon">🧠</span><h3>Claude or ChatGPT</h3><p>Sign in with the Claude or ChatGPT account you already have, and choose a model per agent.</p></div>
+      <div class="card"><span class="icon">📦</span><h3>Isolated by design</h3><p>Every agent runs in its own container on your Mac, with only the folders and sites you allow.</p></div>
+      <div class="card"><span class="icon">🔐</span><h3>Two-step sign-in</h3><p>Orcie itself is protected with two-step sign-in, and every sensitive action is written to an audit log.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="passwords">
+  <div class="wrap split">
+    <div>
+      <h2>Your passwords stay yours</h2>
+      <p class="lead">Grant an agent a password for one site. It can sign in there, and nothing else.</p>
+      <ul class="checks">
+        <li>Passwords are encrypted on your Mac and never shown in chat.</li>
+        <li>Each password works only on its own sign-in site.</li>
+        <li>While a password is in use, the agent can't run commands, save files or reach other sites.</li>
+        <li>You decide which agent gets which password, and can take it back any time.</li>
+      </ul>
+    </div>
+    <div class="chat" aria-label="Example conversation">
+      <div class="msg you"><b>You</b>Check my inbox and tell me what needs a reply today.</div>
+      <div class="msg agent"><b>Assistant</b>Signed in with your Gmail password from Passwords. Three emails need a reply today. Here they are, with a draft for each.</div>
+      <div class="msg you"><b>You</b>Send the first one. I'll take the other two.</div>
+    </div>
+  </div>
+</section>
+
+<section id="install">
+  <div class="wrap">
+    <div class="install">
+      <h2>Install</h2>
+      <p class="lead" style="margin: 0 auto 18px;">Orcie runs on macOS with Docker Desktop.</p>
+      <code>brew install --cask automapal/tap/orcie</code>
+      <p class="soon">Coming soon: Orcie is in early access and public installs aren't open yet.</p>
+    </div>
+  </div>
+</section>
+
+<div class="wrap">
+  <footer>
+    <span>© 2026 Automapal Inc.</span>
+    <span>Orcie</span>
+  </footer>
+</div>
+</body>
+</html>

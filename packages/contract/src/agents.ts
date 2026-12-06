@@ -102,6 +102,12 @@ export interface AgentView {
    * While a build holds the browser back (server `browser-flag.ts`), turning it on is refused with 409 `browser_unavailable`.
    */
   readonly browser: boolean;
+  /**
+   * D71: passwordless sudo inside its own container (the owner's switch in Settings → Agents; off for a new agent). With it on
+   * the container gets CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID and KILL, no no-new-privileges and a writable root; never
+   * NET_ADMIN, NET_RAW, --privileged or the Docker socket. An agent with sudo gets no vault entries (`vault_sudo`).
+   */
+  readonly sudo?: boolean;
   /** Where the agent's browser stands (D58(d), D62); container agents only. See AgentBrowserStatus. */
   readonly browserStatus?: AgentBrowserStatus;
   /** Present only on laid-off agents, which GET /api/agents lists only with ?include=retired (spec 02.4). */
@@ -288,3 +294,14 @@ export const HIRE_PLAN_SIZES = ["small", "standard", "large"] as const;
  * untrusted input, so the page can say so. Kept in memory: a restart clears it.
  */
 export interface HirePlanView { readonly conversationId: string; readonly agentId: string; readonly plan: HirePlan; readonly at: string; readonly tainted: boolean }
+
+/** D71: PUT /api/agents/:id/sudo, owner only, CSRF. Closed body. */
+export interface SetAgentSudoBody {
+  readonly on: boolean;
+  /**
+   * Turning sudo on for an agent that holds vault grants is refused with 409 `sudo_has_grants` and the services whose grants
+   * would stop working (`grants`), until the owner sends it again with `confirm: true`.
+   */
+  readonly confirm?: boolean;
+}
+export interface SudoHasGrants { readonly error: string; readonly code: "sudo_has_grants"; readonly grants: readonly string[] }

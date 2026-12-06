@@ -21,7 +21,7 @@ describe("codexArgs (row P: everything fixed on the command line, nothing from t
     for (const f of CODEX_DISABLED_FEATURES) expect(a.join(" ")).toContain(`--disable ${f}`);
     expect(cfg(a)).toEqual(expect.arrayContaining(['approval_policy="never"', 'web_search="disabled"', "analytics.enabled=false", 'model_provider="orcie"',
       'model_providers.orcie={name="orcie",base_url="http://127.0.0.1:7000/model/openai/v1",wire_api="responses",env_key="ORCIE_MODEL_KEY"}',
-      'mcp_servers.orcie={command="node",args=["/app/dist/mcp.js"],env={ORCIE_LOCAL_EXEC="1",ORCIE_EXEC_REAPER="/app/bin/exec-reaper",ORCIE_EXEC_CWD="/data",ORCIE_TOOL_URL="http://127.0.0.1:7000/tool",ORCIE_TURN_TOKEN="tooltoken"}}']));
+      `mcp_servers.orcie={command=${JSON.stringify(process.execPath)},args=["/app/dist/mcp.js"],env={ORCIE_LOCAL_EXEC="1",ORCIE_EXEC_REAPER="/app/bin/exec-reaper",ORCIE_EXEC_CWD="/data",ORCIE_TOOL_URL="http://127.0.0.1:7000/tool",ORCIE_TURN_TOKEN="tooltoken"}}`]));
     // With a hook, exec's own /decide check gets the hook's port and token (it refuses without them).
     expect(cfg(codexArgs({ ...base, hook: { port: 7000, token: "hooktok" } })).find((x) => x.startsWith("mcp_servers.orcie="))).toContain('AGENT_PORT="7000",ORCIE_HOOK_TOKEN="hooktok"}}');
     expect(a.some((x) => /dangerously|bypass|full-auto|yolo/.test(x))).toBe(false);

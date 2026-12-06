@@ -2,7 +2,7 @@
 // keys, root-signed key lists and sign-in assertions in exactly the form the real cloud sends, so the instance runs the same
 // checks (domain/cloud-signin.ts) with no cloud.
 import { createPublicKey, generateKeyPairSync, randomBytes, sign, verify, type KeyObject } from "node:crypto";
-import { CLOUD_ISSUER, type Purpose } from "../domain/cloud-signin.js";
+import { CLOUD_ISSUER, KEY_LIST_MIN_VERSION, type Purpose } from "../domain/cloud-signin.js";
 
 const b64u = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
 const rawX = (k: KeyObject) => k.export({ format: "jwk" }).x as string;
@@ -17,7 +17,7 @@ export function createTestCloud(nowS: () => number) {
   const root = generateKeyPairSync("ed25519");
   const signing = new Map<string, { priv: KeyObject; pub: KeyObject }>();
   const addKey = (kid = randomBytes(6).toString("base64url")) => { const k = generateKeyPairSync("ed25519"); signing.set(kid, { priv: k.privateKey, pub: k.publicKey }); return kid; };
-  let version = 0;
+  let version = KEY_LIST_MIN_VERSION; // as tools/cloud-root.mjs numbers them: never below the release's minimum
   const first = addKey();
   return {
     rootPublic: root.publicKey,
@@ -25,10 +25,10 @@ export function createTestCloud(nowS: () => number) {
     addKey,
     dropKey: (kid: string) => signing.delete(kid),
     firstKid: first,
-    /** A root-signed list of the current keys, each valid `lifeS` (default 7 days); a new version each call unless given. */
+    /** A root-signed list of the current keys, each valid `lifeS` (default 7 days); a new version each call unless given (`version` is added to KEY_LIST_MIN_VERSION, so 1 is the first acceptable one). */
     keyList(o: { lifeS?: number; version?: number; keys?: Array<{ kid: string; x: string; exp?: number }> } = {}) {
       const iat = nowS();
-      const v = o.version ?? ++version;
+      const v = o.version !== undefined ? KEY_LIST_MIN_VERSION + o.version : ++version;
       const keys = o.keys ?? [...signing].map(([kid, k]) => ({ kid, x: rawX(k.pub), exp: iat + (o.lifeS ?? 7 * 24 * 3600) }));
       return { version: v, token: jws("orcie-keys+jwt", { iss: CLOUD_ISSUER, version: v, iat, keys }, root.privateKey) };
     },
