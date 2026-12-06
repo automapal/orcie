@@ -1307,3 +1307,5 @@ select:disabled { opacity: .55; cursor: default; }
 .unknown-card { max-width: 520px; display: grid; gap: 8px; justify-items: start; padding: 20px; }
 .unknown-card p { margin: 0; }
 .unknown-card p:first-child { color: var(--fg); font-weight: 600; font-style: normal; }
+/* A text-link button inside small muted text (Settings → Passwords, "Open passwords") is still a full tap target on a phone. */
+@media (max-width: 700px) { .admin-sub button.link { display: inline-flex; align-items: center; min-height: 44px; } }
