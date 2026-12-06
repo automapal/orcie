@@ -111,3 +111,26 @@ describe("plus-tag fallback (lead, 2026-12-05)", () => {
     expect(plusTagBase("it+prod@x.org")).toBe("it@x.org");
   });
 });
+
+// QA on D65: Codex's code mode (`exec` runs JavaScript, nested calls meet the hook in the container) is not decided by the server,
+// so a Codex agent must get no vault at all, even with a grant: the egress rules after vault_get could not hold it.
+describe("QA, D65: an agent whose provider the server doesn't decide for (Codex) gets no vault, even with a grant", () => {
+  it("both tools refused for the Codex agent and audited vault.off; nothing read for it; the Claude agent still works", () => {
+    add("github", SECRET, ["ada", "cody"]);
+    const t = createVaultTools({ enabled: true, vault: () => vault, audit, clock, serverDecides: (id) => id !== "cody" });
+    for (const [n, a] of [["vault_list", {}], ["vault_get", { service: "github" }]] as const) {
+      let msg = "allowed", out = "";
+      try { out = t.call(ctx("cody"), n, a); } catch (e) { msg = (e as Error).message; }
+      expect(msg).toBe("the vault is not available to agents on this AI provider yet");
+      expect(out).not.toContain(SECRET);
+    }
+    expect(rows().filter((r) => r.agentId === "cody").map((r) => [r.kind, r.detail])).toEqual(expect.arrayContaining([["vault.off", "vault_list: provider"], ["vault.off", "vault_get: provider"]]));
+    expect(t.call(ctx("ada"), "vault_get", { service: "github" })).toContain(SECRET);
+  });
+  it("the server's wiring decides only for Claude and the fake provider (wiring)", () => {
+    const src = readFileSync(join(__dirname, "../src/adapters/http/server.ts"), "utf8");
+    const line = src.split("\n").find((l) => l.includes("serverDecides:"));
+    expect(line).toBeDefined();
+    expect(line!.replace(/\s+/g, " ")).toContain(`return p === "claude" || p === "fake";`);
+  });
+});
