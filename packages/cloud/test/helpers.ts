@@ -1,11 +1,11 @@
 // What the owner's Mac does (tools/cloud-root.mjs): make signing keys, seal their private halves to the cloud's wrapping key,
 // and sign one list per day with the root key. Test-only; the real root key never exists in the repo.
-import { createPublicKey, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
+import { createPublicKey, generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { KeyStore, CLOUD_ISSUER } from "../src/keystore.js";
-import { newWrappingKey, seal, wrappingPublicFromRaw } from "../src/seal.js";
+import { ed25519FromSeed, newWrappingKey, seal, wrappingPublicFromRaw, type Sealed } from "../src/seal.js";
 
 export const rawX = (k: KeyObject): string => k.export({ format: "jwk" }).x as string;
 const b64 = (v: unknown): string => Buffer.from(JSON.stringify(v)).toString("base64url");
@@ -28,10 +28,10 @@ export function makeCloud(root = makeRoot()) {
   return { dir, wrap, store, root, wrappingPub };
 }
 
-export interface MacKey { kid: string; x: string; exp: number; sealed: string }
+export interface MacKey { kid: string; x: string; exp: number; sealed: Sealed }
 export function macKey(wrappingPub: KeyObject, kid: string, exp: number): MacKey {
-  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-  return { kid, x: rawX(publicKey), exp, sealed: seal(privateKey.export({ type: "pkcs8", format: "der" }) as Buffer, wrappingPub).toString("base64url") };
+  const seed = randomBytes(32);
+  return { kid, x: rawX(createPublicKey(ed25519FromSeed(seed))), exp, sealed: seal(seed, { kid, exp }, wrappingPub) };
 }
 
 export const writeSecret = (dir: string, name: string, body: string, mode = 0o600): string => { const p = join(dir, name); writeFileSync(p, body, { mode }); return p; };

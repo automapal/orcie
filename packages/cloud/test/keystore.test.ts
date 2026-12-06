@@ -2,7 +2,8 @@ import { sign } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { verifyAssertion, verifyKeyList, ed25519Key } from "../../server/src/domain/cloud-signin.js";
 import { KeyStore, parseList } from "../src/keystore.js";
-import { newWrappingKey, seal, unseal, wrappingPublicFromRaw } from "../src/seal.js";
+import { newWrappingKey, seal, unseal, wrappingKeyId, wrappingPublicFromRaw } from "../src/seal.js";
+import { SEAL_VECTOR } from "@orcie/contract";
 import { createPrivateKey, createPublicKey } from "node:crypto";
 import { macKey, makeCloud, makeRoot } from "./helpers.js";
 
@@ -15,16 +16,37 @@ const run = (c: ReturnType<typeof makeCloud>, version: number, iat: number, keys
 });
 
 describe("sealed box", () => {
-  it("opens only with the wrapping key it was made for", () => {
+  const seed = Buffer.alloc(32, 7);
+  it("opens only for the same kid, expiry and wrapping key, and never says why it failed", () => {
     const a = newWrappingKey(), b = newWrappingKey();
     const pubA = wrappingPublicFromRaw(a.publicRaw)!, pubB = wrappingPublicFromRaw(b.publicRaw)!;
-    const box = seal(Buffer.from("secret half"), pubA);
-    expect(unseal(box, createPrivateKey(a.privatePem), pubA)?.toString()).toBe("secret half");
-    expect(unseal(box, createPrivateKey(b.privatePem), pubB)).toBeUndefined();
-    expect(unseal(box, createPrivateKey(a.privatePem), pubB)).toBeUndefined(); // the key id is bound in
-    const bad = Buffer.from(box); bad[bad.length - 1]! ^= 1;
-    expect(unseal(bad, createPrivateKey(a.privatePem), pubA)).toBeUndefined();
-    expect(unseal(Buffer.alloc(10), createPrivateKey(a.privatePem), pubA)).toBeUndefined();
+    const privA = createPrivateKey(a.privatePem), privB = createPrivateKey(b.privatePem);
+    const box = seal(seed, { kid: "k1", exp: 100 }, pubA);
+    const ok = unseal(box, { kid: "k1", exp: 100 }, privA, pubA);
+    expect(ok.ok && ok.seed.equals(seed)).toBe(true);
+    // Moved onto another key entry or another expiry: refused (the AAD binds both).
+    expect(unseal(box, { kid: "k2", exp: 100 }, privA, pubA)).toEqual({ ok: false, code: "failed" });
+    expect(unseal(box, { kid: "k1", exp: 101 }, privA, pubA)).toEqual({ ok: false, code: "failed" });
+    // Another wrapping key: it is not this cloud's current key.
+    expect(unseal(box, { kid: "k1", exp: 100 }, privB, pubB)).toEqual({ ok: false, code: "wrapping_key_retired" });
+    expect(unseal({ ...box, wkid: wrappingKeyId(pubB) }, { kid: "k1", exp: 100 }, privA, pubA)).toEqual({ ok: false, code: "wrapping_key_retired" });
+    // An unknown version is refused like a retired key; damage and wrong sizes fail without detail.
+    expect(unseal({ ...box, v: 2 }, { kid: "k1", exp: 100 }, privA, pubA)).toEqual({ ok: false, code: "wrapping_key_retired" });
+    const flipped = Buffer.from(box.ct, "base64url"); flipped[0]! ^= 1;
+    expect(unseal({ ...box, ct: flipped.toString("base64url") }, { kid: "k1", exp: 100 }, privA, pubA)).toEqual({ ok: false, code: "failed" });
+    expect(unseal({ ...box, nonce: "AAAA" }, { kid: "k1", exp: 100 }, privA, pubA)).toEqual({ ok: false, code: "failed" });
+    expect(unseal("x", { kid: "k1", exp: 100 }, privA, pubA)).toEqual({ ok: false, code: "malformed" });
+    expect(unseal({ ...box, ct: "!!" }, { kid: "k1", exp: 100 }, privA, pubA)).toEqual({ ok: false, code: "malformed" });
+  });
+
+  it("matches the shared test vector byte for byte, and opens it", () => {
+    const priv = (raw: string) => createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b656e04220420", "hex"), Buffer.from(raw, "base64url")]), format: "der", type: "pkcs8" });
+    const wrapPriv = priv(SEAL_VECTOR.wrappingPrivateSeed);
+    const wrapPub = createPublicKey(wrapPriv);
+    const out = seal(Buffer.from(SEAL_VECTOR.seed, "base64url"), { kid: SEAL_VECTOR.kid, exp: SEAL_VECTOR.exp }, wrapPub, { ephemeralPrivate: priv(SEAL_VECTOR.ephemeralPrivateSeed), nonce: Buffer.from(SEAL_VECTOR.nonce, "base64url") });
+    expect(out).toEqual(SEAL_VECTOR.sealed);
+    const back = unseal(SEAL_VECTOR.sealed, { kid: SEAL_VECTOR.kid, exp: SEAL_VECTOR.exp }, wrapPriv, wrapPub);
+    expect(back.ok && back.seed.toString("base64url")).toBe(SEAL_VECTOR.seed);
   });
 });
 
@@ -87,7 +109,10 @@ describe("key store import", () => {
     // A sealed key made for another wrapping key is refused.
     const other = newWrappingKey();
     const foreign = macKey(wrappingPublicFromRaw(other.publicRaw)!, "k3", NOW + 5 * DAY);
-    expect(c.store.importRun(run(c, 1, NOW, [foreign]))).toEqual({ ok: false, code: "key_invalid" });
+    expect(c.store.importRun(run(c, 1, NOW, [foreign]))).toEqual({ ok: false, code: "wrapping_key_retired" });
+    // A seal moved onto another key entry (different kid) or another expiry doesn't open.
+    expect(c.store.importRun(run(c, 1, NOW, [{ ...good, kid: "k9" }]))).toEqual({ ok: false, code: "key_invalid" });
+    expect(c.store.importRun(run(c, 1, NOW, [{ ...good, exp: good.exp + 1 }]))).toEqual({ ok: false, code: "key_invalid" });
     expect(c.store.highestVersion()).toBe(0);
     expect(c.store.signingKey(NOW)).toBeUndefined();
   });

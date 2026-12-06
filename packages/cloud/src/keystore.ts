@@ -3,9 +3,9 @@
 // The cloud never chooses which keys the root vouches for. The owner's Mac makes the signing keys, seals each private half to
 // this cloud's wrapping public key, signs one list per day for the next 28 days with the root key, and uploads the run. The
 // cloud checks everything against the pinned root public key and stores the whole run in one transaction, or none of it.
-import { createPrivateKey, createPublicKey, verify, type KeyObject } from "node:crypto";
+import { createPublicKey, verify, type KeyObject } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { loadWrappingPrivate, unseal, wrappingKeyId } from "./seal.js";
+import { ed25519FromSeed, loadWrappingPrivate, unseal, wrappingKeyId } from "./seal.js";
 
 export const CLOUD_ISSUER = "https://orcie.automapal.com";
 export const KEY_MAX_LIFETIME_S = 8 * 24 * 3600;
@@ -68,7 +68,7 @@ export class KeyStore {
     this.db = new DatabaseSync(o.dbPath);
     this.db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000");
     this.db.exec(`
-      CREATE TABLE IF NOT EXISTS signing_keys (kid TEXT PRIMARY KEY, x TEXT NOT NULL, exp INTEGER NOT NULL, sealed BLOB NOT NULL, wrap_id TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS signing_keys (kid TEXT PRIMARY KEY, x TEXT NOT NULL, exp INTEGER NOT NULL, sealed TEXT NOT NULL, wrap_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS key_lists (version INTEGER PRIMARY KEY, iat INTEGER NOT NULL, token TEXT NOT NULL);
     `);
   }
@@ -92,19 +92,16 @@ export class KeyStore {
     if (body["keys"].length > 64 || body["lists"].length === 0 || body["lists"].length > 64) return fail("malformed");
     if (body["wrapping_key_id"] !== this.wrappingId) return fail("wrapping_key_retired");
 
-    const uploaded = new Map<string, { x: string; exp: number; sealed: Buffer }>();
+    const uploaded = new Map<string, { x: string; exp: number; sealed: string }>();
     for (const k of body["keys"]) {
-      if (!isObj(k) || typeof k["kid"] !== "string" || !KID.test(k["kid"]) || typeof k["x"] !== "string" || !int(k["exp"]) || typeof k["sealed"] !== "string" || !B64U.test(k["sealed"])) return fail("key_invalid");
+      if (!isObj(k) || typeof k["kid"] !== "string" || !KID.test(k["kid"]) || typeof k["x"] !== "string" || !int(k["exp"]) || !isObj(k["sealed"])) return fail("key_invalid");
       const pub = ed25519(k["x"]);
       if (!pub || uploaded.has(k["kid"])) return fail("key_invalid");
-      const plain = unseal(Buffer.from(k["sealed"], "base64url"), this.wrapPriv, this.wrapPub);
-      if (!plain) return fail("key_invalid");
-      // The private half must belong to the public half named, so a list can never point at a key the cloud can't use.
-      try {
-        const priv = createPrivateKey({ key: plain, format: "der", type: "pkcs8" });
-        if (priv.asymmetricKeyType !== "ed25519" || (createPublicKey(priv).export({ format: "jwk" }).x as string) !== k["x"]) return fail("key_invalid");
-      } catch { return fail("key_invalid"); }
-      uploaded.set(k["kid"], { x: k["x"], exp: k["exp"], sealed: Buffer.from(k["sealed"], "base64url") });
+      const opened = unseal(k["sealed"], { kid: k["kid"], exp: k["exp"] }, this.wrapPriv, this.wrapPub);
+      if (!opened.ok) return fail(opened.code === "wrapping_key_retired" ? "wrapping_key_retired" : "key_invalid");
+      // The seed must belong to the public half named, so a list can never point at a key the cloud can't use.
+      if ((createPublicKey(ed25519FromSeed(opened.seed)).export({ format: "jwk" }).x as string) !== k["x"]) return fail("key_invalid");
+      uploaded.set(k["kid"], { x: k["x"], exp: k["exp"], sealed: JSON.stringify(k["sealed"]) });
     }
 
     const nowS = Math.floor(this.nowMs() / 1000);
@@ -153,10 +150,9 @@ export class KeyStore {
     if (!list) return undefined;
     const pick = list.keys.filter((k) => k.exp > nowS + marginS).sort((a, b) => a.exp - b.exp)[0];
     if (!pick) return undefined;
-    const row = this.db.prepare("SELECT sealed, wrap_id FROM signing_keys WHERE kid = ?").get(pick.kid) as { sealed: Uint8Array; wrap_id: string } | undefined;
+    const row = this.db.prepare("SELECT sealed, wrap_id FROM signing_keys WHERE kid = ?").get(pick.kid) as { sealed: string; wrap_id: string } | undefined;
     if (!row || row.wrap_id !== this.wrappingId) return undefined;
-    const plain = unseal(Buffer.from(row.sealed), this.wrapPriv, this.wrapPub);
-    if (!plain) return undefined;
-    return { kid: pick.kid, key: createPrivateKey({ key: plain, format: "der", type: "pkcs8" }) };
+    const opened = unseal(JSON.parse(row.sealed), { kid: pick.kid, exp: pick.exp }, this.wrapPriv, this.wrapPub);
+    return opened.ok ? { kid: pick.kid, key: ed25519FromSeed(opened.seed) } : undefined;
   }
 }

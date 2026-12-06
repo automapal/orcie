@@ -71,9 +71,15 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
     direct Google `sub`.
 - **Key upload (built, `packages/cloud`):** the owner's Mac makes the signing keys and signs one list per day; the cloud never
   chooses which keys the root vouches for.
-  - `PUT /api/v1/keys/lists`, body `{wrapping_key_id, keys: [{kid, x, exp, sealed}], lists: [<orcie-keys+jwt>...]}`.
-    `sealed` is the key's PKCS#8 private half sealed to the cloud's wrapping public key (X25519, HKDF-SHA256, AES-256-GCM;
-    ephemeral public key | iv | ciphertext | tag, the wrapping key id bound in as AAD).
+  - `PUT /api/v1/keys/lists`, body `{wrapping_key_id, keys: [{kid, x, exp, sealed}], lists: [<orcie-keys+jwt>...]}`, where
+    `sealed` is `{v: 1, wkid, epk, nonce, ct}` (the last three base64url, `ct` with its 16-byte tag appended).
+  - **Sealing (lead's ruling, node:crypto only):** plaintext is the 32-byte Ed25519 seed. `shared = X25519(eph_priv,
+    wrap_pub)`; key = HKDF-SHA256(ikm = `shared`, salt = `eph_pub | wrap_pub` (64 raw bytes), info = `orcie-c0-wrap-v1`) →
+    32 bytes; AES-256-GCM with a random 12-byte nonce; AAD = `orcie-c0-wrap-v1\n<kid>\n<wkid>\n<exp>`, so a seal never
+    opens under another kid, expiry or wrapping key. `wkid` is the first 16 bytes of SHA-256 of the raw wrapping public key,
+    base64url. A fixed test vector is `SEAL_VECTOR` in `packages/contract`; the cloud's `seal.ts` and the Mac's tool both
+    test against it. An unknown `v` or a `wkid` other than the current key is `wrapping_key_retired`; any decryption
+    failure is `key_invalid` with no reason.
   - The cloud checks, and stores all of the run or none of it: every list is signed by the pinned root, has its keys
     expiring within 8 days of `iat`, and every key it names was uploaded (or already held) with the same `x` and `exp`;
     each sealed key opens and matches its `x`; every version is higher than the highest held. Codes: `malformed`,
