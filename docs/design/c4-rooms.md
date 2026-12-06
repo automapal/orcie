@@ -59,7 +59,7 @@ All frames travel inside the existing pinned TLS 1.3 peer session (C2/D80) and c
 - Frames over 32 KiB are refused, as are frames for a room the sender isn't in.
 
 ## 8. Routes (contract first)
-- Host: `GET /api/peers/:id/agents` (C3's shared list), `POST /api/conversations/:id/remote-members` `{peerId, agentId}`, `DELETE /api/conversations/:id/remote-members/:peerId/:agentId`, room `delivery` on the existing room settings.
+- Host: `GET /api/peers/:id/agents` (C3's shared list), `POST /api/conversations/:id/remote-members` `{peerId, ref}`, `DELETE /api/conversations/:id/remote-members/:peerId/:ref` (the `ref` from C3, D82; it changes on re-share, and an unshare removes the member), room `delivery` on the existing room settings.
 - Guest: invites arrive as a Needs-you kind `room_invite` with Approve and Decline; `POST /api/peers/:id/grants` and `DELETE` for standing grants; mirrors appear in the conversation list as kind `netroom`, read-only except Leave.
 - All owner-only, 2FA and CSRF. None is on the public listener.
 

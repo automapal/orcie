@@ -342,6 +342,9 @@ export function createRelay(o: RelayOptions): Relay {
     };
     if (head.length) fromVisitor(head);
     sock.on("data", fromVisitor);
+    // This server keeps sockets half-open, so a visitor that ends its side gives "end", never "close": pass the end down (the
+    // instance's side ends too) and end ours. Without this an upgraded stream stayed open at the instance until it timed out.
+    sock.on("end", () => { if (t.streams.delete(id)) t.send(FRAME.END, id); sock.end(); });
     sock.on("close", () => { if (t.streams.delete(id)) t.send(FRAME.RESET, id); });
   }
 
