@@ -36,7 +36,9 @@ describe("tools/cloud-root.mjs", () => {
     expect(s.stdout).not.toContain("PRIVATE");
     const lists = parse(s.stdout);
     expect(lists).toHaveLength(29);
-    expect(lists.map((l) => l.version)).toEqual(Array.from({ length: 29 }, (_, k) => k + 1));
+    const v0 = lists[0]!.version;
+    expect(v0).toBeGreaterThanOrEqual(now() * 100 - 6000); // from the signing time, not a counter
+    expect(lists.map((l) => l.version)).toEqual(Array.from({ length: 29 }, (_, k) => v0 + k));
     for (const l of lists) {
       const r = verifyKeyList(l.token, root, l.iat);
       expect(r.ok).toBe(true);
@@ -57,6 +59,11 @@ describe("tools/cloud-root.mjs", () => {
     const highestBefore = Math.max(...before.map((l) => l.version));
     expect(Math.min(...after.map((l) => l.version))).toBeGreaterThan(highestBefore);
     for (const l of after) expect(Buffer.from(l.token.split(".")[1]!, "base64url").toString()).not.toContain('"leaked"');
+    // A Mac restored without its state file still outranks what it signed before (versions come from the time).
+    rmSync(join(d, "cloud", "root.version"));
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100); // a later run: versions step 100 per second
+    const restored = parse(run(d, "sign-lists", f).stdout);
+    expect(Math.min(...restored.map((l) => l.version))).toBeGreaterThan(Math.max(...before.map((l) => l.version)));
   });
 
   it("refuses a second init, bad key files and lists the instance would refuse, and an unsafe key file", () => {

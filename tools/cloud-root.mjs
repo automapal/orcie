@@ -11,8 +11,9 @@
 //       iat (now + d days) and only the keys of keys.json ([{kid, x, exp}], the cloud's keys for the next weeks) that
 //       are live at that iat and expire within 8 days of it. Prints a JSON array [{iat, version, token}].
 //
-// ORCIE_CLOUD_ROOT_DIR overrides the folder (tests only). Versions only go up across every run: the highest ever signed is
-// kept beside the key, so each run's lists all outrank every list signed before. That is also how a key is revoked: run
+// ORCIE_CLOUD_ROOT_DIR overrides the folder (tests only). Versions only go up across every run: each is the run's unix time
+// x 100 + the day index (and above the highest ever signed, kept beside the key), so each run's lists outrank every list
+// signed before, without relying on saved state. That is also how a key is revoked: run
 // again without it, and the new lists outrank every pre-signed list that still holds it (QA, 2026-12-05).
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync, renameSync } from "node:fs";
@@ -94,6 +95,9 @@ switch (cmd) {
     }
     const last = existsSync(statePath()) ? Number(readFileSync(statePath(), "utf8").trim()) : 0;
     if (!Number.isInteger(last) || last < 0) die(`${statePath()} is damaged`);
+    // Versions come from the signing time (lead): run time x 100 + day index, so they keep going up even if the Mac is
+    // restored or replaced and the state file is lost. The state file is only an extra check (a clock set back).
+    const base = Math.max(now * 100, last + 1);
     const head = b64u({ alg: "EdDSA", typ: "orcie-keys+jwt" });
     const out = [];
     for (let d = 0; d <= days; d++) {
@@ -101,13 +105,15 @@ switch (cmd) {
       const live = keys.filter((k) => k.exp > iat && k.exp <= iat + MAX_LIFE_S);
       if (live.length === 0) die(`no key is live on day ${d} (iat ${iat}); the cloud must make keys 4 weeks ahead`);
       if (live.length > 10) die(`more than 10 keys are live on day ${d}`);
-      const version = last + 1 + d;
+      const version = base + d;
       const body = b64u({ iss: ISSUER, version, iat, keys: live });
       out.push({ iat, version, token: `${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), key).toString("base64url")}` });
     }
-    writeFileSync(`${statePath()}.tmp`, `${last + 1 + days}\n`, { mode: 0o600 });
+    writeFileSync(`${statePath()}.tmp`, `${base + days}\n`, { mode: 0o600 });
     renameSync(`${statePath()}.tmp`, statePath());
     console.log(JSON.stringify(out));
+    // After a revocation, the next release must carry this as its minimum list version (QA, lead).
+    console.error(`release minimum after a revocation: ${base} (the version of today's list)`);
     break;
   }
   default:
