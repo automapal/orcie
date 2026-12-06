@@ -57,8 +57,16 @@ export interface VmResizeRequest extends VmSize {
 export interface VmResizeAccepted {
   /** When the restart begins (ISO time). */
   readonly restartAt: string;
-  /** Running containers in the same VM that are not this Orcie's agents; they stop too. Names only. */
-  readonly alsoStops: readonly string[];
+  /** What else in the same VM stops too: other Orcie stacks (by workspace, e.g. acceptance) and other containers by name. */
+  readonly alsoStops: readonly VmAlsoStops[];
+}
+
+/** Another Orcie stack (containers named orcie-<workspace>-<agent> with another workspace), or any other container. */
+export interface VmAlsoStops {
+  readonly kind: "orcie-stack" | "container";
+  readonly name: string;
+  /** For an Orcie stack: how many of its containers are running. */
+  readonly count?: number;
 }
 
 export type VmError = "bad_size" | "disk_shrink" | "confirm_needed" | "not_resizable" | "busy";
