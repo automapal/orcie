@@ -48,6 +48,8 @@ export function createModelTunnel() {
       turns.set(key, { emit, calls: new Set() });
       return key;
     },
+    /** Every live turn's model key (D63: a shared file must not carry one). */
+    keys: (): string[] => [...turns.keys()],
     /** The turn ended: every call still open is cut. */
     close(key: string) {
       const t = turns.get(key); turns.delete(key);

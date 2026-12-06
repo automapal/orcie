@@ -30,7 +30,7 @@ import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
 import { sanitizeDisplayName } from "../../domain/display-name.js";
 import type { RosterEntry } from "../../domain/turns.js";
-import { createFileTools } from "../../domain/file-tools.js";
+import { createFileTools, platformSecretCheck } from "../../domain/file-tools.js";
 import { createHirePlans } from "../../domain/hire-plan.js";
 import { cleanFileName, contentDisposition, detectType, isInlineImage, UNATTACHED_TTL_MS, UPLOAD_DRAIN_BYTES, UPLOAD_DRAIN_MS, uploadBudget } from "../../domain/files.js";
 import { openFileDisk } from "../file-disk.js";
@@ -629,7 +629,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const fileTools = createFileTools({
     clock, audit, disk: fileDisk, store, uploads,
     isMember: (agentId, cid) => delivery.members(cid).some((a) => a.id === agentId),
-    holdsSecret: (agentId, text) => (vault?.redactionSecrets(agentId) ?? []).some((v) => v.secret.length >= 4 && text.includes(v.secret)) || external.containsLiveToken(text),
+    holdsSecret: platformSecretCheck({ vaultSecrets: (a) => vault?.redactionSecrets(a) ?? [], containsLiveToken: (t) => external.containsLiveToken(t), agentToken: (a) => opts.containers?.token(a) }),
     post: (agentId, cid, text, tainted, fileId) => router.post(agentId, cid, text, tainted, [fileId]),
   });
   const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring, reminders, browserHelp, requestTools, vaultTools,
