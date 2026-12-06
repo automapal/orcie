@@ -4,7 +4,7 @@
 import { chmodSync, mkdirSync } from "node:fs";
 import { createAgentService } from "./service.js";
 import { createCodexRunner } from "./codex.js";
-import { sweep, underDockerInit } from "./sweep.js";
+import { containerVaultKill, sweep, underDockerInit } from "./sweep.js";
 
 const token = process.env["AGENT_TOKEN"] ?? "";
 if (token.length < 16) { console.error("AGENT_TOKEN missing or too short"); process.exit(1); }
@@ -16,6 +16,6 @@ const codexHome = "/data/.codex";
 mkdirSync(codexHome, { recursive: true });
 chmodSync(codexHome, 0o700);
 const runner = createCodexRunner({ cwd: "/data", codexHome, reaper });
-const server = createAgentService({ toolUrl: `http://127.0.0.1:${port}/tool`, token, port, runner, ...(underDockerInit() ? { sweep } : {}) });
+const server = createAgentService({ toolUrl: `http://127.0.0.1:${port}/tool`, token, port, runner, ...(underDockerInit() ? { sweep, vaultKill: containerVaultKill } : {}) });
 server.listen(port, "0.0.0.0", () => console.log(`agent service (codex) on ${port}`)); // reachable only through the loopback-published port
 for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => server.close(() => process.exit(0)));
