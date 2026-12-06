@@ -222,12 +222,12 @@ describe("the decision rules", () => {
     expect(g.decide("a", B("evaluate"), {}).allow).toBe(true);
     g.hold("a", "t1", { service: "s", secret: "x".repeat(10), host: "login.example" });
     // The lead's exact lists, and an unknown name refused by default.
-    for (const t of ["evaluate", "run_code_unsafe", "network_request", "network_requests", "console_messages", "file_upload", "drag", "drop", "tabs", "find", "resize", "close", "emulate_media", "something_new"]) {
+    for (const t of ["evaluate", "run_code_unsafe", "network_request", "network_requests", "console_messages", "file_upload", "drag", "drop", "tabs", "find", "resize", "close", "emulate_media", "navigate_back", "something_new"]) {
       const d = g.decide("a", B(t), {});
       expect(d.allow, t).toBe(false);
       expect(d.reason).toContain("not allowed after vault_get");
     }
-    for (const t of ["click", "type", "fill_form", "press_key", "select_option", "hover", "wait_for", "navigate_back", "handle_dialog", "snapshot", "take_screenshot"]) {
+    for (const t of ["click", "type", "fill_form", "press_key", "select_option", "hover", "wait_for", "handle_dialog", "snapshot", "take_screenshot"]) {
       expect(g.decide("a", B(t), {}).allow, t).toBe(true);
     }
     // The agent service's shape for a step on the open page ({}), and a navigate still held to the entry's host.
@@ -273,7 +273,7 @@ describe("the decision rules", () => {
 // so a browser step that runs script in the page, or reads back what the page sent, is a way out for the secret. Until the
 // proxy hold lands these must be refused for the rest of the turn; steps that only look or click stay allowed.
 describe("after vault_get: browser steps that run page script or read requests (QA, D37 gap)", () => {
-  const refused = ["browser_evaluate", "browser_network_request", "browser_network_requests", "browser_console_messages", "browser_run_code_unsafe", "browser_file_upload", "browser_drag", "browser_drop", "browser_tabs", "browser_unknown_new"];
+  const refused = ["browser_evaluate", "browser_network_request", "browser_network_requests", "browser_console_messages", "browser_run_code_unsafe", "browser_file_upload", "browser_drag", "browser_drop", "browser_tabs", "browser_navigate_back", "browser_unknown_new"];
   const allowed = ["browser_click", "browser_snapshot", "browser_type", "browser_press_key", "browser_wait_for"];
   it("are refused for the rest of the turn; looking and clicking still work", () => {
     const g = createVaultEgress();

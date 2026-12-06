@@ -17,14 +17,15 @@ import { isBrowserTool } from "./activity.js";
 const NATIVE_SAFE: ReadonlySet<string> = new Set(["Read", "Glob", "Grep", "LS", "TodoWrite", "ToolSearch"]);
 /**
  * Browser steps on the open page allowed after a get: the lead's exact list (QA on D37, 0.0.80), what a sign-in needs (type the
- * password, press sign in, answer a dialog, go back) and looking at the page. Everything else is refused, an unknown name too:
+ * password, press sign in, answer a dialog) and looking at the page. Everything else is refused, an unknown name too:
  * browser_evaluate and browser_run_code_unsafe (page script can fetch anywhere with the password), browser_network_request(s)
  * (request bodies), browser_console_messages (a page can log it), browser_file_upload, browser_drag, browser_drop, and
- * browser_tabs (the agent service passes no arguments for a step without a URL, so a new tab can't be told from a list). A step
+ * browser_tabs (the agent service passes no arguments for a step without a URL, so a new tab can't be told from a list), and
+ * browser_navigate_back until D69's proxy hold is in (QA: going back can reload a page on another host from earlier). A step
  * that names a URL is held to the entry's host. The page's own loads are the proxy hold's (D69).
  */
 const BROWSER_SAFE_AFTER_GET: ReadonlySet<string> = new Set(["click", "type", "fill_form", "press_key", "select_option", "hover", "wait_for",
-  "navigate_back", "handle_dialog", "snapshot", "take_screenshot"]);
+  "handle_dialog", "snapshot", "take_screenshot"]);
 /** Platform tools refused after a get. Every other platform tool is allowed (they never write outside the platform). */
 // share_file (D63): a file is not redacted the way a message is, so after vault_get it is refused outright (its secret check also applies).
 const PLATFORM_REFUSED: ReadonlySet<string> = new Set(["remember", "exec", "share_file"]);
