@@ -49,7 +49,8 @@ describe("BrowserPanel (B3)", () => {
     fireEvent.click(screen.getByTestId("browser-type-enter"));
     fireEvent.click(screen.getByTestId("browser-type-send"));
     await waitFor(() => expect(log).toContain("type:hunter:true"));
-    expect((screen.getByTestId("browser-type-text") as HTMLInputElement).value).toBe("");
+    // The box clears after the send resolves, a tick after the call is logged (failed under CI load when checked at once).
+    await waitFor(() => expect((screen.getByTestId("browser-type-text") as HTMLInputElement).value).toBe(""));
     fireEvent.change(screen.getByTestId("browser-release-note"), { target: { value: "Signed in for you" } });
     fireEvent.click(screen.getByTestId("browser-release"));
     await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Ada has control"));
