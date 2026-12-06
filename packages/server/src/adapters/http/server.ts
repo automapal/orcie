@@ -70,6 +70,7 @@ import { openSqliteAudit } from "../sqlite-audit.js";
 import { openSqliteVault, VaultRefused, VaultUnavailable, type VaultStore } from "../sqlite-vault.js";
 import { parseVaultCreate, parseVaultGrants, parseVaultUpdate } from "../../domain/vault-routes.js";
 import { createVaultTools } from "../../domain/vault-tools.js";
+import { createCodeHost } from "../../domain/code-host.js";
 import { createVaultEgress } from "../../domain/vault-egress.js";
 import { VAULT_ENABLED, VAULT_FILL_ENABLED } from "../../vault-flag.js";
 import { openSqliteReminders } from "../sqlite-reminders.js";
@@ -771,7 +772,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     for await (const c of f.stream) parts.push(c as Buffer);
     return Buffer.concat(parts).toString("base64");
   };
-  const router = createRouter({ roster: (cid) => rosterOf(cid), memberCharge: (pid, t) => people.addUsage(pid, utcDay(clock.now()), 0, t), imageData, egress, store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
+  // D66: the code-host credential for git in an agent's container. Only providers whose turns run in an agent container count
+  // (external and any host-session agent never do); the test provider only on a test server.
+  const codeHost = createCodeHost({ enabled: VAULT_ENABLED, vault: () => vault, agent: (id) => store.agent(id), audit, clock,
+    containerProviders: new Set(["claude", "openai", ...(defaultFake ? [defaultFake.id] : [])]), sudo: (a) => a.sudo === true });
+  const router = createRouter({ codeHost: (ctx, host) => codeHost.credential(ctx, host), roster: (cid) => rosterOf(cid), memberCharge: (pid, t) => people.addUsage(pid, utcDay(clock.now()), 0, t), imageData, egress, store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
     if (opts.containers!.hasBrowser?.(agentId) === false) return { ok: false, release: () => undefined };
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
@@ -2028,7 +2033,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (a.providerId === EXTERNAL_PROVIDER) return send(res, 409, { error: "an external agent has no container", code: "no_container" });
           const on = b["on"] === true;
           if (on && !a.sudo && b["confirm"] !== true) {
-            const grants = vault?.grantedTo(a.id).map((e) => e.service) ?? [];
+            // D66: code-host tokens granted to it by id stop working too (grantedTo lists logins only).
+            const grants = [...(vault?.grantedTo(a.id).map((e) => e.service) ?? []), ...(vault?.list().filter((e) => e.kind === "code_host" && e.grantedTo.includes(a.id)).map((e) => e.service) ?? [])];
             if (grants.length > 0) return send(res, 409, { error: `With sudo, ${a.name} can no longer use its passwords. These grants will stop working: ${grants.join(", ")}.`, code: "sudo_has_grants", grants });
           }
           if (on !== a.sudo) {
@@ -2558,18 +2564,21 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
                 if (!body.ok) return send(res, body.status, { error: "bad_request" });
                 const p = parseVaultGrants(body.value);
                 if (!p.ok) return bad();
+                const ids = p.value.agentIds;
                 // Grants are by the id of an agent working here now: never a name, never a laid-off agent.
                 const active = new Map(store.agents().map((a) => [a.id, a]));
-                if (p.value.some((a) => !active.has(a))) return bad();
+                if (ids.some((a) => !active.has(a))) return bad();
                 // An external agent runs off this machine, outside every egress rule (D37): it never gets a vault entry.
-                if (p.value.some((a) => active.get(a)!.providerId === EXTERNAL_PROVIDER)) return send(res, 400, { error: "bad_request", code: "grant_not_container" });
+                if (ids.some((a) => active.get(a)!.providerId === EXTERNAL_PROVIDER)) return send(res, 400, { error: "bad_request", code: "grant_not_container" });
                 // D71: an agent with sudo could read a password out of any process in its container. A grant it already has may stay
-                // (it stops working: vault_get is refused); a new one is refused.
+                // (it stops working: vault_get is refused, and a code-host token is refused at use); a new one is refused.
                 const had = new Set(v.get(vid)?.grantedTo ?? []);
-                const sudoNew = p.value.filter((a) => active.get(a)!.sudo && !had.has(a));
+                const sudoNew = ids.filter((a) => active.get(a)!.sudo && !had.has(a));
                 if (sudoNew.length > 0) return send(res, 400, { error: `Not available to agents with sudo: ${sudoNew.map((a) => active.get(a)!.name).join(", ")} can run anything as root in its container, so it could read the password. Turn its sudo off in Settings → Agents first.`, code: "grant_sudo" });
-                const e = v.setGrants(vid, p.value);
-                audit.record({ kind: "vault.grants", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}` }, clock.now());
+                // D66: a code-host token never goes to the HR agent or an agent outside an agent container (checked again at every use).
+                if (v.get(vid)?.kind === "code_host" && ids.some((a) => !had.has(a) && !codeHost.eligible(active.get(a)!).ok)) return send(res, 400, { error: "bad_request", code: "grant_not_eligible" });
+                const e = v.setGrants(vid, ids, { grantPrefixes: p.value.grantPrefixes, excludePrefixes: p.value.excludePrefixes });
+                audit.record({ kind: "vault.grants", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}${e.kind === "code_host" ? ` prefixes ${e.grantPrefixes.length} excluded ${e.excludePrefixes.length}` : ""}` }, clock.now());
                 return send(res, 200, e);
               }
             }

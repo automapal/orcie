@@ -51,7 +51,12 @@ describe("BrowserPanel (B3)", () => {
     await waitFor(() => expect(log).toContain("type:hunter:true"));
     // The box clears after the send resolves, a tick after the call is logged (failed under CI load when checked at once).
     await waitFor(() => expect((screen.getByTestId("browser-type-text") as HTMLInputElement).value).toBe(""));
+    // The note has a visible label, not a placeholder, so it stays readable while typing (commander, 390).
+    const noteField = screen.getByLabelText("Note for Ada (optional)");
+    expect(noteField).toBe(screen.getByTestId("browser-release-note"));
+    expect(noteField.getAttribute("placeholder")).toBeNull();
     fireEvent.change(screen.getByTestId("browser-release-note"), { target: { value: "Signed in for you" } });
+    expect(screen.getByTestId("browser-release-note-label").textContent).toContain("Note for Ada (optional)");
     fireEvent.click(screen.getByTestId("browser-release"));
     await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Ada has control"));
     expect(log).toEqual(["take", "type:hunter:true", "release:Signed in for you"]);

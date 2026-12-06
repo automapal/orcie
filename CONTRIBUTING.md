@@ -1,0 +1,18 @@
+# Contributing to Orcie (rules for people and agents)
+
+These apply to every commit to github.com/automapal/orcie, whoever or whatever makes it.
+
+1. **Identity and sign-off.** Commit as the company with a sign-off:
+   `git -c user.name="automapal inc" -c user.email=automapal.dev@gmail.com commit -s`.
+   End the message with `Agent: <your name>` (agents) so we can see who wrote it.
+2. **Work on a branch,** then merge `origin/main` into it. Never rebase or force-push a shared branch.
+3. **Full CI before main.** Run `ORCIE_CI_E2E=1 bash tools/local-ci.sh` on the exact commit you push and keep its
+   `local CI passed <sha> (with e2e)` line. A failing test is never "just a timeout": rerun it once alone; if it still
+   fails, fix it or stop and ask. Then `bash tools/check-content.sh origin/main HEAD`.
+4. **Push to main** only if `origin/main` is still an ancestor of your commit; otherwise merge it and run CI again.
+   Post the commit and its CI line in the team room.
+5. **Release gate.** Changes under `packages/agent`, `packages/browser` or the server's vault code need the Mac hook run
+   before a release.
+6. **No secrets and nothing personal** in code, docs, commits or messages: no tokens, passwords, personal names,
+   hostnames, IP addresses or home paths.
+7. **One session per agent** does repo work. If you find another copy of yourself on the same branch, stop and say so.

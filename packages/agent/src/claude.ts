@@ -191,13 +191,13 @@ export function installEnv(src: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 export const NODE_BIN = process.execPath;
 
 /**
- * The environment the CLI gets: PATH (agentPath), HOME, LANG and TERM, the install locations (INSTALL_ENV), the hook's port and per-turn token, and (D46) the tunnel's base URL
+ * The environment the CLI gets: PATH (agentPath), HOME, LANG, TERM and GIT_TERMINAL_PROMPT (D66), the install locations (INSTALL_ENV), the hook's port and per-turn token, and (D46) the tunnel's base URL
  * with the turn's model key. No provider credential is ever passed on: the container has none, and any key or token in the
  * service's own environment is dropped.
  */
 export function claudeEnv(src: NodeJS.ProcessEnv, hook?: HookAccess, model?: ModelAccess): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const k of ["PATH", "HOME", "LANG", "TERM"]) if (src[k] !== undefined) env[k] = src[k];
+  for (const k of ["PATH", "HOME", "LANG", "TERM", "GIT_TERMINAL_PROMPT"]) if (src[k] !== undefined) env[k] = src[k];
   if (env["PATH"] !== undefined) env["PATH"] = agentPath(env["PATH"]);
   Object.assign(env, installEnv(src));
   if (hook) { env["AGENT_PORT"] = String(hook.port); env["ORCIE_HOOK_TOKEN"] = hook.token; }

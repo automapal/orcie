@@ -42,6 +42,9 @@ if [ "$base" != "$sha" ]; then
 fi
 
 npm ci --ignore-scripts --silent
+# Build from nothing: a stale dist/ left in this checkout (contract's, say) hides a missing build order or import that a clean
+# checkout and a release build would hit. dist/ is untracked, so nothing of the commit is lost.
+rm -rf packages/*/dist apps/*/dist
 npm run -s build
 npm run -s typecheck
 npm test -s

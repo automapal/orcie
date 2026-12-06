@@ -71,6 +71,34 @@ describe("claude provider", () => {
     ]);
     expect(answers.every((c) => (c.init.headers as Record<string, string>)["Authorization"] === "Bearer agent-token-1234567890")).toBe(true);
   });
+  it("D66: answers a credential line from git's helper on /credentialresult with the agent token, empty when refused", async () => {
+    const asked: string[] = [];
+    const { provider, credentials, calls } = await setup((url) => (url.endsWith("/credentialresult") ? new Response("{}") : ndjson(
+      { type: "session", id: "sess-1" },
+      { type: "credential", id: "a".repeat(24), host: "github.com" },
+      { type: "credential", id: "b".repeat(24), host: "gitlab.example" },
+      { type: "credential", id: "c".repeat(24), host: "boom.example" },
+      { type: "credential", id: "not-an-id", host: "github.com" },
+      { type: "text", text: "ok" },
+    )));
+    credentials.put("provider", "claude", OAUTH);
+    const out = await drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet", codeHost: (host) => {
+      asked.push(host);
+      if (host === "boom.example") throw new Error("broken");
+      return host === "github.com" ? { username: "x-access-token", password: "tok-CanaryCodeHost-123" } : undefined;
+    } }));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(asked).toEqual(["github.com", "gitlab.example", "boom.example"]); // a malformed id is dropped unasked
+    const answers = calls.filter((c) => c.url.endsWith("/credentialresult"));
+    expect(answers.map((c) => JSON.parse(String(c.init.body)))).toEqual([
+      { id: "a".repeat(24), username: "x-access-token", password: "tok-CanaryCodeHost-123" },
+      { id: "b".repeat(24) },
+      { id: "c".repeat(24) },
+    ]);
+    expect(answers.every((c) => (c.init.headers as Record<string, string>)["Authorization"] === "Bearer agent-token-1234567890")).toBe(true);
+    // The token goes back to the container only; never into the turn's events.
+    expect(JSON.stringify(out)).not.toContain("CanaryCodeHost");
+  });
   it("closes the request to the container at once on Stop, even while no line is coming", async () => {
     let reqSignal: AbortSignal | undefined;
     const { provider, credentials } = await setup((_url, init) => {

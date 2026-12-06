@@ -116,6 +116,20 @@ describe("C0 sign-in at the cloud", () => {
     expect([again.status, (await again.json()).error]).toEqual([400, "invalid_code"]);
   });
 
+  it("a code works only for the instance key that asked; a used code answers exactly like an unknown one", async () => {
+    const t = await boot();
+    const a = instance(t), b = instance(t);
+    const { loc } = await signIn(t, a);
+    const code = new URL(loc!).searchParams.get("code")!;
+    // Another registered instance can't spend it, and trying burns it.
+    const other = await exchange(t, b, { code, nonce: "n".repeat(32) });
+    const unknown = await exchange(t, a, { code: "x".repeat(43), nonce: "n".repeat(32) });
+    const reused = await exchange(t, a, { code, nonce: "n".repeat(32) });
+    const shape = async (r: Response): Promise<[number, string]> => [r.status, await r.text()];
+    expect(await shape(other)).toEqual([400, JSON.stringify({ error: "invalid_code" })]);
+    expect(await shape(reused)).toEqual(await shape(unknown));
+  });
+
   it("two instances get different subjects for the same Google account; link keeps its purpose", async () => {
     const t = await boot();
     const a = instance(t), b = instance(t);
