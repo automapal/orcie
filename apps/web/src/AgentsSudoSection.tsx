@@ -41,7 +41,7 @@ export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSig
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="sudo-note">{note.text}</p> : null}
       {confirming ? (
         <div className="error" role="alert" data-testid="sudo-confirm">
-          <p>With sudo, {confirming.agent.name} can no longer use its passwords. Its code-host tokens keep working, but it could read them. {confirming.grants.length > 0 ? `These grants will stop working: ${confirming.grants.join(", ")}.` : "Its password grants will stop working."}</p>
+          <p>With sudo, {confirming.agent.name} can no longer use its passwords. Its fine-grained code-host tokens keep working, but it could read them, so use tokens limited to one repository. {confirming.grants.length > 0 ? `These grants will stop working: ${confirming.grants.join(", ")}.` : "Its password grants will stop working."}</p>
           <button type="button" data-testid="sudo-confirm-yes" disabled={busy} onClick={() => void set(confirming.agent, true, true)}>Turn on sudo anyway</button>{" "}
           <button type="button" className="link" data-testid="sudo-confirm-no" disabled={busy} onClick={() => setConfirming(undefined)}>Cancel</button>
         </div>

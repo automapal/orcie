@@ -50,6 +50,7 @@ import { createInProcessCloud } from "../test-cloud.js";
 import { createPeerLink, type PeerLink } from "../peer-link.js";
 import { allowedExternalHost, startExternalApi, type ExternalApi } from "./external-api.js";
 import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
+import { codeHostSudoScopeOk } from "@orcie/contract";
 import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, defaultModel, checkName, NAME_DOMAIN } from "@orcie/contract";
 
 /** C1: the owner's words for the cloud's name refusals. */
@@ -71,7 +72,7 @@ import { openSqliteAudit } from "../sqlite-audit.js";
 import { openSqliteVault, VaultRefused, VaultUnavailable, type VaultStore } from "../sqlite-vault.js";
 import { parseVaultCreate, parseVaultGrants, parseVaultUpdate } from "../../domain/vault-routes.js";
 import { createVaultTools } from "../../domain/vault-tools.js";
-import { createCodeHost } from "../../domain/code-host.js";
+import { codeHostGrant, createCodeHost } from "../../domain/code-host.js";
 import { createVaultEgress } from "../../domain/vault-egress.js";
 import { VAULT_ENABLED, VAULT_FILL_ENABLED } from "../../vault-flag.js";
 import { openSqliteReminders } from "../sqlite-reminders.js";
@@ -2063,8 +2064,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (a.providerId === EXTERNAL_PROVIDER) return send(res, 409, { error: "an external agent has no container", code: "no_container" });
           const on = b["on"] === true;
           if (on && !a.sudo && b["confirm"] !== true) {
-            // Only its passwords stop working; code-host tokens keep working with sudo (owner, #59; grantedTo lists logins only).
-            const grants = vault?.grantedTo(a.id).map((e) => e.service) ?? [];
+            // Its passwords stop working (grantedTo lists logins only). Code-host tokens keep working with sudo (owner, #59), except
+            // one not limited to chosen repositories, granted by id or prefix (D73, token_scope); an unreadable one counts as such.
+            const unscoped = (e: { id: string; host?: string }) => { try { return !codeHostSudoScopeOk(e.host ?? "", vault!.secretFor(e.id)); } catch { return true; } };
+            const grants = [...(vault?.grantedTo(a.id).map((e) => e.service) ?? []),
+              ...(vault?.list().filter((e) => e.kind === "code_host" && codeHostGrant(e, a) !== undefined && unscoped(e)).map((e) => e.service) ?? [])];
             if (grants.length > 0) return send(res, 409, { error: `With sudo, ${a.name} can no longer use its passwords. These grants will stop working: ${grants.join(", ")}.`, code: "sudo_has_grants", grants });
           }
           if (on !== a.sudo) {
@@ -2647,6 +2651,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
                 if (sudoNew.length > 0) return send(res, 400, { error: `Not available to agents with sudo: ${sudoNew.map((a) => active.get(a)!.name).join(", ")} can run anything as root in its container, so it could read the password. Turn its sudo off in Settings → Agents first.`, code: "grant_sudo" });
                 // D66: a code-host token never goes to the HR agent or an agent outside an agent container (checked again at every use).
                 if (v.get(vid)?.kind === "code_host" && ids.some((a) => !had.has(a) && !codeHost.eligible(active.get(a)!).ok)) return send(res, 400, { error: "bad_request", code: "grant_not_eligible" });
+                // D73: a new code-host grant to an agent with sudo needs a token limited to chosen repositories (github_pat_); checked
+                // again at every use, so a token edited later or sudo turned on later is refused there too.
+                if (v.get(vid)?.kind === "code_host" && ids.some((a) => !had.has(a) && active.get(a)!.sudo) && !codeHostSudoScopeOk(v.get(vid)!.host ?? "", v.secretFor(vid))) return send(res, 400, { error: "bad_request", code: "token_scope" });
                 const e = v.setGrants(vid, ids, { grantPrefixes: p.value.grantPrefixes, excludePrefixes: p.value.excludePrefixes });
                 audit.record({ kind: "vault.grants", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}${e.kind === "code_host" ? ` prefixes ${e.grantPrefixes.length} excluded ${e.excludePrefixes.length}` : ""}` }, clock.now());
                 return send(res, 200, e);
