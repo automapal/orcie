@@ -248,7 +248,7 @@ describe("tool details for the owner's activity line", () => {
     expect(toolDetail("Edit", { file_path: "notes.md", old_string: "secret", new_string: "x" })).toBe("notes.md");
     expect(toolDetail("Bash", { command: "curl -H 'Authorization: Bearer tok_123' x", description: "Fetch the status page" })).toBe("Fetch the status page");
     expect(toolDetail("Bash", { command: "echo tok_123" })).toBe("");
-    expect(toolDetail("Grep", { pattern: "TODO\n(.*)", path: "/x" })).toBe("TODO (.*)");
+    expect(toolDetail("Grep", { pattern: "TODO\n(.*)", path: "/x" })).toBe("TODO\n(.*)"); // cleaned on the server, after redaction
     expect(toolDetail("Task", { description: "Review the diff", prompt: "long private prompt" })).toBe("Review the diff");
     expect(toolDetail("WebSearch", { query: "x" })).toBe("");
     expect(toolDetail("toString", { file_path: "x" })).toBe("");
