@@ -81,8 +81,9 @@ export type SessionBody = Message<"orcie.v1.SessionBody"> & {
   features?: SessionFeatures | undefined;
 
   /**
-   * This request came in on the public address (through the relay or the fixed public host), not the
-   * local one. The page then asks for a lighter live browser stream. Absent means false (older servers).
+   * True when this request came through the public address (relay), set by the server from how the
+   * request arrived, never from a client header. Absent means false. The page uses it for display only
+   * (a lighter live browser stream); cookies, 2FA and session host binding are decided on the server.
    *
    * @generated from field: bool public_address = 10;
    */
@@ -157,8 +158,9 @@ export type SessionBodyJson = {
   features?: SessionFeaturesJson;
 
   /**
-   * This request came in on the public address (through the relay or the fixed public host), not the
-   * local one. The page then asks for a lighter live browser stream. Absent means false (older servers).
+   * True when this request came through the public address (relay), set by the server from how the
+   * request arrived, never from a client header. Absent means false. The page uses it for display only
+   * (a lighter live browser stream); cookies, 2FA and session host binding are decided on the server.
    *
    * @generated from field: bool public_address = 10;
    */

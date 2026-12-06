@@ -37,6 +37,9 @@ describe("browser sidecar lifecycle", () => {
     const b = runtime.specs.get("cy")!.browser!;
     expect(b).toEqual({ image: "orcie-browser:1", seccompProfile: "/opt/x/chromium.json", storageDir: join(dir, "browser", "cy") });
     expect(b.storageDir.startsWith(runtime.specs.get("cy")!.storageDir)).toBe(false); // never inside the agent's storage
+    // The switch itself tells the runtime too (reset() with nothing started: a no-op there, and the server drops its thumbnails).
+    expect(stopped).toEqual(["cy"]);
+    stopped.length = 0;
     await call("POST", "/api/agents/cy/pause", {});
     await new Promise((res) => setTimeout(res, 50));
     expect(stopped).toEqual(["cy"]);

@@ -182,6 +182,19 @@ describe("signing in on the public address", () => {
     expect((await pub("GET", "/api/peers", [["Cookie", full.cookie]])).status).toBe(404);
     expect((await pub("GET", "/api/external", [["Cookie", full.cookie]])).status).toBe(404);
   });
+  it("publicAddress comes from the listener the request came in on; a local request can't claim it with Host or X-Forwarded-*", async () => {
+    await start();
+    const key = await enrolLocally(srv!);
+    const full = await publicSession(srv!, key);
+    expect((JSON.parse((await pub("GET", "/api/session", [["Cookie", full.cookie]])).body) as { publicAddress?: boolean }).publicAddress).toBe(true);
+    // Locally, with every header a proxy might set saying "public": still absent (read as false).
+    const link = await (await fetch(`${srv!.url}/api/local-signin/new`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).json() as { link: string };
+    const cookie = ((await fetch(link.link, { redirect: "manual" })).headers.get("set-cookie") ?? "").split(";")[0]!;
+    const u = new URL(srv!.url);
+    const local = await raw(srv!.url, "GET", "/api/session", [["Host", u.host], ["Cookie", cookie], ["X-Forwarded-Host", HOST], ["X-Forwarded-Proto", "https"], ["X-Forwarded-For", "192.0.2.10"], ["CF-Connecting-IP", "192.0.2.10"], ["Forwarded", `host=${HOST};proto=https`]]);
+    expect(local.status).toBe(200);
+    expect(JSON.parse(local.body) as Record<string, unknown>).not.toHaveProperty("publicAddress");
+  });
   it("a public link works once, only on the public listener; a public session cookie means nothing locally", async () => {
     await start();
     const link = new URL(await publicLink(srv!));

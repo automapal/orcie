@@ -53,10 +53,12 @@ export function screenshotOf(raw: unknown): Buffer | undefined {
 /** Widths a browser thumbnail may have (bundle ruling): anything else is refused, so a caller can't ask for any size. */
 export const THUMB_WIDTHS = [320, 480, 960] as const;
 export type ThumbWidth = (typeof THUMB_WIDTHS)[number];
-export const thumbWidthOf = (v: string | null): ThumbWidth | undefined | "bad" => {
-  if (v === null) return undefined;
-  const n = /^[0-9]{3}$/.test(v) ? Number(v) : NaN;
-  return (THUMB_WIDTHS as readonly number[]).includes(n) ? (n as ThumbWidth) : "bad";
+/** `?w=` exactly "320", "480" or "960", given once; no w at all is the full PNG. The raw strings are compared, never parsed. */
+export const thumbWidthOf = (vs: readonly string[]): ThumbWidth | undefined | "bad" => {
+  if (vs.length === 0) return undefined;
+  if (vs.length !== 1) return "bad";
+  const v = vs[0];
+  return v === "320" ? 320 : v === "480" ? 480 : v === "960" ? 960 : "bad";
 };
 /** The sidecar's JPEG thumbnail, checked like the PNG: base64, bounded, and a JPEG start. */
 export function thumbnailOf(raw: unknown): Buffer | undefined {
