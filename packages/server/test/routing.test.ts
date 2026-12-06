@@ -361,6 +361,30 @@ describe("delivery positions and failures", () => {
   });
 });
 
+describe("scenario 4: messages sent while a turn runs", () => {
+  it("go to the next turn, in order, none lost, and the running turn is not given them", async () => {
+    const { ada } = world();
+    let release!: () => void; const gate = new Promise<void>((r) => (release = r));
+    let n = 0;
+    script = async () => { if (++n === 1) { await gate; return "first answer"; } return "second answer"; };
+    owner(ada.dmId, "m1");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls).toHaveLength(1);
+    for (const t of ["m2", "m3", "m4"]) owner(ada.dmId, t);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls).toHaveLength(1); // no second turn while the first runs
+    release(); await router.idle();
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.prompt).toContain("m1"); expect(calls[0]!.prompt).not.toContain("m2");
+    const p = calls[1]!.prompt;
+    expect(p).not.toMatch(/user: m1$/m);
+    const at = ["m2", "m3", "m4"].map((t) => p.search(new RegExp(`^#\\d+ user: ${t}$`, "m")));
+    expect(at.every((i) => i >= 0)).toBe(true);
+    expect([...at].sort((x, y) => x - y)).toEqual(at);
+    expect(texts(ada.dmId)).toEqual(["Owner: m1", "Owner: m2", "Owner: m3", "Owner: m4", "Ada: first answer", "Ada: second answer"]);
+  });
+});
+
 describe("loop guard", () => {
   it("pauses fan-out after 12 agent messages in a row in a room (a wake already queued may still post after the notice), posts one notice, and resumes when a person posts", async () => {
     const { room } = world();
@@ -375,6 +399,18 @@ describe("loop guard", () => {
   });
   it("uses 25 in an owner DM (the guard counts stored history)", () => {
     expect(LOOP_LIMITS["owner-dm"]).toBe(25); expect(LOOP_LIMITS["agent-pair"]).toBe(10);
+  });
+  it("scenario 2, owner DM: after 25 agent messages in a row one notice says replies are paused; an owner message resets it", async () => {
+    const { ada } = world();
+    for (let i = 1; i <= 30; i++) router.post(ada.id, ada.dmId, `update ${i}`, false);
+    await router.idle();
+    const notices = () => texts(ada.dmId).filter((t) => t.startsWith("System: Automatic replies are paused after 25"));
+    expect(notices()).toHaveLength(1);
+    const all = texts(ada.dmId);
+    expect(all.indexOf(notices()[0]!)).toBe(all.indexOf("Ada: update 25") + 1);
+    script = () => "on it";
+    owner(ada.dmId, "keep going"); await router.idle();
+    expect(texts(ada.dmId).at(-1)).toBe("Ada: on it");
   });
 });
 
