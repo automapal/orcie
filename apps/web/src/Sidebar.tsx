@@ -158,7 +158,7 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
     <nav className="sidebar" data-testid="conversation-list" aria-label="Conversations">
       <div className="sidebar-head">
         <div className="workspace-row">
-          <p className="workspace"><Logo />Orcie</p>
+          <p className="workspace"><Logo />Orcie{version ? <span className="workspace-version" data-testid="top-version" title={versionText(version)}>{version.version === "dev" ? `dev ${version.build ?? ""}`.trim() : version.version}</span> : null}</p>
           {onNewAgent ? <button type="button" className="ws-btn" data-testid="hire-top" title="Hire a new agent through HR" onClick={onNewAgent}><Icon name="plus" />Hire</button> : null}
         </div>
         {phoneNotice ? <div className="phone-notice">{phoneNotice}</div> : null}
