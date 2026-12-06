@@ -1,4 +1,5 @@
 import type { ActivityEndReason, NoticeCode, ReminderView } from "@orcie/contract";
+import type { VaultEgress } from "./vault-egress.js";
 import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js";
 import { ProviderTurnError } from "../ports.js";
 import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, MemoryStore, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
@@ -20,6 +21,8 @@ export const LOOP_LIMITS = { room: 12, "agent-pair": 10, "owner-dm": 25 } as con
 const BATCH = 50;
 
 export interface RouterDeps {
+  /** D37: the egress rules after a vault get, asked before every tool call. Absent: no vault, nothing to decide. */
+  egress?: VaultEgress | undefined;
   store: Store; delivery: DeliveryStore; memory: MemoryStore; sessions: SessionStore; providers: ProviderRegistry; clock: Clock;
   containers?: AgentContainers | undefined;
   /** Builds the tool handler for one turn; its caller (agent and conversation) is fixed by the turn. */
@@ -252,7 +255,13 @@ export function createRouter(d: RouterDeps): Router {
       const prompt = buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, messages: unseen });
       let usedTools = false;
       const ownerOnly = kind === "owner-dm" && !tainted && unseen.length > 0 && unseen.every((m) => m.senderRole === "owner" && !m.tainted);
-      const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly };
+      const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly, turnKey };
+      /** D37 rule 1: the server's decision for one call; a refusal is audited with the tool name only, never the input. */
+      const decide = (tool: string, input: unknown) => {
+        const r = d.egress?.decide(agentId, tool, input) ?? { allow: true };
+        if (!r.allow) d.audit.record({ kind: "vault.egress_refused", agentId, conversationId, detail: toolLabel(tool) }, d.clock.now());
+        return r;
+      };
       // Vault redaction (07.3): one redactor per turn over every grantable secret in the workspace. The reply text goes through
       // its stream (holding back only a tail that starts a secret), tool arguments through text(), before anything sees them.
       // Built before the gate opens: if the vault cannot be read, the turn fails here with nothing to clean up.
@@ -339,10 +348,13 @@ export function createRouter(d: RouterDeps): Router {
           agentId, sessionRef: prior?.ref, prompt, model: agent.model, signal: abort.signal, ...(system ? { system } : {}), web: agent.web, browser: browserNow,
           // D46: the agent's web setting as it is now, read on each model call, so switching web off mid-turn applies at once.
           webNow: () => d.store.agent(agentId)?.web === true,
+          decide,
           ...(handler ? {
             onToolCall: async (n: string, raw: unknown) => {
               const a = redactDeep(redactor, raw);
               usedTools = true;
+              const dec = decide(n, a);
+              if (!dec.allow) throw new Error(dec.reason ?? "refused by the platform");
               const argsHash = argsKey(a);
               const k = `${toolLabel(n)}\u0000${argsHash}`;
               if (REPEATABLE_ONCE.has(n) && (done.get(k) ?? 0) > 0) {
@@ -382,7 +394,13 @@ export function createRouter(d: RouterDeps): Router {
           }
         }
         // The session is marked tainted if this turn was, from the start or from a web call or tool result mid-turn (04.5).
-        if (!abort.signal.aborted) { d.sessions.put(agentId, conversationId, await turn.session, ctx.tainted, hash); completed = true; }
+        if (!abort.signal.aborted) {
+          const ref = await turn.session;
+          // D37: a provider session that has held a secret is never resumed; the next turn starts a new one.
+          if (d.egress?.heldBy(turnKey)) d.sessions.end(agentId, conversationId);
+          else d.sessions.put(agentId, conversationId, ref, ctx.tainted, hash);
+          completed = true;
+        }
       } catch (e) {
         // A provider or tool error can quote the agent's text; its message and stack are logged, so they are redacted too.
         if (e instanceof Error && !redactor.empty) { e.message = redactor.quiet(e.message); if (e.stack) e.stack = redactor.quiet(e.stack); }
@@ -396,6 +414,9 @@ export function createRouter(d: RouterDeps): Router {
         if (lateTaint) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
         // Stopped or failed while tainted: the provider may have kept part of the turn in the old session, so it stays marked.
         if (!completed && ctx.tainted && saved?.ref) d.sessions.put(agentId, conversationId, saved.ref, true, saved.profileHash);
+        // D37: held a secret, however the turn ended: the session is dropped (after the line above, which could re-save it).
+        if (d.egress?.heldBy(turnKey)) d.sessions.end(agentId, conversationId);
+        d.egress?.end(agentId, turnKey);
         turnGate.end();
         for (const id of [...openItems]) endItem(id, completed); // stopped or failed: whatever is still open ends, not ok
       }

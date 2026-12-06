@@ -7,6 +7,23 @@ import { createModelTunnel } from "./model-tunnel.js";
 const RUN_ID = /^[a-f0-9]{16,64}$/.test(process.env["ORCIE_RUN_ID"] ?? "") ? process.env["ORCIE_RUN_ID"] : undefined;
 
 const MAX_BODY = 1024 * 1024;
+/** How long the hook waits for the server's decision before it is refused (below the hook's own 5 s limit). */
+const DECIDE_TIMEOUT_MS = 4000;
+/**
+ * What the server is told about a call: for a web or browser call, only the https host it would reach (no URL: a URL never
+ * leaves the container in a turn line, its path and query can hold anything); for every other tool, nothing but its name, so
+ * file contents never travel either.
+ */
+function decisionInput(tool: string, input: unknown): Record<string, unknown> | null {
+  if (tool !== "WebFetch" && !tool.startsWith("mcp__browser__")) return null;
+  const o = typeof input === "object" && input !== null && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
+  const raw = o["url"] ?? o["uri"] ?? o["href"];
+  if (raw === undefined) return {}; // a browser step on the page already open
+  try {
+    const u = new URL(String(raw));
+    return { host: u.protocol === "https:" && u.username === "" && u.password === "" && u.hostname ? u.hostname.toLowerCase() : null };
+  } catch { return { host: null }; }
+}
 const MAX_TURNS = 4;
 const MAX_QUEUED = 64; // turns waiting for a free slot; beyond this the service says busy
 const MAX_TOOL_BYTES = 64 * 1024;
@@ -52,7 +69,10 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
   const pending = new Map<string, { resolve: (r: { ok: boolean; result?: unknown; error?: string }) => void }>();
   // Hook calls (D39): per-turn hook token -> the turn's web switch and the tool calls the hook allowed that have not finished.
   // A call finishes at the first of its PostToolUse, its tool_result in the stream, or the end of the turn's CLI.
-  const hookTurns = new Map<string, { web: boolean; browser: boolean; inFlight: Set<string> }>();
+  // ask: set when the server decides this turn's calls (D37): the question goes out on the turn's own stream and the answer
+  // comes back on /decideresult. Unset (an older caller, or the D39 hook test driving /turn itself): the local rule alone.
+  const hookTurns = new Map<string, { web: boolean; browser: boolean; inFlight: Set<string>; ask?: (tool: string, input: unknown) => Promise<{ allow: boolean; reason?: string }> }>();
+  const decisions = new Map<string, (d: { allow: boolean; reason?: string }) => void>();
   const cliPids = new Map<string, number>(); // hook token -> the turn's CLI pid, spared by the sweep while the turn runs
   const tunnel = createModelTunnel(); // D46: model calls go out over the turn's stream; the container holds no credential
   return createServer(async (req, res) => {
@@ -94,6 +114,10 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
       if (path === "/posttool") { if (id) ht.inFlight.delete(id); return json(200, { ok: true }); }
       if (typeof b["tool"] !== "string") return json(400, { error: "bad request" });
       if (!opts.runner.decide(b["tool"], ht.web, ht.browser)) return json(200, { allow: false, reason: `${b["tool"].slice(0, 80)} is not allowed for this agent` });
+      if (ht.ask) {
+        const d = await ht.ask(b["tool"], decisionInput(b["tool"], b["input"]));
+        if (!d.allow) return json(200, { allow: false, reason: (d.reason ?? "refused by the platform").slice(0, 300) });
+      }
       if (id) ht.inFlight.add(id);
       return json(200, { allow: true });
     }
@@ -101,6 +125,15 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
     const mb = /^\/model(body|response)\/([0-9a-f]{24})$/.exec(path ?? "");
     if (mb && req.method === "GET" && mb[1] === "body") return tunnel.body(mb[2]!, res);
     if (mb && req.method === "POST" && mb[1] === "response") return tunnel.answer(mb[2]!, req, res);
+    if (req.method === "POST" && path === "/decideresult") {
+      const raw = await readBody(req, MAX_TOOL_BYTES);
+      let b: Record<string, unknown> = {};
+      try { b = JSON.parse(raw ?? "") as Record<string, unknown>; } catch { return json(400, { error: "bad json" }); }
+      const settle = typeof b["id"] === "string" ? decisions.get(b["id"]) : undefined;
+      if (!settle) return json(404, { error: "no such decision" });
+      settle(b["allow"] === true ? { allow: true } : { allow: false, ...(typeof b["reason"] === "string" ? { reason: b["reason"].slice(0, 300) } : {}) });
+      return json(200, { ok: true });
+    }
     if (req.method === "POST" && path === "/toolresult") {
       const raw = await readBody(req, MAX_TOOL_BYTES);
       let b: Record<string, unknown> = {};
@@ -118,7 +151,7 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
     let body: unknown;
     try { body = JSON.parse(raw); } catch { return json(400, { error: "bad json" }); }
     const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
-    if (typeof b["prompt"] !== "string" || b["prompt"] === "" || !validModel(b["model"]) || (b["sessionId"] !== undefined && !validSession(b["sessionId"])) || (b["system"] !== undefined && !validSystem(b["system"])) || (b["web"] !== undefined && typeof b["web"] !== "boolean") || (b["browser"] !== undefined && typeof b["browser"] !== "boolean")) return json(400, { error: "bad request" });
+    if (typeof b["prompt"] !== "string" || b["prompt"] === "" || !validModel(b["model"]) || (b["sessionId"] !== undefined && !validSession(b["sessionId"])) || (b["system"] !== undefined && !validSystem(b["system"])) || (b["web"] !== undefined && typeof b["web"] !== "boolean") || (b["browser"] !== undefined && typeof b["browser"] !== "boolean") || (b["serverDecides"] !== undefined && typeof b["serverDecides"] !== "boolean")) return json(400, { error: "bad request" });
     const ac = new AbortController();
     let gone = false;
     res.on("close", () => { gone = true; if (!res.writableEnded) ac.abort(); }); // the caller went away or pressed stop
@@ -141,7 +174,15 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
     const mine = { emit: (line: object) => { if (!res.writableEnded) res.write(`${JSON.stringify(line)}\n`); }, pending: new Set<string>() };
     turns.set(turnToken, mine);
     const hookToken = randomBytes(24).toString("hex"); // separate from the tool token: the hook can ask for decisions, not run tools
-    const ht = { web: b["web"] === true, browser: b["web"] === true && b["browser"] === true, inFlight: new Set<string>() };
+    const asked = new Set<string>(); // this turn's open decisions, refused when the turn ends
+    const ask = (tool: string, input: unknown) => new Promise<{ allow: boolean; reason?: string }>((resolve) => {
+      const rid = randomBytes(12).toString("hex");
+      const timer = setTimeout(() => { decisions.delete(rid); asked.delete(rid); resolve({ allow: false, reason: "the platform did not decide in time" }); }, DECIDE_TIMEOUT_MS);
+      decisions.set(rid, (d) => { clearTimeout(timer); decisions.delete(rid); asked.delete(rid); resolve(d); });
+      asked.add(rid);
+      mine.emit({ type: "decide", id: rid, tool, input });
+    });
+    const ht = { web: b["web"] === true, browser: b["web"] === true && b["browser"] === true, inFlight: new Set<string>(), ...(b["serverDecides"] === true ? { ask } : {}) };
     hookTurns.set(hookToken, ht);
     const modelKey = opts.port !== undefined ? tunnel.open(mine.emit) : undefined;
     const modelAccess = modelKey ? { root: `http://127.0.0.1:${opts.port}/model`, key: modelKey } : undefined;
@@ -158,6 +199,7 @@ export function createAgentService(opts: { token: string; runner: Runner; toolUr
       if (opts.sweep) { try { opts.sweep([...cliPids.values()]); } catch { /* a failed sweep must not break the reply */ } }
       for (const id of mine.pending) { pending.get(id)?.resolve({ ok: false, error: "turn ended" }); pending.delete(id); }
       clearInterval(ping);
+      for (const rid of [...asked]) decisions.get(rid)?.({ allow: false, reason: "the turn ended" });
       release();
       res.end();
     }

@@ -37,10 +37,11 @@ async function turn(r: APIRequestContext, conversationId: string, n: number, tex
   return (await turns())[n - 1]!;
 }
 /** A secret-holding agent: a long canary password on an entry for https://login.example, granted to a new agent. */
-async function setup(r: APIRequestContext, url: string | undefined = "https://login.example/signin") {
+// null, not undefined, for "no URL": an undefined argument would take the default and give the entry a URL after all.
+async function setup(r: APIRequestContext, url: string | null = "https://login.example/signin") {
   const canary = `Canary${uniq()}${uniq()}`;
   const a = await agent(r);
-  const e = await entry(r, canary, url);
+  const e = await entry(r, canary, url ?? undefined);
   expect(e.res.status()).toBe(201);
   expect((await grant(r, e.body.id, [a.id])).status()).toBe(200);
   return { a, canary, service: e.service, id: e.body.id as string };
@@ -115,7 +116,7 @@ test.describe("vault, D37", () => {
 
   test("an entry with no URL allows no web call at all after a vault get", async () => {
     test.fail(true, PENDING);
-    const { a, service } = await setup(request, undefined);
+    const { a, service } = await setup(request, null);
     await script([{ text: "ok", tools: [{ name: "vault_get", args: { service } }, { name: "WebFetch", args: { url: "https://login.example/" } }] }]);
     expect(ok(await turn(request, a.dmId, 1))).toEqual([["vault_get", true], ["WebFetch", false]]);
   });

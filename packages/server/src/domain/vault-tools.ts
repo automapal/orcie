@@ -3,6 +3,7 @@
 import type { VaultToolEntry, VaultToolGet, VaultToolList } from "@orcie/contract";
 import type { AuditLog, Clock, ToolContext } from "../ports.js";
 import type { VaultStore } from "../adapters/sqlite-vault.js";
+import { httpsHost, type Held } from "./vault-egress.js";
 
 export const VAULT_TOOLS: ReadonlySet<string> = new Set(["vault_list", "vault_get"]);
 
@@ -15,7 +16,17 @@ export interface VaultTools {
   call(ctx: ToolContext, name: "vault_list" | "vault_get", args: unknown): string;
 }
 
-export function createVaultTools(o: { enabled: boolean; vault: () => VaultStore | undefined; audit: AuditLog; clock: Clock }): VaultTools {
+export function createVaultTools(o: {
+  enabled: boolean; vault: () => VaultStore | undefined; audit: AuditLog; clock: Clock;
+  /**
+   * Whether the agent's provider asks the server before every call it runs itself (Claude's PreToolUse hook, the fake provider).
+   * A provider that does not (Codex decides its exec in the container) could not be held to the egress rules: no vault for it.
+   * Absent: every provider counts as asking (tests).
+   */
+  serverDecides?: (agentId: string) => boolean;
+  /** Called after a successful get, before the secret is returned: the D37 egress rules start here. */
+  onGet?: (ctx: ToolContext, held: Held) => void;
+}): VaultTools {
   const record = (ctx: ToolContext, kind: string, detail: string) =>
     o.audit.record({ kind, agentId: ctx.agentId, conversationId: ctx.conversationId, detail }, o.clock.now());
   const args0 = (v: unknown, keys: readonly string[]): Record<string, unknown> => {
@@ -28,6 +39,7 @@ export function createVaultTools(o: { enabled: boolean; vault: () => VaultStore 
       if (!o.enabled) { record(ctx, "vault.off", name); throw new Error(VAULT_OFF); }
       // The gate (GATED) refuses a tainted call first and audits it tool.refused; this is the same refusal if the gate is ever bypassed.
       if (ctx.tainted) { record(ctx, "tool.refused", `${name}: tainted`); throw new Error(VAULT_TAINTED); }
+      if (o.serverDecides && !o.serverDecides(ctx.agentId)) { record(ctx, "vault.off", `${name}: provider`); throw new Error("the vault is not available to agents on this AI provider yet"); }
       const v = o.vault();
       if (!v) { record(ctx, "vault.off", `${name}: vault closed`); throw new Error(VAULT_OFF); }
       if (name === "vault_list") {
@@ -43,6 +55,7 @@ export function createVaultTools(o: { enabled: boolean; vault: () => VaultStore 
       const e = typeof asked === "string" ? v.grantedEntry(ctx.agentId, asked) : undefined;
       if (!e || e.short) { record(ctx, "vault.get", "refused"); throw new Error(VAULT_NOT_GRANTED); } // the asked name is the agent's text: not logged
       const out: VaultToolGet = { service: e.service, account: e.account, secret: v.secretFor(e.id), ...(e.url ? { url: e.url } : {}) };
+      o.onGet?.(ctx, { service: e.service, secret: out.secret, host: e.url ? httpsHost(e.url) : undefined }); // before the secret leaves
       record(ctx, "vault.get", `${e.id} ${e.service}`); // never the value
       return JSON.stringify(out);
     },
