@@ -121,75 +121,63 @@ describe("BrowserPanel (B3)", () => {
     expect(screen.queryByTestId("browser-error")).toBeNull();
   });
 
-  it("while the browser is down, screenshots are asked for every 15 s instead of every few seconds", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    try {
-      const noLive: LiveDeps = { loadRfb: () => Promise.reject(new Error("no")), openSocket: () => { throw new Error("unused"); } };
-      setup({ liveDeps: noLive }, view(), new ApiError(503, "browser_down"));
-      await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Browser not running"));
-      const src = () => screen.getByTestId("browser-shot").getAttribute("src");
-      const first = await waitFor(() => src());
-      act(() => { vi.advanceTimersByTime(BROWSER_LIMITS.screenshotEveryMs + 100); });
-      expect(src()).toBe(first);
-      act(() => { vi.advanceTimersByTime(DOWN_RETRY_MS); });
-      expect(src()).not.toBe(first);
-    } finally { vi.useRealTimers(); }
+  // Pace tests run on real timers with the panel's pace shortened (DOWN = the 15 s pace, SHOT = the few-seconds pace): faked
+  // setInterval together with waitFor was flaky under CI load (it failed backend's runs on 3baeb3e and 355ecf4).
+  const DOWN = 120, SHOT = 20;
+  const sleep = (ms: number) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+
+  it("while the browser is down, screenshots are asked for at the slow pace instead of every few seconds", async () => {
+    const noLive: LiveDeps = { loadRfb: () => Promise.reject(new Error("no")), openSocket: () => { throw new Error("unused"); } };
+    setup({ liveDeps: noLive, downRetryMs: DOWN, shotEveryMs: SHOT }, view(), new ApiError(503, "browser_down"));
+    await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Browser not running"));
+    const src = () => screen.getByTestId("browser-shot").getAttribute("src");
+    const first = await waitFor(() => src());
+    await sleep(SHOT * 3);
+    expect(src()).toBe(first);
+    await waitFor(() => expect(src()).not.toBe(first), { timeout: DOWN * 5 });
   });
 
   it("a browser that comes back without a Restart here clears the down head on the next good screenshot", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    try {
-      const noLive: LiveDeps = { loadRfb: () => Promise.reject(new Error("no")), openSocket: () => { throw new Error("unused"); } };
-      const { api } = setup({ liveDeps: noLive }, view(), new ApiError(503, "browser_down"));
-      await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Browser not running"));
-      const shot = await waitFor(() => screen.getByTestId("browser-shot"));
-      const calls = api.browserView.mock.calls.length;
-      fireEvent.load(shot);
-      await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Ada has control"));
-      expect(api.browserView.mock.calls.length).toBe(calls + 1);
-      expect(screen.queryByTestId("browser-head-restart")).toBeNull();
-      // Back at the normal pace: a new screenshot after a few seconds, not 15.
-      const src = screen.getByTestId("browser-shot").getAttribute("src");
-      act(() => { vi.advanceTimersByTime(BROWSER_LIMITS.screenshotEveryMs + 100); });
-      expect(screen.getByTestId("browser-shot").getAttribute("src")).not.toBe(src);
-      // A good screenshot while not down fetches nothing more.
-      fireEvent.load(screen.getByTestId("browser-shot"));
-      expect(api.browserView.mock.calls.length).toBe(calls + 1);
-    } finally { vi.useRealTimers(); }
+    const noLive: LiveDeps = { loadRfb: () => Promise.reject(new Error("no")), openSocket: () => { throw new Error("unused"); } };
+    const { api } = setup({ liveDeps: noLive, downRetryMs: 60_000, shotEveryMs: SHOT }, view(), new ApiError(503, "browser_down"));
+    await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Browser not running"));
+    const shot = await waitFor(() => screen.getByTestId("browser-shot"));
+    const calls = api.browserView.mock.calls.length;
+    fireEvent.load(shot);
+    await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Ada has control"));
+    expect(api.browserView.mock.calls.length).toBe(calls + 1);
+    expect(screen.queryByTestId("browser-head-restart")).toBeNull();
+    // Back at the normal pace: a new screenshot soon, not at the slow pace.
+    const src = screen.getByTestId("browser-shot").getAttribute("src");
+    await waitFor(() => expect(screen.getByTestId("browser-shot").getAttribute("src")).not.toBe(src), { timeout: SHOT * 20 });
+    // A good screenshot while not down fetches nothing more.
+    fireEvent.load(screen.getByTestId("browser-shot"));
+    await sleep(SHOT);
+    expect(api.browserView.mock.calls.length).toBe(calls + 1);
   });
 
-  it("down before any screenshot poll started: the view is asked for again every 15 s until it answers", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    try {
-      const { api } = setup({}, view(), new ApiError(503, "browser_down"));
-      await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Browser not running"));
-      expect(screen.queryByTestId("browser-shot")).toBeNull();
-      expect(api.browserView).toHaveBeenCalledTimes(1);
-      act(() => { vi.advanceTimersByTime(DOWN_RETRY_MS - 100); });
-      expect(api.browserView).toHaveBeenCalledTimes(1);
-      act(() => { vi.advanceTimersByTime(200); });
-      await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Ada has control"));
-      expect(api.browserView).toHaveBeenCalledTimes(2);
-      act(() => { vi.advanceTimersByTime(DOWN_RETRY_MS * 2); });
-      expect(api.browserView).toHaveBeenCalledTimes(2);
-    } finally { vi.useRealTimers(); }
+  it("down before any screenshot poll started: the view is asked for again at the slow pace until it answers, then no more", async () => {
+    const { api } = setup({ downRetryMs: DOWN }, view(), new ApiError(503, "browser_down"));
+    await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Browser not running"));
+    expect(screen.queryByTestId("browser-shot")).toBeNull();
+    expect(api.browserView).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Ada has control"), { timeout: DOWN * 10 });
+    const answered = api.browserView.mock.calls.length;
+    expect(answered).toBeGreaterThanOrEqual(2);
+    await sleep(DOWN * 3);
+    expect(api.browserView).toHaveBeenCalledTimes(answered);
   });
 
   it("a running browser that isn't answering says so with no Restart in the head, and clears itself when it answers again", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    try {
-      const { api, log } = setup({}, view(), new ApiError(503, "browser_busy"));
-      await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Browser isn't answering"));
-      expect(screen.getByTestId("browser-mode").textContent).toBe("Off");
-      expect(screen.queryByTestId("browser-head-restart")).toBeNull();
-      expect(screen.getByTestId("browser-error").textContent).toBe("Ada's browser is running but isn't answering. It's left alone; this panel tries again by itself.");
-      expect(api.browserView).toHaveBeenCalledTimes(1);
-      act(() => { vi.advanceTimersByTime(DOWN_RETRY_MS + 100); });
-      await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Ada has control"));
-      expect(api.browserView).toHaveBeenCalledTimes(2);
-      expect(screen.queryByTestId("browser-error")).toBeNull();
-      expect(log).toEqual([]);
-    } finally { vi.useRealTimers(); }
+    const { api, log } = setup({ downRetryMs: DOWN }, view(), new ApiError(503, "browser_busy"));
+    await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Browser isn't answering"));
+    expect(screen.getByTestId("browser-mode").textContent).toBe("Off");
+    expect(screen.queryByTestId("browser-head-restart")).toBeNull();
+    expect(screen.getByTestId("browser-error").textContent).toBe("Ada's browser is running but isn't answering. It's left alone; this panel tries again by itself.");
+    expect(api.browserView).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Ada has control"), { timeout: DOWN * 10 });
+    expect(screen.queryByTestId("browser-error")).toBeNull();
+    expect(log).toEqual([]);
   });
 
   it("Take answered browser_busy shows the busy head, no head Restart, and leaves the owner holding nothing", async () => {

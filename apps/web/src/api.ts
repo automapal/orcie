@@ -66,6 +66,8 @@ export interface CloudStatus {
   offered: boolean; registered: boolean; signInReady: boolean; instanceId?: string; approveUrl?: string;
   nameState?: CloudNameState; name?: string; address?: string; pendingName?: string; nameApproveUrl?: string; nameError?: string;
   tunnel?: CloudTunnel; tunnelError?: string;
+  /** The start of this Orcie's public key, which the cloud's approve page shows too: exactly 8 (0.0.98) or 16 base64url characters. */
+  keyPrefix?: string;
 }
 /** An address from the server, made into a link only when it is plain https (never javascript:, data: or http). */
 export function safeHttpsUrl(v: unknown): string | undefined {
@@ -756,10 +758,11 @@ export class Api {
     // The address is shown only when it is exactly the name under the cloud's domain: never a link the server didn't mean.
     const address = name && r.address === `https://${name}.${NAME_DOMAIN}` ? r.address : undefined;
     const nameApproveUrl = cloudUrl(r.nameApproveUrl);
+    const keyPrefix = typeof r.keyPrefix === "string" && /^(?:[A-Za-z0-9_-]{8}|[A-Za-z0-9_-]{16})$/.test(r.keyPrefix) ? r.keyPrefix : undefined;
     const tunnelError = typeof r.tunnelError === "string" && r.tunnelError.trim() ? r.tunnelError.slice(0, 200) : undefined;
     return { offered: r.offered === true, registered: r.registered === true, signInReady: r.signInReady === true, ...(instanceId ? { instanceId } : {}), ...(approveUrl ? { approveUrl } : {}),
       ...(nameState ? { nameState } : {}), ...(name ? { name } : {}), ...(address ? { address } : {}), ...(pendingName ? { pendingName } : {}),
-      ...(nameApproveUrl ? { nameApproveUrl } : {}), ...(nameError ? { nameError } : {}), ...(tunnel ? { tunnel } : {}), ...(tunnelError ? { tunnelError } : {}) };
+      ...(nameApproveUrl ? { nameApproveUrl } : {}), ...(nameError ? { nameError } : {}), ...(tunnel ? { tunnel } : {}), ...(tunnelError ? { tunnelError } : {}), ...(keyPrefix ? { keyPrefix } : {}) };
   }
   /** C1: claim (or change) this Orcie's name; the owner approves it at the returned cloud address. Throws ApiError with a refusal code. */
   async cloudClaimName(name: string): Promise<string | undefined> {
