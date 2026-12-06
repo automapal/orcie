@@ -1,4 +1,4 @@
-// C2 (D44): pair this Orcie with another one, directly over a private network or Tailscale. One owner makes a one-time code
+// C2 (D44): pair this Orcie with another one, directly over a private network or Tailscale, or through the Automapal cloud relay (D80). One owner makes a one-time code
 // (text and QR), the other pastes or scans it, both compare the fingerprint the server computed, and the pairing becomes active
 // only when both said it matches. The code is a secret: it lives only in this component's state, never in storage or the URL,
 // and is forgotten when its panel closes. Every text shown for a refusal is written here; the server's words are never shown.
@@ -302,7 +302,7 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000 }: { api: Api; 
   return (
     <section className="pair-section" data-testid="pair-section" aria-labelledby="pair-title">
       <h2 id="pair-title">Other Orcies</h2>
-      <p className="admin-sub">Pair this Orcie with another one on your private network or Tailscale, so the two can work together. Each pairing is checked with a fingerprint and can be cut at any time.</p>
+      <p className="admin-sub">Pair this Orcie with another one on your private network, on Tailscale, or through the Automapal cloud once this Orcie has a name, so the two can work together. Each pairing is checked with a fingerprint and can be cut at any time.</p>
       {note ? <p className="admin-ok" role="status" data-testid="pair-note">{note}</p> : null}
       {error ? <p className="error" role="alert" data-testid="pair-error">{error}</p> : null}
       {panel.kind === "none" ? (

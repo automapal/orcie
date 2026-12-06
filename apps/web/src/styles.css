@@ -1276,7 +1276,7 @@ a.vault-site { color: var(--accent); }
 .vm-facts dt { font-weight: 600; }
 .vm-facts dd { margin: 0; overflow-wrap: anywhere; }
 .vm-stepper { display: flex; align-items: center; gap: 8px; margin: 6px 0; flex-wrap: wrap; }
-.vm-stepper-label { min-width: 64px; font-weight: 600; }
+.vm-stepper-label { min-width: 5.5em; font-weight: 600; }
 .vm-stepper output { min-width: 56px; text-align: center; }
 .vm-stepper button { min-width: 36px; }
 @media (max-width: 560px) { .vm-facts { grid-template-columns: 1fr; } .vm-facts dd { margin-bottom: 6px; } }

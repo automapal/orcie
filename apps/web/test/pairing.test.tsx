@@ -236,6 +236,7 @@ describe("pairing section", () => {
     const api = { peersAvailable: vi.fn(async () => true), peers: vi.fn(async () => ({ peers: list, codes: [] })) } as unknown as Api;
     render(<PairingSection api={api} onSignedOut={vi.fn()} pollMs={0} />);
     await screen.findAllByTestId("pair-row");
+    expect(screen.getByTestId("pair-section")).toHaveTextContent("through the Automapal cloud once this Orcie has a name");
     expect(screen.getAllByTestId("pair-row-status").map((s) => s.textContent)).toEqual(["Connected", "This Orcie is offline \u00b7 last seen 5 min ago", "This Orcie is offline", "Not connected yet"]);
     expect(screen.getAllByTestId("pair-row-route").map((s) => s.textContent)).toEqual([
       "Through the Automapal cloud (home-mac.user.orcie.automapal.com)", "Through the Automapal cloud (office-pc.user.orcie.automapal.com)", "Through the Automapal cloud", "Direct",
