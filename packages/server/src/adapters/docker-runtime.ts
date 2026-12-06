@@ -584,7 +584,10 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       return { state: "exited" as const, ...(typeof l.j.State?.ExitCode === "number" ? { exitCode: l.j.State.ExitCode } : {}) };
     },
     async freeMemoryMb() {
-      // The engine's memory minus the agent containers' limits; the sidecars are counted by the caller (1 GB each).
+      // The engine's memory minus what the agent containers really use now, plus AGENT_HEADROOM_MB each for a turn's growth;
+      // the sidecars are counted by the caller (1 GB each). Owner's bug (2026-12-05): limits were subtracted instead, and the
+      // limits of four nearly idle agents (8+4+2+2 GB) filled a 16 GB engine, so no browser could ever start. A limit is a
+      // ceiling, not usage. If `docker stats` fails, the limits are used again, as the safe side.
       const info = await exec(["info", "--format", "{{.MemTotal}}"]);
       const total = info.code === 0 && /^[0-9]{1,16}$/.test(info.stdout.trim()) ? Number(info.stdout.trim()) : undefined;
       if (!total) return undefined;
@@ -593,9 +596,14 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       const agents = ps.stdout.split("\n").map((x) => x.trim().split(" ")).filter(([id, b]) => /^[a-f0-9]{12,64}$/.test(id ?? "") && b !== "sidecar" && b !== "egress").map(([id]) => id!);
       let used = 0;
       if (agents.length) {
-        const m = await exec(["container", "inspect", "--format", "{{.HostConfig.Memory}}", ...agents]);
-        if (m.code !== 0) return undefined;
-        for (const v of m.stdout.split("\n").map((x) => x.trim()).filter(Boolean)) used += /^[0-9]{1,16}$/.test(v) ? Number(v) : 0;
+        const st = await exec(["stats", "--no-stream", "--format", "{{.ID}} {{.MemUsage}}", ...agents]);
+        const real = st.code === 0 ? memUsages(st.stdout) : undefined;
+        if (real && real.length === agents.length) used = real.reduce((a, b) => a + b + AGENT_HEADROOM_MB * 1024 * 1024, 0);
+        else {
+          const m = await exec(["container", "inspect", "--format", "{{.HostConfig.Memory}}", ...agents]);
+          if (m.code !== 0) return undefined;
+          for (const v of m.stdout.split("\n").map((x) => x.trim()).filter(Boolean)) used += /^[0-9]{1,16}$/.test(v) ? Number(v) : 0;
+        }
       }
       return Math.max(0, Math.floor((total - used) / (1024 * 1024)));
     },
@@ -637,4 +645,19 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     async logs(agentId, tail) { return (await must(["logs", "--tail", String(Math.max(1, Math.floor(tail))), await owned(agentId)])).stdout; },
     exec: async (agentId, argv) => exec(["exec", await owned(agentId), ...argv]),
   };
+}
+
+/** Room left for a running agent's turn to grow, on top of what it uses now (browser capacity check). */
+export const AGENT_HEADROOM_MB = 512;
+const UNIT: Record<string, number> = { b: 1, kib: 1024, mib: 1024 ** 2, gib: 1024 ** 3, tib: 1024 ** 4, kb: 1e3, mb: 1e6, gb: 1e9, tb: 1e12 };
+/** `docker stats` lines "<id> 31.5MiB / 2GiB": each container's usage in bytes; undefined if any line doesn't parse. */
+export function memUsages(out: string): number[] | undefined {
+  const res: number[] = [];
+  for (const line of out.split("\n").map((x) => x.trim()).filter(Boolean)) {
+    const m = /^[a-f0-9]{12,64}\s+([0-9]{1,12}(?:\.[0-9]{1,6})?)\s*([A-Za-z]{1,3})\s*\//.exec(line);
+    const unit = m ? UNIT[m[2]!.toLowerCase()] : undefined;
+    if (!m || unit === undefined) return undefined;
+    res.push(Number(m[1]) * unit);
+  }
+  return res;
 }
