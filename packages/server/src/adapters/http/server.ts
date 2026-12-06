@@ -592,7 +592,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     },
   };
   const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring, reminders, browserHelp, requestTools, vaultTools,
-    agentPairResolver(store, EXTERNAL_PROVIDER));
+    agentPairResolver(store, EXTERNAL_PROVIDER), (agentId, minutes) => router.stillWorking(agentId, minutes));
   // An agent as the API shows it: its live status from the router and the time of its last reply.
   /** D58(d), D62: the agent's browser as the page shows it (contract AgentBrowserStatus). */
   const browserStatusOf = (a: AgentRow): AgentBrowserStatus | undefined => {

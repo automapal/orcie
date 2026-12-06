@@ -169,10 +169,10 @@ beforeEach(() => {
   buildRouter = () => {
     const memory = openSqliteMemory(dir, "w"), sessions = openSqliteSessions(dir, "w"), delivery = openSqliteDelivery(dir, "w");
     handles.push(memory, sessions, delivery);
-    tools = createToolHandlers(memory, clock, (a, c, t) => router.post(a, c, t));
+    tools = createToolHandlers(memory, clock, (a, c, t) => router.post(a, c, t), undefined, undefined, undefined, undefined, undefined, undefined, (a, m) => router.stillWorking(a, m));
     router = createRouter({ roster: (c) => rosterFor(c), imageData, store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, onError: () => {} });
   };
-  tools = createToolHandlers(memory, clock, (a, c, t) => router.post(a, c, t));
+  tools = createToolHandlers(memory, clock, (a, c, t) => router.post(a, c, t), undefined, undefined, undefined, undefined, undefined, undefined, (a, m) => router.stillWorking(a, m));
   router = createRouter({ roster: (c) => rosterFor(c), imageData, store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, onError: () => {} });
 });
 afterEach(() => { for (const h of handles) h.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
@@ -1283,9 +1283,9 @@ describe("a turn never ends silently in the owner DM (OpenAI agent bug)", () => 
 describe("idle wake (QA rules 1-5)", () => {
   const dm = (a: { dmId: string }) => a.dmId;
   const wakes = (cid: string) => (store.messages(cid, {}) ?? []).filter((m) => m.senderId === "wake");
-  it("a clean owner-DM reply that says work is still running wakes the agent after the delay, audited, and not before", async () => {
+  it("a clean owner-DM turn that calls still_working wakes the agent after the delay, audited, and not before", async () => {
     const { ada } = world();
-    script = () => "The build is still running; I will report when it is done.";
+    script = () => ({ text: "On it.", tools: [["still_working", { minutes: 10 }]] });
     owner(dm(ada), "run the build"); await router.idle();
     expect(calls).toHaveLength(1);
     router.tick(); await router.idle();
@@ -1301,10 +1301,11 @@ describe("idle wake (QA rules 1-5)", () => {
 
   it("at most 3 wakes in a row without an owner message; an owner message starts the count again", async () => {
     const { ada } = world();
-    script = () => "Still running, will report when done.";
+    script = () => ({ text: "Still running, will report when done.", tools: [["still_working", { minutes: 10 }]] });
     owner(dm(ada), "go"); await router.idle();
     for (let i = 0; i < 6; i++) { n += 700; router.tick(); await router.idle(); }
     expect(wakes(dm(ada))).toHaveLength(3);
+    expect((store.messages(dm(ada), {}) ?? []).filter((m) => m.text.includes("automatic wake-ups have stopped"))).toHaveLength(1); // said once
     owner(dm(ada), "any news?"); await router.idle();
     for (let i = 0; i < 6; i++) { n += 700; router.tick(); await router.idle(); }
     expect(wakes(dm(ada))).toHaveLength(6);
@@ -1312,7 +1313,7 @@ describe("idle wake (QA rules 1-5)", () => {
 
   it("rule 2: a turn that was tainted mid-turn (a web page) never schedules a wake", async () => {
     const { ada } = world();
-    script = () => ({ text: "Still running, will report when done.", tools: [], web: [["WebFetch", "example.org"]] });
+    script = () => ({ text: "Still running.", tools: [], web: [["WebFetch", "example.org"]], after: [["still_working", { minutes: 10 }]] });
     owner(dm(ada), "look it up"); await router.idle();
     n += 700; router.tick(); await router.idle();
     expect(wakes(dm(ada))).toHaveLength(0);
@@ -1320,7 +1321,7 @@ describe("idle wake (QA rules 1-5)", () => {
 
   it("rule 3: a held agent is not woken", async () => {
     const { ada } = world();
-    script = () => "Still running, will report when done.";
+    script = () => ({ text: "Still running, will report when done.", tools: [["still_working", { minutes: 10 }]] });
     owner(dm(ada), "go"); await router.idle();
     router.hold(ada.id);
     n += 700; router.tick(); await router.idle();
@@ -1329,7 +1330,7 @@ describe("idle wake (QA rules 1-5)", () => {
 
   it("a real owner message before the delay cancels the pending wake", async () => {
     const { ada } = world();
-    script = () => "Still running, will report when done.";
+    script = () => ({ text: "Still running, will report when done.", tools: [["still_working", { minutes: 10 }]] });
     owner(dm(ada), "go"); await router.idle();
     script = () => "Got it.";
     owner(dm(ada), "never mind"); await router.idle();
