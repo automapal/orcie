@@ -2438,6 +2438,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             case "POST /api/agents/:id/browser/restart": {
               if (!only([])) return send(res, 400, { error: "the body must be {}", code: "bad_body" });
               const take = key.endsWith("/take");
+              // D62: a sidecar is removed after its idle time (or lost with the engine), so the owner's Restart or Take may find
+              // none. It is started first, through the same manager a turn uses (capacity, readiness), and then told.
+              if (!browserStateOf(await ctl({ cmd: "state" }))) {
+                await sidecars.remove(a.id);
+                const l = await sidecars.lease(a.id);
+                l.release();
+                if (!l.ok) return down();
+              }
               dropThumbs(a.id);
               const done = await ctl({ cmd: take ? "take" : "restart" });
               dropThumbs(a.id);
