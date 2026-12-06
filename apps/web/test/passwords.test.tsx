@@ -376,7 +376,7 @@ describe("Passwords: code-host tokens (D66)", () => {
     const setGrants = vi.fn(async (_id: string, ids: string[], p: { grantPrefixes: string[]; excludePrefixes: string[] }) => ({ ...e, grantedTo: ids, ...p }));
     page(fakeApi([e, entry("mail", { url: "https://mail.example/" })], { vaultSetGrants: setGrants }), { agents: SUDO });
     fireEvent.click(await screen.findByTestId("vault-share-gh"));
-    expect(screen.getByTestId("codehost-sudo-gh-Root")).toHaveTextContent("could read this token");
+    expect(screen.getByTestId("codehost-sudo-gh-Root")).toHaveTextContent("could read this token; use a token limited to one repository, created with \"Only select repositories\"");
     expect(screen.queryByTestId("codehost-sudo-gh-Ada")).toBeNull();
     fireEvent.click(screen.getByTestId("vault-grant-gh-Root"));
     fireEvent.click(screen.getByTestId("vault-share-save-gh"));
@@ -387,6 +387,7 @@ describe("Passwords: code-host tokens (D66)", () => {
   it("tells the owner the HR agent and outside agents can't have one, and that GitHub needs a token", () => {
     expect(vaultErrorText(new ApiError(400, "grant_not_eligible"))).toContain("HR agent");
     expect(vaultErrorText(new ApiError(400, "token_scope"))).toContain("limited to one repository");
+    expect(vaultErrorText(new ApiError(400, "token_scope"))).toContain("Only select repositories");
     expect(vaultErrorText(new ApiError(400, "not_a_token"))).toContain("not the account password");
   });
   it("a GitHub login password says git can't use it and points to a code-host token", async () => {

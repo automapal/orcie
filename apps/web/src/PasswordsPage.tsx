@@ -20,7 +20,7 @@ export function vaultErrorText(e: unknown, service?: string): string {
     if (e.code === "vault_unavailable") return "The password vault can't be opened right now. The Orcie log on the computer running Orcie says why.";
     if (e.code === "grant_not_container") return "Agents that run on other computers can't be given passwords.";
     if (e.code === "not_a_token") return GITHUB_NEEDS_TOKEN;
-    if (e.code === "token_scope") return "An agent with sudo can only be given a GitHub fine-grained token (it starts with github_pat_), limited to one repository. As root it could read the token, and a classic token reaches every repository of the account.";
+    if (e.code === "token_scope") return "An agent with sudo can only be given a GitHub fine-grained token (it starts with github_pat_), limited to one repository. As root it could read the token, and a classic token reaches every repository of the account. When you create it on GitHub, under Repository access choose \u201cOnly select repositories\u201d and pick just the one it needs: a github_pat_ token can still be set to all repositories.";
     if (e.code === "grant_not_eligible") return "The HR agent and agents that run on other computers can't be given a code-host token.";
     if (e.code === "site_required") return "Enter the sign-in site: the page where you type this password, starting with https://. A saved site can be changed but not removed.";
     if (e.code === "grant_sudo") return "Not available to agents with sudo: an agent with sudo can run anything as root in its container, so it could read the password. Turn its sudo off in Settings → Agents first.";
@@ -356,7 +356,7 @@ function CodeHostForm({ entry, busy, onSave, onCancel }: {
         github_pat_). Create it on GitHub under Settings, Developer settings, Fine-grained tokens, limited to only the repositories
         these agents need, with Contents read-only for “read”, or read and write for “write”. Orcie can't narrow what a token may do;
         its permissions on GitHub are what count. Agents you choose get it for git over https from inside their own container; it never
-        shows in their chat, tools or files. The HR agent and agents on other computers never get it. An agent with sudo does get it, but as root it could read the token: use a token limited to one repository. An agent with sudo is given only a fine-grained (github_pat_) token.
+        shows in their chat, tools or files. The HR agent and agents on other computers never get it. An agent with sudo does get it, but as root it could read the token: use a token limited to one repository. An agent with sudo is given only a fine-grained (github_pat_) token; when you create it on GitHub, choose "Only select repositories", because such a token can still be set to all repositories.
       </p>
       {adding ? (
         <>
@@ -423,7 +423,7 @@ function CodeHostShareForm({ entry, agents, busy, onSave, onCancel }: {
             <label key={a.id} className="vault-agent">
               <input type="checkbox" data-testid={`vault-grant-${entry.service}-${a.name}`} checked={picked.has(a.id)} onChange={() => toggle(a.id)} /> {a.name}
               {excluded(a.name) ? <span className="admin-sub" data-testid={`vault-excluded-${entry.service}-${a.name}`}> (excluded)</span> : null}
-              {a.sudo ? <span className="admin-sub" data-testid={`codehost-sudo-${entry.service}-${a.name}`}> (has sudo: it could read this token; use a token limited to one repository)</span> : null}
+              {a.sudo ? <span className="admin-sub" data-testid={`codehost-sudo-${entry.service}-${a.name}`}> (has sudo: it could read this token; use a token limited to one repository, created with "Only select repositories")</span> : null}
             </label>
           ))}
         </fieldset>
