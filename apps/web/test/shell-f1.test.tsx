@@ -35,12 +35,12 @@ describe("status helpers", () => {
 });
 
 describe("Avatar", () => {
-  it("shows up to two initials and keeps one colour per name", () => {
+  it("shows the initial(s) and keeps one colour per name", () => {
     expect(hueOf("ada")).toBe(hueOf("ada"));
     render(<Avatar name="ada" status="working" />);
     const a = screen.getByTestId("avatar");
-    expect(a).toHaveTextContent("Ad");
-    expect(a.className).toMatch(/avatar-2/);
+    expect(a).toHaveTextContent(/^A$/);
+    expect(a.className).not.toMatch(/avatar-2/);
     expect(a.className).toMatch(/hue-\d+/);
     expect(within(a).getByTestId("status-dot")).toHaveAttribute("data-status", "working");
   });
@@ -54,7 +54,10 @@ describe("Avatar", () => {
     expect(initialsOf("x")).toBe("X");
     expect(initialsOf("  ")).toBe("?");
     expect(initialsOf("--")).toBe("-");
-    expect(initialsOf("émile")).toBe("Ém");
+    expect(initialsOf("émile")).toBe("É");
+    // One word: one letter ("Ow" for "Owner", "Ec" for "echo" read like typos).
+    expect(initialsOf("Owner")).toBe("O");
+    expect(initialsOf("echo")).toBe("E");
   });
   it("similar names get different colours (owner: everything was green)", () => {
     // The five agents in the owner's screenshot. Twelve colours means some names will share one; these must not.
