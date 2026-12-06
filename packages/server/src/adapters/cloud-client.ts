@@ -40,8 +40,15 @@ export interface CloudSignIn {
   /** C1: claims a name; the owner approves it on the cloud's /approve. */
   claimName(name: string): Promise<{ ok: true; requestId: string; approveUrl: string } | { ok: false; code: NameClaimRefusal }>;
   /** C1: how the claim went. `changed`: the instance had another name, so every session ends. */
+  /**
+   * Disconnect: tells the cloud to delete this instance (signed with its key, a fresh time and nonce). `deleted`, or `unknown` when
+   * the cloud has no such instance (nothing left to delete); anything else is `retry`. Takes the id because the registration is
+   * already cleared locally by then.
+   */
+  deregister(instanceId: string): Promise<{ result: "deleted" | "unknown" } | { result: "retry"; reason: DisconnectReason }>;
   completeName(requestId: string): Promise<{ kind: "waiting" } | { kind: "approved"; name: string; changed: boolean } | { kind: "refused"; code: string } | { kind: "cloud_unreachable" }>;
 }
+export type DisconnectReason = "cloud_unreachable" | "request_expired" | "cloud_not_updated" | "cloud_refused";
 export type NameClaimRefusal = "name_invalid" | "name_reserved" | "name_taken" | "name_held" | "not_registered" | "cloud_unreachable" | "refused";
 
 async function capped(r: Response): Promise<string | undefined> {
@@ -61,6 +68,7 @@ async function capped(r: Response): Promise<string | undefined> {
 export const SIGN_REGISTER = "orcie-c0-register\n";
 export const SIGN_EXCHANGE = "orcie-c0-exchange\n";
 export const SIGN_CLAIM = "orcie-c1-claim\n";
+export const SIGN_DELETE = "orcie-c1-delete\n";
 const REQUEST_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/; // 32 bytes, base64url
 
@@ -113,11 +121,11 @@ export function createCloudSignIn(o: {
     parsed = { token, list: v.value };
   };
   /** A C1 call signed with the instance key over SIGN_CLAIM + the raw body. Status 0: the cloud couldn't be reached. */
-  const signedPost = async (path: string, body: Record<string, unknown>): Promise<{ status: number; json?: Record<string, unknown> }> => {
+  const signedPost = async (path: string, body: Record<string, unknown>, label = SIGN_CLAIM): Promise<{ status: number; json?: Record<string, unknown> }> => {
     const raw = JSON.stringify(body);
     try {
       const r = await doFetch(`${base}${path}`, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(15_000),
-        headers: { "content-type": "application/json", "orcie-instance-signature": sign(null, Buffer.from(SIGN_CLAIM + raw), o.instanceKey).toString("base64url") }, body: raw });
+        headers: { "content-type": "application/json", "orcie-instance-signature": sign(null, Buffer.from(label + raw), o.instanceKey).toString("base64url") }, body: raw });
       const text = await capped(r);
       let json: unknown; try { json = text ? JSON.parse(text) : undefined; } catch { json = undefined; }
       return { status: r.status, ...(typeof json === "object" && json !== null && !Array.isArray(json) ? { json: json as Record<string, unknown> } : {}) };
@@ -183,6 +191,18 @@ export function createCloudSignIn(o: {
       // The approval page must be the cloud's own, as with registration.
       if (r.status !== 200 || typeof requestId !== "string" || !REQUEST_ID.test(requestId) || !approveUrl || approveUrl.origin !== new URL(base).origin) return { ok: false, code: "refused" };
       return { ok: true, requestId, approveUrl: approveUrl.toString() };
+    },
+    async deregister(instanceId) {
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(instanceId)) return { result: "unknown" };
+      const r = await signedPost("/api/v1/instances/delete", { instance_id: instanceId, nonce: randomBytes(18).toString("base64url"), iat: o.nowS() }, SIGN_DELETE);
+      if (r.status === 200 && r.json?.["deleted"] === true) return { result: "deleted" };
+      const err = r.json?.["error"];
+      // Only the cloud's own "no such instance" means nothing is left to delete. Any other 404 (a cloud that doesn't have this
+      // route yet answers a plain not_found) is a retry, or Disconnect would say "deleted" when nothing was.
+      if (r.status === 404 && err === "unknown_instance") return { result: "unknown" };
+      if (r.status === 0 || r.status >= 500) return { result: "retry", reason: "cloud_unreachable" };
+      if (r.status === 400 && err === "request_expired") return { result: "retry", reason: "request_expired" }; // this Mac's clock is more than 5 minutes off
+      return { result: "retry", reason: r.status === 404 ? "cloud_not_updated" : "cloud_refused" };
     },
     async completeName(requestId) {
       const instanceId = api.instanceId();
