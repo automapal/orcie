@@ -1,8 +1,11 @@
+// C1 (owner, 2026-12-06): Connect asks for the name first; once connected the section shows the name, the address with Copy,
+// and whether the tunnel is up. A name is claimed at the cloud and approved there, like Connect; refusals come back in words.
 // C0 (D40): connect this Orcie to the Automapal cloud, so the owner can sign in with Google from anywhere. The owner starts it
 // here, approves it at the cloud after signing in with Google there, and this page follows along until it is done. Shown only
 // when this build offers the cloud. The approve address is the server's, shown as a link only when it is plain https.
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, SignedOutError, type Api, type CloudStatus } from "./api";
+import { checkName, NAME_DOMAIN, NAME_MAX, NAME_MIN } from "./contract";
 
 function refusal(e: unknown): string {
   if (e instanceof ApiError) {
@@ -15,51 +18,143 @@ function refusal(e: unknown): string {
   return "That didn't work. Try again.";
 }
 
-export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 }: { api: Pick<Api, "cloudStatus" | "cloudRegister">; onSignedOut: () => void; onNeedTwoFactor?: (() => void) | undefined; pollMs?: number }) {
+/** Words for the cloud's name refusals (the server's codes; contract names.ts and server NAME_TEXT). */
+export function nameRefusal(code: string | undefined): string {
+  switch (code) {
+    case "name_taken": return "That name is taken. Pick another.";
+    case "name_held": return "That name was given up recently and is held for its owner for 30 days. Pick another.";
+    case "name_reserved": return "That name is reserved. Pick another.";
+    case "name_invalid": return `Use ${NAME_MIN} to ${NAME_MAX} characters: a-z, 0-9 and - (not at the start or end).`;
+    case "same_name": return "That is already this Orcie's name.";
+    case "expired": case "request_expired": return "The approval expired before it was finished. Claim the name again.";
+    case "rate_limited": return "Too many tries in a short time. Wait a minute, then try again.";
+    case "cloud_unreachable": return "The Automapal cloud can't be reached right now. Try again in a minute.";
+    case "public_fixed": return "This Orcie has a fixed public address, so it doesn't use a cloud name.";
+    case "not_registered": return "Connect this Orcie to the Automapal cloud first.";
+    case "2fa_required": return "Turn on two-step sign-in first.";
+    default: return "The cloud refused that name. Try another.";
+  }
+}
+
+/** The early check on the page; the cloud checks again for real. Undefined when the name looks fine. */
+function nameProblem(name: string): string | undefined {
+  if (name === "") return undefined;
+  const c = checkName(name);
+  return c === "ok" ? undefined : nameRefusal(c);
+}
+
+function NameField({ value, onChange, disabled, testId }: { value: string; onChange: (v: string) => void; disabled: boolean; testId: string }) {
+  const problem = nameProblem(value);
+  return (
+    <div className="cloud-name">
+      <label htmlFor={testId}>Your Orcie's name</label>
+      <input id={testId} data-testid={testId} value={value} disabled={disabled} maxLength={NAME_MAX} autoComplete="off" autoCapitalize="none" spellCheck={false}
+        inputMode="url" aria-describedby={`${testId}-hint`} aria-invalid={problem ? true : undefined}
+        onChange={(e) => onChange(e.target.value.trim().toLowerCase())} />
+      <p className={problem ? "error" : "admin-sub"} id={`${testId}-hint`} data-testid={`${testId}-hint`}>{problem
+        ?? (value ? <>Your address will be <code>https://{value}.{NAME_DOMAIN}</code></> : `${NAME_MIN} to ${NAME_MAX} characters: a-z, 0-9 and -. It becomes your address, https://<name>.${NAME_DOMAIN}.`)}</p>
+    </div>
+  );
+}
+
+function tunnelText(s: CloudStatus): string {
+  if (s.tunnel === "on") return "Reachable at this address from anywhere.";
+  if (s.tunnel === "error") return `Not reachable right now${s.tunnelError ? `: ${s.tunnelError}` : ""}. Orcie keeps trying.`;
+  if (s.tunnel === "connecting") return "Opening the connection…";
+  return "Not reachable yet.";
+}
+
+export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 }: { api: Pick<Api, "cloudStatus" | "cloudRegister" | "cloudClaimName">; onSignedOut: () => void; onNeedTwoFactor?: (() => void) | undefined; pollMs?: number }) {
   const [s, setS] = useState<CloudStatus | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string; twoFactor: boolean } | undefined>(undefined);
   // Set once the owner started connecting in this page: if the approve address goes away without a connection, say so.
   const [started, setStarted] = useState(false);
-  const fail = useCallback((e: unknown) => {
+  const [name, setName] = useState("");
+  const [copied, setCopied] = useState(false);
+  const fail = useCallback((e: unknown, forName = false) => {
     if (e instanceof SignedOutError) { onSignedOut(); return; }
-    setError({ text: refusal(e), twoFactor: e instanceof ApiError && e.code === "2fa_required" });
+    const code = e instanceof ApiError ? e.code : undefined;
+    setError({ text: forName && code !== "2fa_required" ? nameRefusal(code) : refusal(e), twoFactor: code === "2fa_required" });
   }, [onSignedOut]);
   const load = useCallback(async () => { try { setS(await api.cloudStatus()); } catch (e) { fail(e); } }, [api, fail]);
   useEffect(() => { void load(); }, [load]);
   const waiting = s !== undefined && !s.registered && s.approveUrl !== undefined;
+  // Follow along while something is on its way: the Connect approve, a name's approve, the tunnel opening.
+  const opening = s?.registered === true && s.nameState === "active" && s.tunnel !== "on";
+  const follow = waiting || s?.nameState === "pending" || opening;
+  // A tunnel that never comes up (no relay on this build, or one that keeps failing) is asked about every 30 s after the first
+  // minute, not every 3 s for ever (QA on eb5be87).
+  const [slowAfter, setSlowAfter] = useState(0);
+  useEffect(() => { if (!opening) setSlowAfter(0); else setSlowAfter((t) => t || Date.now() + 60_000); }, [opening]);
+  const [tick, setTick] = useState(0);
   useEffect(() => {
-    if (!waiting || pollMs <= 0) return;
-    const t = setInterval(() => { void load(); }, pollMs);
-    return () => clearInterval(t);
-  }, [waiting, pollMs, load]);
+    if (!follow || pollMs <= 0) return;
+    const slow = opening && !waiting && s?.nameState !== "pending" && slowAfter > 0 && Date.now() >= slowAfter;
+    const t = setTimeout(() => { void load().then(() => setTick((n) => n + 1)); }, slow ? Math.max(pollMs, 30_000) : pollMs);
+    return () => clearTimeout(t);
+  }, [follow, opening, waiting, s?.nameState, slowAfter, pollMs, load, tick]);
 
   async function connect() {
     setBusy(true); setError(undefined);
-    try { const approveUrl = await api.cloudRegister(); setStarted(true); setS((o) => ({ ...(o ?? { offered: true, registered: false, signInReady: false }), approveUrl })); }
+    try { const approveUrl = await api.cloudRegister(name || undefined); setStarted(true); setS((o) => ({ ...(o ?? { offered: true, registered: false, signInReady: false }), approveUrl })); }
     catch (e) { fail(e); }
     finally { setBusy(false); }
   }
+  async function claim() {
+    setBusy(true); setError(undefined);
+    try { const nameApproveUrl = await api.cloudClaimName(name); setS((o) => (o ? { ...o, nameState: "pending", pendingName: name, ...(nameApproveUrl ? { nameApproveUrl } : {}) } : o)); }
+    catch (e) { fail(e, true); }
+    finally { setBusy(false); }
+  }
+  async function copy(text: string) {
+    try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { setCopied(false); }
+  }
 
   if (!s || !s.offered) return null;
+  const nameOk = name !== "" && checkName(name) === "ok";
   return (
-    <div className="pair-section" data-testid="cloud-section">
+    <div className="pair-section" id="cloud-section" data-testid="cloud-section">
       <h2>Automapal cloud</h2>
       {s.registered ? (
-        <p data-testid="cloud-connected">Connected{s.instanceId ? <> as <code>{s.instanceId}</code></> : null}. {s.signInReady
-          ? "You can sign in with Google from anywhere; it still asks for your two-step code."
-          : "Signing in with Google through the cloud isn't ready yet on this Orcie."}</p>
+        <>
+          <p data-testid="cloud-connected">Connected{s.instanceId ? <> as <code>{s.instanceId}</code></> : null}. {s.signInReady
+            ? "You can sign in with Google from anywhere; it still asks for your two-step code."
+            : "Signing in with Google through the cloud isn't ready yet on this Orcie."}</p>
+          {s.nameState === "active" && s.name ? (
+            <div data-testid="cloud-address-block">
+              <p className="cloud-address">Your address: {s.address
+                ? <a data-testid="cloud-address" href={s.address} target="_blank" rel="noopener noreferrer">{s.address}</a>
+                : <code data-testid="cloud-address">{`https://${s.name}.${NAME_DOMAIN}`}</code>}
+                {" "}<button type="button" data-testid="cloud-address-copy" onClick={() => void copy(s.address ?? `https://${s.name}.${NAME_DOMAIN}`)}>{copied ? "Copied" : "Copy"}</button></p>
+              <p className={s.tunnel === "error" ? "error" : "admin-sub"} role="status" data-testid="cloud-tunnel">{tunnelText(s)}</p>
+            </div>
+          ) : s.nameState === "pending" ? (
+            <div data-testid="cloud-name-waiting">
+              <p>Almost there: approve the name <code>{s.pendingName ?? name}</code> at the Automapal cloud. This page updates by itself.</p>
+              {s.nameApproveUrl ? <p><a className="google-signin" data-testid="cloud-name-approve" href={s.nameApproveUrl} target="_blank" rel="noopener noreferrer">Approve the name</a></p> : null}
+            </div>
+          ) : (
+            <div data-testid="cloud-name-pick">
+              <p>Pick a name for this Orcie. It becomes the address you open from your phone or any computer.</p>
+              {s.nameState === "refused" && s.nameError ? <p className="error" role="alert" data-testid="cloud-name-refused">{nameRefusal(s.nameError)}</p> : null}
+              <NameField value={name} onChange={setName} disabled={busy} testId="cloud-name" />
+              <div className="row"><button type="button" className="primary" data-testid="cloud-name-claim" disabled={busy || !nameOk} onClick={() => void claim()}>{busy ? "Claiming…" : "Claim this name"}</button></div>
+            </div>
+          )}
+        </>
       ) : waiting ? (
         <div data-testid="cloud-waiting">
           <p>Almost there: approve this Orcie at the Automapal cloud. Sign in with Google there, then approve. This page updates by itself.</p>
           <p><a className="google-signin" data-testid="cloud-approve" href={s.approveUrl} target="_blank" rel="noopener noreferrer">Approve at the Automapal cloud</a></p>
-          <p className="admin-sub">The approval expires after 10 minutes. Then start again here.</p>
+          <p className="admin-sub">The approval expires after 10 minutes. Then start again here.{name ? <> The name <code>{name}</code> is claimed right after.</> : null}</p>
         </div>
       ) : (
         <>
-          <p>Connect this Orcie to the Automapal cloud to sign in with Google from any device. Your conversations stay on this computer.</p>
+          <p>Connect this Orcie to the Automapal cloud to sign in with Google and open it from any device. Your conversations stay on this computer.</p>
+          <NameField value={name} onChange={setName} disabled={busy} testId="cloud-connect-name" />
           {started ? <p className="error" role="alert" data-testid="cloud-expired">Connecting didn't finish: the approval expired or was refused. Start again.</p> : null}
-          <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={busy} onClick={() => void connect()}>{busy ? "Connecting…" : "Connect to the Automapal cloud"}</button></div>
+          <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={busy || !nameOk} onClick={() => void connect()}>{busy ? "Connecting…" : "Connect to the Automapal cloud"}</button></div>
         </>
       )}
       {error ? <p className="error" role="alert" data-testid="cloud-error">{error.text}{error.twoFactor && onNeedTwoFactor

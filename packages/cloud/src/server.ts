@@ -1,4 +1,5 @@
 // The cloud's HTTP surface. Slice 1: the key list, the wrapping public key, the run upload and a data-free health check.
+import { NAME_DOMAIN } from "@orcie/contract";
 import { isIP } from "node:net";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { KeyStore } from "./keystore.js";
@@ -23,7 +24,7 @@ export interface CloudServerOptions {
   readonly google?: GoogleClient;
   /** The cloud-only secret the per-instance `sub` is keyed with (32 bytes or more). */
   readonly subSecret?: Buffer;
-  /** The domain instance names live under. Default orcie.automapal.com. */
+  /** The domain instance names live under. Default NAME_DOMAIN (user.orcie.automapal.com). */
   readonly nameDomain?: string;
   /** Requests per client address per minute on the browser pages (/signin, its confirmation, /approve, Google's callback): each costs a Google round trip. */
   readonly pagesPerMinute?: number;
@@ -90,7 +91,7 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
   });
 
   const web = o.google && o.registry && o.subSecret && o.subSecret.length >= 32
-    ? createWeb({ google: o.google, registry: o.registry, store: o.store, ...(o.names ? { names: o.names } : {}), origin: (o.publicOrigin ?? "https://orcie.automapal.com").replace(/\/+$/, ""), nameDomain: o.nameDomain ?? "orcie.automapal.com", subSecret: o.subSecret, nowMs }, { send, json, readBody, address: clientAddress })
+    ? createWeb({ google: o.google, registry: o.registry, store: o.store, ...(o.names ? { names: o.names } : {}), origin: (o.publicOrigin ?? "https://orcie.automapal.com").replace(/\/+$/, ""), nameDomain: o.nameDomain ?? NAME_DOMAIN, subSecret: o.subSecret, nowMs }, { send, json, readBody, address: clientAddress })
     : undefined;
 
   const readJson = async (req: IncomingMessage, res: ServerResponse): Promise<unknown> => {

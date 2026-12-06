@@ -3,10 +3,12 @@
 
 export const NAME_MIN = 3;
 export const NAME_MAX = 32;
-/** The public suffix the names live under: `{name}.orcie.automapal.com`. */
-export const NAME_DOMAIN = "orcie.automapal.com";
+/** The public suffix the names live under: `{name}.user.orcie.automapal.com` (owner's rule). Infrastructure (the cloud, `relay.`,
+ *  the site) stays directly under orcie.automapal.com, so no name can ever be an infrastructure host. */
+export const NAME_DOMAIN = "user.orcie.automapal.com";
 
-/** Names nobody may claim: the cloud's own and operational hosts, and the obvious impersonation targets. */
+/** Names nobody may claim: the obvious impersonation targets and operational words (kept as a second guard; the `user.`
+ *  suffix already keeps names off infrastructure hosts). */
 export const NAME_RESERVED: readonly string[] = [
   "www", "api", "app", "approve", "admin", "administrator", "cloud", "relay", "mail", "email", "smtp", "imap", "pop", "mx",
   "ns", "ns1", "ns2", "dns", "ftp", "ssh", "vpn", "login", "signin", "signup", "auth", "oauth", "sso", "account", "accounts",

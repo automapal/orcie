@@ -116,7 +116,7 @@ describe("C0 and C1 against the real cloud", () => {
     if (!reg.ok) throw new Error(reg.reason);
     await w.browser.approve(reg.approveUrl);
     expect(await reg.finish()).toBe("registered");
-    const pub = "https://steven.orcie.automapal.com/api/auth/cloud/callback";
+    const pub = "https://steven.user.orcie.automapal.com/api/auth/cloud/callback";
     const before = await fetch(w.client.authorizeUrl({ purpose: "signin", state: "s".repeat(32), nonce: "n".repeat(32), redirectUri: pub }), { redirect: "manual" });
     expect(before.status).toBe(400); // no name yet
 
@@ -128,7 +128,7 @@ describe("C0 and C1 against the real cloud", () => {
 
     const nonce = randomBytes(24).toString("base64url");
     const back = await w.browser.signIn(w.client.authorizeUrl({ purpose: "signin", state: "s".repeat(32), nonce, redirectUri: pub }));
-    expect(back.origin).toBe("https://steven.orcie.automapal.com");
+    expect(back.origin).toBe("https://steven.user.orcie.automapal.com");
     expect((await w.client.exchange({ code: back.searchParams.get("code")!, purpose: "signin", nonce })).ok).toBe(true);
   });
 });

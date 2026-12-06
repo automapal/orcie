@@ -101,7 +101,7 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
   - **Sign-in and approval pages (built, `packages/cloud/src/web.ts`, `google.ts`):**
     - `GET /signin` checks the instance (registered, not revoked), `purpose` (`signin` or `link`), `state` and `nonce`
       (16 to 128 base64url characters, each given once) and `redirect_uri` in its exact form: `http://127.0.0.1:<port>/api/auth/cloud/callback`
-      or `https://<its active name>.orcie.automapal.com/api/auth/cloud/callback`. Anything else: `400`, no redirect, no cookie.
+      or `https://<its active name>.user.orcie.automapal.com/api/auth/cloud/callback`. Anything else: `400`, no redirect, no cookie.
     - `GET /approve?request=<id>` (registration) and `GET /approve?request=<id>&purpose=name` (C1) start only for a live,
       pending request; otherwise `404` with no Google step.
     - Each flow is a random id in a `__Host-orcie-flow` cookie (`Secure; HttpOnly; SameSite=Lax; Path=/`, 10 minutes) and,
@@ -112,11 +112,11 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
     - Sign-in: the browser goes back to `redirect_uri?code=&state=` with the instance's own `state`. The code is 32 random bytes;
       only its SHA-256 is kept, for 60 s, with the instance, purpose, nonce and the person.
     - Sign-in to a public name (QA, option (b)): after Google and before any code exists, the cloud shows
-      "Sign in to `https://<name>.orcie.automapal.com` as `<email>`? It will see your email and name.", every time (Google skips
+      "Sign in to `https://<name>.user.orcie.automapal.com` as `<email>`? It will see your email and name.", every time (Google skips
       its own consent on a repeat sign-in, so nothing else would show). Cancel comes first. Only a same-origin
       `POST /signin/confirm` with the flow's CSRF token issues the code and the `302`, to the `redirect_uri` stored with the flow
       (the form can't change it); the instance and its name are checked again then. Cancel ends the flow, no code. The page
-      sends `frame-ancestors 'none'` and `X-Frame-Options: DENY`. Its CSP is the pages' own with `form-action 'self' https://<name>.orcie.automapal.com`
+      sends `frame-ancestors 'none'` and `X-Frame-Options: DENY`. Its CSP is the pages' own with `form-action 'self' https://<name>.user.orcie.automapal.com`
       (the stored address's origin): browsers apply `form-action` to the redirect after a form post, so `'self'` alone would stop the
       person on Sign in. A loopback `redirect_uri` goes straight back from the callback, on purpose: the code goes to the
       person's own machine, and a code is useless without the instance's key (the exchange is signed by it), so there is no
@@ -137,7 +137,7 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
     - The pages have their own rate limit, 20 a minute per client address, apart from the API's 60.
     - The Google client secret is read at start from the mode-600 file outside the repository and sent only to Google's
       token endpoint. Config: `ORCIE_CLOUD_PUBLIC_ORIGIN` (default `https://orcie.automapal.com`) and
-      `ORCIE_CLOUD_NAME_DOMAIN` (default `orcie.automapal.com`).
+      `ORCIE_CLOUD_NAME_DOMAIN` (default `NAME_DOMAIN`, `user.orcie.automapal.com`).
     - Tested end to end: the instance's own client (`cloud-client.ts`) against this server, with only Google stood in
       (`packages/server/test/c0-real-cloud.test.ts`).
   - **Domain separation (QA on C0):** every signature made with the instance key covers a fixed ASCII prefix and a newline,
@@ -179,18 +179,19 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
 ## C1. Namespaces and remote access
 
 - **Claim a namespace:** a registered instance (C0) claims a namespace. The cloud maps `namespace -> instance id`, so it uses the key from C0.
-- **Address:** `{namespace}.orcie.automapal.com`, one browser origin per instance, so instances can never read each other's cookies or storage. `orcie.automapal.com/namespace/{namespace}` redirects there.
+- **Address:** `{namespace}.user.orcie.automapal.com`, one browser origin per instance, so instances can never read each other's cookies or storage. `orcie.automapal.com/namespace/{namespace}` redirects there.
 - **Tunnel:** the instance keeps an outbound connection to the cloud relay; no open ports, works behind any network. The relay routes requests for the namespace down that connection.
 - **Sign-in stays local:** reaching the URL gets nobody in. The instance's own owner 2FA and member approval (L2) decide who enters.
 - **Go (owner, 2026-12-05):** build C0 server and C1 now; no stopgap tunnel meanwhile. Built and tested locally first;
   where it is hosted is the owner's call, without spending.
 - **Names (owner, 2026-12-05):** `orcie.automapal.com` is the official website. The cloud's own pages live under it: sign-in,
-  `/approve` (C0) and `/namespace/{namespace}`. Each instance is `{namespace}.orcie.automapal.com`, for example
-  `steven.orcie.automapal.com` for the owner's Mac.
+  `/approve` (C0) and `/namespace/{namespace}`. Each instance is `{namespace}.user.orcie.automapal.com`, for example
+  `steven.user.orcie.automapal.com` for the owner's Mac. Names live one level down, under `user.` (owner, 2026-12-06), so no
+  name can ever be an infrastructure host such as `relay.orcie.automapal.com`; the suffix is `NAME_DOMAIN` in the contract.
 - **Certificates stay free (lead's ruling, 2026-12-05; the owner said "no more spend"):**
-  - `{namespace}.orcie.automapal.com` never goes through Cloudflare's proxy. A two-level name there needs Advanced
+  - `{namespace}.user.orcie.automapal.com` never goes through Cloudflare's proxy. A two-level name there needs Advanced
     Certificate Manager, which is paid.
-  - The relay ends TLS itself, with a Let's Encrypt wildcard certificate for `*.orcie.automapal.com`. It is issued and
+  - The relay ends TLS itself, with a Let's Encrypt certificate for `*.orcie.automapal.com` and `*.user.orcie.automapal.com`. It is issued and
     renewed through a DNS-01 challenge on Cloudflare DNS, which is free.
   - The wildcard record stays DNS-only (grey cloud), not proxied.
   - The official site at `orcie.automapal.com` moves to the VM with the cloud (D74): DNS only, served by the cloud behind
@@ -245,7 +246,7 @@ labels are `orcie-c0-register\n`, `orcie-c0-exchange\n`, `orcie-c1-claim\n`, `or
     `approve`, `admin`, `cloud`, `relay`, `mail` and the rest) refused; one name per instance; first come, first served.
   - Answers: `200 {request_id, approve_url}`; `409 name_taken`; `400 name_invalid` or `name_reserved`.
   - The claim takes effect only after the owner approves it on `/approve`, signed in to their cloud account. `/approve`
-    has a third purpose, `name`, beside `signin` and `link`: it shows the full address `{name}.orcie.automapal.com` and the
+    has a third purpose, `name`, beside `signin` and `link`: it shows the full address `{name}.user.orcie.automapal.com` and the
     instance asking for it.
   - The name rules (length, label pattern, reserved list) live once in `packages/contract`; the cloud and the web import
     them, so the Settings screen's early check and the cloud's real one can't drift.
@@ -266,7 +267,7 @@ labels are `orcie-c0-register\n`, `orcie-c0-exchange\n`, `orcie-c1-claim\n`, `or
     A claim stored at the cloud is not enough without that proof.
   - A second proven tunnel for the same name replaces the first, and the relay logs it.
 - **Relay routing and cache:**
-  - Requests are routed by the `Host` header, exact match on `{name}.orcie.automapal.com` only. A suffix, an extra label,
+  - Requests are routed by the `Host` header, exact match on `{name}.user.orcie.automapal.com` only (one label; `{name}.orcie.automapal.com` and any other depth get `400 bad_host`). A suffix, an extra label,
     a trailing dot, uppercase, an IP or a missing Host each gets a fixed refusal.
   - A lookup answer is cached for at most 60 s. If the cloud errors or can't be reached, the relay refuses new tunnels and
     new routes; it never routes from a stale entry.
@@ -299,7 +300,7 @@ labels are `orcie-c0-register\n`, `orcie-c0-exchange\n`, `orcie-c1-claim\n`, `or
   - `502 cloud_unreachable`.
   The server polls `/complete` every 3 s for 15 minutes.
 - **`GET /api/cloud`** gains:
-  - `name` and `address` (`https://{name}.orcie.automapal.com`);
+  - `name` and `address` (`https://{name}.user.orcie.automapal.com`);
   - `nameState`: `none`, `pending`, `active` or `refused`. While pending it also has `pendingName` and `nameApproveUrl`;
     when refused, `nameError`;
   - `tunnel`: `off`, `connecting`, `ready`, `refused` or `offline`, and `tunnelError` when there is one;
@@ -356,7 +357,7 @@ X (external agents) is unchanged: an external agent is a remote client of one ho
 
 ## Security rules (D35)
 
-1. **Cookies:** every instance sets host-only `__Host-` cookies and never a cookie on the parent domain. Before launch, `orcie.automapal.com` goes on the Public Suffix List, so browsers treat each namespace as its own site and SameSite rules protect between namespaces.
+1. **Cookies:** every instance sets host-only `__Host-` cookies and never a cookie on the parent domain. `user.orcie.automapal.com` goes on the Public Suffix List (#78), so browsers treat each namespace as its own site and SameSite rules protect between namespaces.
 2. **End-to-end encryption for C2 to C4:** messages between instances are encrypted as well as signed, so neither the network nor the relay can read rooms. Each side pins the other's key when a connection is accepted, and both owners can compare a fingerprint; a key the cloud later changes is refused until the owner accepts the new fingerprint.
 3. **Replay protection:** every message between instances carries a sequence number and a timestamp; a replayed or out-of-window message is refused.
 4. **C1's relay terminates TLS, so it sees session cookies and 2FA codes**, and whoever runs it could take over a session. The UI says this plainly when registering. TLS passthrough must exist before C1 is recommended for anything beyond testing; the owner decides when.

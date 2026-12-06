@@ -1,5 +1,5 @@
 // C1 relay (cloud-connect.md, "C1 interface"). One listener: the tunnel endpoint on `tunnelHost` (instances connect out to it
-// and prove they hold their name's key), and every `{name}.orcie.automapal.com` request routed down that name's tunnel.
+// and prove they hold their name's key), and every `{name}.user.orcie.automapal.com` request (one label under NAME_DOMAIN) routed down that name's tunnel.
 // It ends TLS itself (certificate and key read from files, reloaded when they change); no instance ever opens a port.
 import { randomBytes } from "node:crypto";
 import { readFileSync, unwatchFile, watchFile } from "node:fs";
