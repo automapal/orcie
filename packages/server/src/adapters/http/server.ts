@@ -2440,9 +2440,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
               const take = key.endsWith("/take");
               // D62: a sidecar is removed after its idle time (or lost with the engine), so the owner's Restart or Take may find
               // none. Then it is started first, through the same manager a turn uses (capacity, readiness), and then told. Only
-              // a container that is really not running counts: one that is running but slow to answer is left alone (browser_down).
+              // a container that is really not running counts: one that is running but slow to answer is left alone (browser_busy).
+              // Restarts arriving together share one start (the manager keeps one start per agent).
               if (!browserStateOf(await ctl({ cmd: "state" }))) {
                 const c = await opts.containers.inspectBrowser?.(a.id);
+                // Running but not answering (slow, mid-turn): never replaced from here; the page says it isn't answering.
+                if (c?.state === "running") return send(res, 503, { error: "the agent's browser isn't answering", code: "browser_busy" });
                 if (c?.state !== "missing" && c?.state !== "exited") return down();
                 if (sidecars.status(a.id) === "running") await sidecars.remove(a.id); // the manager's record of a container now gone
                 const l = await sidecars.lease(a.id);

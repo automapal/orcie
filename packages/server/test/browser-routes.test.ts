@@ -234,7 +234,7 @@ describe("browser routes (B3)", () => {
     expect(sc.s.calls.filter((c) => c === "restart").length).toBe(before);
   });
 
-  it("a sidecar that is running but doesn't answer (slow, mid-turn) is never removed or restarted by Restart or Take: browser_down", async () => {
+  it("a sidecar that is running but doesn't answer (slow, mid-turn) is never removed or restarted by Restart or Take: browser_busy", async () => {
     const { sc, call } = await boot();
     await call("POST", "/api/agents", { name: "Cy", providerId: "fake", browser: true });
     expect((await call("POST", "/api/agents/cy/browser/restart", {})).status).toBe(200);
@@ -242,9 +242,19 @@ describe("browser routes (B3)", () => {
     sc.s.up = false; sc.s.container = "running"; // `state` times out, the container is alive
     for (const path of ["restart", "take"]) {
       const r = await call("POST", `/api/agents/cy/browser/${path}`, {});
-      expect([path, r.status, (await r.json() as { code: string }).code]).toEqual([path, 503, "browser_down"]);
+      expect([path, r.status, (await r.json() as { code: string }).code]).toEqual([path, 503, "browser_busy"]);
     }
     expect([sc.s.starts, sc.s.removes]).toEqual([starts, removes]);
     expect(sc.s.calls.slice(-2)).toEqual(["state", "state"]); // nothing but the state checks was sent
+  });
+
+  it("two Restarts at the same moment on a stopped sidecar start it exactly once", async () => {
+    const { sc, call } = await boot();
+    await call("POST", "/api/agents", { name: "Cy", providerId: "fake", browser: true });
+    sc.s.up = false; sc.s.container = "missing";
+    const before = sc.s.starts;
+    const [a, b] = await Promise.all([call("POST", "/api/agents/cy/browser/restart", {}), call("POST", "/api/agents/cy/browser/restart", {})]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect(sc.s.starts - before).toBe(1);
   });
 });
