@@ -34,8 +34,10 @@ export function createOpenAIProvider(opts: OpenAIProviderOptions): AiProvider {
   const limiter = createModelLimiter();
   const rules = openaiRules(opts.modelUpstream?.chatgpt ? { chatgpt: opts.modelUpstream.chatgpt } : {});
   const issuer = opts.modelUpstream?.issuer ? { issuer: opts.modelUpstream.issuer } : {};
+  // With any fake host set (tests, e2e) the list is never read from the real chatgpt.com: the fake chatgpt host, else the fake issuer.
+  const modelsBase = opts.modelUpstream?.chatgpt ?? (opts.modelUpstream?.issuer ? `${opts.modelUpstream.issuer.replace(/\/+$/, "")}/backend-api/codex` : undefined);
   const accountModels = accountModelsReader({ credential: () => freshChatGPTCredential(opts.credentials, { fetch: doFetch, ...issuer }), fetch: doFetch,
-    ...(opts.modelUpstream?.chatgpt ? { base: opts.modelUpstream.chatgpt } : {}) });
+    ...(modelsBase ? { base: modelsBase } : {}) });
   return {
     id: OPENAI_PROVIDER_ID,
     async signIn() {
