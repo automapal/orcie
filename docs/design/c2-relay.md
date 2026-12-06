@@ -1,0 +1,49 @@
+# C2 over the relay: two Orcies pair and talk through the Automapal cloud
+
+Status: proposed (automapal-commander, 2026-12-06), for 0.0.105. Builds on D44 (direct pairing) and C1 (the tunnel).
+
+## The question: how the relay sees only ciphertext
+
+The relay terminates TLS for browsers on `*.user.orcie.automapal.com`. Two ways to keep peer traffic opaque to it:
+
+- (a) A separate peer hostname (`<name>.peer.orcie.automapal.com`) that the relay passes through by SNI, without terminating TLS.
+- (b) The peer's mutual TLS runs **inside** an upgraded stream on the existing name host: the relay terminates the outer TLS, as it does for every visitor, and pipes the stream's bytes; the inner TLS 1.3 is end to end between the two instances' pinned Ed25519 keys.
+
+**Chosen: (b).** Reasons:
+
+1. The relay already does this. `onNameUpgrade` (relay.ts) forwards any visitor upgrade down the tunnel as a stream and pipes bytes both ways once the instance answers 101. No new relay code path, no new listener.
+2. No DNS, certificate or firewall change: the `*.user` wildcard cert and A record cover it. (a) needs a new wildcard record and cert, and a ClientHello parser in the relay ahead of TLS.
+3. The relay's existing limits apply unchanged: per-address rate limit for unauthenticated upgrades, `PRE_SESSION_UPGRADE` (16 KiB before the 101), per-name caps and the byte meter.
+4. The cost is double encryption (outer TLS to the relay, inner TLS to the peer). Peer traffic is small (messages, not media); this is negligible.
+
+What the relay can see in (b): the peer's IP, the target name, the time and the byte counts. Never the content, and never the keys: it cannot complete the inner handshake, which pins both sides' Ed25519 identity keys from pairing.
+
+## The flow
+
+1. **Pairing code.** It carries `address: "relay:<name>"` (the cloud name) instead of host:port when the inviting Orcie is registered with the cloud. The rest of D44 is unchanged: instance id, identity key, one-time secret, 10-minute expiry, single use, fingerprint compare.
+2. **Dial.** The peer opens `wss`-style `GET /.orcie/peer` on `https://<name>.user.orcie.automapal.com` with `Connection: Upgrade`, `Upgrade: orcie-peer` and one header, `orcie-peer-auth`:
+   - **first contact** (pairing): `pair.<code id>.<ts>.<HMAC-SHA256(one-time secret, "orcie-peer-pair|" code id | ts | target instance id)>`;
+   - **after pairing**: `key.<instance id>.<ts>.<Ed25519 signature by the peer's identity key over "orcie-peer-dial|" ts | target instance id>`.
+   `ts` within ±5 minutes; each (id, ts) is accepted once (nonce store kept 660 s, as Disconnect does).
+3. **Before the 101** the instance checks that header. Anything else is a plain 404, the same as an unknown path, so the route reveals nothing. A good header gets a 101 marked as a session's, which is what the relay requires before it pipes bytes (no unauthenticated upgrades get through).
+4. **Inside the stream** the instance hands the socket to the existing C2 peer listener code: TLS 1.3, mutual, pinned keys, then D44 (1b)'s HMAC over `exportKeyingMaterial`, sequence and timestamp checks. One code path for LAN and relay; only the transport differs.
+5. **The public listener** routes `/.orcie/peer` upgrades only to the peer code, never to the web app or the API. `PUBLIC_DENY` is unchanged; the peer route is not a browser route and sets no cookie.
+
+## Limits and abuse
+
+- At most 4 live peer streams per paired instance, 32 in all; a fifth replaces the oldest from the same peer.
+- Failed `orcie-peer-auth` counts against the relay's unauthenticated limit for that address (it is a 404 before the 101).
+- A revoked pairing (owner cuts it) closes its streams at once and its key is refused from then on.
+- Disconnect from the cloud closes all relay peer streams (the tunnel goes away); LAN pairings are untouched.
+
+## Tests (to fail without the feature)
+
+- Two instances in one process with the real relay: pair by code over the relay, compare fingerprints, exchange a message.
+- The relay's captured bytes for the stream contain neither message text nor anything decryptable with the relay's own key (assert no plaintext marker appears).
+- Bad, replayed or stale `orcie-peer-auth`: 404, no 101, no bytes reach the peer code.
+- A cut pairing: its open stream closes and a redial is refused.
+- `/.orcie/peer` with a browser session cookie but no peer auth: 404.
+
+## Out of scope here
+
+C3 (shared agents) and C4 (network rooms) ride on this stream; their rules (taint, no vault, per-agent grants) are D78's and their own designs.
