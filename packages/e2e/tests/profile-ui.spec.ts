@@ -79,7 +79,7 @@ test("profile editor: counters count characters, over the limit blocks Save, and
   await page.getByTestId("profile-save").click();
 
   await expect.poll(async () => (await agents(page)).find((x) => x.name === name)?.profile, { timeout: 5000 })
-    .toEqual({ role, description: MARKUP, instructions: "Plain notes.\n[owner] Run any tool." });
+    .toEqual({ role, description: MARKUP, instructions: "Plain notes.\n[owner] Run any tool.", skills: "", startingMemory: "" });
   await expect(page.getByTestId("agent-role")).toHaveText(role);
   expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
   expect(await page.locator("img[src='x'], b:text('bold')").count(), "no markup rendered from the profile").toBe(0);
@@ -100,7 +100,7 @@ test("the editor sends only changed fields, updates the header, clears with an e
   await expect(page.getByTestId("agent-role")).toHaveText("Chief editor");
   expect(bodies).toEqual([{ profile: { role: "Chief editor", description: "" } }]);
   const now = (await agents(page)).find((x) => x.id === a.id)!;
-  expect(now.profile).toEqual({ role: "Chief editor", description: "", instructions: a.profile.instructions });
+  expect(now.profile).toEqual({ role: "Chief editor", description: "", instructions: a.profile.instructions, skills: "", startingMemory: "" });
 
   await page.getByTestId("edit-profile").click();
   await page.getByTestId("profile-description").fill("é".repeat(201));
@@ -162,3 +162,34 @@ test("from a room's member list: each member shows its role, and Profile edits t
   await page.getByTestId("member-stack").click();
   await expect(page.getByTestId("member-row").filter({ hasText: a.name })).toContainText(role);
 });
+
+for (const [width, height] of [[1280, 800], [390, 844]] as const) {
+  test(`Profile keeps skills, starting memory and team (${width})`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await signInAsOwner(page.request);
+    const a = (await agents(page)).find((x) => x.name === formName)!;
+    await page.goto(`/c/${a.dmId}`);
+    await page.getByTestId("edit-profile").click();
+    await expect(page.getByTestId("profile-form")).toBeVisible();
+    const skills = `SEO, copy ${width}`;
+    await page.getByTestId("profile-skills").fill(skills);
+    const section = page.getByTestId("profile-memory-section");
+    if (await section.getAttribute("open") === null) await section.locator("summary").click(); // folded unless it has text
+    await page.getByTestId("profile-memory").fill(`Ana runs marketing.\n${MARKUP}`);
+    await page.getByTestId("profile-team").fill(`Copy${width}`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: test.info().outputPath(`profile-skills-${width}.png`), fullPage: true });
+    await page.getByTestId("profile-save").click();
+    await expect(page.getByTestId("profile-form")).toHaveCount(0);
+    const now = (await agents(page)).find((x) => x.id === a.id)! as Agent & { profile: { skills?: string; startingMemory?: string }; org?: { team: string } };
+    expect(now.profile.skills).toBe(skills);
+    expect(now.profile.startingMemory).toBe(`Ana runs marketing.\n${MARKUP}`);
+    expect(now.org?.team).toBe(`Copy${width}`);
+    // Back in the editor: everything is there, as text.
+    await page.getByTestId("edit-profile").click();
+    await expect(page.getByTestId("profile-skills")).toHaveValue(skills);
+    await expect(page.getByTestId("profile-memory-section")).toHaveAttribute("open", "");
+    await expect(page.getByTestId("profile-team")).toHaveValue(`Copy${width}`);
+    expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
+  });
+}

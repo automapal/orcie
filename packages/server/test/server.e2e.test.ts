@@ -635,12 +635,17 @@ describe("agent profiles over HTTP (spec 02.3)", () => {
   it("creates with a profile, shows it on the agent, and edits it with PATCH", async () => {
     const s = await login();
     const created = await j(await post("/api/agents", { name: "Pia", providerId: "fake", profile: { role: "Writer" } }, s));
-    expect(created.profile).toEqual({ role: "Writer", description: "", instructions: "" });
+    expect(created.profile).toEqual({ role: "Writer", description: "", instructions: "", skills: "", startingMemory: "" });
     const r = await patch("/api/agents/pia", { profile: { description: "drafts short copy", instructions: "Be brief." } }, s);
     expect(r.status).toBe(200);
-    expect((await j(r)).profile).toEqual({ role: "Writer", description: "drafts short copy", instructions: "Be brief." });
+    expect((await j(r)).profile).toEqual({ role: "Writer", description: "drafts short copy", instructions: "Be brief.", skills: "", startingMemory: "" });
+    // Skills and starting memory (GAPS Profile) are kept and shown like the rest.
+    const r2 = await j(await patch("/api/agents/pia", { profile: { skills: "SEO, copy", startingMemory: "Ana runs marketing." } }, s));
+    expect(r2.profile).toMatchObject({ role: "Writer", skills: "SEO, copy", startingMemory: "Ana runs marketing." });
+    expect((await agentOf(s, "pia")).profile.startingMemory).toBe("Ana runs marketing.");
+    expect((await patch("/api/agents/pia", { profile: { skills: "s".repeat(301) } }, s)).status).toBe(400);
     expect((await agentOf(s, "pia")).profile.role).toBe("Writer");
-    expect((await agentOf(s, "echo")).profile).toEqual({ role: "", description: "", instructions: "" });
+    expect((await agentOf(s, "echo")).profile).toEqual({ role: "", description: "", instructions: "", skills: "", startingMemory: "" });
   });
 
   it("refuses PATCH without CSRF or session, with extra fields, or over the limits, and saves nothing", async () => {
@@ -693,7 +698,7 @@ describe("agent profiles over HTTP (spec 02.3)", () => {
     await fetch(`${s3.url}/api/conversations/dm-hr/messages`, { method: "POST", headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, body: JSON.stringify({ text: "hire a writer", clientMessageId: "h1" }) });
     await s3.idle();
     const agents = (await j(await fetch(`${s3.url}/api/agents`, { headers: { cookie } }))).agents;
-    expect(agents.find((a: any) => a.id === "writer").profile).toEqual({ role: "Writer", description: "drafts short, clear product copy", instructions: "" });
+    expect(agents.find((a: any) => a.id === "writer").profile).toEqual({ role: "Writer", description: "drafts short, clear product copy", instructions: "", skills: "", startingMemory: "" });
     expect(agents.some((a: any) => a.id === "bad")).toBe(false);
     expect(agents.find((a: any) => a.id === "hr").profile.role).toBe("");
     // The owner can brief HR itself; only HR has no way to.
