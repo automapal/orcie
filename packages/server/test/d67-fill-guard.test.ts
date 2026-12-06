@@ -49,6 +49,36 @@ describe("D67 rule 2: a filled value never comes back to the agent", () => {
     for (const [n, a] of [["browser_take_screenshot", { filename: "a.png" }], ["browser_snapshot", { filename: "s.md" }], ["browser_network_requests", { filename: "n.txt" }]] as const) expect((await g.before(n, a, page())).allow).toBe(false);
     for (const n of ["browser_click", "browser_snapshot", "browser_network_request", "browser_navigate"]) expect((await g.before(n, {}, page({ loaders: { t1: "L1" } }))).allow).toBe(true);
   });
+  it("QA on b0c64b2: no screenshot while the filled document is open (a 'Show password' click would put it in pixels)", async () => {
+    const g = createFillGuard();
+    expect((await g.before("browser_take_screenshot", {}, page({ loaders: { t1: "L1" } }))).allow).toBe(true); // nothing filled yet
+    g.filled("t1", "L1", "S3cret-PW-123");
+    // fill, click the page's show-password toggle (a safe step), then a screenshot: refused, in any tab
+    expect((await g.before("browser_click", { ref: "e12", element: "Show password" }, page({ loaders: { t1: "L1" } }))).allow).toBe(true);
+    const r = await g.before("browser_take_screenshot", {}, page({ loaders: { t1: "L1", t2: "L7" } }));
+    expect(r).toMatchObject({ allow: false, reason: expect.stringContaining("screenshots are refused") });
+    // a check that fails refuses
+    expect((await g.before("browser_take_screenshot", {}, { loaderOf: async () => { throw new Error("x"); }, urls: async () => [] })).allow).toBe(false);
+    // once that tab has moved on, a screenshot is fine again, and it never counts as a page script
+    expect((await g.before("browser_take_screenshot", {}, page({ loaders: { t1: "L2" }, urls: ["https://shot.example/"] }))).allow).toBe(true);
+    expect(g.scripted("https://shot.example")).toBe(false);
+  });
+  it("QA on b0c64b2: base64 forms, standard and URL-safe, of the value and of account:value (HTTP Basic auth)", () => {
+    const g = createFillGuard();
+    const secret = "S3cr?t>>~pw", account = "ann@example.com";
+    g.filled("t1", "L1", secret, account);
+    const b64 = (x: string) => Buffer.from(x, "utf8").toString("base64");
+    const url = (x: string) => b64(x).replace(/\+/g, "-").replace(/\//g, "_");
+    expect(b64(secret)).toMatch(/[+/]/); // the test value really differs between the two alphabets
+    for (const leak of [b64(secret), url(secret), url(secret).replace(/=+$/, ""), b64(`${account}:${secret}`), url(`${account}:${secret}`).replace(/=+$/, "")]) {
+      const out = g.outLine(JSON.stringify({ result: { content: [{ type: "text", text: `authorization: Basic ${leak}\nf=${leak}` }] } }));
+      expect(out).not.toContain(leak);
+      expect(out).toContain(BLANK);
+    }
+    expect(g.outLine(JSON.stringify({ t: `${account}:${secret}` }))).not.toContain(secret);
+    // a value under 4 characters gets no base64 form (it would blank unrelated text)
+    expect(valueForms("abc")).not.toContain(b64("abc"));
+  });
   it("a browser restart forgets the filled documents and values", async () => {
     const g = createFillGuard();
     g.filled("t1", "L1", "S3cret-PW-123");

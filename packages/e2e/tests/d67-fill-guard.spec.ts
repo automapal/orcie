@@ -8,7 +8,9 @@ import { BLANK, createFillGuard } from "../../browser/src/fillguard.mjs";
 const SECRET = "S3cret-PW-123&x";
 const ORIGIN = "https://login.example";
 const FORM = `<!doctype html><title>Sign in</title><form method="post" action="/session"><label>Email <input type="email" name="u"></label>
-<label>Password <input type="password" name="p"></label><button>Sign in</button></form>`;
+<label>Password <input type="password" name="p"></label>
+<button type="button" onclick="const p=document.querySelector('[name=p]');p.type=p.type==='password'?'text':'password'">Show password</button>
+<button>Sign in</button></form>`;
 
 async function world() {
   // As the sidecar runs it: no back/forward cache.
@@ -72,6 +74,24 @@ test.describe("D67 vault_fill guard in a real Chromium", () => {
     } finally { await w.browser.close(); }
   });
 
+  test("QA on b0c64b2: after a fill, 'Show password' puts it in pixels, so a screenshot is refused while the filled page is open", async () => {
+    const w = await world();
+    try {
+      const g = createFillGuard();
+      const gp = guardPage(w.ctx, w.cdp, w.targetId);
+      await w.page.goto(`${ORIGIN}/`);
+      expect(await fill(g, w.page, w.cdp, w.targetId)).toMatchObject({ ok: true });
+      // the click is a safe step, and the page now shows the password as text
+      expect((await g.before("browser_click", { element: "Show password" }, gp)).allow).toBe(true);
+      await w.page.getByRole("button", { name: "Show password" }).click();
+      expect(await w.page.locator("[name=p]").getAttribute("type")).toBe("text");
+      expect(await g.before("browser_take_screenshot", {}, gp)).toMatchObject({ allow: false, reason: expect.stringContaining("screenshots are refused") });
+      // signed in: a new document, so a screenshot is allowed again
+      await w.page.getByRole("button", { name: "Sign in" }).click();
+      await w.page.waitForURL(`${ORIGIN}/session`);
+      expect((await g.before("browser_take_screenshot", {}, gp)).allow).toBe(true);
+    } finally { await w.browser.close(); }
+  });
   test("rule 1: a listener set by a page script before the fill would catch the password; so a scripted origin is never filled", async () => {
     const w = await world();
     try {
