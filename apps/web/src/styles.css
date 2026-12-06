@@ -627,33 +627,39 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 
 /* L4 colours, after the earlier Orcie: each name keeps one hue; avatars are a soft gradient of it and the sender's name is
    written in it (darker on light, lighter on dark). Hues come from fixed classes (no inline styles). */
-.hue-0 { --h: 0; }
-.hue-1 { --h: 30; }
-.hue-2 { --h: 60; }
-.hue-3 { --h: 90; }
-.hue-4 { --h: 120; }
-.hue-5 { --h: 150; }
-.hue-6 { --h: 180; }
-.hue-7 { --h: 210; }
-.hue-8 { --h: 240; }
-.hue-9 { --h: 270; }
-.hue-10 { --h: 300; }
-.hue-11 { --h: 330; }
-.avatar[class*="hue-"] { background: linear-gradient(135deg, hsl(var(--h) 72% 55%), hsl(calc(var(--h) + 32) 76% 45%)); text-shadow: 0 1px 1px rgba(0,0,0,.18); }
+.hue-0 { --h: 355; --l: 52%; }
+.hue-1 { --h: 22; --l: 50%; }
+.hue-2 { --h: 42; --l: 40%; }
+.hue-3 { --h: 145; --l: 36%; }
+.hue-4 { --h: 175; --l: 35%; }
+.hue-5 { --h: 198; --l: 45%; }
+.hue-6 { --h: 218; --l: 52%; }
+.hue-7 { --h: 240; --l: 52%; }
+.hue-8 { --h: 262; --l: 52%; }
+.hue-9 { --h: 285; --l: 52%; }
+.hue-10 { --h: 312; --l: 52%; }
+.hue-11 { --h: 335; --l: 52%; }
+/* Twelve hand-picked hues (one green, not four): red, orange, amber, green, teal, cyan, blue, indigo, violet, purple,
+   magenta, pink. The gradient turns only 14 degrees so a colour never drifts into its neighbour's. --l per colour keeps white initials at
+   3.5:1 or better at the light end (amber, green and teal are darker than the rest). */
+.avatar[class*="hue-"] { background: linear-gradient(135deg, hsl(var(--h) 68% var(--l, 52%)), hsl(calc(var(--h) + 14) 72% calc(var(--l, 52%) - 10%))); text-shadow: 0 1px 1px rgba(0,0,0,.22); }
+/* Two initials: a little smaller and tighter so they fit the square. */
+.avatar-md.avatar-2 { font-size: 13px; letter-spacing: -0.02em; }
+.avatar-sm.avatar-2 { font-size: 8.5px; letter-spacing: -0.03em; }
 .avatar-md { width: 36px; height: 36px; border-radius: 8px; font-weight: 600; }
 .avatar-sm { border-radius: 5px; }
-.name-hue-0 { --h: 0; }
-.name-hue-1 { --h: 30; }
-.name-hue-2 { --h: 60; }
-.name-hue-3 { --h: 90; }
-.name-hue-4 { --h: 120; }
-.name-hue-5 { --h: 150; }
-.name-hue-6 { --h: 180; }
-.name-hue-7 { --h: 210; }
-.name-hue-8 { --h: 240; }
-.name-hue-9 { --h: 270; }
-.name-hue-10 { --h: 300; }
-.name-hue-11 { --h: 330; }
+.name-hue-0 { --h: 355; }
+.name-hue-1 { --h: 22; }
+.name-hue-2 { --h: 42; }
+.name-hue-3 { --h: 145; }
+.name-hue-4 { --h: 175; }
+.name-hue-5 { --h: 198; }
+.name-hue-6 { --h: 218; }
+.name-hue-7 { --h: 240; }
+.name-hue-8 { --h: 262; }
+.name-hue-9 { --h: 285; }
+.name-hue-10 { --h: 312; }
+.name-hue-11 { --h: 335; }
 .post-author[class*="name-hue-"] { color: hsl(var(--h) 62% 38%); }
 @media (prefers-color-scheme: dark) { .post-author[class*="name-hue-"] { color: hsl(var(--h) 62% 72%); } }
 .post-role { background: none; border: 1px solid var(--line); }

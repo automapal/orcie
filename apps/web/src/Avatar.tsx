@@ -3,10 +3,32 @@ import type { UiStatus } from "./status";
 const HUES = 12;
 // A stable colour per name: each agent keeps the same colour everywhere. Colours come from a fixed
 // set of CSS classes, so nothing sets a style at runtime (the CSP allows no inline styles).
+// FNV-1a with a final mix, so names that differ in one character ("test-agent-2", "test-agent-3")
+// land far apart instead of on neighbouring colours. The classes are a hand-picked set of twelve
+// (styles.css), not even steps around the wheel, which gave three or four greens in a row.
 export function hueOf(name: string): number {
-  let h = 0;
-  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
-  return h % HUES;
+  let h = 0x811c9dc5;
+  for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 0x01000193);
+  h ^= h >>> 16; h = Math.imul(h, 0x45d9f3b); h ^= h >>> 16;
+  return (h >>> 0) % HUES;
+}
+
+/**
+ * Up to two characters: the first letter of the first and last word ("automapal-orcie-lead" -> "AL",
+ * "test-agent-2" -> "T2"); one word: its first letter and its last digit if it ends in one ("open1"
+ * -> "O1"), else its first two letters ("ada" -> "Ad"); a short all-capitals name stays as it is ("HR").
+ */
+export function initialsOf(name: string): string {
+  const n = name.trim();
+  if (n === "") return "?";
+  if (/^[A-Z0-9]{1,2}$/.test(n)) return n;
+  const words = n.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  if (words.length === 0) return [...n][0]!.toUpperCase();
+  const first = [...words[0]!][0]!.toUpperCase();
+  if (words.length > 1) return first + [...words[words.length - 1]!][0]!.toUpperCase();
+  const w = [...words[0]!];
+  const digit = /\p{N}$/u.test(words[0]!) && w.length > 1 ? w[w.length - 1]! : undefined;
+  return first + (digit ?? (w[1] ?? ""));
 }
 
 export function StatusDot({ status }: { status: UiStatus }) {
@@ -14,10 +36,10 @@ export function StatusDot({ status }: { status: UiStatus }) {
 }
 
 export function Avatar({ name, status, size = "md" }: { name: string; status?: UiStatus | undefined; size?: "sm" | "md" }) {
-  const initial = name.trim().charAt(0).toUpperCase() || "?";
+  const initials = initialsOf(name);
   return (
-    <span className={`avatar avatar-${size} hue-${hueOf(name)}`} data-testid="avatar" aria-hidden="true">
-      {initial}
+    <span className={`avatar avatar-${size} hue-${hueOf(name)}${initials.length > 1 ? " avatar-2" : ""}`} data-testid="avatar" aria-hidden="true">
+      {initials}
       {status ? <StatusDot status={status} /> : null}
     </span>
   );
