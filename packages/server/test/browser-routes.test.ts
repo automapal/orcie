@@ -85,7 +85,7 @@ describe("browser routes (B3)", () => {
     const shot = await call("GET", "/api/agents/cy/browser/screenshot");
     expect([shot.status, shot.headers.get("content-type"), shot.headers.get("cache-control")]).toEqual([200, "image/png", "no-store"]);
     expect(Buffer.from(await shot.arrayBuffer()).equals(PNG)).toBe(true);
-    sc.s.up = false;
+    sc.s.up = false; sc.s.container = "missing";
     const d = await call("GET", "/api/agents/cy/browser");
     expect([d.status, (await d.json() as { code: string }).code]).toEqual([503, "browser_down"]);
     expect((await call("GET", "/api/agents/nobody/browser")).status).toBe(404);
@@ -142,7 +142,7 @@ describe("browser routes (B3)", () => {
     expect((await call("POST", "/api/agents/cy/browser/take", {})).status).toBe(200);
     release(); sc.s.gate = undefined;
     const stale = await pending;
-    expect([stale.status, (await stale.json() as { code: string }).code]).toEqual([503, "browser_down"]);
+    expect([stale.status, (await stale.json() as { code: string }).code]).toEqual([503, "browser_busy"]);
     const fresh = sc.s.widths.length;
     expect((await thumb("w=320")).status).toBe(200);
     expect(sc.s.widths.length).toBe(fresh + 1);
@@ -150,7 +150,7 @@ describe("browser routes (B3)", () => {
     const png = await call("GET", "/api/agents/cy/browser/screenshot");
     expect([png.status, png.headers.get("content-type")]).toEqual([200, "image/png"]);
     // The sidecar not answering: 503 browser_down, the same as the PNG route (QA on #126).
-    sc.s.up = false;
+    sc.s.up = false; sc.s.container = "missing";
     const gone = await thumb("w=960&n=9");
     expect([gone.status, (await gone.json() as { code: string }).code]).toEqual([503, "browser_down"]);
     const gonePng = await call("GET", "/api/agents/cy/browser/screenshot");
@@ -246,6 +246,20 @@ describe("browser routes (B3)", () => {
     }
     expect([sc.s.starts, sc.s.removes]).toEqual([starts, removes]);
     expect(sc.s.calls.slice(-2)).toEqual(["state", "state"]); // nothing but the state checks was sent
+  });
+
+  it("the view and screenshot polls answer browser_busy while the container runs, browser_down once it is gone", async () => {
+    const { sc, call } = await boot();
+    await call("POST", "/api/agents", { name: "Cy", providerId: "fake", browser: true });
+    sc.s.up = false; sc.s.container = "running";
+    for (const p of ["/api/agents/cy/browser", "/api/agents/cy/browser/screenshot", "/api/agents/cy/browser/screenshot?w=480"]) {
+      const r = await call("GET", p);
+      expect([p, r.status, (await r.json() as { code: string }).code]).toEqual([p, 503, "browser_busy"]);
+    }
+    sc.s.container = "missing";
+    const g = await call("GET", "/api/agents/cy/browser");
+    expect([g.status, (await g.json() as { code: string }).code]).toEqual([503, "browser_down"]);
+    expect(sc.s.starts).toBe(0); // a poll never starts or removes anything
   });
 
   it("two Restarts at the same moment on a stopped sidecar start it exactly once", async () => {
