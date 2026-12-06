@@ -7,12 +7,21 @@ These apply to every commit to github.com/automapal/orcie, whoever or whatever m
    End the message with `Agent: <your name>` (agents) so we can see who wrote it.
    `tools/check-content.sh` refuses a non-merge commit with no `Agent:` line (an orcie agent's own author name also counts).
 2. **Work on a branch,** then merge `origin/main` into it. Never rebase or force-push a shared branch.
-3. **Full CI before main.** Run `ORCIE_CI_E2E=1 bash tools/local-ci.sh` on the exact commit you push and keep its
-   `local CI passed <sha> (with e2e)` line. A failing test is never "just a timeout": rerun it once alone; if it still
-   fails, fix it or stop and ask. Then `bash tools/check-content.sh origin/main HEAD`.
-4. **Push to main** only if `origin/main` is still an ancestor of your commit; otherwise merge it and run CI again.
-   Exception, a merge with nothing to fix up: if full CI passed on your own last commit, the merge of `origin/main` had no conflicts, and no file the merge brings in is one your branch changed, you may push the merge after the typecheck (`npm run typecheck`) and the unit tests of every package either side touched pass on it. Name the newer main commits and post both lines: the full CI line of your commit and `merge-forward <sha>: typecheck + units of <packages> passed`. Any conflict or shared file means a new full CI.
-   Post the commit and its CI line in the team room.
+3. **Pre-push checks before main** (owner, 2026-12-06: full testing per push was too slow). On your own commit run:
+   `npm run typecheck`; the unit tests of each package you touched plus every package that imports it (a `contract`
+   change counts as all of them); `test:browser` for each touched package that has those tests; and e2e
+   (`ORCIE_CI_E2E=1`) only when `apps/web` or `packages/server` changed. Post `pre-push <sha>: <what ran> passed`.
+   A failing test is never "just a timeout": rerun it once alone; if it still fails, fix it or stop and ask. Flaky
+   tests get fixed when found, not rerun around. Then `bash tools/check-content.sh origin/main HEAD`.
+   Full CI (`bash tools/local-ci.sh`) runs once, on the release commit, in `release-brew.sh`, which refuses to release if it fails.
+   Run tests in your own worktree on your own ports (`ORCIE_PORT` / `ORCIE_EXTERNAL_PORT` / `ORCIE_PEER_PORT`):
+   commander 8096/7871/7873, frontend-dev 8099/7801/7803, backend-dev 8110/7810/7812, qa-security 8120/7820/7822,
+   lead 8130/7830/7832, orcie-backend-dev 8140/7840/7842, orcie-frontend-dev 8150/7850/7852,
+   automapal-orcie-lead 8160/7860/7862.
+4. **Push to main** only if `origin/main` is still an ancestor of your commit; otherwise merge it. If the newer main
+   commits share no file with yours, push the merge (post `merge-forward <sha>: typecheck + units of <packages> passed`).
+   If they share files or the merge had conflicts, rerun the rule 3 checks on the merge.
+   Post the commit and its check line in the team room.
 5. **Release gate.** Changes under `packages/agent`, `packages/browser` or the server's vault code need the Mac hook run
    before a release.
 6. **No secrets and nothing personal** in code, docs, commits or messages: no tokens, passwords, personal names,
