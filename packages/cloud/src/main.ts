@@ -1,0 +1,34 @@
+// Entry point. `node dist/main.js` starts the cloud; `node dist/main.js init-wrapping-key <path>` makes the wrapping key and
+// prints only its public half and id (the owner puts them in the Mac's cloud-root config). Real Google is required: there is no
+// environment switch for a fake.
+import { readFileSync, writeFileSync } from "node:fs";
+import { ConfigError, loadConfig } from "./config.js";
+import { KeyStore } from "./keystore.js";
+import { newWrappingKey } from "./seal.js";
+import { createCloudServer } from "./server.js";
+
+export function initWrappingKey(path: string): { id: string; publicKey: string } {
+  const k = newWrappingKey();
+  writeFileSync(path, k.privatePem, { flag: "wx", mode: 0o600 }); // never replaces an existing key
+  return { id: k.id, publicKey: k.publicRaw };
+}
+
+export function start(env: NodeJS.ProcessEnv): { close(): void } {
+  const cfg = loadConfig(env);
+  const store = new KeyStore({ dbPath: `${cfg.dataDir}/cloud.db`, wrappingPrivatePem: readFileSync(cfg.wrappingKeyPath, "utf8"), root: cfg.root });
+  const { server } = createCloudServer({ store });
+  server.listen(cfg.port, cfg.host);
+  return { close: () => { server.close(); store.close(); } };
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  try {
+    if (process.argv[2] === "init-wrapping-key" && process.argv[3]) {
+      const r = initWrappingKey(process.argv[3]);
+      console.log(`wrapping key id: ${r.id}\nwrapping public key: ${r.publicKey}`);
+    } else start(process.env);
+  } catch (e) {
+    console.error(e instanceof ConfigError ? `orcie-cloud: ${e.message}` : "orcie-cloud: failed to start");
+    process.exit(1);
+  }
+}

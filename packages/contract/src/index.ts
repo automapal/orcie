@@ -58,3 +58,5 @@ export * from "./external.js";
 export * from "./peers.js";
 export * from "./browser.js";
 export * from "./providers.js";
+export * from "./names.js";
+export * from "./seal-vector.js";
