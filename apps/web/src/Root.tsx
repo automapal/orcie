@@ -1,5 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { SignedOutError, type Api } from "./api";
+import { Component, lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
+import { ApiError, SignedOutError, type Api } from "./api";
 import type { AppProps } from "./App";
 import { EnrollScreen, VerifyScreen } from "./TwoFactor";
 import { SignedOut, takeSigninOutcome, WaitingScreen } from "./SignedOut";
@@ -9,12 +9,39 @@ import { SignedOut, takeSigninOutcome, WaitingScreen } from "./SignedOut";
 const App = lazy(() => import("./App").then((m) => ({ default: m.App })));
 const loading = <main className="loading"><p>Loading…</p></main>;
 
+/** The public address allows a limited number of requests a minute; past it everything answers 429 for the rest of the minute.
+ * Said plainly, with a reload, instead of a blank page (PM's find on steven.user…). */
+export function TooBusy({ kind, retryMs = 60_000, onRetry }: { kind: "limit" | "load"; retryMs?: number; onRetry?: () => void }) {
+  useEffect(() => {
+    if (!onRetry || retryMs <= 0) return;
+    const t = setTimeout(onRetry, retryMs);
+    return () => clearTimeout(t);
+  }, [onRetry, retryMs]);
+  return (
+    <main className="signed-out" data-testid={kind === "limit" ? "too-many-requests" : "load-failed"} role="alert">
+      <h1>{kind === "limit" ? "Too many requests" : "Orcie didn't finish loading"}</h1>
+      <p>{kind === "limit"
+        ? "This address has had a lot of requests in the last minute. Wait a minute and reload."
+        : "Part of the page didn't arrive. This can happen when the address has had too many requests in the last minute. Wait a minute and reload."}</p>
+      <p><button type="button" className="so-reload" data-testid="reload-page" onClick={() => window.location.reload()}>Reload</button></p>
+    </main>
+  );
+}
+
+/** A failed load of the app's own code (a 429 or a dropped connection on the chunk) shows TooBusy, not a blank page. */
+class LoadGuard extends Component<{ children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError(): { failed: boolean } { return { failed: true }; }
+  override render() { return this.state.failed ? <TooBusy kind="load" /> : this.props.children; }
+}
+
 type Screen =
   | { kind: "loading" }
   | { kind: "app"; enrolled: boolean; recoveryCodesLeft?: number | undefined; canEnroll?: boolean }
   | { kind: "verify" }
   | { kind: "enroll"; required: boolean }
   | { kind: "waiting" }
+  | { kind: "busy" }
   | { kind: "signedOut" };
 
 /**
@@ -45,8 +72,9 @@ export function Root(props: AppProps) {
       api.twoFactorStatus().then((t) => setScreen((cur) => (cur.kind === "app"
         ? { ...cur, canEnroll: true, ...(cur.enrolled ? { recoveryCodesLeft: t.recoveryCodesLeft } : {}) } : cur))).catch(() => undefined);
     } catch (e) {
-      // Signed out: the sign-in screen, without loading the app. The server down (or another error): the app, which retries.
-      setScreen(e instanceof SignedOutError ? { kind: "signedOut" } : { kind: "app", enrolled: false });
+      // Signed out: the sign-in screen, without loading the app. Over the public address's request limit: say so and look again
+      // in a minute (the app's code would hit the same limit). The server down (or another error): the app, which retries.
+      setScreen(e instanceof SignedOutError ? { kind: "signedOut" } : e instanceof ApiError && e.status === 429 ? { kind: "busy" } : { kind: "app", enrolled: false });
     }
   }, [api]);
 
@@ -59,11 +87,12 @@ export function Root(props: AppProps) {
   switch (screen.kind) {
     case "loading": return loading;
     case "signedOut": return <SignedOut api={api} outcome={outcome} />;
+    case "busy": return <TooBusy kind="limit" onRetry={() => void check()} />;
     case "waiting": return <WaitingScreen onRecheck={() => void check()} onSignOut={() => { api.logout().catch(() => undefined).finally(() => { setGeneration((g) => g + 1); setScreen({ kind: "signedOut" }); }); }} />;
     case "verify": return <VerifyScreen api={api} onPassed={restart} onSignedOut={toSignedOut} />;
     case "enroll": return <EnrollScreen api={api} required={screen.required} onDone={restart} onCancel={() => void check()} onSignedOut={toSignedOut} />;
     case "app":
-      return <Suspense fallback={loading}><App key={generation} {...props} isOwner={owner} signinOutcome={outcome} twoFactor={{ enrolled: screen.enrolled, recoveryCodesLeft: screen.recoveryCodesLeft }}
-        onSetUpTwoFactor={screen.enrolled || !screen.canEnroll ? undefined : () => setScreen({ kind: "enroll", required: false })} onTwoFactorDone={restart} /></Suspense>;
+      return <LoadGuard><Suspense fallback={loading}><App key={generation} {...props} isOwner={owner} signinOutcome={outcome} twoFactor={{ enrolled: screen.enrolled, recoveryCodesLeft: screen.recoveryCodesLeft }}
+        onSetUpTwoFactor={screen.enrolled || !screen.canEnroll ? undefined : () => setScreen({ kind: "enroll", required: false })} onTwoFactorDone={restart} /></Suspense></LoadGuard>;
   }
 }
