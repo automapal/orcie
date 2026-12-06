@@ -104,6 +104,8 @@ test("a long parent message leaves room for the replies and the reply box", asyn
   await expect(box, "the reply box is on screen").toBeInViewport({ ratio: 1 });
   await box.fill(reply);
   await page.getByTestId("thread-composer-send").click();
-  const item = panel.getByTestId("thread-reply").filter({ hasText: reply });
+  // The agent answers a thread reply inside the thread (a9e6899); the echo quotes it, so pick the owner's own reply.
+  const item = panel.locator('[data-testid="thread-reply"].role-owner').filter({ hasText: reply });
   await expect(item, "the reply is on screen").toBeInViewport({ ratio: 1 });
+  await expect(panel.locator('[data-testid="thread-reply"].role-agent').filter({ hasText: reply }), "the agent's answer lands in the same thread").toBeVisible();
 });
