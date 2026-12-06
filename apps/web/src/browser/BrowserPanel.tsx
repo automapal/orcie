@@ -67,10 +67,17 @@ function errorText(e: unknown, name: string): string {
   if (e instanceof ApiError) {
     if (e.code === "browser_off") return `${name}'s browser is off. Turn it on in ${name}'s profile.`;
     if (e.code === "browser_down") return `${name}'s browser isn't answering. Try again, or restart it.`;
+    if (e.code === "browser_busy") return `${name}'s browser is running but isn't answering. It's left alone; this panel tries again by itself.`;
     if (e.code === "not_holding") return "Take control first.";
     if (e.code === "2fa_required") return "Turn on two-step sign-in to control the browser.";
   }
   return "That didn't work. Try again.";
+}
+
+/** Which down head a refusal shows, if any: from the view poll, Take or Restart. */
+function downOf(e: unknown): "off" | "down" | "busy" | undefined {
+  if (!(e instanceof ApiError)) return undefined;
+  return e.code === "browser_off" ? "off" : e.code === "browser_down" ? "down" : e.code === "browser_busy" ? "busy" : undefined;
 }
 
 /** How often a panel whose browser is down tries again. */
@@ -91,7 +98,8 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
   const [ended, setEnded] = useState(false);
   const [spot, setSpot] = useState<PipSpot | undefined>(lastSpot);
   // The browser isn't there (off, or its container is gone): say so in the head instead of "Connecting" forever (commander, 2026-12-06).
-  const [down, setDown] = useState<"off" | "down" | undefined>();
+  // busy: the container runs but the browser doesn't answer; it's never restarted from here (backend 285d0f5).
+  const [down, setDown] = useState<"off" | "down" | "busy" | undefined>();
   const [check, setCheck] = useState(0); // bump to fetch the view again
   const box = useRef<HTMLElement>(null);
   const drag = useRef<{ id: number; x: number; y: number; from: PipSpot; w?: number } | undefined>(undefined);
@@ -116,7 +124,7 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
       setDown(undefined); setError(undefined);
     }).catch((e) => {
       if (!alive) return;
-      if (e instanceof ApiError && (e.code === "browser_down" || e.code === "browser_off")) setDown(e.code === "browser_off" ? "off" : "down");
+      const d = downOf(e); if (d) setDown(d);
       fail(e);
     });
     return () => { alive = false; };
@@ -145,7 +153,7 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
   // Down with no screenshot poll running (the live view never fell back to screenshots): ask for the view again at the
   // slow pace, so a browser restarted from elsewhere is noticed without a reload (QA on de07d32).
   useEffect(() => {
-    if (down !== "down" || shots) return;
+    if ((down !== "down" && down !== "busy") || shots) return;
     const t = setInterval(() => setCheck((n) => n + 1), DOWN_RETRY_MS);
     return () => clearInterval(t);
   }, [down, shots]);
@@ -159,13 +167,14 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
   }, [idle, quietMs]);
   useEffect(() => { if (state?.active) setEnded(false); }, [state?.active, state?.session]);
 
-  const act = async (fn: () => Promise<BrowserView | void>, after?: () => void) => {
+  // `marksDown`: only Take and Restart turn a refusal into the down head; a failed hand-back or typing keeps "You have control".
+  const act = async (fn: () => Promise<BrowserView | void>, after?: () => void, marksDown = false) => {
     setBusy(true); setError(undefined);
     try { const v = await fn(); if (v) setView(v); after?.(); }
-    catch (e) { fail(e); }
+    catch (e) { const d = marksDown ? downOf(e) : undefined; if (d) setDown(d); fail(e); }
     finally { setBusy(false); }
   };
-  const take = () => act(() => api.browserTake(agentId));
+  const take = () => act(() => api.browserTake(agentId), undefined, true);
   const release = (e?: FormEvent) => {
     e?.preventDefault();
     handle.current?.setHolding(false); // key-ups first, then no more input, before the hand-back reaches the server
@@ -174,7 +183,7 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
       catch (err) { handle.current?.setHolding(owner); throw err; } // still holding: let input through again (QA on #64)
     }, () => setNote(""));
   };
-  const restart = () => act(() => api.browserRestart(agentId), () => { setConfirmRestart(false); setDown(undefined); setTimeout(() => setAttempt((n) => n + 1), 2_500); });
+  const restart = () => act(() => api.browserRestart(agentId), () => { setConfirmRestart(false); setDown(undefined); setTimeout(() => setAttempt((n) => n + 1), 2_500); }, true);
   const type = (e: FormEvent) => {
     e.preventDefault();
     if (!text) return;
@@ -244,7 +253,7 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
 
   const page = [state?.title, state?.host].filter(Boolean).join(" · ");
   // Without two-step sign-in the view never connects: say what's wrong instead of "Connecting" (commander on #116).
-  const holderText = !twoFactorOk ? "Needs two-step sign-in" : down === "off" ? "Browser is off" : down ? "Browser not running" : !state ? "Connecting" : owner ? "You have control" : state.helpPending ? `${agentName} needs your help` : `${agentName} has control`;
+  const holderText = !twoFactorOk ? "Needs two-step sign-in" : down === "off" ? "Browser is off" : down === "busy" ? "Browser isn't answering" : down ? "Browser not running" : !state ? "Connecting" : owner ? "You have control" : state.helpPending ? `${agentName} needs your help` : `${agentName} has control`;
   const mode = !twoFactorOk || down ? "Off" : live.kind === "live" ? "Live" : live.kind === "shots" ? "Screenshots" : live.kind === "replaced" ? "Paused" : "Connecting";
 
   if (ended) {
