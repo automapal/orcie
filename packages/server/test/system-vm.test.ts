@@ -1,0 +1,166 @@
+// D75/D79: Settings -> Docker VM. The server reads and resizes Orcie's own Colima profile ("orcie") only. A stand-in VmEngine
+// records every resize; the real adapter's commands are checked against a fake exec (argv only, profile "orcie" only).
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { maxVmSize, recommendedVmSize, type SessionBody, type VmRuntime, type VmSize, type VmStatus } from "@orcie/contract";
+import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { openColimaVm, type Exec, type VmEngine } from "../src/adapters/colima-vm.js";
+import { ownerSession } from "./browser-auth.js";
+
+const HOST = { cpus: 10, memoryMb: 16 * 1024 };
+interface Fake extends VmEngine { rt: VmRuntime; size: VmSize; resized: VmSize[]; release?: () => void; fail?: boolean; names: string[] }
+function fakeVm(o: Partial<Pick<Fake, "rt" | "size" | "names">> = {}): Fake {
+  const f: Fake = {
+    rt: o.rt ?? "colima", size: o.size ?? { cpus: 4, memGiB: 8, diskGiB: 60 }, resized: [], names: o.names ?? [],
+    runtime: async () => f.rt,
+    read: async () => ({ size: f.size, memUsedGiB: 3, diskUsedGiB: 20 }),
+    resize: (size) => new Promise((res) => { f.resized.push(size); f.release = () => { if (!f.fail) f.size = size; res(f.fail ? { ok: false, reason: "Orcie's engine didn't start again at the new size" } : { ok: true }); }; }),
+    containers: async () => f.names,
+  };
+  return f;
+}
+
+let srv: RunningServer | undefined; let dir: string;
+afterEach(async () => { await srv?.stop(); srv = undefined; rmSync(dir, { recursive: true, force: true }); });
+async function start(vm?: VmEngine) {
+  dir = mkdtempSync(join(tmpdir(), "vm-"));
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, hostResources: HOST, workspaceId: "main", ...(vm ? { vm } : {}) });
+  return srv;
+}
+type Who = { cookie: string; csrf: string };
+const call = (method: string, path: string, who: Who | null, body?: unknown, csrf = true) => fetch(`${srv!.url}${path}`, {
+  method, headers: { "content-type": "application/json", ...(who ? { cookie: who.cookie } : {}), ...(who && csrf ? { "x-csrf-token": who.csrf } : {}) },
+  ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+});
+const features = async (who: Who) => ((await (await call("GET", "/api/session", who)).json()) as SessionBody).features;
+const status = async (who: Who) => (await (await call("GET", "/api/system/vm", who)).json()) as VmStatus;
+const until = async (f: () => Promise<boolean>) => { for (let i = 0; i < 200; i++) { if (await f()) return; await new Promise((r) => setTimeout(r, 10)); } throw new Error("never"); };
+const host = { cpus: 10, memGiB: 16 };
+
+describe("GET /api/system/vm and features.vm (D79: the runtime setup chose)", () => {
+  it("Orcie's Colima profile: features.vm on; defaults and recommendedMax from the shared functions; detail only after two-step", async () => {
+    const vm = fakeVm({ names: ["automapal-orcie-main-hr", "automapal-orcie-acceptance-hr", "automapal-orcie-acceptance-x", "postgres"] });
+    const s = await start(vm);
+    const plain = await ownerSession(s.url, dir, false);
+    expect((await features(plain))?.vm).toBe(true);
+    const p = await status(plain);
+    expect(p).toMatchObject({ runtime: "colima", state: "ok", diskFreeGiB: 40, warnings: [] });
+    expect(p.detail).toBeUndefined();
+    const full = await ownerSession(s.url, dir, true);
+    const d = (await status(full)).detail!;
+    expect(d.defaults).toEqual(recommendedVmSize(host));
+    expect(d.recommendedMax).toEqual(maxVmSize(host));
+    expect(d.host).toEqual(host);
+    expect(d.vm).toEqual({ cpus: 4, memGiB: 8, diskGiB: 60, memUsedGiB: 3, diskUsedGiB: 20 });
+    // This Orcie's own containers are not listed; another stack is, by workspace, and any other container by name.
+    expect(d.alsoStops).toEqual([{ kind: "orcie-stack", name: "acceptance", count: 2 }, { kind: "container", name: "postgres" }]);
+  });
+  it("Docker Desktop or OrbStack: features.vm off, no detail, and a resize is not_resizable before anything runs", async () => {
+    const vm = fakeVm({ rt: "docker-desktop" });
+    const s = await start(vm);
+    const full = await ownerSession(s.url, dir, true);
+    expect((await features(full))?.vm).toBe(false);
+    const st = await status(full);
+    expect(st.runtime).toBe("docker-desktop");
+    expect(st.detail).toBeUndefined();
+    const r = await call("PUT", "/api/system/vm", full, { cpus: 2, memGiB: 4, diskGiB: 60, confirm: true });
+    expect(r.status).toBe(409);
+    expect(((await r.json()) as { code: string }).code).toBe("not_resizable");
+    expect(vm.resized).toEqual([]);
+  });
+  it("no engine wired (Linux, tests): features.vm off", async () => {
+    const s = await start();
+    expect((await features(await ownerSession(s.url, dir, false)))?.vm).toBe(false);
+  });
+  it("signed out: 401", async () => {
+    await start(fakeVm());
+    expect((await call("GET", "/api/system/vm", null)).status).toBe(401);
+  });
+});
+
+describe("PUT /api/system/vm (owner, two-step sign-in, CSRF; restarts only the orcie profile)", () => {
+  const ok = { cpus: 6, memGiB: 10, diskGiB: 80, confirm: true };
+  it("without two-step sign-in: 403 2fa_required, and nothing runs", async () => {
+    const vm = fakeVm(); const s = await start(vm);
+    const r = await call("PUT", "/api/system/vm", await ownerSession(s.url, dir, false), ok);
+    expect(r.status).toBe(403);
+    expect(((await r.json()) as { code: string }).code).toBe("2fa_required");
+    expect(vm.resized).toEqual([]);
+  });
+  it("without the CSRF token: 403, and nothing runs", async () => {
+    const vm = fakeVm(); const s = await start(vm);
+    expect((await call("PUT", "/api/system/vm", await ownerSession(s.url, dir, true), ok, false)).status).toBe(403);
+    expect(vm.resized).toEqual([]);
+  });
+  it("each refusal before anything runs: confirm, sizes, a smaller disk, the same size", async () => {
+    const vm = fakeVm(); const s = await start(vm);
+    const full = await ownerSession(s.url, dir, true);
+    const code = async (body: unknown) => { const r = await call("PUT", "/api/system/vm", full, body); return [r.status, ((await r.json()) as { code: string }).code]; };
+    expect(await code({ ...ok, confirm: undefined })).toEqual([400, "confirm_needed"]);
+    expect(await code({ ...ok, cpus: 9 })).toEqual([400, "bad_size"]); // max leaves 2 of 10
+    expect(await code({ ...ok, memGiB: 13 })).toEqual([400, "bad_size"]); // max leaves a quarter of 16
+    expect(await code({ ...ok, cpus: 2.5 })).toEqual([400, "bad_size"]);
+    expect(await code({ ...ok, cpus: "4" })).toEqual([400, "bad_size"]);
+    expect(await code({ ...ok, diskGiB: 40 })).toEqual([400, "disk_shrink"]);
+    expect(await code({ cpus: 4, memGiB: 8, diskGiB: 60, confirm: true })).toEqual([400, "no_change"]);
+    expect(vm.resized).toEqual([]);
+  });
+  it("a resize: 202, restarting until it ends, busy meanwhile, then ok at the new size; audited", async () => {
+    const vm = fakeVm({ names: ["other-thing"] }); const s = await start(vm);
+    const full = await ownerSession(s.url, dir, true);
+    const r = await call("PUT", "/api/system/vm", full, ok);
+    expect(r.status).toBe(202);
+    expect(((await r.json()) as { alsoStops: unknown }).alsoStops).toEqual([{ kind: "container", name: "other-thing" }]);
+    expect(vm.resized).toEqual([{ cpus: 6, memGiB: 10, diskGiB: 80 }]);
+    expect((await status(full)).state).toBe("restarting");
+    const again = await call("PUT", "/api/system/vm", full, { ...ok, cpus: 5 });
+    expect([again.status, ((await again.json()) as { code: string }).code]).toEqual([409, "busy"]);
+    vm.release!();
+    await until(async () => (await status(full)).state === "ok");
+    expect((await status(full)).detail!.vm).toMatchObject({ cpus: 6, memGiB: 10, diskGiB: 80 });
+    const audit = JSON.stringify(await (await call("GET", "/api/audit", full)).json());
+    expect(audit).toContain("vm.resize_started");
+    expect(audit).toContain("vm.resized");
+  });
+  it("a failed restart ends failed with a reason; it never stays restarting", async () => {
+    const vm = fakeVm(); vm.fail = true; const s = await start(vm);
+    const full = await ownerSession(s.url, dir, true);
+    expect((await call("PUT", "/api/system/vm", full, ok)).status).toBe(202);
+    vm.release!();
+    await until(async () => (await status(full)).state === "failed");
+    expect((await status(full)).reason).toMatch(/didn't start again/);
+  });
+});
+
+describe("the Colima adapter: Orcie's own profile only", () => {
+  const GiB = 1024 ** 3;
+  const run = (answers: Record<string, { code: number; stdout: string }>) => {
+    const ran: string[][] = [];
+    const exec: Exec = async (bin, args) => { ran.push([bin, ...args]); return answers[args.slice(0, 2).join(" ")] ?? answers[args[0]!] ?? { code: 0, stdout: "" }; };
+    return { ran, exec };
+  };
+  const list = { code: 0, stdout: [JSON.stringify({ name: "default", status: "Running", cpus: 2, memory: 2 * GiB, disk: 100 * GiB }), JSON.stringify({ name: "orcie", status: "Running", cpus: 4, memory: 8 * GiB, disk: 60 * GiB })].join("\n") };
+  const exists = (p: string) => p.startsWith("/opt/homebrew/bin/");
+  it("colima only when Docker's context is colima-orcie; Colima's default profile is Docker Desktop's case for us", async () => {
+    expect(await openColimaVm({ platform: "darwin", exists, exec: run({ "context show": { code: 0, stdout: "colima-orcie\n" }, "list --json": list }).exec }).runtime()).toBe("colima");
+    expect(await openColimaVm({ platform: "darwin", exists, exec: run({ "context show": { code: 0, stdout: "colima\n" }, "list --json": list }).exec }).runtime()).toBe("docker-desktop");
+    expect(await openColimaVm({ platform: "darwin", exists, exec: run({ "context show": { code: 0, stdout: "desktop-linux\n" } }).exec }).runtime()).toBe("docker-desktop");
+    expect(await openColimaVm({ platform: "linux", exists, exec: run({}).exec }).runtime()).toBe("linux");
+  });
+  it("reads the orcie profile, not default; use comes from inside the VM", async () => {
+    const { exec } = run({ "list --json": list, ssh: { code: 0, stdout: "" } });
+    const ex: Exec = async (b, a) => a[0] === "ssh" ? (a.includes("meminfo") || a.includes("/proc/meminfo") ? { code: 0, stdout: "MemTotal:  8000000 kB\nMemAvailable: 5000000 kB\n" } : { code: 0, stdout: "Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/vdb1 62000000 20971520 41000000 34% /var/lib/docker\n" }) : exec(b, a, 0);
+    expect(await openColimaVm({ platform: "darwin", exists, exec: ex }).read()).toEqual({ size: { cpus: 4, memGiB: 8, diskGiB: 60 }, memUsedGiB: 2.9, diskUsedGiB: 20 });
+  });
+  it("a resize stops and starts profile orcie with argv only, never default", async () => {
+    const { ran, exec } = run({});
+    expect(await openColimaVm({ platform: "darwin", exists, exec }).resize({ cpus: 6, memGiB: 10, diskGiB: 80 })).toEqual({ ok: true });
+    expect(ran).toEqual([["/opt/homebrew/bin/colima", "stop", "orcie"], ["/opt/homebrew/bin/colima", "start", "orcie", "--cpu", "6", "--memory", "10", "--disk", "80"]]);
+  });
+  it("a failed start is a failure with a plain reason", async () => {
+    const { exec } = run({ "start orcie": { code: 1, stdout: "" } });
+    expect(await openColimaVm({ platform: "darwin", exists, exec }).resize({ cpus: 6, memGiB: 10, diskGiB: 80 })).toMatchObject({ ok: false });
+  });
+});

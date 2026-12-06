@@ -9,9 +9,10 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { keepAlive } from "./keep-alive.js";
 import { isHashedAsset, pickEncoding, precompressed, staticCacheControl } from "./static-files.js";
 import { createHash, createPrivateKey, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import type { AddressInfo } from "node:net";
+import { maxVmSize, recommendedVmSize, VM_LOW_DISK_GIB, type VmAlsoStops, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
 import { AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
@@ -86,6 +87,7 @@ import { openSqliteActivity } from "../sqlite-activity.js";
 import { openSqliteDelivery } from "../sqlite-delivery.js";
 import { openSqliteMemory } from "../sqlite-memory.js";
 import type { AgentContainers } from "../../domain/agent-containers.js";
+import type { VmEngine } from "../colima-vm.js";
 import type { AgentRow, AiProvider, Clock, CredentialStore, ProviderRegistry, Store } from "../../ports.js";
 
 /** One provider's web sign-in (P1): save a key (checked with the provider first), delete it, and the stored kind. */
@@ -160,6 +162,8 @@ export interface ServerOptions {
   readonly googleIdp?: IdentityProvider;
   /** C0 (D40): sign-in through the Automapal cloud. Off until the release pins the cloud's root key; test login runs it in process. */
   readonly cloudSignIn?: CloudSignIn;
+  /** D75/D79: Orcie's own Colima profile, read and resized by GET/PUT /api/system/vm. Unset: no VM screen (features.vm off). */
+  readonly vm?: VmEngine;
   /** Providers by id. Defaults to the fake provider only. */
   readonly providers?: ProviderRegistry;
   /** Tests only (with testLogin): replies the built-in fake provider gives first, set before start-up's retries run (G4). */
@@ -265,7 +269,7 @@ const hostCount = (raw: readonly string[]) => { let n = 0; for (let i = 0; i < r
  * external agents, which are set up from the owner's own computer.
  */
 const PUBLIC_ACCESS = new Set(["health", "public", "session", "viewer", "member", "owner"]);
-const PUBLIC_DENY = ["/api/peers", "/api/external", "/api/2fa/enroll", "/api/2fa/confirm", "/api/2fa/reset", "/api/local-signin", "/api/fleet", "/api/test", "/api/status"];
+const PUBLIC_DENY = ["/api/system/vm", "/api/peers", "/api/external", "/api/2fa/enroll", "/api/2fa/confirm", "/api/2fa/reset", "/api/local-signin", "/api/fleet", "/api/test", "/api/status"];
 const publicRouteAllowed = (p: RoutePolicy) => PUBLIC_ACCESS.has(p.access) && !PUBLIC_DENY.some((d) => p.pattern === d || p.pattern.startsWith(`${d}/`));
 const MAX_PENDING_LINKS = 20;
 /** 0.0.102: for this long after a name is approved, a tunnel refused with name_unknown is retried every C1_FRESH_RETRY_MS. */
@@ -880,6 +884,31 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (was === "owner" && holder !== "owner") for (const v of liveViews.values()) if (v.agentId === agentId) v.releaseKeys();
   };
   const browserTwoFactorOk = (s: { passed?: boolean } | undefined) => !!s && s.passed === true && twofa.enrolled();
+  // D75/D79: the VM. Which engine Docker uses is asked at most every 30 s (it shows in every GET /api/session).
+  let vmRuntimeAt = 0, vmRuntimeLast: VmRuntime = process.platform === "linux" ? "linux" : "docker-desktop";
+  const vmRuntime = async (): Promise<VmRuntime> => {
+    if (!opts.vm) return process.platform === "linux" ? "linux" : "docker-desktop";
+    if (clock.now().getTime() - vmRuntimeAt > 30_000) { vmRuntimeLast = await opts.vm.runtime().catch(() => vmRuntimeLast); vmRuntimeAt = clock.now().getTime(); }
+    return vmRuntimeLast;
+  };
+  let vmState: { state: VmState; reason?: string } = { state: "ok" };
+  const vmHost = () => ({ cpus: hostSize.cpus, memGiB: Math.floor(hostSize.memoryMb / 1024) });
+  const vmAgentsCeiling = () => {
+    const mine = store.agents().filter((a) => a.providerId !== EXTERNAL_PROVIDER);
+    return { cpus: Math.round(mine.reduce((n, a) => n + a.cpus, 0) * 10) / 10, memGiB: Math.round(mine.reduce((n, a) => n + a.memoryMb, 0) / 1024 * 10) / 10 };
+  };
+  /** Besides this Orcie's own containers: other Orcie stacks (by workspace) and any other container, by name. */
+  const vmAlsoStops = async (): Promise<VmAlsoStops[]> => {
+    const own = `automapal-orcie-${workspaceId}-`.toLowerCase();
+    const stacks = new Map<string, number>(), others: VmAlsoStops[] = [];
+    for (const n of await opts.vm!.containers().catch(() => [] as readonly string[])) {
+      if (n.toLowerCase().startsWith(own)) continue;
+      const m = /^automapal-orcie-([a-z0-9_]+)-/i.exec(n);
+      if (m) stacks.set(m[1]!, (stacks.get(m[1]!) ?? 0) + 1); else others.push({ kind: "container", name: n });
+    }
+    return [...[...stacks].map(([name, count]): VmAlsoStops => ({ kind: "orcie-stack", name, count })), ...others];
+  };
+  const hostDiskFreeGiB = () => { try { const f = statfsSync(opts.dataDir); return Math.floor((f.bavail * f.bsize) / 1024 ** 3); } catch { return 0; } };
   const BROWSER_2FA = { error: "turn on two-step sign-in to control the browser", code: "2fa_required" } as const;
   const VAULT_2FA = { error: "turn on two-step sign-in to add or share passwords", code: "2fa_required" } as const;
   const noteBrowserState = (agentId: string, st: BrowserState & { running: boolean }) => {
@@ -1729,6 +1758,59 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const code = testCloud.authorize({ instanceId: cloud.instanceId()!, purpose: flow.kind, nonce: flow.nonce, sub, email, ...(url.searchParams.get("name") ? { name: url.searchParams.get("name")! } : {}), over });
           return send(res, 200, { callback: `/api/auth/cloud/callback?${new URLSearchParams({ code, state })}` });
         }
+        case "GET /api/system/vm": {
+          req.resume();
+          const runtime = await vmRuntime();
+          const r = runtime === "colima" ? await opts.vm!.read().catch(() => undefined) : undefined;
+          // Not Orcie's own profile: nothing to read or resize here; the free space is the machine's.
+          if (!r) return send(res, 200, { runtime, state: vmState.state, ...(vmState.reason ? { reason: vmState.reason } : {}), warnings: [], diskFreeGiB: hostDiskFreeGiB() } satisfies VmStatus);
+          const diskFreeGiB = r.diskUsedGiB !== undefined ? Math.max(0, Math.round((r.size.diskGiB - r.diskUsedGiB) * 10) / 10) : r.size.diskGiB;
+          const ceiling = vmAgentsCeiling();
+          const warnings: VmWarning[] = [];
+          if (diskFreeGiB < VM_LOW_DISK_GIB) warnings.push("low_disk");
+          if (r.memUsedGiB !== undefined && r.memUsedGiB >= 0.9 * r.size.memGiB) warnings.push("mem_near_vm");
+          if (ceiling.memGiB > r.size.memGiB) warnings.push("overcommit");
+          const body: VmStatus = {
+            runtime, state: vmState.state, ...(vmState.reason ? { reason: vmState.reason } : {}), warnings, diskFreeGiB,
+            // The sizes and the Mac's hardware only after two-step sign-in; the warnings and free disk go to any owner session.
+            ...(browserTwoFactorOk(session) ? { detail: {
+              host: vmHost(),
+              vm: { ...r.size, memUsedGiB: r.memUsedGiB ?? 0, diskUsedGiB: r.diskUsedGiB ?? 0 },
+              defaults: recommendedVmSize(vmHost()), recommendedMax: maxVmSize(vmHost()),
+              agentsCeiling: ceiling, alsoStops: await vmAlsoStops(),
+            } } : {}),
+          };
+          return send(res, 200, body);
+        }
+        case "PUT /api/system/vm": {
+          // Restarts the VM every agent runs in: the owner with two-step sign-in set up and passed (CSRF is checked above).
+          if (!browserTwoFactorOk(session)) { req.resume(); return send(res, 403, { error: "turn on two-step sign-in in Settings before resizing the VM", code: "2fa_required" }); }
+          const j = await readJson(req);
+          if (!j.ok) return send(res, j.status, { error: "bad_request" });
+          const b = (typeof j.value === "object" && j.value !== null ? j.value : {}) as Record<string, unknown>;
+          if (b["confirm"] !== true) return send(res, 400, { error: "confirm the restart first", code: "confirm_needed" });
+          const max = maxVmSize(vmHost());
+          const whole = (v: unknown, hi: number): v is number => typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= hi;
+          if (!whole(b["cpus"], max.cpus) || !whole(b["memGiB"], max.memGiB) || !whole(b["diskGiB"], max.diskGiB)) return send(res, 400, { error: "that size isn't possible on this Mac", code: "bad_size" });
+          const want: VmSize = { cpus: b["cpus"], memGiB: b["memGiB"], diskGiB: b["diskGiB"] };
+          if (await vmRuntime() !== "colima") return send(res, 409, { error: "only Orcie's own engine can be resized here", code: "not_resizable" });
+          if (vmState.state === "restarting") return send(res, 409, { error: "a resize is already running", code: "busy" });
+          const now = await opts.vm!.read().catch(() => undefined);
+          if (!now) return send(res, 409, { error: "Orcie's engine can't be read right now", code: "not_resizable" });
+          if (want.diskGiB < now.size.diskGiB) return send(res, 400, { error: "the disk can only grow", code: "disk_shrink" });
+          if (want.cpus === now.size.cpus && want.memGiB === now.size.memGiB && want.diskGiB === now.size.diskGiB) return send(res, 400, { error: "the VM already has that size", code: "no_change" });
+          const alsoStops = await vmAlsoStops();
+          vmState = { state: "restarting" };
+          const from = `${now.size.cpus} CPUs, ${now.size.memGiB} GB, ${now.size.diskGiB} GB disk`, to = `${want.cpus} CPUs, ${want.memGiB} GB, ${want.diskGiB} GB disk`;
+          audit.record({ kind: "vm.resize_started", detail: `${from} -> ${to} (owner)` }, clock.now());
+          const job = opts.vm!.resize(want).catch(() => ({ ok: false as const, reason: "the restart failed" })).then((out) => {
+            vmState = out.ok ? { state: "ok" } : { state: "failed", reason: out.reason };
+            vmRuntimeAt = 0;
+            audit.record({ kind: out.ok ? "vm.resized" : "vm.resize_failed", detail: out.ok ? `${from} -> ${to}` : `${from} -> ${to}: ${out.reason}` }, clock.now());
+          });
+          pending.add(job); void job.finally(() => pending.delete(job));
+          return send(res, 202, { restartAt: clock.now().toISOString(), alsoStops } satisfies VmResizeAccepted);
+        }
         case "GET /api/session": {
           const me = session!.person;
           const isOwner = me.role === "owner";
@@ -1738,7 +1820,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             secondFactorPassed: !isOwner || session!.passed || !required, secondFactorRequired: required, secondFactorEnrolled: isOwner && twofa.enrolled(),
             personState: me.state,
             // Route groups served here. The page calls one only when its flag is on (no 501s at start-up).
-            features: { requests: true, files: true, browser: browserAvailable && !!opts.containers, vault: VAULT_ENABLED }, // the same pair the browser routes check
+            features: { requests: true, files: true, browser: browserAvailable && !!opts.containers, vault: VAULT_ENABLED, vm: isOwner && await vmRuntime() === "colima" }, // the same pair the browser routes check
             // The page asks for a lighter live browser stream here (bundle ruling, 2026-12-06).
             publicAddress: isPub(req),
           };

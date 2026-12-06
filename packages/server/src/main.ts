@@ -12,6 +12,7 @@ import { createAgentContainers } from "./domain/agent-containers.js";
 import { createProviderRegistry } from "./domain/provider-registry.js";
 import { startServer, type ProviderKeys } from "./adapters/http/server.js";
 import { HIRE_CAPS } from "./domain/hiring.js";
+import { openColimaVm } from "./adapters/colima-vm.js";
 
 const env = process.env;
 // A packaged release (RELEASE at the package root, written by scripts/package-release.sh) never runs with a test switch: test
@@ -126,6 +127,8 @@ const server = await startServer({
   workspaceId,
   dataDir,
   ...(real ?? {}),
+  // D75/D79: Settings -> Docker VM reads and resizes Orcie's own Colima profile; on a Mac with agents in Docker only.
+  ...(real && process.platform === "darwin" ? { vm: openColimaVm() } : {}),
   ...(testOpenAI || testClaude ? {
     testProviders: [...(testClaude ? [testClaude.provider] : []), ...(testOpenAI ? [testOpenAI.provider] : [])],
     providerKeys: { ...(testClaude ? { claude: testClaude.keys } : {}), ...(testOpenAI ? { openai: testOpenAI.keys } : {}) },

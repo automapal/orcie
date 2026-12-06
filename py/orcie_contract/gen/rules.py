@@ -579,6 +579,9 @@ RULES = {
     },
     "vault": {
       "kind": "bool"
+    },
+    "vm": {
+      "kind": "bool"
     }
   },
   "orcie.v1.TooManyAttempts": {

@@ -181,6 +181,9 @@ describe("signing in on the public address", () => {
     // Peer pairing and external agents are set up from the owner's own computer only.
     expect((await pub("GET", "/api/peers", [["Cookie", full.cookie]])).status).toBe(404);
     expect((await pub("GET", "/api/external", [["Cookie", full.cookie]])).status).toBe(404);
+    // D79: the VM is read and resized from the owner's own computer only (QA: a resize restarts every agent).
+    expect((await pub("GET", "/api/system/vm", [["Cookie", full.cookie]])).status).toBe(404);
+    expect((await pub("PUT", "/api/system/vm", [["Cookie", full.cookie], ["Origin", ORIGIN], ["x-csrf-token", full.csrf], ["content-type", "application/json"]], JSON.stringify({ cpus: 2, memGiB: 4, diskGiB: 60, confirm: true }))).status).toBe(404);
   });
   it("publicAddress comes from the listener the request came in on; a local request can't claim it with Host or X-Forwarded-*", async () => {
     await start();

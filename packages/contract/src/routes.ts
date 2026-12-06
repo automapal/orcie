@@ -30,6 +30,9 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/auth/google/start", access: "public" },
   { method: "GET", pattern: "/api/auth/google/callback", access: "public" },
   { method: "GET", pattern: "/api/auth/cloud/callback", access: "public" },
+  /** D75/D79: Orcie's own Colima VM (system-vm.ts). Owner; PUT needs two-step sign-in. Never on the public address (PUBLIC_DENY). */
+  { method: "GET", pattern: "/api/system/vm", access: "owner" },
+  { method: "PUT", pattern: "/api/system/vm", access: "owner" },
   { method: "GET", pattern: "/api/cloud", access: "owner" },
   { method: "POST", pattern: "/api/cloud/register", access: "owner" },
   /** C1: claim or change this instance's name ({name}.user.orcie.automapal.com); the owner approves it at the cloud. Owner, 2FA. */
