@@ -98,7 +98,10 @@ export const ALLOWED_TOOLS: readonly string[] = [
   "mcp__orcie__ask_owner", "mcp__orcie__check_request", "mcp__orcie__use_approval",
   // HR only: the server refuses them for any other agent and outside an owner-only turn (spec 02.3).
   "mcp__orcie__hire_agent", "mcp__orcie__create_room",
+  // The vault (spec 07.2, D37): refused by the server until VAULT_ENABLED, in a tainted turn, and for an entry not granted.
+  "mcp__orcie__vault_list", "mcp__orcie__vault_get",
 ];
+export const VAULT_TOOL_NAMES: readonly string[] = ["mcp__orcie__vault_list", "mcp__orcie__vault_get"];
 
 /** The CLI's web tools, added to the allowlist only for an agent whose profile has web on (agent-browser B1). */
 export const WEB_TOOLS: readonly string[] = ["WebSearch", "WebFetch"];

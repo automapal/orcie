@@ -129,7 +129,7 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         signal: abort.signal,
-        body: JSON.stringify({ prompt: input.prompt, model: input.model, ...(input.sessionRef ? { sessionId: input.sessionRef.value } : {}), ...(input.system ? { system: input.system } : {}), web: input.web === true, browser: input.browser === true }),
+        body: JSON.stringify({ prompt: input.prompt, model: input.model, ...(input.sessionRef ? { sessionId: input.sessionRef.value } : {}), ...(input.system ? { system: input.system } : {}), web: input.web === true, browser: input.browser === true, serverDecides: true }),
       });
       if (!r.ok || !r.body) throw new Error(`agent service answered ${r.status}`);
       let sessionValue = input.sessionRef?.value;
@@ -158,6 +158,13 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
         if (!input.onToolCall) { void answer(id, { ok: false, error: "tools are not available" }); return; }
         input.onToolCall(name, args).then((result) => answer(id, { ok: true, result }), (e: unknown) => answer(id, { ok: false, error: e instanceof Error ? e.message.slice(0, 300) : "tool failed" }));
       };
+      // D37 rule 1: every call the CLI's PreToolUse hook passes on is decided here. No decide function means no rule beyond the
+      // agent service's own (no vault in this turn). An answer that fails to arrive leaves the hook to refuse on its own timeout.
+      const answerDecision = (id: string, tool: string, decInput: unknown) => {
+        let d: { allow: boolean; reason?: string };
+        try { d = input.decide ? input.decide(tool, decInput) : { allow: true }; } catch { d = { allow: false, reason: "the platform could not decide" }; }
+        void t.fetch(`${base}/decideresult`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ id, allow: d.allow === true, ...(d.reason ? { reason: d.reason.slice(0, 300) } : {}) }) }).catch(() => undefined);
+      };
       const decoder = new TextDecoder(); let buf = "";
       const handle = function* (raw: string): Generator<TurnEvent> {
         let l: Line;
@@ -180,6 +187,7 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
         else if (l.type === "usage") yield { type: "usage", inputTokens: Number(l["inputTokens"]) || 0, outputTokens: Number(l["outputTokens"]) || 0 };
         else if (l.type === "model_request" && typeof l["id"] === "string" && typeof l["path"] === "string" && typeof l["method"] === "string") runModel(l);
         else if (l.type === "model_cancel" && typeof l["id"] === "string") modelCalls.get(l["id"])?.abort();
+        else if (l.type === "decide" && typeof l["id"] === "string" && l["id"].length <= 64 && typeof l["tool"] === "string" && l["tool"].length <= 200) answerDecision(l["id"], l["tool"], l["input"]);
         else if (l.type === "toolcall" && typeof l["id"] === "string" && l["id"].length <= 64 && typeof l["name"] === "string" && l["name"].length <= 40) runCall(l["id"], l["name"], l["args"]);
         else if (l.type === "error") {
           const msg = typeof l["message"] === "string" ? l["message"] : "turn failed";
