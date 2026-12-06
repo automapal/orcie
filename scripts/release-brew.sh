@@ -86,14 +86,21 @@ defs="$(git grep -h 'VAULT_ENABLED[[:space:]]*[:=]' "$sha" -- packages/server/sr
 if [ "$(printf '%s' "$defs" | sed 's/[[:space:]]*$//')" != "export const VAULT_ENABLED = false;" ]; then
   if ! grep -qx "$sha" <<<"$strict"; then echo "Held: the vault counts as on at $short, and its local CI (with the hook test) is not fully green."; exit 0; fi
   dep="$(git log -1 --format=%H "$sha" -- packages/agent packages/browser ':(glob)packages/server/src/**/*vault*')"
-  # Read first, then match: under pipefail, `git log | grep -q` fails when grep exits early and git log gets SIGPIPE.
-  # Commits after the last hook change, plus that change's own subject (its body may quote the phrase, as b1d4391's does).
-  # --ancestry-path: only commits that descend from that change. A record made on a side branch before it was merged
-  # (0.0.90: a475528, about older commits) must not count.
-  msgs="$( { git log -1 --format='%s' "$dep"; git log --ancestry-path --format='%s%n%b' "$dep..$sha"; } 2>/dev/null || true)"
-  if [ -z "$dep" ] || ! grep -qi 'Mac hook run passed' <<<"$msgs"; then
-    echo "Held: the vault counts as on at $short; do not release until the Mac hook run has passed on it and is recorded."; exit 0
+  # A record counts only by the commit it names. Lines saying "hook run passed" in commit messages on main up to the
+  # release commit name the commit(s) that were tested; the release is covered only if one of those commits contains the
+  # last hook change (dep). Where a record commit sits proves nothing: 0.0.90 and 0.0.91 went out on records whose runs
+  # were on older code. Read first, then match (pipefail and an early-exiting grep).
+  recs="$(git log --format='%s%n%b' -n 400 "$sha" 2>/dev/null | grep -i 'hook run passed' || true)"
+  covered=""
+  for t in $(grep -oE '\b[0-9a-f]{7,40}\b' <<<"$recs" | sort -u); do
+    full="$(git rev-parse -q --verify "$t^{commit}" 2>/dev/null || true)"
+    [ -n "$full" ] || continue
+    if git merge-base --is-ancestor "$dep" "$full" && git merge-base --is-ancestor "$full" "$sha"; then covered="$t"; break; fi
+  done
+  if [ -z "$dep" ] || [ -z "$covered" ]; then
+    echo "Held: the vault counts as on at $short; no recorded Mac hook run names a commit that contains ${dep:0:7}. Run it and record it."; exit 0
   fi
+  echo "Hook gate: the Mac hook run on $covered covers the last hook change ${dep:0:7}."
 fi
 
 IFS=. read -r ma mi pa <<<"${last_ver:-0.0.0}"; ver="$ma.$mi.$((pa + 1))"
