@@ -23,8 +23,12 @@ describe("pickEncoding", () => {
     expect(pickEncoding(" BR ; Q=1 ")).toBe("br");
   });
   it("caches hashed assets for a year and revalidates the rest", () => {
-    expect(staticCacheControl("/assets/index-abc.js")).toBe("public, max-age=31536000, immutable");
+    expect(staticCacheControl("/assets/index-abc.js")).toBe("no-cache"); // a 3-character "hash" isn't one
     expect(staticCacheControl("/favicon.svg")).toBe("no-cache");
+    // Only Vite's name-HASH.ext counts as hashed; a hand-added file in /assets/ is revalidated (QA on #126).
+    expect(staticCacheControl("/assets/index-B8wcaAT4.js")).toBe("public, max-age=31536000, immutable");
+    expect(staticCacheControl("/assets/logo.png")).toBe("no-cache");
+    expect(staticCacheControl("/assets/readme.txt")).toBe("no-cache");
   });
 });
 
@@ -46,21 +50,21 @@ describe("static files", () => {
     const web = join(dir, "web"), assets = join(web, "assets");
     mkdirSync(assets, { recursive: true });
     writeFileSync(join(web, "index.html"), "<!doctype html><p>shell</p>");
-    writeFileSync(join(assets, "app-abc.js"), "console.log('plain')");
-    writeFileSync(join(assets, "app-abc.js.br"), "BR-BYTES");
-    writeFileSync(join(assets, "app-abc.js.gz"), (await import("node:zlib")).gzipSync("console.log('plain')"));
-    writeFileSync(join(assets, "only-plain.css"), "p{}");
+    writeFileSync(join(assets, "app-Ab12Cd34.js"), "console.log('plain')");
+    writeFileSync(join(assets, "app-Ab12Cd34.js.br"), "BR-BYTES");
+    writeFileSync(join(assets, "app-Ab12Cd34.js.gz"), (await import("node:zlib")).gzipSync("console.log('plain')"));
+    writeFileSync(join(assets, "only-Ab12Cd34.css"), "p{}");
     // A .br that points outside the web folder is never sent.
     writeFileSync(join(dir, "secret.txt"), "outside");
-    writeFileSync(join(assets, "esc-abc.js"), "ok");
-    symlinkSync(join(dir, "secret.txt"), join(assets, "esc-abc.js.br"));
+    writeFileSync(join(assets, "esc-Ab12Cd34.js"), "ok");
+    symlinkSync(join(dir, "secret.txt"), join(assets, "esc-Ab12Cd34.js.br"));
     srv = await startServer({ port: 0, dataDir: join(dir, "data"), webDir: web, testLogin: true });
     return srv.url;
   }
 
   it("sends the build's .br or .gz for a hashed asset, with a year's cache and Vary", async () => {
     const url = await serve();
-    const br = await get(`${url}/assets/app-abc.js`, { "accept-encoding": "gzip, br" });
+    const br = await get(`${url}/assets/app-Ab12Cd34.js`, { "accept-encoding": "gzip, br" });
     expect(br.status).toBe(200);
     expect(br.headers["content-encoding"]).toBe("br");
     expect(br.body.toString()).toBe("BR-BYTES");
@@ -68,23 +72,23 @@ describe("static files", () => {
     expect(br.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
     expect(br.headers["vary"]).toBe("Accept-Encoding");
 
-    const gz = await get(`${url}/assets/app-abc.js`, { "accept-encoding": "br;q=0, gzip" });
+    const gz = await get(`${url}/assets/app-Ab12Cd34.js`, { "accept-encoding": "br;q=0, gzip" });
     expect(gz.headers["content-encoding"]).toBe("gzip");
     expect(gunzipSync(gz.body).toString()).toBe("console.log('plain')");
 
-    const plain = await get(`${url}/assets/app-abc.js`, { "accept-encoding": "identity" });
+    const plain = await get(`${url}/assets/app-Ab12Cd34.js`, { "accept-encoding": "identity" });
     expect(plain.headers["content-encoding"]).toBeUndefined();
     expect(plain.body.toString()).toBe("console.log('plain')");
     expect(plain.headers["vary"]).toBe("Accept-Encoding");
 
-    const noPacked = await get(`${url}/assets/only-plain.css`, { "accept-encoding": "br" });
+    const noPacked = await get(`${url}/assets/only-Ab12Cd34.css`, { "accept-encoding": "br" });
     expect(noPacked.headers["content-encoding"]).toBeUndefined();
     expect(noPacked.body.toString()).toBe("p{}");
   });
 
   it("never follows a packed file out of the web folder", async () => {
     const url = await serve();
-    const r = await get(`${url}/assets/esc-abc.js`, { "accept-encoding": "br" });
+    const r = await get(`${url}/assets/esc-Ab12Cd34.js`, { "accept-encoding": "br" });
     expect(r.headers["content-encoding"]).toBeUndefined();
     expect(r.body.toString()).toBe("ok");
   });
