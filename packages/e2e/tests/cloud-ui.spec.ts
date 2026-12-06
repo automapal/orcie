@@ -40,4 +40,24 @@ test.describe("Settings: connect to the Automapal cloud", () => {
       await page.screenshot({ path: test.info().outputPath(`cloud-${width}.png`) });
     });
   }
+  // Disconnect (after both connects): asks first with the 30-day words, then the section is back at Connect, and the in-process
+  // cloud has the delete route, so it reads Disconnected (pending only when the cloud hasn't confirmed). Phone size.
+  test("disconnect from Settings (390)", async ({ page }) => {
+    const { cookies } = await srv.owner();
+    await page.context().addCookies(cookies);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${srv.base()}/settings`);
+    await expect(page.getByTestId("cloud-connected")).toBeVisible({ timeout: 15_000 });
+    const open = page.getByTestId("cloud-disconnect");
+    expect((await open.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await open.click();
+    await expect(page.getByTestId("cloud-disconnect-confirm")).toContainText("The name stays reserved for you for 30 days.");
+    await page.screenshot({ path: test.info().outputPath("cloud-disconnect-390.png") });
+    await page.getByTestId("cloud-disconnect-yes").click();
+    await expect(page.getByTestId("cloud-disconnected").or(page.getByTestId("cloud-disconnect-pending"))).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("cloud-connected")).toHaveCount(0);
+    await expect(page.getByTestId("cloud-connect")).toBeVisible();
+    await expect(page.getByTestId("cloud-error")).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  });
 });
