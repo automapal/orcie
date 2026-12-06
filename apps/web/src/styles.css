@@ -1,5 +1,15 @@
 :root { color-scheme: light dark; --bg: #fff; --fg: #1a1a1a; --muted: #666; --line: #ddd; --accent: #2557d6; --side: #f4f5f7; }
 @media (prefers-color-scheme: dark) { :root { --bg: #15161a; --fg: #e8e8ea; --muted: #9a9aa3; --line: #2c2d33; --accent: #7aa2ff; --side: #1d1e23; } }
+/* Base controls (owner: "buttons like this", "the dropdown select is not modern"). :where() has zero specificity, so
+   every styled button or select keeps its own look; only ones without any style stop falling back to the browser's. */
+:where(button) { font: inherit; font-size: 14px; line-height: 1.3; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); cursor: pointer; transition: background-color .12s, border-color .12s; }
+:where(button):hover:not(:disabled) { background-color: color-mix(in srgb, var(--fg) 6%, var(--bg)); }
+:where(button):disabled { opacity: .5; cursor: default; }
+:where(button):focus-visible, :where(select):focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 1px; }
+:where(button.primary) { background: var(--accent); border-color: var(--accent); color: #fff; }
+:where(button.primary):hover:not(:disabled) { background-color: color-mix(in srgb, var(--accent) 88%, #000); }
+:where(button.danger) { border-color: var(--bad); color: var(--bad); }
+:where(select) { font: inherit; font-size: 14px; line-height: 1.3; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background-color: var(--bg); color: var(--fg); cursor: pointer; }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
 body { font: 15px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--fg); }
@@ -504,7 +514,9 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .plans-row button, .plans-actions button { font: inherit; font-size: 13px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
 .plans-row button.danger { border-color: var(--bad); color: var(--bad); }
 .plans-actions { display: inline-flex; gap: 6px; }
-.overdue-tag { border-color: var(--bad); color: var(--bad); }
+/* Reminders: "Overdue" is a small pill like the app's other tags (Archived, Web, Paused), not bare red text. */
+.overdue-tag { display: inline-block; flex: none; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--bad); color: var(--bad); background: color-mix(in srgb, var(--bad) 8%, transparent); line-height: 1.4; white-space: nowrap; }
+.plans-page h2 .overdue-tag { margin-left: 8px; vertical-align: middle; }
 
 /* Pause all (U8) */
 .pause-banner { display: flex; align-items: center; gap: 12px; margin: 0; padding: 10px 16px; background: color-mix(in srgb, var(--warn) 18%, var(--bg)); border-bottom: 1px solid color-mix(in srgb, var(--warn) 50%, var(--line)); }
@@ -1257,3 +1269,15 @@ a.vault-site { color: var(--accent); }
 :root[data-theme="hoth"] .sidebar .row:not([aria-current="page"]) .busy i { background: #b86e00; }
 @keyframes busy-dot { 0%, 60%, 100% { transform: translateY(0); opacity: .5; } 30% { transform: translateY(-3px); opacity: 1; } }
 .activity-calls .call-detail { color: var(--fg); }
+
+/* Selects: no native chrome, a drawn chevron (CSS gradients; the CSP allows no data: images). Placed last and setting only
+   the arrow, so it wins over the earlier "background: var(--bg)" rules without changing their colours. */
+select:not([multiple]):not([size]) { appearance: none; -webkit-appearance: none; padding-right: 30px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 16px) 52%, calc(100% - 11px) 52%; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; }
+select:not([multiple]):not([size]):hover:not(:disabled) { border-color: color-mix(in srgb, var(--fg) 30%, var(--line)); }
+select:disabled { opacity: .55; cursor: default; }
+/* A confirm card (Settings -> Agents, sudo): the warning and its two buttons, not bare red text and a link. */
+.confirm-card { margin: 8px 0 12px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--bad) 45%, var(--line)); border-radius: 8px; background: color-mix(in srgb, var(--bad) 5%, var(--bg)); display: grid; gap: 10px; max-width: 760px; }
+.confirm-card p { margin: 0; font-size: 14px; line-height: 1.45; }
+.confirm-card .row { display: flex; flex-wrap: wrap; gap: 8px; }
