@@ -99,7 +99,11 @@ const chromiumArgs = () => {
     `--proxy-server=http://${EGRESS}`, "--proxy-bypass-list=<-loopback>", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
     "--webrtc-ip-handling-policy=disable_non_proxied_udp", "--disable-quic",
     "--window-position=0,0", "--window-size=1280,800", "--no-first-run", "--no-default-browser-check", "--disable-dev-shm-usage",
-    "--disable-infobars", "--hide-crash-restore-bubble", "--disable-session-crashed-bubble", "--password-store=basic", "about:blank"];
+    "--disable-infobars", "--hide-crash-restore-bubble", "--disable-session-crashed-bubble", "--password-store=basic",
+    // Owner's report (2026-12-05): Google refused sign-in, "This browser or app may not be secure". Driving Chromium over
+    // --remote-debugging-pipe sets navigator.webdriver = true, which sites read as a bot. The agent and the owner use this
+    // browser as the owner's own: report it as an ordinary browser. Nothing else about the sandbox or the proxy changes.
+    "--disable-blink-features=AutomationControlled", "about:blank"];
 };
 function hostOf(url) { try { const u = new URL(url); return /^https?:$/.test(u.protocol) ? u.hostname : null; } catch { return null; } }
 
