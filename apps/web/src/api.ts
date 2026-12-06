@@ -3,7 +3,7 @@
 // (from the session body, never a URL), and a 401 anywhere means signed out.
 import { isAgentBrowserStatus } from "./browser-status";
 import { isClaudeToken, normalizeClaudeToken } from "./contract";
-import { VAULT_SECRET_MAX, type VaultEntryView, type VaultRefusal } from "./contract";
+import { VAULT_SECRET_MAX, DISK_SIZES_GB, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentBrowserStatus } from "./contract";
 import { endReason } from "./activity-reason";
 import {
@@ -746,8 +746,14 @@ export class Api {
     return out;
   }
   /** Owner only (R): changes CPU, memory or model; CPU and memory apply to the container at once. */
-  async setResources(agentId: string, r: { cpus?: number; memoryMb?: number; model?: string }): Promise<{ agent: AgentView; warning?: string }> {
+  async setResources(agentId: string, r: { cpus?: number; memoryMb?: number; model?: string; diskGb?: number }): Promise<{ agent: AgentView; warning?: string }> {
     const body: Record<string, unknown> = {};
+    // The disk size goes on its own (the server refuses it with anything else), one of the sizes it offers.
+    if (r.diskGb !== undefined) {
+      if (!(DISK_SIZES_GB as readonly number[]).includes(r.diskGb)) throw new Error("invalid disk size");
+      if (r.cpus !== undefined || r.memoryMb !== undefined || r.model !== undefined) throw new Error("the disk size goes on its own");
+      body["diskGb"] = r.diskGb;
+    }
     if (r.cpus !== undefined) { if (!Number.isInteger(r.cpus) || r.cpus < 1) throw new Error("invalid cpus"); body["cpus"] = r.cpus; }
     if (r.memoryMb !== undefined) { if (!Number.isInteger(r.memoryMb) || r.memoryMb % 1024 !== 0 || r.memoryMb < 1024) throw new Error("invalid memory"); body["memoryMb"] = r.memoryMb; }
     if (r.model !== undefined) { if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(r.model)) throw new Error("invalid model"); body["model"] = r.model; }
