@@ -38,6 +38,29 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
   - **Check on the instance:** every key must carry its own expiry. A key with none, or one valid for more than 8 days after the list was signed, is refused. A misconfigured cloud therefore can't issue long-lived keys, and a revoked key stops working within a week even on an instance that couldn't refresh.
   - **When the list is valid:** the last list that passed the root check stays valid until its keys expire. `GET /api/auth/methods` reports `google: true` only while such a list exists. It never contacts the cloud itself.
 - **Errors:** any failed check lands on `/?signin=failed` and writes an audit row; there's never a fallback to a weaker check. If the code exchange can't reach the cloud, the code is `/?signin=cloud_unreachable`, which is audited too.
+- **C0 endpoints** (agreed in the room: backend's proposal, with the cloud side's additions). All on `https://orcie.automapal.com`.
+  - **Key list:** `GET /api/v1/keys` returns a compact JWS, `typ: orcie-keys+jwt`, signed by the root, holding
+    `{iss, version, iat, keys: [{kid, x, exp}]}`, where `x` is the raw Ed25519 public key in base64url.
+  - **Sign-in start:** the browser goes to
+    `GET /signin?instance=&purpose=signin|link&state=&nonce=&redirect_uri=`.
+    - `redirect_uri` must be one registered for that instance, else the cloud returns 400 and does not redirect. Two
+      kinds: `http://127.0.0.1:<any port>/api/auth/cloud/callback` (loopback, any port, as RFC 8252) and
+      `https://<the instance's public name>/api/auth/cloud/callback`.
+    - After Google, the cloud sends the browser to `redirect_uri?code=&state=`.
+  - **Codes:** single-use, valid for 60 s, bound to the `instance_id` and `purpose` they were issued for.
+  - **Exchange:** `POST /api/v1/signin/exchange`, body `{instance_id, code, nonce, iat}`, returns `{assertion}`.
+    - The `orcie-instance-signature` header holds an Ed25519 signature over the raw body bytes, made with the instance
+      key.
+    - The cloud refuses an `iat` more than 30 s from its clock, a code issued to another instance or purpose, and a nonce
+      that differs from the one `/signin` was given. The instance still checks the nonce inside the assertion.
+  - **Registration:**
+    1. `POST /api/v1/instances {public_key}` returns `{request_id, challenge, approve_url}`. The challenge is 32 random
+       bytes in base64url and is valid for 10 minutes.
+    2. The owner opens `approve_url` on orcie.automapal.com and approves after signing in with Google.
+    3. The instance signs the exact challenge string and sends
+       `POST /api/v1/instances/{request_id}/complete {signature}`, which returns `{instance_id}`.
+
+    The instance key is the existing C2 peer identity key.
 - **Tests without the cloud:** `ORCIE_TEST_LOGIN=1` produces the same signed assertion, so e2e runs without the cloud.
 - **Removed:** the bring-your-own Google OAuth client (`GET` and `PUT /api/settings/google` and its Settings screen).
 

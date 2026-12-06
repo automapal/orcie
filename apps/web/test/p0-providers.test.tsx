@@ -250,3 +250,24 @@ describe("Settings → AI providers (P1, D49: ChatGPT by device code)", () => {
     expect(stored).not.toContain(CODE);
   });
 });
+
+describe("Settings → AI providers: a slow older answer never undoes a sign-out (QA, e2e flake under load)", () => {
+  it("after Sign out, a providers list that was asked for earlier and answers late is ignored", async () => {
+    const on = [{ id: "openai", label: "openai", signedIn: true }];
+    const off = [{ id: "openai", label: "openai", signedIn: false }];
+    const base = { startProviderSignIn: vi.fn(), providerSignInStatus: vi.fn(), cancelProviderSignIn: vi.fn(), signOutProvider: vi.fn(async () => undefined) };
+    const a = { ...base, providers: vi.fn(async () => on) } as unknown as Api;
+    const { rerender } = render(<ProvidersSection api={a} onSignedOut={() => undefined} />);
+    await waitFor(() => expect(screen.getByTestId("provider-state-openai")).toHaveTextContent(/^Signed in/));
+    // A new api object reloads the list; that answer is slow (it was taken while still signed in).
+    let late!: (v: typeof on) => void;
+    const providers = vi.fn().mockImplementationOnce(() => new Promise((r) => { late = r; })).mockImplementation(async () => off);
+    rerender(<ProvidersSection api={{ ...base, providers } as unknown as Api} onSignedOut={() => undefined} />);
+    fireEvent.click(screen.getByTestId("provider-signout-openai"));
+    fireEvent.click(screen.getByTestId("provider-signout-confirm-openai"));
+    await waitFor(() => expect(screen.getByTestId("provider-state-openai")).toHaveTextContent("Not signed in"));
+    late(on);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByTestId("provider-state-openai")).toHaveTextContent("Not signed in");
+  });
+});

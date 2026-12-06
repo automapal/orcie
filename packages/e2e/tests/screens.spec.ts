@@ -6,7 +6,7 @@ import { CSRF, signInAsOwner } from "./helpers";
 // no label). A screen that is known to fail one rule is listed in KNOWN with the rule, so it shows as an expected failure and
 // turns red the day it is fixed (remove it from KNOWN then).
 
-const SCREENS = ["/", "/settings", "/people", "/org", "/audit", "/reminders", "/needs", "/c/dm-echo"] as const;
+const SCREENS = ["/", "/settings", "/people", "/org", "/audit", "/reminders", "/tasks", "/needs", "/c/dm-echo"] as const;
 const SIZES = [{ name: "desktop", width: 1280, height: 800 }, { name: "phone", width: 390, height: 844 }] as const;
 type Rule = "scroll" | "clip" | "tap" | "console" | "a11y" | "nav";
 // Known failures, "<path>@<width>": rules (none today). Remove an entry in the change that fixes it; the test fails until you do.
