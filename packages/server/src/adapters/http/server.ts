@@ -1141,6 +1141,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         // Every public request carries the relay's client address. Without it, everyone would share one rate-limit bucket
         // (the tunnel's own loopback address), and one person's failed tries would lock out the owner too (QA).
         if (!relayClient(req)) { req.resume(); return send(res, 400, { error: "no client address from the relay", code: "no_client_address" }); }
+        // Writes here are cookie writes (the listener has no key routes), so each needs an Origin, and below it must be exactly
+        // https://<this name>: never a sibling under user.orcie.automapal.com, never the cloud's own origin (0.0.98).
         if (req.method !== "GET" && req.method !== "HEAD" && req.headers.origin === undefined) return send(res, 403, { error: "bad_origin" });
       } else if (!target.startsWith("/") || target.startsWith("//") || !LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, ""))) return send(res, 421, { error: "bad_host" });
       // The path used for the policy lookup is the exact path used for dispatch. URL.pathname would

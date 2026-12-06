@@ -33,11 +33,12 @@ async function boot(keepDir = false) {
   srv = await startServer({ port: 0, dataDir: dir, testLogin: true, relay: { url: `http://127.0.0.1:${relayPort}`, tunnelHost: "relay.orcie.automapal.com" } });
 }
 /** Through the relay, as a visitor's browser would come (Origin set for writes, as browsers do). */
-function via(name: string, method: string, path: string, o: { cookie?: string; body?: string; csrf?: string } = {}) {
+function via(name: string, method: string, path: string, o: { cookie?: string; body?: string; csrf?: string; origin?: string | null; auth?: string } = {}) {
   return new Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: string }>((resolve, reject) => {
     const headers: Record<string, string> = { host: `${name}.${DOMAIN}` };
     if (o.cookie) headers["cookie"] = o.cookie;
-    if (method !== "GET") { headers["origin"] = `https://${name}.${DOMAIN}`; headers["content-type"] = "application/json"; }
+    if (method !== "GET") { headers["content-type"] = "application/json"; if (o.origin !== null) headers["origin"] = o.origin ?? `https://${name}.${DOMAIN}`; }
+    if (o.auth) headers["authorization"] = o.auth;
     if (o.csrf) headers["x-csrf-token"] = o.csrf;
     const r = request({ host: "127.0.0.1", port: relayPort, method, path, headers, setHost: false }, (res) => {
       let b = ""; res.on("data", (d) => { b += d; }); res.on("end", () => resolve({ status: res.statusCode!, headers: res.headers, body: b }));
@@ -122,6 +123,29 @@ describe("C1 on the instance", () => {
     expect(s.headers["orcie-auth"]).toBeUndefined(); // the relay strips the mark
     // ...and the public session doesn't work on the local address.
     expect((await fetch(`${srv!.url}/api/session`, { headers: { cookie: `sid=${pub.split("=")[1]}` } })).status).toBe(401);
+  });
+
+  it("a cookie write on the public address needs Origin exactly https://<name>.user.orcie.automapal.com (0.0.98)", async () => {
+    await boot();
+    const o = await owner();
+    await claim(o, "ann");
+    await until(async () => (await cloudState(o.cookie))["tunnel"] === "ready");
+    const cookie = await publicSignIn("ann", o.secret);
+    const csrf = (JSON.parse((await via("ann", "GET", "/api/session", { cookie })).body) as { csrfToken: string }).csrfToken;
+    const write = (origin: string | null) => via("ann", "POST", "/api/resume", { cookie, csrf, origin, body: "{}" });
+    const refused = (r: { status: number; body: string }) => { expect(r.status).toBe(403); expect(JSON.parse(r.body)).toMatchObject({ error: "bad_origin" }); };
+    refused(await write(`https://bob.${DOMAIN}`)); // a sibling instance
+    refused(await write("https://orcie.automapal.com")); // the cloud itself
+    refused(await write(`http://ann.${DOMAIN}`)); // the right name, plain http
+    refused(await write("null"));
+    refused(await write(null)); // a cookie write with no Origin at all
+    const own = await write(`https://ann.${DOMAIN}`);
+    expect(own.status).not.toBe(403);
+    expect(own.status).toBeLessThan(300);
+    // A bearer key carries no ambient authority, but the public listener has no key routes at all: the service token's
+    // routes look like they do not exist there, with or without an Origin.
+    expect((await via("ann", "POST", "/api/fleet/recreate", { auth: `Bearer ${token()}`, origin: null, body: "{}" })).status).toBe(403);
+    expect((await via("ann", "POST", "/api/fleet/recreate", { auth: `Bearer ${token()}`, body: "{}" })).status).toBe(404);
   });
 
   it("the instance marks only a signed-in, two-step session's responses (seen at the public listener, before the relay strips it)", async () => {
