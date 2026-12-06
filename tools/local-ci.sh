@@ -27,7 +27,8 @@ trap 'rm -f "$lock"' EXIT
 trap 'exit 130' INT TERM
 # The clean-room gates (identity, provenance, deny list) are gone (owner, 2026-12-05, D64). The safety scan stays.
 sha=$(git rev-parse HEAD)
-git fetch -q origin main
+# Two runs in worktrees of one clone share the ref store; a fetch at the same moment fails on the ref lock, so retry once.
+git fetch -q origin main 2>/dev/null || { sleep 2; git fetch -q origin main; }
 base=$(git merge-base origin/main HEAD)
 # ORCIE_CI_BASE=<sha> runs the safety scan from an older commit; ORCIE_CI_BASE=root scans the whole history.
 if [ "${ORCIE_CI_BASE:-}" = root ]; then
