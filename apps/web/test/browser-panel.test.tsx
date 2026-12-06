@@ -175,6 +175,20 @@ describe("BrowserPanel (B3)", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("switching to another agent drops the first one's down head and error before the new view answers", async () => {
+    const { api, r } = setup({}, view(), new ApiError(503, "browser_down"));
+    await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Browser not running"));
+    let answer: (v: BrowserView) => void = () => undefined;
+    api.browserView.mockImplementationOnce(() => new Promise<BrowserView>((res) => { answer = res; }));
+    r.rerender(<BrowserPanel api={api} agentId="a_2" agentName="Bo" twoFactorOk onClose={() => undefined} onSignedOut={() => undefined} quietMs={50} liveDeps={LIVE} />);
+    expect(screen.getByTestId("browser-holder").textContent).not.toBe("Browser not running");
+    expect(screen.queryByTestId("browser-head-restart")).toBeNull();
+    expect(screen.queryByTestId("browser-error")).toBeNull();
+    expect(api.browserView).toHaveBeenLastCalledWith("a_2");
+    act(() => { answer(view({ agentId: "a_2" })); });
+    await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Bo has control"));
+  });
+
   it("a browser that is off says so in the head, with no Restart there", async () => {
     setup({}, view(), new ApiError(409, "browser_off"));
     await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Browser is off"));
