@@ -109,6 +109,13 @@ export interface ServerOptions {
   readonly sessionIdleMs?: number;
   readonly sessionMaxMs?: number;
   readonly publicMode?: boolean;
+  /**
+   * L2.5 public mode: the one DNS name the public listener answers to (for example app.automapal.com). With it, a second listener
+   * opens on `publicPort` (loopback only; a tunnel such as cloudflared points there and nowhere else). Which listener a request came
+   * in on decides how it is treated, never its peer address or headers: everything that arrives through a tunnel is from loopback.
+   */
+  readonly publicHost?: string;
+  readonly publicPort?: number;
   /** Owner 2FA is required even before enrolling (ORCIE_REQUIRE_2FA=1); public mode always requires it (spec 04 section 2). */
   readonly require2fa?: boolean;
   /** Where the server key file is (default: the platform's config folder); `serverKey` (base64) replaces the file. */
@@ -117,6 +124,7 @@ export interface ServerOptions {
   /** The repository folder, which the key file must stay out of. */
   readonly repoDir?: string;
   /** A header set by a trusted tunnel that carries the client address; read only when given (spec 04 section 2). */
+  /** The relay's client-address header, read only on the public listener (default CF-Connecting-IP); ignored on the local one. */
   readonly clientAddressHeader?: string;
   /** Optional pre-seed (ORCIE_OWNER_EMAIL): the first Google sign-in with this verified email binds to the owner (L2.2). */
   readonly ownerEmail?: string;
@@ -164,6 +172,8 @@ const BROWSER_HELD = { error: "the browser isn't available in this version yet",
 
 export interface RunningServer {
   readonly url: string;
+  /** The public listener's loopback address (L2.5), when public mode is on: where the tunnel points. */
+  readonly publicListenUrl?: string;
   readonly store: Store;
   /** Test seam: link tokens that are still pending. */
   pendingSignInLinks(): number;
@@ -217,6 +227,20 @@ const FLEET: RoutePolicy = { method: "GET", pattern: "/api/fleet", access: "loca
 /** `orcie recreate`: a new container on the same storage, for one agent or all. Local plus the service token; no CSRF (no session). */
 const FLEET_RECREATE: RoutePolicy = { method: "POST", pattern: "/api/fleet/recreate", access: "local" };
 const SIGNIN_TTL_MS = 10 * 60_000;
+const PUBLIC_SIGNIN_TTL_MS = 10 * 60_000;
+const PUBLIC_SIGNIN: RoutePolicy = { method: "GET", pattern: "/api/public-signin", access: "public" };
+/** One DNS name, lower case, at least one dot; never an IP literal or a loopback name. */
+const PUBLIC_HOST_RE = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+/** How many Host headers a request carried (a duplicate is refused on the public listener). */
+const hostCount = (raw: readonly string[]) => { let n = 0; for (let i = 0; i < raw.length; i += 2) if (raw[i]!.toLowerCase() === "host") n++; return n; };
+/**
+ * The public listener's allow-list (L2.5, QA): routes for a person in a browser. Never the local-only routes (one-time local links,
+ * the service-token routes, test controls, 2FA reset), never enrolling 2FA (done on the local page), and never peer pairing or
+ * external agents, which are set up from the owner's own computer.
+ */
+const PUBLIC_ACCESS = new Set(["health", "public", "session", "viewer", "member", "owner"]);
+const PUBLIC_DENY = ["/api/peers", "/api/external", "/api/2fa/enroll", "/api/2fa/confirm", "/api/2fa/reset", "/api/local-signin", "/api/fleet", "/api/test", "/api/status"];
+const publicRouteAllowed = (p: RoutePolicy) => PUBLIC_ACCESS.has(p.access) && !PUBLIC_DENY.some((d) => p.pattern === d || p.pattern.startsWith(`${d}/`));
 const MAX_PENDING_LINKS = 20;
 const MAX_SESSIONS = 10; // spec 04 section 1: the oldest end first
 const DEFAULT_SESSION_IDLE_MS = 14 * 24 * 3600_000; // D33 (lead): configurable defaults, 00.4.9
@@ -239,19 +263,25 @@ const TEST_CONTROLS: readonly RoutePolicy[] = [
 export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const host = opts.host ?? "127.0.0.1";
   if (!LOOPBACK_BIND.has(host)) throw new Error(`refusing to bind ${host}: only a loopback address is allowed until auth lands (M3)`);
-  if (opts.publicMode) {
+  const publicHost = opts.publicHost?.toLowerCase();
+  if (opts.publicMode || publicHost !== undefined) {
     if (opts.testLogin) throw new Error("refusing to start: test login must be off in public mode");
-    throw new Error("refusing to start: public mode is not available before M3");
+    if (!publicHost || !PUBLIC_HOST_RE.test(publicHost)) throw new Error("refusing to start: public mode needs ORCIE_PUBLIC_HOST, one DNS name such as app.example.com");
+    if (opts.publicPort === undefined || !Number.isInteger(opts.publicPort) || opts.publicPort < 0 || opts.publicPort > 65535) throw new Error("refusing to start: public mode needs ORCIE_PUBLIC_PORT, the port the tunnel points at");
   }
   // With the test flag and no clock given, the server's clock can be moved from outside (POST /api/test/clock).
   let clockOffsetMs = 0;
   const clock: Clock = opts.clock ?? (opts.testLogin ? { now: () => new Date(Date.now() + clockOffsetMs) } : { now: () => new Date() });
-  // Public mode is refused at start until L2.5; the cookie settings already follow it (see cookies.ts and its test).
-  const publicMode: boolean = Boolean(opts.publicMode);
+  /** Requests that came in on the public listener (L2.5). Only membership in this set makes a request public. */
+  const publicReqs = new WeakSet<IncomingMessage>();
+  const isPub = (req: IncomingMessage) => publicReqs.has(req);
   const sessionIdleMs = opts.sessionIdleMs ?? DEFAULT_SESSION_IDLE_MS;
   const sessionMaxMs = opts.sessionMaxMs ?? DEFAULT_SESSION_MAX_MS;
   // The cookie lasts as long as the absolute limit, so closing the browser does not sign out either; the server still ends it when idle.
-  const cookieAttrs = sessionCookieAttrs({ publicMode: publicMode, maxAgeSec: Math.floor(sessionMaxMs / 1000) });
+  // Cookies follow the listener: __Host- and Secure on the public one (HTTPS at the tunnel), plain host-only on the local one.
+  const localCookieAttrs = sessionCookieAttrs({ publicMode: false, maxAgeSec: Math.floor(sessionMaxMs / 1000) });
+  const publicCookieAttrs = sessionCookieAttrs({ publicMode: true, maxAgeSec: Math.floor(sessionMaxMs / 1000) });
+  const cookieAttrsOf = (req: IncomingMessage) => (isPub(req) ? publicCookieAttrs : localCookieAttrs);
   const workspaceId = opts.workspaceId ?? "default";
   const defaultFake = opts.providers ? undefined : new FakeProvider();
   const providers = opts.providers ?? (() => { const r = createProviderRegistry(); r.register(defaultFake!);
@@ -676,6 +706,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   for (const p of M1_ROUTES) registry.register(p);
   registry.register(LOCAL_SIGNIN);
   registry.register(MINT_LINK);
+  if (publicHost !== undefined) registry.register(PUBLIC_SIGNIN);
   registry.register(FLEET);
   registry.register(FLEET_RECREATE);
   if (opts.testLogin) registry.register(TEST_LOGIN);
@@ -760,8 +791,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Content-Length": Buffer.byteLength(data) });
     res.end(data);
   };
-  const SID = sessionCookieName(publicMode);
-  const cookieToken = (req: IncomingMessage) => readCookie(req.headers.cookie, SID);
+  const sidOf = (req: IncomingMessage) => sessionCookieName(isPub(req));
+  const cookieToken = (req: IncomingMessage) => readCookie(req.headers.cookie, sidOf(req));
   const sessionOf = (req: IncomingMessage) => {
     const t = cookieToken(req);
     if (!t) return undefined;
@@ -779,7 +810,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   };
   /** The client address for the 2FA lockout: the socket's, or the trusted tunnel's header when one is configured. */
   const clientAddress = (req: IncomingMessage) => {
-    const h = opts.clientAddressHeader ? req.headers[opts.clientAddressHeader.toLowerCase()] : undefined;
+    // Only on the public listener, where the relay sets it; on the local one anyone could send it.
+    const h = isPub(req) ? req.headers[(opts.clientAddressHeader ?? "CF-Connecting-IP").toLowerCase()] : undefined;
     const v = typeof h === "string" ? h.split(",")[0]!.trim() : "";
     return /^[0-9A-Fa-f:.]{2,45}$/.test(v) ? v : (req.socket.remoteAddress ?? "unknown");
   };
@@ -790,11 +822,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     return send(res, TWOFA_STATUS[r], r === "too_many_attempts" ? { error: r, retryAfter: 900 } : { error: r });
   };
   /** A new cookie and CSRF token for this browser; the old cookie stops working (spec 04 section 2). */
-  const rotate = (res: ServerResponse, oldKey: string, passed: boolean) => {
+  const rotate = (req: IncomingMessage, res: ServerResponse, oldKey: string, passed: boolean) => {
     sessions.delete(oldKey);
     const sid = randomBytes(32).toString("base64url");
     addSession(sid, randomBytes(24).toString("base64url"), passed);
-    res.setHeader("Set-Cookie", `${SID}=${sid}; ${cookieAttrs}`);
+    res.setHeader("Set-Cookie", `${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`);
     const newKey = hash(sid);
     for (const f of flows.values()) if (f.sessionKey === oldKey) f.sessionKey = newKey; // an open Google link goes with the browser
     return newKey;
@@ -940,13 +972,28 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     signInTokens.set(hash(token), clock.now().getTime() + SIGNIN_TTL_MS);
     return `http://${linkHost()}/api/local-signin?token=${token}`;
   };
+  /** L2.5: a one-time link for the public listener only, minted locally (`orcie signin --public`). Two-step sign-in still follows. */
+  const publicSignInTokens = new Map<string, number>();
+  const mintPublicSignInLink = () => {
+    const now = clock.now().getTime();
+    for (const [k, exp] of publicSignInTokens) if (exp < now) publicSignInTokens.delete(k);
+    while (publicSignInTokens.size >= MAX_PENDING_LINKS) publicSignInTokens.delete(publicSignInTokens.keys().next().value as string);
+    const token = randomBytes(32).toString("base64url");
+    publicSignInTokens.set(hash(token), now + PUBLIC_SIGNIN_TTL_MS);
+    return `https://${publicHost}/api/public-signin?token=${token}`;
+  };
   let linkHost = () => "127.0.0.1";
-  const server = createServer(async (req, res) => {
+  const handle = async (req: IncomingMessage, res: ServerResponse) => {
     baseHeaders(res);
     try {
       const target = req.url ?? "";
       const hostHeader = req.headers.host ?? "";
-      if (!target.startsWith("/") || target.startsWith("//") || !LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, ""))) return send(res, 421, { error: "bad_host" });
+      const pub = isPub(req);
+      if (pub) {
+        // The public listener (L2.5): exactly one Host, equal to the public name; never a loopback name.
+        if (!target.startsWith("/") || target.startsWith("//") || hostCount(req.rawHeaders) !== 1 || hostHeader.toLowerCase() !== publicHost) return send(res, 421, { error: "bad_host" });
+        if (req.method !== "GET" && req.method !== "HEAD" && req.headers.origin === undefined) return send(res, 403, { error: "bad_origin" });
+      } else if (!target.startsWith("/") || target.startsWith("//") || !LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, ""))) return send(res, 421, { error: "bad_host" });
       // The path used for the policy lookup is the exact path used for dispatch. URL.pathname would
       // normalise dot segments and route a request differently from how its access was decided.
       const q = target.indexOf("?");
@@ -957,9 +1004,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (!path.startsWith("/api/") && path !== "/api") return serveStatic(req, res, path);
 
       const origin = req.headers.origin;
-      if (origin !== undefined && origin !== `http://${hostHeader}`) return send(res, 403, { error: "bad_origin" });
+      if (origin !== undefined && origin !== (pub ? `https://${publicHost}` : `http://${hostHeader}`)) return send(res, 403, { error: "bad_origin" });
 
       const hit = registry.lookup(method, path);
+      // The public listener serves a browser user only: an allow-list of routes; the rest looks like it does not exist.
+      if (pub && hit && !publicRouteAllowed(hit.policy)) { req.resume(); return notFound(res); }
       const session = sessionOf(req);
       // Who reads a response: `tainted` and other owner-only fields are dropped for anyone else (spec 04 section 5).
       const reqViewer = (): Viewer => viewerFor(session?.person);
@@ -981,13 +1030,20 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!memberOk) { req.resume(); return send(res, 404, { error: "not_found" }); }
         }
       }
+      // Public listener: two-step sign-in is required, and enrolling happens only on this computer's own page.
+      if (pub && session && session.person.role === "owner") {
+        const pat = hit?.policy.pattern ?? "";
+        const before2fa = pat === "/api/session" || pat === "/api/session/logout" || pat === "/api/auth/methods";
+        if (!twofa.enrolled() && !before2fa) { req.resume(); return send(res, 403, { error: "set up two-step sign-in on this computer's own Orcie page first", code: "2fa_enroll_locally" }); }
+        if (!session.passed && !before2fa && pat !== "/api/2fa" && pat !== "/api/2fa/verify") { req.resume(); return send(res, 403, { error: "2fa_required" }); }
+      }
       if (session && session.person.role === "owner" && !session.passed && twofa.required() && (!hit || hit.policy.access === "owner" || hit.policy.access === "viewer")) {
         req.resume();
         return send(res, 403, { error: "2fa_required" });
       }
       if (!hit) return session ? notFound(res) : send(res, 401);
 
-      const local = isLocalRequest({
+      const local = !pub && isLocalRequest({
         remoteAddress: req.socket.remoteAddress, host: hostHeader, headers: req.headers,
         rawHeaders: req.rawHeaders, requestTarget: target,
       });
@@ -1018,7 +1074,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           signInTokens.delete(key);
           const sid = randomBytes(32).toString("base64url");
           addSession(sid, randomBytes(24).toString("base64url"));
-          res.writeHead(303, { Location: "/", "Set-Cookie": `${SID}=${sid}; ${cookieAttrs}`, "Content-Length": 0 });
+          res.writeHead(303, { Location: "/", "Set-Cookie": `${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, "Content-Length": 0 });
           return res.end();
         }
         case "GET /api/fleet": {
@@ -1054,7 +1110,26 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
           if (!local || !given || !sameToken(given, serviceToken)) return send(res, 401);
           req.resume();
+          if (url.searchParams.get("public") === "1") {
+            if (!publicHost) return send(res, 409, { error: "public mode is off", code: "public_off" });
+            audit.record({ kind: "signin.public_link", detail: "a one-time link for the public address was made" }, clock.now());
+            return send(res, 200, { link: mintPublicSignInLink() });
+          }
           return send(res, 200, { link: mintSignInLink() });
+        }
+        case "GET /api/public-signin": {
+          // Only on the public listener, only with a token minted locally for it. Wrong, expired and reused tokens look the same.
+          if (!pub) return notFound(res);
+          const token = url.searchParams.get("token") ?? "";
+          const key = hash(token);
+          const expiry = publicSignInTokens.get(key);
+          if (token === "" || expiry === undefined || expiry < clock.now().getTime()) return send(res, 401);
+          publicSignInTokens.delete(key);
+          const sid = randomBytes(32).toString("base64url");
+          addSession(sid, randomBytes(24).toString("base64url"));
+          audit.record({ kind: "signin.public", detail: `from ${clientAddress(req).slice(0, 45)}` }, clock.now());
+          res.writeHead(303, { Location: "/", "Set-Cookie": `${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, "Content-Length": 0 });
+          return res.end();
         }
         case "POST /api/test/peers/reconnect": {
           // Test-only (ORCIE_TEST_LOGIN=1): run the 30-second peer redial now, since moving the test clock does not.
@@ -1165,7 +1240,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           }
           const token = randomBytes(32).toString("base64url");
           addSession(token, randomBytes(24).toString("base64url"), false, personId);
-          res.setHeader("Set-Cookie", `${SID}=${token}; ${cookieAttrs}`);
+          res.setHeader("Set-Cookie", `${sidOf(req)}=${token}; ${cookieAttrsOf(req)}`);
           return send(res, 200, { ok: true });
         }
         case "GET /api/auth/methods": return send(res, 200, { google: googleConfigured() });
@@ -1187,13 +1262,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           }
           const pre = randomBytes(24).toString("base64url");
           const { state, flow } = newFlow({ kind: "signin", preHash: hash(pre), redirectUri });
-          res.setHeader("Set-Cookie", preSigninCookie({ publicMode: publicMode, value: pre, maxAgeSec: FLOW_MS / 1000 }));
+          res.setHeader("Set-Cookie", preSigninCookie({ publicMode: isPub(req), value: pre, maxAgeSec: FLOW_MS / 1000 }));
           return redirect(idp.authorizeUrl({ clientId: client.clientId, redirectUri, state, nonce: flow.nonce, codeChallenge: pkceChallenge(flow.verifier) }));
         }
         case "GET /api/auth/google/callback": {
           req.resume();
           const client0 = clientAddress(req);
-          const clearPre = `${preSigninCookieName(publicMode)}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${publicMode ? "; Secure" : ""}`;
+          const clearPre = `${preSigninCookieName(isPub(req))}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${isPub(req) ? "; Secure" : ""}`;
           // Always "/" (or the settings page for a link), with a code from a fixed list: nothing from the request goes in.
           const land = (where: string, extra: string[] = []) => { res.writeHead(302, { Location: where, "Set-Cookie": [clearPre, ...extra], "Content-Length": 0 }); return res.end(); };
           // A failure counts toward the client limit only once the callback has shown it belongs to this browser's own flow
@@ -1212,7 +1287,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!flow || flow.used || clock.now().getTime() - flow.created > FLOW_MS || !code) return fail("unknown, used or expired state");
           flow.used = true;
           if (flow.kind === "signin") {
-            const pre = readCookie(req.headers.cookie, preSigninCookieName(publicMode));
+            const pre = readCookie(req.headers.cookie, preSigninCookieName(isPub(req)));
             if (!pre || !flow.preHash || !sameToken(hash(pre), flow.preHash)) return fail("the sign-in was started in another browser");
           }
           owned = true;
@@ -1251,7 +1326,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const sid = randomBytes(32).toString("base64url");
           addSession(sid, randomBytes(24).toString("base64url"), false, person.id);
           audit.record({ kind: "person.signed_in", detail: `${person.id} with Google` }, clock.now());
-          return land("/", [`${SID}=${sid}; ${cookieAttrs}`]);
+          return land("/", [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`]);
         }
         case "POST /api/auth/google/link/complete": {
           req.resume();
@@ -1341,7 +1416,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           sessions.delete(r.keyHash);
           cutStreams([r.keyHash]);
           audit.record({ kind: "session.revoked", detail: r.personId }, clock.now());
-          if (r.keyHash === session!.key) res.setHeader("Set-Cookie", `${SID}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
+          if (r.keyHash === session!.key) res.setHeader("Set-Cookie", `${sidOf(req)}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${isPub(req) ? "; Secure" : ""}`);
           return send(res, 204);
         }
         case "GET /api/test/google/authorize": {
@@ -1385,13 +1460,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             const code = b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).join() === "code" ? b["code"] : undefined;
             const r = twofa.confirm(code, scopes);
             if (!r.ok) return twofaRefuse(res, r.refusal);
-            const kept = rotate(res, session!.key, true);
+            const kept = rotate(req, res, session!.key, true);
             sessions.deleteOthers(kept, false); // enrolling signs out every other session
             return send(res, 200, { recoveryCodes: r.recoveryCodes });
           }
           const r = twofa.verify(value, scopes);
           if (!r.ok) return twofaRefuse(res, r.refusal);
-          const kept = rotate(res, session!.key, true);
+          const kept = rotate(req, res, session!.key, true);
           sessions.deleteOthers(kept, true); // other devices that already passed stay signed in
           return send(res, 204);
         }
@@ -1408,7 +1483,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case "POST /api/session/logout": {
           const t = cookieToken(req);
           if (t) { sessions.delete(hash(t)); cutStreams([hash(t)]); } // its streams and live views end now, not at the next check
-          res.setHeader("Set-Cookie", `${SID}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
+          res.setHeader("Set-Cookie", `${sidOf(req)}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${isPub(req) ? "; Secure" : ""}`);
           return send(res, 204);
         }
         case "GET /api/events": return sse(req, res, session!.key, session!.person);
@@ -2288,7 +2363,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     } catch {
       if (!res.headersSent) send(res, 500, { error: "internal" });
     }
-  });
+  };
+  const server = createServer(handle);
 
   // P0 start-up reset (a): an agent whose stored model is another provider's built-in model moves to its own provider's default,
   // with one audit row and one note in its direct message. A model in no built-in list stays: the owner chose it.
@@ -2305,18 +2381,19 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // session past the 2FA gate, the browser available and on. The page's bytes pass RfbClientFilter, which drops key, pointer
   // and clipboard messages unless the owner holds control. One view per agent per session; a newer one closes the older
   // (BROWSER_LIVE_REPLACED). The view ends when the session ends, the browser goes off or the sidecar's stream ends.
-  server.on("upgrade", (req: IncomingMessage, sock: Duplex, head: Buffer) => {
+  const upgrade = (req: IncomingMessage, sock: Duplex, head: Buffer) => {
     void (async () => {
       const target = req.url ?? "";
       const hostHeader = req.headers.host ?? "";
-      if (!LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, ""))) return refuseUpgrade(sock, 421);
+      const pub = isPub(req);
+      if (pub ? hostCount(req.rawHeaders) !== 1 || hostHeader.toLowerCase() !== publicHost : !LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, ""))) return refuseUpgrade(sock, 421);
       const m = /^\/api\/agents\/([^/?#]+)\/browser\/live$/.exec(target);
       if (!m || !isValidId(m[1]!)) return refuseUpgrade(sock, 404);
-      if (req.headers.origin !== `http://${hostHeader}`) return refuseUpgrade(sock, 403);
+      if (req.headers.origin !== (pub ? `https://${publicHost}` : `http://${hostHeader}`)) return refuseUpgrade(sock, 403);
       const session = sessionOf(req);
       if (!session) return refuseUpgrade(sock, 401);
       if (session.person.role !== "owner") return refuseUpgrade(sock, 404);
-      if (!session.passed && twofa.required()) return refuseUpgrade(sock, 403);
+      if (!session.passed && (twofa.required() || pub)) return refuseUpgrade(sock, 403);
       const a = store.agent(m[1]!);
       if (!a || a.providerId === EXTERNAL_PROVIDER) return refuseUpgrade(sock, 404);
       if (!browserAvailable || !a.browser || !opts.containers) return refuseUpgrade(sock, 409);
@@ -2360,7 +2437,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         }
       };
     })().catch(() => refuseUpgrade(sock, 500));
-  });
+  };
+  server.on("upgrade", upgrade);
 
   await checkProviders(); // the first agent view already shows provider_signed_out
   keepAlive(server);
@@ -2369,12 +2447,24 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const urlHost = host === "::1" ? "[::1]" : host;
   linkHost = () => `${urlHost}:${addr.port}`;
   uiPort = addr.port;
+  // L2.5: the public listener, loopback only, for the tunnel. The same handlers; requests on it are marked public.
+  let publicServer: ReturnType<typeof createServer> | undefined;
+  let publicPortBound: number | undefined;
+  if (publicHost !== undefined) {
+    publicServer = createServer((req, res) => { publicReqs.add(req); void handle(req, res); });
+    publicServer.on("upgrade", (req: IncomingMessage, sock: Duplex, head: Buffer) => { publicReqs.add(req); upgrade(req, sock, head); });
+    keepAlive(publicServer);
+    const ps = publicServer;
+    await new Promise<void>((ok, bad) => { ps.once("error", bad); ps.listen(opts.publicPort, host, ok); });
+    publicPortBound = (ps.address() as AddressInfo).port;
+  }
   peers = createPeerLink({ identity: loadPeerIdentity(opts.dataDir), name: (opts.instanceName ?? "Orcie").slice(0, PEER_LIMITS.nameMax), store: peerStore, audit, clock,
     ...(opts.peer ? { listen: opts.peer } : {}), uiPort, ...(opts.peerTimers === false ? { timers: false } : {}) });
   try { await syncExternal(); } catch (e) { server.closeAllConnections(); await new Promise<void>((ok) => server.close(() => ok())); throw e; }
   return {
     url: `http://${urlHost}:${addr.port}`,
     get externalUrl() { return externalUrlOf(); },
+    ...(publicPortBound !== undefined ? { publicListenUrl: `http://${urlHost}:${publicPortBound}` } : {}),
     get peers() { return peers!; },
     store,
     newSignInLink: () => mintSignInLink(),
@@ -2392,6 +2482,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       for (const s of streams) s.end();
       server.closeAllConnections();
       await new Promise<void>((ok) => server.close(() => ok()));
+      if (publicServer) { const ps = publicServer; ps.closeAllConnections(); await new Promise<void>((ok) => ps.close(() => ok())); }
       // Turns still running finish (or give up) before their stores close: up to 2 s, then the stores close anyway.
       let waited: NodeJS.Timeout | undefined;
       await Promise.race([router.idle(), new Promise<void>((ok) => { waited = setTimeout(ok, 2000); })]);

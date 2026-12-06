@@ -19,7 +19,7 @@ and add the commit in the same push. Take the next open row in your own area wit
 | Setup | A second isolated stack for trials and tests | partial (acceptance stack, by hand) | commander |
 | Agents | HR onboarding window: chat left, editable plan right, Hire | partial (bd0ced0: HR's chat beside the editable plan, Send posts it to HR, which hires. Missing: HR filling the plan in itself, needs a server-side plan tool) | automapal-frontend-dev, automapal-backend-dev |
 | Agents | Profile: role, instructions, model, browser, resource limits, manager | done | - |
-| Agents | Profile: skills, starting memory, team | missing | automapal-frontend-dev, automapal-backend-dev |
+| Agents | Profile: skills, starting memory, team | partial: `skills` and `startingMemory` on the profile (contract, store, PATCH and hire), framed into the agent's instructions as quoted reference lines only when set; Skills, Starting memory and Team in the Profile editor (`profile.test.ts`, `profiles.test.tsx`, `profile-ui.spec.ts` at 1280 and 390). Missing: HR's `hire_agent` schema doesn't take the two new fields yet (a `packages/agent` change, which needs a new Mac hook run) | automapal-frontend-dev, automapal-backend-dev |
 | Agents | Stop, restart, live model change, lay-off with confirm, archive | done | - |
 | Agents | Per-agent disk limit on `/data` (sized volume or size-limited filesystem, Colima and Linux) | partial (sparse ext4 disks for /data, 20 GB, and the browser profile, 2 GB, on by default; `docs/design/disk-limit.md`, `agent-disks.test.ts`, real-Docker `agent-disks.docker.test.ts`. Per-agent sizes (10, 20 or 40 GB, `PUT /api/agents/:id/resources {diskGb}`, `disk-size.test.ts`) and the web field in Resources (use bar, size choice saved on its own, shrink warning, refusals in words; the size in the DM header; `apps/web/test/disk-size.test.tsx`, `resources-ui.spec.ts` at 1280 and 390). Missing: a Linux run) | automapal-commander, automapal-frontend-dev |
 | Agents | Host Mac agents linked from tmux sessions | missing | orcie-backend-dev (after L2.3) |
@@ -27,7 +27,7 @@ and add the commit in the same push. Take the next open row in your own area wit
 | Tools | `report_status` | missing | automapal-backend-dev |
 | Tools | `fetch_file`, `share_file` (D63) | done (D63 commit) | automapal-backend-dev |
 | Tools | `watch-video` | partial: script and tests done (`packages/agent/bin/watch-video`); no ffmpeg in the agent image yet (apt was +158 MB; a pinned static build is next), transcript waits on the Whisper size decision | orcie-backend-dev |
-| People | Public mode (L2.5): `__Host-` cookies, Host/Origin guard, relay-header client address | missing (after L2.3; the tunnel waits on the cloud setup) | orcie-backend-dev |
+| People | Public mode (L2.5): `__Host-` cookies, Host/Origin guard, relay-header client address | done on the server (commander, QA's design): `ORCIE_PUBLIC_HOST`/`ORCIE_PUBLIC_PORT` open a second loopback listener for the tunnel, told apart by its socket; exact Host and `https` Origin (also on websocket upgrades), duplicate Host and absolute URIs refused; an allow-list of browser routes (no local links, service-token, test, status, 2FA enrol/reset, peers or external agents); `CF-Connecting-IP` read there only; two-step required, enrolled only locally; one-time public links from `orcie public link`. `public-mode.test.ts`, `public-cli.test.ts`. Waits on QA's review | commander |
 | Security | Audit viewer gaps: refused-write rows (`vault.refused`), same 404 for members on every owner-only route | missing (after L2.3) | orcie-backend-dev |
 | Chat | Rooms, DMs, agent-to-agent chats | done | - |
 | Chat | Reply threads | done (ThreadPanel; `thread-panel.test.tsx`, `threads.spec.ts`) | - |
@@ -45,10 +45,10 @@ and add the commit in the same push. Take the next open row in your own area wit
 | Security | Vault with redaction, switched on for agents (V1c, `VAULT_ENABLED`) | done (V1c `6a08fe3`, flag on `d6052a3`); Docker hook test passed on `30744ee`; Mac hook run (real Claude login) passed on acceptance `e9df5f2`, again on `9553625` after D63 images and D65: after `vault_get`, Bash, Write, remember and another host refused, the login's own host allowed, no secret in chat or log | lead, commander |
 | Security | Code-hosting credential per agent or group, repo-scoped, read-only by default, exclusions (spec 02, scenario 29) | missing | lead |
 | Autonomy | Reminders and promises | done | - |
-| Autonomy | Automatic follow-up when an agent says work is still running | missing | orcie-backend-dev (after L2.4) |
+| Autonomy | Automatic follow-up when an agent says work is still running | partial (still-running trigger done on main; open-promise trigger built, its test and QA review to do) | orcie-backend-dev (after L2.4) |
 | Autonomy | Tasks, budgets | partial (budgets done; tasks missing) | orcie-backend-dev (server, after the follow-up), orcie-frontend-dev (page) |
 | Other | Private API for a remote assistant (external agents, X) | done | - |
-| Other | Public access through a tunnel (L2.5, C1) | missing; waits on owner request #45 | orcie-backend-dev, commander |
+| Other | Public access through a tunnel (L2.5, C1) | server side done (see People: public mode); `orcie public on <name>`; the cloudflared tunnel waits on the owner (GoDaddy nameservers, `cloudflared tunnel login`) and QA's review | commander |
 | Other | Mobile web view (390 px pass) | in progress | orcie-frontend-dev |
 | Other | Markdown tables, copyable code blocks | partial (tables done; Copy button in progress) | orcie-frontend-dev |
 | Other | Subscription sign-in for Claude and OpenAI | done | - |

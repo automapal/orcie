@@ -82,7 +82,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   // Retired agents keep their rows and history but take part in nothing (spec 02.4).
   if (!agentCols.includes("retired")) db.exec("ALTER TABLE agents ADD COLUMN retired INTEGER NOT NULL DEFAULT 0");
   // Profiles (spec 02.3): plain text, "" when unset.
-  for (const c of ["profile_role", "profile_description", "profile_instructions", "org_team", "org_manager", "org_responsibilities"]) if (!agentCols.includes(c)) db.exec(`ALTER TABLE agents ADD COLUMN ${c} TEXT NOT NULL DEFAULT ''`);
+  for (const c of ["profile_role", "profile_description", "profile_instructions", "profile_skills", "profile_memory", "org_team", "org_manager", "org_responsibilities"]) if (!agentCols.includes(c)) db.exec(`ALTER TABLE agents ADD COLUMN ${c} TEXT NOT NULL DEFAULT ''`);
   // Web access (agent-browser B1): off for every agent until the owner turns it on (fail closed, spec 00.4.3). A new column, so a
   // data folder that ran the short-lived on-by-default build (its profile_web column) starts with web off for everyone too.
   if (!agentCols.includes("web_on")) db.exec("ALTER TABLE agents ADD COLUMN web_on INTEGER NOT NULL DEFAULT 0");
@@ -190,7 +190,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   };
 
   const agentRow = (r: any): AgentRow => ({ id: r.id, name: r.name, providerId: r.provider_id, model: r.model, dmId: r.dm_id, role: r.role === "hr" ? "hr" : "worker", cpus: Number(r.cpus), memoryMb: Number(r.memory_mb), ...(r.disk_gb != null ? { diskGb: Number(r.disk_gb) } : {}),
-    profile: { role: String(r.profile_role ?? ""), description: String(r.profile_description ?? ""), instructions: String(r.profile_instructions ?? "") }, web: Number(r.web_on ?? 0) === 1,
+    profile: { role: String(r.profile_role ?? ""), description: String(r.profile_description ?? ""), instructions: String(r.profile_instructions ?? ""), skills: String(r.profile_skills ?? ""), startingMemory: String(r.profile_memory ?? "") }, web: Number(r.web_on ?? 0) === 1,
     browser: Number(r.web_on ?? 0) === 1 && Number(r.browser_on ?? 0) === 1,
     org: { team: String(r.org_team ?? ""), manager: String(r.org_manager ?? ""), responsibilities: String(r.org_responsibilities ?? "") } });
   const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "agent";
@@ -222,13 +222,13 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       const container = providerId !== EXTERNAL;
       const web = container && (webIn ?? true), browser = container && web && (browserIn ?? true);
       const setBy = webIn !== undefined || browserIn !== undefined ? "owner" : null;
-      const prof = { role: profile.role ?? "", description: profile.description ?? "", instructions: profile.instructions ?? "" };
+      const prof = { role: profile.role ?? "", description: profile.description ?? "", instructions: profile.instructions ?? "", skills: profile.skills ?? "", startingMemory: profile.startingMemory ?? "" };
       const id = role === "hr" ? "hr" : uniqueId("agents", slug(name));
       const dmId = `dm-${id}`;
       db.exec("BEGIN IMMEDIATE");
       try {
-        q("INSERT INTO agents (workspace_id, id, name, provider_id, model, dm_id, role, cpus, memory_mb, created_at, profile_role, profile_description, profile_instructions, web_on) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-          .run(workspaceId, id, name, providerId, model, dmId, role, cpus, memoryMb, clock.now().toISOString(), prof.role, prof.description, prof.instructions, web ? 1 : 0);
+        q("INSERT INTO agents (workspace_id, id, name, provider_id, model, dm_id, role, cpus, memory_mb, created_at, profile_role, profile_description, profile_instructions, profile_skills, profile_memory, web_on) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+          .run(workspaceId, id, name, providerId, model, dmId, role, cpus, memoryMb, clock.now().toISOString(), prof.role, prof.description, prof.instructions, prof.skills, prof.startingMemory, web ? 1 : 0);
         q("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title) VALUES (?,?,?,?)").run(workspaceId, dmId, "owner-dm", name);
         db.exec("COMMIT");
       } catch (e) {
@@ -250,6 +250,8 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       if (p.role !== undefined) cols.push(["profile_role", p.role]);
       if (p.description !== undefined) cols.push(["profile_description", p.description]);
       if (p.instructions !== undefined) cols.push(["profile_instructions", p.instructions]);
+      if (p.skills !== undefined) cols.push(["profile_skills", p.skills]);
+      if (p.startingMemory !== undefined) cols.push(["profile_memory", p.startingMemory]);
       if (web !== undefined) cols.push(["web_on", web ? 1 : 0]);
       // The browser needs web: turning web off turns it off too (the caller refuses browser on without web).
       if (browser !== undefined || web === false) cols.push(["browser_on", browser === true && web !== false ? 1 : 0]);

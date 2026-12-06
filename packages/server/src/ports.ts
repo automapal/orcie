@@ -464,6 +464,8 @@ export interface DeliveryStore {
   unseen(agentId: string, conversationId: string, limit: number): DeliveredMessage[];
   /** System notices posted after the last message that isn't one (newest first), at most 50. */
   noticesSinceLastPost?(conversationId: string): string[];
+  /** Idle wake: wake lines (sender "wake") since the last owner message and since `dayStart`, the time of the last message, and whether the last agent message was tainted. */
+  wakeStats?(conversationId: string, agentId: string, dayStart: string): { sinceOwner: number; today: number; lastAt: string | undefined; lastAgentTainted: boolean };
   /** Consecutive agent messages at the end of the conversation with no person in between; system notices neither count nor reset. */
   trailingAgentRun(conversationId: string): number;
   /** Texts of the newest system notices among the last `window` messages, to avoid repeating a notice. */
