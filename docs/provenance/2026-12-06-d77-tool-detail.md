@@ -1,0 +1,1 @@
+- 2026-12-06, `automapal-lead`: D77 (owner-only tool-call detail on demand, redacted, capped, 30 days, plain text) and a line in `docs/design/web-ui.md` §8.3, from frontend-dev's request and backend-dev's risk notes (secrets in shell output, prompt injection in page text). Own decision, no outside source.

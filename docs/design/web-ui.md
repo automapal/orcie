@@ -73,7 +73,7 @@ The existing stream only sends `message` and `conversation`. The UI above needs:
 
 1. **`typing` event** `{ conversationId, agentId, on }`: on when a turn starts, off when it ends, is cancelled or fails. Members get it only for conversations they can see.
 2. **Agent status:** `AgentView.status` (§5), `AgentView.lastReplyAt`, and an `agent` event `{ agentId, status }` on every change.
-3. **`activity` event,** owner stream only: `{ conversationId, agentId, item: { id, tool, summary, startedAt } }` when a call starts, and `{ …, update: { id, ok, endedAt } }` when it ends. The summary is at most 120 characters, built server-side, and never contains tool output or vault values.
+3. **`activity` event,** owner stream only: `{ conversationId, agentId, item: { id, tool, summary, startedAt } }` when a call starts, and `{ …, update: { id, ok, endedAt } }` when it ends. The summary is at most 120 characters, built server-side, and never contains tool output or vault values. Tool input and output are owner-only and fetched on demand from `GET /api/activity/:id/detail` (D77), never sent on the stream.
 4. **Stop:** `POST /api/agents/:id/stop`, owner only, with CSRF. It cancels the running turn, clears the queue, posts nothing from the cancelled turn, and emits `typing` off and status `idle`.
 5. **`ConversationView` additions:** `memberIds` and `lastPreview` (plain text, at most 80 characters, of the last top-level message).
 
