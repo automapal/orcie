@@ -50,7 +50,7 @@ export interface CloudConfig {
   /** The real Google client. Without it the real entry point refuses to start. */
   readonly googleClientId: string;
   readonly googleClientSecretPath: string;
-  /** C1: the relay's public key (raw, base64url), pinned here; without it no lookup is answered. */
+  /** The relay's public key for name lookups, pinned here and never fetched. Absent: the lookup route stays closed. */
   readonly relayPublic?: KeyObject;
 }
 

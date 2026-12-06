@@ -176,11 +176,22 @@ export function agentPath(path: string | undefined): string | undefined {
   const agents = (p: string) => !p.startsWith("/") || /^\/(data|tmp|home|root|var\/tmp|dev\/shm)(\/|$)/.test(p);
   return [...parts.filter((p) => !agents(p)), ...parts.filter(agents)].join(":");
 }
+/**
+ * D71: where the agent's own installs go (npm -g, pip, go, cargo), set by the image (packages/agent/Dockerfile) and passed on to
+ * the CLI and every command it runs. Fixed names, never a credential; without them `npm install -g` and `pip install` fail
+ * without root.
+ */
+export const INSTALL_ENV = ["NPM_CONFIG_PREFIX", "PIP_BREAK_SYSTEM_PACKAGES", "GOPATH", "CARGO_HOME"] as const;
+export function installEnv(src: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const k of INSTALL_ENV) { const v = src[k]; if (v !== undefined && /^[A-Za-z0-9/._-]{1,200}$/.test(v)) env[k] = v; }
+  return env;
+}
 /** The image's node, for the MCP servers the CLI starts (never looked up on PATH): the service's own. */
 export const NODE_BIN = process.execPath;
 
 /**
- * The environment the CLI gets: PATH (agentPath), HOME, LANG and TERM, the hook's port and per-turn token, and (D46) the tunnel's base URL
+ * The environment the CLI gets: PATH (agentPath), HOME, LANG and TERM, the install locations (INSTALL_ENV), the hook's port and per-turn token, and (D46) the tunnel's base URL
  * with the turn's model key. No provider credential is ever passed on: the container has none, and any key or token in the
  * service's own environment is dropped.
  */
@@ -188,6 +199,7 @@ export function claudeEnv(src: NodeJS.ProcessEnv, hook?: HookAccess, model?: Mod
   const env: NodeJS.ProcessEnv = {};
   for (const k of ["PATH", "HOME", "LANG", "TERM"]) if (src[k] !== undefined) env[k] = src[k];
   if (env["PATH"] !== undefined) env["PATH"] = agentPath(env["PATH"]);
+  Object.assign(env, installEnv(src));
   if (hook) { env["AGENT_PORT"] = String(hook.port); env["ORCIE_HOOK_TOKEN"] = hook.token; }
   if (model) { env["ANTHROPIC_BASE_URL"] = `${model.root}/anthropic`; env["ANTHROPIC_API_KEY"] = model.key; }
   return env;

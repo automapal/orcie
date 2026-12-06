@@ -1,14 +1,14 @@
 // The cloud's HTTP surface. Slice 1: the key list, the wrapping public key, the run upload and a data-free health check.
-import { createPublicKey, verify, type KeyObject } from "node:crypto";
 import { isIP } from "node:net";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { KeyStore } from "./keystore.js";
-import type { NameStore } from "./names.js";
+import type { Names } from "./names.js";
 import type { Registry } from "./registry.js";
 
 export interface CloudServerOptions {
   readonly store: KeyStore;
   readonly registry?: Registry;
+  readonly names?: Names;
   /** The cloud's own public origin, used for links it hands out (the /approve page). */
   readonly publicOrigin?: string;
   readonly nowMs?: () => number;
@@ -16,23 +16,7 @@ export interface CloudServerOptions {
   readonly ratePerMinute?: number;
   /** Uploads per client address per minute: its own, tighter bucket, so strangers can't push out the Mac's daily run. */
   readonly uploadsPerMinute?: number;
-  /** C1 names. Without it the name routes answer 404. */
-  readonly names?: NameStore;
-  /** The relay's public key, pinned in config (never fetched): only it may look names up. */
-  readonly relayKey?: KeyObject;
 }
-
-export const LABEL_CLAIM = "orcie-c1-claim\n";
-export const LABEL_LOOKUP = "orcie-c1-lookup\n";
-const DRIFT_S = 30;
-const NONCE = /^[A-Za-z0-9_-]{16,128}$/;
-const INSTANCE = /^[A-Za-z0-9_-]{1,64}$/;
-const REQUEST = /^nr_[A-Za-z0-9_-]{24}$/;
-const sigOk = (key: KeyObject | undefined, msg: Buffer, sig: unknown): boolean => {
-  if (!key || typeof sig !== "string" || !/^[A-Za-z0-9_-]{86}$/.test(sig)) return false;
-  try { return verify(null, msg, key, Buffer.from(sig, "base64url")); } catch { return false; }
-};
-const rawKey = (x: string): KeyObject | undefined => { try { return createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x }, format: "jwk" }); } catch { return undefined; } };
 
 const MAX_BODY = 256 * 1024;
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -86,67 +70,6 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
     req.on("error", () => done(undefined));
   });
 
-  /**
-   * C1 (cloud-connect.md, "C1 interface"). Instance calls are signed with the registered instance key over a labelled message
-   * plus the raw body; the relay's lookup is signed with the relay's pinned key. A bad signature, an unknown instance or another
-   * instance's request all get the same 404 with no detail.
-   */
-  const names = async (req: IncomingMessage, res: ServerResponse, path: string, m: string, nowS: number): Promise<void> => {
-    const store = o.names!;
-    const nf = () => json(res, 404, { error: "not_found" });
-    // An instance's signed body: {instance_id, nonce, iat, ...}, iat within 30 s, the nonce new.
-    const signed = async (): Promise<{ instanceId: string; body: Record<string, unknown> } | undefined> => {
-      const raw = await readBody(req);
-      if (!raw) return undefined;
-      let body: unknown;
-      try { body = JSON.parse(raw.toString("utf8")); } catch { return undefined; }
-      if (typeof body !== "object" || body === null || Array.isArray(body)) return undefined;
-      const b = body as Record<string, unknown>;
-      const id = b["instance_id"], nonce = b["nonce"], iat = b["iat"];
-      if (typeof id !== "string" || !INSTANCE.test(id) || typeof nonce !== "string" || !NONCE.test(nonce) || typeof iat !== "number" || !Number.isSafeInteger(iat) || Math.abs(iat - nowS) > DRIFT_S) return undefined;
-      const inst = store.instance(id);
-      if (!inst || !sigOk(rawKey(inst.publicKey), Buffer.concat([Buffer.from(LABEL_CLAIM), raw]), req.headers["orcie-instance-signature"])) return undefined;
-      if (!store.useNonce(id, nonce)) return undefined;
-      return { instanceId: id, body: b };
-    };
-    if (path === "/api/v1/names") {
-      if (m !== "POST") return json(res, 405, { error: "method" });
-      const s = await signed();
-      if (!s) return nf();
-      const r = store.claim(s.instanceId, s.body["name"] as string);
-      if (!r.ok) return r.code === "name_taken" ? json(res, 409, { error: "name_taken" }) : r.code === "unknown_instance" || r.code === "nonce_reused" ? nf() : json(res, 400, { error: r.code });
-      const origin = (o.publicOrigin ?? "https://orcie.automapal.com").replace(/\/+$/, "");
-      return json(res, 200, { request_id: r.requestId, approve_url: `${origin}/approve?${new URLSearchParams({ purpose: "name", request: r.requestId })}` });
-    }
-    const done = /^\/api\/v1\/names\/([^/]+)\/complete$/.exec(path);
-    if (done) {
-      if (m !== "POST") return json(res, 405, { error: "method" });
-      if (!REQUEST.test(done[1]!)) { req.resume(); return nf(); }
-      const s = await signed();
-      if (!s) return nf();
-      const r = store.complete(done[1]!, s.instanceId);
-      switch (r.kind) {
-        case "waiting": return json(res, 202, { state: "waiting" });
-        // name_changed: the instance had another name, so it ends every session (QA: a cookie for the old name must not live on).
-        case "approved": return json(res, 200, { name: r.name, name_changed: r.changed });
-        case "refused": return json(res, 403, { error: "refused" });
-        case "not_found": return nf();
-        case "error": return json(res, r.code === "name_taken" || r.code === "name_held" ? 409 : 400, { error: r.code });
-      }
-    }
-    const look = /^\/api\/v1\/names\/([a-z0-9-]{1,40})$/.exec(path);
-    if (look && m === "GET") {
-      const name = look[1]!;
-      const iat = Number(req.headers["orcie-relay-iat"]);
-      if (!o.relayKey || !Number.isSafeInteger(iat) || Math.abs(iat - nowS) > DRIFT_S || !sigOk(o.relayKey, Buffer.from(`${LABEL_LOOKUP}${name}\n${iat}`), req.headers["orcie-relay-signature"])) return nf();
-      const v = store.lookup(name);
-      if (!v) return nf();
-      return json(res, 200, { name: v.name, instance_id: v.instanceId, public_key: v.publicKey, revoked: v.revoked });
-    }
-    req.resume();
-    return nf();
-  };
-
   const readJson = async (req: IncomingMessage, res: ServerResponse): Promise<unknown> => {
     const raw = await readBody(req, 4096);
     if (!raw) { json(res, 413, { error: "too_large" }, { connection: "close" }); return undefined; }
@@ -158,7 +81,8 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
       const url = new URL(req.url ?? "/", "http://cloud.invalid");
       const path = url.pathname;
       const m = req.method ?? "GET";
-      // The relay's lookups come from one address for every name; they are signed, so they skip the per-address limit.
+      // The relay's lookups come from one address for every name; they are signed (checked in Names.lookup), so they skip the
+      // per-address limit rather than starve each other.
       const relayLookup = m === "GET" && path.startsWith("/api/v1/names/") && req.headers["orcie-relay-signature"] !== undefined;
       const wait = relayLookup ? 0 : (path === "/api/v1/keys/lists" && m === "PUT" ? limitUpload : limit)(clientAddress(req));
       if (wait > 0) return json(res, 429, { error: "rate_limited" }, { "retry-after": String(wait) });
@@ -184,9 +108,6 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
         const r = o.store.importRun(body);
         return r.ok ? json(res, 200, { lists: r.lists, keys: r.keys }) : json(res, r.code === "version_not_higher" || r.code === "key_conflict" ? 409 : 400, { error: r.code });
       }
-      // /approve (registration and purpose=name) needs the owner signed in to their cloud account, C0's Google step. Until it
-      // exists there is no page: 404, so nothing can be approved and no name taken without its owner.
-      if (o.names && (path === "/api/v1/names" || path.startsWith("/api/v1/names/"))) return names(req, res, path, m, nowS);
       if (o.registry && path === "/api/v1/instances") {
         if (m !== "POST") return json(res, 405, { error: "method" });
         const body = await readJson(req, res);
@@ -209,6 +130,28 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
           case "expired": return json(res, 410, { error: "request_expired" });
           default: return json(res, 404, { error: "not_found" });
         }
+      }
+      const nm = o.names;
+      if (nm && path === "/api/v1/names") {
+        if (m !== "POST") return json(res, 405, { error: "method" });
+        const raw = await readBody(req, 4096);
+        if (!raw) return json(res, 413, { error: "too_large" }, { connection: "close" });
+        const r = nm.claim(raw, req.headers["orcie-instance-signature"]);
+        return json(res, r.status, r.body);
+      }
+      const comp = /^\/api\/v1\/names\/([A-Za-z0-9_-]{1,64})\/complete$/.exec(path);
+      if (nm && comp) {
+        if (m !== "POST") return json(res, 405, { error: "method" });
+        const raw = await readBody(req, 4096);
+        if (!raw) return json(res, 413, { error: "too_large" }, { connection: "close" });
+        const r = nm.complete(comp[1]!, raw, req.headers["orcie-instance-signature"]);
+        return json(res, r.status, r.body);
+      }
+      const look = /^\/api\/v1\/names\/([a-z0-9-]{1,64})$/.exec(path);
+      if (nm && look) {
+        if (m !== "GET") return json(res, 405, { error: "method" });
+        const r = nm.lookup(look[1]!, req.headers["orcie-relay-iat"], req.headers["orcie-relay-signature"]);
+        return json(res, r.status, r.body);
       }
       return json(res, 404, { error: "not_found" });
     })().catch(() => { if (!res.headersSent) json(res, 500, { error: "internal" }); else res.destroy(); });

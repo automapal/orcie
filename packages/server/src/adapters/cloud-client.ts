@@ -167,7 +167,7 @@ export function createCloudSignIn(o: {
       if (r.status === 0 || r.status >= 500) return { ok: false, code: "cloud_unreachable" };
       const err = r.json?.["error"];
       if (r.status === 409) return { ok: false, code: err === "name_held" ? "name_held" : "name_taken" };
-      if (r.status === 400) return { ok: false, code: err === "name_reserved" ? "name_reserved" : "name_invalid" };
+      if (r.status === 400 && (err === "name_reserved" || err === "name_invalid")) return { ok: false, code: err };
       const requestId = r.json?.["request_id"], approve = r.json?.["approve_url"];
       let approveUrl: URL | undefined;
       try { approveUrl = typeof approve === "string" ? new URL(approve) : undefined; } catch { approveUrl = undefined; }
@@ -178,7 +178,8 @@ export function createCloudSignIn(o: {
     async completeName(requestId) {
       const instanceId = api.instanceId();
       if (!instanceId || !REQUEST_ID.test(requestId)) return { kind: "refused", code: "not_registered" };
-      const r = await signedPost(`/api/v1/names/${requestId}/complete`, { instance_id: instanceId, nonce: randomBytes(18).toString("base64url"), iat: o.nowS() });
+      // The request id is in the signed body too, so a signed poll can't be replayed against another request.
+      const r = await signedPost(`/api/v1/names/${requestId}/complete`, { instance_id: instanceId, request_id: requestId, nonce: randomBytes(18).toString("base64url"), iat: o.nowS() });
       if (r.status === 0 || r.status >= 500) return { kind: "cloud_unreachable" };
       if (r.status === 202) return { kind: "waiting" };
       const name = r.json?.["name"];
