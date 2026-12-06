@@ -843,6 +843,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .provider-row > :last-child { margin-bottom: 0; }
 /* Settings → Agents (D71): one card per agent, like AI providers, with a switch on the right (PM, 0.0.86). */
 .sudo-label { display: flex; align-items: center; gap: 12px; cursor: pointer; }
+.sudo-token { margin: 4px 0 0; overflow-wrap: anywhere; }
 .sudo-text { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; overflow-wrap: anywhere; }
 input.switch { appearance: none; -webkit-appearance: none; flex: 0 0 auto; position: relative; width: 44px; height: 26px; min-height: 0; margin: 0;
   border-radius: 999px; background: color-mix(in srgb, var(--fg) 22%, var(--bg)); cursor: pointer; transition: background .15s; }
@@ -888,6 +889,8 @@ input.switch:disabled { opacity: .55; cursor: default; }
 .bp-holder { flex: 0 0 auto; padding: 2px 9px; border-radius: 999px; font-weight: 600; font-size: 12px; background: color-mix(in srgb, var(--fg) 8%, var(--bg)); }
 .bp-holder.owner { background: var(--accent); color: #fff; }
 .bp-holder.help { background: color-mix(in srgb, var(--warn) 25%, var(--bg)); }
+.bp-holder.down { background: color-mix(in srgb, var(--bad) 18%, var(--bg)); }
+.bp-head-restart { flex: 0 0 auto; padding: 2px 10px; font-size: 12px; min-height: 26px; }
 .bp-page { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .bp-mode { flex: 0 0 auto; font-size: 12px; color: var(--muted); }
 .bp-mode.mode-live::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: var(--bad); vertical-align: 1px; }

@@ -14,7 +14,7 @@ const view = (o: Partial<BrowserView> = {}): BrowserView => ({ agentId: "a_1", r
 // A live view that never connects: the panel stays on "Connecting".
 const LIVE: LiveDeps = { loadRfb: () => new Promise(() => undefined), openSocket: () => { throw new Error("unused"); } };
 
-function setup(o: Partial<BrowserPanelProps> = {}, first: BrowserView = view()) {
+function setup(o: Partial<BrowserPanelProps> = {}, first: BrowserView = view(), firstFails?: unknown) {
   const log: string[] = [];
   const api = {
     browserView: vi.fn(async () => first),
@@ -23,6 +23,7 @@ function setup(o: Partial<BrowserPanelProps> = {}, first: BrowserView = view()) 
     browserRestart: vi.fn(async () => { log.push("restart"); return view(); }),
     browserType: vi.fn(async (_id: string, text: string, submit: boolean) => { log.push(`type:${text}:${submit}`); }),
   };
+  if (firstFails) api.browserView.mockRejectedValueOnce(firstFails);
   const onClose = vi.fn();
   const r = render(<BrowserPanel api={api} agentId="a_1" agentName="Ada" twoFactorOk onClose={onClose} onSignedOut={() => undefined} quietMs={50}
     liveDeps={LIVE} {...o} />);
@@ -105,6 +106,25 @@ describe("BrowserPanel (B3)", () => {
     await waitFor(() => expect(screen.getByTestId("browser-take")).toBeEnabled());
     fireEvent.click(screen.getByTestId("browser-take"));
     await waitFor(() => expect(screen.getByTestId("browser-error").textContent).toBe("Ada's browser isn't answering. Try again, or restart it."));
+  });
+
+  it("a browser that isn't running says so in the head, offers Restart there, and recovers after it", async () => {
+    const { log } = setup({}, view(), new ApiError(503, "browser_down"));
+    await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Browser not running"));
+    expect(screen.getByTestId("browser-mode").textContent).toBe("Off");
+    expect(screen.getByTestId("browser-panel").textContent).not.toMatch(/Connecting/);
+    expect(screen.getByTestId("browser-error").textContent).toBe("Ada's browser isn't answering. Try again, or restart it.");
+    fireEvent.click(screen.getByTestId("browser-head-restart"));
+    await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Ada has control"));
+    expect(log).toEqual(["restart"]);
+    expect(screen.queryByTestId("browser-head-restart")).toBeNull();
+    expect(screen.queryByTestId("browser-error")).toBeNull();
+  });
+
+  it("a browser that is off says so in the head, with no Restart there", async () => {
+    setup({}, view(), new ApiError(409, "browser_off"));
+    await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Browser is off"));
+    expect(screen.queryByTestId("browser-head-restart")).toBeNull();
   });
 
   it("an idle session collapses to Browser session ended, and can be shown again; close closes", async () => {

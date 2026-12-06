@@ -195,6 +195,35 @@ describe("code-host credential through the server (D66, scenario 29)", () => {
     expect(JSON.stringify(rows)).not.toContain(TOKEN);
   });
 
+  it("D73: an agent with sudo gets only a fine-grained token; a classic or OAuth token is refused token_scope at grant and at use", async () => {
+    const s = await ownerSession(srv.url, dir, true);
+    const classic = await j(await createToken(s, { service: "gh-classic", secret: "ghp_ClassicCodeHostToken_0123456789" }));
+    const fine = await j(await createToken(s, { service: "gh-fine" }));
+    const dev = await hire(s, "dev-root"), held = await hire(s, "held-1");
+    expect((await call(s, "PUT", `/api/agents/${dev.id}/sudo`, { on: true })).status).toBe(200);
+    // At the grant: the classic token is refused for the agent with sudo, and nothing is stored.
+    const r = await call(s, "PUT", `/api/vault/${classic.id}/grants`, { agentIds: [dev.id] });
+    expect([r.status, (await j(r)).code]).toEqual([400, "token_scope"]);
+    expect((await j(await call(s, "GET", "/api/vault"))).entries.find((e: any) => e.id === classic.id).grantedTo).toEqual([]);
+    expect((await call(s, "PUT", `/api/vault/${fine.id}/grants`, { agentIds: [dev.id] })).status).toBe(200);
+    expect(await gitCredential(s, dev)).toMatchObject({ ok: true });
+    // At use: a classic grant held before sudo, or reached by prefix, is refused; turning sudo on lists it first.
+    expect((await call(s, "PUT", `/api/vault/${fine.id}/grants`, { agentIds: [] })).status).toBe(200);
+    expect((await call(s, "PUT", `/api/vault/${classic.id}/grants`, { agentIds: [held.id] })).status).toBe(200);
+    expect(await gitCredential(s, held)).toMatchObject({ ok: true });
+    const warn = await call(s, "PUT", `/api/agents/${held.id}/sudo`, { on: true });
+    expect([warn.status, (await j(warn)).grants]).toEqual([409, ["gh-classic"]]);
+    expect((await call(s, "PUT", `/api/agents/${held.id}/sudo`, { on: true, confirm: true })).status).toBe(200);
+    expect(await gitCredential(s, held)).toEqual({ name: "git_credential", ok: false, out: "no credential" });
+    expect((await call(s, "PUT", `/api/vault/${classic.id}/grants`, { agentIds: [], grantPrefixes: ["dev-"] })).status).toBe(200);
+    expect(await gitCredential(s, dev)).toMatchObject({ ok: false });
+    // OAuth tokens (gho_) can't be stored for github.com at all (not_a_token), so they never reach an agent.
+    expect((await createToken(s, { service: "gh-oauth", secret: "gho_OAuthCodeHostToken_0123456789" })).status).toBe(400);
+    const rows = (await j(await call(s, "GET", "/api/audit?kind=codehost.use"))).entries as any[];
+    expect(rows.map((x) => `${x.agentId} ${x.detail}`)).toEqual(expect.arrayContaining([`${held.id} github.com refused token_scope`, `${dev.id} github.com refused token_scope`]));
+    expect(JSON.stringify(rows)).not.toContain("ghp_Classic");
+  });
+
   it("vault_list and vault_get never show or return a code-host token, even to its grantee", async () => {
     const s = await ownerSession(srv.url, dir, true);
     const e = await j(await createToken(s));
