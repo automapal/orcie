@@ -12,9 +12,9 @@ export function lastMessageText(prompt: string): string {
  * A scripted call with `hold: true` runs as the provider's own tool (like the CLI's Bash): it shows in the stream as running
  * until POST /api/test/release, then ends ok. It does not reach the platform's tool handler.
  */
-export type ScriptedReply = string | { text?: string; tools: Array<{ name: string; args: Record<string, unknown>; hold?: true; end?: "ok" | "refused" | "error" }> }
+export type ScriptedReply = string | { blocks: readonly string[] } | { text?: string; tools: Array<{ name: string; args: Record<string, unknown>; hold?: true; end?: "ok" | "refused" | "error" }> }
   /** P0b: the turn fails, with the provider's "model not found" code or as an ordinary (transient) failure. */
-  | { fail: "model_not_found" | "transient" };
+  | { fail: "model_not_found" | "transient" | "stopped_vault" };
 
 /** Scripted provider for CI: no Docker, no token. Replies "echo: <prompt>" and numbers its sessions. */
 export class FakeProvider implements AiProvider {
@@ -42,7 +42,7 @@ export class FakeProvider implements AiProvider {
   constructor(readonly id = "fake") {}
   async signIn() { this.login = "ok"; }
   async checkLogin() { return this.login; }
-  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string; web?: boolean; browser?: boolean; decide?: DecideTool }) {
+  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string; web?: boolean; browser?: boolean; decide?: DecideTool; codeHost?: (host: string) => { readonly username: string; readonly password: string } | undefined }) {
     const session: SessionRef = input.sessionRef ?? { providerId: this.id, value: `fake-session-${++this.n}` };
     const toolResults: Array<{ name: string; ok: boolean; out: string }> = [];
     this.turns.push({ ...input, sessionOut: session.value, toolResults });
@@ -58,8 +58,10 @@ export class FakeProvider implements AiProvider {
       const fail = typeof next === "object" && "fail" in next ? next.fail : undefined;
       const reply = typeof next === "string" ? next : (next && "text" in next ? next.text : undefined) ?? `echo: ${lastMessageText(input.prompt)}`;
       const calls = typeof next === "object" && "tools" in next ? next.tools : [];
+      // `blocks`: one text event per block, like a provider that narrates between its steps.
+      const blocks = typeof next === "object" && "blocks" in next ? next.blocks : [reply];
       const events: TurnEvent[] = [
-        { type: "text", text: reply },
+        ...blocks.map((text) => ({ type: "text" as const, text })),
         { type: "usage", inputTokens: input.prompt.length, outputTokens: input.prompt.length + 6 },
       ];
       return { fail, calls, events };
@@ -71,6 +73,7 @@ export class FakeProvider implements AiProvider {
         if (gate) await gate.promise;
         const { fail, calls, events } = plan(gate ? self.scripted.shift() : early);
         if (fail === "model_not_found") throw new ProviderTurnError("the provider reports that this model doesn't exist", "model_not_found");
+        if (fail === "stopped_vault") throw new ProviderTurnError("stopped: another turn signed in with a password", "stopped_vault");
         if (fail === "transient") throw new Error("the provider is overloaded (scripted transient failure)");
         // Scripted tool calls go through the same handler a real provider would use, so the platform's checks apply.
         for (const c of calls) {
@@ -86,6 +89,13 @@ export class FakeProvider implements AiProvider {
             try { const u = new URL(String(c.args["url"] ?? "")); if (u.protocol === "https:" || u.protocol === "http:") host = u.hostname; } catch { /* no host */ }
             yield { type: "tool" as const, name: c.name, summary: "", ...(host ? { host } : {}) };
             toolResults.push({ name: c.name, ok: true, out: "page read" });
+            continue;
+          }
+          // D66: what git's credential helper does in a container: asks for the code-host credential for a host. The result
+          // says only whether one came and its user name, never the token.
+          if (c.name === "git_credential") {
+            const got = input.codeHost?.(String(c.args["host"] ?? ""));
+            toolResults.push({ name: c.name, ok: got !== undefined, out: got ? `credential for ${got.username}` : "no credential" });
             continue;
           }
           // A provider-own call that says how it ended (the agent service's tool_end), e.g. a ToolSearch the CLI refused.

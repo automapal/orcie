@@ -13,7 +13,8 @@ import { createServer as netServer } from "node:net";
 export { publicAddress } from "./egress.mjs";
 import { upgrade } from "./ws-lite.mjs";
 import { FILL_FN } from "./fill.mjs";
-import { holdAllows, holdHosts } from "./hold.mjs";
+import { holdAllows, holdHosts, navigateAllowed } from "./hold.mjs";
+import { COVERED, createCacheHold } from "./nocache.mjs";
 import { createFillGuard } from "./fillguard.mjs";
 
 const DISPLAY = ":99", PROXY = 9223;
@@ -129,8 +130,8 @@ function onChromiumMessage(text) {
     if (j.result?.sessionId && p.client === cdp.client) cdp.clientSessions.add(j.result.sessionId);
     // A new browser context gets downloads denied before the client learns its id, so no page in it can download first.
     const ctx = p.method === "Target.createBrowserContext" ? j.result?.browserContextId : undefined;
-    if (typeof ctx === "string") { void denyDownloads(ctx).finally(() => p.client?.send(JSON.stringify({ ...j, id: p.origId }))); return; }
-    p.client?.send(JSON.stringify({ ...j, id: p.origId }));
+    if (typeof ctx === "string") { gateClient(denyDownloads(ctx), JSON.stringify({ ...j, id: p.origId }), p.client); return; }
+    toClient(JSON.stringify({ ...j, id: p.origId }), p.client);
     return;
   }
   // Any context this process hasn't denied yet (one made some other way) gets the deny as soon as a target in it shows up.
@@ -138,10 +139,46 @@ function onChromiumMessage(text) {
   if ((j.method === "Target.targetCreated" || j.method === "Target.attachedToTarget") && typeof seenCtx === "string" && !denied.has(seenCtx)) void denyDownloads(seenCtx);
   // Events: never this process's own sessions to the client.
   if (j.sessionId && cdp.internalSessions.has(j.sessionId)) return;
-  if (j.method === "Target.attachedToTarget" && j.params?.sessionId && !j.sessionId) cdp.clientSessions.add(j.params.sessionId);
+  if (j.method === "Target.attachedToTarget" && j.params?.sessionId && !j.sessionId) {
+    cdp.clientSessions.add(j.params.sessionId);
+    // While a password is held, a tab the client is told about (paused until it says run) first gets the cache and service
+    // worker turned off, so its first load can't come from either.
+    const ti = j.params.targetInfo;
+    if (cacheHold.held() && ti && COVERED.has(ti.type)) { gateClient(cacheHold.add(ti.targetId, ti.type), text); return; }
+  }
+  if (j.method === "Target.detachedFromTarget" && j.params?.sessionId && holdSessions.has(j.params.sessionId)) { cacheHold.gone(holdSessions.get(j.params.sessionId)); holdSessions.delete(j.params.sessionId); }
   if (j.method === "Target.detachedFromTarget" && j.params?.sessionId) { cdp.internalSessions.delete(j.params.sessionId); cdp.clientSessions.delete(j.params.sessionId); if (internal.pageSession === j.params.sessionId) { internal.pageSession = null; internal.pageTargetId = null; } }
-  cdp.client?.send(text);
+  toClient(text);
 }
+/**
+ * Messages to the client keep Chromium's order: while one waits on something (`gateClient`), the ones after it queue behind it.
+ */
+let clientGate = null;
+function toClient(text, client = cdp.client) {
+  if (!clientGate) { client?.send(text); return; }
+  const g = clientGate = clientGate.then(() => client?.send(text));
+  void g.then(() => { if (clientGate === g) clientGate = null; });
+}
+function gateClient(wait, text, client = cdp.client) {
+  const g = clientGate = (clientGate ?? Promise.resolve()).then(() => wait).catch(() => {}).then(() => client?.send(text));
+  void g.then(() => { if (clientGate === g) clientGate = null; });
+}
+/** The hold's own sessions (sessionId -> targetId), with the cache and service workers off in them (nocache.mjs). */
+const holdSessions = new Map();
+const cacheHold = createCacheHold({
+  targets: async () => (await cdpCall("Target.getTargets")).targetInfos ?? [],
+  open: async (targetId) => {
+    const { sessionId } = await cdpCall("Target.attachToTarget", { targetId, flatten: true });
+    cdp.internalSessions.add(sessionId); holdSessions.set(sessionId, targetId);
+    return {
+      send: (method, params) => cdpCall(method, params, sessionId),
+      close: () => { holdSessions.delete(sessionId); return cdpCall("Target.detachFromTarget", { sessionId }).finally(() => cdp.internalSessions.delete(sessionId)); },
+    };
+  },
+});
+// The sidecar starts held (hold.hosts = []), so the overrides start on too; a sweep also catches tabs opened with no client.
+void cacheHold.on();
+setInterval(() => { if (cacheHold.held()) void cacheHold.sweep(); }, 1000).unref();
 /** Contexts whose downloads this process has denied ("" is the default context); cleared when Chromium restarts. */
 const denied = new Set();
 function denyDownloads(browserContextId) {
@@ -170,7 +207,7 @@ function startChromium() {
     p.stdio[3].on("error", () => {}); p.stdio[4].on("error", () => {});
     const t = Date.now();
     p.on("exit", () => {
-      cdp.proc = null; internal.pageSession = null; internal.pageTargetId = null; cdp.internalSessions.clear(); denied.clear();
+      cdp.proc = null; internal.pageSession = null; internal.pageTargetId = null; cdp.internalSessions.clear(); denied.clear(); holdSessions.clear(); cacheHold.reset();
       guard.reset(); // D67: no filled document or value outlives the browser
       for (const [, q] of cdp.pending) q.internal ? q.reject(new Error("the browser restarted")) : undefined;
       cdp.pending.clear(); cdp.client?.close();
@@ -277,6 +314,8 @@ export function bridgeLine(line, hosts) {
   if (j.method !== "tools/call") return { forward: true };
   const name = String(j.params?.name ?? "");
   if (!BROWSER_TOOLS.includes(name)) return { reply: { jsonrpc: "2.0", id: j.id ?? null, error: { code: -32601, message: "that browser tool is not available" } } };
+  const n = name === "browser_navigate" ? navigateAllowed(j.params?.arguments) : { allow: true };
+  if (!n.allow) return { reply: { jsonrpc: "2.0", id: j.id ?? null, error: { code: -32600, message: n.reason } } };
   const v = holdAllows(hosts, name, j.params?.arguments);
   return v.allow ? { forward: true } : { reply: { jsonrpc: "2.0", id: j.id ?? null, error: { code: -32600, message: v.reason } } };
 }
@@ -358,8 +397,8 @@ async function command(c) {
     }
     case "take": startIfIdle(); Object.assign(control, { holder: "human", since: Date.now(), pending: false }); return view();
     case "release": Object.assign(control, { holder: "agent", since: Date.now(), pending: false, note: String(c.note ?? "").slice(0, 1000) || null }); settle(); return view();
-    case "hold": { const h = holdHosts(c.hosts); if (!h) return { error: "bad hosts" }; hold.hosts = h; return { held: true }; }
-    case "unhold": hold.hosts = null; return { held: false };
+    case "hold": { const h = holdHosts(c.hosts); if (!h) return { error: "bad hosts" }; hold.hosts = h; await cacheHold.on(); return { held: true }; }
+    case "unhold": hold.hosts = null; await cacheHold.off(); return { held: false };
     case "cancel": Object.assign(control, { pending: false, reason: null }); settle(); return view();
     case "type": {
       if (control.holder !== "human") return { error: "take control first" };
@@ -372,7 +411,12 @@ async function command(c) {
       return { ok: true };
     }
     case "fill": return fill(c);
-    case "screenshot": return { png: (await run("import", ["-window", "root", "png:-"])).toString("base64") };
+    case "screenshot": {
+      // A thumbnail (bundle ruling, 2026-12-06): only the server's three widths, as JPEG at quality 70; otherwise the full PNG.
+      const w = [320, 480, 960].includes(c.width) ? c.width : 0;
+      if (w) return { jpeg: (await run("import", ["-window", "root", "-resize", `${w}x`, "-quality", "70", "jpeg:-"])).toString("base64") };
+      return { png: (await run("import", ["-window", "root", "png:-"])).toString("base64") };
+    }
     case "restart":
       Object.assign(control, { holder: "agent", pending: false, reason: null, note: null }); settle();
       procs.get("chromium")?.kill("SIGTERM"); return { restarted: true };

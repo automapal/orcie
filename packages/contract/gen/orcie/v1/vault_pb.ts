@@ -11,7 +11,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file orcie/v1/vault.proto.
  */
 export const file_orcie_v1_vault: GenFile = /*@__PURE__*/
-  fileDesc("ChRvcmNpZS92MS92YXVsdC5wcm90bxIIb3JjaWUudjEikgIKDlZhdWx0RW50cnlWaWV3EisKAmlkGAEgASgJQh+KtRgbEhdedl9bQS1aYS16MC05Xy1dezgsMzJ9JCABEj0KB3NlcnZpY2UYAiABKAlCLIq1GCgSJF5bQS1aYS16MC05XVtBLVphLXowLTkgLl9AKy1dezAsNjN9JCABEhcKB2FjY291bnQYAyABKAlCBoq1GAIgARIQCgN1cmwYBCABKAlIAIgBARISCgpncmFudGVkX3RvGAUgAygJEhUKBXNob3J0GAYgASgIQgaKtRgCIAESGgoKY3JlYXRlZF9hdBgHIAEoCUIGirUYAiABEhoKCnVwZGF0ZWRfYXQYCCABKAlCBoq1GAIgAUIGCgRfdXJsIjYKCVZhdWx0TGlzdBIpCgdlbnRyaWVzGAEgAygLMhgub3JjaWUudjEuVmF1bHRFbnRyeVZpZXcitgEKEFZhdWx0RW50cnlDcmVhdGUSPQoHc2VydmljZRgBIAEoCUIsirUYKBIkXltBLVphLXowLTldW0EtWmEtejAtOSAuX0ArLV17MCw2M30kIAESFwoHYWNjb3VudBgCIAEoCUIGirUYAiABEhYKBnNlY3JldBgDIAEoCUIGirUYAiABEjIKA3VybBgEIAEoCUIlirUYIRIdXmh0dHBzOi8vW15ccy9dezEsMjUzfSgvLiopPyQgASKTAQoQVmF1bHRFbnRyeVVwZGF0ZRIUCgdhY2NvdW50GAEgASgJSACIAQESEwoGc2VjcmV0GAIgASgJSAGIAQESNQoDdXJsGAMgASgJQiOKtRgfEh1eaHR0cHM6Ly9bXlxzL117MSwyNTN9KC8uKik/JEgCiAEBQgoKCF9hY2NvdW50QgkKB19zZWNyZXRCBgoEX3VybCIgCgtWYXVsdEdyYW50cxIRCglhZ2VudF9pZHMYASADKAkipgEKDFZhdWx0UmVmdXNhbBJ0CgVlcnJvchgBIAEoCUJlirUYYQoQc2VjcmV0X3Rvb19zaG9ydAoRZHVwbGljYXRlX3NlcnZpY2UKDXNpdGVfcmVxdWlyZWQKCW5vdF9mb3VuZAoLYmFkX3JlcXVlc3QKEXZhdWx0X3VuYXZhaWxhYmxlIAESFAoHbWVzc2FnZRgCIAEoCUgAiAEBQgoKCF9tZXNzYWdlIkUKDFRvb2xEZWNpc2lvbhIVCgVhbGxvdxgBIAEoCEIGirUYAiABEhMKBnJlYXNvbhgCIAEoCUgAiAEBQgkKB19yZWFzb24iXAoOVmF1bHRUb29sRW50cnkSFwoHc2VydmljZRgBIAEoCUIGirUYAiABEhcKB2FjY291bnQYAiABKAlCBoq1GAIgARIQCgN1cmwYAyABKAlIAIgBAUIGCgRfdXJsIjoKDVZhdWx0VG9vbExpc3QSKQoHZW50cmllcxgBIAMoCzIYLm9yY2llLnYxLlZhdWx0VG9vbEVudHJ5InIKDFZhdWx0VG9vbEdldBIXCgdzZXJ2aWNlGAEgASgJQgaKtRgCIAESFwoHYWNjb3VudBgCIAEoCUIGirUYAiABEhYKBnNlY3JldBgDIAEoCUIGirUYAiABEhAKA3VybBgEIAEoCUgAiAEBQgYKBF91cmxiBnByb3RvMw", [file_orcie_v1_options]);
+  fileDesc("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", [file_orcie_v1_options]);
 
 /**
  * One entry as the owner sees it. No secret, no secret length.
@@ -67,6 +67,43 @@ export type VaultEntryView = Message<"orcie.v1.VaultEntryView"> & {
    * @generated from field: string updated_at = 8;
    */
   updatedAt: string;
+
+  /**
+   * "login" (a password for a sign-in page, reached with vault_get) or "code_host" (D66: a code-host
+   * token for git over https, never given to the model; see "Code-host credential" below).
+   *
+   * @generated from field: string kind = 9;
+   */
+  kind: string;
+
+  /**
+   * code_host only: the host git reaches, lower case, for example "github.com".
+   *
+   * @generated from field: optional string host = 10;
+   */
+  host?: string | undefined;
+
+  /**
+   * code_host only: the owner's label for what the token may do. The token's real reach is the code
+   * host's own (a fine-grained token limited to the repositories and permission the owner picked).
+   *
+   * @generated from field: optional string access = 11;
+   */
+  access?: string | undefined;
+
+  /**
+   * code_host only: agents whose name starts with one of these (case-insensitive) get it too.
+   *
+   * @generated from field: repeated string grant_prefixes = 12;
+   */
+  grantPrefixes: string[];
+
+  /**
+   * code_host only: agents whose name starts with one of these never get it, whatever the grants say.
+   *
+   * @generated from field: repeated string exclude_prefixes = 13;
+   */
+  excludePrefixes: string[];
 };
 
 /**
@@ -123,6 +160,43 @@ export type VaultEntryViewJson = {
    * @generated from field: string updated_at = 8;
    */
   updatedAt?: string;
+
+  /**
+   * "login" (a password for a sign-in page, reached with vault_get) or "code_host" (D66: a code-host
+   * token for git over https, never given to the model; see "Code-host credential" below).
+   *
+   * @generated from field: string kind = 9;
+   */
+  kind?: string;
+
+  /**
+   * code_host only: the host git reaches, lower case, for example "github.com".
+   *
+   * @generated from field: optional string host = 10;
+   */
+  host?: string;
+
+  /**
+   * code_host only: the owner's label for what the token may do. The token's real reach is the code
+   * host's own (a fine-grained token limited to the repositories and permission the owner picked).
+   *
+   * @generated from field: optional string access = 11;
+   */
+  access?: string;
+
+  /**
+   * code_host only: agents whose name starts with one of these (case-insensitive) get it too.
+   *
+   * @generated from field: repeated string grant_prefixes = 12;
+   */
+  grantPrefixes?: string[];
+
+  /**
+   * code_host only: agents whose name starts with one of these never get it, whatever the grants say.
+   *
+   * @generated from field: repeated string exclude_prefixes = 13;
+   */
+  excludePrefixes?: string[];
 };
 
 /**
@@ -181,9 +255,29 @@ export type VaultEntryCreate = Message<"orcie.v1.VaultEntryCreate"> & {
   secret: string;
 
   /**
-   * @generated from field: string url = 4;
+   * Required for a login entry (site_required, D69); a code_host entry has none.
+   *
+   * @generated from field: optional string url = 4;
    */
-  url: string;
+  url?: string | undefined;
+
+  /**
+   * "login" when left out. "code_host" needs host and no url; its account (the user name git sends) may
+   * be left out and is then "x-access-token".
+   *
+   * @generated from field: optional string kind = 5;
+   */
+  kind?: string | undefined;
+
+  /**
+   * @generated from field: optional string host = 6;
+   */
+  host?: string | undefined;
+
+  /**
+   * @generated from field: optional string access = 7;
+   */
+  access?: string | undefined;
 };
 
 /**
@@ -208,9 +302,29 @@ export type VaultEntryCreateJson = {
   secret?: string;
 
   /**
-   * @generated from field: string url = 4;
+   * Required for a login entry (site_required, D69); a code_host entry has none.
+   *
+   * @generated from field: optional string url = 4;
    */
   url?: string;
+
+  /**
+   * "login" when left out. "code_host" needs host and no url; its account (the user name git sends) may
+   * be left out and is then "x-access-token".
+   *
+   * @generated from field: optional string kind = 5;
+   */
+  kind?: string;
+
+  /**
+   * @generated from field: optional string host = 6;
+   */
+  host?: string;
+
+  /**
+   * @generated from field: optional string access = 7;
+   */
+  access?: string;
 };
 
 /**
@@ -242,6 +356,13 @@ export type VaultEntryUpdate = Message<"orcie.v1.VaultEntryUpdate"> & {
    * @generated from field: optional string url = 3;
    */
   url?: string | undefined;
+
+  /**
+   * code_host only.
+   *
+   * @generated from field: optional string access = 4;
+   */
+  access?: string | undefined;
 };
 
 /**
@@ -266,6 +387,13 @@ export type VaultEntryUpdateJson = {
    * @generated from field: optional string url = 3;
    */
   url?: string;
+
+  /**
+   * code_host only.
+   *
+   * @generated from field: optional string access = 4;
+   */
+  access?: string;
 };
 
 /**
@@ -277,7 +405,8 @@ export const VaultEntryUpdateSchema: GenMessage<VaultEntryUpdate, {jsonType: Vau
 
 /**
  * PUT /api/vault/:id/grants: the full list of agents that may get this entry. Granting a short secret
- * is refused with secret_too_short.
+ * is refused with secret_too_short. The prefixes are for code_host entries only (bad_request on a
+ * login entry); left out, they are cleared.
  *
  * @generated from message orcie.v1.VaultGrants
  */
@@ -286,11 +415,22 @@ export type VaultGrants = Message<"orcie.v1.VaultGrants"> & {
    * @generated from field: repeated string agent_ids = 1;
    */
   agentIds: string[];
+
+  /**
+   * @generated from field: repeated string grant_prefixes = 2;
+   */
+  grantPrefixes: string[];
+
+  /**
+   * @generated from field: repeated string exclude_prefixes = 3;
+   */
+  excludePrefixes: string[];
 };
 
 /**
  * PUT /api/vault/:id/grants: the full list of agents that may get this entry. Granting a short secret
- * is refused with secret_too_short.
+ * is refused with secret_too_short. The prefixes are for code_host entries only (bad_request on a
+ * login entry); left out, they are cleared.
  *
  * @generated from message orcie.v1.VaultGrants
  */
@@ -299,6 +439,16 @@ export type VaultGrantsJson = {
    * @generated from field: repeated string agent_ids = 1;
    */
   agentIds?: string[];
+
+  /**
+   * @generated from field: repeated string grant_prefixes = 2;
+   */
+  grantPrefixes?: string[];
+
+  /**
+   * @generated from field: repeated string exclude_prefixes = 3;
+   */
+  excludePrefixes?: string[];
 };
 
 /**
@@ -314,6 +464,8 @@ export const VaultGrantsSchema: GenMessage<VaultGrants, {jsonType: VaultGrantsJs
  * - duplicate_service (409): another entry has this service name.
  * - site_required (400, D69): a new entry without a sign-in site, or a change that clears it.
  * - not_found (404), bad_request (400).
+ * - not_a_token (400): a code_host entry for github.com whose secret is not a GitHub token (github_pat_ or
+ *   ghp_). git over https needs a token there, never the account password (D66).
  * - vault_unavailable (503): the vault cannot be opened (the server key was replaced, or the vault id or key
  *   fingerprint is missing under existing entries). Every vault route answers this, never an empty list; the
  *   rest of the server keeps running.
@@ -341,6 +493,8 @@ export type VaultRefusal = Message<"orcie.v1.VaultRefusal"> & {
  * - duplicate_service (409): another entry has this service name.
  * - site_required (400, D69): a new entry without a sign-in site, or a change that clears it.
  * - not_found (404), bad_request (400).
+ * - not_a_token (400): a code_host entry for github.com whose secret is not a GitHub token (github_pat_ or
+ *   ghp_). git over https needs a token there, never the account password (D66).
  * - vault_unavailable (503): the vault cannot be opened (the server key was replaced, or the vault id or key
  *   fingerprint is missing under existing entries). Every vault route answers this, never an empty list; the
  *   rest of the server keeps running.

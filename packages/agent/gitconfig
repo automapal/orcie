@@ -1,0 +1,4 @@
+# The agent image's system git config (D66), root-owned. Every https host asks the platform's helper first; it answers only
+# for a host the owner granted this agent a code-host credential for, and never writes the token anywhere.
+[credential]
+	helper = /usr/local/bin/git-credential-orcie

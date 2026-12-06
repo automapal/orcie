@@ -19,7 +19,12 @@ export type SessionBodyRole = "owner" | "member" | "viewer";
 export type SessionBodyPersonState = "pending" | "approved" | "disabled";
 export type TooManyAttemptsError = "too_many_attempts";
 export type TwoFactorRefusalError = "bad_code" | "not_enrolled" | "already_enrolled" | "2fa_key_unavailable" | "2fa_required";
-export type VaultRefusalError = "secret_too_short" | "duplicate_service" | "site_required" | "not_found" | "bad_request" | "vault_unavailable";
+export type VaultEntryViewKind = "login" | "code_host";
+export type VaultEntryViewAccess = "read" | "write";
+export type VaultEntryCreateKind = "login" | "code_host";
+export type VaultEntryCreateAccess = "read" | "write";
+export type VaultEntryUpdateAccess = "read" | "write";
+export type VaultRefusalError = "secret_too_short" | "duplicate_service" | "site_required" | "not_found" | "bad_request" | "vault_unavailable" | "not_a_token";
 
 export const RULES = {
   "orcie.v1.ConversationView": {
@@ -556,6 +561,9 @@ export const RULES = {
     "features": {
       "kind": "message",
       "message": "orcie.v1.SessionFeatures"
+    },
+    "publicAddress": {
+      "kind": "bool"
     }
   },
   "orcie.v1.SessionFeatures": {
@@ -683,6 +691,32 @@ export const RULES = {
     "updatedAt": {
       "kind": "string",
       "required": true
+    },
+    "kind": {
+      "kind": "string",
+      "allowed": [
+        "login",
+        "code_host"
+      ],
+      "required": true
+    },
+    "host": {
+      "kind": "string"
+    },
+    "access": {
+      "kind": "string",
+      "allowed": [
+        "read",
+        "write"
+      ]
+    },
+    "grantPrefixes": {
+      "kind": "string",
+      "repeated": true
+    },
+    "excludePrefixes": {
+      "kind": "string",
+      "repeated": true
     }
   },
   "orcie.v1.VaultList": {
@@ -708,8 +742,25 @@ export const RULES = {
     },
     "url": {
       "kind": "string",
-      "pattern": "^https://[^\\s/]{1,253}(/.*)?$",
-      "required": true
+      "pattern": "^https://[^\\s/]{1,253}(/.*)?$"
+    },
+    "kind": {
+      "kind": "string",
+      "allowed": [
+        "login",
+        "code_host"
+      ]
+    },
+    "host": {
+      "kind": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+$"
+    },
+    "access": {
+      "kind": "string",
+      "allowed": [
+        "read",
+        "write"
+      ]
     }
   },
   "orcie.v1.VaultEntryUpdate": {
@@ -722,10 +773,25 @@ export const RULES = {
     "url": {
       "kind": "string",
       "pattern": "^https://[^\\s/]{1,253}(/.*)?$"
+    },
+    "access": {
+      "kind": "string",
+      "allowed": [
+        "read",
+        "write"
+      ]
     }
   },
   "orcie.v1.VaultGrants": {
     "agentIds": {
+      "kind": "string",
+      "repeated": true
+    },
+    "grantPrefixes": {
+      "kind": "string",
+      "repeated": true
+    },
+    "excludePrefixes": {
       "kind": "string",
       "repeated": true
     }
@@ -739,7 +805,8 @@ export const RULES = {
         "site_required",
         "not_found",
         "bad_request",
-        "vault_unavailable"
+        "vault_unavailable",
+        "not_a_token"
       ],
       "required": true
     },

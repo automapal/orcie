@@ -31,8 +31,8 @@ export type { BrowserState, BrowserView, BrowserHolder, BrowserRefusal } from "@
 export { BROWSER_LIMITS, BROWSER_LIVE_REPLACED } from "@orcie/contract";
 
 export { CLAUDE_TOKEN_HINT, isClaudeToken, normalizeClaudeToken } from "@orcie/contract";
-export { VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX } from "@orcie/contract";
-export type { VaultEntryView, VaultRefusal } from "@orcie/contract";
+export { VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, CODE_HOST_DEFAULT_ACCOUNT, codeHostSecretOk, isAgentPrefix, isCodeHost } from "@orcie/contract";
+export type { CodeHostAccess, VaultEntryView, VaultRefusal } from "@orcie/contract";
 export { DISK_SIZES_GB, DISK_HEADROOM_GB } from "@orcie/contract";
 export type { TaskView, TaskState, TaskSource } from "@orcie/contract";
 export { TASK_LIMITS } from "@orcie/contract";

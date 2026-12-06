@@ -26,6 +26,9 @@ function decisionInput(tool: string, input: unknown): Record<string, unknown> | 
     return { host: u.protocol === "https:" && u.username === "" && u.password === "" && u.hostname ? u.hostname.toLowerCase() : null };
   } catch { return { host: null }; }
 }
+/** D66: how long git's credential helper waits for the server's answer. */
+const CREDENTIAL_TIMEOUT_MS = 10_000;
+const CODE_HOST = /^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+$/;
 const MAX_TURNS = 4;
 const MAX_QUEUED = 64; // turns waiting for a free slot; beyond this the service says busy
 const MAX_TOOL_BYTES = 64 * 1024;
@@ -88,6 +91,9 @@ function saveImages(dir: string, images: TurnImage[]): string[] {
  * D69: what the service needs to empty the container at a vault_get (sweep.ts; main.ts gives it only inside the container).
  * `snapshot`: the CLI and its descendants now, by pid and start time. `kill`: kills everything but those; true when none is left.
  */
+/** D69: the last line of a turn whose CLI was killed because another turn of the agent got a password (vault_get). */
+export const STOPPED_BY_VAULT = { type: "error", code: "stopped_vault", message: "stopped: another turn signed in with a password" } as const;
+
 export interface VaultKill { snapshot(cliPid: number): ProcId[]; kill(keep: ProcId[]): Promise<boolean> }
 
 export function createAgentService(opts: { token: string; runner: Runner; filesDir?: string; storageRoot?: string; toolUrl?: string; toolTimeoutMs?: number; maxTurns?: number; maxQueued?: number; pingMs?: number; port?: number; sweep?: (keep: number[]) => void; vaultKill?: VaultKill }): Server {
@@ -106,11 +112,15 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
   // A call finishes at the first of its PostToolUse, its tool_result in the stream, or the end of the turn's CLI.
   // ask: set when the server decides this turn's calls (D37): the question goes out on the turn's own stream and the answer
   // comes back on /decideresult. Unset (an older caller, or the D39 hook test driving /turn itself): the local rule alone.
-  const hookTurns = new Map<string, { web: boolean; browser: boolean; inFlight: Set<string>; ask?: (tool: string, input: unknown) => Promise<{ allow: boolean; reason?: string }> }>();
+  const hookTurns = new Map<string, { web: boolean; browser: boolean; inFlight: Set<string>; ask?: (tool: string, input: unknown) => Promise<{ allow: boolean; reason?: string }>; credential?: (host: string) => Promise<{ username: string; password: string } | undefined> }>();
+  // D66: code-host credentials asked by git's credential helper, by request id, until /credentialresult or the turn ends.
+  const credentials = new Map<string, (c: { username: string; password: string } | undefined) => void>();
   const decisions = new Map<string, (d: { allow: boolean; reason?: string }) => void>();
   const cliPids = new Map<string, number>(); // hook token -> the turn's CLI pid, spared by the sweep while the turn runs
   // D69: hook token -> the CLI and the processes it was started with, recorded at the turn's first hook call (before any tool ran).
   const startup = new Map<string, ProcId[]>();
+  // D69: hook tokens of turns whose CLI another turn's vault_get killed; such a turn ends with STOPPED_BY_VAULT, not a bare exit code.
+  const stoppedByVault = new Set<string>();
   const recordStartup = (hookToken: string) => {
     const pid = cliPids.get(hookToken);
     if (!opts.vaultKill || startup.has(hookToken) || pid === undefined) return;
@@ -147,10 +157,25 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
       // CLI and what it was started with is killed. If that can't be done, or the turn has no record of them, nothing is returned.
       if (b["name"] === "vault_get" && r.ok && opts.vaultKill) {
         const keep = startup.get(turn.hookToken);
+        if (keep !== undefined && keep.length > 0) for (const tok of cliPids.keys()) if (tok !== turn.hookToken) stoppedByVault.add(tok);
         const killed = keep !== undefined && keep.length > 0 && await opts.vaultKill.kill(keep).catch(() => false);
         if (!killed || !turns.has(m![1]!)) return json(200, { ok: false, error: "refused: the container could not be cleared for the password; nothing was handed out" });
       }
       return json(200, r);
+    }
+    // D66: git's credential helper (bin/git-credential-orcie) with the turn's hook token: the server decides on the turn's stream.
+    // Only while a turn runs, and only for that turn's agent (this container); the answer goes back to git, never into the turn.
+    if (req.method === "POST" && path === "/credential") {
+      const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? "");
+      const ht = m ? hookTurns.get(m[1]!) : undefined;
+      if (!ht?.credential) return json(401, { error: "unauthorized" });
+      const raw = await readBody(req, 4096);
+      let b: Record<string, unknown> = {};
+      try { b = JSON.parse(raw ?? "") as Record<string, unknown>; } catch { return json(400, { error: "bad json" }); }
+      const host = typeof b["host"] === "string" ? b["host"].toLowerCase() : "";
+      if (host.length > 253 || !CODE_HOST.test(host)) return json(400, { error: "bad request" });
+      const c = await ht.credential(host);
+      return c ? json(200, c) : json(404, { error: "no credential for this host" });
     }
     if (req.method === "POST" && (path === "/decide" || path === "/posttool")) {
       const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? "");
@@ -201,6 +226,16 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
       res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": String(bytes.length), "X-Orcie-File-Name": encodeURIComponent(f.name), "Cache-Control": "no-store" });
       res.end(bytes);
       return;
+    }
+    if (req.method === "POST" && path === "/credentialresult") {
+      const raw = await readBody(req, MAX_TOOL_BYTES);
+      let b: Record<string, unknown> = {};
+      try { b = JSON.parse(raw ?? "") as Record<string, unknown>; } catch { return json(400, { error: "bad json" }); }
+      const settle = typeof b["id"] === "string" ? credentials.get(b["id"]) : undefined;
+      if (!settle) return json(404, { error: "no such request" });
+      const ok = typeof b["username"] === "string" && typeof b["password"] === "string" && b["username"].length <= 512 && b["password"].length > 0 && b["password"].length <= 4096 && !/[\0\r\n]/.test(b["username"] + b["password"]);
+      settle(ok ? { username: b["username"] as string, password: b["password"] as string } : undefined);
+      return json(200, { ok: true });
     }
     if (req.method === "POST" && path === "/decideresult") {
       const raw = await readBody(req, MAX_TOOL_BYTES);
@@ -261,7 +296,15 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
       asked.add(rid);
       mine.emit({ type: "decide", id: rid, tool, input });
     });
-    const ht = { web: b["web"] === true, browser: b["web"] === true && b["browser"] === true, inFlight: new Set<string>(), ...(b["serverDecides"] === true ? { ask } : {}) };
+    const askedCredentials = new Set<string>();
+    const credential = (host: string) => new Promise<{ username: string; password: string } | undefined>((resolve) => {
+      const rid = randomBytes(12).toString("hex");
+      const timer = setTimeout(() => { credentials.delete(rid); askedCredentials.delete(rid); resolve(undefined); }, CREDENTIAL_TIMEOUT_MS);
+      credentials.set(rid, (c) => { clearTimeout(timer); credentials.delete(rid); askedCredentials.delete(rid); resolve(c); });
+      askedCredentials.add(rid);
+      mine.emit({ type: "credential", id: rid, host });
+    });
+    const ht = { web: b["web"] === true, browser: b["web"] === true && b["browser"] === true, inFlight: new Set<string>(), ...(b["serverDecides"] === true ? { ask, credential } : {}) };
     hookTurns.set(hookToken, ht);
     const modelKey = opts.port !== undefined ? tunnel.open(mine.emit) : undefined;
     const modelAccess = modelKey ? { root: `http://127.0.0.1:${opts.port}/model`, key: modelKey } : undefined;
@@ -269,10 +312,15 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
     try {
       const tools = opts.toolUrl ? { url: opts.toolUrl, token: turnToken } : undefined;
       const imagePaths = images.length > 0 ? saveImages(opts.filesDir ?? "/data/files", images) : [];
-      for await (const line of opts.runner({ prompt: b["prompt"], model: b["model"], ...(imagePaths.length > 0 ? { images: imagePaths } : {}), sessionId: b["sessionId"] as string | undefined, tools, ...(b["system"] !== undefined ? { system: b["system"] as string } : {}), web: b["web"] === true, browser: ht.browser, ...(hook ? { hook } : {}), ...(modelAccess ? { modelAccess } : {}) }, ac.signal)) res.write(`${JSON.stringify(line)}\n`);
+      for await (const line of opts.runner({ prompt: b["prompt"], model: b["model"], ...(imagePaths.length > 0 ? { images: imagePaths } : {}), sessionId: b["sessionId"] as string | undefined, tools, ...(b["system"] !== undefined ? { system: b["system"] as string } : {}), web: b["web"] === true, browser: ht.browser, ...(hook ? { hook } : {}), ...(modelAccess ? { modelAccess } : {}) }, ac.signal)) {
+        if (stoppedByVault.has(hookToken) && (line as { type?: unknown }).type === "error") break; // its CLI was killed: said below
+        res.write(`${JSON.stringify(line)}\n`);
+      }
+      if (stoppedByVault.has(hookToken)) res.write(`${JSON.stringify(STOPPED_BY_VAULT)}\n`);
     } catch (e) {
-      res.write(`${JSON.stringify({ type: "error", message: e instanceof Error ? e.message.slice(0, 300) : "turn failed" })}\n`);
+      res.write(`${JSON.stringify(stoppedByVault.has(hookToken) ? STOPPED_BY_VAULT : { type: "error", message: e instanceof Error ? e.message.slice(0, 300) : "turn failed" })}\n`);
     } finally {
+      stoppedByVault.delete(hookToken);
       turns.delete(turnToken);
       if (modelKey) tunnel.close(modelKey);
       hookTurns.delete(hookToken); cliPids.delete(hookToken); startup.delete(hookToken); // the CLI has exited: its calls count as finished
@@ -280,6 +328,7 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
       for (const id of mine.pending) { pending.get(id)?.resolve({ ok: false, error: "turn ended" }); pending.delete(id); }
       clearInterval(ping);
       for (const rid of [...asked]) decisions.get(rid)?.({ allow: false, reason: "the turn ended" });
+      for (const rid of [...askedCredentials]) credentials.get(rid)?.(undefined);
       release();
       res.end();
     }

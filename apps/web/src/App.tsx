@@ -876,7 +876,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
         {panel === "none" && page === "settings" && isOwner ? <SettingsPage api={api} version={version} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed}
           onNeedTwoFactor={claudeNeedsTwoFactor} onProvidersChanged={reloadClaude} claudeOpen={claudeOpen} onClaudeOpened={() => setClaudeOpen(false)} onOpenPasswords={openPasswords} /> : null}
         {panel === "none" && passwordsOpen && isOwner ? <PasswordsPage api={api} agentsUse={vaultOn} onSignedOut={goSignedOut} onBack={() => openPage("settings")} onNeedTwoFactor={vaultNeedsTwoFactor}
-          agents={allAgents.map((a) => ({ id: a.id, name: a.name, external: (a as { kind?: string }).kind === "external", ...(a.sudo ? { sudo: true } : {}) }))} /> : null}
+          agents={allAgents.map((a) => ({ id: a.id, name: a.name, external: (a as { kind?: string }).kind === "external", hr: (a as { role?: string }).role === "hr", ...(a.sudo ? { sudo: true } : {}) }))} /> : null}
         {panel === "none" && unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}
         {(panel === "none" || panel === "hire") && selected ? (
           <>

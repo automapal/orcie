@@ -98,6 +98,48 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
     at most 20 pending requests and the cloud 5,000; requests older than an hour are forgotten. Approving is
     `Registry.approve(request_id, owner)`, called by `/approve` after the Google step; until that exists no route approves,
     so registration fails closed.
+  - **Sign-in and approval pages (built, `packages/cloud/src/web.ts`, `google.ts`):**
+    - `GET /signin` checks the instance (registered, not revoked), `purpose` (`signin` or `link`), `state` and `nonce`
+      (16 to 128 base64url characters, each given once) and `redirect_uri` in its exact form: `http://127.0.0.1:<port>/api/auth/cloud/callback`
+      or `https://<its active name>.orcie.automapal.com/api/auth/cloud/callback`. Anything else: `400`, no redirect, no cookie.
+    - `GET /approve?request=<id>` (registration) and `GET /approve?request=<id>&purpose=name` (C1) start only for a live,
+      pending request; otherwise `404` with no Google step.
+    - Each flow is a random id in a `__Host-orcie-flow` cookie (`Secure; HttpOnly; SameSite=Lax; Path=/`, 10 minutes) and,
+      at Google, its own random `state`, `nonce` and PKCE S256 verifier. Google returns to `{cloud}/auth/google/callback`
+      (the one redirect address registered with Google), which works only in the browser that started the flow, with its
+      `state`, once. The ID token is checked in full (RS256 by a current Google key, issuer, audience, expiry, nonce) and the
+      email must be verified.
+    - Sign-in: the browser goes back to `redirect_uri?code=&state=` with the instance's own `state`. The code is 32 random bytes;
+      only its SHA-256 is kept, for 60 s, with the instance, purpose, nonce and the person.
+    - Sign-in to a public name (QA, option (b)): after Google and before any code exists, the cloud shows
+      "Sign in to `https://<name>.orcie.automapal.com` as `<email>`? It will see your email and name.", every time (Google skips
+      its own consent on a repeat sign-in, so nothing else would show). Cancel comes first. Only a same-origin
+      `POST /signin/confirm` with the flow's CSRF token issues the code and the `302`, to the `redirect_uri` stored with the flow
+      (the form can't change it); the instance and its name are checked again then. Cancel ends the flow, no code. The page
+      sends `frame-ancestors 'none'` and `X-Frame-Options: DENY`. Its CSP is the pages' own with `form-action 'self' https://<name>.orcie.automapal.com`
+      (the stored address's origin): browsers apply `form-action` to the redirect after a form post, so `'self'` alone would stop the
+      person on Sign in. A loopback `redirect_uri` goes straight back from the callback, on purpose: the code goes to the
+      person's own machine, and a code is useless without the instance's key (the exchange is signed by it), so there is no
+      one else to reveal the account to. Don't add the page for loopback.
+    - Flows: at most 20 open per client address (an address over that loses its own oldest), 10,000 in all.
+    - The pages send `Referrer-Policy: same-origin` (under `no-referrer` a browser's form post carries `Origin: null`, which the
+      Origin check refuses); the redirects to Google and to the instance keep `no-referrer`. A real Chromium runs the confirmation
+      and approval pages in `packages/cloud/test/confirm.browser.test.ts` (`npm run test:browser -w @orcie/cloud`, in local CI with
+      `ORCIE_CI_E2E=1`).
+    - Approval: after Google the owner sees what is asked (the key's first 8 characters, or the full address and the instance),
+      and answers with a form carrying a per-flow CSRF token; a post with another `Origin` is `403`. Registration records
+      the owner as `google:<Google sub>`; a name is approved only by the instance's owner (`Names.approve`).
+    - `POST /api/v1/signin/exchange`: a bad signature, an unknown or revoked instance: `404`; `iat` more than 30 s off: `400
+      stale`; a code that is unknown, expired, another instance's or given with another nonce: `400 invalid_code`, and the
+      code is gone whoever presented it. With no signing key held: `503 no_signing_key`. The assertion's `sub` is
+      HMAC-SHA256 over `orcie-c0-sub\n<Google sub>\n<instance id>` with the cloud-only secret in `{data dir}/sub-secret`
+      (made once, mode 600, never replaced).
+    - The pages have their own rate limit, 20 a minute per client address, apart from the API's 60.
+    - The Google client secret is read at start from the mode-600 file outside the repository and sent only to Google's
+      token endpoint. Config: `ORCIE_CLOUD_PUBLIC_ORIGIN` (default `https://orcie.automapal.com`) and
+      `ORCIE_CLOUD_NAME_DOMAIN` (default `orcie.automapal.com`).
+    - Tested end to end: the instance's own client (`cloud-client.ts`) against this server, with only Google stood in
+      (`packages/server/test/c0-real-cloud.test.ts`).
   - **Domain separation (QA on C0):** every signature made with the instance key covers a fixed ASCII prefix and a newline,
     followed by the bytes it signs, and the cloud checks the same prefix:
     - `orcie-c0-register\n` + the challenge string (registration `complete`);

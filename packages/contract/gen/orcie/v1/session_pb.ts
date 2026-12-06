@@ -11,7 +11,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file orcie/v1/session.proto.
  */
 export const file_orcie_v1_session: GenFile = /*@__PURE__*/
-  fileDesc("ChZvcmNpZS92MS9zZXNzaW9uLnByb3RvEghvcmNpZS52MSKEAwoLU2Vzc2lvbkJvZHkSMAoJcGVyc29uX2lkGAEgASgJQh2KtRgZEhVeW0EtWmEtejAtOV8tXXsxLDY0fSQgARIcCgxkaXNwbGF5X25hbWUYAiABKAlCBoq1GAIgARIrCgRyb2xlGAMgASgJQh2KtRgZCgVvd25lcgoGbWVtYmVyCgZ2aWV3ZXIgARIkChRzZWNvbmRfZmFjdG9yX3Bhc3NlZBgEIAEoCEIGirUYAiABEhoKCmNzcmZfdG9rZW4YBSABKAlCBoq1GAIgARImChZzZWNvbmRfZmFjdG9yX3JlcXVpcmVkGAYgASgIQgaKtRgCIAESJgoWc2Vjb25kX2ZhY3Rvcl9lbnJvbGxlZBgHIAEoCEIGirUYAiABEjkKDHBlcnNvbl9zdGF0ZRgIIAEoCUIjirUYHwoHcGVuZGluZwoIYXBwcm92ZWQKCGRpc2FibGVkIAESKwoIZmVhdHVyZXMYCSABKAsyGS5vcmNpZS52MS5TZXNzaW9uRmVhdHVyZXMiUgoPU2Vzc2lvbkZlYXR1cmVzEhAKCHJlcXVlc3RzGAEgASgIEg0KBWZpbGVzGAIgASgIEg8KB2Jyb3dzZXIYAyABKAgSDQoFdmF1bHQYBCABKAgiWwoPVG9vTWFueUF0dGVtcHRzEigKBWVycm9yGAEgASgJQhmKtRgVChF0b29fbWFueV9hdHRlbXB0cyABEh4KC3JldHJ5X2FmdGVyGAIgASgNQgmKtRgFGIQHIAFiBnByb3RvMw", [file_orcie_v1_options]);
+  fileDesc("ChZvcmNpZS92MS9zZXNzaW9uLnByb3RvEghvcmNpZS52MSKcAwoLU2Vzc2lvbkJvZHkSMAoJcGVyc29uX2lkGAEgASgJQh2KtRgZEhVeW0EtWmEtejAtOV8tXXsxLDY0fSQgARIcCgxkaXNwbGF5X25hbWUYAiABKAlCBoq1GAIgARIrCgRyb2xlGAMgASgJQh2KtRgZCgVvd25lcgoGbWVtYmVyCgZ2aWV3ZXIgARIkChRzZWNvbmRfZmFjdG9yX3Bhc3NlZBgEIAEoCEIGirUYAiABEhoKCmNzcmZfdG9rZW4YBSABKAlCBoq1GAIgARImChZzZWNvbmRfZmFjdG9yX3JlcXVpcmVkGAYgASgIQgaKtRgCIAESJgoWc2Vjb25kX2ZhY3Rvcl9lbnJvbGxlZBgHIAEoCEIGirUYAiABEjkKDHBlcnNvbl9zdGF0ZRgIIAEoCUIjirUYHwoHcGVuZGluZwoIYXBwcm92ZWQKCGRpc2FibGVkIAESKwoIZmVhdHVyZXMYCSABKAsyGS5vcmNpZS52MS5TZXNzaW9uRmVhdHVyZXMSFgoOcHVibGljX2FkZHJlc3MYCiABKAgiUgoPU2Vzc2lvbkZlYXR1cmVzEhAKCHJlcXVlc3RzGAEgASgIEg0KBWZpbGVzGAIgASgIEg8KB2Jyb3dzZXIYAyABKAgSDQoFdmF1bHQYBCABKAgiWwoPVG9vTWFueUF0dGVtcHRzEigKBWVycm9yGAEgASgJQhmKtRgVChF0b29fbWFueV9hdHRlbXB0cyABEh4KC3JldHJ5X2FmdGVyGAIgASgNQgmKtRgFGIQHIAFiBnByb3RvMw", [file_orcie_v1_options]);
 
 /**
  * GET /api/session: who am I. Callable before the second factor. A revoked, expired or unknown
@@ -79,6 +79,15 @@ export type SessionBody = Message<"orcie.v1.SessionBody"> & {
    * @generated from field: orcie.v1.SessionFeatures features = 9;
    */
   features?: SessionFeatures | undefined;
+
+  /**
+   * True when this request came through the public address (relay), set by the server from how the
+   * request arrived, never from a client header. Absent means false. The page uses it for display only
+   * (a lighter live browser stream); cookies, 2FA and session host binding are decided on the server.
+   *
+   * @generated from field: bool public_address = 10;
+   */
+  publicAddress: boolean;
 };
 
 /**
@@ -147,6 +156,15 @@ export type SessionBodyJson = {
    * @generated from field: orcie.v1.SessionFeatures features = 9;
    */
   features?: SessionFeaturesJson;
+
+  /**
+   * True when this request came through the public address (relay), set by the server from how the
+   * request arrived, never from a client header. Absent means false. The page uses it for display only
+   * (a lighter live browser stream); cookies, 2FA and session host binding are decided on the server.
+   *
+   * @generated from field: bool public_address = 10;
+   */
+  publicAddress?: boolean;
 };
 
 /**

@@ -32,6 +32,18 @@ message VaultEntryView {
   bool short = 6 [(rules).required = true];
   string created_at = 7 [(rules).required = true];
   string updated_at = 8 [(rules).required = true];
+  // "login" (a password for a sign-in page, reached with vault_get) or "code_host" (D66: a code-host
+  // token for git over https, never given to the model; see "Code-host credential" below).
+  string kind = 9 [(rules) = {allowed: ["login", "code_host"], required: true}];
+  // code_host only: the host git reaches, lower case, for example "github.com".
+  optional string host = 10;
+  // code_host only: the owner's label for what the token may do. The token's real reach is the code
+  // host's own (a fine-grained token limited to the repositories and permission the owner picked).
+  optional string access = 11 [(rules) = {allowed: ["read", "write"]}];
+  // code_host only: agents whose name starts with one of these (case-insensitive) get it too.
+  repeated string grant_prefixes = 12;
+  // code_host only: agents whose name starts with one of these never get it, whatever the grants say.
+  repeated string exclude_prefixes = 13;
 }
 
 message VaultList {
@@ -43,7 +55,13 @@ message VaultEntryCreate {
   string service = 1 [(rules) = {pattern: "^[A-Za-z0-9][A-Za-z0-9 ._@+-]{0,63}$", required: true}];
   string account = 2 [(rules).required = true];
   string secret = 3 [(rules).required = true];
-  string url = 4 [(rules) = {pattern: "^https://[^\\s/]{1,253}(/.*)?$", required: true}];
+  // Required for a login entry (site_required, D69); a code_host entry has none.
+  optional string url = 4 [(rules).pattern = "^https://[^\\s/]{1,253}(/.*)?$"];
+  // "login" when left out. "code_host" needs host and no url; its account (the user name git sends) may
+  // be left out and is then "x-access-token".
+  optional string kind = 5 [(rules) = {allowed: ["login", "code_host"]}];
+  optional string host = 6 [(rules).pattern = "^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+$"];
+  optional string access = 7 [(rules) = {allowed: ["read", "write"]}];
 }
 
 // PATCH /api/vault/:id. Any of the fields; a field left out is unchanged. Making a granted secret
@@ -53,24 +71,44 @@ message VaultEntryUpdate {
   optional string account = 1;
   optional string secret = 2;
   optional string url = 3 [(rules).pattern = "^https://[^\\s/]{1,253}(/.*)?$"];
+  // code_host only.
+  optional string access = 4 [(rules) = {allowed: ["read", "write"]}];
 }
 
 // PUT /api/vault/:id/grants: the full list of agents that may get this entry. Granting a short secret
-// is refused with secret_too_short.
+// is refused with secret_too_short. The prefixes are for code_host entries only (bad_request on a
+// login entry); left out, they are cleared.
 message VaultGrants {
   repeated string agent_ids = 1;
+  repeated string grant_prefixes = 2;
+  repeated string exclude_prefixes = 3;
 }
+
+// Code-host credential (spec 02.5 and 07.6, D66; scenario 29). A vault entry of kind code_host holds a
+// token for one host. The owner grants it per agent and by agent name prefix, and excludes by name
+// prefix; an exclusion always wins. It is never given to the HR agent, to an agent that does not run in
+// an agent container (external and host-session agents), whatever the grants say: the server refuses
+// such a grant (grant_not_eligible) and checks again at every use.
+//
+// Delivery: never through a tool, the turn or the agent's files. Inside the agent container git's
+// system credential helper (root-owned) asks the agent service, which asks the server on the running
+// turn's own stream for the credential for that https host; the server answers only for that agent,
+// only while the turn is not tainted, and audits codehost.use (entry id and host, never the token).
+// vault_list and vault_get never show or return a code_host entry. An agent without a grant, or
+// excluded, gets nothing and git's authentication fails.
 
 // Refusals on the vault routes, as {error}.
 // - secret_too_short (400): granting a secret under 8 characters, or shortening a granted one.
 // - duplicate_service (409): another entry has this service name.
 // - site_required (400, D69): a new entry without a sign-in site, or a change that clears it.
 // - not_found (404), bad_request (400).
+// - not_a_token (400): a code_host entry for github.com whose secret is not a GitHub token (github_pat_ or
+//   ghp_). git over https needs a token there, never the account password (D66).
 // - vault_unavailable (503): the vault cannot be opened (the server key was replaced, or the vault id or key
 //   fingerprint is missing under existing entries). Every vault route answers this, never an empty list; the
 //   rest of the server keeps running.
 message VaultRefusal {
-  string error = 1 [(rules) = {allowed: ["secret_too_short", "duplicate_service", "site_required", "not_found", "bad_request", "vault_unavailable"], required: true}];
+  string error = 1 [(rules) = {allowed: ["secret_too_short", "duplicate_service", "site_required", "not_found", "bad_request", "vault_unavailable", "not_a_token"], required: true}];
   // Only with vault_unavailable: why, in words the owner can act on ("restore the server key"). Never a key,
   // a secret or a path.
   optional string message = 2;

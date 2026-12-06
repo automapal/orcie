@@ -2,6 +2,7 @@
 // long it took, and how it ended. Only what the live activity view shows is stored (tool label, summary, times), so this
 // page shows nothing more. Adapted under D38 from the earlier Orcie activity view: plain JSX and CSS classes only.
 import { useCallback, useEffect, useState } from "react";
+import { callDetail } from "./toolText";
 import { SignedOutError, type Api } from "./api";
 import type { ActivityEntry } from "./contract";
 import { ago } from "./relativeTime";
@@ -100,7 +101,7 @@ export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpen
                 <b>{e.tool}</b>
                 <span className="audit-agent"> · {name(e.agentId)}</span>
                 {conv ? <> · <button type="button" className="gs-link" data-testid="activity-conversation" onClick={() => onOpenConversation(e.conversationId)}>{conv}</button></> : null}
-                {e.summary && e.summary !== e.tool ? <small>{e.summary}</small> : null}
+                {callDetail(e.tool, e.summary) ? <small>{callDetail(e.tool, e.summary)}</small> : null}
               </span>
               <span className={`activity-state ${st}`} data-testid="activity-state">{stateWords(st, e.reason)}{took ? ` · ${took}` : ""}</span>
             </li>

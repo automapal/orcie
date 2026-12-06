@@ -119,6 +119,12 @@ describe("D69 hold in the sidecar's MCP bridge", () => {
       expect(bridgeLine(call(n), HELD)).toHaveProperty("reply");
     }
   });
+  it("QA on b0c64b2: browser_navigate opens http(s) or about:blank only, with or without a hold", () => {
+    for (const url of ["javascript:void 0", " javascript:alert(1)", "JavaScript:void(0)", "data:text/html,<script>1</script>", "file:///etc/passwd", "blob:https://a.example/x", "chrome://settings", "view-source:https://a.example/", "nope", undefined]) {
+      expect(bridgeLine(call("browser_navigate", { url }), null)).toEqual({ reply: { jsonrpc: "2.0", id: 7, error: { code: -32600, message: expect.stringMatching(/browser_navigate/) } } });
+    }
+    for (const url of ["https://a.example/", "http://a.example/x", "about:blank"]) expect(bridgeLine(call("browser_navigate", { url }), null)).toEqual({ forward: true });
+  });
   it("a sidecar not yet told the hold refuses every browser tool; other messages still go through", () => {
     expect(bridgeLine(call("browser_snapshot"), [])).toHaveProperty("reply");
     expect(bridgeLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }), [])).toEqual({ forward: true });
@@ -166,14 +172,16 @@ describe("D69 the egress proxy's hold", () => {
     expect(mine.map((s) => s.destroyed)).toEqual([true, true]);
     expect(other.destroyed).toBe(false);
   });
-  it("rule 4: while held, only the held host name, never an address literal; several held entries must all match", () => {
+  it("rule 4: while held, only the held host name, never an address literal; any held host passes (QA, on 7d0bb89)", () => {
     holds.clear(); told.clear();
     egressCommand({ cmd: "hold", addr: SC, hosts: ["login.example"] });
     expect(holdVerdict(SC, "login.example").allow).toBe(true);
     expect(holdVerdict(SC, "LOGIN.example.").allow).toBe(true);
     for (const h of ["evil.example", "login.example.evil.example", "sub.login.example", "93.184.215.14", "[2606:4700::1111]"]) expect(holdVerdict(SC, h).allow, h).toBe(false);
     egressCommand({ cmd: "hold", addr: SC, hosts: ["login.example", "other.example"] });
-    expect(holdVerdict(SC, "login.example").allow).toBe(false);
+    expect(holdVerdict(SC, "login.example").allow).toBe(true);
+    expect(holdVerdict(SC, "other.example").allow).toBe(true);
+    expect(holdVerdict(SC, "evil.example").allow).toBe(false);
     egressCommand({ cmd: "unhold", addr: SC });
     expect(holdVerdict(SC, "evil.example").allow).toBe(true);
   });

@@ -88,7 +88,14 @@ test.describe("browser help request", () => {
       await page.getByRole("button", { name: "Shrink the browser view" }).click();
       // The mode label is text, never squeezed into the 8 px presence dot that the page's .live class draws (commander).
       const modeBox = (await page.getByTestId("browser-mode").boundingBox());
-      if (modeBox) expect(modeBox.width).toBeGreaterThan(20);
+      if (modeBox && width >= 1280) expect(modeBox.width).toBeGreaterThan(20);
+      // On a phone the small view shows Live as its red dot alone, still named for screen readers (commander, 390).
+      // Here the live view is refused, so the mode is Screenshots, which a phone keeps for the note below the picture.
+      if (width < 1280) {
+        const text = await page.getByTestId("browser-mode").textContent();
+        if (text === "Live") expect(modeBox?.width ?? 0).toBeGreaterThanOrEqual(7);
+        else expect(modeBox).toBeNull();
+      }
       // After Take control, the hand-back note has its visible label and a full-height box like the field above it (commander).
       await page.getByTestId("browser-take").click();
       await expect(page.getByTestId("browser-holder")).toHaveText("You have control");

@@ -4,7 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
-for (const w of ["@orcie/contract", "@orcie/web", "@orcie/server"]) {
+for (const w of ["@orcie/contract", "@orcie/relay", "@orcie/web", "@orcie/server"]) {
   const r = spawnSync("npm", ["run", "build", "-w", w], { cwd: root, stdio: "inherit" });
   if (r.status !== 0) process.exit(r.status ?? 1);
 }

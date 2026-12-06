@@ -12,8 +12,10 @@ let dir = ""; let srv: RunningServer | undefined;
 afterEach(async () => { await srv?.stop(); srv = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); });
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("rest")]);
+const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70]);
 function sidecar() {
-  const s = { holder: "agent", pending: false, reason: null as string | null, note: null as string | null, typed: [] as unknown[], up: true, calls: [] as string[],
+  const s = { holder: "agent", pending: false, reason: null as string | null, note: null as string | null, typed: [] as unknown[], up: true, calls: [] as string[], widths: [] as number[],
+    gate: undefined as Promise<void> | undefined, badJpeg: false,
     title: "Bank \u202eevil\u0007 login", host: "Example.COM" };
   const answer = (c: Record<string, unknown>): Record<string, unknown> | undefined => {
     s.calls.push(String(c["cmd"]));
@@ -25,12 +27,12 @@ function sidecar() {
       case "release": s.holder = "agent"; s.note = (c["note"] as string) ?? null; return control;
       case "restart": s.holder = "agent"; return { restarted: true };
       case "type": if (s.holder !== "human") return { error: "take control first" }; s.typed.push(c); return { ok: true };
-      case "screenshot": return { png: PNG.toString("base64") };
+      case "screenshot": if (c["width"] !== undefined) { s.widths.push(c["width"] as number); return { jpeg: (s.badJpeg ? PNG : JPG).toString("base64"), png: PNG.toString("base64") }; } return { png: PNG.toString("base64") };
     }
     return { error: "unknown command" };
   };
   const containers = { useBrowser: () => undefined, useProvider: () => undefined, useLimits: () => undefined, ensure: async () => undefined, stopBrowser: async () => undefined,
-    egressHold: async () => true, browserControl: async (_id: string, c: Record<string, unknown>) => answer(c) } as unknown as AgentContainers;
+    egressHold: async () => true, browserControl: async (_id: string, c: Record<string, unknown>) => { if (c["cmd"] === "screenshot" && s.gate) await s.gate; return answer(c); } } as unknown as AgentContainers;
   return { s, containers };
 }
 
@@ -85,6 +87,71 @@ describe("browser routes (B3)", () => {
     expect((await call("GET", "/api/agents/nobody/browser")).status).toBe(404);
   });
 
+  it("thumbnails: exact widths only, checked JPEG, nosniff and no-store, one capture per (agent, width), cleared on control and restart", async () => {
+    const { sc, call } = await boot();
+    await call("POST", "/api/agents", { name: "Cy", providerId: "fake", browser: true, web: true });
+    const thumb = (q: string) => call("GET", `/api/agents/cy/browser/screenshot?${q}`);
+    for (const q of ["w=100", "w=481", "w=abc", "w=0960", "w=", "w=0", "w=480abc", "w=480.0", "w=+480", "w=%20480", "w=480&w=480", "w=480&w=960"]) {
+      const bad = await thumb(q);
+      expect([bad.status, (await bad.json() as { code: string }).code], q).toEqual([400, "bad_width"]);
+    }
+    expect(sc.s.widths).toEqual([]);
+    // Three viewers at once: one capture.
+    let open!: () => void; sc.s.gate = new Promise((r) => { open = r; });
+    const three = [thumb("w=480"), thumb("w=480"), thumb("w=480")];
+    await new Promise((r) => setTimeout(r, 50)); open(); sc.s.gate = undefined;
+    for (const th of await Promise.all(three)) {
+      expect([th.status, th.headers.get("content-type"), th.headers.get("cache-control"), th.headers.get("x-content-type-options")]).toEqual([200, "image/jpeg", "no-store", "nosniff"]);
+      expect(Buffer.from(await th.arrayBuffer()).equals(JPG)).toBe(true);
+    }
+    expect(sc.s.widths).toEqual([480]);
+    // Within the window: from the cache; another width is its own capture.
+    expect((await thumb("w=480")).status).toBe(200);
+    expect((await thumb("w=960")).status).toBe(200);
+    expect(sc.s.widths).toEqual([480, 960]);
+    // Taking control, handing it back and restarting each drop the agent's frames.
+    for (const [path, body] of [["take", {}], ["release", {}], ["restart", {}]] as const) {
+      const before = sc.s.widths.length;
+      expect((await call("POST", `/api/agents/cy/browser/${path}`, body)).status, path).toBe(200);
+      expect((await thumb("w=480")).status).toBe(200);
+      expect(sc.s.widths.length, path).toBe(before + 1);
+    }
+    // Switching the browser off and on again (its sidecar goes) drops them too.
+    expect((await call("PATCH", "/api/agents/cy", { browser: false })).status).toBe(200);
+    expect((await call("PATCH", "/api/agents/cy", { browser: true })).status).toBe(200);
+    await new Promise((r) => setTimeout(r, 50));
+    const n = sc.s.widths.length;
+    expect((await thumb("w=480")).status).toBe(200);
+    expect(sc.s.widths.length).toBe(n + 1);
+    // Not a JPEG in the jpeg field: 502, never passed through, never the png field instead, and not cached.
+    sc.s.badJpeg = true;
+    expect((await call("POST", "/api/agents/cy/browser/restart", {})).status).toBe(200);
+    const bad = await thumb("w=480");
+    expect([bad.status, (await bad.json() as { code: string }).code]).toEqual([502, "bad_screenshot"]);
+    sc.s.badJpeg = false;
+    expect((await thumb("w=480")).status).toBe(200);
+    // A capture in flight across a take: that frame is from before, so it is neither shown nor kept (QA on #126).
+    expect((await call("POST", "/api/agents/cy/browser/restart", {})).status).toBe(200);
+    let release!: () => void; sc.s.gate = new Promise((r) => { release = r; });
+    const pending = thumb("w=320");
+    await new Promise((r) => setTimeout(r, 50));
+    expect((await call("POST", "/api/agents/cy/browser/take", {})).status).toBe(200);
+    release(); sc.s.gate = undefined;
+    const stale = await pending;
+    expect([stale.status, (await stale.json() as { code: string }).code]).toEqual([503, "browser_down"]);
+    const fresh = sc.s.widths.length;
+    expect((await thumb("w=320")).status).toBe(200);
+    expect(sc.s.widths.length).toBe(fresh + 1);
+    // The PNG path is unchanged.
+    const png = await call("GET", "/api/agents/cy/browser/screenshot");
+    expect([png.status, png.headers.get("content-type")]).toEqual([200, "image/png"]);
+    // The sidecar not answering: 503 browser_down, the same as the PNG route (QA on #126).
+    sc.s.up = false;
+    const gone = await thumb("w=960&n=9");
+    expect([gone.status, (await gone.json() as { code: string }).code]).toEqual([503, "browser_down"]);
+    const gonePng = await call("GET", "/api/agents/cy/browser/screenshot");
+    expect(gonePng.status).toBe(503);
+  });
   it("while the browser is held, every route is browser_off and the sidecar is never asked", async () => {
     const { sc, call } = await boot(false);
     await call("POST", "/api/agents", { name: "Cy", providerId: "fake", web: true });

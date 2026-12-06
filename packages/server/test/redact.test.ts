@@ -117,7 +117,7 @@ describe("the stream (unit)", () => {
 });
 
 // ---------- through the router: a scripted provider, the real vault ----------
-type Step = { frames: string[]; tools?: Array<[string, unknown]>; fail?: boolean };
+type Step = { frames: string[]; tools?: Array<[string, unknown]>; builtin?: Array<[string, string]>; fail?: boolean };
 let dir: string; let keyDir: string; let store: Store; let router: Router; let vault: VaultStore; let audit: ReturnType<typeof openSqliteAudit>;
 let handles: { close(): void }[]; let step: Step; let n: number; let errors: unknown[]; let toolSaw: unknown[];
 const clock = { now: () => new Date(Date.UTC(2026, 11, 5, 12, 0, n++)) };
@@ -137,6 +137,7 @@ beforeEach(() => {
         session: Promise.resolve(input.sessionRef ?? { providerId: "scripted", value: "s1" }),
         async *[Symbol.asyncIterator](): AsyncGenerator<TurnEvent> {
           for (const [name, args] of step.tools ?? []) await input.onToolCall!(name, args).catch(() => {});
+          for (const [name, summary] of step.builtin ?? []) yield { type: "tool", name, summary };
           for (const f of step.frames) yield { type: "text", text: f };
           if (step.fail) throw new Error(`provider broke after: ${step.frames.join("")}`);
         },
@@ -169,13 +170,37 @@ const stored = (cid: string) => (store.messages(cid, {}) ?? []).map((m) => m.tex
 const vaultRows = () => audit.recent(200).filter((a) => a.kind.startsWith("vault.redacted"));
 
 describe("redaction in a turn", () => {
+  it("a built-in tool's detail is shown on the activity line, with any vault secret in it hidden", async () => {
+    const ada = setup();
+    const lines: string[] = [];
+    const off = store.onEvent((_id, json) => { const e = JSON.parse(json) as { type: string; item?: { tool: string; summary: string } }; if (e.type === "activity" && e.item) lines.push(e.item.summary); });
+    step = { frames: ["done"], builtin: [["Read", "…/src/app.ts"], ["Bash", `Log in with ${G}`], ["Bash", ""], ["Grep", "a\u0000b"]] };
+    await ask(ada.dmId);
+    off();
+    expect(lines).toEqual(['Read "…/src/app.ts"', 'Bash "Log in with [password:github]"', "Bash", 'Grep "a b"']);
+    expect(lines.join("\n")).not.toContain(G);
+  });
   it("a secret split across frames never reaches the stored reply; granted named, ungranted not", async () => {
     const ada = setup();
     step = { frames: ["mine is Grant", "edPass-1234 and I found Ungranted", "Pass-5678 too"] };
     await ask(ada.dmId);
     const all = stored(ada.dmId).join("\n");
-    expect(all).toContain("mine is [password:github] and I found [redacted] too");
+    // Only the turn's last block is posted; the secrets split across the earlier frames were redacted before any block was kept.
+    expect(all).toContain("[redacted] too");
+    expect(all).not.toContain("mine is");
     expect(all).not.toContain(G); expect(all).not.toContain(U); expect(all).not.toContain("bank");
+  });
+  it("a secret split across the last two frames is redacted in the reply that is posted", async () => {
+    const ada = setup();
+    step = { frames: ["Here it is: Grant", "edPass-1234 and Ungranted", "Pass-5678"] };
+    await ask(ada.dmId);
+    const all = stored(ada.dmId).join("\n");
+    expect(all).toContain("[redacted]");
+    expect(all).not.toContain(G); expect(all).not.toContain(U); expect(all).not.toContain("Pass-");
+    step = { frames: ["First, a look.", "Then: Grant", "edPass-1234 is the password"] };
+    await ask(ada.dmId);
+    const last = stored(ada.dmId).at(-1)!;
+    expect(last).toBe("[password:github] is the password");
   });
   it("one vault.redacted_ungranted row per turn with a count, and one owner notice at the first match", async () => {
     const ada = setup();

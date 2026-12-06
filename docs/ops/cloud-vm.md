@@ -17,6 +17,9 @@ are built and tested locally.
 - **Separate users:** `orcie-cloud` and `orcie-relay`. Neither has a login shell, and neither is in the other's group.
 - **The cloud's data:** `/var/lib/orcie-cloud`, owned by `orcie-cloud` with mode 700. It holds the SQLite database, the key
   store and the wrapping key, each mode 600. The cloud refuses to start if any of them has group or world access.
+  It also holds `sub-secret` (made once at first start): every instance's view of a person's Google account (`sub`) is
+  keyed with it. **Back it up with the database.** If it is lost or made again, every person gets a new `sub` at every
+  instance, so each instance treats its owner as a stranger until they are linked again.
 - **The relay's data:** `/var/lib/orcie-relay`, owned by `orcie-relay` with mode 700. It holds the Let's Encrypt wildcard
   certificate and key, the key mode 600, and the traffic counter.
 - **Config:** `/etc/orcie/cloud.env` and `/etc/orcie/relay.env`, mode 600, each owned by its service's user.

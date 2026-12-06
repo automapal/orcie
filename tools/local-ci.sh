@@ -42,6 +42,9 @@ if [ "$base" != "$sha" ]; then
 fi
 
 npm ci --ignore-scripts --silent
+# Build from nothing: a stale dist/ left in this checkout (contract's, say) hides a missing build order or import that a clean
+# checkout and a release build would hit. dist/ is untracked, so nothing of the commit is lost.
+rm -rf packages/*/dist apps/*/dist
 npm run -s build
 npm run -s typecheck
 npm test -s
@@ -79,6 +82,7 @@ tools/test-check-vm-units.sh || fail "the VM unit check or its tests failed"
 
 if [ "${ORCIE_CI_E2E:-0}" = "1" ]; then
   (cd packages/e2e && ORCIE_E2E_STRICT=1 ORCIE_E2E_ALLOW_SKIP=containers,browser npx playwright test)
+  npm run -s test:browser -w @orcie/cloud   # the cloud's pages in a real Chromium (form-action and Origin rules fetch ignores)
 fi
 
 [ -z "$(git status --porcelain)" ] || fail "the run changed tracked files"

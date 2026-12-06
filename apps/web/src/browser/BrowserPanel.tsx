@@ -8,7 +8,7 @@ import { Icon } from "../Icons";
 import { startLive, defaultLiveDeps, type LiveDeps, type LiveHandle, type LiveStatus } from "./live";
 
 export interface BrowserPanelProps {
-  api: Pick<Api, "browserView" | "browserTake" | "browserRelease" | "browserRestart" | "browserType">;
+  api: Pick<Api, "browserView" | "browserTake" | "browserRelease" | "browserRestart" | "browserType"> & { readonly publicAddress?: boolean };
   agentId: string;
   agentName: string;
   /** The latest state from the owner stream's `browser` event, if any. */
@@ -108,7 +108,7 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
   // The live view: one per open panel; reconnects on `attempt`.
   useEffect(() => {
     if (!twoFactorOk || ended || !target.current) return;
-    const h = startLive(target.current, Api.browserLivePath(agentId), false, setLive, liveDeps);
+    const h = startLive(target.current, Api.browserLivePath(agentId), false, setLive, liveDeps, api.publicAddress === true);
     handle.current = h;
     return () => { h.stop(); if (handle.current === h) handle.current = undefined; };
   }, [agentId, twoFactorOk, ended, attempt, liveDeps]);
@@ -241,7 +241,7 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
         {expanded ? null : grip}
         <span className={`bp-holder${owner ? " owner" : state?.helpPending ? " help" : ""}`} data-testid="browser-holder" role="status">{holderText}</span>
         <span className="bp-page" data-testid="browser-page" title={page}>{page || (running || !twoFactorOk ? "" : "Starting…")}</span>
-        <span className={`bp-mode mode-${twoFactorOk ? live.kind : "off"}`} data-testid="browser-mode">{mode}</span>
+        <span className={`bp-mode mode-${twoFactorOk ? live.kind : "off"}`} data-testid="browser-mode" title={mode}>{mode}</span>
         <button type="button" className="bp-icon" onClick={() => setExpanded((x) => !x)} aria-pressed={expanded} aria-label={expanded ? "Shrink the browser view" : "Expand the browser view"} title={expanded ? "Shrink" : "Expand"}>
           <Icon name={expanded ? "shrink" : "expand"} /></button>
         <button type="button" className="bp-icon" data-testid="browser-close" onClick={onClose} aria-label="Close the browser view" title={`Close (${agentName} keeps its browser)`}><Icon name="close" /></button>
@@ -262,7 +262,7 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
           ) : null}
           <div className="bp-screen">
             <div className="bp-live" data-testid="browser-live" ref={target} hidden={live.kind === "shots" || live.kind === "replaced"} />
-            {shots ? <img className="bp-shot" data-testid="browser-shot" src={Api.browserScreenshotPath(agentId, shotN)} alt={`Screenshot of ${agentName}'s browser`} /> : null}
+            {shots ? <img className="bp-shot" data-testid="browser-shot" src={Api.browserScreenshotPath(agentId, shotN, Api.thumbWidth(box.current?.clientWidth ?? 480, window.devicePixelRatio))} alt={`Screenshot of ${agentName}'s browser`} /> : null}
             {live.kind === "connecting" || live.kind === "waiting" ? <p className="bp-overlay">{live.kind === "connecting" ? "Connecting…" : "Waiting for the first picture…"}</p> : null}
             {live.kind === "replaced" ? (
               <div className="bp-overlay" data-testid="browser-replaced">

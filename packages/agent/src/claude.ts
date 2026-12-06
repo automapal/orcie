@@ -36,6 +36,27 @@ export function hostOf(url: unknown): string | undefined {
 }
 
 const TOOL_USE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * One safe detail for the owner's activity line, from an allow-list per built-in tool (the owner: tool calls showed no
+ * details). A file tool shows its path (its last three parts), Bash shows the CLI's own one-line description and never the
+ * command (a command can hold a token), Grep and Glob their pattern, a sub-agent its description. Anything else shows
+ * nothing. Sent whole up to TOOL_DETAIL_MAX: the server runs the vault redactor on it first and only then shortens it (a path to
+ * its last three parts, the rest to the line's width), so a secret is never cut in two before the redactor sees it (QA).
+ */
+export const TOOL_DETAIL_MAX = 1000;
+const DETAIL_FIELD: Readonly<Record<string, string>> = {
+  Read: "file_path", Write: "file_path", Edit: "file_path", MultiEdit: "file_path", NotebookEdit: "notebook_path",
+  Bash: "description", Grep: "pattern", Glob: "pattern", Task: "description", Agent: "description",
+};
+export function toolDetail(name: string, input: unknown): string {
+  const field = Object.prototype.hasOwnProperty.call(DETAIL_FIELD, name) ? DETAIL_FIELD[name] : undefined;
+  if (!field || !isObj(input) || typeof input[field] !== "string") return "";
+  // Sent as written (QA on 98892fd): the server redacts first and only then strips control characters and collapses spaces, so
+  // a password holding a tab, a newline or two spaces still matches the redactor.
+  const v = input[field] as string;
+  return [...v].length > TOOL_DETAIL_MAX ? [...v].slice(0, TOOL_DETAIL_MAX).join("") : v;
+}
 /**
  * The known texts of a refused call (QA): the CLI's permission check, the CLI's answer for a tool the turn's flags disable
  * (measured in hook-ci on 2.1.335: "Error: No such tool available: WebFetch. WebFetch is disabled for this session, …"), and
@@ -64,7 +85,7 @@ export function parseClaudeLine(line: string): TurnLine[] {
       else if (b["type"] === "tool_use" && typeof b["name"] === "string") {
         const host = (b["name"] === "WebFetch" || b["name"] === `${BROWSER_SERVER}__browser_navigate`) && isObj(b["input"]) ? hostOf(b["input"]["url"]) : undefined;
         const id = typeof b["id"] === "string" && TOOL_USE_ID.test(b["id"]) ? b["id"] : undefined;
-        out.push({ type: "tool", name: b["name"], summary: "", ...(host ? { host } : {}), ...(id ? { id } : {}) });
+        out.push({ type: "tool", name: b["name"], summary: toolDetail(b["name"], b["input"]), ...(host ? { host } : {}), ...(id ? { id } : {}) });
       }
     }
   } else if (j["type"] === "user" && isObj(j["message"]) && Array.isArray(j["message"]["content"])) {
@@ -191,13 +212,13 @@ export function installEnv(src: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 export const NODE_BIN = process.execPath;
 
 /**
- * The environment the CLI gets: PATH (agentPath), HOME, LANG and TERM, the install locations (INSTALL_ENV), the hook's port and per-turn token, and (D46) the tunnel's base URL
+ * The environment the CLI gets: PATH (agentPath), HOME, LANG, TERM and GIT_TERMINAL_PROMPT (D66), the install locations (INSTALL_ENV), the hook's port and per-turn token, and (D46) the tunnel's base URL
  * with the turn's model key. No provider credential is ever passed on: the container has none, and any key or token in the
  * service's own environment is dropped.
  */
 export function claudeEnv(src: NodeJS.ProcessEnv, hook?: HookAccess, model?: ModelAccess): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const k of ["PATH", "HOME", "LANG", "TERM"]) if (src[k] !== undefined) env[k] = src[k];
+  for (const k of ["PATH", "HOME", "LANG", "TERM", "GIT_TERMINAL_PROMPT"]) if (src[k] !== undefined) env[k] = src[k];
   if (env["PATH"] !== undefined) env["PATH"] = agentPath(env["PATH"]);
   Object.assign(env, installEnv(src));
   if (hook) { env["AGENT_PORT"] = String(hook.port); env["ORCIE_HOOK_TOKEN"] = hook.token; }
