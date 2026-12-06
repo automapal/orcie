@@ -100,7 +100,8 @@ async function startupWith(peerHost: string): Promise<{ code: number | null; err
   let err = ""; s.stderr!.on("data", (c) => (err += c));
   const code = await new Promise<number | null>((res) => {
     const t = setTimeout(() => { s.kill("SIGKILL"); res(null); }, 20_000);
-    s.once("exit", (c) => { clearTimeout(t); res(c); });
+    // "close", not "exit": exit can come before the last of stderr is read, which left `err` empty once under load.
+    s.once("close", (c) => { clearTimeout(t); res(c); });
   });
   for (const d of [dir, home]) fs.rmSync(d, { recursive: true, force: true });
   return { code, err };
