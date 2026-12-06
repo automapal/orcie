@@ -84,3 +84,26 @@ test("in a narrow window the thread takes the conversation's place, and the side
   await expect(panel).toBeVisible();
   if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/thread-390.png` });
 });
+
+// Owner report (2026-12-05): "after I reply in a thread, it's not working". The parent was a long agent answer; it filled the whole
+// panel, so the replies and the reply box had no room and sat below the window. The parent scrolls inside its own box.
+test("a long parent message leaves room for the replies and the reply box", async ({ page, context }) => {
+  await signInAsOwner(context.request);
+  await page.goto(`/c/${ECHO_DM}`);
+  const long = `longparent ${Date.now()} ` + Array.from({ length: 60 }, (_, i) => `line ${i + 1} of a long answer`).join("\n\n");
+  await page.getByTestId("composer-input").fill(long);
+  await page.getByTestId("composer-send").click();
+  const parentMsg = page.getByTestId("message").filter({ hasText: "longparent" }).first();
+  await expect(parentMsg).toBeVisible();
+  await parentMsg.hover();
+  await parentMsg.getByTestId("open-thread").click();
+  const panel = page.getByTestId("thread-panel");
+  await expect(panel).toBeVisible();
+  const reply = `longreply${Date.now()}`;
+  const box = page.getByTestId("thread-composer-input");
+  await expect(box, "the reply box is on screen").toBeInViewport({ ratio: 1 });
+  await box.fill(reply);
+  await page.getByTestId("thread-composer-send").click();
+  const item = panel.getByTestId("thread-reply").filter({ hasText: reply });
+  await expect(item, "the reply is on screen").toBeInViewport({ ratio: 1 });
+});
