@@ -123,6 +123,12 @@ export class Registry {
     return r ? { publicKey: r.public_key, owner: r.owner, revoked: r.revoked === 1 } : undefined;
   }
 
+  /** Disconnect (the instance's own signed request): the instance and its registration rows are gone, so the same key can register again. */
+  remove(instanceId: string): boolean {
+    this.db.prepare("DELETE FROM registrations WHERE instance_id = ?").run(instanceId);
+    return this.db.prepare("DELETE FROM instances WHERE instance_id = ?").run(instanceId).changes > 0;
+  }
+
   revoke(instanceId: string): boolean {
     return this.db.prepare("UPDATE instances SET revoked = 1 WHERE instance_id = ?").run(instanceId).changes > 0;
   }

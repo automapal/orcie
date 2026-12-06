@@ -12,11 +12,16 @@ import { checkName, NAME_DOMAIN } from "@orcie/contract";
 import { ed25519FromRaw, REQUEST_ID, type Registry } from "./registry.js";
 
 export const SIGN_CLAIM = "orcie-c1-claim\n";
+export const SIGN_DELETE = "orcie-c1-delete\n";
 export const SIGN_LOOKUP = "orcie-c1-lookup\n";
 export const HOLD_S = 30 * 24 * 3600;
+/** After a Disconnect the name is held like a rename's: 30 days against every other key; the same key can reconnect at once. */
+export const DISCONNECT_HOLD_S = HOLD_S;
 export const CLAIM_TTL_S = 10 * 60;
 export const SKEW_S = 30;
-const NONCE_KEEP_S = 2 * SKEW_S + 60;
+/** Disconnect tolerates a Mac clock further off than a claim does, and is not replayable: the instance row is gone after it. */
+export const DELETE_SKEW_S = 5 * 60;
+const NONCE_KEEP_S = 2 * DELETE_SKEW_S + 60;
 const MAX_PENDING_PER_INSTANCE = 3;
 const MAX_PENDING_TOTAL = 5_000;
 const B64U = /^[A-Za-z0-9_-]+$/;
@@ -56,7 +61,7 @@ export class Names {
   private nowS(): number { return Math.floor(this.nowMs() / 1000); }
 
   /** The instance named in a signed body, if its key signed exactly these bytes. Anything else is undefined (a plain 404). */
-  private signed(raw: Buffer, sigHeader: unknown): { body: Record<string, unknown>; instanceId: string; owner: string } | undefined {
+  private signed(raw: Buffer, sigHeader: unknown, domain = SIGN_CLAIM): { body: Record<string, unknown>; instanceId: string; owner: string } | undefined {
     if (typeof sigHeader !== "string" || !B64U.test(sigHeader)) return undefined;
     let body: unknown;
     try { body = JSON.parse(raw.toString("utf8")); } catch { return undefined; }
@@ -64,15 +69,15 @@ export class Names {
     const inst = this.o.registry.instanceAny(body["instance_id"]);
     const pub = inst ? ed25519FromRaw(inst.publicKey) : undefined;
     const sig = Buffer.from(sigHeader, "base64url");
-    if (!inst || inst.revoked || !pub || sig.length !== 64 || !verify(null, Buffer.concat([Buffer.from(SIGN_CLAIM), raw]), pub, sig)) return undefined;
+    if (!inst || inst.revoked || !pub || sig.length !== 64 || !verify(null, Buffer.concat([Buffer.from(domain), raw]), pub, sig)) return undefined;
     return { body, instanceId: body["instance_id"], owner: inst.owner };
   }
 
   /** Fresh `iat` and an unused nonce; the nonce is recorded only when both hold. */
-  private fresh(instanceId: string, body: Record<string, unknown>): "ok" | "request_expired" | "refused" {
+  private fresh(instanceId: string, body: Record<string, unknown>, skew = SKEW_S): "ok" | "request_expired" | "refused" {
     const now = this.nowS();
     const iat = body["iat"], nonce = body["nonce"];
-    if (typeof iat !== "number" || !Number.isSafeInteger(iat) || Math.abs(now - iat) > SKEW_S) return "request_expired";
+    if (typeof iat !== "number" || !Number.isSafeInteger(iat) || Math.abs(now - iat) > skew) return "request_expired";
     if (typeof nonce !== "string" || !NONCE.test(nonce)) return "refused";
     this.db.prepare("DELETE FROM name_nonces WHERE t < ?").run(now - NONCE_KEEP_S);
     try { this.db.prepare("INSERT INTO name_nonces (instance_id, nonce, t) VALUES (?, ?, ?)").run(instanceId, nonce, now); } catch { return "refused"; }
@@ -83,7 +88,11 @@ export class Names {
     const have = this.db.prepare("SELECT instance_id FROM names WHERE name = ?").get(name) as { instance_id: string } | undefined;
     if (have && have.instance_id !== instanceId) return "name_taken";
     const hold = this.db.prepare("SELECT instance_id, until FROM name_holds WHERE name = ?").get(name) as { instance_id: string; until: number } | undefined;
-    if (hold && hold.instance_id !== instanceId && hold.until > this.nowS()) return "name_held";
+    if (hold && hold.instance_id !== instanceId && hold.until > this.nowS()) {
+      // A hold left by Disconnect belongs to the key, not to the instance id the key had (it gets a new id when it registers again).
+      const key = this.o.registry.instanceAny(instanceId)?.publicKey;
+      if (key === undefined || hold.instance_id !== `key:${key}`) return "name_held";
+    }
     return undefined;
   }
 
@@ -195,6 +204,38 @@ export class Names {
       this.db.exec("COMMIT");
     } catch (e) { try { this.db.exec("ROLLBACK"); } catch { /* ended */ } throw e; }
     return have.name;
+  }
+
+  /**
+   * `POST /api/v1/instances/delete` (Disconnect): signed by the instance's own key over `orcie-c1-delete\n` + the raw body
+   * `{instance_id, iat, nonce}`; the time must be within 5 minutes. The name, its hold and the instance row go, so the name is held for 10 minutes for the same key only and a lookup answers exactly as for a name that never existed (the relay then
+   * closes any open tunnel on its next check). Anything unsigned, stale or for another key is the bare 404, and so is a repeat.
+   */
+  deleteInstance(raw: Buffer, sigHeader: unknown): Reply {
+    // An instance the cloud doesn't have (never registered, already deleted, revoked) gets its own answer, so the Mac can tell
+    // "nothing left to delete" from a cloud that doesn't know this route (a plain 404). Ids are random; this probes nothing useful.
+    let asked: unknown; try { asked = (JSON.parse(raw.toString("utf8")) as Record<string, unknown> | null)?.["instance_id"]; } catch { asked = undefined; }
+    if (typeof asked === "string" && INSTANCE_ID.test(asked)) {
+      const have = this.o.registry.instanceAny(asked);
+      if (!have || have.revoked) return reply(404, { error: "unknown_instance" });
+    }
+    const s = this.signed(raw, sigHeader, SIGN_DELETE);
+    if (!s) return NOT_FOUND;
+    const f = this.fresh(s.instanceId, s.body, DELETE_SKEW_S);
+    if (f !== "ok") return reply(400, { error: f });
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const have = this.db.prepare("SELECT name FROM names WHERE instance_id = ?").get(s.instanceId) as { name: string } | undefined;
+      const key = this.o.registry.instanceAny(s.instanceId)?.publicKey;
+      this.db.prepare("DELETE FROM names WHERE instance_id = ?").run(s.instanceId);
+      this.db.prepare("DELETE FROM name_holds WHERE instance_id = ?").run(s.instanceId);
+      if (have && key) this.db.prepare("INSERT OR REPLACE INTO name_holds (name, instance_id, until) VALUES (?, ?, ?)").run(have.name, `key:${key}`, this.nowS() + DISCONNECT_HOLD_S);
+      this.db.prepare("DELETE FROM name_claims WHERE instance_id = ?").run(s.instanceId);
+      this.db.exec("COMMIT");
+    } catch (e) { try { this.db.exec("ROLLBACK"); } catch { /* ended */ } throw e; }
+    // After the commit: the registry has its own connection, and a retry after a failure here finds the instance and finishes.
+    this.o.registry.remove(s.instanceId);
+    return reply(200, { deleted: true });
   }
 
   activeName(instanceId: string): string | undefined {
