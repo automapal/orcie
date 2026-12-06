@@ -15,3 +15,5 @@ packages/*/src/**/*.d.ts
 packages/*/test/**/*.js
 packages/*/test/**/*.d.ts
 *.tsbuildinfo
+core
+core.[0-9]*
