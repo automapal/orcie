@@ -175,6 +175,33 @@ describe("BrowserPanel (B3)", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("a running browser that isn't answering says so with no Restart in the head, and clears itself when it answers again", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const { api, log } = setup({}, view(), new ApiError(503, "browser_busy"));
+      await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Browser isn't answering"));
+      expect(screen.getByTestId("browser-mode").textContent).toBe("Off");
+      expect(screen.queryByTestId("browser-head-restart")).toBeNull();
+      expect(screen.getByTestId("browser-error").textContent).toBe("Ada's browser is running but isn't answering. It's left alone; this panel tries again by itself.");
+      expect(api.browserView).toHaveBeenCalledTimes(1);
+      act(() => { vi.advanceTimersByTime(DOWN_RETRY_MS + 100); });
+      await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Ada has control"));
+      expect(api.browserView).toHaveBeenCalledTimes(2);
+      expect(screen.queryByTestId("browser-error")).toBeNull();
+      expect(log).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("Take answered browser_busy shows the busy head, no head Restart, and leaves the owner holding nothing", async () => {
+    const { api } = setup();
+    await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Ada has control"));
+    api.browserTake.mockRejectedValueOnce(new ApiError(503, "browser_busy"));
+    fireEvent.click(screen.getByTestId("browser-take"));
+    await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Browser isn't answering"));
+    expect(screen.queryByTestId("browser-head-restart")).toBeNull();
+    expect(screen.queryByTestId("browser-release")).toBeNull();
+  });
+
   it("switching to another agent drops the first one's down head and error before the new view answers", async () => {
     const { api, r } = setup({}, view(), new ApiError(503, "browser_down"));
     await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Browser not running"));

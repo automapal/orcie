@@ -1,5 +1,5 @@
 # Orcie Cloud (packages/cloud) on the Google Cloud VM (docs/ops/cloud-vm.md). Its own user, no root, sandboxed; it listens on
-# 127.0.0.1 only and is reached through the relay's signed lookup. tools/check-vm-units.mjs checks this file in CI.
+# 127.0.0.1 only and is reached through the relay (signed lookups, and its own host per D74). tools/check-vm-units.mjs checks this file in CI.
 [Unit]
 Description=Orcie Cloud (sign-in, approve, names, key lists)
 After=network-online.target

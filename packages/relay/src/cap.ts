@@ -106,6 +106,13 @@ export class TrafficCap {
     if (!session) this.s.unauth[name] = (this.s.unauth[name] ?? 0) + bytes;
     this.check("global"); this.check(name);
   }
+  /** Bytes that belong to no name (D74: the cloud's own host): the global count only. */
+  addGlobal(bytes: number): void {
+    if (bytes <= 0) return;
+    this.roll();
+    this.s.relay += bytes;
+    this.check("global");
+  }
   private check(scope: string): void {
     const [used, cap] = scope === "global" ? [this.used(), this.cfg.globalBytes] : [this.usedBy(scope), this.cfg.perNameBytes];
     if (used >= cap * 0.8 && !this.s.warned.includes(scope)) { this.s.warned.push(scope); this.o.warn?.(scope, Math.floor((used / cap) * 100)); }

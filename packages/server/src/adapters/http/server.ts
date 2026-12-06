@@ -2385,7 +2385,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!browserAvailable || !a.browser || !opts.containers) return send(res, 409, { error: "this agent has no browser on", code: "browser_off" });
           if (key !== "GET /api/agents/:id/browser" && !browserTwoFactorOk(session)) return send(res, 403, BROWSER_2FA);
           const ctl = (cmd: Record<string, unknown>, ms?: number) => opts.containers!.browserControl(a.id, cmd, ms).catch(() => undefined);
-          const down = () => send(res, 503, { error: "the agent's browser isn't answering", code: "browser_down" });
+          const busy = () => send(res, 503, { error: "the agent's browser isn't answering", code: "browser_busy" });
+          // No answer from the sidecar: browser_busy while its container is running (slow, mid-turn; left alone), else
+          // browser_down. Docker is asked only on this failure path, never on a good poll.
+          const down = async () => {
+            const c = await opts.containers!.inspectBrowser?.(a.id).catch(() => undefined);
+            return c?.state === "running" ? busy() : send(res, 503, { error: "the agent's browser isn't answering", code: "browser_down" });
+          };
           const viewNow = async () => {
             const st = browserStateOf(await ctl({ cmd: "state" }));
             if (!st) return undefined;
@@ -2422,7 +2428,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
                   }
                   const shot = await flight;
                   // The same answer as the PNG route when the sidecar isn't answering (503 browser_down), QA on #126.
-                  if (shot.kind === "down" || shot.kind === "stale") return down();
+                  if (shot.kind === "stale") return busy(); // a frame from before a take or restart: the browser is there, ask again
+                  if (shot.kind === "down") return down();
                   if (shot.kind === "bad") return send(res, 502, { error: "the agent's browser sent a bad picture", code: "bad_screenshot" });
                   jpg = shot.jpg;
                 }
@@ -2438,6 +2445,20 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             case "POST /api/agents/:id/browser/restart": {
               if (!only([])) return send(res, 400, { error: "the body must be {}", code: "bad_body" });
               const take = key.endsWith("/take");
+              // D62: a sidecar is removed after its idle time (or lost with the engine), so the owner's Restart or Take may find
+              // none. Then it is started first, through the same manager a turn uses (capacity, readiness), and then told. Only
+              // a container that is really not running counts: one that is running but slow to answer is left alone (browser_busy).
+              // Restarts arriving together share one start (the manager keeps one start per agent).
+              if (!browserStateOf(await ctl({ cmd: "state" }))) {
+                const c = await opts.containers.inspectBrowser?.(a.id);
+                // Running but not answering (slow, mid-turn): never replaced from here; the page says it isn't answering.
+                if (c?.state === "running") return busy();
+                if (c?.state !== "missing" && c?.state !== "exited") return down();
+                if (sidecars.status(a.id) === "running") await sidecars.remove(a.id); // the manager's record of a container now gone
+                const l = await sidecars.lease(a.id);
+                l.release();
+                if (!l.ok) return down();
+              }
               dropThumbs(a.id);
               const done = await ctl({ cmd: take ? "take" : "restart" });
               dropThumbs(a.id);

@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy policy · Orcie</title>
+<meta name="description" content="How Orcie and the Orcie cloud at orcie.automapal.com handle your information, including Google sign-in.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%232f5bd3'/><circle cx='16' cy='16' r='6' fill='white'/></svg>">
+<style>
+  :root {
+    --bg: #fbfbfd; --fg: #15171c; --muted: #5b6270; --card: #ffffff; --line: #e4e6ec; --accent: #2f5bd3;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1115; --fg: #eceef3; --muted: #9aa1ae; --card: #171a21; --line: #262a33; --accent: #7c9cff; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); line-height: 1.6; -webkit-font-smoothing: antialiased; }
+  a { color: var(--accent); }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 0 24px; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 19px; color: var(--fg); text-decoration: none; }
+  .dot { width: 22px; height: 22px; border-radius: 50%; background: var(--accent); box-shadow: inset 0 0 0 6px var(--accent), inset 0 0 0 11px #fff; }
+  h1 { font-size: clamp(30px, 5vw, 42px); letter-spacing: -0.02em; margin: 32px 0 6px; }
+  .updated { color: var(--muted); margin: 0 0 28px; }
+  h2 { font-size: 21px; margin: 36px 0 8px; letter-spacing: -0.01em; }
+  p, li { font-size: 16px; }
+  ul { padding-left: 22px; }
+  li { margin: 6px 0; }
+  .note { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; }
+  footer { border-top: 1px solid var(--line); margin-top: 56px; padding: 28px 0 40px; color: var(--muted); font-size: 14px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+  footer a { color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a class="brand" href="/"><span class="dot"></span>Orcie</a>
+  </header>
+
+  <main>
+    <h1>Privacy policy</h1>
+    <p class="updated">Last updated: December 6, 2026</p>
+
+    <p>This policy explains what Automapal Inc. ("we") collects when you use Orcie and the Orcie cloud at
+    <strong>orcie.automapal.com</strong>, and what we do with it. Orcie is in early access, so this policy may change.
+    When it does, we update the date above.</p>
+
+    <h2>The short version</h2>
+    <div class="note">
+      <ul>
+        <li>Orcie runs on your own Mac. Your agents, chats, files and passwords stay there. We never receive them.</li>
+        <li>The Orcie cloud is optional. It connects your Mac to the internet and lets you sign in with Google.</li>
+        <li>From Google we get only your account ID, email address and name. We keep your Google account ID, never your email or name.</li>
+        <li>We don't sell your information, show you ads, or use it to train AI models.</li>
+      </ul>
+    </div>
+
+    <h2>Orcie on your Mac</h2>
+    <p>Orcie is software you install and run on your own computer. Everything it stores, including your agents, messages,
+    files, memory, audit log and the passwords you keep in it, is kept on your Mac. Passwords are encrypted there. We have
+    no copy and no way to read them.</p>
+    <p>Your agents use the AI provider you sign in with, such as Anthropic (Claude) or OpenAI (ChatGPT). What you send to an
+    agent goes from your Mac to that provider under your own account and the provider's privacy policy, not through us.</p>
+
+    <h2>The Orcie cloud</h2>
+    <p>If you choose to connect your Mac to the Orcie cloud, it does three things: it registers your Mac, it lets you and
+    the people you approve sign in with Google, and it gives your Mac a web address under orcie.automapal.com.</p>
+    <p>To do that, the cloud keeps:</p>
+    <ul>
+      <li><strong>Your Mac's registration:</strong> a random ID for your Mac, its public key, the Google account ID of the
+      person who approved it, the time it was registered, and whether it has been revoked. Your Mac keeps its private key.
+      The cloud never receives it.</li>
+      <li><strong>Your Mac's web address,</strong> if you claim one: the name you chose and which Mac it belongs to.</li>
+      <li><strong>Pending registrations,</strong> including the IP address they came from, which is used only to limit abuse.
+      These are deleted after one hour.</li>
+    </ul>
+    <p>Sign-in attempts are held in memory for at most 10 minutes and are not written to disk.</p>
+
+    <h2>Google sign-in</h2>
+    <p>When you sign in with Google, we ask Google only for the basic scopes <code>openid</code>, <code>email</code> and
+    <code>profile</code>. From Google we receive:</p>
+    <ul>
+      <li>your Google account ID,</li>
+      <li>your email address and whether Google has verified it,</li>
+      <li>your name.</li>
+    </ul>
+    <p>We use this only to sign you in to the Orcie on a Mac you are trying to reach. The cloud sends your email address,
+    name and a sign-in ID to that Mac in a signed, short-lived message, and that Mac's owner decides whether to let you in.
+    The sign-in ID is different for every Mac, so two Macs can't tell that the same person signed in to both.</p>
+    <p>The cloud stores your Google account ID only when you register a Mac you own. It does not store your email address
+    or name. We never get access to your Gmail, contacts, files or any other Google data, and we never receive your Google
+    password.</p>
+    <p>Orcie's use and transfer of information received from Google APIs adheres to the
+    <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>,
+    including the Limited Use requirements.</p>
+
+    <h2>Traffic to your Mac's web address</h2>
+    <p>When someone visits your Mac's web address, the request passes through our relay to your Mac. In this early version
+    the relay decrypts the connection before forwarding it, so it could technically see that traffic. We don't record its
+    contents. Orcie tells you this before you turn the address on. A private mode that keeps the connection encrypted all
+    the way to your Mac is planned.</p>
+
+    <h2>Service providers</h2>
+    <p>The cloud runs on Google Cloud. Our domain's DNS, and this website, are served through Cloudflare. These providers
+    process network information such as IP addresses to deliver the service, under their own privacy policies.</p>
+
+    <h2>What we don't do</h2>
+    <ul>
+      <li>We don't sell or rent your information.</li>
+      <li>We don't use advertising or tracking cookies. This website uses no cookies and no analytics.</li>
+      <li>We don't use your information, or anything you do in Orcie, to train AI models.</li>
+    </ul>
+
+    <h2>Your choices</h2>
+    <ul>
+      <li>You can use Orcie without the cloud. Sign-in on your own Mac works without Google.</li>
+      <li>You can disconnect your Mac from the cloud at any time. Its registration is then revoked.</li>
+      <li>You can remove Orcie's access in your Google account at
+      <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</li>
+      <li>You can ask us to delete the cloud's records about you by writing to the address below.</li>
+    </ul>
+
+    <h2>Children</h2>
+    <p>Orcie is not meant for children under 13, and we don't knowingly collect information from them.</p>
+
+    <h2>Contact</h2>
+    <p>Automapal Inc.<br>
+    Email: <a href="mailto:automapal.dev@gmail.com">automapal.dev@gmail.com</a></p>
+  </main>
+
+  <footer>
+    <span>© 2026 Automapal Inc.</span>
+    <span><a href="/">Home</a> · <a href="/privacy.html">Privacy</a></span>
+  </footer>
+</div>
+</body>
+</html>

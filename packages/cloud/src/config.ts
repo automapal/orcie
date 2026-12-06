@@ -56,6 +56,8 @@ export interface CloudConfig {
   readonly publicOrigin: string;
   /** The domain instance names live under. Default orcie.automapal.com. */
   readonly nameDomain: string;
+  /** D74: the folder the official website is served from (the repo's `site/`, copied to the VM). Absent: no site. */
+  readonly siteDir?: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv): CloudConfig {
@@ -80,5 +82,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): CloudConfig {
   if (po.protocol !== "https:" || po.origin !== publicOrigin) throw new ConfigError("config_invalid", "ORCIE_CLOUD_PUBLIC_ORIGIN");
   const nameDomain = env["ORCIE_CLOUD_NAME_DOMAIN"] ?? "orcie.automapal.com";
   if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/.test(nameDomain)) throw new ConfigError("config_invalid", "ORCIE_CLOUD_NAME_DOMAIN");
-  return { publicOrigin, nameDomain, ...(relayX ? { relayPublic: ed25519Public(relayX) } : {}), dataDir, wrappingKeyPath, root: ed25519Public(rootX), host: env["ORCIE_CLOUD_HOST"] ?? "127.0.0.1", port, googleClientId, googleClientSecretPath: resolve(googleClientSecretPath) };
+  const siteDir = env["ORCIE_CLOUD_SITE_DIR"] ? resolve(env["ORCIE_CLOUD_SITE_DIR"]) : undefined;
+  if (siteDir) { let ok = false; try { ok = statSync(siteDir).isDirectory(); } catch { /* missing */ } if (!ok) throw new ConfigError("config_invalid", "ORCIE_CLOUD_SITE_DIR"); }
+  return { ...(siteDir ? { siteDir } : {}), publicOrigin, nameDomain, ...(relayX ? { relayPublic: ed25519Public(relayX) } : {}), dataDir, wrappingKeyPath, root: ed25519Public(rootX), host: env["ORCIE_CLOUD_HOST"] ?? "127.0.0.1", port, googleClientId, googleClientSecretPath: resolve(googleClientSecretPath) };
 }

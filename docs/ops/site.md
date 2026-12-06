@@ -1,6 +1,8 @@
 # orcie.automapal.com (the website)
 
 - **What:** one static page, `site/index.html`. No build, no scripts, no trackers.
+- **D74:** the live site moves to the VM with the cloud (`docs/ops/cloud-vm.md`, "The cloud's own host"); the Pages
+  project below stays deployed as the fallback.
 - **Where:** Cloudflare Pages, project `orcie-site` in the automapal Cloudflare account (free plan, certificate included).
   Live at https://orcie.automapal.com, also at https://orcie-site.pages.dev.
 - **DNS:** one record the owner added on 2026-12-06: `orcie` CNAME `orcie-site.pages.dev`, proxied. Nothing else in the
