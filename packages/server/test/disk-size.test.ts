@@ -40,13 +40,13 @@ describe("diskGb in a resources change (pure)", () => {
 });
 
 describe("the disk size through the server", () => {
-  let dir: string; let srv: RunningServer; let runtime: DiskRuntime;
+  let dir: string; let srv: RunningServer; let runtime: DiskRuntime; let containers: ReturnType<typeof createAgentContainers>;
   const j = (r: Response) => r.json() as Promise<any>;
   async function start(disks: boolean) {
     dir = mkdtempSync(join(tmpdir(), "orcie-disksize-"));
     const credentials = openFileCredentials(dir, "default"); credentials.put("provider", "claude", "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz");
     runtime = new DiskRuntime();
-    const containers = createAgentContainers({ runtime, credentials, image: "orcie-agent:1", dataDir: dir, ...(disks ? { disks: { dataGb: 20, browserGb: 2 } } : {}) });
+    containers = createAgentContainers({ runtime, credentials, image: "orcie-agent:1", dataDir: dir, ...(disks ? { disks: { dataGb: 20, browserGb: 2 } } : {}) });
     const providers = createProviderRegistry();
     providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token, fetch: (async () => new Response("")) as unknown as typeof fetch }));
     srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, containers, hostResources: HOST });
@@ -137,6 +137,39 @@ describe("the disk size through the server", () => {
       }
       expect(runtime.log).toEqual([]);
       expect((await agent(s, "dee")).resources).toMatchObject({ cpus: 1, diskGb: 20 });
+    });
+
+    it("one change at a time per agent: a second one while a shrink runs gets 409 disk_resize_running (QA)", async () => {
+      const s = await login(); await hire(s);
+      let release!: () => void; runtime.hold = new Promise((r) => { release = r; });
+      const first = put("dee", { diskGb: 10 }, s);
+      await new Promise((r) => setTimeout(r, 30));
+      for (const body of [{ diskGb: 10 }, { diskGb: 40 }]) {
+        const r = await put("dee", body, s);
+        expect(r.status).toBe(409);
+        expect((await j(r)).code).toBe("disk_resize_running");
+      }
+      release();
+      expect((await first).status).toBe(200);
+      expect(runtime.log.filter((l) => l.startsWith("resize"))).toEqual(["resize dee 10"]);
+      expect((await agent(s, "dee")).resources.diskGb).toBe(10);
+    });
+
+    it("the lock is taken before the container is looked at: a start asked for at once still waits (QA)", async () => {
+      const s = await login(); await hire(s);
+      let release!: () => void; runtime.hold = new Promise((r) => { release = r; });
+      const inspect = runtime.inspect.bind(runtime); let started: Promise<unknown> | undefined;
+      // A turn's start arrives while the shrink is still asking whether the container exists.
+      // (The first inspect is the used-space reading, before the idle check; the second is the shrink's own.)
+      let calls = 0;
+      runtime.inspect = async (id: string) => { if (++calls === 2) started ??= containers.ensure("dee"); return inspect(id); };
+      const shrink = put("dee", { diskGb: 10 }, s);
+      await new Promise((r) => setTimeout(r, 30));
+      expect(runtime.log).toEqual(["remove dee", "resize dee 10"]); // the start did not slip in before the remove
+      release();
+      expect((await shrink).status).toBe(200);
+      await started;
+      expect(runtime.log.slice(2).every((l) => l === "ensure dee 10")).toBe(true);
     });
 
     it("a start asked for during a shrink waits until the disk is back", async () => {

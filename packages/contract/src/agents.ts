@@ -43,7 +43,7 @@ export interface SetResourcesBody { readonly cpus?: number; readonly memoryMb?: 
  * leaves everything as it was. Growing applies at once, live. Shrinking: 400 disk_too_small {usedGb} when what is in use plus
  * DISK_HEADROOM_GB does not fit; 409 disk_shrink_needs_stop while the agent is working; otherwise the container is stopped,
  * the disk shrunk offline and the container started again in the request (10 to 30 s). 503 disk_resize_failed: the size is
- * unchanged. 409 no_disk when the disk limit is off. Audited as agent.resources `disk A -> B GB`.
+ * unchanged. 409 disk_resize_running while another size change for the agent runs. 409 no_disk when the disk limit is off. Audited as agent.resources `disk A -> B GB`.
  */
 export interface SetResourcesResult { readonly agent: AgentView; readonly warning?: string }
 /** A one-click size in the Resources dialog. */

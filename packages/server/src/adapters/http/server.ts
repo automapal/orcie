@@ -33,6 +33,7 @@ import { cleanFileName, contentDisposition, detectType, isInlineImage, UNATTACHE
 import { openFileDisk } from "../file-disk.js";
 import { SEARCH_LIMITS, FILE_LIMITS, FILE_NAME_HEADER, fileUrl, type UploadedFile, DISK_HEADROOM_GB } from "@orcie/contract";
 import { DiskTooSmall } from "../agent-disks.js";
+import { DiskBusy } from "../../domain/agent-containers.js";
 import { cpus, totalmem } from "node:os";
 import { checkResourceChange, hostView, type HostResources } from "../../domain/resources.js";
 import { openSqliteExternal } from "../sqlite-external.js";
@@ -1823,6 +1824,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             try {
               await c.resizeDisk(a.id, to, () => { store.setDiskGb(a.id, to); });
             } catch (e) {
+              if (e instanceof DiskBusy) return send(res, 409, { error: `a disk change for ${a.name} is already running; wait for it to finish`, code: "disk_resize_running" });
               if (e instanceof DiskTooSmall) return send(res, 400, { error: `${a.name}'s files don't fit in ${to} GB`, code: "disk_too_small" });
               console.error("disk resize failed:", e instanceof Error ? e.message : "unknown error");
               return send(res, 503, { error: "resizing the agent's disk failed; it keeps its size", code: "disk_resize_failed" });
