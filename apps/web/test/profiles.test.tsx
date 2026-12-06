@@ -62,7 +62,7 @@ describe("profile api", () => {
   });
   it("fills a missing profile and workingIn, and drops malformed workingIn ids", () => {
     const a = normalizeAgent({ ...agent, profile: undefined, workingIn: ["room1", "../x", 3] } as unknown as AgentView);
-    expect(a.profile).toEqual({ role: "", description: "", instructions: "" });
+    expect(a.profile).toEqual({ role: "", description: "", instructions: "", skills: "", startingMemory: "" });
     expect(a.workingIn).toEqual(["room1"]);
   });
 });
@@ -191,5 +191,40 @@ describe("web access toggle", () => {
     expect(JSON.parse(f.mock.calls.at(-1)![1]!.body as string)).toEqual({ profile: { role: "R" }, web: false });
     await expect(api.updateAgent("ada", {})).rejects.toThrow();
     expect(normalizeAgent({ ...agent, web: "yes" } as unknown as AgentView).web).toBe(false);
+  });
+});
+
+describe("skills and starting memory (GAPS Profile)", () => {
+  it("edits both, sends only what changed, and keeps an older profile without them working", async () => {
+    const onSave = vi.fn(async () => undefined);
+    render(<EditProfileForm name="ada" profile={{ role: "Writer", description: "", instructions: "" }} onSave={onSave} onCancel={() => undefined} />);
+    expect(screen.getByTestId("profile-skills")).toHaveValue("");
+    expect(screen.getByTestId("profile-memory-section")).not.toHaveAttribute("open");
+    fireEvent.change(screen.getByTestId("profile-skills"), { target: { value: "SEO, copy" } });
+    fireEvent.change(screen.getByTestId("profile-memory"), { target: { value: "Ana runs marketing." } });
+    fireEvent.click(screen.getByTestId("profile-save"));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ profile: { skills: "SEO, copy", startingMemory: "Ana runs marketing." } }));
+  });
+  it("opens the starting memory when it has text, and blocks text over the limit", () => {
+    render(<EditProfileForm name="ada" profile={{ role: "", description: "", instructions: "", skills: "Go", startingMemory: "notes" }} onSave={vi.fn()} onCancel={() => undefined} />);
+    expect(screen.getByTestId("profile-memory-section")).toHaveAttribute("open");
+    fireEvent.change(screen.getByTestId("profile-skills"), { target: { value: "s".repeat(301) } });
+    expect(screen.getByTestId("profile-save")).toBeDisabled();
+  });
+  it("the client checks the new limits before sending", async () => {
+    const api = new Api({ fetch: vi.fn() as never });
+    await expect(api.updateAgent("a_x", { profile: { startingMemory: "m".repeat(4001) } })).rejects.toThrow("invalid profile startingMemory");
+  });
+});
+
+describe("team in Profile (GAPS Profile)", () => {
+  it("shows the current team and sends a change as org.team only", async () => {
+    const onSave = vi.fn(async () => undefined);
+    render(<EditProfileForm name="ada" profile={{ role: "", description: "", instructions: "" }} team="Copy" onSave={onSave} onCancel={() => undefined} />);
+    expect(screen.getByTestId("profile-team")).toHaveValue("Copy");
+    expect(screen.getByTestId("profile-save")).toBeDisabled();
+    fireEvent.change(screen.getByTestId("profile-team"), { target: { value: " Marketing " } });
+    fireEvent.click(screen.getByTestId("profile-save"));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ org: { team: "Marketing" } }));
   });
 });

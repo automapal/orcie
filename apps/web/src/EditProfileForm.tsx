@@ -1,33 +1,37 @@
 import { useState, type FormEvent } from "react";
-import type { AgentProfile } from "./contract";
+import { ORG_LIMITS, type AgentProfile } from "./contract";
 import { profileErrorText } from "./formError";
-import { ProfileFields, profileTooLong, type ProfileDraft } from "./ProfileFields";
+import { draftOf, ProfileFields, profileTooLong, type ProfileDraft } from "./ProfileFields";
 import { ApiError } from "./api";
 
-export interface AgentChange { profile?: Partial<AgentProfile>; web?: boolean; browser?: boolean }
+export interface AgentChange { profile?: Partial<AgentProfile>; org?: { team: string }; web?: boolean; browser?: boolean }
 
 /**
  * Owner-only profile editor. Sends only what changed; an emptied field is sent as "" to clear it.
  * Turning web access on needs an explicit acknowledgement first (off by default; it opens the internet).
  * The browser (agent-browser B2) needs web: it is disabled while web is off, and turning web off turns it off.
  */
-export function EditProfileForm({ name, profile, web = false, browser = false, browserAllowed = true, onSave, onCancel }: {
-  name: string; profile: AgentProfile; web?: boolean; browser?: boolean; browserAllowed?: boolean;
+export function EditProfileForm({ name, profile, team = "", web = false, browser = false, browserAllowed = true, onSave, onCancel }: {
+  name: string; profile: AgentProfile; team?: string; web?: boolean; browser?: boolean; browserAllowed?: boolean;
   onSave: (change: AgentChange) => Promise<void>; onCancel: () => void;
 }) {
-  const [draft, setDraft] = useState<ProfileDraft>({ role: profile.role, description: profile.description, instructions: profile.instructions });
+  const [draft, setDraft] = useState<ProfileDraft>(draftOf(profile));
+  const [teamDraft, setTeamDraft] = useState(team);
+  const teamChanged = teamDraft.trim() !== team.trim();
+  const teamTooLong = [...teamDraft].length > ORG_LIMITS.team;
   const [webOn, setWebOn] = useState(web);
   const [browserOn, setBrowserOn] = useState(web && browser);
   const [ack, setAck] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string; field?: keyof AgentProfile } | undefined>(undefined);
   const changes: Partial<Record<keyof AgentProfile, string>> = {};
-  for (const f of ["role", "description", "instructions"] as const) if (draft[f] !== profile[f]) changes[f] = draft[f];
+  const was = draftOf(profile);
+  for (const f of ["role", "description", "instructions", "skills", "startingMemory"] as const) if (draft[f] !== was[f]) changes[f] = draft[f];
   const webChanged = webOn !== web;
   const turningOn = webChanged && webOn;
   const browserChanged = browserOn !== (web && browser);
   const tooLong = profileTooLong(draft);
-  const canSave = !busy && tooLong === undefined && (Object.keys(changes).length > 0 || webChanged || browserChanged) && (!turningOn || ack);
+  const canSave = !busy && tooLong === undefined && !teamTooLong && (Object.keys(changes).length > 0 || teamChanged || webChanged || browserChanged) && (!turningOn || ack);
 
   async function submit(e?: FormEvent) {
     e?.preventDefault();
@@ -36,6 +40,7 @@ export function EditProfileForm({ name, profile, web = false, browser = false, b
     setError(undefined);
     const change: AgentChange = {
       ...(Object.keys(changes).length > 0 ? { profile: changes } : {}),
+      ...(teamChanged ? { org: { team: teamDraft.trim() } } : {}),
       ...(webChanged ? { web: webOn } : {}),
       ...(browserChanged ? { browser: browserOn } : {}),
     };
@@ -51,6 +56,11 @@ export function EditProfileForm({ name, profile, web = false, browser = false, b
       <p className="hint">Everything here is optional. HR fills it in when it hires, so change it only if {name} should be described or work differently. {name} reads it from its next message on.</p>
       <h2 className="form-section">The job</h2>
       <ProfileFields value={draft} onChange={setDraft} errorField={error?.field} collapseInstructions />
+      <label className="profile-field">
+        <span className="label-row">Team</span>
+        <input data-testid="profile-team" value={teamDraft} placeholder="e.g. Marketing" onChange={(e) => setTeamDraft(e.target.value)} autoComplete="off" aria-invalid={teamTooLong || undefined} />
+        <span className="hint">Groups it with others on the org chart. Up to {ORG_LIMITS.team} characters.</span>
+      </label>
       <h2 className="form-section">What it can use</h2>
       <label className="check web-toggle">
         <input type="checkbox" data-testid="profile-web" checked={webOn} onChange={(e) => { setWebOn(e.target.checked); setAck(false); if (!e.target.checked) setBrowserOn(false); }} />

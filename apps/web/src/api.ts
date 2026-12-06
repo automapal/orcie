@@ -66,7 +66,7 @@ const TWO_FACTOR_CODES = ["bad_code", "not_enrolled", "already_enrolled", "2fa_k
   // The vault's refusals (contract vault.ts) are {error: code} too.
   "secret_too_short", "duplicate_service", "vault_unavailable"] as const satisfies readonly (TwoFactorRefusal | PeopleRefusal | VaultRefusal)[];
 
-const PROFILE_FIELDS: readonly (keyof AgentProfile)[] = ["role", "description", "instructions"];
+const PROFILE_FIELDS: readonly (keyof AgentProfile)[] = ["role", "description", "instructions", "skills", "startingMemory"];
 
 async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true }> {
   try {
@@ -101,7 +101,7 @@ export function normalizeAgent(a: AgentView): AgentView {
   const w = (a as { workingIn?: unknown }).workingIn;
   return {
     ...a,
-    profile: { role: str(p.role), description: str(p.description), instructions: str(p.instructions) },
+    profile: { role: str(p.role), description: str(p.description), instructions: str(p.instructions), skills: str(p.skills), startingMemory: str(p.startingMemory) },
     web: (a as { web?: unknown }).web === true,
     browser: (a as { browser?: unknown }).browser === true,
     org: normalizeOrg((a as { org?: unknown }).org),

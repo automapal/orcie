@@ -127,6 +127,10 @@ export interface AgentProfile {
   readonly role: string;
   readonly description: string;
   readonly instructions: string;
+  /** What the agent is good at, as the owner or HR wrote it (for example "TypeScript, code review"); "" for none. */
+  readonly skills?: string;
+  /** Background the agent starts with (people, projects, preferences), given to it as reference notes on every turn; "" for none. */
+  readonly startingMemory?: string;
 }
 
 /** Where the agent sits in the organisation, for the org chart (U3). Separate from the profile text the agent is given. */
@@ -142,7 +146,7 @@ export interface AgentOrg {
   readonly responsibilities: string;
 }
 export const ORG_LIMITS = { team: 60, responsibilities: 1000 } as const;
-export const PROFILE_LIMITS = { role: 60, description: 200, instructions: 4000 } as const;
+export const PROFILE_LIMITS = { role: 60, description: 200, instructions: 4000, skills: 300, startingMemory: 4000 } as const;
 
 /** PATCH /api/agents/:id, owner only, CSRF. Closed body: only `profile`, with any of its three fields; a field left out is unchanged. */
 export interface UpdateAgentBody {
