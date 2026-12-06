@@ -286,8 +286,10 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
                   <button type="submit" data-testid="browser-type-send" disabled={busy || !text}>Type</button>
                 </form>
                 <form className="bp-row" onSubmit={(e) => void release(e)}>
-                  <input type="text" data-testid="browser-release-note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={BROWSER_LIMITS.noteMax}
-                    placeholder={`Note for ${agentName} (optional)`} aria-label={`Note for ${agentName} when you hand back`} />
+                  <label className="bp-field" data-testid="browser-release-note-label">
+                    <span>Note for {agentName} (optional)</span>
+                    <input type="text" data-testid="browser-release-note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={BROWSER_LIMITS.noteMax} />
+                  </label>
                   <button type="submit" className="primary" data-testid="browser-release" disabled={busy}>Hand back</button>
                 </form>
               </>

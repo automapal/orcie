@@ -67,6 +67,19 @@ test.describe("browser help request", () => {
       const box = (await panel.boundingBox())!, close = (await page.getByTestId("browser-close").boundingBox())!;
       expect(close.x + close.width).toBeLessThanOrEqual(box.x + box.width + 1);
       expect(close.x).toBeGreaterThanOrEqual(box.x);
+      // Expand and Close stay on the status's line in both views, and the mode label never sits under them (commander).
+      for (const view of ["small", "expanded"] as const) {
+        if (view === "expanded") await page.getByRole("button", { name: "Expand the browser view" }).click();
+        const expand = (await page.getByRole("button", { name: /^(Expand|Shrink) the browser view$/ }).boundingBox())!;
+        const shut = (await page.getByTestId("browser-close").boundingBox())!;
+        expect(Math.abs(shut.y - expand.y)).toBeLessThanOrEqual(2);
+        const mode = page.getByTestId("browser-mode");
+        if (await mode.isVisible()) {
+          const m = (await mode.boundingBox())!;
+          expect(m.x + m.width).toBeLessThanOrEqual(expand.x + 1);
+        }
+      }
+      await page.getByRole("button", { name: "Shrink the browser view" }).click();
       await expect(page.getByTestId("browser-help-notice")).toHaveCount(0);
       await page.screenshot({ path: test.info().outputPath(`help-open-${width}.png`) });
     });
