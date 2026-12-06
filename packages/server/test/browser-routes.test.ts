@@ -15,7 +15,7 @@ const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a
 const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70]);
 function sidecar() {
   const s = { holder: "agent", pending: false, reason: null as string | null, note: null as string | null, typed: [] as unknown[], up: true, calls: [] as string[], widths: [] as number[],
-    gate: undefined as Promise<void> | undefined, badJpeg: false, starts: 0, removes: 0, startFails: false,
+    gate: undefined as Promise<void> | undefined, badJpeg: false, starts: 0, removes: 0, startFails: false, container: "running" as "running" | "exited" | "missing",
     title: "Bank \u202eevil\u0007 login", host: "Example.COM" };
   const answer = (c: Record<string, unknown>): Record<string, unknown> | undefined => {
     s.calls.push(String(c["cmd"]));
@@ -33,7 +33,8 @@ function sidecar() {
   };
   const containers = { useBrowser: () => undefined, useProvider: () => undefined, useLimits: () => undefined, ensure: async () => undefined, stopBrowser: async () => undefined,
     // The sidecar manager's side: a start brings the fake back up, unless a test makes it fail.
-    startBrowser: async () => { s.starts++; if (s.startFails) throw new Error("start failed"); s.up = true; },
+    startBrowser: async () => { s.starts++; if (s.startFails) throw new Error("start failed"); s.up = true; s.container = "running"; },
+    inspectBrowser: async () => ({ state: s.container }),
     removeBrowser: async () => { s.removes++; }, freeMemoryMb: async () => undefined,
     egressHold: async () => true, browserControl: async (_id: string, c: Record<string, unknown>) => { if (c["cmd"] === "screenshot" && s.gate) await s.gate; return answer(c); } } as unknown as AgentContainers;
   return { s, containers };
@@ -211,7 +212,7 @@ describe("browser routes (B3)", () => {
   it("Restart and Take start a sidecar that isn't running (idle-stopped or gone) before telling it; a start that fails is browser_down", async () => {
     const { sc, call } = await boot();
     await call("POST", "/api/agents", { name: "Cy", providerId: "fake", browser: true });
-    sc.s.up = false; // removed after its idle time, as D62 does
+    sc.s.up = false; sc.s.container = "missing"; // removed after its idle time, as D62 does
     const r = await call("POST", "/api/agents/cy/browser/restart", {});
     expect(r.status).toBe(200);
     expect((await r.json() as { running: boolean }).running).toBe(true);
@@ -220,16 +221,30 @@ describe("browser routes (B3)", () => {
     // Running: no new start.
     expect((await call("POST", "/api/agents/cy/browser/restart", {})).status).toBe(200);
     expect(sc.s.starts).toBe(1);
-    // Take on a stopped browser starts it too, and the owner holds it.
-    sc.s.up = false;
+    // Take on an exited browser starts it too, and the owner holds it.
+    sc.s.up = false; sc.s.container = "exited";
     const t = await call("POST", "/api/agents/cy/browser/take", {});
     expect([t.status, (await t.json() as { holder: string }).holder]).toEqual([200, "owner"]);
     expect(sc.s.starts).toBe(2);
     // A start that fails: browser_down, and nothing is told.
-    sc.s.up = false; sc.s.startFails = true;
+    sc.s.up = false; sc.s.container = "missing"; sc.s.startFails = true;
     const before = sc.s.calls.filter((c) => c === "restart").length;
     const f = await call("POST", "/api/agents/cy/browser/restart", {});
     expect([f.status, (await f.json() as { code: string }).code]).toEqual([503, "browser_down"]);
     expect(sc.s.calls.filter((c) => c === "restart").length).toBe(before);
+  });
+
+  it("a sidecar that is running but doesn't answer (slow, mid-turn) is never removed or restarted by Restart or Take: browser_down", async () => {
+    const { sc, call } = await boot();
+    await call("POST", "/api/agents", { name: "Cy", providerId: "fake", browser: true });
+    expect((await call("POST", "/api/agents/cy/browser/restart", {})).status).toBe(200);
+    const { starts, removes } = sc.s;
+    sc.s.up = false; sc.s.container = "running"; // `state` times out, the container is alive
+    for (const path of ["restart", "take"]) {
+      const r = await call("POST", `/api/agents/cy/browser/${path}`, {});
+      expect([path, r.status, (await r.json() as { code: string }).code]).toEqual([path, 503, "browser_down"]);
+    }
+    expect([sc.s.starts, sc.s.removes]).toEqual([starts, removes]);
+    expect(sc.s.calls.slice(-2)).toEqual(["state", "state"]); // nothing but the state checks was sent
   });
 });

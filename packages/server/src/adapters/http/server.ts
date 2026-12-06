@@ -2439,9 +2439,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
               if (!only([])) return send(res, 400, { error: "the body must be {}", code: "bad_body" });
               const take = key.endsWith("/take");
               // D62: a sidecar is removed after its idle time (or lost with the engine), so the owner's Restart or Take may find
-              // none. It is started first, through the same manager a turn uses (capacity, readiness), and then told.
+              // none. Then it is started first, through the same manager a turn uses (capacity, readiness), and then told. Only
+              // a container that is really not running counts: one that is running but slow to answer is left alone (browser_down).
               if (!browserStateOf(await ctl({ cmd: "state" }))) {
-                await sidecars.remove(a.id);
+                const c = await opts.containers.inspectBrowser?.(a.id);
+                if (c?.state !== "missing" && c?.state !== "exited") return down();
+                if (sidecars.status(a.id) === "running") await sidecars.remove(a.id); // the manager's record of a container now gone
                 const l = await sidecars.lease(a.id);
                 l.release();
                 if (!l.ok) return down();
