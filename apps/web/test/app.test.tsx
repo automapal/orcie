@@ -638,6 +638,16 @@ describe("App: HR's proposed plan (propose_plan)", () => {
     expect(screen.getByTestId("hire-manager")).toHaveValue(""); // "Nobody here" isn't an agent: it stays with the owner
     expect(screen.getByTestId("hire-plan-from-hr")).toHaveTextContent("HR filled this in at");
     expect(screen.queryByTestId("hire-plan-tainted")).toBeNull();
+    // HR's note is HR's words: shown as text from HR, never put in the owner's own "Anything else".
+    expect(screen.getByTestId("hire-plan-note")).toHaveTextContent("Start Monday");
+    expect(screen.getByTestId("hire-notes")).toHaveValue("");
+    // Back to the chat keeps the draft; the bar above the message box brings it back.
+    fireEvent.change(screen.getByTestId("hire-team"), { target: { value: "Docs team" } });
+    fireEvent.click(screen.getByTestId("plan-back"));
+    expect(screen.getByTestId("hire-plan")).not.toBeVisible();
+    fireEvent.click(screen.getByTestId("plan-open"));
+    expect(screen.getByTestId("hire-plan")).toBeVisible();
+    expect(screen.getByTestId("hire-team")).toHaveValue("Docs team");
     fireEvent.change(screen.getByTestId("hire-role"), { target: { value: "Editor" } }); // the owner can still change it
     fireEvent.click(screen.getByTestId("hire-submit"));
     await waitFor(() => expect(api.postMessage).toHaveBeenCalled());
@@ -645,6 +655,27 @@ describe("App: HR's proposed plan (propose_plan)", () => {
     expect(body).toContain("Role: Editor");
     expect(body).toContain("Skills: docs, editing");
     expect(body).toContain("Starting memory: The owner likes short answers.");
+    expect(body).not.toContain("Start Monday");
+    // Sent: the same plan doesn't fill the window again on the next + Hire.
+    await waitFor(() => expect(screen.queryByTestId("hire-plan")).toBeNull());
+    fireEvent.click(screen.getByTestId("new-agent"));
+    await screen.findByTestId("hire-plan");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByTestId("hire-name")).toHaveValue("");
+    expect(screen.queryByTestId("hire-plan-from-hr")).toBeNull();
+  });
+
+  it("a plan whose live event was missed still opens the window when HR's reply arrives; an older plan doesn't open it by itself", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    let plan: unknown = { conversationId: "dm-echo", agentId: "hr", at: "2026-12-06T09:00:00.000Z", plan: { name: "Old" }, tainted: false };
+    const api = fakeApi({ agents: vi.fn(async () => [hr]), hirePlan: vi.fn(async () => plan) });
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await waitFor(() => expect(api.hirePlan).toHaveBeenCalledWith("dm-echo"));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByTestId("hire-plan")).toBeNull(); // made before this page opened
+    plan = { conversationId: "dm-echo", agentId: "hr", at: T, plan: { name: "Cy" }, tainted: false };
+    FakeES.last.emit({ id: 1, type: "message", message: m(2, "Here is a plan.", { senderRole: "agent", senderName: "HR", senderId: "hr" }) });
+    await waitFor(() => expect(screen.getByTestId("hire-name")).toHaveValue("Cy"));
   });
 
   it("a live plan from HR opens the window beside HR's chat, and a tainted one says to check it", async () => {

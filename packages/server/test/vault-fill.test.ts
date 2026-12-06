@@ -4,7 +4,11 @@ import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 // The very function the sidecar runs in the page's isolated world.
 import { FILL_FN } from "../../browser/src/fill.mjs";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createVaultTools } from "../src/domain/vault-tools.js";
+import { BROWSER_NOTE, VAULT_SIGNIN_LINES } from "../src/domain/profile.js";
+import { VAULT_FILL_ENABLED } from "../src/vault-flag.js";
 import type { AuditEvent, ToolContext } from "../src/ports.js";
 
 type Fill = (want: string, account: string, secret: string) => { ok?: boolean; error?: string; password?: boolean; account?: boolean };
@@ -52,6 +56,27 @@ describe("the fill script in the page", () => {
     expect(first.val("#u")).toBe("me@example.com");
     const none = page("https://accounts.example.com/", `<p>hello</p>`);
     expect(none.fill("https://accounts.example.com", "me", "s3cret-pw")).toEqual({ error: "no_field" });
+  });
+});
+
+describe("D67 switch (VAULT_FILL_ENABLED)", () => {
+  it("is off for 0.0.78; the agent package's copy matches; the browser note sends agents to vault_get before browsing", () => {
+    expect(VAULT_FILL_ENABLED).toBe(false);
+    const agentLine = readFileSync(join(__dirname, "../../agent/src/tools.ts"), "utf8").match(/export const VAULT_FILL_ENABLED = (true|false);/);
+    expect(agentLine?.[1]).toBe(String(VAULT_FILL_ENABLED));
+    expect(BROWSER_NOTE).not.toContain("vault_fill");
+    expect(BROWSER_NOTE).toContain("call vault_get first, before any browser step in that turn");
+    expect(VAULT_SIGNIN_LINES(true).join(" ")).toContain("vault_fill");
+  });
+  it("off: refused with 'disabled' and audited, before the vault, the grant or the browser is touched", async () => {
+    const audits: AuditEvent[] = []; let touched = 0;
+    const t = createVaultTools({
+      enabled: true, fillEnabled: false, vault: () => { touched++; return undefined; }, audit: { record: (e: AuditEvent) => { audits.push(e); }, recent: () => [] } as never, clock: { now: () => new Date() },
+      fill: async () => { touched++; return { filled: true }; },
+    });
+    await expect(t.call({ agentId: "ada", conversationId: "dm-ada", tainted: false }, "vault_fill", { service: "Google" })).rejects.toThrow("disabled");
+    expect(touched).toBe(0);
+    expect(audits.map((e) => `${e.kind} ${e.detail}`)).toEqual(["vault.fill disabled"]);
   });
 });
 
