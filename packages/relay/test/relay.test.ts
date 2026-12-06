@@ -88,7 +88,7 @@ afterEach(() => { for (const f of c.closers) f(); c.relay.close(); c.inst.close(
 describe("C1 relay: the tunnel", () => {
   it("a proven tunnel carries requests; the instance sees its public Host; bodies go both ways; orcie-auth is stripped both ways", async () => {
     await up("ann");
-    expect(c.states.map((s) => s.kind)).toContain("ready");
+    await until(() => c.states.some((s) => s.kind === "ready")); // READY may still be in flight when the relay lists the tunnel
     await until(() => c.notices.some((n) => n["kind"] === "traffic"));
     expect(c.notices.find((n) => n["kind"] === "traffic")).toMatchObject({ usedBytes: 0, shareBytes: 300e6, globalCapBytes: 900e6 });
     const r = await get(`ann.${DOMAIN}`, "/x?y=1", { method: "POST", body: "hello", headers: { "orcie-auth": "session", cookie: "s=1", "orcie-client-ip": "6.6.6.6" } });
