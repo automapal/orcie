@@ -100,6 +100,23 @@ describe("editing team and manager", () => {
     fireEvent.click(screen.getByTestId("org-save"));
     expect(await screen.findByTestId("org-error")).toHaveTextContent(orgErrorText(new ApiError(400, "bad_manager")));
   });
+  it("opens as a dialog: focus in it, Save off until something changes, no counters on short text, Escape and the backdrop close it", () => {
+    render(<OrgChart agents={[ag("a", undefined, "Core"), ag("b")]} onOpen={() => undefined} onSave={vi.fn(async () => undefined)} />);
+    fireEvent.click(screen.getAllByTestId("org-edit")[1]!);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveAccessibleName("B");
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    expect(screen.getByTestId("org-save")).toBeDisabled();
+    expect(dialog.querySelector(".count")).toBeNull();
+    expect([...dialog.querySelectorAll("datalist option")].map((o) => (o as HTMLOptionElement).value)).toEqual(["Core"]);
+    fireEvent.change(screen.getByTestId("org-team"), { target: { value: "Core" } });
+    expect(screen.getByTestId("org-save")).toBeEnabled();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getAllByTestId("org-edit")[0]!);
+    fireEvent.mouseDown(screen.getByTestId("org-dialog"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
   it("is read-only without onSave", () => {
     render(<OrgChart agents={[ag("a")]} onOpen={() => undefined} />);
     expect(screen.queryByTestId("org-edit")).toBeNull();
