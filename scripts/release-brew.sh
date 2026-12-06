@@ -70,7 +70,10 @@ defs="$(git grep -h 'VAULT_ENABLED[[:space:]]*[:=]' "$sha" -- packages/server/sr
 if [ "$(printf '%s' "$defs" | sed 's/[[:space:]]*$//')" != "export const VAULT_ENABLED = false;" ]; then
   if ! grep -qx "$sha" <<<"$strict"; then echo "Held: the vault counts as on at $short, and its local CI (with the hook test) is not fully green."; exit 0; fi
   dep="$(git log -1 --format=%H "$sha" -- packages/agent ':(glob)packages/server/src/**/*vault*')"
-  if [ -z "$dep" ] || ! git log --format='%s%n%b' "$dep^..$sha" | grep -qi 'Mac hook run passed'; then
+  # Read first, then match: under pipefail, `git log | grep -q` fails when grep exits early and git log gets SIGPIPE.
+  # Commits after the last hook change, plus that change's own subject (its body may quote the phrase, as b1d4391's does).
+  msgs="$( { git log -1 --format='%s' "$dep"; git log --format='%s%n%b' "$dep..$sha"; } 2>/dev/null || true)"
+  if [ -z "$dep" ] || ! grep -qi 'Mac hook run passed' <<<"$msgs"; then
     echo "Held: the vault counts as on at $short; do not release until the Mac hook run has passed on it and is recorded."; exit 0
   fi
 fi
