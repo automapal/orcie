@@ -35,7 +35,7 @@ export function start(env: NodeJS.ProcessEnv): { close(): void } {
   const cfg = loadConfig(env);
   const store = new KeyStore({ dbPath: `${cfg.dataDir}/cloud.db`, wrappingPrivatePem: readFileSync(cfg.wrappingKeyPath, "utf8"), root: cfg.root });
   const registry = new Registry({ dbPath: `${cfg.dataDir}/cloud.db` });
-  const names = new Names({ dbPath: `${cfg.dataDir}/cloud.db`, registry, origin: cfg.publicOrigin, ...(cfg.relayPublic ? { relayPublic: cfg.relayPublic } : {}) });
+  const names = new Names({ dbPath: `${cfg.dataDir}/cloud.db`, registry, origin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.relayPublic ? { relayPublic: cfg.relayPublic } : {}) });
   // The Google client secret is read once into memory and only ever sent to Google's token endpoint.
   const googleSecret = readFileSync(cfg.googleClientSecretPath, "utf8").trim();
   if (!googleSecret) throw new ConfigError("google_not_configured");

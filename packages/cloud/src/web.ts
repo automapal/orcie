@@ -51,7 +51,7 @@ export interface WebOptions {
   readonly names?: Names;
   /** The cloud's origin, e.g. https://orcie.automapal.com: Google's redirect address and the only Origin a form post may carry. */
   readonly origin: string;
-  /** The domain instance names live under, e.g. orcie.automapal.com. */
+  /** The domain instance names live under, e.g. user.orcie.automapal.com. */
   readonly nameDomain: string;
   /** The cloud-only secret the per-instance `sub` is keyed with. */
   readonly subSecret: Buffer;

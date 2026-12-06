@@ -37,7 +37,7 @@ export class Names {
   private readonly db: DatabaseSync;
   private readonly nowMs: () => number;
 
-  constructor(private readonly o: { dbPath: string; registry: Registry; /** The cloud's own origin, for the /approve link. */ origin?: string; relayPublic?: KeyObject; nowMs?: () => number }) {
+  constructor(private readonly o: { dbPath: string; registry: Registry; /** The cloud's own origin, for the /approve link. */ origin?: string; /** The domain names live under (the cloud's configured name domain); default NAME_DOMAIN. */ nameDomain?: string; relayPublic?: KeyObject; nowMs?: () => number }) {
     this.nowMs = o.nowMs ?? Date.now;
     this.db = new DatabaseSync(o.dbPath);
     this.db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000");
@@ -139,7 +139,7 @@ export class Names {
   pending(requestId: string): { name: string; address: string; instanceId: string } | undefined {
     const r = this.claimRow(requestId);
     if (!r || r.state !== "pending" || r.created + CLAIM_TTL_S < this.nowS()) return undefined;
-    return { name: r.name, address: `${r.name}.${NAME_DOMAIN}`, instanceId: r.instance_id };
+    return { name: r.name, address: `${r.name}.${this.o.nameDomain ?? NAME_DOMAIN}`, instanceId: r.instance_id };
   }
 
   /**

@@ -145,7 +145,7 @@ describe("C1 relay: the tunnel", () => {
 });
 
 describe("C1 relay: routing by Host", () => {
-  it("bad_host for anything but an exact `{name}.orcie.automapal.com`", async () => {
+  it("bad_host for anything but an exact `{name}.<domain>`", async () => {
     await up("ann");
     for (const h of [undefined, "", `ANN.${DOMAIN}`, `ann.${DOMAIN}.`, `x.ann.${DOMAIN}`, `ann.${DOMAIN}:443`, DOMAIN, `ann.${DOMAIN}.evil.com`, "127.0.0.1", "ann"]) {
       const r = await get(h);
