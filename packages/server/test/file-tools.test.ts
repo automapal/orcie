@@ -31,7 +31,7 @@ function world(o: { origin?: Record<string, { senderRole: string; tainted: boole
     files.set(id, { id, conversationId: cid, name: "notes.txt", contentType: "text/plain", size, createdAt: now.toISOString(), messageSeq: 1 });
   };
   const tools = createFileTools({
-    clock, audit: { record: (e) => { audits.push(e); }, recent: () => [] } as never, disk,
+    clock, audit: { record: (e: AuditEvent) => { audits.push(e); }, recent: () => [] } as never, disk,
     store: { file: (id) => files.get(id), fileOrigin: (id) => o.origin?.[id], addFile: (f) => { files.set(f.id, { ...f, messageSeq: null }); }, agentFileBytes: () => 0 },
     isMember: (a, c) => members.has(`${a}|${c}`),
     uploads: uploadBudget(5 * 1024 ** 3, () => 0),
