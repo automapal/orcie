@@ -77,7 +77,7 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .sidebar-head { padding: 14px 12px 8px; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--side-line); }
 .sidebar .workspace { margin: 0; font-weight: 700; font-size: 16px; color: var(--side-title); }
 /* Owner's request: the running version beside the name, top left (the full build is in its tooltip and the Account menu). */
-.sidebar .workspace-version { margin-left: 6px; font-weight: 400; font-size: 12px; color: var(--side-muted); user-select: text; }
+.sidebar .workspace-version { margin-left: -2px; font-weight: 400; font-size: 12px; color: var(--side-muted); user-select: text; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .sidebar .new-actions { margin: 0; }
 .sidebar .new { justify-content: center; color: var(--side-title); background: rgba(255,255,255,.08); border: 1px solid var(--side-line); }
 .sidebar .new:hover { background: rgba(255,255,255,.14); }
