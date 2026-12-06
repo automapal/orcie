@@ -50,6 +50,9 @@ class BrowserFake extends FakeRuntime {
   async removeBrowser(agentId: string) { this.removed.push(agentId); this.sidecars.delete(agentId); }
   async inspectBrowser(agentId: string) { return this.sidecars.has(agentId) ? { state: "running" as const } : { state: "missing" as const }; }
   async freeMemoryMb() { return this.freeMb; }
+  egressTold: string[] = []; // D69: the egress proxy's hold, in order
+  egressBroken = false;
+  async egressHold(agentId: string, hosts: readonly string[] | null) { this.egressTold.push(`${hosts ? "hold" : "unhold"} ${agentId}`); return !this.egressBroken; }
   async browserControl(agentId: string, command: Record<string, unknown>) {
     if (!this.sidecars.has(agentId)) return undefined;
     if (command["cmd"] === "unhold" || command["cmd"] === "hold") { // D69: the server tells every leased sidecar the hold as it is
@@ -116,12 +119,18 @@ describe.skipIf(!PART2)("D62 part 2: the sidecar starts per turn and stops when 
     const a = await s.hire("Held");
     await s.say(a.dmId); await s.srv.idle();
     expect(s.runtime.told).toEqual(["unhold"]);
+    expect(s.runtime.egressTold).toEqual([`unhold ${a.id}`]); // the egress proxy is told too, first
     expect(s.bodies.at(-1)?.["browser"]).toBe(true);
+    s.runtime.egressBroken = true; // a proxy that can't be told: no browser for the turn, the sidecar isn't asked
+    await s.say(a.dmId, "proxy down"); await s.srv.idle();
+    expect(s.runtime.told).toEqual(["unhold"]);
+    expect(s.bodies.at(-1)?.["browser"]).not.toBe(true);
+    s.runtime.egressBroken = false;
     s.runtime.holdBroken = true;
     await s.say(a.dmId, "again"); await s.srv.idle();
     expect(s.runtime.told).toEqual(["unhold", "unhold"]);
+    expect((await s.messages(a.dmId)).filter((m) => m.text === "done")).toHaveLength(3);
     expect(s.bodies.at(-1)?.["browser"], "no browser for this turn").not.toBe(true);
-    expect((await s.messages(a.dmId)).filter((m) => m.text === "done")).toHaveLength(2);
   });
 
   it("a turn starts the sidecar; the next turn reuses it", async () => {

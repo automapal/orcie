@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { execFile, spawn as nodeSpawn } from "node:child_process";
-import { createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, statSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -85,6 +85,24 @@ export function envLabel(key: Buffer, imageId: string, env: Readonly<Record<stri
   return h.digest("hex");
 }
 const BROWSER_PIDS_LIMIT = 512; // Chromium runs a process per tab and per helper
+/**
+ * D69 (QA's rule 3): each sidecar network gets its own /28 from this pool, so the sidecar can sit at a fixed address (--ip needs
+ * a user subnet) that the egress proxy knows it by. The first try is picked by a hash of the network's name; one that overlaps
+ * another network is skipped.
+ */
+export const SIDECAR_POOL = { a: 10, b: 213 } as const;
+const SIDECAR_SUBNETS = 4096; // /28s in 10.213.0.0/16
+/** The n-th /28 of the pool, and the sidecar's fixed address in it (.10; the gateway is .1, the proxy takes a free one). */
+export function sidecarSubnet(n: number): { subnet: string; addr: string } {
+  const i = ((n % SIDECAR_SUBNETS) + SIDECAR_SUBNETS) % SIDECAR_SUBNETS;
+  const c = i >> 4, d = (i & 15) << 4;
+  return { subnet: `${SIDECAR_POOL.a}.${SIDECAR_POOL.b}.${c}.${d}/28`, addr: `${SIDECAR_POOL.a}.${SIDECAR_POOL.b}.${c}.${d + 10}` };
+}
+/** The sidecar address for a pool subnet as Docker reports it, or undefined for any other subnet (a network from before D69). */
+export function addrOfSubnet(subnet: string): string | undefined {
+  for (let n = 0; n < SIDECAR_SUBNETS; n++) if (sidecarSubnet(n).subnet === subnet) return sidecarSubnet(n).addr;
+  return undefined;
+}
 /** The egress proxy's name on each sidecar's network. */
 const EGRESS_ALIAS = "orcie-egress";
 /** D58: the AppArmor profile the browser sidecar runs under (`packages/browser/apparmor/orcie-browser`, loaded once by the owner). */
@@ -127,6 +145,17 @@ const AGENT_READY_EVERY_MS = 250;
  * `waitReady` (main.ts sets it): after starting an agent container, ensure returns only once the service answers `/health` with
  * 200 and the run id given to this start, so the first turn doesn't fail with "fetch failed" (commander's step-2 run, item B).
  */
+/**
+ * D71: the container's user (the server's uid, any number) as an account sudo accepts. /etc/passwd alone isn't enough: pam_unix's
+ * account check fails without a shadow line ("account validation failure, is your account locked?") before sudoers is read.
+ * `*` is no password, not locked (`!` would be locked). An existing passwd entry for the uid keeps its name. Run as root.
+ */
+export function sudoUserScript(uid: string, gid: string): string {
+  if (!/^\d{1,10}$/.test(uid) || !/^\d{1,10}$/.test(gid)) throw new Error("bad uid or gid");
+  return `u=$(getent passwd ${uid} | cut -d: -f1); if [ -z "$u" ]; then u=agent; echo "agent:x:${uid}:${gid}:agent:/data:/bin/bash" >> /etc/passwd; fi; `
+    + `grep -q "^$u:" /etc/shadow || echo "$u:*:20000:0:99999:7:::" >> /etc/shadow`;
+}
+
 export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; spawn?: Spawn; envKey?: Buffer; waitReady?: { fetch?: typeof fetch; timeoutMs?: number; everyMs?: number }; onDisk?: (e: DiskEvent) => void; agentKnown?: (agentId: string) => boolean }): ContainerRuntime {
   if (!isValidId(opts.workspaceId)) throw new Error("invalid workspace id");
   const envKey = opts.envKey ?? randomBytes(32);
@@ -205,7 +234,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
 
   type Inspected = {
     Id?: string; State?: { Running?: boolean; Restarting?: boolean; StartedAt?: string; ExitCode?: number }; Config?: { Image?: string; Labels?: Record<string, string> | null }; Image?: string;
-    NetworkSettings?: { Ports?: Record<string, Array<{ HostIp?: string; HostPort?: string }> | null> };
+    NetworkSettings?: { Ports?: Record<string, Array<{ HostIp?: string; HostPort?: string }> | null>; Networks?: Record<string, { IPAddress?: string } | null> };
   };
   /** The container with this agent's name: ours (labelled for this workspace), foreign (same name, not ours) or absent. */
   async function lookup(agentId: string, suffix = ""): Promise<{ kind: "ours"; j: Inspected } | { kind: "foreign" } | { kind: "absent" }> {
@@ -307,17 +336,24 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     // A running sidecar is reused only if it is under its profile (D58(d)); one from before the profile, or one an engine
     // started unconfined, is recreated below and read again.
     const sameDisk = (l.kind === "ours" ? l.j.Config?.Labels?.[DISK_LABEL] ?? "none" : "") === diskWant(b.disk);
-    if (l.kind === "ours" && l.j.State?.Running === true && l.j.Image === want.stdout.trim() && sameDisk && await sidecarConfined(l.j)) return;
+    // D69: reused only at its fixed address on a pool subnet; a sidecar from before is recreated (with its network) below.
+    const fixed = await sidecarAddr(net);
+    const atFixed = l.kind === "ours" && fixed !== undefined && l.j.NetworkSettings?.Networks?.[net]?.IPAddress === fixed;
+    if (l.kind === "ours" && l.j.State?.Running === true && l.j.Image === want.stdout.trim() && sameDisk && await sidecarConfined(l.j) && atFixed) return;
     if (l.kind === "ours") { forget(l.j.Id); await must(["rm", "--force", sc]); }
     // The sidecar's network is --internal: no route out at all. Only the egress proxy container joins it, so the sidecar
     // reaches nothing but that proxy, and no other container (QA on 6709669). A network from before (not internal) is replaced.
+    // D69: and on a pool subnet, so the sidecar has its fixed address; a network without one (from before) is replaced too.
     const ni = await exec(["network", "inspect", "--format", `{{.Internal}} {{index .Labels "${WORKSPACE_LABEL}"}}`, net]);
-    if (ni.code === 0 && ni.stdout.trim() !== `true ${opts.workspaceId}`) {
+    const good = ni.code === 0 && ni.stdout.trim() === `true ${opts.workspaceId}` && fixed !== undefined;
+    if (ni.code === 0 && !good) {
       if (!ni.stdout.trim().endsWith(` ${opts.workspaceId}`)) throw new Error("container runtime refused: a network with this name is not ours (D34)");
       await serial("egress", () => exec(["network", "disconnect", "--force", net, egressName]));
       await must(["network", "rm", net]);
     }
-    if (ni.code !== 0 || ni.stdout.trim() !== `true ${opts.workspaceId}`) await must(["network", "create", "--internal", "--label", label, net]);
+    if (!good) await createSidecarNet(net);
+    const addr = await sidecarAddr(net);
+    if (!addr) throw new Error("the browser's network has no fixed address for it");
     await ensureEgress(b.image, user, net);
     if ((await exec(["volume", "inspect", vol])).code !== 0) await must(["volume", "create", "--label", label, vol]);
     // The disk limit: the profile lives on its own size-limited disk (web pages write to it), copied from its folder once.
@@ -325,7 +361,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       ? `type=volume,src=${await disks.ensure({ agentId: spec.agentId, kind: "browser", dir: b.disk.dir, gb: b.disk.gb, user, image: b.image, migrateFrom: b.storageDir })},dst=/browser`
       : `type=bind,src=${b.storageDir},dst=/browser`;
     await must([
-      "run", "--detach", "--init", ...LOG_LIMIT, "--name", sc, "--label", label, "--label", `${BROWSER_LABEL}=sidecar`, "--label", `${DISK_LABEL}=${diskWant(b.disk)}`, "--network", net,
+      "run", "--detach", "--init", ...LOG_LIMIT, "--name", sc, "--label", label, "--label", `${BROWSER_LABEL}=sidecar`, "--label", `${DISK_LABEL}=${diskWant(b.disk)}`, "--network", net, "--ip", addr,
       "--env", `ORCIE_EGRESS=${EGRESS_ALIAS}:3128`,
       "--user", user, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--security-opt", `seccomp=${b.seccompProfile}`,
       "--security-opt", `apparmor=${BROWSER_APPARMOR}`,
@@ -354,6 +390,39 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       if (again.kind !== "ours" || !up(again.j) || again.j.Id !== started.j.Id) return gone(again.kind === "ours" ? again.j : undefined);
       throw new WrongProfileError(await removeSidecar(started.j.Id ?? sc, started.j.Id));
     }
+  }
+  /** D69: the sidecar's fixed address on its network, if the network is on a pool subnet. */
+  async function sidecarAddr(net: string): Promise<string | undefined> {
+    const r = await exec(["network", "inspect", "--format", "{{range .IPAM.Config}}{{.Subnet}} {{end}}", net]);
+    if (r.code !== 0) return undefined;
+    for (const s of r.stdout.trim().split(/\s+/)) { const a = addrOfSubnet(s); if (a) return a; }
+    return undefined;
+  }
+  /** D69: an --internal network on a free /28 of the pool (the first try by the name's hash; an overlap tries the next). */
+  async function createSidecarNet(net: string) {
+    const start = createHash("sha256").update(net).digest().readUInt16BE(0);
+    let last = "";
+    for (let k = 0; k < 64; k++) {
+      const { subnet } = sidecarSubnet(start + k);
+      const r = await exec(["network", "create", "--internal", "--subnet", subnet, "--label", label, net]);
+      if (r.code === 0) return;
+      last = r.stderr;
+      if (!/overlap/i.test(r.stderr)) break;
+    }
+    throw new Error(`the browser's network could not be made${last ? `: ${last.trim().slice(0, 200)}` : ""}`);
+  }
+  /**
+   * D69: sets (hosts) or lifts (null) the egress proxy's hold for this agent's sidecar, by its fixed address. True once the proxy
+   * says so; false if there is no sidecar network, no proxy, or no answer.
+   */
+  async function egressHoldNow(agentId: string, hosts: readonly string[] | null): Promise<boolean> {
+    const addr = await sidecarAddr(`${nameOf(agentId)}-browser-net`);
+    if (!addr) return false;
+    const l = await lookupName(egressName);
+    if (l.kind !== "ours" || l.j.State?.Running !== true) return false;
+    const cmd = hosts ? { cmd: "hold", addr, hosts } : { cmd: "unhold", addr };
+    const r = await exec(["exec", "-i", l.j.Id!, "node", "/app/src/ctl.mjs", "egress"], `${JSON.stringify(cmd)}\n`, 10_000);
+    try { const j = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "") as { held?: unknown }; return j.held === (hosts !== null); } catch { return false; }
   }
   /**
    * The browsers' egress proxy: one hardened container per workspace on the default bridge, joined to every sidecar's internal
@@ -515,11 +584,11 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
-      // D71: sudo needs the container's user in /etc/passwd, and the container runs as the server's own uid (any number). Added
+      // D71: sudo needs the container's user in /etc/passwd and /etc/shadow, and the container runs as the server's own uid (any number). Added
       // as root once, right after the start (the root filesystem is writable only in a sudo container).
       if (spec.sudo === true) {
         const m = /^(\d{1,10}):(\d{1,10})$/.exec(user);
-        if (m) await must(["exec", "-u", "0", name, "sh", "-c", `getent passwd ${m[1]} >/dev/null || echo "agent:x:${m[1]}:${m[2]}:agent:/data:/bin/bash" >> /etc/passwd`]);
+        if (m) await must(["exec", "-u", "0", name, "sh", "-c", sudoUserScript(m[1]!, m[2]!)]);
       }
       // Turned off: the sidecar, its network and socket volume go once the agent's container no longer mounts the volume.
       if (hadBrowser && !withBrowser) await removeBrowserAll(spec.agentId);
@@ -648,6 +717,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
         close: () => { try { p.stdin.end(); p.kill(); } catch { /* gone */ } end(); },
       };
     },
+    egressHold(agentId, hosts) { return serial("egress", () => egressHoldNow(agentId, hosts)); },
     async browserControl(agentId, command, timeoutMs = 20_000) {
       const l = await lookup(agentId, "-browser");
       if (l.kind !== "ours") return undefined;

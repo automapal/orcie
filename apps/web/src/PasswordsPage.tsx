@@ -19,6 +19,7 @@ export function vaultErrorText(e: unknown, service?: string): string {
     if (e.code === "not_found") return "That password isn't there any more. It may have been removed in another tab.";
     if (e.code === "vault_unavailable") return "The password vault can't be opened right now. The Orcie log on the computer running Orcie says why.";
     if (e.code === "grant_not_container") return "Agents that run on other computers can't be given passwords.";
+    if (e.code === "site_required") return "Enter the sign-in site: the page where you type this password, starting with https://. A saved site can be changed but not removed.";
     if (e.code === "grant_sudo") return "Not available to agents with sudo: an agent with sudo can run anything as root in its container, so it could read the password. Turn its sudo off in Settings → Agents first.";
     if (e.code === "bad_request") return "Orcie didn't accept that. Check the name, the account and the site (it must start with https://), then try again.";
     if (e.status === 403) return "You are not allowed to do that.";

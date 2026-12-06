@@ -23,7 +23,8 @@ type S = { cookie: string; csrf: string };
 const login = (twoFactor = true): Promise<S> => ownerSession(srv.url, dir, twoFactor);
 const call = (s: S, method: string, path: string, body?: unknown, csrf = true) =>
   fetch(`${srv.url}${path}`, { method, headers: { "content-type": "application/json", cookie: s.cookie, ...(csrf ? { "x-csrf-token": s.csrf } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
-const create = async (s: S, body: Record<string, unknown>) => { const r = await call(s, "POST", "/api/vault", body); return { status: r.status, body: await j(r) }; };
+// D69: the sign-in site is required, so a body without a `url` key gets one; a test of the url itself sets it (or "" / none via `raw`).
+const create = async (s: S, body: Record<string, unknown>) => { const r = await call(s, "POST", "/api/vault", "url" in body ? body : { ...body, url: "https://login.example/" }); return { status: r.status, body: await j(r) }; };
 const audit = async (s: S) => ((await j(await call(s, "GET", "/api/audit?kind=vault."))).entries as any[]);
 const CANARY = "Canary-Zq7-long-secret";
 
@@ -36,10 +37,10 @@ describe("vault owner routes (V 1b)", () => {
     expect(c.body).toMatchObject({ service: "GitHub", account: "qa@example.com", url: "https://github.com/login", grantedTo: [], short: false });
     const list = await j(await call(s, "GET", "/api/vault"));
     expect(list.entries.map((e: any) => e.id)).toEqual([c.body.id]);
-    const u = await call(s, "PATCH", `/api/vault/${c.body.id}`, { account: "qa2@example.com", secret: `${CANARY}-2`, url: "" });
+    const u = await call(s, "PATCH", `/api/vault/${c.body.id}`, { account: "qa2@example.com", secret: `${CANARY}-2`, url: "https://github.com/session" });
     expect(u.status).toBe(200);
     const ub = await j(u);
-    expect(ub.account).toBe("qa2@example.com"); expect(ub.url).toBeUndefined();
+    expect(ub.account).toBe("qa2@example.com"); expect(ub.url).toBe("https://github.com/session"); // D69: moved, never cleared
     const everything = JSON.stringify([c.body, list, ub, await audit(s)]);
     expect(everything).not.toContain(CANARY);
     // Timestamps come from the wall clock, so their seconds could be "22" by chance; they are taken out before the length check.
@@ -85,7 +86,7 @@ describe("vault owner routes (V 1b)", () => {
     const plain = await login(false); // not enrolled: the global gate lets this session in, the vault writes do not
     const refused = { error: "turn on two-step sign-in to add or share passwords", code: "2fa_required" };
     const writes: Array<[string, string, unknown]> = [
-      ["POST", "/api/vault", { service: "GitHub", account: "qa@example.com", secret: CANARY }],
+      ["POST", "/api/vault", { service: "GitHub", account: "qa@example.com", secret: CANARY, url: "https://github.com/login" }],
       ["PATCH", "/api/vault/v_abcdefgh12", { account: "x" }],
       ["DELETE", "/api/vault/v_abcdefgh12", undefined],
       ["PUT", "/api/vault/v_abcdefgh12/grants", { agentIds: [] }],
@@ -177,5 +178,38 @@ describe("vault login URLs", () => {
     for (const u of ["https://login.example", "https://login.example/", "https://login.example:8443/a?b=c#d"]) expect(vaultUrlOk(u), u).toBe(true);
     for (const u of ["http://login.example/", "https://user@login.example/", "https://a:b@login.example/", "https://login.example@evil.example/",
       "https:///path", "https://login .example/", "ftp://login.example/", "https://", "", 5]) expect(vaultUrlOk(u), String(u)).toBe(false);
+  });
+});
+
+describe("D69: the sign-in site is required", () => {
+  it("a new entry without a site, or with an empty one, is refused site_required; a non-https one is bad_request", async () => {
+    const s = await login();
+    expect(await j(await call(s, "POST", "/api/vault", { service: "nosite", account: "a", secret: "long-enough-1" }))).toEqual({ error: "site_required" });
+    expect((await call(s, "POST", "/api/vault", { service: "nosite", account: "a", secret: "long-enough-1" })).status).toBe(400);
+    expect(await create(s, { service: "empty", account: "a", secret: "long-enough-1", url: "" })).toEqual({ status: 400, body: { error: "site_required" } });
+    expect(await create(s, { service: "plain", account: "a", secret: "long-enough-1", url: "http://login.example/" })).toEqual({ status: 400, body: { error: "bad_request" } });
+    expect((await j(await call(s, "GET", "/api/vault"))).entries).toEqual([]);
+  });
+  it("a change can move the site but not clear it", async () => {
+    const s = await login();
+    const c = await create(s, { service: "svc", account: "a", secret: "long-enough-1", url: "https://login.example/" });
+    expect(c.status).toBe(201);
+    const cleared = await call(s, "PATCH", `/api/vault/${c.body.id}`, { url: "" });
+    expect(cleared.status).toBe(400);
+    expect(await j(cleared)).toEqual({ error: "site_required" });
+    const moved = await call(s, "PATCH", `/api/vault/${c.body.id}`, { url: "https://auth.example/signin" });
+    expect((await j(moved)).url).toBe("https://auth.example/signin");
+  });
+  it("the test-only legacy route makes an entry with no site (service token only)", async () => {
+    const s = await login();
+    const token = readFileSync(join(dir, "service-token"), "utf8").trim();
+    const legacy = (auth: string) => fetch(`${srv.url}/api/test/vault/legacy-entry`, { method: "POST", headers: { "content-type": "application/json", authorization: auth }, body: JSON.stringify({ service: "old", account: "a", secret: "long-enough-1" }) });
+    expect((await legacy("Bearer nope")).status).toBe(401);
+    const r = await legacy(`Bearer ${token}`);
+    expect(r.status).toBe(201);
+    const e = await j(r);
+    expect(e.url).toBeUndefined();
+    expect(JSON.stringify(e)).not.toContain("long-enough-1");
+    expect((await j(await call(s, "GET", "/api/vault"))).entries.map((x: { service: string }) => x.service)).toEqual(["old"]);
   });
 });

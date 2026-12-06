@@ -39,6 +39,8 @@ export interface AgentContainers {
   browserLive(agentId: string): Promise<import("../ports.js").BrowserLiveStream | undefined>;
   /** One control command to the agent's browser sidecar; undefined when it has none. */
   browserControl(agentId: string, command: Record<string, unknown>, timeoutMs?: number): Promise<Record<string, unknown> | undefined>;
+  /** D69: the egress proxy's hold for the agent's sidecar; true once confirmed. A runtime without it: true (no proxy to hold). */
+  egressHold(agentId: string, hosts: readonly string[] | null): Promise<boolean>;
   /** Applies new limits to the agent's container now if it exists; a container not yet made gets them at its start (useLimits). */
   setLimits(agentId: string, limits: { cpus: number; memoryMb: number }): Promise<void>;
   /** The engine's CPUs and memory, if the runtime can tell. */
@@ -182,6 +184,7 @@ export function createAgentContainers(opts: {
     async stopBrowser(agentId) { try { await opts.runtime.stopBrowser?.(agentId); } catch (e) { console.error("browser stop failed:", e instanceof Error ? e.message : "unknown error"); } },
     async browserLive(agentId) { return opts.runtime.browserLive?.(agentId); },
     async browserControl(agentId, command, timeoutMs) { return opts.runtime.browserControl?.(agentId, command, timeoutMs); },
+    async egressHold(agentId, hosts) { return opts.runtime.egressHold ? opts.runtime.egressHold(agentId, hosts).catch(() => false) : true; },
     storageDir: (agentId) => join(opts.dataDir, "agents", agentId),
     async archive(agentId, outDir, name) {
       if (!opts.disks || !opts.runtime.archiveDisk) return false;

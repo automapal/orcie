@@ -50,6 +50,8 @@ describe("D71: the agent container with and without sudo", () => {
     const ex = s.calls.find((c) => c[0] === "exec")!;
     expect(ex.slice(0, 3)).toEqual(["exec", "-u", "0"]);
     expect(ex.at(-1)).toContain("agent:x:1001:1002:");
+    // and in /etc/shadow, or pam_unix refuses the account before sudoers is read (commander, acceptance, cee94d0)
+    expect(ex.at(-1)).toContain(":*:20000:0:99999:7:::");
   });
   it("switching sudo recreates the container (its label differs)", async () => {
     const s = docker({ [WORKSPACE_LABEL]: "default", [SUDO_LABEL]: "0" });

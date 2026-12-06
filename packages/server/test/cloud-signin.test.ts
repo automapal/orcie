@@ -2,7 +2,7 @@
 import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { createTestCloud, jws } from "../src/adapters/test-cloud.js";
-import { acceptsKeyList, CLOUD_ISSUER, liveKeys, verifyAssertion, verifyKeyList, type KeyList } from "../src/domain/cloud-signin.js";
+import { acceptsKeyList, CLOUD_ISSUER, DRIFT_S, KEY_LIST_MAX_AGE_S, KEY_LIST_MIN_VERSION, liveKeys, verifyAssertion, verifyKeyList, type KeyList } from "../src/domain/cloud-signin.js";
 
 const T0 = 1_800_000_000;
 const INSTANCE = "inst_abc123";
@@ -26,7 +26,7 @@ describe("the cloud's key list", () => {
   it("accepts a root-signed list and keeps each key's expiry", () => {
     const w = world();
     const l = w.list();
-    expect(l.version).toBe(1);
+    expect(l.version).toBe(KEY_LIST_MIN_VERSION + 1);
     expect(l.keys.map((k) => k.kid)).toEqual([w.cloud.firstKid]);
     expect(l.keys[0]!.exp).toBe(T0 + 7 * 24 * 3600);
   });
@@ -54,10 +54,37 @@ describe("the cloud's key list", () => {
   });
   it("an expired key stops counting, so a list held past its keys' expiry offers nothing", () => {
     const w = world();
-    const l = w.list();
-    expect(liveKeys(l, T0 + 7 * 24 * 3600 - 1)).toHaveLength(1);
-    expect(liveKeys(l, T0 + 7 * 24 * 3600)).toHaveLength(0);
+    const r = verifyKeyList(w.cloud.keyList({ lifeS: 3600 }).token, w.cloud.rootPublic, T0);
+    if (!r.ok) throw new Error(r.reason);
+    expect(liveKeys(r.value, T0 + 3599)).toHaveLength(1);
+    expect(liveKeys(r.value, T0 + 3600)).toHaveLength(0);
     expect(liveKeys(undefined, T0)).toHaveLength(0);
+  });
+  it("D69: a list signed in the future beyond the drift is refused", () => {
+    const w = world();
+    const tok = w.cloud.keyList().token; // signed at T0
+    expect(reason(verifyKeyList(tok, w.cloud.rootPublic, T0 - DRIFT_S))).toBe("ok");
+    expect(reason(verifyKeyList(tok, w.cloud.rootPublic, T0 - DRIFT_S - 1))).toBe("iat");
+    const l = w.list();
+    expect(liveKeys(l, T0 - DRIFT_S - 1)).toHaveLength(0); // held, and the clock is behind it
+  });
+  it("D69: a list over 48 hours old is refused when fetched, and a held one stops counting", () => {
+    const w = world();
+    const tok = w.cloud.keyList().token;
+    const l = w.list();
+    expect(reason(verifyKeyList(tok, w.cloud.rootPublic, T0 + KEY_LIST_MAX_AGE_S))).toBe("ok");
+    expect(reason(verifyKeyList(tok, w.cloud.rootPublic, T0 + KEY_LIST_MAX_AGE_S + 1))).toBe("stale");
+    expect(liveKeys(l, T0 + KEY_LIST_MAX_AGE_S)).toHaveLength(1);
+    expect(liveKeys(l, T0 + KEY_LIST_MAX_AGE_S + 1)).toHaveLength(0); // its keys still have 5 days, the list doesn't
+  });
+  it("D69: a list below this release's minimum version is refused when fetched, and a held one stops counting", () => {
+    const w = world();
+    const low = w.cloud.keyList({ version: -1 }).token; // KEY_LIST_MIN_VERSION - 1
+    expect(reason(verifyKeyList(low, w.cloud.rootPublic, T0))).toBe("version_min");
+    const l = w.list();
+    expect(reason(verifyKeyList(w.cloud.keyList({ version: 5 }).token, w.cloud.rootPublic, T0, KEY_LIST_MIN_VERSION + 6))).toBe("version_min");
+    expect(liveKeys(l, T0)).toHaveLength(1);
+    expect(liveKeys(l, T0, l.version + 1)).toHaveLength(0); // a later release raised the minimum: the held list is out
   });
 });
 
