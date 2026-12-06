@@ -43,7 +43,7 @@ export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 
 
   if (!s || !s.offered) return null;
   return (
-    <div data-testid="cloud-section">
+    <div className="pair-section" data-testid="cloud-section">
       <h2>Automapal cloud</h2>
       {s.registered ? (
         <p data-testid="cloud-connected">Connected{s.instanceId ? <> as <code>{s.instanceId}</code></> : null}. {s.signInReady
@@ -59,7 +59,7 @@ export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 
         <>
           <p>Connect this Orcie to the Automapal cloud to sign in with Google from any device. Your conversations stay on this computer.</p>
           {started ? <p className="error" role="alert" data-testid="cloud-expired">Connecting didn't finish: the approval expired or was refused. Start again.</p> : null}
-          <p><button type="button" className="primary" data-testid="cloud-connect" disabled={busy} onClick={() => void connect()}>{busy ? "Connecting…" : "Connect to the Automapal cloud"}</button></p>
+          <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={busy} onClick={() => void connect()}>{busy ? "Connecting…" : "Connect to the Automapal cloud"}</button></div>
         </>
       )}
       {error ? <p className="error" role="alert" data-testid="cloud-error">{error.text}{error.twoFactor && onNeedTwoFactor
