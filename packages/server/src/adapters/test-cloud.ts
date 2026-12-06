@@ -2,6 +2,7 @@
 // keys, root-signed key lists and sign-in assertions in exactly the form the real cloud sends, so the instance runs the same
 // checks (domain/cloud-signin.ts) with no cloud.
 import { createPublicKey, generateKeyPairSync, randomBytes, sign, verify, type KeyObject } from "node:crypto";
+import { checkName } from "@orcie/contract";
 import { CLOUD_ISSUER, KEY_LIST_MIN_VERSION, type Purpose } from "../domain/cloud-signin.js";
 
 const b64u = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
@@ -57,6 +58,11 @@ export function createInProcessCloud(nowS: () => number) {
   const cloud = createTestCloud(nowS);
   const codes = new Map<string, { assertion: string; exp: number; nonce: string; instanceId: string }>();
   const requests = new Map<string, { pk: string; challenge: string }>();
+  const instances = new Map<string, string>(); // instance id -> raw public key, once registered
+  const names = new Map<string, { name: string; revoked: boolean }>(); // by instance id
+  const nameRequests = new Map<string, { instanceId: string; name: string }>();
+  const nonces = new Set<string>();
+  const state = { holdNames: false };
   const base = "https://cloud.test.invalid";
   let list: string | undefined; // signed once: the same list again is accepted, a re-signed one of the same version is not
   const fetchFn = (async (url: string | URL, init?: RequestInit) => {
@@ -87,7 +93,43 @@ export function createInProcessCloud(nowS: () => number) {
       const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: r.pk }, format: "jwk" });
       if (!verify(null, Buffer.from(`orcie-c0-register\n${r.challenge}`), key, Buffer.from(sig, "base64url"))) return new Response("", { status: 403 });
       requests.delete(m[1]!);
+      instances.set("inst_test", r.pk);
       return Response.json({ instance_id: "inst_test" });
+    }
+    // C1 names, checked as the cloud does (the instance key over orcie-c1-claim\n + body, iat within 30 s, each nonce once);
+    // the owner's approval is taken as given unless `holdNames` is set.
+    const signedBody = (): Record<string, unknown> | undefined => {
+      const raw = String(init?.body ?? "");
+      let b: Record<string, unknown>; try { b = JSON.parse(raw) as Record<string, unknown>; } catch { return undefined; }
+      const pk = typeof b["instance_id"] === "string" ? instances.get(b["instance_id"]) : undefined;
+      const sig = new Headers(init?.headers).get("orcie-instance-signature") ?? "";
+      if (!pk || typeof b["iat"] !== "number" || Math.abs(b["iat"] - nowS()) > 30 || typeof b["nonce"] !== "string" || nonces.has(b["nonce"])) return undefined;
+      if (!verify(null, Buffer.from(`orcie-c1-claim\n${raw}`), createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: pk }, format: "jwk" }), Buffer.from(sig, "base64url"))) return undefined;
+      nonces.add(b["nonce"]);
+      return b;
+    };
+    if (u.pathname === "/api/v1/names" && init?.method === "POST") {
+      const b = signedBody();
+      if (!b) return new Response("", { status: 404 });
+      const name = String(b["name"]);
+      const c = checkName(name);
+      if (c !== "ok") return Response.json({ error: c }, { status: 400 });
+      const owner = [...names].find(([, v]) => v.name === name);
+      if (owner && owner[0] !== b["instance_id"]) return Response.json({ error: "name_taken" }, { status: 409 });
+      const id = randomBytes(16).toString("base64url");
+      nameRequests.set(id, { instanceId: String(b["instance_id"]), name });
+      return Response.json({ request_id: id, approve_url: `${base}/approve?request=${id}&purpose=name` });
+    }
+    const nc = /^\/api\/v1\/names\/([A-Za-z0-9_-]{22})\/complete$/.exec(u.pathname);
+    if (nc && init?.method === "POST") {
+      const b = signedBody();
+      const r = nameRequests.get(nc[1]!);
+      if (!b || !r || r.instanceId !== b["instance_id"] || b["request_id"] !== nc[1]) return new Response("", { status: 404 });
+      if (state.holdNames) return Response.json({ state: "waiting" }, { status: 202 });
+      nameRequests.delete(nc[1]!);
+      const old = names.get(r.instanceId);
+      names.set(r.instanceId, { name: r.name, revoked: false });
+      return Response.json({ name: r.name, name_changed: !!old && old.name !== r.name });
     }
     return new Response("", { status: 404 });
   }) as typeof fetch;
@@ -95,6 +137,16 @@ export function createInProcessCloud(nowS: () => number) {
     cloud,
     base,
     fetch: fetchFn,
+    names: {
+      /** Claims wait (202) while set, as if the owner hadn't approved yet. */
+      hold(on: boolean) { state.holdNames = on; },
+      /** What the relay's lookup gets. */
+      lookup(name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined {
+        for (const [id, v] of names) if (v.name === name) return { instanceId: id, publicKey: instances.get(id)!, revoked: v.revoked };
+        return undefined;
+      },
+      revoke(name: string) { for (const v of names.values()) if (v.name === name) v.revoked = true; },
+    },
     authorize(p: Parameters<TestCloud["assertion"]>[0]): string {
       const code = randomBytes(18).toString("base64url");
       codes.set(code, { assertion: cloud.assertion(p), exp: nowS() + 60, nonce: p.nonce, instanceId: p.instanceId });

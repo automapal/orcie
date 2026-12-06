@@ -2,8 +2,10 @@
 import { isIP } from "node:net";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { KeyStore } from "./keystore.js";
+import type { GoogleClient } from "./google.js";
 import type { Names } from "./names.js";
 import type { Registry } from "./registry.js";
+import { createWeb } from "./web.js";
 
 export interface CloudServerOptions {
   readonly store: KeyStore;
@@ -16,9 +18,19 @@ export interface CloudServerOptions {
   readonly ratePerMinute?: number;
   /** Uploads per client address per minute: its own, tighter bucket, so strangers can't push out the Mac's daily run. */
   readonly uploadsPerMinute?: number;
+  /** C0's Google step. With the registry and `subSecret`, it turns on /signin, /approve, Google's callback and the exchange. */
+  readonly google?: GoogleClient;
+  /** The cloud-only secret the per-instance `sub` is keyed with (32 bytes or more). */
+  readonly subSecret?: Buffer;
+  /** The domain instance names live under. Default orcie.automapal.com. */
+  readonly nameDomain?: string;
+  /** Requests per client address per minute on the browser pages (/signin, its confirmation, /approve, Google's callback): each costs a Google round trip. */
+  readonly pagesPerMinute?: number;
   /** Lookups signed by the relay (checked first) use their own bucket, so strangers can't spend it and the relay's own checks aren't throttled by them. */
   readonly relayPerMinute?: number;
 }
+
+const PAGES = new Set(["/signin", "/signin/confirm", "/approve", "/auth/google/callback"]);
 
 const MAX_BODY = 256 * 1024;
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -49,11 +61,12 @@ function limiter(perMinute: number, nowMs: () => number): (ip: string) => number
   };
 }
 
-export function createCloudServer(o: CloudServerOptions): { server: Server; bytesOut(): number } {
+export function createCloudServer(o: CloudServerOptions): { server: Server; bytesOut(): number; webSizes(): { flows: number; codes: number } | undefined } {
   const nowMs = o.nowMs ?? Date.now;
   const limit = limiter(o.ratePerMinute ?? 60, nowMs);
   const limitRelay = limiter(o.relayPerMinute ?? 600, nowMs);
   const limitUpload = limiter(o.uploadsPerMinute ?? 10, nowMs);
+  const limitPages = limiter(o.pagesPerMinute ?? 20, nowMs);
   let bytesOut = 0;
 
   const send = (res: ServerResponse, status: number, body: string, type = "application/json", extra: Record<string, string> = {}): void => {
@@ -73,6 +86,10 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
     req.on("error", () => done(undefined));
   });
 
+  const web = o.google && o.registry && o.subSecret && o.subSecret.length >= 32
+    ? createWeb({ google: o.google, registry: o.registry, store: o.store, ...(o.names ? { names: o.names } : {}), origin: (o.publicOrigin ?? "https://orcie.automapal.com").replace(/\/+$/, ""), nameDomain: o.nameDomain ?? "orcie.automapal.com", subSecret: o.subSecret, nowMs }, { send, json, readBody })
+    : undefined;
+
   const readJson = async (req: IncomingMessage, res: ServerResponse): Promise<unknown> => {
     const raw = await readBody(req, 4096);
     if (!raw) { json(res, 413, { error: "too_large" }, { connection: "close" }); return undefined; }
@@ -87,10 +104,13 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
       const lk = /^\/api\/v1\/names\/([a-z0-9-]{1,64})$/.exec(path);
       const relayCheck = o.names && lk && m === "GET" ? o.names.relayCheck(lk[1]!, req.headers["orcie-relay-iat"], req.headers["orcie-relay-signature"]) : "none";
       const fromRelay = relayCheck === "ok";
-      const wait = fromRelay ? limitRelay("relay") : (path === "/api/v1/keys/lists" && m === "PUT" ? limitUpload : limit)(clientAddress(req));
+      const wait = fromRelay ? limitRelay("relay") : (path === "/api/v1/keys/lists" && m === "PUT" ? limitUpload : PAGES.has(path) ? limitPages : limit)(clientAddress(req));
       if (wait > 0) return json(res, 429, { error: "rate_limited" }, { "retry-after": String(wait) });
       const nowS = Math.floor(nowMs() / 1000);
 
+      // C0's pages and the exchange. Without the Google client they don't exist (404), so nothing can be approved and no name
+      // taken without its owner signing in.
+      if (web && await web.handle(req, res, url, m)) return;
       if (path === "/healthz") return m === "GET" ? json(res, 200, { ok: true, bytes_out: bytesOut }) : json(res, 405, { error: "method" });
       if (path === "/api/v1/keys") {
         if (m !== "GET") return json(res, 405, { error: "method" });
@@ -161,5 +181,5 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
   });
   server.requestTimeout = 15_000;
   server.headersTimeout = 10_000;
-  return { server, bytesOut: () => bytesOut };
+  return { server, bytesOut: () => bytesOut, webSizes: () => web?.sizes() };
 }
