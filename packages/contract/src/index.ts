@@ -62,3 +62,4 @@ export * from "./names.js";
 export * from "./seal-vector.js";
 export * from "./system-vm.js";
 export * from "./cloud-disconnect.js";
+export * from "./member-access.js";

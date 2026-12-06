@@ -134,6 +134,19 @@ describe("VmSection (D75)", () => {
     expect(screen.queryByTestId("vm-confirm")).toBeNull();
   });
 
+  it("2fa_required (what the server sends) says to turn on two-step sign-in, not a generic error (QA)", async () => {
+    for (const code of ["2fa_required", "twofa_required"]) {
+      const api = fake([ok()], async () => { throw new ApiError(403, code); });
+      const { unmount } = render(<VmSection api={api} onSignedOut={() => undefined} pollMs={0} />);
+      await waitFor(() => expect(screen.getByTestId("vm-resize")).toBeInTheDocument());
+      fireEvent.click(screen.getByTestId("vm-cpus-more"));
+      fireEvent.click(screen.getByTestId("vm-resize"));
+      fireEvent.click(screen.getByTestId("vm-resize-now"));
+      await waitFor(() => expect(screen.getByTestId("vm-note").textContent).toBe("Turn on two-step sign-in to resize the VM."));
+      unmount();
+    }
+  });
+
   it("a refused resize says why in plain words and doesn't start following", async () => {
     const api = fake([ok()], async () => { throw new ApiError(409, "busy"); });
     render(<VmSection api={api} onSignedOut={() => undefined} pollMs={0} />);
