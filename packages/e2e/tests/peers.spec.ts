@@ -339,7 +339,8 @@ test.describe("C2: direct peer pairing between two instances", () => {
     expect((await a.req("DELETE", `/api/peers/${pa!.id}`)).status).toBe(204);
     expect((await a.peers()).peers).toEqual([]);
     expect((await a.req("POST", `/api/peers/${pa!.id}/confirm`, { fingerprint: pa!.fingerprint })).status).toBe(409);
-    await expect.poll(async () => (await b.peers()).peers.length).toBe(0);
+    // The other side learns over the peer link; under CI load (two jobs on one machine) that took over the default 5 s once.
+    await expect.poll(async () => (await b.peers()).peers.length, { timeout: 20_000 }).toBe(0);
     // B redialing now finds nothing to dial and makes nothing; A still lists nothing.
     const re = await fetch(`http://127.0.0.1:${B.h.port}/api/test/peers/reconnect`, { method: "POST", headers: { authorization: `Bearer ${B.token()}` } });
     expect(re.status).toBe(200);
