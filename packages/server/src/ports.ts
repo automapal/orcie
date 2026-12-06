@@ -465,6 +465,10 @@ export interface DeliveryStore {
   /** System notices posted after the last message that isn't one (newest first), at most 50. */
   noticesSinceLastPost?(conversationId: string): string[];
   /** Idle wake: wake lines (sender "wake") since the last owner message and since `dayStart`, the time of the last message, and whether the last agent message was tainted. */
+  /** Pending still_working wakes, kept in the database so a restart does not lose them. */
+  setWake?(agentId: string, dueAtMs: number): void;
+  clearWake?(agentId: string): void;
+  wakesDue?(nowMs: number): Array<{ agentId: string; dueAtMs: number }>;
   wakeStats?(conversationId: string, agentId: string, dayStart: string): { sinceOwner: number; today: number; lastAt: string | undefined; lastAgentTainted: boolean };
   /** Consecutive agent messages at the end of the conversation with no person in between; system notices neither count nor reset. */
   trailingAgentRun(conversationId: string): number;

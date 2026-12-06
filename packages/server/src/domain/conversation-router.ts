@@ -168,7 +168,7 @@ export function createRouter(d: RouterDeps): Router {
 
   // Per-agent pause and daily limits (spec 06.2, D42): every agent, whatever its autonomy.
   const externalOn = new Map<string, Set<string>>(); // external agents: conversations their client says it works in
-  const stillRunning = new Map<string, number>(); // agentId -> when to wake (clean owner-DM reply said work is still running)
+  const stillRunning = new Map<string, number>(); // fallback when the delivery store keeps no wakes (tests); normally stored in the database
   const lastWakeScan = { at: 0 };
   const capNoticed = new Set<string>();
   /** Idle wake (QA rules 1-5): returns false and does nothing unless every condition holds. A wake is a system line in the agent's own DM. */
@@ -561,7 +561,7 @@ export function createRouter(d: RouterDeps): Router {
         return;
       }
     }
-    if (m.senderRole === "owner" && kind === "owner-dm") for (const x of d.delivery.members(conversationId)) { stillRunning.delete(x.id); capNoticed.delete(x.id); }
+    if (m.senderRole === "owner" && kind === "owner-dm") for (const x of d.delivery.members(conversationId)) { stillRunning.delete(x.id); d.delivery.clearWake?.(x.id); capNoticed.delete(x.id); }
     const members = d.delivery.members(conversationId);
     // An agent-pair chat is a DM between two agents: the other one is always woken, @name or not. A message sent on purpose with
     // send_message asks it, and the first answer to that asks the sender back (so it can pass the answer on). Any other answer
@@ -685,10 +685,16 @@ export function createRouter(d: RouterDeps): Router {
         if (d.delivery.members(c.id).some((m) => m.id === agentId) && d.delivery.unseen(agentId, c.id, 1).length > 0) scheduler.wake(agentId, c.id, c.kind === "owner-dm");
       }
     },
-    stillWorking(agentId, minutes) { stillRunning.set(agentId, d.clock.now().getTime() + minutes * 60_000); },
+    stillWorking(agentId, minutes) { const at = d.clock.now().getTime() + minutes * 60_000; if (d.delivery.setWake) d.delivery.setWake(agentId, at); else stillRunning.set(agentId, at); },
     tick() {
       const nowMs = d.clock.now().getTime();
       for (const [id, at] of [...stillRunning]) if (nowMs >= at) { stillRunning.delete(id); tryWake(id, "still_running"); }
+      // Stored wakes survive a restart. One that came due more than a day late is dropped, and the DM says so.
+      for (const w of d.delivery.wakesDue?.(nowMs) ?? []) {
+        d.delivery.clearWake?.(w.agentId);
+        if (nowMs - w.dueAtMs > 24 * 3600_000) { const ag = d.store.agent(w.agentId); if (ag) notice(ag.dmId, `${ag.name} asked to be woken to check on its work, but the server was away for more than a day, so it was not woken. Write to it to continue.`); continue; }
+        tryWake(w.agentId, "still_running");
+      }
       if (nowMs - lastWakeScan.at >= 60_000 && d.reminders) {
         lastWakeScan.at = nowMs;
         for (const a of d.store.agents()) {

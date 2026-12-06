@@ -12,6 +12,7 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS delivery_positions (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, conversation_id TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (workspace_id, agent_id, conversation_id));
+    CREATE TABLE IF NOT EXISTS wake_requests (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, due_at_ms INTEGER NOT NULL, PRIMARY KEY (workspace_id, agent_id));
   `);
   const q = (sql: string) => db.prepare(sql);
   type M = { seq: number; sender_id: string; sender_name: string; sender_role: string; text: string; created_at: string; tainted: number; parent_seq?: number | null };
@@ -53,6 +54,9 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
       for (const r of rows) { if (r.sender_role !== "agent") break; n++; }
       return n;
     },
+    setWake(a, at) { q("INSERT INTO wake_requests (workspace_id, agent_id, due_at_ms) VALUES (?,?,?) ON CONFLICT (workspace_id, agent_id) DO UPDATE SET due_at_ms=excluded.due_at_ms").run(workspaceId, a, at); },
+    clearWake(a) { q("DELETE FROM wake_requests WHERE workspace_id=? AND agent_id=?").run(workspaceId, a); },
+    wakesDue(now) { return (q("SELECT agent_id, due_at_ms FROM wake_requests WHERE workspace_id=? AND due_at_ms<=?").all(workspaceId, now) as Array<{ agent_id: string; due_at_ms: number }>).map((r) => ({ agentId: r.agent_id, dueAtMs: r.due_at_ms })); },
     wakeStats(c, agentId, dayStart) {
       const rows = q("SELECT sender_id, sender_role, created_at, tainted FROM messages WHERE workspace_id=? AND conversation_id=? ORDER BY seq DESC LIMIT 200").all(workspaceId, c) as Array<{ sender_id: string; sender_role: string; created_at: string; tainted: number }>;
       let sinceOwner = 0, today = 0, ownerSeen = false, lastAgentTainted = false, agentSeen = false;
