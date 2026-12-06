@@ -16,6 +16,8 @@ import { normalizePauseEvent } from "./pause-state";
 import { BROWSER_LIMITS, type BrowserView } from "./contract";
 import { normalizeBrowserView } from "./browser/state";
 import { normalizeConversation, normalizeMessage, normalizeThread } from "./normalize";
+import { normalizeHirePlan } from "./hire-plan";
+import type { HirePlanView } from "./contract";
 
 
 // ---------------------------------------------------------------------------------------------------------------------------
@@ -694,6 +696,12 @@ export class Api {
     return normalizeActivity(r?.entries);
   }
   /** Owner only (U8): whether everything is paused. */
+  /** HR's latest proposed plan in its DM, or undefined when there is none (404). */
+  async hirePlan(conversationId: string): Promise<HirePlanView | undefined> {
+    if (!isValidId(conversationId)) throw new Error("invalid conversation id");
+    try { return normalizeHirePlan(await this.call("GET", `/api/conversations/${conversationId}/hire-plan`)); }
+    catch (e) { if (e instanceof ApiError && e.status === 404) return undefined; throw e; }
+  }
   async pauseState(): Promise<PauseState> { return normalizePause(await this.call("GET", "/api/pause")); }
   /** Owner only (U8): the emergency stop. One click, no code. */
   async pauseAll(): Promise<PauseState> { return normalizePause(await this.call("POST", "/api/pause", {})); }

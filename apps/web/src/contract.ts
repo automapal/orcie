@@ -36,3 +36,5 @@ export type { VaultEntryView, VaultRefusal } from "@orcie/contract";
 export { DISK_SIZES_GB, DISK_HEADROOM_GB } from "@orcie/contract";
 export type { TaskView, TaskState, TaskSource } from "@orcie/contract";
 export { TASK_LIMITS } from "@orcie/contract";
+export type { HirePlan, HirePlanView } from "@orcie/contract";
+export { HIRE_PLAN_LIMITS, HIRE_PLAN_SIZES } from "@orcie/contract";

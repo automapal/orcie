@@ -25,6 +25,7 @@ function fakeApi(over: Partial<Record<keyof Api, unknown>> = {}) {
     conversations: vi.fn(async () => convs),
     messages: vi.fn(async () => [m(1, "hello there")]),
     postMessage: vi.fn(async () => ({ message: m(2, "x") })),
+    hirePlan: vi.fn(async () => undefined),
     providers: vi.fn(async () => [{ id: "fake", label: "Echo", signedIn: true }]),
     modelsByProvider: vi.fn(async () => [{ id: "claude", name: "Claude", signedIn: true, models: ["sonnet", "opus", "haiku"], defaultModel: "sonnet" }]),
     agents: vi.fn(async () => []),
@@ -612,6 +613,55 @@ describe("App: Hire goes through HR", () => {
     expect(JSON.stringify(body)).toContain("Please hire an agent named Ada.");
     await waitFor(() => expect(screen.queryByTestId("hire-plan")).toBeNull());
     expect(screen.queryByTestId("agent-name")).toBeNull();
+  });
+});
+
+describe("App: HR's proposed plan (propose_plan)", () => {
+  const hr = { id: "hr", name: "HR", kind: "container", role: "hr", providerId: "fake", model: "m", status: "idle", dmId: "dm-echo", resources: { cpus: 1, memoryMb: 2048 }, workingIn: [], profile: { role: "", description: "", instructions: "" } };
+  const T = "2026-12-06T10:42:00.000Z";
+  const plan = { name: "Ada", role: "Writer", purpose: "Writes the docs", team: "Docs", size: "large", skills: "docs, editing", startingMemory: "The owner likes short answers.", notes: "Start Monday", reportsTo: "Nobody here" };
+
+  it("after a reload, the window reads HR's latest plan, fills every field it gave, and sends it to HR with skills and starting memory", async () => {
+    window.history.pushState({}, "", "/");
+    const api = fakeApi({ agents: vi.fn(async () => [hr]), hirePlan: vi.fn(async () => ({ conversationId: "dm-echo", agentId: "hr", at: T, plan, tainted: false })) });
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await waitFor(() => expect(screen.getByTestId("sidebar-footer")).toHaveTextContent("1 agent"));
+    fireEvent.click(screen.getByTestId("new-agent"));
+    await waitFor(() => expect(screen.getByTestId("hire-name")).toHaveValue("Ada"));
+    expect(api.hirePlan).toHaveBeenCalledWith("dm-echo");
+    expect(screen.getByTestId("hire-role")).toHaveValue("Writer");
+    expect(screen.getByTestId("hire-purpose")).toHaveValue("Writes the docs");
+    expect(screen.getByTestId("hire-team")).toHaveValue("Docs");
+    expect(screen.getByTestId("hire-size")).toHaveValue("large");
+    expect(screen.getByTestId("hire-skills")).toHaveValue("docs, editing");
+    expect(screen.getByTestId("hire-memory")).toHaveValue("The owner likes short answers.");
+    expect(screen.getByTestId("hire-manager")).toHaveValue(""); // "Nobody here" isn't an agent: it stays with the owner
+    expect(screen.getByTestId("hire-plan-from-hr")).toHaveTextContent("HR filled this in at");
+    expect(screen.queryByTestId("hire-plan-tainted")).toBeNull();
+    fireEvent.change(screen.getByTestId("hire-role"), { target: { value: "Editor" } }); // the owner can still change it
+    fireEvent.click(screen.getByTestId("hire-submit"));
+    await waitFor(() => expect(api.postMessage).toHaveBeenCalled());
+    const body = JSON.stringify((api.postMessage as unknown as ReturnType<typeof vi.fn>).mock.calls[0]![1]);
+    expect(body).toContain("Role: Editor");
+    expect(body).toContain("Skills: docs, editing");
+    expect(body).toContain("Starting memory: The owner likes short answers.");
+  });
+
+  it("a live plan from HR opens the window beside HR's chat, and a tainted one says to check it", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    const api = fakeApi({ agents: vi.fn(async () => [hr]) });
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await waitFor(() => expect(screen.getByTestId("sidebar-footer")).toHaveTextContent("1 agent"));
+    expect(screen.queryByTestId("hire-plan")).toBeNull();
+    FakeES.last.emit({ id: 1, type: "hire_plan", plan: { conversationId: "dm-echo", agentId: "hr", at: T, plan: { name: "Bo", role: "Tester" }, tainted: true } });
+    await waitFor(() => expect(screen.getByTestId("hire-name")).toHaveValue("Bo"));
+    expect(screen.getByTestId("hire-role")).toHaveValue("Tester");
+    expect(screen.getByTestId("hire-plan-tainted")).toBeInTheDocument();
+    // A newer plan replaces the fields HR gives again.
+    FakeES.last.emit({ id: 2, type: "hire_plan", plan: { conversationId: "dm-echo", agentId: "hr", at: "2026-12-06T10:43:00.000Z", plan: { role: "Lead tester" }, tainted: false } });
+    await waitFor(() => expect(screen.getByTestId("hire-role")).toHaveValue("Lead tester"));
+    expect(screen.getByTestId("hire-name")).toHaveValue("Bo");
+    expect(screen.queryByTestId("hire-plan-tainted")).toBeNull();
   });
 });
 
