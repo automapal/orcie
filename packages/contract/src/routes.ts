@@ -29,6 +29,9 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/auth/methods", access: "public" },
   { method: "GET", pattern: "/api/auth/google/start", access: "public" },
   { method: "GET", pattern: "/api/auth/google/callback", access: "public" },
+  { method: "GET", pattern: "/api/auth/cloud/callback", access: "public" },
+  { method: "GET", pattern: "/api/cloud", access: "owner" },
+  { method: "POST", pattern: "/api/cloud/register", access: "owner" },
   /** Link the owner's Google account: starts the flow for this session only; unlink removes it. Owner, 2FA. */
   { method: "GET", pattern: "/api/auth/google/link", access: "owner" },
   { method: "POST", pattern: "/api/auth/google/link/complete", access: "owner" },

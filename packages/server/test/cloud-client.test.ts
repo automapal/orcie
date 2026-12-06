@@ -33,7 +33,7 @@ function world() {
   }) as unknown as typeof fetch;
   const open = () => {
     const store = openSqliteCloud(dir);
-    const client = createCloudSignIn({ store, root: cloud.rootPublic, instanceKey: inst.privateKey, nowS: () => now, nowMs: () => now * 1000, fetch: fetchFn, base: "https://cloud.test" });
+    const client = createCloudSignIn({ store, root: cloud.rootPublic, instanceKey: inst.privateKey, instancePublic: inst.publicKey.export({ type: "spki", format: "der" }).subarray(12), nowS: () => now, nowMs: () => now * 1000, fetch: fetchFn, base: "https://cloud.test" });
     return { store, client };
   };
   return { cloud, inst, calls, open, at: (s: number) => { now = s; }, setList: (l: typeof list) => { list = l; }, answer: (a: typeof next) => { next = a; }, assert: (f: () => string) => { assertionFor = f; } };
@@ -103,7 +103,7 @@ describe("the code exchange", () => {
     const r = await o.client.exchange({ code: "c0de", purpose: "signin", nonce: NONCE });
     expect(r).toMatchObject({ ok: true, value: { sub: "s1", email: "a@b.co" } });
     const ex = w.calls.find((c) => c.url.endsWith("/exchange"))!;
-    expect(JSON.parse(ex.body!)).toEqual({ instance_id: "inst_1", code: "c0de", iat: T0 });
+    expect(JSON.parse(ex.body!)).toEqual({ instance_id: "inst_1", code: "c0de", nonce: NONCE, iat: T0 });
     expect(verify(null, Buffer.from(ex.body!), w.inst.publicKey, Buffer.from(ex.headers["orcie-instance-signature"]!, "base64url"))).toBe(true);
     o.store.close();
     o = w.open();
@@ -139,5 +139,62 @@ describe("the code exchange", () => {
     w.answer(undefined); w.assert(() => 42 as unknown as string);
     expect(await client.exchange({ code: "c", purpose: "signin", nonce: NONCE })).toEqual({ ok: false, reason: "exchange_refused" });
     store.close();
+  });
+});
+
+describe("registration (C0 endpoints)", () => {
+  function reg(answers: { start?: () => Response; complete?: Array<() => Response> }) {
+    dir = mkdtempSync(join(tmpdir(), "orcie-cloud-"));
+    const now = T0;
+    const cloud = createTestCloud(() => now);
+    const inst = generateKeyPairSync("ed25519");
+    const pub = inst.publicKey.export({ type: "spki", format: "der" }).subarray(12);
+    const challenge = Buffer.alloc(32, 7).toString("base64url");
+    const calls: Array<{ url: string; body: string }> = [];
+    const complete = [...(answers.complete ?? [])];
+    const fetchFn = (async (url: string, init: RequestInit) => {
+      calls.push({ url, body: String(init.body ?? "") });
+      if (url.endsWith("/api/v1/keys")) return new Response(cloud.keyList({ version: 1 }).token);
+      if (url.endsWith("/api/v1/instances")) return answers.start?.() ?? Response.json({ request_id: "req_1", challenge, approve_url: "https://cloud.test/approve/req_1" });
+      if (url.endsWith("/api/v1/instances/req_1/complete")) return (complete.shift() ?? (() => Response.json({ instance_id: "inst_9" })))();
+      return new Response("", { status: 404 });
+    }) as unknown as typeof fetch;
+    const store = openSqliteCloud(dir);
+    const client = createCloudSignIn({ store, root: cloud.rootPublic, instanceKey: inst.privateKey, instancePublic: pub, nowS: () => now, nowMs: () => now * 1000, fetch: fetchFn, base: "https://cloud.test" });
+    return { client, store, calls, inst, pub, challenge };
+  }
+  it("sends the public key, signs the exact challenge, waits for the owner, then stores the id and fetches the keys", async () => {
+    const w = reg({ complete: [() => new Response("", { status: 202 })] });
+    const r = await w.client.register();
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.approveUrl).toBe("https://cloud.test/approve/req_1");
+    expect(JSON.parse(w.calls[0]!.body)).toEqual({ public_key: w.pub.toString("base64url") });
+    expect(await r.finish()).toBe("waiting");
+    expect(w.store.registration()).toBeUndefined();
+    expect(await r.finish()).toBe("registered");
+    const sig = (JSON.parse(w.calls.find((c) => c.url.endsWith("/complete"))!.body) as { signature: string }).signature;
+    expect(verify(null, Buffer.from(w.challenge), w.inst.publicKey, Buffer.from(sig, "base64url"))).toBe(true);
+    expect(w.store.registration()?.instanceId).toBe("inst_9");
+    expect(w.client.available()).toBe(true);
+    w.store.close();
+  });
+  it("refuses an approval page off the cloud, a malformed answer, and reports the cloud down", async () => {
+    for (const [start, want] of [
+      [() => Response.json({ request_id: "req_1", challenge: Buffer.alloc(32).toString("base64url"), approve_url: "https://evil.example/approve" }), "refused"],
+      [() => Response.json({ request_id: "../x", challenge: "c", approve_url: "https://cloud.test/a" }), "refused"],
+      [() => new Response("", { status: 503 }), "cloud_unreachable"],
+    ] as const) {
+      const w = reg({ start });
+      expect(await w.client.register()).toEqual({ ok: false, reason: want });
+      w.store.close(); rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it("a refused completion stores nothing", async () => {
+    const w = reg({ complete: [() => new Response("", { status: 403 })] });
+    const r = await w.client.register();
+    if (!r.ok) throw new Error(r.reason);
+    expect(await r.finish()).toBe("refused");
+    expect(w.store.registration()).toBeUndefined();
+    w.store.close();
   });
 });

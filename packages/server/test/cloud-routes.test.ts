@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
+import { ownerSession } from "./browser-auth.js";
 
 let dir = "", srv: RunningServer | undefined, now = 0;
 const clock = { now: () => new Date(now) };
@@ -38,12 +39,14 @@ describe("C0: Google through the cloud", () => {
     await boot();
     expect(await (await get("/api/auth/methods")).json()).toEqual({ google: false });
     const reg = await register();
-    expect(reg).toEqual({ instanceId: "inst_test", available: true });
+    expect(reg).toEqual({ instanceId: "inst_test", available: true, result: "registered" });
     expect(await (await get("/api/auth/methods")).json()).toEqual({ google: true });
     const s = await start();
     expect(s.loc.origin + s.loc.pathname).toBe("https://cloud.test.invalid/signin");
     expect(Object.fromEntries(s.loc.searchParams)).toMatchObject({ instance: "inst_test", purpose: "signin", state: s.state });
     expect(s.loc.searchParams.get("nonce")).toMatch(/^[A-Za-z0-9_-]{32}$/);
+    // The registered loopback kind: 127.0.0.1 on this server's port, the cloud callback.
+    expect(s.loc.searchParams.get("redirect_uri")).toBe(`http://127.0.0.1:${new URL(srv!.url).port}/api/auth/cloud/callback`);
     // Every key expired and nothing refreshed: no longer offered.
     now += 8 * 24 * 3600_000;
     expect(await (await get("/api/auth/methods")).json()).toEqual({ google: false });
@@ -72,10 +75,38 @@ describe("C0: Google through the cloud", () => {
     expect(audits().filter(([k]) => k === "google.signin_failed").map(([, d]) => d)).toEqual(expect.arrayContaining(["cloud: aud", "cloud: purpose", "cloud: nonce", "cloud: lifetime"]));
   });
 
+  it("a cloud code on the Google callback is refused (each flow returns only on its own route)", async () => {
+    await boot(); await register();
+    const s = await start();
+    const cb = await authorize(s.state, "pairwise-ada", "ada@example.com");
+    const r = await get(cb.replace("/api/auth/cloud/callback", "/api/auth/google/callback"), s.pre);
+    expect(r.headers.get("location")).toBe("/?signin=failed");
+    expect(cookieFrom(r, "sid")).toBe("");
+    expect((await get(cb, s.pre)).headers.get("location")).toBe("/?signin=failed"); // and the flow is spent
+  });
+
   it("the callback from another browser (no pre-sign-in cookie) is refused before the cloud is asked", async () => {
     await boot(); await register();
     const s = await start();
     const cb = await authorize(s.state, "pairwise-eve", "eve@example.com");
     expect((await get(cb)).headers.get("location")).toBe("/?signin=failed");
+  });
+
+  it("the owner connects from Settings: two-step needed, the cloud's approval page returned, registered once approved", async () => {
+    dir = mkdtempSync(join(tmpdir(), "orcie-c0-"));
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true }); // real time: the two-step code is made from it
+    const plain = await ownerSession(srv.url, dir, false);
+    const post = (o: { cookie: string; csrf: string }) => fetch(`${srv!.url}/api/cloud/register`, { method: "POST", headers: { cookie: o.cookie, "x-csrf-token": o.csrf } });
+    const status = async (o: { cookie: string }) => (await fetch(`${srv!.url}/api/cloud`, { headers: { cookie: o.cookie } })).json() as Promise<Record<string, unknown>>;
+    expect(await status(plain)).toEqual({ offered: true, registered: false, signInReady: false });
+    expect((await post(plain)).status).toBe(403);
+    const owner = await ownerSession(srv.url, dir, true);
+    const r = await post(owner);
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as { approveUrl: string }).approveUrl).toMatch(/^https:\/\/cloud\.test\.invalid\/approve\//);
+    for (let i = 0; i < 50 && (await status(owner))["registered"] !== true; i++) await new Promise((ok) => setTimeout(ok, 20));
+    expect(await status(owner)).toEqual({ offered: true, registered: true, signInReady: true, instanceId: "inst_test" });
+    expect((await post(owner)).status).toBe(409);
+    expect(audits().map(([k]) => k)).toEqual(expect.arrayContaining(["cloud.register_started", "cloud.registered"]));
   });
 });

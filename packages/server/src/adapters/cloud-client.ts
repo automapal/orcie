@@ -1,7 +1,7 @@
-// C0 (D40): the instance's side of sign-in through the Automapal cloud. The cloud's endpoints (contract @orcie/contract cloud.ts):
+// C0 (D40): the instance's side of sign-in through the Automapal cloud. The cloud's endpoints (docs/design/cloud-connect.md, C0 endpoints):
 //   GET  {cloud}/api/v1/keys                    -> the root-signed signing-key list (a compact JWS, text)
 //   GET  {cloud}/signin?...                     the browser goes here; the cloud runs Google and sends it back with a code
-//   POST {cloud}/api/v1/signin/exchange         {instance_id, code, iat}, signed with the instance key -> {assertion}
+//   POST {cloud}/api/v1/signin/exchange         {instance_id, code, nonce, iat}, signed with the instance key -> {assertion}
 // The assertion never passes through the browser: the instance fetches it with the one-time code, server to server.
 // Only the pinned cloud address is ever called, with no redirects followed.
 import { sign, type KeyObject } from "node:crypto";
@@ -23,6 +23,11 @@ export interface CloudSignIn {
   exchange(p: { code: string; purpose: Purpose; nonce: string }): Promise<Checked<CloudClaims>>;
   /** Fetches the key list: at most once in 5 minutes (the background job and an unknown kid share that window). */
   refreshKeys(): Promise<void>;
+  /**
+   * Registration, step 1: sends the instance's public key; returns where the owner approves (on the cloud, after Google) and a
+   * `finish` that proves the key by signing the challenge and stores the instance id once the owner has approved.
+   */
+  register(): Promise<{ ok: true; approveUrl: string; finish(): Promise<"registered" | "waiting" | "refused" | "cloud_unreachable"> } | { ok: false; reason: "cloud_unreachable" | "refused" }>;
 }
 
 async function capped(r: Response): Promise<string | undefined> {
@@ -38,12 +43,17 @@ async function capped(r: Response): Promise<string | undefined> {
   return Buffer.concat(parts).toString("utf8");
 }
 
+const REQUEST_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const CHALLENGE = /^[A-Za-z0-9_-]{43}$/; // 32 bytes, base64url
+
 export function createCloudSignIn(o: {
   store: CloudStore;
   /** The cloud's root key, pinned in the release (never fetched). */
   root: KeyObject;
   /** The instance's own Ed25519 private key (the C2 peer identity key). */
   instanceKey: KeyObject;
+  /** Its public key, raw 32 bytes. */
+  instancePublic: Buffer;
   nowS(): number;
   nowMs(): number;
   fetch?: typeof fetch;
@@ -97,10 +107,44 @@ export function createCloudSignIn(o: {
       pending = refresh().finally(() => { pending = undefined; });
       return pending;
     },
+    async register() {
+      const post = async (path: string, body: unknown): Promise<{ status: number; json?: Record<string, unknown> }> => {
+        const r = await doFetch(`${base}${path}`, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(15_000), headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+        if (r.status !== 200) { await r.body?.cancel().catch(() => undefined); return { status: r.status }; }
+        const text = await capped(r);
+        let json: unknown; try { json = text === undefined ? undefined : JSON.parse(text); } catch { json = undefined; }
+        return { status: 200, ...(typeof json === "object" && json !== null && !Array.isArray(json) ? { json: json as Record<string, unknown> } : {}) };
+      };
+      let start;
+      try { start = await post("/api/v1/instances", { public_key: o.instancePublic.toString("base64url") }); } catch { return { ok: false, reason: "cloud_unreachable" }; }
+      if (start.status >= 500) return { ok: false, reason: "cloud_unreachable" };
+      const requestId = start.json?.["request_id"], challenge = start.json?.["challenge"], approve = start.json?.["approve_url"];
+      // The approval page must be the cloud's own: the owner signs in with Google there.
+      let approveUrl: URL | undefined;
+      try { approveUrl = typeof approve === "string" ? new URL(approve) : undefined; } catch { approveUrl = undefined; }
+      if (typeof requestId !== "string" || !REQUEST_ID.test(requestId) || typeof challenge !== "string" || !CHALLENGE.test(challenge) || !approveUrl || approveUrl.origin !== new URL(base).origin) return { ok: false, reason: "refused" };
+      const signature = sign(null, Buffer.from(challenge), o.instanceKey).toString("base64url");
+      return {
+        ok: true, approveUrl: approveUrl.toString(),
+        async finish() {
+          let r;
+          try { r = await post(`/api/v1/instances/${requestId}/complete`, { signature }); } catch { return "cloud_unreachable"; }
+          if (r.status === 202 || r.status === 409 || r.status === 425) return "waiting"; // not approved yet
+          if (r.status >= 500) return "cloud_unreachable";
+          const id = r.json?.["instance_id"];
+          if (r.status !== 200 || typeof id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) return "refused";
+          o.store.setRegistration({ instanceId: id, registeredAt: new Date(o.nowMs()).toISOString() });
+          lastTry = -Infinity; // fetch the key list now
+          await api.refreshKeys();
+          return "registered";
+        },
+      };
+    },
     async exchange(p) {
       const instanceId = api.instanceId();
       if (!instanceId) return { ok: false, reason: "not_registered" };
-      const body = JSON.stringify({ instance_id: instanceId, code: p.code, iat: o.nowS() });
+      // The nonce goes too: the cloud refuses a code whose /signin was given another one (the instance still checks the assertion's).
+      const body = JSON.stringify({ instance_id: instanceId, code: p.code, nonce: p.nonce, iat: o.nowS() });
       let assertion: unknown;
       try {
         const r = await doFetch(`${base}/api/v1/signin/exchange`, {

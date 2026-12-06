@@ -108,6 +108,6 @@ Filled by QA on 2026-12-05 from the test names on main, not by running each scen
 | Item | Status | Owner |
 |---|---|---|
 | C2 direct pairing over LAN/Tailscale (D44) | partial (check the two-machine run) | commander |
-| C0 cloud registration and Google sign-in through the cloud (D40) | instance side built (backend, branch `c0-cloud-signin`): key list and assertion checks, jti store, code exchange, routes, test cloud; off in a release until the cloud root key is pinned. Registration and the cloud itself wait on owner request #45 and on the cloud endpoints (proposed in #automapal) | backend |
+| C0 cloud registration and Google sign-in through the cloud (D40) | instance side built to the agreed C0 endpoints (backend): key list and assertion checks, jti store, code exchange with nonce, `/api/auth/cloud/callback`, registration (`GET /api/cloud`, `POST /api/cloud/register`, owner with two-step), test cloud in process. Off in a release until the cloud root key is pinned (`cloudSignIn` unset); still to do: the Settings screen (frontend), `orcie setup`/CLI step, removing the owner-supplied Google client once the cloud is live. The cloud itself waits on owner request #45 | backend, frontend |
 | C1 public tunnel `{namespace}.orcie.automapal.com` (D35, L2.5) | waits on owner request #45 | - |
 | C3 shared agents, C4 network rooms | missing | after C2 |

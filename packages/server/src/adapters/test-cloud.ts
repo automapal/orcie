@@ -1,7 +1,7 @@
 // C0: a stand-in for the Automapal cloud's signing side, for tests and ORCIE_TEST_LOGIN=1 only. It makes a root key, signing
 // keys, root-signed key lists and sign-in assertions in exactly the form the real cloud sends, so the instance runs the same
 // checks (domain/cloud-signin.ts) with no cloud.
-import { generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
+import { createPublicKey, generateKeyPairSync, randomBytes, sign, verify, type KeyObject } from "node:crypto";
 import { CLOUD_ISSUER, type Purpose } from "../domain/cloud-signin.js";
 
 const b64u = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
@@ -55,28 +55,49 @@ export type TestCloud = ReturnType<typeof createTestCloud>;
  */
 export function createInProcessCloud(nowS: () => number) {
   const cloud = createTestCloud(nowS);
-  const codes = new Map<string, { assertion: string; exp: number }>();
+  const codes = new Map<string, { assertion: string; exp: number; nonce: string; instanceId: string }>();
+  const requests = new Map<string, { pk: string; challenge: string }>();
+  const base = "https://cloud.test.invalid";
   let list: string | undefined; // signed once: the same list again is accepted, a re-signed one of the same version is not
   const fetchFn = (async (url: string | URL, init?: RequestInit) => {
     const u = new URL(String(url));
     if (u.pathname === "/api/v1/keys" && (init?.method ?? "GET") === "GET") return new Response((list ??= cloud.keyList({ version: 1 }).token), { status: 200 });
     if (u.pathname === "/api/v1/signin/exchange" && init?.method === "POST") {
-      let code: unknown;
-      try { code = (JSON.parse(String(init.body)) as { code?: unknown }).code; } catch { return new Response("", { status: 400 }); }
-      const c = typeof code === "string" ? codes.get(code) : undefined;
-      if (typeof code === "string") codes.delete(code);
-      if (!c || c.exp < nowS()) return new Response("", { status: 400 });
+      let b: { code?: unknown; nonce?: unknown; instance_id?: unknown; iat?: unknown };
+      try { b = JSON.parse(String(init.body)) as typeof b; } catch { return new Response("", { status: 400 }); }
+      const c = typeof b.code === "string" ? codes.get(b.code) : undefined;
+      if (typeof b.code === "string") codes.delete(b.code);
+      // As the cloud does: the code's own instance, the nonce /signin was given, and an iat within 30 s.
+      if (!c || c.exp < nowS() || b.nonce !== c.nonce || b.instance_id !== c.instanceId || typeof b.iat !== "number" || Math.abs(b.iat - nowS()) > 30) return new Response("", { status: 400 });
       return Response.json({ assertion: c.assertion });
+    }
+    // Registration: the owner's approval is taken as given; the key proof is checked as the cloud does.
+    if (u.pathname === "/api/v1/instances" && init?.method === "POST") {
+      let pk: unknown; try { pk = (JSON.parse(String(init.body)) as { public_key?: unknown }).public_key; } catch { pk = undefined; }
+      if (typeof pk !== "string") return new Response("", { status: 400 });
+      const id = randomBytes(9).toString("base64url"), challenge = randomBytes(32).toString("base64url");
+      requests.set(id, { pk, challenge });
+      return Response.json({ request_id: id, challenge, approve_url: `${base}/approve/${id}` });
+    }
+    const m = /^\/api\/v1\/instances\/([A-Za-z0-9_-]+)\/complete$/.exec(u.pathname);
+    if (m && init?.method === "POST") {
+      const r = requests.get(m[1]!);
+      let sig: unknown; try { sig = (JSON.parse(String(init.body)) as { signature?: unknown }).signature; } catch { sig = undefined; }
+      if (!r || typeof sig !== "string") return new Response("", { status: 400 });
+      const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: r.pk }, format: "jwk" });
+      if (!verify(null, Buffer.from(r.challenge), key, Buffer.from(sig, "base64url"))) return new Response("", { status: 403 });
+      requests.delete(m[1]!);
+      return Response.json({ instance_id: "inst_test" });
     }
     return new Response("", { status: 404 });
   }) as typeof fetch;
   return {
     cloud,
-    base: "https://cloud.test.invalid",
+    base,
     fetch: fetchFn,
     authorize(p: Parameters<TestCloud["assertion"]>[0]): string {
       const code = randomBytes(18).toString("base64url");
-      codes.set(code, { assertion: cloud.assertion(p), exp: nowS() + 120 });
+      codes.set(code, { assertion: cloud.assertion(p), exp: nowS() + 60, nonce: p.nonce, instanceId: p.instanceId });
       return code;
     },
   };
