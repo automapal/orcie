@@ -1,9 +1,10 @@
+import { FILE_ID_PATTERN } from "@orcie/contract";
 import { flatten, neutralize, normalizeText } from "./memory-block.js";
 
 export const NO_REPLY = "NO_REPLY";
 const ACK_PHRASES = ["ok", "okay", "thanks", "thank you", "got it", "noted", "will do", "sounds good", "agreed"];
 
-export interface Delivered { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly text: string }
+export interface Delivered { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly text: string; readonly files?: ReadonlyArray<{ readonly id: string; readonly name: string; readonly size: number }> }
 
 const RESERVED = ["user", "owner", "system", "platform", "you", "me", "everyone", "here"];
 const nameKey = (n: string) => n.toLowerCase().replace(/[\s_-]+/g, " ").trim();
@@ -22,8 +23,16 @@ export function messageLine(m: Delivered): string {
   const who = m.senderRole === "owner" ? "user" : reserved ? `agent:${flatten(m.senderId).slice(0, 40)}` : neutralize(flatten(m.senderName)).slice(0, 60);
   const text = normalizeText(m.text);
   const lines = text.split("\n").map((l) => (m.senderRole === "owner" ? l : IMITATES.test(l) ? IMITATION_PLACEHOLDER : neutralize(l)));
+  // D63: each attached file as one line the agent can act on. The name is text from whoever posted it, so it is cleaned and
+  // neutralised like any member text, whoever sent it; the id is ours (checked by pattern) and the size a number.
+  for (const f of m.files ?? []) {
+    if (!FILE_ID_PATTERN.test(f.id)) continue;
+    lines.push(`[file ${f.id}: ${neutralize(flatten(normalizeText(f.name))).slice(0, 120) || "file"}, ${sizeText(f.size)}]`);
+  }
   return `#${m.seq} ${who}: ${lines.join("\n    | ")}`;
 }
+
+const sizeText = (n: number) => (n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${Math.max(0, Math.round(n))} bytes`);
 
 /** The platform's note at the top of every turn: why the agent was woken and where its answer goes (spec 01.3). */
 /** `retry` (G4): the server's retry line, built by retryLine() from quoted data, placed first so the agent reads it before anything. */
@@ -40,8 +49,12 @@ export function wakeNote(input: { agentName: string; conversationTitle: string; 
   return input.retry ? `${input.retry}\n\n${note}` : note;
 }
 
+/** Said once when a message in the turn carries files. Until fetch_file lands (D63), the agent can't open them: it says so. */
+export const FILES_NOTE = "[platform note] A [file <id>: <name>, <size>] line means a file is attached to that message. You can't open attached files yet; if you need the content, say so and ask for it as text.";
+
 export function buildTurnPrompt(parts: { note: string; memoryBlock: string; messages: readonly Delivered[] }): string {
-  return [parts.note, parts.memoryBlock, "New messages:", parts.messages.map(messageLine).join("\n")].filter((s) => s !== "").join("\n\n");
+  const files = parts.messages.some((m) => (m.files?.length ?? 0) > 0) ? FILES_NOTE : "";
+  return [parts.note, parts.memoryBlock, files, "New messages:", parts.messages.map(messageLine).join("\n")].filter((s) => s !== "").join("\n\n");
 }
 
 const strip = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();

@@ -703,7 +703,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   async function setAutonomy(agentId: string, level: "off" | "supervised") {
     try { await api.setAutonomy(agentId, level); await loadAgents(); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
-  async function setResources(agentId: string, change: { cpus?: number; memoryMb?: number; model?: string }) {
+  async function setResources(agentId: string, change: { cpus?: number; memoryMb?: number; model?: string } | { diskGb: number }) {
     try { const r = await api.setResources(agentId, change); await loadAgents(); return r.warning ? { warning: r.warning } : {}; }
     catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
@@ -713,7 +713,10 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
     const p = providers.find((x) => x.id === (providerId ?? "claude"));
     return { host, models: p ? [...p.models] : [], providerName: p?.name };
   };
-  const sizeOf = (a: { resources?: { cpus: number; memoryMb: number }; model?: string }) => (a.resources && a.model ? { cpus: a.resources.cpus, memoryMb: a.resources.memoryMb, model: a.model } : undefined);
+  const sizeOf = (a: { resources?: { cpus: number; memoryMb: number }; model?: string }) => {
+    const r = resourcesOf(a as AgentView);
+    return r && a.model ? { cpus: r.cpus, memoryMb: r.memoryMb, model: a.model, diskGb: r.diskGb, diskUsedGb: r.diskUsedGb, browserDiskGb: r.browserDiskGb } : undefined;
+  };
   const menuActions = { onRestart: restartAgent, onLayoff: layoffAgent, onReminders: (id: string) => openReminders(id), onAutonomy: setAutonomy, onResources: setResources, loadResources,
     external: {
       rotate: (id: string) => api.rotateExternalToken(id),

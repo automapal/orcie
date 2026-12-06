@@ -451,7 +451,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .audit-page { max-width: 860px; }
 .audit-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 14px; }
 .chip { font: inherit; font-size: 13px; padding: 4px 10px; border-radius: 99px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
-.chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.chip[aria-pressed="true"], .chip[aria-checked="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
 .audit-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
 .audit-row { display: grid; grid-template-columns: 96px 1fr; gap: 12px; padding: 10px 12px; font-size: 14px; }
 .audit-row + .audit-row { border-top: 1px solid var(--line); }
@@ -706,6 +706,14 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .res-num { width: 84px; font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; }
 .res-note { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
 .res-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.res-disk { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px 12px; margin: 12px 0 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.res-disk legend { padding: 0 4px; }
+.res-disk-use { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.res-meter { flex: 1 1 auto; height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--fg) 12%, var(--bg)); overflow: hidden; }
+.res-meter > span { display: block; height: 100%; background: var(--accent); }
+.chip:disabled { opacity: .45; cursor: default; }
+.res-disk > button { align-self: flex-start; font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--accent); background: var(--bg); color: var(--accent); cursor: pointer; }
+.res-disk > button:disabled { opacity: .5; border-color: var(--line); color: var(--muted); cursor: default; }
 .res-row select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; }
 /* U9 review (commander): a message hit says where it is from, and the snippet wraps to two lines on a phone. */
 .qs-hit { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
