@@ -79,7 +79,7 @@ export function SettingsPage({ api, vm = false, version, onSignedOut, onBack, li
       <AgentsSudoSection api={api} onSignedOut={onSignedOut} vault={onOpenPasswords !== undefined} />
       {onOpenPasswords ? <>
         <h2>Passwords</h2>
-        <p>Logins your agents may use for you, and which agent gets each one. <button type="button" className="link" data-testid="settings-passwords" onClick={onOpenPasswords}>Open passwords</button></p>
+        <p className="admin-sub">Logins your agents may use for you, and which agent gets each one. <button type="button" className="link" data-testid="settings-passwords" onClick={onOpenPasswords}>Open passwords</button></p>
       </> : null}
       {vm ? <VmSection api={api} onSignedOut={onSignedOut} onNeedTwoFactor={onNeedTwoFactor} /> : null}
       <CloudSection api={api} onSignedOut={onSignedOut} onNeedTwoFactor={onNeedTwoFactor} />

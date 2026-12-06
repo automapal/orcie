@@ -5,8 +5,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CLOUD_URL } from "../src/adapters/cloud-client.js";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { readFileSync } from "node:fs";
+import { CLOUD_URL, RELAY_URL } from "../src/adapters/cloud-client.js";
+import { cloudWiring, startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { openSqliteCloud } from "../src/adapters/sqlite-cloud.js";
 
 let dir = "", srv: RunningServer | undefined;
@@ -44,5 +45,49 @@ describe("the real cloud client on an install", () => {
     expect(out.length).toBeGreaterThan(0);
     expect(out.every((u) => u === `${CLOUD_URL}/api/v1/keys`)).toBe(true); // only the pinned cloud, only the key list
     expect((await realFetch(`${srv.url}/api/health`)).status).toBe(200); // the cloud down: still running
+  });
+});
+
+/** Every startServer option production (main.ts) leaves unset, with why. A new option that only tests pass fails the test
+ *  below until it is added here on purpose (QA's audit; the cloud client and the relay were both missed this way). */
+const UNSET_IN_PRODUCTION: Record<string, string> = {
+  defaultAgent: "HR comes from hrProviderId (ORCIE_HR=1, set by `orcie up`); this older way to seed an agent is for tests",
+  hostResources: "defaults to this machine's own CPUs and memory",
+  sessionIdleMs: "defaults to 14 days (spec 04)",
+  sessionMaxMs: "defaults to 30 days (spec 04)",
+  relay: "cloudWiring resolves an install's relay to RELAY_URL",
+  serverKeyPath: "defaults to the platform's config folder",
+  clientAddressHeader: "only read with a fixed ORCIE_PUBLIC_HOST; defaults to CF-Connecting-IP",
+  googleIdp: "test injection; production uses Google",
+  cloudSignIn: "test injection; production builds the real client with the pinned root (cloudWiring)",
+  fakeScript: "test injection; works only with test login",
+  peerTimers: "default on",
+  browserAvailable: "defaults to BROWSER_AVAILABLE (on)",
+  browserReadyMs: "defaults to 20 s",
+};
+
+describe("what an install resolves to (D76: options only tests pass must not be missing in production)", () => {
+  it("main.ts passes no cloud client and no relay, so an install gets the pinned root, RELAY_URL and its own peer key", () => {
+    const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+    const call = main.slice(main.indexOf("await startServer({"), main.indexOf("});", main.indexOf("await startServer({")));
+    expect(call).not.toMatch(/\bcloudSignIn\b/);
+    expect(call).not.toMatch(/\brelay\b/);
+    expect(call).toMatch(/testLogin: env\["ORCIE_TEST_LOGIN"\] === "1"/);
+    expect(cloudWiring({ testLogin: false })).toEqual({ root: "pinned", relay: { url: RELAY_URL }, peerKey: "data_dir" });
+    expect(RELAY_URL).toMatch(/^https:\/\/[a-z0-9.-]+\.orcie\.automapal\.com$/);
+  });
+  it("every option main.ts leaves unset is listed on purpose, and nothing listed is set", () => {
+    const src = readFileSync(new URL("../src/adapters/http/server.ts", import.meta.url), "utf8");
+    const from = src.indexOf("export interface ServerOptions {");
+    const block = src.slice(from, src.indexOf("\n}\n", from));
+    const fields = [...block.matchAll(/^  readonly (\w+)\??:/gm)].map((m) => m[1]!);
+    expect(fields.length).toBeGreaterThan(30);
+    const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+    const unset = fields.filter((f) => !new RegExp(`\\b${f}\\b`).test(main)).sort();
+    expect(unset).toEqual(Object.keys(UNSET_IN_PRODUCTION).sort());
+  });
+  it("test login keeps the in-process cloud and no relay unless a test passes one; an injected client is only a constructor option", () => {
+    expect(cloudWiring({ testLogin: true })).toEqual({ root: "test", peerKey: "data_dir" });
+    expect(cloudWiring({ testLogin: true, relay: { url: "http://127.0.0.1:1" } })).toMatchObject({ root: "test", relay: { url: "http://127.0.0.1:1" } });
   });
 });

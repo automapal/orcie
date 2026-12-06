@@ -882,7 +882,15 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
           onNeedTwoFactor={claudeNeedsTwoFactor} onProvidersChanged={reloadClaude} claudeOpen={claudeOpen} onClaudeOpened={() => setClaudeOpen(false)} onOpenPasswords={openPasswords} /> : null}
         {panel === "none" && passwordsOpen && isOwner ? <PasswordsPage api={api} agentsUse={vaultOn} onSignedOut={goSignedOut} onBack={() => openPage("settings")} onNeedTwoFactor={vaultNeedsTwoFactor}
           agents={allAgents.map((a) => ({ id: a.id, name: a.name, external: (a as { kind?: string }).kind === "external", hr: (a as { role?: string }).role === "hr", ...(a.sudo ? { sudo: true } : {}) }))} /> : null}
-        {panel === "none" && unknown ? <p data-testid="unknown-conversation" className="notice">That conversation could not be found.</p> : null}
+        {panel === "none" && unknown ? (
+          <section className="admin unknown-page" aria-label="Not found">
+            <div className="admin-note unknown-card">
+              <p data-testid="unknown-conversation">That conversation could not be found.</p>
+              <p className="admin-sub">It may have been archived or removed, or the link is wrong.</p>
+              <button type="button" className="primary" data-testid="unknown-home" onClick={goHome}>Go to Home</button>
+            </div>
+          </section>
+        ) : null}
         {(panel === "none" || panel === "hire") && selected ? (
           <>
             <ChatHeader conversation={selected} agent={openAgent} working={workingNow.length > 0} isOwner={isOwner}
