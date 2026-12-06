@@ -801,12 +801,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     return { ...s, key, person };
   };
   /** The client address for the 2FA lockout: the socket's, or the trusted tunnel's header when one is configured. */
-  const clientAddress = (req: IncomingMessage) => {
-    // Only on the public listener, where the relay sets it; on the local one anyone could send it.
-    const h = isPub(req) ? req.headers[(opts.clientAddressHeader ?? "CF-Connecting-IP").toLowerCase()] : undefined;
+  /** The relay's client address on a public request, when it sent a well-formed one. */
+  const relayClient = (req: IncomingMessage): string | undefined => {
+    const h = req.headers[(opts.clientAddressHeader ?? "CF-Connecting-IP").toLowerCase()];
     const v = typeof h === "string" ? h.split(",")[0]!.trim() : "";
-    return /^[0-9A-Fa-f:.]{2,45}$/.test(v) ? v : (req.socket.remoteAddress ?? "unknown");
+    return /^[0-9A-Fa-f:.]{2,45}$/.test(v) ? v : undefined;
   };
+  // Only on the public listener, where the relay sets it (and every request there has one); on the local one anyone could send it.
+  const clientAddress = (req: IncomingMessage) => (isPub(req) ? relayClient(req) : undefined) ?? req.socket.remoteAddress ?? "unknown";
   // 2FA refusals are the contract's TwoFactorRefusal / TooManyAttempts shapes: the code alone, no text (spec 04 section 2).
   const TWOFA_STATUS: Record<TwoFactorRefusalCode, number> = { bad_code: 400, too_many_attempts: 429, not_enrolled: 409, already_enrolled: 409, "2fa_key_unavailable": 503 };
   const twofaRefuse = (res: ServerResponse, r: TwoFactorRefusalCode) => {
@@ -984,6 +986,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (pub) {
         // The public listener (L2.5): exactly one Host, equal to the public name; never a loopback name.
         if (!target.startsWith("/") || target.startsWith("//") || hostCount(req.rawHeaders) !== 1 || hostHeader.toLowerCase() !== publicHost) return send(res, 421, { error: "bad_host" });
+        // HTTPS ends at the tunnel; browsers keep to it from then on.
+        res.setHeader("Strict-Transport-Security", "max-age=31536000");
+        // Every public request carries the relay's client address. Without it, everyone would share one rate-limit bucket
+        // (the tunnel's own loopback address), and one person's failed tries would lock out the owner too (QA).
+        if (!relayClient(req)) { req.resume(); return send(res, 400, { error: "no client address from the relay", code: "no_client_address" }); }
         if (req.method !== "GET" && req.method !== "HEAD" && req.headers.origin === undefined) return send(res, 403, { error: "bad_origin" });
       } else if (!target.startsWith("/") || target.startsWith("//") || !LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, ""))) return send(res, 421, { error: "bad_host" });
       // The path used for the policy lookup is the exact path used for dispatch. URL.pathname would
@@ -2379,6 +2386,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const hostHeader = req.headers.host ?? "";
       const pub = isPub(req);
       if (pub ? hostCount(req.rawHeaders) !== 1 || hostHeader.toLowerCase() !== publicHost : !LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, ""))) return refuseUpgrade(sock, 421);
+      if (pub && !relayClient(req)) return refuseUpgrade(sock, 400);
       const m = /^\/api\/agents\/([^/?#]+)\/browser\/live$/.exec(target);
       if (!m || !isValidId(m[1]!)) return refuseUpgrade(sock, 404);
       if (req.headers.origin !== (pub ? `https://${publicHost}` : `http://${hostHeader}`)) return refuseUpgrade(sock, 403);
