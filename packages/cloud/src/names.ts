@@ -10,7 +10,7 @@ export const REQUEST_TTL_S = 15 * 60;
 export const NONCE_TTL_S = 120;
 
 export type ClaimResult = { ok: true; requestId: string } | { ok: false; code: "name_invalid" | "name_reserved" | "name_taken" | "nonce_reused" | "unknown_instance" };
-export type CompleteResult = { kind: "waiting" } | { kind: "approved"; name: string } | { kind: "refused" } | { kind: "not_found" } | { kind: "error"; code: "name_taken" | "name_held" | "name_invalid" | "name_reserved" };
+export type CompleteResult = { kind: "waiting" } | { kind: "approved"; name: string; changed: boolean } | { kind: "refused" } | { kind: "not_found" } | { kind: "error"; code: "name_taken" | "name_held" | "name_invalid" | "name_reserved" };
 export interface NameView { name: string; instanceId: string; publicKey: string; revoked: boolean }
 
 export class NameStore {
@@ -21,7 +21,7 @@ export class NameStore {
       CREATE TABLE IF NOT EXISTS instances (id TEXT PRIMARY KEY, public_key TEXT NOT NULL, owner TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS names (name TEXT PRIMARY KEY, instance_id TEXT NOT NULL UNIQUE, owner TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS held (name TEXT PRIMARY KEY, owner TEXT NOT NULL, until INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, instance_id TEXT NOT NULL, name TEXT NOT NULL, state TEXT NOT NULL, until INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, instance_id TEXT NOT NULL, name TEXT NOT NULL, state TEXT NOT NULL, until INTEGER NOT NULL, changed INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS nonces (instance_id TEXT NOT NULL, nonce TEXT NOT NULL, until INTEGER NOT NULL, PRIMARY KEY (instance_id, nonce));`);
   }
   private now() { return (this.o.nowS ?? (() => Math.floor(Date.now() / 1000)))(); }
@@ -61,9 +61,9 @@ export class NameStore {
     this.db.prepare("INSERT INTO requests (id, instance_id, name, state, until) VALUES (?, ?, ?, 'pending', ?)").run(id, instanceId, name, this.now() + REQUEST_TTL_S);
     return { ok: true, requestId: id };
   }
-  request(id: string): { instanceId: string; name: string; state: string } | undefined {
-    const r = this.db.prepare("SELECT instance_id, name, state FROM requests WHERE id = ? AND until > ?").get(id, this.now()) as { instance_id: string; name: string; state: string } | undefined;
-    return r && { instanceId: r.instance_id, name: r.name, state: r.state };
+  request(id: string): { instanceId: string; name: string; state: string; changed: boolean } | undefined {
+    const r = this.db.prepare("SELECT instance_id, name, state, changed FROM requests WHERE id = ? AND until > ?").get(id, this.now()) as { instance_id: string; name: string; state: string; changed: number } | undefined;
+    return r && { instanceId: r.instance_id, name: r.name, state: r.state, changed: r.changed === 1 };
   }
   /** The owner's answer on /approve (purpose `name`). */
   decide(id: string, approve: boolean): boolean {
@@ -72,14 +72,14 @@ export class NameStore {
   /**
    * The instance asks how its claim went. Only the instance that made it gets an answer (anyone else: not_found). An approved
    * claim is checked again here (the hold can refuse a claim the owner already approved), then takes effect: the instance's old
-   * name, if any, is released and held 30 days for its owner.
+   * name, if any, is released and held 30 days for its owner, and `changed` tells the instance to end every session (QA).
    */
   complete(id: string, instanceId: string): CompleteResult {
     const r = this.request(id);
     if (!r || r.instanceId !== instanceId) return { kind: "not_found" };
     if (r.state === "pending") return { kind: "waiting" };
     if (r.state === "refused") return { kind: "refused" };
-    if (r.state === "done") return { kind: "approved", name: r.name };
+    if (r.state === "done") return { kind: "approved", name: r.name, changed: r.changed };
     const inst = this.instance(instanceId);
     if (!inst || inst.revoked) return { kind: "not_found" };
     const c = checkName(r.name);
@@ -87,6 +87,7 @@ export class NameStore {
     const b = this.blocked(r.name, instanceId, inst.owner);
     if (b) return { kind: "error", code: b };
     const now = this.now();
+    let changed = false;
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const old = this.db.prepare("SELECT name FROM names WHERE instance_id = ?").get(instanceId) as { name: string } | undefined;
@@ -96,10 +97,11 @@ export class NameStore {
       }
       this.db.prepare("INSERT INTO names (name, instance_id, owner, at) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO NOTHING").run(r.name, instanceId, inst.owner, now);
       this.db.prepare("DELETE FROM held WHERE name = ?").run(r.name);
-      this.db.prepare("UPDATE requests SET state = 'done' WHERE id = ?").run(id);
+      changed = old !== undefined && old.name !== r.name;
+      this.db.prepare("UPDATE requests SET state = 'done', changed = ? WHERE id = ?").run(changed ? 1 : 0, id);
       this.db.exec("COMMIT");
     } catch (e) { this.db.exec("ROLLBACK"); throw e; }
-    return { kind: "approved", name: r.name };
+    return { kind: "approved", name: r.name, changed };
   }
   /** Releasing (by the owner, or a takedown): the name stops resolving at once and is held 30 days for its owner. */
   release(name: string): boolean {

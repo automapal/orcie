@@ -46,7 +46,7 @@ describe("C1 names at the cloud", () => {
     expect((await a.complete(c.body["request_id"]!)).status).toBe(202);
     expect((await lookup(t, "steven")).status).toBe(404); // not until approved
     t.names.decide(c.body["request_id"]!, true);
-    expect(await a.complete(c.body["request_id"]!)).toEqual({ status: 200, body: { name: "steven" } });
+    expect(await a.complete(c.body["request_id"]!)).toEqual({ status: 200, body: { name: "steven", name_changed: false } });
     const l = await lookup(t, "steven");
     expect(await l.json()).toEqual({ name: "steven", instance_id: "inst_a", public_key: rawX(a.k.publicKey), revoked: false });
   });
@@ -87,10 +87,10 @@ describe("C1 names at the cloud", () => {
     const t = await boot(); const a = instance(t, "inst_a"); const b = instance(t, "inst_b", "owner-b"); const a2 = instance(t, "inst_a2", "owner-a");
     const take = async (i: typeof a, n: string) => { const c = await i.claim(n); if (c.status !== 200) return c; t.names.decide(c.body["request_id"]!, true); return i.complete(c.body["request_id"]!); };
     await take(a, "ann");
-    expect((await take(a, "anna")).body).toEqual({ name: "anna" });
+    expect((await take(a, "anna")).body).toEqual({ name: "anna", name_changed: true });
     expect((await lookup(t, "ann")).status).toBe(404); // stops resolving at once
     expect((await b.claim("ann")).body).toEqual({ error: "name_taken" }); // held for owner-a
-    expect((await take(a2, "ann")).body).toEqual({ name: "ann" }); // the same owner's other machine may
+    expect((await take(a2, "ann")).body).toEqual({ name: "ann", name_changed: false }); // the same owner's other machine may
     now += HOLD_S + 1;
     t.names.release("ann");
     expect((await b.claim("ann")).status).toBe(409);

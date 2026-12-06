@@ -124,7 +124,8 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
       const r = store.complete(done[1]!, s.instanceId);
       switch (r.kind) {
         case "waiting": return json(res, 202, { state: "waiting" });
-        case "approved": return json(res, 200, { name: r.name });
+        // name_changed: the instance had another name, so it ends every session (QA: a cookie for the old name must not live on).
+        case "approved": return json(res, 200, { name: r.name, name_changed: r.changed });
         case "refused": return json(res, 403, { error: "refused" });
         case "not_found": return nf();
         case "error": return json(res, r.code === "name_taken" || r.code === "name_held" ? 409 : 400, { error: r.code });
