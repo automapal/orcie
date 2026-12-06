@@ -24,7 +24,7 @@ interface Machine {
   t: number;
   failInstall?: boolean;
 }
-function machine(o: Partial<Machine> & { platform?: string; darwinMajor?: number; cask?: boolean; interactive?: boolean; yes?: boolean; path?: string; memGiB?: number; cpus?: number; osRelease?: string } = {}) {
+function machine(o: Partial<Omit<Machine, "files">> & { files?: readonly string[]; platform?: string; darwinMajor?: number; cask?: boolean; interactive?: boolean; yes?: boolean; path?: string; memGiB?: number; cpus?: number; osRelease?: string } = {}) {
   const m: Machine = { files: new Set(o.files ?? []), dockerUpAfter: o.dockerUpAfter ?? Infinity, profiles: o.profiles ?? [], ran: [], asked: [], logs: [], answer: o.answer ?? true, t: 0, ...(o.failInstall ? { failInstall: true } : {}) };
   const io: EngineIo = {
     env: { platform: o.platform ?? "darwin", darwinMajor: o.darwinMajor ?? 23, host: { cpus: o.cpus ?? 10, memGiB: o.memGiB ?? 16 }, home, path: o.path ?? "/usr/bin:/bin", exists: (p) => m.files.has(p), ...(o.osRelease !== undefined ? { osRelease: o.osRelease } : {}) },
