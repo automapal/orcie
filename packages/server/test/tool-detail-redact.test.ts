@@ -26,6 +26,13 @@ describe("tool details are redacted before they are shortened", () => {
     expect(fragments(inName)).toEqual([]);
     expect(inName).toContain("[password:github]");
   });
+  it("a password holding a tab, a newline or two spaces is matched before the spaces are cleaned (QA on 98892fd)", () => {
+    for (const pw of ["Pa\tss word9", "Pa\nss  word9", "Pa  ss\u2028word9"]) {
+      const r = createRedactor([{ secret: pw, service: "bank", granted: true }]);
+      const shown = builtinSummary("Bash", r.quiet(`log in with ${pw} now`));
+      expect(shown, JSON.stringify(pw)).toBe('Bash "log in with [password:bank] now"');
+    }
+  });
   it("short details and other tools are unchanged", () => {
     expect(builtinSummary("Grep", "TODO (.*)")).toBe('Grep "TODO (.*)"');
     expect(builtinSummary("Read", "notes.md")).toBe('Read "notes.md"');
