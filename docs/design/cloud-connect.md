@@ -225,6 +225,15 @@ labels are `orcie-c0-register\n`, `orcie-c0-exchange\n`, `orcie-c1-claim\n`, `or
 - **Certificates:** the relay reads its certificate and key from files and reloads them when they change. Tests use a
   throwaway CA; operations drop in the real wildcard later. The wildcard's private key lives in the relay's files only.
 
+### C1 as built (`packages/cloud/src/names.ts`)
+
+- Claims and polls both carry `instance_id` and a fresh `nonce` + `iat` in the signed body; polls also carry `request_id`, which must match the URL. The cloud keeps nonces for 3 minutes and rejects a repeat (`refused`) or an `iat` more than 30 s off (`request_expired`, 400).
+- A bad signature, an unknown or revoked instance, another instance's key, and an unknown request all give the same bare `404 not_found`.
+- At most 3 pending claims per instance and 5,000 in all (`429 rate_limited`); a claim lapses after 10 minutes (`410`).
+- Availability is checked at claim and again at approval (another instance may have taken or been given the name meanwhile). A rename or release puts the old name on hold for 30 days; the same instance may reclaim it. `name_changed: true` is returned once, on the first `/complete` after the change.
+- The lookup route is closed (always 404) unless a relay public key is configured (`ORCIE_CLOUD_RELAY_PUBLIC` or `_FILE`, raw Ed25519 base64url, never fetched).
+- `/approve` calls `Names.pending(request_id)` to show the address and `Names.approve(request_id, owner)` / `deny` after Google sign-in; until that step exists nothing calls them, so no name can be approved.
+
 ## C2. Connections between instances (direct first, D44)
 
 **Direct pairing (no cloud, built first):**
