@@ -1146,4 +1146,5 @@ a.vault-site { color: var(--accent); }
   label.check input[type="checkbox"] { width: 20px; height: 20px; flex: none; }
 }
 /* A link inside a sentence stays a link: the 44px rule above would stretch its line and open a gap in the paragraph. */
-@media (max-width: 640px) { p button.link, li button.link, span button.link { min-height: 0; display: inline; vertical-align: baseline; } }
+/* It still gets a 44px hit area (QA's "tap" rule): padding grows the box, and the same negative margin keeps the line's height. */
+@media (max-width: 640px) { p button.link, li button.link, span button.link { min-height: 0; display: inline-block; vertical-align: baseline; padding-block: 12px; margin-block: -12px; } }
