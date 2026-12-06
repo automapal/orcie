@@ -1,6 +1,6 @@
 // C0 on the page: Settings → Automapal cloud. Hidden unless this build offers it; Connect gives an approve link (https only),
 // the page follows until connected, says so when the approval lapses, and turns server refusals into words.
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { CloudSection } from "../src/CloudSection";
 import { ApiError, safeHttpsUrl, type CloudStatus } from "../src/api";
@@ -124,6 +124,28 @@ describe("Settings: Automapal cloud", () => {
     expect((await answer({ nameState: "active", name: "ann", address: "https://evil.example" })).address).toBeUndefined();
     expect((await answer({ nameState: "active", name: "<b>x</b>", address: "https://x" })).name).toBeUndefined();
     expect((await answer({ nameState: "weird", nameApproveUrl: "javascript:alert(1)" })).nameApproveUrl).toBeUndefined();
+  });
+
+  it("approve links only ever point at the Automapal cloud's own host", async () => {
+    const { cloudUrl } = await import("../src/api");
+    expect(cloudUrl(APPROVE)).toBe(APPROVE);
+    for (const bad of ["https://orcie.automapal.com.evil.example/approve", "https://evil.example/approve", "https://ann.orcie.automapal.com/approve", "http://orcie.automapal.com/approve"]) expect(cloudUrl(bad)).toBeUndefined();
+  });
+
+  it("a tunnel that doesn't come up is asked about every 3 s for a minute, then every 30 s", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const api = fake([{ offered: true, registered: true, signInReady: true, nameState: "active", name: "ann", address: "https://ann.orcie.automapal.com", tunnel: "off" }]);
+      render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={3000} />);
+      for (let i = 0; i < 5; i++) await act(async () => { await Promise.resolve(); });
+      const at = (ms: number) => act(async () => { vi.advanceTimersByTime(ms); for (let i = 0; i < 5; i++) await Promise.resolve(); });
+      // Step a second at a time: each poll schedules the next only after its answer lands.
+      for (let n = 0; n < 60; n++) await at(1_000);
+      const inFirstMinute = api.cloudStatus.mock.calls.length;
+      expect(inFirstMinute).toBeGreaterThanOrEqual(15);
+      for (let n = 0; n < 60; n++) await at(1_000);
+      expect(api.cloudStatus.mock.calls.length - inFirstMinute).toBeLessThanOrEqual(3);
+    } finally { vi.useRealTimers(); }
   });
 
   it("an approve address is a link only when it is plain https", () => {

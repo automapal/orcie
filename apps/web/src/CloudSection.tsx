@@ -81,12 +81,19 @@ export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 
   useEffect(() => { void load(); }, [load]);
   const waiting = s !== undefined && !s.registered && s.approveUrl !== undefined;
   // Follow along while something is on its way: the Connect approve, a name's approve, the tunnel opening.
-  const follow = waiting || s?.nameState === "pending" || (s?.registered === true && s.nameState === "active" && s.tunnel !== "on");
+  const opening = s?.registered === true && s.nameState === "active" && s.tunnel !== "on";
+  const follow = waiting || s?.nameState === "pending" || opening;
+  // A tunnel that never comes up (no relay on this build, or one that keeps failing) is asked about every 30 s after the first
+  // minute, not every 3 s for ever (QA on eb5be87).
+  const [slowAfter, setSlowAfter] = useState(0);
+  useEffect(() => { if (!opening) setSlowAfter(0); else setSlowAfter((t) => t || Date.now() + 60_000); }, [opening]);
+  const [tick, setTick] = useState(0);
   useEffect(() => {
     if (!follow || pollMs <= 0) return;
-    const t = setInterval(() => { void load(); }, pollMs);
-    return () => clearInterval(t);
-  }, [follow, pollMs, load]);
+    const slow = opening && !waiting && s?.nameState !== "pending" && slowAfter > 0 && Date.now() >= slowAfter;
+    const t = setTimeout(() => { void load().then(() => setTick((n) => n + 1)); }, slow ? Math.max(pollMs, 30_000) : pollMs);
+    return () => clearTimeout(t);
+  }, [follow, opening, waiting, s?.nameState, slowAfter, pollMs, load, tick]);
 
   async function connect() {
     setBusy(true); setError(undefined);
