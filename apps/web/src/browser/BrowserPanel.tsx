@@ -104,6 +104,9 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
   const running = view ? view.running : true;
   const fail = useCallback((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setError(errorText(e, agentName)); }, [agentName, onSignedOut]);
 
+  // Another agent's panel starts clean: an earlier agent's down state or error isn't this one's (QA on 9048f66).
+  useEffect(() => { setDown(undefined); setError(undefined); }, [agentId]);
+
   useEffect(() => {
     if (!twoFactorOk) return;
     let alive = true;
