@@ -480,6 +480,8 @@ export interface DeliveryStore {
   advance(agentId: string, conversationId: string, seq: number): void;
   /** Messages after the agent's position from others (not its own, not system notices except a due reminder), oldest first. */
   unseen(agentId: string, conversationId: string, limit: number): DeliveredMessage[];
+  /** A thread's root and its replies, oldest first: who wrote each and what (room thread routing). */
+  threadSenders?(conversationId: string, rootSeq: number): Array<{ senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string }>;
   /** System notices posted after the last message that isn't one (newest first), at most 50. */
   noticesSinceLastPost?(conversationId: string): string[];
   /** Idle wake: wake lines (sender "wake") since the last owner message and since `dayStart`, the time of the last message, and whether the last agent message was tainted. */

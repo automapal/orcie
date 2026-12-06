@@ -525,6 +525,74 @@ describe("a reply in a thread", () => {
   });
 });
 
+describe("thread replies in a room wake only the people involved", () => {
+  const post = (cid: string, senderId: string, role: "owner" | "agent", name: string, text: string, parentSeq?: number) => {
+    const r = store.append({ conversationId: cid, senderId, senderName: name, senderRole: role, text, ...(parentSeq !== undefined ? { parentSeq } : {}) });
+    if (r.status !== "created") throw new Error(r.status);
+    return r;
+  };
+  const reply = async (cid: string, root: number, text: string) => {
+    post(cid, "owner", "owner", "Owner", text, root);
+    router.onMessage(cid, { senderId: "owner", senderRole: "owner", text, parentSeq: root });
+    await router.idle();
+  };
+  /** Ada posted the root (the owner asked her), nobody else is involved. */
+  async function started() {
+    const w = world(); script = ({ agentId }) => `${agentId} says`;
+    owner(w.room.id, "Ada, status?"); await router.idle();
+    const root = store.messages(w.room.id, {})!.find((m) => m.senderName === "Ada")!;
+    calls.length = 0;
+    return { ...w, root: root.seq };
+  }
+  it("the thread starter wakes on a reply with no @, and nobody else does", async () => {
+    const { room, root } = await started();
+    await reply(room.id, root, "and the second one?");
+    expect(who()).toEqual(["ada"]);
+  });
+  it("an owner reply with no @ does not fan out to the room", async () => {
+    const { room, root } = await started();
+    await reply(room.id, root, "thanks");
+    expect(who()).not.toContain("bo"); expect(who()).not.toContain("cy");
+  });
+  it("an agent named in the reply wakes, and the starter still does", async () => {
+    const { room, root } = await started();
+    await reply(room.id, root, "@Bo what do you think?");
+    expect(who().sort()).toEqual(["ada", "bo"]);
+  });
+  it("an agent who replied earlier wakes on a later reply with no @", async () => {
+    const { room, root } = await started();
+    await reply(room.id, root, "@Bo what do you think?");
+    calls.length = 0;
+    await reply(room.id, root, "ok, go on");
+    expect(who().sort()).toEqual(["ada", "bo"]);
+  });
+  it("an agent the root addressed wakes", async () => {
+    const w = world(); script = ({ agentId }) => `${agentId} says`;
+    owner(w.room.id, "Bo, status?"); await router.idle();
+    const root = store.messages(w.room.id, {})!.find((m) => m.senderName === "Owner")!.seq;
+    calls.length = 0;
+    await reply(w.room.id, root, "and?");
+    expect(who().sort()).toEqual(["bo"]);
+  });
+  it("a thread a person started, with nobody named or involved, wakes no one", async () => {
+    const w = world(); script = () => "x";
+    const rootMsg = post(w.room.id, "owner", "owner", "Owner", "a note for the record");
+    await reply(w.room.id, rootMsg.message.seq, "one more thing");
+    expect(calls).toHaveLength(0);
+  });
+  it("an agent that left the room does not wake", async () => {
+    const { room, root, ada } = await started();
+    store.removeRoomMember(room.id, ada.id);
+    await reply(room.id, root, "still there?");
+    expect(who()).not.toContain("ada");
+  });
+  it("a top-level room message still wakes everyone", async () => {
+    const { room } = await started();
+    owner(room.id, "all, status"); await router.idle();
+    expect(who().sort()).toEqual(["ada", "bo", "cy"]);
+  });
+});
+
 // The owner's report (2026-12-05): a screenshot sent to an agent never reached it; its prompt held only "whats this".
 describe("attached files reach the agent (D63)", () => {
   const attach = (conversationId: string, text: string, files: Array<{ id: string; name: string; size: number }>) => {

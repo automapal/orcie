@@ -4,7 +4,7 @@ import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js"
 import { ProviderTurnError } from "../ports.js";
 import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, FileIO, MemoryStore, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
 import type { AgentContainers } from "./agent-containers.js";
-import { wakeTargets } from "./addressing.js";
+import { addressing, wakeTargets } from "./addressing.js";
 import { buildMemoryBlock } from "./memory-block.js";
 import { createToolGate, type ToolLimits } from "./tool-gate.js";
 import { BROWSER_NOTE, frameHash, neutralise, profileFrame } from "./profile.js";
@@ -71,7 +71,7 @@ export interface Router {
    */
   recover(): void;
   /** Call for every stored message: decides who is woken, applies the loop guard. */
-  onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; addressable?: readonly string[] }): void;
+  onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; addressable?: readonly string[]; parentSeq?: number }): void;
   /** An agent posts into a conversation it takes part in (the send tool). */
   /** D63: `attachmentIds` are files the agent shared (share_file), stored for this conversation and not yet attached. */
   post(agentId: string, conversationId: string, text: string, tainted?: boolean, attachmentIds?: readonly string[]): boolean;
@@ -572,7 +572,7 @@ export function createRouter(d: RouterDeps): Router {
   /** Agent-pair chats whose last message was a send_message: who sent it, waiting for an answer. */
   const pairAsker = new Map<string, string>();
   /** `direct`: the agent sent it on purpose with send_message, not as the answer of its turn. */
-  function onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; direct?: boolean; addressable?: readonly string[] }) {
+  function onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; direct?: boolean; addressable?: readonly string[]; parentSeq?: number }) {
     const kind = d.delivery.kind(conversationId);
     if (!kind || m.senderRole === "system" || d.control?.paused()) return;
     if (m.senderRole === "agent") {
@@ -596,6 +596,16 @@ export function createRouter(d: RouterDeps): Router {
     }
     const t = wakeTargets({ senderId: m.senderId, senderRole: m.senderRole, text: m.text }, members);
     let woken = [...t.woken], asked = new Set(t.asked);
+    // A person's reply in a room thread wakes only the people involved: the root's author, anyone who already replied, anyone the
+    // root addressed, and whoever the reply names. Nobody else (not the whole room); they catch up on their next turn.
+    if (kind === "room" && m.parentSeq !== undefined && m.senderRole !== "agent") {
+      const th = d.delivery.threadSenders?.(conversationId, m.parentSeq) ?? [];
+      const involved = new Set<string>(t.asked);
+      for (const x of th) involved.add(x.senderId);
+      const root = th[0];
+      if (root) for (const id of addressing(root.text, root.senderRole === "agent" ? "agent" : "owner", members.filter((x) => x.id !== root.senderId)).asked) involved.add(id);
+      woken = members.map((x) => x.id).filter((id) => id !== m.senderId && involved.has(id));
+    }
     if (kind === "room" && m.senderRole === "agent") {
       // Reply-to-asker (Test Room bug): an agent's post in a room wakes the agent that last asked it there, @ or not. One hop only:
       // the asker is not marked as asked back, so replies without @ never chain on their own (LOOP_LIMITS backstops @ chains).
