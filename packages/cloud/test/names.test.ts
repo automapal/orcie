@@ -167,22 +167,41 @@ describe("name claims", () => {
 });
 
 describe("relay lookup", () => {
-  it("is signed by the pinned relay key; every failure is the same bare 404", () => {
+  it("is signed by the pinned relay key: a failed relay signature or clock is 401 relay_auth, an unknown name or no headers is the bare 404", () => {
     const w = world(); const i = w.enroll("o1");
     w.names.approve(rid(claim(w, i, "alice")), "o1");
     const nf = { status: 404, body: { error: "not_found" } };
+    const ra = { status: 401, body: { error: "relay_auth" } };
     expect(lookup(w, "alice").status).toBe(200);
-    expect(lookup(w, "alice", clock.s, generateKeyPairSync("ed25519").privateKey)).toEqual(nf);
-    expect(lookup(w, "alice", clock.s, i.priv)).toEqual(nf); // an instance key is not the relay's
-    expect(lookup(w, "alice", clock.s, relay.privateKey, "orcie-c1-claim\n")).toEqual(nf);
-    expect(lookup(w, "alice", clock.s - 31)).toEqual(nf);
-    expect(lookup(w, "alice", clock.s + 31)).toEqual(nf);
-    expect(lookup(w, "nobody")).toEqual(nf);
+    expect(lookup(w, "alice", clock.s, generateKeyPairSync("ed25519").privateKey)).toEqual(ra);
+    expect(lookup(w, "alice", clock.s, i.priv)).toEqual(ra); // an instance key is not the relay's
+    expect(lookup(w, "alice", clock.s, relay.privateKey, "orcie-c1-claim\n")).toEqual(ra);
+    expect(lookup(w, "alice", clock.s - 31)).toEqual(ra);
+    expect(lookup(w, "alice", clock.s + 31)).toEqual(ra);
+    expect(lookup(w, "nobody")).toEqual(nf); // valid signature, unknown name
+    expect(lookup(w, "Bad_Name")).toEqual(nf);
     expect(w.names.lookup("alice", undefined, undefined)).toEqual(nf);
-    expect(w.names.lookup("alice", "abc", "AA")).toEqual(nf);
+    expect(w.names.lookup("alice", String(clock.s), undefined)).toEqual(nf);
+    expect(w.names.lookup("alice", "abc", "AA")).toEqual(ra);
     // a signature for one name can't be used for another
     const sig = sign(null, Buffer.from(`${SIGN_LOOKUP}alice\n${clock.s}`), relay.privateKey).toString("base64url");
-    expect(w.names.lookup("alicf", String(clock.s), sig)).toEqual(nf);
+    expect(w.names.lookup("alicf", String(clock.s), sig)).toEqual(ra);
+  });
+
+  it("refuses junk on the cheap tests first: no signature check for a stale iat, a bad format, or a wrong length", () => {
+    const w = world(); const i = w.enroll("o1");
+    w.names.approve(rid(claim(w, i, "alice")), "o1");
+    const good = sign(null, Buffer.from(`${SIGN_LOOKUP}alice\n${clock.s}`), relay.privateKey).toString("base64url");
+    const before = w.names.verifyCalls;
+    w.names.lookup("alice", String(clock.s - 400), good);
+    w.names.lookup("alice", String(clock.s + 400), good);
+    w.names.lookup("alice", "12x", good);
+    w.names.lookup("alice", String(clock.s), "AA");
+    w.names.lookup("alice", String(clock.s), "!".repeat(86));
+    w.names.lookup("Bad_Name", String(clock.s), good);
+    expect(w.names.verifyCalls).toBe(before);
+    expect(w.names.lookup("alice", String(clock.s), good).status).toBe(200);
+    expect(w.names.verifyCalls).toBe(before + 1);
   });
 
   it("is closed with no relay key configured", () => {
@@ -215,9 +234,32 @@ describe("name routes over HTTP", () => {
       expect(lr.status).toBe(200);
       expect(await lr.json()).toMatchObject({ name: "alice", instance_id: i.id });
       expect((await fetch(`${base}/api/v1/names/alice`)).status).toBe(404);
+      expect((await fetch(`${base}/api/v1/names/alice`, { headers: { "orcie-relay-iat": String(clock.s - 99), "orcie-relay-signature": sg } })).status).toBe(401);
       expect((await fetch(`${base}/api/v1/names`)).status).toBe(405);
       const big = await fetch(`${base}/api/v1/names`, { method: "POST", body: "x".repeat(5000) });
       expect(big.status).toBe(413);
+    } finally { server.close(); }
+  });
+});
+
+describe("relay rate-limit bucket", () => {
+  it("a valid relay signature uses its own bucket; a forged header still counts against the address", async () => {
+    clock.s = TEST_NOW;
+    const w = world(); const i = w.enroll("o1");
+    w.names.approve(rid(claim(w, i, "alice")), "o1");
+    const { store } = makeCloud();
+    const { server } = createCloudServer({ store, registry: w.registry, names: w.names, nowMs: () => clock.s * 1000, ratePerMinute: 60 });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const good = sign(null, Buffer.from(`${SIGN_LOOKUP}alice\n${clock.s}`), relay.privateKey).toString("base64url");
+    const hdr = (sig: string) => ({ "orcie-relay-iat": String(clock.s), "orcie-relay-signature": sig });
+    try {
+      for (let n = 0; n < 61; n++) expect((await fetch(`${base}/api/v1/names/alice`, { headers: hdr(good) })).status).toBe(200);
+      const bad = sign(null, Buffer.from("x"), relay.privateKey).toString("base64url");
+      let last = 0;
+      for (let n = 0; n < 61; n++) last = (await fetch(`${base}/api/v1/names/alice`, { headers: hdr(bad) })).status;
+      expect(last).toBe(429);
+      expect((await fetch(`${base}/api/v1/names/alice`, { headers: hdr(good) })).status).toBe(200); // relay still served
     } finally { server.close(); }
   });
 });

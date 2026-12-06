@@ -2,7 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 // The sidecar's pure rules (packages/browser/src/main.mjs, agent-browser B2): what the browser may connect to, and what the
 // agent may still do while the owner holds control. main() does not run on import.
 // @ts-expect-error plain JS module without types
@@ -138,7 +138,7 @@ describe("D69 hold in the sidecar's MCP bridge", () => {
 
 // D69: the egress proxy's hold, QA's five rules (packages/browser/src/egress.mjs).
 // @ts-expect-error plain JS module without types
-import { egressCommand, holdVerdict, holds, logLine, told, track } from "../../browser/src/egress.mjs";
+import { egressCommand, holdLine, holdVerdict, holds, logLine, told, track } from "../../browser/src/egress.mjs";
 import { EventEmitter } from "node:events";
 
 describe("D69 the egress proxy's hold", () => {
@@ -182,5 +182,22 @@ describe("D69 the egress proxy's hold", () => {
     expect(Object.keys(l).sort()).toEqual(["allowed", "from", "host", "port", "t", "why"]);
     expect(l).toMatchObject({ from: SC, host: "login.example", port: 443, allowed: false, why: "held" });
     expect(JSON.parse(logLine(SC, "a.example", 80, true))).not.toHaveProperty("why");
+  });
+  it("rule 5: every hold change is logged, held with its hosts and the sockets it cut, or open", () => {
+    holds.clear(); told.clear();
+    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      egressCommand({ cmd: "unhold", addr: SC });
+      const a = fakeSock(SC), b = fakeSock(SC); track(a); track(b);
+      egressCommand({ cmd: "hold", addr: SC, hosts: ["login.example"] });
+      egressCommand({ cmd: "unhold", addr: SC });
+      const lines = spy.mock.calls.map((c) => JSON.parse(String(c[0])));
+      expect(lines.map(({ t: _t, ...l }) => l)).toEqual([
+        { from: SC, hold: "open" },
+        { from: SC, hold: "held", hosts: ["login.example"], cut: 2 },
+        { from: SC, hold: "open" },
+      ]);
+      expect(Object.keys(JSON.parse(holdLine(SC, ["a.example"], 0))).sort()).toEqual(["cut", "from", "hold", "hosts", "t"]);
+    } finally { spy.mockRestore(); }
   });
 });
