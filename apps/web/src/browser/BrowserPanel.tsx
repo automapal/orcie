@@ -241,7 +241,7 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
         {expanded ? null : grip}
         <span className={`bp-holder${owner ? " owner" : state?.helpPending ? " help" : ""}`} data-testid="browser-holder" role="status">{holderText}</span>
         <span className="bp-page" data-testid="browser-page" title={page}>{page || (running || !twoFactorOk ? "" : "Starting…")}</span>
-        <span className={`bp-mode ${twoFactorOk ? live.kind : "off"}`} data-testid="browser-mode">{mode}</span>
+        <span className={`bp-mode mode-${twoFactorOk ? live.kind : "off"}`} data-testid="browser-mode">{mode}</span>
         <button type="button" className="bp-icon" onClick={() => setExpanded((x) => !x)} aria-pressed={expanded} aria-label={expanded ? "Shrink the browser view" : "Expand the browser view"} title={expanded ? "Shrink" : "Expand"}>
           <Icon name={expanded ? "shrink" : "expand"} /></button>
         <button type="button" className="bp-icon" data-testid="browser-close" onClick={onClose} aria-label="Close the browser view" title={`Close (${agentName} keeps its browser)`}><Icon name="close" /></button>

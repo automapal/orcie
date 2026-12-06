@@ -23,7 +23,13 @@ async function fakeHelp(page: Page, agentId: string) {
     const body = (await res.json()) as { agents: Array<{ id: string }> };
     await route.fulfill({ response: res, json: { ...body, agents: body.agents.map((a) => (a.id === agentId ? { ...a, browserStatus: "running" } : a)) } });
   });
-  await page.route(`**/api/agents/${agentId}/browser`, (route) => route.fulfill({ json: { agentId, running: true, active: true, holder: "agent", since: T0, helpPending: true, helpReason: REASON, session: 1, host: "login.example", title: "Sign in" } }));
+  // Take control is answered here too (a newer state than the request), and the view follows it, so the owner's controls can be checked on screen.
+  let held = false;
+  const view = () => (held
+    ? { agentId, running: true, active: true, holder: "owner", since: "2026-12-05T10:05:00.000Z", helpPending: false, session: 1, host: "login.example", title: "Sign in" }
+    : { agentId, running: true, active: true, holder: "agent", since: T0, helpPending: true, helpReason: REASON, session: 1, host: "login.example", title: "Sign in" });
+  await page.route(`**/api/agents/${agentId}/browser`, (route) => route.fulfill({ json: view() }));
+  await page.route(`**/api/agents/${agentId}/browser/take`, (route) => { held = true; return route.fulfill({ json: view() }); });
   await page.route(`**/api/agents/${agentId}/browser/live`, (route) => route.abort());
   await page.route(`**/api/agents/${agentId}/browser/screenshot*`, (route) => route.fulfill({ status: 404, body: "" }));
 }
@@ -80,6 +86,17 @@ test.describe("browser help request", () => {
         }
       }
       await page.getByRole("button", { name: "Shrink the browser view" }).click();
+      // The mode label is text, never squeezed into the 8 px presence dot that the page's .live class draws (commander).
+      const modeBox = (await page.getByTestId("browser-mode").boundingBox());
+      if (modeBox) expect(modeBox.width).toBeGreaterThan(20);
+      // After Take control, the hand-back note has its visible label and a full-height box like the field above it (commander).
+      await page.getByTestId("browser-take").click();
+      await expect(page.getByTestId("browser-holder")).toHaveText("You have control");
+      const noteBox = (await page.getByTestId("browser-release-note").boundingBox())!;
+      const typeBox = (await page.getByTestId("browser-type-text").boundingBox())!;
+      expect(noteBox.height).toBeGreaterThanOrEqual(typeBox.height - 1);
+      await expect(page.getByTestId("browser-release-note-label")).toContainText(`Note for ${asker.name} (optional)`);
+      await page.screenshot({ path: test.info().outputPath(`owner-${width}.png`) });
       await expect(page.getByTestId("browser-help-notice")).toHaveCount(0);
       await page.screenshot({ path: test.info().outputPath(`help-open-${width}.png`) });
     });

@@ -872,7 +872,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .bp-holder.help { background: color-mix(in srgb, var(--warn) 25%, var(--bg)); }
 .bp-page { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .bp-mode { flex: 0 0 auto; font-size: 12px; color: var(--muted); }
-.bp-mode.live::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: var(--bad); vertical-align: 1px; }
+.bp-mode.mode-live::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: var(--bad); vertical-align: 1px; }
 .bp-icon { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 6px; background: none; color: inherit; cursor: pointer; }
 .bp-icon:hover { background: color-mix(in srgb, var(--fg) 8%, var(--bg)); }
 .bp-screen { position: relative; background: #111; aspect-ratio: 16 / 10; width: min(100%, calc(42vh * 1.6)); margin: 0 auto; display: flex; align-items: center; justify-content: center; }
@@ -896,7 +896,8 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 /* A visible label above the hand-back note, so it stays readable while the owner types (commander, 390). */
 .bp-field { display: flex; flex-direction: column; gap: 4px; flex: 1 1 200px; min-width: 0; font-size: 12px; color: var(--muted); }
 .browser-panel.pip .bp-field { flex-basis: 100%; }
-.bp-row .bp-field input[type=text] { flex: 0 0 auto; width: 100%; color: var(--fg); }
+/* As specific as the floating view's "flex-basis: 100%" rule, which in this column would squash the note to one text line. */
+.browser-panel .bp-row .bp-field input[type=text] { flex: none; width: 100%; color: var(--fg); }
 /* The status may shrink and wrap in every view, so Expand and Close always stay on the first line. */
 .bp-head .bp-holder { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
 .bp-row button, .bp-confirm button { height: 32px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
