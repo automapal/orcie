@@ -22,7 +22,7 @@ beforeEach(() => {
 });
 afterEach(() => { vault.close(); audit.close(); rmSync(dir, { recursive: true, force: true }); rmSync(keyDir, { recursive: true, force: true }); });
 const on = () => createVaultTools({ enabled: true, vault: () => vault, audit, clock });
-const add = (service: string, secret = SECRET, grant: string[] = ["ada"]) => { const e = vault.create({ service, account: "acc", secret }); if (grant.length) vault.setGrants(e.id, grant); return e; };
+const add = (service: string, secret = SECRET, grant: string[] = ["ada"]) => { const e = vault.create({ service, account: "acc", secret, url: "https://site.example/login" }); if (grant.length) vault.setGrants(e.id, grant); return e; };
 const get = (service: string, c = ctx()) => JSON.parse(on().call(c, "vault_get", { service }));
 const refusedGet = (service: unknown, c = ctx()) => { try { on().call(c, "vault_get", { service }); } catch (e) { return (e as Error).message; } return "allowed"; };
 const rows = () => audit.recent(100).filter((a) => a.kind.startsWith("vault."));
@@ -52,7 +52,7 @@ describe("vault tools while VAULT_ENABLED is off", () => {
 describe("vault tools with the vault on (unit, enabled: true)", () => {
   it("vault_get returns a granted entry with its secret; the audit row names the entry, never the value", () => {
     const e = add("GitHub");
-    expect(get("github")).toEqual({ service: "GitHub", account: "acc", secret: SECRET });
+    expect(get("github")).toEqual({ service: "GitHub", account: "acc", secret: SECRET, url: "https://site.example/login" });
     expect(rows().at(0)).toMatchObject({ kind: "vault.get", agentId: "ada", detail: `${e.id} GitHub` });
     expect(JSON.stringify(audit.recent(100))).not.toContain(SECRET);
   });
@@ -73,7 +73,7 @@ describe("vault tools with the vault on (unit, enabled: true)", () => {
   it("vault_list lists only the caller's grants, without secrets", () => {
     add("a-svc"); add("b-svc", SECRET, ["bob"]);
     const out = on().call(ctx(), "vault_list", {});
-    expect(JSON.parse(out)).toEqual({ entries: [{ service: "a-svc", account: "acc" }] });
+    expect(JSON.parse(out)).toEqual({ entries: [{ service: "a-svc", account: "acc", url: "https://site.example/login" }] });
     expect(out).not.toContain(SECRET);
     expect(() => on().call(ctx(), "vault_list", { x: 1 })).toThrow();
   });
