@@ -22,9 +22,10 @@ const NATIVE_SAFE: ReadonlySet<string> = new Set(["Read", "Glob", "Grep", "LS", 
  * (request bodies), browser_console_messages (a page can log it), browser_file_upload, browser_drag, browser_drop, and
  * browser_tabs (the agent service passes no arguments for a step without a URL, so a new tab can't be told from a list), and
  * browser_navigate_back until D69's proxy hold is in (QA: going back can reload a page on another host from earlier). A step
- * that names a URL is held to the entry's host. The page's own loads are the proxy hold's (D69).
+ * that names a URL is held to the entry's host. The page's own loads are the proxy hold's (D69). The browser sidecar's MCP bridge
+ * enforces the same list itself while held (packages/browser/src/hold.mjs SAFE_AFTER_GET; a test keeps the two equal).
  */
-const BROWSER_SAFE_AFTER_GET: ReadonlySet<string> = new Set(["click", "type", "fill_form", "press_key", "select_option", "hover", "wait_for",
+export const BROWSER_SAFE_AFTER_GET: ReadonlySet<string> = new Set(["click", "type", "fill_form", "press_key", "select_option", "hover", "wait_for",
   "handle_dialog", "snapshot", "take_screenshot"]);
 /** Platform tools refused after a get. Every other platform tool is allowed (they never write outside the platform). */
 // share_file (D63): a file is not redacted the way a message is, so after vault_get it is refused outright (its secret check also applies).
@@ -59,11 +60,14 @@ export interface VaultEgress {
   heldBy(turnKey: string): boolean;
   /** Whether any in-flight turn of the agent holds a secret. */
   holding(agentId: string): boolean;
+  /** The held entries' hosts for the agent, each once (empty: no hold). The browser sidecar's own hold (D69) uses them. */
+  hosts(agentId: string): string[];
   /** The decision for one call of `tool` with `input`, for this agent now. */
   decide(agentId: string, tool: string, input: unknown): Decision;
 }
 
-export function createVaultEgress(): VaultEgress {
+/** `onClear`: the agent's last holding turn ended (its browser sidecar's hold is lifted then, D69). */
+export function createVaultEgress(o: { onClear?: (agentId: string) => void } = {}): VaultEgress {
   const byAgent = new Map<string, Map<string, Held[]>>();
   const turnsHolding = new Set<string>();
   const all = (agentId: string): Held[] => [...(byAgent.get(agentId)?.values() ?? [])].flat();
@@ -77,11 +81,14 @@ export function createVaultEgress(): VaultEgress {
     end(agentId, turnKey) {
       const m = byAgent.get(agentId);
       m?.delete(turnKey);
-      if (m && m.size === 0) byAgent.delete(agentId);
+      const cleared = m !== undefined && m.size === 0;
+      if (cleared) byAgent.delete(agentId);
       turnsHolding.delete(turnKey);
+      if (cleared) o.onClear?.(agentId);
     },
     heldBy: (turnKey) => turnsHolding.has(turnKey),
     holding: (agentId) => all(agentId).length > 0,
+    hosts: (agentId) => [...new Set(all(agentId).map((h) => h.host).filter((h): h is string => h !== undefined))],
     decide(agentId, tool, input) {
       const held = all(agentId);
       if (held.length === 0) return { allow: true };
