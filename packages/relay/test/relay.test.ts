@@ -38,7 +38,7 @@ async function setup(cfg?: Partial<CapConfig>) {
   const inst = createServer((req, res) => {
     seen.push(req);
     const session = req.headers.cookie === "s=1";
-    const head: Record<string, string> = { "content-type": "text/plain", "x-host": String(req.headers.host), "x-got-auth": String(req.headers["orcie-auth"] ?? "") };
+    const head: Record<string, string> = { "content-type": "text/plain", "x-host": String(req.headers.host), "x-got-auth": String(req.headers["orcie-auth"] ?? ""), "x-ip": String(req.headers["orcie-client-ip"] ?? "") };
     if (session) head["orcie-auth"] = "session";
     if (req.url?.startsWith("/big") || req.url?.startsWith("/assets/")) { res.writeHead(200, head); res.end(Buffer.alloc(400 * 1024, 97)); return; }
     let body = "";
@@ -89,12 +89,15 @@ describe("C1 relay: the tunnel", () => {
   it("a proven tunnel carries requests; the instance sees its public Host; bodies go both ways; orcie-auth is stripped both ways", async () => {
     await up("ann");
     expect(c.states.map((s) => s.kind)).toContain("ready");
-    const r = await get(`ann.${DOMAIN}`, "/x?y=1", { method: "POST", body: "hello", headers: { "orcie-auth": "session", cookie: "s=1" } });
+    await until(() => c.notices.some((n) => n["kind"] === "traffic"));
+    expect(c.notices.find((n) => n["kind"] === "traffic")).toMatchObject({ usedBytes: 0, shareBytes: 300e6, globalCapBytes: 900e6 });
+    const r = await get(`ann.${DOMAIN}`, "/x?y=1", { method: "POST", body: "hello", headers: { "orcie-auth": "session", cookie: "s=1", "orcie-client-ip": "6.6.6.6" } });
     expect(r.status).toBe(200);
     expect(r.body).toBe("POST /x?y=1 hello");
     expect(r.headers["x-host"]).toBe(`ann.${DOMAIN}`);
     expect(r.headers["x-got-auth"]).toBe(""); // a visitor can't send the mark to the instance
     expect(r.headers["orcie-auth"]).toBeUndefined(); // nor see it
+    expect(r.headers["x-ip"]).toBe("127.0.0.1"); // the address the relay saw, never one the visitor sent
   });
   it("refuses a tunnel signed with another key, or for another instance id, or for a name the cloud doesn't know", async () => {
     claim("ann");

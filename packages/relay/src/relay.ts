@@ -29,7 +29,7 @@ export interface RelayOptions {
 }
 
 /** Hop-by-hop headers (RFC 9110 7.6.1) and the relay's own: never passed on either way. */
-const HOP = new Set(["connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade", "orcie-auth"]);
+const HOP = new Set(["connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade", "orcie-auth", "orcie-client-ip"]);
 const pass = (h: IncomingHttpHeaders | Record<string, unknown>): Record<string, string | string[]> => {
   const out: Record<string, string | string[]> = {};
   for (const [k, v] of Object.entries(h)) {
@@ -108,7 +108,8 @@ export function createRelay(o: RelayOptions): Relay {
     const path = req.url ?? "/";
     const s: HttpStream = { kind: "http", res, ip: req.socket.remoteAddress ?? "", path, reqBytes: 0, sent: 0, limit: Infinity };
     const id = t.open(s);
-    t.send(FRAME.REQUEST, id, { method: req.method, path, headers: pass(req.headers) });
+    // The visitor's address goes in the frame, never as a header the visitor could have set (pass() drops orcie-client-ip).
+    t.send(FRAME.REQUEST, id, { method: req.method, path, headers: pass(req.headers), ip: s.ip });
     req.on("data", (c: Buffer) => { s.reqBytes += c.length; t.data(id, c); });
     req.on("end", () => t.send(FRAME.END, id));
     res.on("close", () => { if (t.streams.delete(id) && !res.writableFinished) t.send(FRAME.RESET, id); });
@@ -155,8 +156,8 @@ export function createRelay(o: RelayOptions): Relay {
     const id = t.open(s);
     // The whole request goes down as it came (an upgrade needs its Connection and Upgrade headers), minus the relay's own mark.
     const headers: Record<string, string | string[]> = {};
-    for (const [k, v] of Object.entries(req.headers)) if (k !== "orcie-auth" && v !== undefined) headers[k] = v as string | string[];
-    t.send(FRAME.UPGRADE, id, { method: req.method, path: req.url ?? "/", headers });
+    for (const [k, v] of Object.entries(req.headers)) if (k !== "orcie-auth" && k !== "orcie-client-ip" && v !== undefined) headers[k] = v as string | string[];
+    t.send(FRAME.UPGRADE, id, { method: req.method, path: req.url ?? "/", headers, ip: req.socket.remoteAddress ?? "" });
     if (head.length) t.data(id, head);
     sock.on("data", (c: Buffer) => { o.cap.add(t.name, c.length, true); t.data(id, c); });
     sock.on("close", () => { if (t.streams.delete(id)) t.send(FRAME.RESET, id); });
@@ -228,6 +229,7 @@ export function createRelay(o: RelayOptions): Relay {
       tunnels.set(name, t);
       log({ ev: "tunnel_up", name });
       t.send(FRAME.READY, 0, { name });
+      t.send(FRAME.NOTICE, 0, { kind: "traffic", ...o.cap.view(name) });
       return;
     }
     if (!t.ready) return;
@@ -254,6 +256,7 @@ export function createRelay(o: RelayOptions): Relay {
   const recheck = setInterval(() => {
     for (const [name, t] of [...tunnels]) void o.lookups.get(name).then((l) => {
       if (tunnels.get(name) !== t) return;
+      t.send(FRAME.NOTICE, 0, { kind: "traffic", ...o.cap.view(name) });
       if (l.kind === "unknown" || (l.kind === "ok" && (l.rec.instanceId !== t.instanceId || rawOf(l.rec.publicKey) !== t.key))) closeTunnel(name, "name_changed");
     });
   }, o.recheckMs ?? 60_000);

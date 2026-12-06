@@ -3,7 +3,7 @@
 // so the listener's own checks (Host, __Host- cookies, 2FA, member approval) decide who gets in. Nothing listens on a public port.
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { connect, type Socket } from "node:net";
+import { connect, isIP, type Socket } from "node:net";
 import type { KeyObject } from "node:crypto";
 import type { Duplex } from "node:stream";
 import { DATA_CHUNK, Decoder, encode, FRAME, json, type Frame } from "./frames.js";
@@ -41,6 +41,11 @@ const rawHead = (method: string, path: string, headers: Record<string, unknown>,
 };
 const safePath = (p: unknown): string | undefined => (typeof p === "string" && p.startsWith("/") && !/[\s\r\n]/.test(p) && p.length <= 8192 ? p : undefined);
 const METHOD = /^[A-Z]{3,10}$/;
+/** The visitor's address as the relay saw it (IPv4-mapped IPv6 shown as IPv4), for the instance's per-client limits. */
+const clientIp = (v: unknown): string | undefined => {
+  if (typeof v !== "string" || isIP(v) === 0) return undefined;
+  return v.startsWith("::ffff:") && isIP(v.slice(7)) === 4 ? v.slice(7) : v;
+};
 
 /** One tunnel connection. Resolves when it closes (with why); the caller reconnects with a backoff. */
 export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>; close(): void } {
@@ -67,7 +72,10 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
     const path = safePath(h?.["path"]);
     const method = String(h?.["method"] ?? "");
     if (!path || !METHOD.test(method)) return send(FRAME.RESET, id);
-    const headers = { ...(h?.["headers"] as Record<string, string | string[]> | undefined ?? {}), host: o.publicHost };
+    const headers: Record<string, string | string[]> = { ...(h?.["headers"] as Record<string, string | string[]> | undefined ?? {}), host: o.publicHost };
+    delete headers["orcie-client-ip"];
+    const ip = clientIp(h?.["ip"]);
+    if (ip) headers["orcie-client-ip"] = ip;
     const req = httpRequest({ host: o.target.host, port: o.target.port, method, path, headers, setHost: false }, (res) => {
       const s = streams.get(id);
       if (!s) { res.destroy(); return; }
@@ -87,7 +95,11 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
     if (!path || !METHOD.test(method)) return send(FRAME.RESET, id);
     const sock = connect(o.target.port, o.target.host);
     streams.set(id, { sock });
-    sock.write(rawHead(method, path, (h?.["headers"] ?? {}) as Record<string, unknown>, o.publicHost));
+    const up: Record<string, unknown> = { ...(h?.["headers"] ?? {}) as Record<string, unknown> };
+    delete up["orcie-client-ip"];
+    const ip = clientIp(h?.["ip"]);
+    if (ip) up["orcie-client-ip"] = ip;
+    sock.write(rawHead(method, path, up, o.publicHost));
     sock.on("data", (c: Buffer) => data(id, c));
     sock.on("end", () => { if (streams.delete(id)) send(FRAME.END, id); });
     sock.on("error", () => { if (streams.delete(id)) send(FRAME.RESET, id); });
