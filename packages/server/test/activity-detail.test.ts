@@ -74,6 +74,52 @@ describe("tool-call detail (D77)", () => {
     expect(d.output).toBe("saved");
     expect(d.outputBytes).toBe(5);
   });
+  it("a vault value in another tool's output is redacted before it is stored, even where it straddles the 16 KB cut (QA)", async () => {
+    // The agent's notes hold the secret (written before the vault entry existed, say), and recall hands them back: the agent gets
+    // the raw text, the stored detail must not. Ten notes of about 2 KB make the output longer than the cut.
+    const pad = (i: number) => `kwq${i} ${"p".repeat(1990)}`;
+    const notesFor = (agentId: string, ns: string[]) => { for (const t of ns) expect(memory.remember(agentId, t, clock.now())).toBe(true); };
+    const a = setup();
+    // Run 1, no secret: find where the cut falls in the exact output the agent gets.
+    const plain = Array.from({ length: 10 }, (_, i) => pad(i));
+    notesFor(a.id, plain);
+    await turn(a.dmId, [{ name: "recall", args: { query: "kwq", limit: 20 } }]);
+    const out1 = String(fake.turns.at(-1)!.toolResults[0]!.out);
+    expect(Buffer.byteLength(out1)).toBeGreaterThan(ACTIVITY_DETAIL_MAX_BYTES + 100);
+    const at = ACTIVITY_DETAIL_MAX_BYTES - 6; // the secret starts 6 bytes before the cut and ends after it (ASCII: bytes = characters)
+    const i = plain.findIndex((t) => { const s0 = out1.indexOf(t); return s0 !== -1 && s0 <= at && at + CANARY.length <= s0 + t.length; });
+    expect(i).toBeGreaterThanOrEqual(0);
+    const off = at - out1.indexOf(plain[i]!);
+    // Run 2, a fresh agent with the same notes except the secret written over the padding at that spot (same lengths, same layout).
+    const b = store.createAgent({ name: "Eve", providerId: "fake", model: "m" });
+    const e = vault.list().find((x) => x.service === "svc")!;
+    vault.setGrants(e.id, [a.id, b.id]);
+    const secretNotes = plain.map((t, j) => (j === i ? t.slice(0, off) + CANARY + t.slice(off + CANARY.length) : t));
+    notesFor(b.id, secretNotes);
+    const before = activity.page({ limit: 500 }).length;
+    fake.script([{ text: "ok", tools: [{ name: "recall", args: { query: "kwq", limit: 20 } }] }]);
+    store.append({ conversationId: b.dmId, senderId: "owner", senderName: "Owner", senderRole: "owner", text: "go" });
+    router.onMessage(b.dmId, { senderId: "owner", senderRole: "owner", text: "go" });
+    await router.idle();
+    const out2 = String(fake.turns.at(-1)!.toolResults[0]!.out);
+    expect(Buffer.from(out2).indexOf(CANARY)).toBe(at); // the agent got it raw, across the cut
+    const row = activity.page({ limit: 500 }).find((r) => r.agentId === b.id && r.tool === "recall")!;
+    expect(activity.page({ limit: 500 }).length).toBe(before + 1);
+    const d = detail(row.id);
+    expect(d.outputTruncated).toBe(true);
+    for (const part of [d.input ?? "", d.output ?? ""]) {
+      expect(part).not.toContain(CANARY);
+      expect(part).not.toContain(CANARY.slice(0, 6)); // not even the part before the cut
+    }
+    expect(d.output).toContain("[password:svc]".slice(0, 4));
+    // The stored row itself (the notes in the same file hold the secret on purpose, so the file as a whole can't be checked here).
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(join(dir, "orcie.db"));
+    const stored = JSON.stringify(db.prepare("SELECT * FROM activity_detail").all());
+    db.close();
+    expect(stored).toContain("[pas");
+    expect(stored).not.toContain(CANARY.slice(0, 6));
+  });
   it("caps input and output at 16 KB of UTF-8, says so, and keeps the full size", async () => {
     const a = setup();
     const big = "é".repeat(12_000); // 24,000 bytes
@@ -184,6 +230,11 @@ describe("tool-call detail (D77)", () => {
   it("scrubTokens leaves ordinary text alone", () => {
     expect(scrubTokens("deploy at 10:00, ticket 1234, sha abc123")).toBe("deploy at 10:00, ticket 1234, sha abc123");
     expect(scrubTokens("Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345")).toBe("Authorization: Bearer [token]");
+    // Tokens are exactly 48 or 64 hex characters; a git commit hash (40) and other lengths stay readable.
+    const commit = "0123456789abcdef0123456789abcdef01234567";
+    expect(scrubTokens(`merged ${commit}`)).toBe(`merged ${commit}`);
+    expect(scrubTokens(`t ${"a".repeat(48)} u ${"B".repeat(64)}`)).toBe("t [token:hex] u [token:hex]");
+    expect(scrubTokens("a".repeat(56))).toBe("a".repeat(56));
     expect(scrubTokens("-----BEGIN RSA PRIVATE KEY-----\nMIIB\n-----END RSA PRIVATE KEY-----")).toBe("[private key]");
   });
 });

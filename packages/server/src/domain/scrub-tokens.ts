@@ -12,8 +12,9 @@ const PATTERNS: ReadonlyArray<[RegExp, string]> = [
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, "[token:jwt]"],
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, "[private key]"],
   [/\b(Bearer|Basic|token)\s+[A-Za-z0-9._~+/=-]{16,}/gi, "$1 [token]"],
-  // Platform agent and hook tokens are 48 or 64 hex characters; any long hex run is treated as one.
-  [/\b[0-9a-f]{40,}\b/gi, "[token:hex]"],
+  // Platform agent and hook tokens are exactly 48 or 64 hex characters. Only those lengths: a 40-character git commit hash
+  // (and anything else of another length) stays readable (QA).
+  [/\b(?:[0-9a-f]{64}|[0-9a-f]{48})\b/gi, "[token:hex]"],
 ];
 
 export function scrubTokens(text: string): string {
