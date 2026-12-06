@@ -2371,6 +2371,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       for (const s of streams) s.end();
       server.closeAllConnections();
       await new Promise<void>((ok) => server.close(() => ok()));
+      // Turns still running finish (or give up) before their stores close: up to 2 s, then the stores close anyway.
+      let waited: NodeJS.Timeout | undefined;
+      await Promise.race([router.idle(), new Promise<void>((ok) => { waited = setTimeout(ok, 2000); })]);
+      clearTimeout(waited);
       store.close();
       sessionStore.close();
       sessions.close();
