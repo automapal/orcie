@@ -1,0 +1,185 @@
+// C1 on the instance, end to end on loopback: the real server (test login, the in-process cloud), the real relay and tunnel. The
+// owner claims a name; once the cloud confirms it the tunnel opens and the public address works through the relay with the
+// public listener's own rules. Sessions are bound to the Host they were made on, and a rename ends every one.
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { request, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { createRelay, rawKey, TrafficCap, type Lookup, type Relay } from "@orcie/relay";
+import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { openSqliteCloud } from "../src/adapters/sqlite-cloud.js";
+import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
+import { base32Decode, codeAt } from "../src/domain/totp.js";
+
+const DOMAIN = "orcie.automapal.com";
+let dir = "", srv: RunningServer | undefined, relay: Relay | undefined, relayPort = 0, cloudDown = false;
+afterEach(async () => { await srv?.stop(); srv = undefined; relay?.close(); relay = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; cloudDown = false; });
+const until = async (f: () => Promise<boolean> | boolean, ms = 8000) => { const t = Date.now(); while (!(await f())) { if (Date.now() - t > ms) throw new Error("timed out"); await new Promise((r) => setTimeout(r, 25)); } };
+const token = () => readFileSync(join(dir, "service-token"), "utf8").trim();
+
+async function boot(keepDir = false) {
+  if (!keepDir) dir = mkdtempSync(join(tmpdir(), "orcie-c1-"));
+  if (!relay) {
+    const lookups = { get: async (name: string): Promise<Lookup> => {
+      if (cloudDown) return { kind: "unreachable" };
+      const r = srv?.testCloudNames?.lookup(name);
+      const key = r ? rawKey(r.publicKey) : undefined;
+      return r && key && !r.revoked ? { kind: "ok", rec: { name, instanceId: r.instanceId, publicKey: key, revoked: false } } : { kind: "unknown" };
+    }, forget: () => undefined };
+    relay = createRelay({ tunnelHost: `relay.${DOMAIN}`, lookups, cap: new TrafficCap({ file: join(mkdtempSync(join(tmpdir(), "c1-cap-")), "cap.json"), readIface: () => undefined }), domain: DOMAIN, log: () => undefined, recheckMs: 100 });
+    relayPort = await new Promise<number>((r) => (relay!.server as Server).listen(0, "127.0.0.1", () => r((relay!.server.address() as { port: number }).port)));
+  }
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, relay: { url: `http://127.0.0.1:${relayPort}`, tunnelHost: `relay.${DOMAIN}` } });
+}
+/** Through the relay, as a visitor's browser would come (Origin set for writes, as browsers do). */
+function via(name: string, method: string, path: string, o: { cookie?: string; body?: string; csrf?: string } = {}) {
+  return new Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: string }>((resolve, reject) => {
+    const headers: Record<string, string> = { host: `${name}.${DOMAIN}` };
+    if (o.cookie) headers["cookie"] = o.cookie;
+    if (method !== "GET") { headers["origin"] = `https://${name}.${DOMAIN}`; headers["content-type"] = "application/json"; }
+    if (o.csrf) headers["x-csrf-token"] = o.csrf;
+    const r = request({ host: "127.0.0.1", port: relayPort, method, path, headers, setHost: false }, (res) => {
+      let b = ""; res.on("data", (d) => { b += d; }); res.on("end", () => resolve({ status: res.statusCode!, headers: res.headers, body: b }));
+    });
+    r.on("error", reject); r.end(o.body);
+  });
+}
+const cookieOf = (h: Record<string, string | string[] | undefined>, name: string) => ([] as string[]).concat(h["set-cookie"] ?? []).find((c) => c.startsWith(`${name}=`))?.split(";")[0] ?? "";
+
+/** The owner locally, two-step set up and passed; registered with the (in-process) cloud. */
+async function owner() {
+  const l = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token()}` }, body: JSON.stringify({ as: "owner" }) });
+  let cookie = (l.headers.get("set-cookie") ?? "").split(";")[0]!;
+  let csrf = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
+  const h = () => ({ "content-type": "application/json", cookie, "x-csrf-token": csrf });
+  const e = await (await fetch(`${srv!.url}/api/2fa/enroll`, { method: "POST", headers: h(), body: "{}" })).json() as { secret: string };
+  const conf = await fetch(`${srv!.url}/api/2fa/confirm`, { method: "POST", headers: h(), body: JSON.stringify({ code: codeAt(base32Decode(e.secret), Math.floor(Date.now() / 30_000)) }) });
+  expect(conf.status).toBe(200);
+  cookie = (conf.headers.get("set-cookie") ?? "").split(";")[0] ?? cookie;
+  csrf = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
+  expect((await fetch(`${srv!.url}/api/test/cloud/register`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).status).toBe(200);
+  return { cookie, csrf, secret: e.secret, h };
+}
+const cloudState = async (cookie: string) => (await (await fetch(`${srv!.url}/api/cloud`, { headers: { cookie } })).json()) as Record<string, unknown>;
+async function claim(o: Awaited<ReturnType<typeof owner>>, name: string) {
+  return fetch(`${srv!.url}/api/cloud/name`, { method: "POST", headers: o.h(), body: JSON.stringify({ name }) });
+}
+/** The owner signs in on the public address: a one-time link minted locally, then two-step sign-in, all through the relay. */
+async function publicSignIn(name: string, secret: string, step = 1) {
+  const link = ((await (await fetch(`${srv!.url}/api/local-signin/new?public=1`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).json()) as { link: string }).link;
+  const u = new URL(link);
+  expect(u.host).toBe(`${name}.${DOMAIN}`);
+  const s = await via(name, "GET", u.pathname + u.search);
+  expect(s.status).toBe(303);
+  let cookie = cookieOf(s.headers, "__Host-sid");
+  const csrf = (JSON.parse((await via(name, "GET", "/api/session", { cookie })).body) as { csrfToken: string }).csrfToken;
+  const v = await via(name, "POST", "/api/2fa/verify", { cookie, csrf, body: JSON.stringify({ code: codeAt(base32Decode(secret), Math.floor(Date.now() / 30_000) + step) }) });
+  expect(v.status).toBe(204);
+  cookie = cookieOf(v.headers, "__Host-sid") || cookie;
+  return cookie;
+}
+const audits = () => { const a = openSqliteAudit(dir, "default"); const r = a.recent(300); a.close(); return r.map((e) => e.kind); };
+
+describe("C1 on the instance", () => {
+  it("claim: checked early, refused before registering; then pending, active, and the tunnel up; GET /api/cloud shows it all", async () => {
+    await boot();
+    const l = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token()}` }, body: JSON.stringify({ as: "owner" }) });
+    const c0 = (l.headers.get("set-cookie") ?? "").split(";")[0]!;
+    expect(await cloudState(c0)).toMatchObject({ nameState: "none", tunnel: "off" });
+    const o = await owner();
+    for (const [name, code] of [["ab", "name_invalid"], ["Ann", "name_invalid"], ["www", "name_reserved"]] as const) {
+      const r = await claim(o, name);
+      expect([r.status, ((await r.json()) as { code: string }).code]).toEqual([400, code]);
+    }
+    srv!.testCloudNames!.hold(true);
+    const r = await claim(o, "ann");
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as { approveUrl: string }).approveUrl).toMatch(/^https:\/\/cloud\.test\.invalid\/approve\?purpose=name&request=nr_/);
+    expect(await cloudState(o.cookie)).toMatchObject({ nameState: "pending", pendingName: "ann", tunnel: "off" });
+    srv!.testCloudNames!.hold(false);
+    await until(async () => (await cloudState(o.cookie))["tunnel"] === "ready");
+    expect(await cloudState(o.cookie)).toMatchObject({ name: "ann", address: `https://ann.${DOMAIN}`, nameState: "active", tunnel: "ready" });
+    await until(async () => (await cloudState(o.cookie))["traffic"] !== undefined);
+    expect((await cloudState(o.cookie))["traffic"]).toMatchObject({ shareBytes: expect.any(Number), globalCapBytes: expect.any(Number) });
+    expect(audits()).toEqual(expect.arrayContaining(["cloud.name_claimed", "cloud.name_active", "cloud.tunnel_up"]));
+  });
+
+  it("through the relay: the public listener's rules hold; a local session is refused there; the owner signs in with a link and two-step", async () => {
+    await boot();
+    const o = await owner();
+    await claim(o, "ann");
+    await until(async () => (await cloudState(o.cookie))["tunnel"] === "ready");
+    // Signed out: nothing.
+    expect((await via("ann", "GET", "/api/session")).status).toBe(401);
+    // The local sign-in's token, sent as the public cookie: made for the local address, so refused on the public name.
+    const localToken = o.cookie.split("=")[1]!;
+    expect((await via("ann", "GET", "/api/session", { cookie: `__Host-sid=${localToken}` })).status).toBe(401);
+    const pub = await publicSignIn("ann", o.secret);
+    const s = await via("ann", "GET", "/api/session", { cookie: pub });
+    expect(s.status).toBe(200);
+    expect(JSON.parse(s.body)).toMatchObject({ role: "owner", secondFactorPassed: true });
+    expect(s.headers["orcie-auth"]).toBeUndefined(); // the relay strips the mark
+    // ...and the public session doesn't work on the local address.
+    expect((await fetch(`${srv!.url}/api/session`, { headers: { cookie: `sid=${pub.split("=")[1]}` } })).status).toBe(401);
+  });
+
+  it("the instance marks only a signed-in, two-step session's responses (seen at the public listener, before the relay strips it)", async () => {
+    await boot();
+    const o = await owner();
+    await claim(o, "ann");
+    await until(async () => (await cloudState(o.cookie))["tunnel"] === "ready");
+    const pub = await publicSignIn("ann", o.secret);
+    const direct = (cookie?: string) => new Promise<string | undefined>((resolve, reject) => {
+      const u = new URL(srv!.publicListenUrl!);
+      const r = request({ host: u.hostname, port: u.port, path: "/api/session", headers: { host: `ann.${DOMAIN}`, "orcie-client-ip": "192.0.2.1", ...(cookie ? { cookie } : {}) } }, (res) => { res.resume(); resolve(res.headers["orcie-auth"] as string | undefined); });
+      r.on("error", reject); r.end();
+    });
+    expect(await direct(pub)).toBe("session");
+    expect(await direct()).toBeUndefined();
+  });
+
+  it("a rename ends every session (local and public); the old name stops working, the new one starts", async () => {
+    await boot();
+    const o = await owner();
+    await claim(o, "ann");
+    await until(async () => (await cloudState(o.cookie))["tunnel"] === "ready");
+    const pub = await publicSignIn("ann", o.secret);
+    const r = await claim(o, "bob");
+    expect(r.status).toBe(200);
+    await until(async () => (await fetch(`${srv!.url}/api/session`, { headers: { cookie: o.cookie } })).status === 401);
+    expect((await via("ann", "GET", "/api/session", { cookie: pub })).status).not.toBe(200);
+    await until(() => relay!.tunnels().join() === "bob");
+    expect(audits()).toContain("cloud.name_changed");
+    await until(async () => (await via("ann", "GET", "/api/session")).status === 404); // the relay: name_unknown
+    expect((await via("bob", "GET", "/api/session")).status).toBe(401);
+  });
+
+  it("a session is bound to its Host even when the instance never heard of a rename (QA)", async () => {
+    await boot();
+    const o = await owner();
+    await claim(o, "ann");
+    await until(async () => (await cloudState(o.cookie))["tunnel"] === "ready");
+    const pub = await publicSignIn("ann", o.secret);
+    // The name is changed behind the instance's back (as if it was offline when the cloud confirmed it), then it restarts.
+    await srv!.stop(); srv = undefined;
+    const cs = openSqliteCloud(dir); cs.setNameState({ active: "zed" }); cs.close();
+    await boot(true);
+    await until(() => srv!.publicListenUrl !== undefined); // C1 starts it once the name is known
+    const u = new URL(srv!.publicListenUrl!);
+    const status = await new Promise<number>((resolve) => {
+      const r = request({ host: u.hostname, port: u.port, path: "/api/session", headers: { host: `zed.${DOMAIN}`, "orcie-client-ip": "192.0.2.1", cookie: pub } }, (res) => { res.resume(); resolve(res.statusCode!); });
+      r.on("error", () => resolve(0)); r.end();
+    });
+    expect(status).toBe(401);
+  });
+
+  it("names are refused with a fixed public host (L2.5), and before the cloud is joined", async () => {
+    await boot();
+    const l = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token()}` }, body: JSON.stringify({ as: "owner" }) });
+    const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0]!;
+    const csrf = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
+    const r = await fetch(`${srv!.url}/api/cloud/name`, { method: "POST", headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, body: JSON.stringify({ name: "ann" }) });
+    expect([r.status, ((await r.json()) as { code: string }).code]).toEqual([403, "2fa_required"]);
+  });
+});

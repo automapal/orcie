@@ -12,7 +12,8 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
-    "@orcie/contract": "*"
+    "@orcie/contract": "*",
+    "@orcie/relay": "*"
   },
   "main": "dist/main.js"
 }
