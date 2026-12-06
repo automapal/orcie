@@ -6,6 +6,7 @@ import type { Duplex } from "node:stream";
 import { browserStateOf, createBrowserHelp, screenshotOf, thumbnailOf, thumbWidthOf } from "../../domain/browser-state.js";
 import { execFile } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { openPeerRelay } from "../peer-relay-open.js";
 import { keepAlive } from "./keep-alive.js";
 import { isHashedAsset, pickEncoding, precompressed, staticCacheControl } from "./static-files.js";
 import { createHash, createPrivateKey, randomBytes, timingSafeEqual } from "node:crypto";
@@ -52,7 +53,7 @@ import { createPeerLink, type PeerLink } from "../peer-link.js";
 import { allowedExternalHost, startExternalApi, type ExternalApi } from "./external-api.js";
 import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
 import { codeHostSudoScopeOk } from "@orcie/contract";
-import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, defaultModel, checkName, NAME_DOMAIN } from "@orcie/contract";
+import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, defaultModel, checkName, NAME_DOMAIN, PEER_RELAY_AUTH_HEADER, PEER_RELAY_PATH } from "@orcie/contract";
 
 /** C1: the owner's words for the cloud's name refusals. */
 const NAME_TEXT: Partial<Record<NameClaimRefusal, string>> = {
@@ -200,6 +201,8 @@ export interface RunningServer {
   /** The public listener's loopback address (L2.5), when public mode is on: where the tunnel points. */
   readonly publicListenUrl?: string | undefined;
   /** Test login only: the in-process cloud's C1 names (hold claims, look a name up as the relay does, revoke). */
+  /** Test login only: drive the peer link directly. */
+  readonly peersForTest?: { reconnectNow(): Promise<void>; dropSessions(): Promise<void>; openGate(): Promise<void> };
   readonly testCloudNames?: { hold(on: boolean): void; failDelete(on: boolean): void; oldCloud(on: boolean): void; lookup(name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined; revoke(name: string): void };
   readonly store: Store;
   /** Test seam: link tokens that are still pending. */
@@ -2892,6 +2895,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const pub = isPub(req);
       if (pub ? hostCount(req.rawHeaders) !== 1 || hostHeader.toLowerCase() !== publicHost : !LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, ""))) return refuseUpgrade(sock, 421);
       if (pub && !relayClient(req)) return refuseUpgrade(sock, 400);
+      // D80: a paired (or pairing) Orcie through the relay. Not a browser: no Origin check, no cookie read or set. A bad or
+      // missing orcie-peer-auth gets exactly what any unknown upgrade path gets, below.
+      if (pub && target === PEER_RELAY_PATH && peers?.relayUpgrade(req.headers.upgrade, req.headers[PEER_RELAY_AUTH_HEADER], sock, head)) return;
       const m = /^\/api\/agents\/([^/?#]+)\/browser\/live$/.exec(target);
       if (!m || !isValidId(m[1]!)) return refuseUpgrade(sock, 404);
       if (req.headers.origin !== (pub ? `https://${publicHost}` : `http://${hostHeader}`)) return refuseUpgrade(sock, 403);
@@ -3093,13 +3099,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   c1Stop = () => { c1Stopped = true; clearTimeout(c1Timer); clearTimeout(c1DelTimer); c1Reset(); };
 
   peers = createPeerLink({ identity: loadPeerIdentity(opts.dataDir), name: (opts.instanceName ?? "Orcie").slice(0, PEER_LIMITS.nameMax), store: peerStore, audit, clock,
-    ...(opts.peer ? { listen: opts.peer } : {}), uiPort, ...(opts.peerTimers === false ? { timers: false } : {}) });
+    ...(opts.peer ? { listen: opts.peer } : {}), uiPort, ...(opts.peerTimers === false ? { timers: false } : {}),
+    ...(opts.relay ? { relay: { name: () => (c1Tunnel_state === "ready" ? cloudStore.nameState().active : undefined), open: (name: string, auth: string) => openPeerRelay(opts.relay!, name, auth) } } : {}) });
   try { await syncExternal(); } catch (e) { server.closeAllConnections(); await new Promise<void>((ok) => server.close(() => ok())); throw e; }
   return {
     url: `http://${urlHost}:${addr.port}`,
     get externalUrl() { return externalUrlOf(); },
     get publicListenUrl() { return publicPortBound !== undefined ? `http://${publicServer === undefined || staticPublic ? urlHost : "127.0.0.1"}:${publicPortBound}` : undefined; },
     ...(testCloud ? { testCloudNames: testCloud.names } : {}),
+    ...(opts.testLogin ? { peersForTest: { reconnectNow: () => peers!.reconnectNow(), dropSessions: async () => peers!.dropSessions(), openGate: async () => peers!.openGateForTest() } } : {}),
     get peers() { return peers!; },
     store,
     newSignInLink: () => mintSignInLink(),

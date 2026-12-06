@@ -226,4 +226,30 @@ describe("pairing section", () => {
     expect(await screen.findByTestId("pair-code")).toHaveTextContent("SECRET");
     expect(api.createPairingCode).toHaveBeenCalledWith("kitchen");
   });
+  it("shows cloud pairings with their cloud address, and says when one is offline (D80)", async () => {
+    const list = [
+      peer({ id: "peer_a", name: "Home", state: "active", via: "tunnel", address: "relay:home-mac", connected: true }),
+      peer({ id: "peer_b", name: "Office", state: "active", via: "tunnel", address: "relay:office-pc", lastSeenAt: new Date(Date.now() - 5 * 60_000).toISOString() }),
+      peer({ id: "peer_c", name: "Never", state: "active", via: "tunnel", address: "" }),
+      peer({ id: "peer_d", name: "Lan", state: "active", via: "direct", address: "192.168.1.5:7803" }),
+    ];
+    const api = { peersAvailable: vi.fn(async () => true), peers: vi.fn(async () => ({ peers: list, codes: [] })) } as unknown as Api;
+    render(<PairingSection api={api} onSignedOut={vi.fn()} pollMs={0} />);
+    await screen.findAllByTestId("pair-row");
+    expect(screen.getAllByTestId("pair-row-status").map((s) => s.textContent)).toEqual(["Connected", "This Orcie is offline \u00b7 last seen 5 min ago", "This Orcie is offline", "Not connected yet"]);
+    expect(screen.getAllByTestId("pair-row-route").map((s) => s.textContent)).toEqual([
+      "Through the Automapal cloud (home-mac.user.orcie.automapal.com)", "Through the Automapal cloud (office-pc.user.orcie.automapal.com)", "Through the Automapal cloud", "Direct",
+    ]);
+  });
+  it("keeps relay addresses and drops anything else that is not an address", () => {
+    expect(normalizePeer({ ...peer(), via: "tunnel", address: "relay:home-mac" })!.address).toBe("relay:home-mac");
+    expect(normalizePeer({ ...peer(), via: "tunnel", address: "relay:<b>x</b>" })!.address).toBe("");
+    expect(normalizePeer({ ...peer(), via: "tunnel", address: "relay:Home" })!.address).toBe("");
+    expect(normalizePeer({ ...peer(), address: "https://evil.example" })!.address).toBe("");
+  });
+  it("words the cloud cases of refusals", () => {
+    expect(pairingErrorText(new ApiError(409, "no_listener"))).toContain("Automapal cloud");
+    expect(pairingErrorText(new ApiError(400, "bad_code"))).toContain("Automapal cloud");
+    expect(SPOILED_TEXT).not.toContain("your network");
+  });
 });

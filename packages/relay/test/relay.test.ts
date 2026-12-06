@@ -24,14 +24,14 @@ interface Ctx {
   relay: Relay; port: number; inst: Server; instPort: number; dir: string; cap: TrafficCap;
   names: Map<string, Lookup>; seen: IncomingMessage[]; states: TunnelState[]; notices: Record<string, unknown>[];
   key: { publicKey: KeyObject; privateKey: KeyObject }; closers: (() => void)[]; unreachable: boolean;
-  instBytes: number; upgradeExtra: number; newNamesLeft: number; gets: number;
+  instBytes: number; upgradeExtra: number; newNamesLeft: number; gets: number; instUpEnded: number;
 }
 let c: Ctx;
 
 async function setup(cfg?: Partial<CapConfig>) {
   const dir = mkdtempSync(join(tmpdir(), "relay-"));
   const names = new Map<string, Lookup>();
-  const ctx = { names, unreachable: false, instBytes: 0, upgradeExtra: 0, newNamesLeft: Infinity, gets: 0 } as Ctx;
+  const ctx = { names, unreachable: false, instBytes: 0, upgradeExtra: 0, newNamesLeft: Infinity, gets: 0, instUpEnded: 0 } as Ctx;
   // Every name counts as cached unless a test limits new names (newNamesLeft), as createLookups does for a visitor's address.
   const lookups: Lookups = { get: async (n) => (ctx.gets++, ctx.unreachable ? { kind: "unreachable" } : names.get(n) ?? { kind: "unknown" }), forget: () => undefined,
     cached: () => ctx.newNamesLeft === Infinity, allowNew: () => ctx.newNamesLeft-- > 0 };
@@ -60,6 +60,7 @@ async function setup(cfg?: Partial<CapConfig>) {
     if (!session) { sock.end("HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n\r\n"); return; }
     sock.write("HTTP/1.1 101 Switching Protocols\r\nupgrade: echo\r\nconnection: Upgrade\r\norcie-auth: session\r\n\r\n");
     sock.on("data", (d) => sock.write(Buffer.concat([Buffer.from("echo:"), d])));
+    sock.on("end", () => { ctx.instUpEnded++; });
   });
   const instPort = await listen(inst);
   Object.assign(ctx, { relay, port, inst, instPort, dir, cap, seen, states: [], notices: [], key: kp(), closers: [] });
@@ -376,6 +377,12 @@ describe("C1 relay: upgrades", () => {
     expect(b).toMatch(/^HTTP\/1.1 101 /);
     expect(b).not.toMatch(/orcie-auth/i);
     expect(b).toContain("echo:ping");
+  });
+  it("a visitor that ends an upgraded stream ends it at the instance too (the relay's server keeps sockets half-open)", async () => {
+    await up("ann");
+    const b = await upgrade("s=1"); // ends its side after the echo, without destroying
+    expect(b).toContain("echo:ping");
+    await until(() => c.instUpEnded === 1);
   });
   it("without a session the instance's refusal comes back and nothing is upgraded", async () => {
     await up("ann");
