@@ -1349,7 +1349,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             const r = cloud ? await cloud.exchange({ code, purpose: flow.kind, nonce: flow.nonce }) : { ok: false as const, reason: "not_registered" };
             if (!r.ok && r.reason === "cloud_unreachable") { audit.record({ kind: "google.signin_failed", detail: "cloud_unreachable" }, clock.now()); return land("/?signin=cloud_unreachable"); }
             if (!r.ok) return fail(`cloud: ${r.reason}`);
-            claims = r.value;
+            // Kept apart from a direct Google sub in the same column (QA on C0): a cloud sub is pairwise per instance.
+            claims = { ...r.value, sub: `cloud:${r.value.sub}` };
           } else {
           const client = googleClient();
           if (!client) return fail("sign-in is not configured");

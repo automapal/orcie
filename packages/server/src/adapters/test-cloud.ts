@@ -85,7 +85,7 @@ export function createInProcessCloud(nowS: () => number) {
       let sig: unknown; try { sig = (JSON.parse(String(init.body)) as { signature?: unknown }).signature; } catch { sig = undefined; }
       if (!r || typeof sig !== "string") return new Response("", { status: 400 });
       const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: r.pk }, format: "jwk" });
-      if (!verify(null, Buffer.from(r.challenge), key, Buffer.from(sig, "base64url"))) return new Response("", { status: 403 });
+      if (!verify(null, Buffer.from(`orcie-c0-register\n${r.challenge}`), key, Buffer.from(sig, "base64url"))) return new Response("", { status: 403 });
       requests.delete(m[1]!);
       return Response.json({ instance_id: "inst_test" });
     }

@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createCloudSignIn } from "../src/adapters/cloud-client.js";
+import { createCloudSignIn, SIGN_EXCHANGE, SIGN_REGISTER } from "../src/adapters/cloud-client.js";
 import { openSqliteCloud } from "../src/adapters/sqlite-cloud.js";
 import { createTestCloud } from "../src/adapters/test-cloud.js";
 
@@ -104,7 +104,7 @@ describe("the code exchange", () => {
     expect(r).toMatchObject({ ok: true, value: { sub: "s1", email: "a@b.co" } });
     const ex = w.calls.find((c) => c.url.endsWith("/exchange"))!;
     expect(JSON.parse(ex.body!)).toEqual({ instance_id: "inst_1", code: "c0de", nonce: NONCE, iat: T0 });
-    expect(verify(null, Buffer.from(ex.body!), w.inst.publicKey, Buffer.from(ex.headers["orcie-instance-signature"]!, "base64url"))).toBe(true);
+    expect(verify(null, Buffer.from(SIGN_EXCHANGE + ex.body!), w.inst.publicKey, Buffer.from(ex.headers["orcie-instance-signature"]!, "base64url"))).toBe(true);
     o.store.close();
     o = w.open();
     expect(await o.client.exchange({ code: "c0de", purpose: "signin", nonce: NONCE })).toEqual({ ok: false, reason: "replay" });
@@ -173,7 +173,7 @@ describe("registration (C0 endpoints)", () => {
     expect(w.store.registration()).toBeUndefined();
     expect(await r.finish()).toBe("registered");
     const sig = (JSON.parse(w.calls.find((c) => c.url.endsWith("/complete"))!.body) as { signature: string }).signature;
-    expect(verify(null, Buffer.from(w.challenge), w.inst.publicKey, Buffer.from(sig, "base64url"))).toBe(true);
+    expect(verify(null, Buffer.from(SIGN_REGISTER + w.challenge), w.inst.publicKey, Buffer.from(sig, "base64url"))).toBe(true);
     expect(w.store.registration()?.instanceId).toBe("inst_9");
     expect(w.client.available()).toBe(true);
     w.store.close();
