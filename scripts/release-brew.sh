@@ -79,13 +79,13 @@ strict="$sha"
 # once, as the literal line `export const VAULT_ENABLED = false;` (any other definition, or none, counts as on). When on:
 # - that commit's whole local CI (hook test included) must have passed, and
 # - a commit saying "Mac hook run passed" (made after the real-login run on the Mac is posted in #automapal) must be the
-#   last change to what the hook depends on (packages/agent/: hook script, managed settings, Dockerfile with the pinned
+#   last change to what the hook depends on (packages/agent/ and packages/browser/ (AGENTS.md rule 5): hook script, managed settings, Dockerfile with the pinned
 #   CLI; and any vault file in the server), or come after it.
 # Otherwise nothing ships, and --force does not skip this.
 defs="$(git grep -h 'VAULT_ENABLED[[:space:]]*[:=]' "$sha" -- packages/server/src 2>/dev/null | grep -v '^[[:space:]]*//' || true)"
 if [ "$(printf '%s' "$defs" | sed 's/[[:space:]]*$//')" != "export const VAULT_ENABLED = false;" ]; then
   if ! grep -qx "$sha" <<<"$strict"; then echo "Held: the vault counts as on at $short, and its local CI (with the hook test) is not fully green."; exit 0; fi
-  dep="$(git log -1 --format=%H "$sha" -- packages/agent ':(glob)packages/server/src/**/*vault*')"
+  dep="$(git log -1 --format=%H "$sha" -- packages/agent packages/browser ':(glob)packages/server/src/**/*vault*')"
   # Read first, then match: under pipefail, `git log | grep -q` fails when grep exits early and git log gets SIGPIPE.
   # Commits after the last hook change, plus that change's own subject (its body may quote the phrase, as b1d4391's does).
   msgs="$( { git log -1 --format='%s' "$dep"; git log --format='%s%n%b' "$dep..$sha"; } 2>/dev/null || true)"

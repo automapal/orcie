@@ -101,14 +101,20 @@ const open = new Map();
 export const sourceOf = (sock) => String(sock?.remoteAddress ?? "").replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, "");
 /** A host name as compared under a hold: lower case, no trailing dot, no IPv6 brackets. */
 const hostName = (h) => String(h ?? "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
-/** Rule 4: the verdict for a request to `host` from `from`, before any port or address check. */
-export function holdVerdict(from, host) {
+/**
+ * Rule 4: the verdict for a request to `host` from `from`, before any port or address check.
+ * Vault entries are https only, so while held only a CONNECT to port 443 of a held host passes: a plain http:// request,
+ * even to the entry's own host, would carry a posted password unencrypted, so it is refused. Any held host passes (the
+ * hold may list more than one).
+ */
+export function holdVerdict(from, host, { port = 443, tls = true } = {}) {
   if (!told.has(from)) return { allow: false, why: "the browser is starting; try again in a moment" };
   const held = holds.get(from);
   if (!held) return { allow: true };
   const name = hostName(host);
   if (isIP(name)) return { allow: false, why: "a password is in use: only the login's own site, by name" };
-  return held.every((h) => h === name) ? { allow: true } : { allow: false, why: "a password is in use: only the login's own site can be reached" };
+  if (!held.includes(name)) return { allow: false, why: "a password is in use: only the login's own site can be reached" };
+  return tls && port === 443 ? { allow: true } : { allow: false, why: "a password is in use: only https to the login's own site" };
 }
 /** Rules 1 and 2: set or lift the hold for one sidecar; setting it cuts its open connections. */
 export function setHold(addr, hosts) {
@@ -175,13 +181,13 @@ export function createEgress({ resolve = resolvePublic, request = httpRequest, c
     let u; try { u = new URL(req.url ?? ""); } catch { res.writeHead(400); return res.end(); }
     if (u.protocol !== "http:") { res.writeHead(400); return res.end(); }
     const port = Number(u.port || 80);
-    const hv = holdVerdict(from, u.hostname);
+    const hv = holdVerdict(from, u.hostname, { port, tls: false });
     if (!hv.allow) { refusals.count++; log(from, u.hostname, port, false, "held"); res.writeHead(403, { "content-type": "text/plain", connection: "close" }); return res.end(`Orcie: ${hv.why}\n`); }
     if (!portAllowed(port)) { refusals.count++; log(from, u.hostname, port, false, "port"); res.writeHead(403, { "content-type": "text/plain" }); return res.end("Orcie: this browser can only open web ports (80 and 443)\n"); }
     let ip; try { ip = await resolve(u.hostname); } catch { ip = undefined; }
     if (!ip) { refusals.count++; log(from, u.hostname, port, false, "address"); res.writeHead(403, { "content-type": "text/plain" }); return res.end("Orcie: this browser can only open public internet addresses\n"); }
     // A hold set while the name was being resolved: checked again, as for CONNECT (setting it cut this socket, so nothing is sent).
-    const again = holdVerdict(from, u.hostname);
+    const again = holdVerdict(from, u.hostname, { port, tls: false });
     if (!again.allow || req.socket.destroyed) { refusals.count++; log(from, u.hostname, port, false, "held"); if (req.socket.destroyed) return; res.writeHead(403, { "content-type": "text/plain", connection: "close" }); return res.end(`Orcie: ${again.why}\n`); }
     log(from, u.hostname, port, true);
     const headers = { ...req.headers }; delete headers["proxy-connection"]; delete headers["proxy-authorization"];
@@ -196,13 +202,13 @@ export function createEgress({ resolve = resolvePublic, request = httpRequest, c
     const m = /^(\[[0-9a-fA-F:.]+\]|[^:\s]+):(\d{1,5})$/.exec(req.url ?? "");
     if (!m) { log(from, "", 0, false, "bad request"); return deny(sock, "bad request"); }
     const port = Number(m[2]);
-    const hv = holdVerdict(from, m[1]);
+    const hv = holdVerdict(from, m[1], { port });
     if (!hv.allow) { log(from, m[1], port, false, "held"); return deny(sock, hv.why); }
     if (!portAllowed(port)) { log(from, m[1], port, false, "port"); return deny(sock, "this browser can only open web ports (80 and 443)"); }
     let ip; try { ip = await resolve(m[1]); } catch { ip = undefined; }
     if (!ip) { log(from, m[1], port, false, "address"); return deny(sock, "this browser can only open public internet addresses"); }
     // A hold set while the name was being resolved: checked again, so nothing slips through between rule 2 and rule 4.
-    if (!holdVerdict(from, m[1]).allow || sock.destroyed) { log(from, m[1], port, false, "held"); return sock.destroyed ? undefined : deny(sock, "a password is in use"); }
+    if (!holdVerdict(from, m[1], { port }).allow || sock.destroyed) { log(from, m[1], port, false, "held"); return sock.destroyed ? undefined : deny(sock, "a password is in use"); }
     log(from, m[1], port, true);
     const up = connect({ host: ip, port: Number(m[2]) }, () => { sock.write("HTTP/1.1 200 Connection established\r\n\r\n"); if (head?.length) up.write(head); up.pipe(sock); sock.pipe(up); });
     up.on("error", () => sock.destroy());
