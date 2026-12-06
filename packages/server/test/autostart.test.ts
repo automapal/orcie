@@ -90,7 +90,7 @@ describe("orcie watch (the watchdog)", () => {
     const w = world({ health: [false] });
     expect(await watch(w.deps, { maxChecks: 5 })).toBe(0);
     expect(w.spawned).toBe(1);
-    expect(w.out.join("\n")).toMatch(/Orcie is not running: starting it/);
+    expect(w.out.join("\n")).toMatch(/making sure Orcie is running on this build/);
   });
   it("restarts after 3 failed checks in a row, not after 2", async () => {
     settings();
@@ -112,6 +112,28 @@ describe("orcie watch (the watchdog)", () => {
     expect(await watch(w.deps, { maxChecks: 6 })).toBe(0);
     expect(w.spawned).toBe(0);
     expect(w.out.join("\n")).toMatch(/stopped with `orcie down`: not starting it/);
+  });
+  it("after a brew upgrade, its first run restarts the old server on the new build, so the owner needn't run `orcie up`", async () => {
+    settings();
+    writeFileSync(join(dataDir, "server.pid"), "77\n");
+    const w = world(); // the old server answers, reporting build "dev"
+    (w.deps as { alive: Deps["alive"] }).alive = (pid) => pid === 77 || pid > 100;
+    (w.deps as { buildId?: string }).buildId = "0.0.76+abc";
+    expect(await watch(w.deps, { maxChecks: 2 })).toBe(0);
+    expect(w.out.join("\n")).toMatch(/Restarting Orcie because this is a new build/);
+    expect(w.signals.some((x) => x.endsWith(" 77"))).toBe(true); // the old server was stopped
+    expect(w.spawned).toBe(1); // and the new one started
+    expect(existsSync(stoppedMark(w.deps))).toBe(false); // not left looking stopped by the owner
+  });
+  it("on the same build its first run changes nothing", async () => {
+    settings();
+    writeFileSync(join(dataDir, "server.pid"), "77\n");
+    const w = world();
+    (w.deps as { alive: Deps["alive"] }).alive = (pid) => pid === 77;
+    (w.deps as { buildId?: string }).buildId = "dev";
+    expect(await watch(w.deps, { maxChecks: 2 })).toBe(0);
+    expect(w.signals).toEqual([]);
+    expect(w.spawned).toBe(0);
   });
   it("exits when an upgrade removed its own files, so launchd starts the new one; and stops on a signal", async () => {
     settings();

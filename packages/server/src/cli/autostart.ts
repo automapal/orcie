@@ -114,9 +114,14 @@ export async function watch(d: Deps, o: WatchOptions = {}): Promise<number> {
   const healthy = async () => (await d.get(`http://127.0.0.1:${s.port}/api/health`))?.status === 200;
   stamp(`watchdog started for ${d.dataDir} (port ${s.port})`);
   const ownerStopped = () => existsSync(stoppedMark(d));
-  if (!(await healthy())) {
-    if (ownerStopped()) stamp("Orcie was stopped with `orcie down`: not starting it (`orcie up` starts it, and the watchdog keeps it up again)");
-    else { stamp("Orcie is not running: starting it"); await up(d); }
+  // At every start, `up` (unless the owner stopped Orcie): it starts a stopped server, and after `brew upgrade` it restarts the
+  // old one on the new build (the owner's question: an upgrade shouldn't need `orcie up` or leave the page disconnected). On
+  // the same build it does nothing. launchd starts this watchdog again when an upgrade removes the old one (ownFile below).
+  if (ownerStopped()) {
+    if (!(await healthy())) stamp("Orcie was stopped with `orcie down`: not starting it (`orcie up` starts it, and the watchdog keeps it up again)");
+  } else {
+    stamp("making sure Orcie is running on this build");
+    await up(d).catch(() => 1); // it says what it did: "Already running", "Restarting Orcie because this is a new build", or a start
   }
   let fails = 0, checks = 0;
   while (!(o.stopped?.() ?? false) && (o.maxChecks === undefined || checks < o.maxChecks)) {
