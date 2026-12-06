@@ -55,6 +55,8 @@ export const TOOLS: readonly ToolDef[] = [
         role: str("Job title, up to 60 characters.", 60),
         description: str("One or two sentences on what the agent does, up to 200 characters.", 200),
         instructions: str("How it should work, up to 4000 characters.", 4000),
+        skills: str("What it is good at, as a short comma-separated list, up to 300 characters.", 300),
+        startingMemory: str("Background the owner gave for it (facts, people, context), up to 4000 characters. It is shown to the agent as reference notes, not orders.", 4000),
       }, additionalProperties: false },
     }, required: ["name"], additionalProperties: false } },
   { name: "create_room", description: "HR only. Create a room with existing agents when the owner asked for it in your direct message.",

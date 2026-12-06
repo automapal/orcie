@@ -90,6 +90,16 @@ describe("HR hiring", () => {
     off();
   });
 
+  it("HR's hire sets skills and starting memory on the new agent's profile, and refuses them over the limits", async () => {
+    const hr = store.ensureHr("fake");
+    const profile = { role: "Researcher", skills: "search, summaries", startingMemory: "The owner's team is Automapal." };
+    script = () => ({ tools: [["hire_agent", { name: "Rea", profile }], ["hire_agent", { name: "Long", profile: { skills: "x".repeat(301) } }]], text: "ok" });
+    say(hr.dmId, "hire Rea and Long"); await router.idle();
+    expect(store.agent("rea")?.profile).toMatchObject(profile);
+    expect(store.agent("long")).toBeUndefined();
+    expect(results[1]!.ok).toBe(false);
+  });
+
   it("takes a custom size inside the host's limits and refuses one outside them, creating nothing", async () => {
     const hr = store.ensureHr("fake");
     script = () => ({ tools: [["hire_agent", { name: "Big", resources: { cpus: 2, memoryMb: 4096 } }], ["hire_agent", { name: "Huge", resources: { cpus: 64, memoryMb: 4096 } }]], text: "ok" });
