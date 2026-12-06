@@ -4,6 +4,8 @@
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; chk="$here/check-content.sh"
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+# The release script exports GIT_AUTHOR_*/GIT_COMMITTER_*, which beat `-c user.name`: drop them so each case commits as its own author.
+unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
 fails=0
 g() { git -C "$t/r" -c user.name=t -c user.email=t@t "$@"; }
 fresh() { rm -rf "$t/r"; git init -q -b main "$t/r"; printf 'start\n' > "$t/r/a.txt"; g add -A; g commit -qm start; base=$(g rev-parse HEAD); }
