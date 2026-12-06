@@ -25,7 +25,9 @@ case "${1:-}" in
   lookup)
     sha="$2"; win="${3:-7200}"; now=$(date +%s); want="$(envof "$sha")"
     # The whole file is ignored unless it is a plain file owned by this user with mode exactly 600 (QA).
-    [ "$(uname -s)" = Darwin ] && [ -f "$LEDGER" ] && [ ! -L "$LEDGER" ] && [ -O "$LEDGER" ] || exit 1
+    # The owner is compared by uid (ORCIE_CI_LEDGER_UID stands in for this user only in tools/test-ci-ledger.sh).
+    [ "$(uname -s)" = Darwin ] && [ -f "$LEDGER" ] && [ ! -L "$LEDGER" ] || exit 1
+    [ "$(stat -f %u "$LEDGER")" = "${ORCIE_CI_LEDGER_UID:-$(id -u)}" ] || exit 1
     [ "$(stat -f %Lp "$LEDGER")" = 600 ] || exit 1
     # newest first; fields: epoch iso sha os node lock versions line
     found="$(tail -r "$LEDGER" | awk -F'\t' -v s="$sha" -v n="$now" -v w="$win" -v e="$want" \

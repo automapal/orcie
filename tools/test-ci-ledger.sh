@@ -31,7 +31,10 @@ tools/ci-ledger.sh lookup "$sha" >/dev/null || fail "a well-formed line was not 
 chmod 644 "$ORCIE_CI_LEDGER"; tools/ci-ledger.sh lookup "$sha" && fail "a ledger with mode 644 was used"
 chmod 600 "$ORCIE_CI_LEDGER"
 ln -s "$ORCIE_CI_LEDGER" "$t/link"; ORCIE_CI_LEDGER="$t/link" tools/ci-ledger.sh lookup "$sha" && fail "a ledger reached through a symlink was used"
-[ -f /etc/hosts ] && [ ! -O /etc/hosts ] && { ORCIE_CI_LEDGER=/etc/hosts tools/ci-ledger.sh lookup "$sha" && fail "a ledger owned by another user was used"; }
+# Another owner: the same good mode-600 file, checked as if this user were someone else (QA: the case must fail if the
+# owner check is removed, so it uses a file the mode check accepts).
+ORCIE_CI_LEDGER_UID=$(( $(id -u) + 1 )) tools/ci-ledger.sh lookup "$sha" && fail "a ledger owned by another user was used"
+tools/ci-ledger.sh lookup "$sha" >/dev/null || fail "the good ledger stopped working after the owner case"
 # QA: a line with the right sha but not in local-ci.sh's exact format is ignored.
 for bad in \
   "$(printf '%s' "$good" | sed 's/ (with e2e)$//')" \
