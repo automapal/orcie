@@ -42,3 +42,25 @@ describe("restricted turn: Codex", () => {
     expect(() => codexArgs({ prompt: "p", model: "gpt-5", tools, restricted: true, modelAccess: { root: "http://x", key: "k" } })).toThrow();
   });
 });
+
+import { once } from "node:events";
+import { createAgentService } from "../src/service.js";
+import { createClaudeRunner, toolAllowed, withDecide } from "../src/claude.js";
+describe("capabilities, asked before any prompt is sent", () => {
+  const ask = async (runner: ReturnType<typeof withDecide>) => {
+    const srv = createAgentService({ token: "t".repeat(24), runner });
+    srv.listen(0, "127.0.0.1"); await once(srv, "listening");
+    try {
+      const port = (srv.address() as { port: number }).port;
+      const r = await fetch(`http://127.0.0.1:${port}/capabilities`);
+      return { status: r.status, body: await r.json() };
+    } finally { srv.close(); }
+  };
+  it("the Claude runner says restricted: true", async () => {
+    expect(await ask(createClaudeRunner())).toEqual({ status: 200, body: { restricted: true } });
+  });
+  it("a runner that can't switch its tools off says false", async () => {
+    async function* none() { /* no lines */ }
+    expect(await ask(withDecide(none, toolAllowed))).toEqual({ status: 200, body: { restricted: false } });
+  });
+});

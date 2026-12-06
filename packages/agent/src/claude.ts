@@ -187,8 +187,8 @@ export type TurnFn = (input: RunInput, signal: AbortSignal) => AsyncIterable<Tur
  * A runner is its turn function and its own tool rule (lead on 9f58cc3): the service takes the rule from the runner it is
  * given, never a default, so a Codex runner can't end up with Claude's list (which allows `Bash`, Codex's own shell).
  */
-export type Runner = TurnFn & { readonly decide: Decide };
-export const withDecide = (fn: TurnFn, decide: Decide): Runner => Object.assign(fn, { decide });
+export type Runner = TurnFn & { readonly decide: Decide; /** C3/D81: true only for a runner that can run a restricted turn (no built-in tools). */ readonly restricted?: boolean };
+export const withDecide = (fn: TurnFn, decide: Decide, extra: { restricted?: boolean } = {}): Runner => Object.assign(fn, { decide }, extra);
 
 /**
  * D71: PATH with every folder the agent can write (its storage /data, /tmp, anything relative) moved after the system folders,
@@ -309,5 +309,5 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
       signal.removeEventListener("abort", kill);
       kill();
     }
-  }, toolAllowed);
+  }, toolAllowed, { restricted: true });
 }

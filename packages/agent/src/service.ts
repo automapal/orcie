@@ -132,6 +132,9 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
     const path = (req.url ?? "").split("?")[0];
     // `run`: the id the server gave this container's start (ORCIE_RUN_ID), so its readiness wait knows the answer is from the
     // container it just started and not a leftover on the same port (QA on B). Not a secret.
+    // C3/D81: what this image can do, asked BEFORE any prompt is sent. An older image has no such route (404), so the server
+    // never sends a restricted prompt to it. `restricted` is true only for a runner that really switches its tools off.
+    if (req.method === "GET" && path === "/capabilities") return json(200, { restricted: opts.runner.restricted === true });
     if (req.method === "GET" && path === "/health") return json(200, { ok: true, ...(RUN_ID ? { run: RUN_ID } : {}) });
     // D46: the CLI's model calls, with the turn's model key (checked inside); /modelbody and /modelresponse need the agent token.
     const mm = /^\/model\/([a-z]+)(\/.*)$/.exec(path ?? "");
