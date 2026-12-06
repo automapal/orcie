@@ -7,31 +7,40 @@ export const MentionNames = createContext<readonly string[]>([]);
 
 type MdNode = { type: string; value?: string; children?: MdNode[]; data?: Record<string, unknown> };
 const SKIP = new Set(["code", "inlineCode", "link", "linkReference", "definition", "html"]);
-const AT = /(^|[\s(])@([a-z][a-z0-9-]*)/g;
+const esc = (n: string) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-function splitText(value: string, names: ReadonlySet<string>): MdNode[] | null {
-  const out: MdNode[] = []; let last = 0, hit = false; AT.lastIndex = 0;
-  for (let m = AT.exec(value); m; m = AT.exec(value)) {
-    const name = m[2]!; if (!names.has(name)) continue;
-    hit = true; const start = m.index + m[1]!.length;
+/** One matcher for the known names, longest first so "@Quiz-bot" is not cut at "@Quiz". Case is ignored, and a name must end
+ * at a boundary, so "@Answerers" is not a mention of "Answerer". The text is shown as the writer typed it. */
+function matcher(names: readonly string[]): { re: RegExp; canon: Map<string, string> } {
+  const canon = new Map<string, string>();
+  for (const n of names) if (n !== "" && !canon.has(n.toLowerCase())) canon.set(n.toLowerCase(), n);
+  const alt = [...canon.values()].sort((x, y) => y.length - x.length).map(esc).join("|");
+  return { re: new RegExp(`(^|[\\s(])@(${alt})(?![A-Za-z0-9_-])`, "gi"), canon };
+}
+
+function splitText(value: string, m: { re: RegExp; canon: Map<string, string> }): MdNode[] | null {
+  const out: MdNode[] = []; let last = 0, hit = false; m.re.lastIndex = 0;
+  for (let x = m.re.exec(value); x; x = m.re.exec(value)) {
+    const typed = x[2]!, name = m.canon.get(typed.toLowerCase()); if (!name) continue;
+    hit = true; const start = x.index + x[1]!.length;
     if (start > last) out.push({ type: "text", value: value.slice(last, start) });
-    // Becomes <span class="at at-hue-N" data-mention="name">@name</span>; the colour comes from a fixed class, never an inline style.
-    out.push({ type: "mention", data: { hName: "span", hProperties: { className: ["at", `at-hue-${hueOf(name)}`], "data-mention": name } }, children: [{ type: "text", value: `@${name}` }] });
-    last = start + 1 + name.length;
+    // Becomes <span class="at at-hue-N" data-mention="name">@typed</span>; the colour comes from a fixed class, never an inline style.
+    out.push({ type: "mention", data: { hName: "span", hProperties: { className: ["at", `at-hue-${hueOf(name)}`], "data-mention": name } }, children: [{ type: "text", value: `@${typed}` }] });
+    last = start + 1 + typed.length;
   }
   if (!hit) return null; if (last < value.length) out.push({ type: "text", value: value.slice(last) }); return out;
 }
-function walk(node: MdNode, names: ReadonlySet<string>): void {
+function walk(node: MdNode, m: { re: RegExp; canon: Map<string, string> }): void {
   if (!node.children || SKIP.has(node.type)) return;
   const next: MdNode[] = [];
   for (const c of node.children) {
-    if (c.type === "text" && c.value !== undefined) { const parts = splitText(c.value, names); if (parts) next.push(...parts); else next.push(c); }
-    else { walk(c, names); next.push(c); }
+    if (c.type === "text" && c.value !== undefined) { const parts = splitText(c.value, m); if (parts) next.push(...parts); else next.push(c); }
+    else { walk(c, m); next.push(c); }
   }
   node.children = next;
 }
 /** remark plugin: wraps known @names in text (not in code or links) in a chip element. */
 export function remarkMentions(options: { names: readonly string[] }) {
-  const names = new Set(options.names);
-  return (tree: MdNode) => { if (names.size) walk(tree, names); };
+  const m = options.names.some((n) => n !== "") ? matcher(options.names) : undefined;
+  return (tree: MdNode) => { if (m) walk(tree, m); };
 }
