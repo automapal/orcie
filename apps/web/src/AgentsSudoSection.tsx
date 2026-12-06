@@ -1,0 +1,63 @@
+import { useCallback, useEffect, useState } from "react";
+import type { AgentView } from "@orcie/contract";
+import { ApiError, SignedOutError, type Api } from "./api";
+
+/**
+ * D71, Settings → Agents: the owner's per-agent sudo switch, off for a new agent. With sudo an agent can install what it needs
+ * in its own container, and run anything there as root; it can then no longer use passwords, so turning it on for an agent
+ * holding grants first lists the grants that stop working.
+ */
+export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSignedOut: () => void; vault: boolean }) {
+  const [agents, setAgents] = useState<readonly AgentView[] | undefined>(undefined);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
+  const [confirming, setConfirming] = useState<{ agent: AgentView; grants: readonly string[] } | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const fail = useCallback((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: "That didn't work. Try again." }); }, [onSignedOut]);
+  const load = useCallback(async () => {
+    try { setAgents((await api.agents()).filter((a) => a.kind === "container")); } catch (e) { fail(e); }
+  }, [api, fail]);
+  useEffect(() => { void load(); }, [load]);
+
+  async function set(a: AgentView, on: boolean, confirm = false) {
+    setBusy(true); setNote(undefined);
+    try {
+      const v = await api.setAgentSudo(a.id, on, confirm);
+      setAgents((list) => list?.map((x) => (x.id === v.id ? v : x)));
+      setConfirming(undefined);
+      setNote({ ok: true, text: on ? `${a.name} has sudo in its own container now. It restarts to pick it up.` : `${a.name} no longer has sudo. It restarts without it.` });
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "sudo_has_grants") {
+        let grants: readonly string[] = [];
+        try { grants = vault ? (await api.vaultList()).filter((x) => x.grantedTo.includes(a.id)).map((x) => x.service) : []; } catch { /* listed by name below if known */ }
+        setConfirming({ agent: a, grants });
+      } else fail(e);
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <>
+      <h2>Agents</h2>
+      <p className="admin-sub">Sudo lets an agent install tools in its own container (git, gh, compilers and so on). It can then run anything there as root, so it can no longer use passwords. Its container stays cut off from this computer and its network limits stay.</p>
+      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="sudo-note">{note.text}</p> : null}
+      {confirming ? (
+        <div className="error" role="alert" data-testid="sudo-confirm">
+          <p>With sudo, {confirming.agent.name} can no longer use its passwords. {confirming.grants.length > 0 ? `These grants will stop working: ${confirming.grants.join(", ")}.` : "Its password grants will stop working."}</p>
+          <button type="button" data-testid="sudo-confirm-yes" disabled={busy} onClick={() => void set(confirming.agent, true, true)}>Turn on sudo anyway</button>{" "}
+          <button type="button" className="link" data-testid="sudo-confirm-no" disabled={busy} onClick={() => setConfirming(undefined)}>Cancel</button>
+        </div>
+      ) : null}
+      {agents === undefined ? <p>Loading…</p> : agents.length === 0 ? <p className="admin-sub">No agents yet.</p> : (
+        <ul className="plain-list" data-testid="sudo-agents">
+          {agents.map((a) => (
+            <li key={a.id}>
+              <label>
+                <input type="checkbox" data-testid={`sudo-${a.name}`} checked={a.sudo === true} disabled={busy} onChange={(ev) => void set(a, ev.currentTarget.checked)} />{" "}
+                {a.name}: sudo in its own container
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}

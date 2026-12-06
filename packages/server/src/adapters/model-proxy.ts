@@ -101,6 +101,11 @@ const WEB_SEARCH_TOOL = /^web_search_\d{8}$/;
  */
 export const DROPPED_BETAS: readonly RegExp[] = [/^fallback-credit-\d{4}-\d{2}-\d{2}$/i]; // any letter case (QA)
 const dropped = (b: string) => DROPPED_BETAS.some((r) => r.test(b));
+/** The dropped betas a client header carried, for the audit line (QA: shows whether the CLI starts depending on one). */
+export function droppedBetas(headers: unknown): string[] {
+  const h = typeof headers === "object" && headers !== null ? (headers as Record<string, unknown>)["anthropic-beta"] : undefined;
+  return typeof h === "string" ? h.split(",").map((x) => x.trim()).filter((x) => x && dropped(x)).map((x) => x.slice(0, 60)) : [];
+}
 
 /** Every beta must be on CLIENT_BETAS or dropped (DROPPED_BETAS). Returns why not, or undefined. */
 export function betaRefusal(header: unknown): string | undefined {
@@ -281,7 +286,8 @@ export async function proxyModelCall(d: ModelProxyDeps, l: ModelCallLine, signal
     }
     // A redirect would carry the real credential elsewhere: never followed, and its target is not passed on either.
     if (up.status >= 300 && up.status < 400) { await up.body?.cancel(); return refuse(502, "the provider answered with a redirect, which is refused"); }
-    d.audit?.(d.agentId, `${l.method} ${l.path.split("?")[0]} ${up.status} ${Date.now() - started}ms`);
+    const gone = droppedBetas(l.headers);
+    d.audit?.(d.agentId, `${l.method} ${l.path.split("?")[0]} ${up.status} ${Date.now() - started}ms${gone.length ? ` (dropped beta ${gone.join(",")})` : ""}`);
     await reply(up.status, up.headers.get("content-type") ?? "application/json", up.body);
   } finally {
     d.limiter.done(d.agentId);

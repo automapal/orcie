@@ -113,6 +113,7 @@ export function normalizeAgent(a: AgentView): AgentView {
     profile: { role: str(p.role), description: str(p.description), instructions: str(p.instructions), skills: str(p.skills), startingMemory: str(p.startingMemory) },
     web: (a as { web?: unknown }).web === true,
     browser: (a as { browser?: unknown }).browser === true,
+    sudo: (a as { sudo?: unknown }).sudo === true ? true : undefined,
     org: normalizeOrg((a as { org?: unknown }).org),
     autonomy: normalizeAutonomy((a as { autonomy?: unknown }).autonomy),
     workingIn: Array.isArray(w) ? w.filter((x): x is string => typeof x === "string" && isValidId(x)) : [],
@@ -732,6 +733,13 @@ export class Api {
   async setAutonomy(agentId: string, level: AutonomyLevel): Promise<void> {
     if (level !== "off" && level !== "supervised" && level !== "autonomous") throw new Error("invalid level");
     await this.call("PUT", `/api/agents/${Api.id(agentId)}/autonomy`, { level });
+  }
+  /**
+   * D71: the owner's sudo switch for one agent. Turning it on for an agent holding password grants is refused with
+   * ApiError code `sudo_has_grants` until sent again with `confirm`.
+   */
+  async setAgentSudo(agentId: string, on: boolean, confirm = false): Promise<AgentView> {
+    return normalizeAgent(await this.call<AgentView>("PUT", `/api/agents/${Api.id(agentId)}/sudo`, confirm ? { on, confirm: true } : { on }));
   }
   /** Owner only (spec 06.2): the agent's pause, daily limits and today's usage. */
   async agentLimits(agentId: string): Promise<AgentLimitsView> {

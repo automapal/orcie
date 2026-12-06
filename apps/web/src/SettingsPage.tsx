@@ -3,6 +3,7 @@ import { ApiError, SignedOutError, versionText, type Api, type AppVersion } from
 import { PairingSection } from "./Pairing";
 import { CloudSection } from "./CloudSection";
 import { ProvidersSection } from "./Providers";
+import { AgentsSudoSection } from "./AgentsSudoSection";
 
 function errorText(e: unknown): string {
   if (e instanceof ApiError) {
@@ -66,6 +67,7 @@ export function SettingsPage({ api, version, onSignedOut, onBack, linkPending, l
           ? <p>Link your Google account to sign in as the owner from other devices. <a className="google-signin" data-testid="google-link" href="/api/auth/google/link">Link my Google account</a></p>
           : <p className="admin-sub" data-testid="google-status">Signing in with Google isn't set up on this Orcie yet: it comes with connecting this Orcie to the Automapal cloud. For now, get a sign-in link by running <code>./orcie signin</code> in the Orcie folder on the computer running Orcie.</p>}
       <ProvidersSection api={api} onSignedOut={onSignedOut} onNeedTwoFactor={onNeedTwoFactor} onChanged={onProvidersChanged} claudeOpen={claudeOpen} onClaudeOpened={onClaudeOpened} />
+      <AgentsSudoSection api={api} onSignedOut={onSignedOut} vault={onOpenPasswords !== undefined} />
       {onOpenPasswords ? <>
         <h2>Passwords</h2>
         <p>Logins your agents may use for you, and which agent gets each one. <button type="button" className="link" data-testid="settings-passwords" onClick={onOpenPasswords}>Open passwords</button></p>

@@ -61,6 +61,8 @@ const WORDS: Readonly<Record<string, string>> = {
   "agent.pause": "Agent paused",
   "agent.resume": "Agent resumed",
   "agent.limits": "Agent daily limits changed",
+  "agent.sudo": "Agent sudo switched",
+  "vault.refused": "Password refused to an agent",
 };
 
 /** Plain words for a kind; an unknown kind is shown as it is, so nothing is hidden. */

@@ -22,6 +22,13 @@ RUN gcc -O2 -Wall -Wextra -Werror -o /exec-reaper /src/reaper.c
 FROM ${NODE_IMAGE}
 ARG CLAUDE_CODE_VERSION=2.1.335
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} && npm cache clean --force
+# D71: what an agent with sudo (the owner's per-agent switch) uses to work in its own container. sudo is passwordless for any
+# user, but it only works in a container the server starts with sudo on: every other agent container runs with no capabilities,
+# no-new-privileges and a read-only root, where the setuid bit does nothing. gh from Debian (no extra apt source).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends sudo git gh build-essential python3 python3-pip python3-venv ca-certificates openssh-client \
+ && rm -rf /var/lib/apt/lists/* \
+ && echo "ALL ALL=(ALL:ALL) NOPASSWD: ALL" > /etc/sudoers.d/orcie-agent && chmod 0440 /etc/sudoers.d/orcie-agent && visudo -cf /etc/sudoers.d/orcie-agent
 # ffmpeg is NOT in the image yet: Debian's package is +158 MB. watch-video says so and exits 1 until a small static build is added.
 WORKDIR /app
 COPY --from=build /src/packages/agent/package.json ./package.json
@@ -35,6 +42,10 @@ RUN chmod 0644 /etc/claude-code/managed-settings.json \
  && mkdir -p /data && chown 1000:1000 /data
 USER 1000:1000
 ENV HOME=/data AGENT_PORT=7000 ORCIE_EXEC_REAPER=/app/bin/exec-reaper
+# D71: what the agent installs itself (pip --user, npm -g, go, cargo) goes into its own storage, and those folders come last
+# on PATH, after every root-owned one, so nothing it installs can stand in for the image's node, sh or git. The hooks run node
+# by absolute path (/usr/local/bin/node) anyway, and the service orders PATH the same way for every process it starts.
+ENV NPM_CONFIG_PREFIX=/data/.npm-global PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/data/.local/bin:/data/.npm-global/bin:/data/go/bin:/data/.cargo/bin
 EXPOSE 7000
 # The service is the main process; run the container with --init (D39 rule 3): if the service dies, the container ends.
 CMD ["node", "dist/main.js"]
