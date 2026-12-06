@@ -66,7 +66,10 @@ wait "$docker_pid" || true
 # The first check only decides whether to go on: 0, or 3 for a flagged line that still needs the docker line below.
 rc=0; tools/check-pass-lines.sh "$sha" "$work/local-ci.log" >/dev/null || rc=$?
 if [ "$rc" != 0 ] && [ "$rc" != 3 ]; then
-  echo "$short: local CI did not pass; not releasing. Last lines:"; tail -15 "$work/local-ci.log" | sed 's/^/  /'; exit 1
+  keep="${XDG_CACHE_HOME:-$HOME/.cache}/orcie-release"; mkdir -p "$keep"; cp "$work/local-ci.log" "$keep/$short-local-ci.log"
+  echo "$short: local CI did not pass; not releasing. Full log: $keep/$short-local-ci.log"
+  echo "  Failing lines:"; grep -nE '(^| )(FAIL|FAILED|✘|×)( |$)|Test Files .*failed|Tests .*failed|ERR!|error TS|local CI FAILED' "$keep/$short-local-ci.log" | grep -v 'getContext' | head -20 | sed 's/^/  /'
+  echo "  Last lines:"; tail -15 "$work/local-ci.log" | sed 's/^/  /'; exit 1
 fi
 if ! tools/check-pass-lines.sh "$sha" "$work/local-ci.log" "$work/docker-ci.log" >/dev/null; then
   echo "$short: the Docker and Codex jobs did not pass; not releasing. Last lines:"; tail -15 "$work/docker-ci.log" | sed 's/^/  /'; exit 1
