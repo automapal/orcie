@@ -1,12 +1,12 @@
 // D79: Orcie's engine (Docker), started by setup and up. A fake machine: which files exist, which commands answer, and a log of
 // every command run (as argv). QA's cases: installed and stopped, missing, no brew, a no, no terminal, --yes, Linux, and the
 // ~/.docker/config.json write. Nothing ever runs sudo or a shell string.
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { maxVmSize, recommendedVmSize } from "@orcie/contract";
-import { addPluginDir, APP_START_MS, ensureEngine, linuxFix, type EngineIo } from "../src/cli/engine.js";
+import { addPluginDir, APP_START_MS, ensureEngine, findCommand, linuxFix, PROBE_MS, type EngineIo } from "../src/cli/engine.js";
 
 let home: string;
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), "orcie-engine-home-")); });
@@ -209,6 +209,59 @@ describe("~/.docker/config.json (QA)", () => {
     const left = readFileSync(file(), "utf8");
     expect(left.endsWith("\n")).toBe(true);
     expect(readdirSync(join(home, ".docker"))).toEqual(["config.json"]);
+  });
+});
+
+describe("~/.docker/config.json: links and failed writes (QA)", () => {
+  const dir = "/opt/homebrew/lib/docker/cli-plugins";
+  it("a symlinked file (dotfiles) is written at its target; the link stays a link", () => {
+    const dots = join(home, "dotfiles"); mkdirSync(dots); mkdirSync(join(home, ".docker"));
+    writeFileSync(join(dots, "docker.json"), JSON.stringify({ credsStore: "osxkeychain" }));
+    symlinkSync(join(dots, "docker.json"), join(home, ".docker/config.json"));
+    expect(addPluginDir(home, dir)).toBe("added");
+    expect(lstatSync(join(home, ".docker/config.json")).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(readFileSync(join(dots, "docker.json"), "utf8"))).toEqual({ credsStore: "osxkeychain", cliPluginsExtraDirs: [dir] });
+    expect(readdirSync(dots)).toEqual(["docker.json"]);
+  });
+  it("a write that fails reports it, throws nothing, and leaves no temporary file", () => {
+    // ~/.docker is a plain file: nothing can be written under it, whoever runs the test.
+    writeFileSync(join(home, ".docker"), "x");
+    expect(addPluginDir(home, dir)).toBe("unwritable");
+    expect(readdirSync(home)).toEqual([".docker"]);
+    expect(readFileSync(join(home, ".docker"), "utf8")).toBe("x");
+  });
+  it("setup goes on after a failed write and says in one line what to add by hand", async () => {
+    writeFileSync(join(home, ".docker"), "x");
+    const { m, io } = machine({ files: [...brewBins("docker", "colima"), `${dir}/docker-buildx`] });
+    const r = await ensureEngine(io, "setup");
+    expect(r.ok).toBe(true);
+    expect(m.logs.join("\n")).toMatch(/couldn't write ~\/\.docker\/config\.json\. Add "\/opt\/homebrew\/lib\/docker\/cli-plugins" to its "cliPluginsExtraDirs" list yourself\./);
+  });
+});
+
+describe("a Docker that never answers (QA: the login watchdog runs up)", () => {
+  afterEach(() => { vi.useRealTimers(); });
+  it("the probe is limited to PROBE_MS: a runner that never returns counts as not answering, and up ends with a fix line", async () => {
+    vi.useFakeTimers();
+    const { m, io } = machine({ platform: "linux", osRelease: "ID=ubuntu" });
+    const limits: (number | undefined)[] = [];
+    const hung: EngineIo = { ...io, run: (cmd, args, opts) => { m.ran.push([cmd, ...args]); limits.push(opts?.timeoutMs); return new Promise(() => {}); } };
+    let done: Awaited<ReturnType<typeof ensureEngine>> | undefined;
+    void ensureEngine(hung, "up").then((r) => { done = r; });
+    await vi.advanceTimersByTimeAsync(PROBE_MS - 1);
+    expect(done).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(done).toMatchObject({ ok: false });
+    expect(limits).toEqual([PROBE_MS]);
+    expect(PROBE_MS).toBeLessThanOrEqual(10_000);
+  });
+});
+
+describe("finding commands", () => {
+  it("relative PATH entries are skipped, so a docker in the current folder never runs", () => {
+    const env = { platform: "linux", host: { cpus: 4, memGiB: 8 }, home, path: [".", "bin", "", "/usr/bin"].join(":"), exists: () => true };
+    expect(findCommand(env, "docker")).toBe("/usr/bin/docker");
+    expect(findCommand({ ...env, path: ".:bin" }, "docker")).toBeUndefined();
   });
 });
 

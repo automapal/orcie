@@ -85,8 +85,10 @@ const deps: Deps = {
     let stdout = "", stderr = "";
     child.stdout?.on("data", (d: Buffer) => { stdout = (stdout + d.toString()).slice(-20_000); });
     child.stderr?.on("data", (d: Buffer) => { stderr = (stderr + d.toString()).slice(-20_000); });
-    child.on("error", () => res({ code: 127, stdout, stderr }));
-    child.on("close", (code) => res({ code: code ?? 1, stdout, stderr }));
+    // A time limit kills the command; it then reports a failure (124, as timeout(1) does).
+    const timer = opts.timeoutMs !== undefined ? setTimeout(() => { child.kill("SIGKILL"); res({ code: 124, stdout, stderr }); }, opts.timeoutMs) : undefined;
+    child.on("error", () => { clearTimeout(timer); res({ code: 127, stdout, stderr }); });
+    child.on("close", (code) => { clearTimeout(timer); res({ code: code ?? 1, stdout, stderr }); });
   }),
   portFree: (port) => new Promise((res) => { const s = createServer(); s.once("error", () => res(false)); s.listen(port, "127.0.0.1", () => s.close(() => res(true))); }),
   get: (url, headers) => http("GET", url, headers),

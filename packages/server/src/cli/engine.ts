@@ -3,14 +3,16 @@
 // opened; otherwise Colima runs a profile of Orcie's own ("orcie"), sized by the shared D75 function. A git clone (no cask)
 // keeps one yes per install. Linux needs sudo for Docker, so the commands are printed, never run. Nothing here calls sudo,
 // deletes anything, or runs a shell string: every command is an argv array through `run`.
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { recommendedVmSize, type VmSize } from "@orcie/contract";
 
 export const COLIMA_PROFILE = "orcie";
 export const DOCKER_CONTEXT = `colima-${COLIMA_PROFILE}`;
 /** How long an opened Docker Desktop or OrbStack may take to answer. */
 export const APP_START_MS = 120_000;
+/** How long `docker version` may take: a half-started Docker Desktop or a stuck socket counts as not answering after this. */
+export const PROBE_MS = 10_000;
 /** Where Homebrew puts its commands (Apple silicon, Intel): looked at even when the shell's PATH doesn't list them yet. */
 export const BREW_BIN_DIRS = ["/opt/homebrew/bin", "/usr/local/bin"] as const;
 const DOCKER_APPS = [
@@ -41,7 +43,8 @@ export interface EngineIo {
   /** A person at a terminal. Without one, and without --yes, every offer is a no and nothing waits for an answer. */
   readonly interactive: boolean;
   readonly yes: boolean;
-  readonly run: (cmd: string, args: readonly string[], opts?: { cwd?: string; inherit?: boolean }) => Promise<{ code: number; stdout: string; stderr: string }>;
+  /** `timeoutMs`: the command is killed after this long (and reports a failure). */
+  readonly run: (cmd: string, args: readonly string[], opts?: { cwd?: string; inherit?: boolean; timeoutMs?: number }) => Promise<{ code: number; stdout: string; stderr: string }>;
   readonly log: (line: string) => void;
   readonly confirm: (question: string, fallback: boolean) => Promise<boolean>;
   readonly sleep: (ms: number) => Promise<void>;
@@ -52,9 +55,12 @@ export type EngineResult =
   | { readonly ok: true; readonly how: "running" | "docker-desktop" | "orbstack" | "colima"; readonly size?: VmSize }
   | { readonly ok: false; readonly fix: string };
 
-/** A command by name: the PATH first, then Homebrew's folders on a Mac, then any extra folders given. */
+/**
+ * A command by name: the PATH first, then Homebrew's folders on a Mac, then any extra folders given. Relative PATH entries
+ * (".", "bin") are skipped, so a `docker` in whatever folder setup runs from is never run.
+ */
 export function findCommand(env: EngineEnv, name: string, extra: readonly string[] = []): string | undefined {
-  const dirs = [...env.path.split(delimiter).filter(Boolean), ...(env.platform === "darwin" ? BREW_BIN_DIRS : []), ...extra];
+  const dirs = [...env.path.split(delimiter).filter((d) => d !== "" && isAbsolute(d)), ...(env.platform === "darwin" ? BREW_BIN_DIRS : []), ...extra];
   for (const d of dirs) { const p = join(d, name); if (env.exists(p)) return p; }
   return undefined;
 }
@@ -79,7 +85,8 @@ export async function ensureEngine(io: EngineIo, mode: "setup" | "up"): Promise<
   const { env } = io;
   let docker = findCommand(env, "docker", appCliDirs(env));
   // Not found on disk, `docker` is still tried by name (the shell may know a place this list doesn't).
-  const answers = async () => (await io.run(docker ?? "docker", ["version", "--format", "{{.Server.Version}}"])).code === 0;
+  // At most PROBE_MS each: the login watchdog runs `up`, which must never hang on a Docker that doesn't answer.
+  const answers = () => probe(io, docker ?? "docker");
   if (await answers()) return { ok: true, how: "running" };
 
   if (env.platform === "linux") return { ok: false, fix: linuxFix(env.osRelease) };
@@ -138,6 +145,15 @@ export async function ensureEngine(io: EngineIo, mode: "setup" | "up"): Promise<
   return { ok: true, how: "colima", ...(ownProfile ? {} : { size }) };
 }
 
+/** Does Docker answer within PROBE_MS? The command is killed at the limit; a runner that never returns counts as no too. */
+async function probe(io: EngineIo, docker: string): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<false>((res) => { timer = setTimeout(() => res(false), PROBE_MS + 1_000); timer.unref?.(); });
+  try {
+    return await Promise.race([io.run(docker, ["version", "--format", "{{.Server.Version}}"], { timeoutMs: PROBE_MS }).then((r) => r.code === 0, () => false), late]);
+  } finally { clearTimeout(timer); }
+}
+
 async function hasProfile(io: EngineIo, colima: string): Promise<boolean> {
   const r = await io.run(colima, ["list", "--json"]);
   if (r.code !== 0) return false;
@@ -151,16 +167,21 @@ function pluginFolder(io: EngineIo): void {
   if (!dir) return;
   const r = addPluginDir(io.env.home, dir);
   if (r === "broken") io.log(`~/.docker/config.json isn't valid JSON, so Orcie left it alone. Add "${dir}" to its "cliPluginsExtraDirs" list yourself.`);
+  if (r === "unwritable") io.log(`Orcie couldn't write ~/.docker/config.json. Add "${dir}" to its "cliPluginsExtraDirs" list yourself.`);
   if (r === "added") io.log("Orcie told Docker where Homebrew keeps its build tool (in ~/.docker/config.json).");
 }
 
 /**
  * Adds `dir` to `cliPluginsExtraDirs` in ~/.docker/config.json and changes nothing else: other keys (registry logins included)
  * and folders already listed stay. Broken JSON is left untouched. Written to a temporary file in the same folder, then renamed
- * over the original, keeping its permissions (0600 for a new file). The file's contents never go to output.
+ * over the original, keeping its permissions (0600 for a new file). A symlinked file (dotfiles) is written at its target, so
+ * the link stays. A failed write (read-only home, full disk, a folder owned by root) removes the temporary file and reports
+ * "unwritable"; nothing throws. The file's contents never go to output.
  */
-export function addPluginDir(home: string, dir: string): "present" | "added" | "broken" {
-  const folder = join(home, ".docker"), file = join(folder, "config.json");
+export function addPluginDir(home: string, dir: string): "present" | "added" | "broken" | "unwritable" {
+  let file = join(home, ".docker", "config.json");
+  try { file = realpathSync(file); } catch { /* no file yet (or a dangling link): written where it is named */ }
+  const folder = dirname(file);
   let cfg: Record<string, unknown> = {};
   let mode = 0o600;
   if (existsSync(file)) {
@@ -174,11 +195,16 @@ export function addPluginDir(home: string, dir: string): "present" | "added" | "
   if (had !== undefined && !(Array.isArray(had) && had.every((x) => typeof x === "string"))) return "broken";
   const list = (had as string[] | undefined) ?? [];
   if (list.includes(dir)) return "present";
-  mkdirSync(folder, { recursive: true, mode: 0o700 });
   const tmp = join(folder, `.config.json.orcie-${process.pid}`);
-  writeFileSync(tmp, `${JSON.stringify({ ...cfg, cliPluginsExtraDirs: [...list, dir] }, null, 2)}\n`, { mode });
-  chmodSync(tmp, mode);
-  renameSync(tmp, file);
+  try {
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    writeFileSync(tmp, `${JSON.stringify({ ...cfg, cliPluginsExtraDirs: [...list, dir] }, null, 2)}\n`, { mode });
+    chmodSync(tmp, mode);
+    renameSync(tmp, file);
+  } catch {
+    try { rmSync(tmp, { force: true }); } catch { /* the folder itself may be unwritable */ }
+    return "unwritable";
+  }
   return "added";
 }
 

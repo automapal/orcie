@@ -41,7 +41,7 @@ export interface Deps {
   readonly interactive?: boolean;
   /** The user's home folder (tests give a fake one); uninstall never deletes it, an ancestor of it, or `/`. */
   readonly home?: string;
-  readonly run: (cmd: string, args: readonly string[], opts?: { cwd?: string; inherit?: boolean }) => Promise<{ code: number; stdout: string; stderr: string }>;
+  readonly run: (cmd: string, args: readonly string[], opts?: { cwd?: string; inherit?: boolean; timeoutMs?: number }) => Promise<{ code: number; stdout: string; stderr: string }>;
   readonly portFree: (port: number) => Promise<boolean>;
   readonly get: (url: string, headers?: Record<string, string>) => Promise<{ status: number; body: unknown } | undefined>;
   /** `json`: a JSON body; `timeoutMs`: longer than the default 2 s, for a call that starts containers. */
