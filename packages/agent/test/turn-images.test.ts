@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { imagesNote, toolAllowed, withDecide, type RunInput, type TurnFn } from "../src/claude.js";
-import { codexArgs } from "../src/codex.js";
+import { CODEX_MODELS, codexArgs } from "../src/codex.js";
 import { createAgentService } from "../src/service.js";
 
 const TOKEN = "t".repeat(32);
@@ -51,7 +51,7 @@ describe("images in a turn (D63)", () => {
     expect(imagesNote(undefined)).toBe("");
   });
   it("Codex: each image is an -i argument, before a resumed session's id", () => {
-    const a = codexArgs({ prompt: "p", model: "gpt-5.5", modelAccess: { root: "http://127.0.0.1:7000/model", key: "k" }, images: ["/data/files/a.png", "/data/files/b.jpg"], sessionId: "01a243a6-2402-7d51-9178-452ab9d65e96" });
+    const a = codexArgs({ prompt: "p", model: CODEX_MODELS[0]!, modelAccess: { root: "http://127.0.0.1:7000/model", key: "k" }, images: ["/data/files/a.png", "/data/files/b.jpg"], sessionId: "01a243a6-2402-7d51-9178-452ab9d65e96" });
     const i = a.indexOf("-i");
     expect(a.slice(i, i + 4)).toEqual(["-i", "/data/files/a.png", "-i", "/data/files/b.jpg"]);
     expect(a.indexOf("resume")).toBeGreaterThan(i);
