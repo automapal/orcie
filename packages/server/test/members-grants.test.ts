@@ -145,7 +145,7 @@ describe("L2.3 member posting (S11, taint)", () => {
 
   it("a pending or disabled member gets nothing, and a member cannot reach owner routes or change their own access", async () => {
     const w = await world();
-    for (const [m, p, b] of [["GET", "/api/people"], ["PUT", `/api/people/${w.mia.id}/access`, { role: "member", canSend: true, rooms: [w.hidden], agents: [] }], ["PATCH", `/api/people/${w.mia.id}`, { state: "approved" }], ["GET", "/api/audit"], ["GET", "/api/search?q=x"]] as const) {
+    for (const [m, p, b] of [["GET", "/api/people"], ["PUT", `/api/people/${w.mia.id}/access`, { role: "member", canSend: true, rooms: [w.hidden], agents: [] }], ["PATCH", `/api/people/${w.mia.id}`, { state: "approved" }], ["GET", "/api/audit"]] as const) {
       expect((await call(w.mia, m, p, b)).status).toBe(404);
     }
     await call(w.owner, "PATCH", `/api/people/${w.mia.id}`, { state: "disabled" });
@@ -162,5 +162,58 @@ describe("L2.3 member posting (S11, taint)", () => {
     expect((await call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "member", canSend: true, rooms: [], agents: ["ghost"] })).status).toBe(400);
     const kinds = ((await json(await call(w.owner, "GET", "/api/audit"))).entries as any[]).map((e) => e.kind);
     expect(kinds).toContain("person.access");
+  });
+});
+
+describe("D78: member threads and search follow the grants", () => {
+  const say = async (w: Awaited<ReturnType<typeof world>>, cid: string, text: string) => {
+    const rr = await call(w.owner, "POST", `/api/conversations/${cid}/messages`, { text, clientMessageId: `m-${text.replace(/\W/g, "").slice(0, 24)}` });
+    const r = await json(rr);
+    await srv!.idle();
+    return r;
+  };
+  const seqOf = async (w: Awaited<ReturnType<typeof world>>, cid: string, text: string) =>
+    ((await json(await call(w.owner, "GET", `/api/conversations/${cid}/messages`))).messages as any[]).find((m) => m.text === text).seq as number;
+
+  it("search returns only granted rooms and never the owner's DM", async () => {
+    const w = await world();
+    const dm = (await json(await call(w.owner, "GET", "/api/conversations"))).conversations.find((c: any) => c.kind === "owner-dm");
+    await say(w, w.granted, "zebra in the open room");
+    await say(w, w.hidden, "zebra in the secret room");
+    await say(w, dm.id, "zebra in the owner dm");
+    const r = await json(await call(w.mia, "GET", "/api/search?q=zebra"));
+    expect([...new Set(r.results.map((x: any) => x.conversationId))]).toEqual([w.granted]);
+    expect(JSON.stringify(r)).not.toMatch(/secret room|owner dm/);
+    expect((await json(await call(w.mia, "GET", `/api/search?q=zebra&conversationId=${w.hidden}`))).results).toEqual([]);
+    expect(new Set((await json(await call(w.owner, "GET", "/api/search?q=zebra"))).results.map((x: any) => x.conversationId)).size).toBe(3);
+  });
+
+  it("a thread opens in a granted room; ungranted, DM and unknown ids give the same 404", async () => {
+    const w = await world();
+    const dm = (await json(await call(w.owner, "GET", "/api/conversations"))).conversations.find((c: any) => c.kind === "owner-dm");
+    await say(w, w.granted, "parent one");
+    await say(w, w.hidden, "parent two");
+    await say(w, dm.id, "parent three");
+    const ok = await call(w.mia, "GET", `/api/conversations/${w.granted}/threads/${await seqOf(w, w.granted, "parent one")}`);
+    expect(ok.status).toBe(200);
+    expect((await json(ok)).parent.text).toBe("parent one");
+    const bodies = new Set<string>();
+    for (const [cid, text] of [[w.hidden, "parent two"], [dm.id, "parent three"]] as const) {
+      const r = await call(w.mia, "GET", `/api/conversations/${cid}/threads/${await seqOf(w, cid, text)}`);
+      expect(r.status).toBe(404); bodies.add(await r.text());
+    }
+    const unknown = await call(w.mia, "GET", `/api/conversations/nope/threads/1`);
+    expect(unknown.status).toBe(404); bodies.add(await unknown.text());
+    expect(bodies.size).toBe(1);
+  });
+
+  it("a member with no grants finds nothing and opens nothing; revoking takes effect at once", async () => {
+    const w = await world();
+    await say(w, w.granted, "yak");
+    const seq = await seqOf(w, w.granted, "yak");
+    expect((await json(await call(w.mia, "GET", "/api/search?q=yak"))).results.length).toBeGreaterThan(0);
+    await call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "member", canSend: true, rooms: [], agents: [] });
+    expect((await json(await call(w.mia, "GET", "/api/search?q=yak"))).results).toEqual([]);
+    expect((await call(w.mia, "GET", `/api/conversations/${w.granted}/threads/${seq}`)).status).toBe(404);
   });
 });

@@ -1266,7 +1266,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           }
           const memberRoute = !!pat && !pat.startsWith("/api/2fa");
           // L2.3: an approved member reaches only the event stream and the conversation routes; each of those filters by grant itself.
-          const memberOk = !!hit && ((method === "GET" && (pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages"))
+          const memberOk = !!hit && ((method === "GET" && (pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages" || pat === "/api/conversations/:id/threads/:seq" || pat === "/api/search"))
             || (method === "POST" && pat === "/api/conversations/:id/messages"));
           const twofaOpen = pub && !!pat && pat.startsWith("/api/2fa");
           if (!(twofaOpen || (memberRoute && memberOk))) { req.resume(); return send(res, 404, { error: "not_found" }); }
@@ -2051,6 +2051,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           return p ? send(res, 200, p) : notFound(res);
         }
         case "GET /api/conversations/:id/threads/:seq": {
+          if (!canSee(session!.person, id!)) return notFound(res); // ungranted, a DM and unknown are the same 404
           const seq = Number(hit.params["seq"]);
           if (!isValidSeq(seq)) return notFound(res);
           const t = store.thread(id!, seq);
