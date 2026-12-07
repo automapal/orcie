@@ -1,4 +1,5 @@
 // Conversation views. Spec 01 sections 1, 6 and 8.
+import type { MirrorInfo, RemoteMemberView, SharedWithView } from "./room-views.js";
 
 export type ConversationKind = "owner-dm" | "room" | "agent-pair";
 
@@ -24,6 +25,12 @@ export interface ConversationView {
   readonly people?: readonly { readonly name: string; readonly you?: true }[];
   /** A member's view of a room only: every agent in it by name; `answersYou` is false for one the owner did not grant them. The id is given only when `answersYou` is true. */
   readonly agents?: readonly { readonly name: string; readonly answersYou: boolean; readonly id?: string }[];
+  /** C4, guest side: this room lives on another Orcie (room-views.ts). The owner only; read-only, no composer. */
+  readonly mirror?: MirrorInfo;
+  /** C4, host owner's view of a room only: the paired Orcies it is shared with. Never sent to members or viewers. */
+  readonly sharedWith?: readonly SharedWithView[];
+  /** C4, host owner's view of a room only: the other Orcies' agents in it. Never sent to members or viewers. */
+  readonly remoteMembers?: readonly RemoteMemberView[];
 }
 
 /** Longest lastPreview, in characters. */
