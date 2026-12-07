@@ -62,6 +62,7 @@ const UNSET_IN_PRODUCTION: Record<string, string> = {
   googleIdp: "test injection; production uses Google",
   cloudSignIn: "test injection; production builds the real client with the pinned root (cloudWiring)",
   fakeScript: "test injection; works only with test login",
+  restricted: "C3/C4: set by the peer DM store once C3 lands; tests set it to exercise the router's restricted turn",
   peerTimers: "default on",
   browserAvailable: "defaults to BROWSER_AVAILABLE (on)",
   browserReadyMs: "defaults to 20 s",

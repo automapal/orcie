@@ -264,6 +264,8 @@ export interface AiProvider {
   accountModels?(): Promise<readonly string[] | undefined>;
   /** `system` is the framed profile, appended to the agent's system instructions on every call, resumed ones included. `signal` is Stop: when it fires, the provider ends the turn at once (closes its request, so the CLI is killed). */
   runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; /** D63: up to 4 images of this turn's messages, base64. */ images?: ReadonlyArray<{ id: string; contentType: string; data: string }>; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string; web?: boolean; browser?: boolean; webNow?: () => boolean; decide?: DecideTool;
+    /** C3/C4: a restricted turn runs with no tools but the one named in `onToolCall`'s allow-list, a fresh session, no web, browser or images. A provider that cannot do this refuses the turn (RESTRICTED_UNSUPPORTED); it never falls back to a normal turn. */
+    restricted?: boolean;
     /** D66: git's credential helper in the agent's container asks for a code-host credential for this https host; undefined refuses. Never a tool, never in the turn's text. */
     codeHost?: (host: string) => { readonly username: string; readonly password: string } | undefined }): AsyncIterable<TurnEvent> & {
     /** Resolves after the stream ends with the session to resume next time. */
