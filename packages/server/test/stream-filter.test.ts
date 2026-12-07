@@ -64,3 +64,14 @@ describe("notice codes for members (P0)", () => {
     expect(ev.message.noticeCode).toBe("agent-unavailable");
   });
 });
+
+describe("unread is the owner's own read state", () => {
+  const ev = { id: 7, type: "conversation", conversationId: "room-a", unread: 5 };
+  it("keeps the count for the owner", () => {
+    expect(eventForViewer(OWNER_VIEWER, ev)).toEqual(ev);
+  });
+  it("gives a member 0, never the owner's count, on a conversation they can see; one they cannot see is not sent", () => {
+    expect(eventForViewer(member, ev)).toEqual({ id: 7, type: "conversation", conversationId: "room-a", unread: 0 });
+    expect(eventForViewer(member, { ...ev, conversationId: "room-b" })).toBeUndefined();
+  });
+});
