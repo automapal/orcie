@@ -9,7 +9,7 @@ import { checkIdToken, createGoogleClient } from "../src/google.js";
 import { Names, SIGN_CLAIM } from "../src/names.js";
 import { Registry, SIGN_D84_REGISTER, SIGN_REGISTER } from "../src/registry.js";
 import { createCloudServer } from "../src/server.js";
-import { FLOW_COOKIE, instanceSub, SIGN_EXCHANGE } from "../src/web.js";
+import { FLOW_COOKIE, instanceSub, LINK_WRONG_GLOBAL, SIGN_EXCHANGE } from "../src/web.js";
 import { makeFakeGoogle } from "./fake-google.js";
 import { macKey, makeCloud, rawX, TEST_NOW } from "./helpers.js";
 
@@ -23,14 +23,14 @@ afterEach(() => { for (const f of closers.splice(0)) f(); now = TEST_NOW; });
 
 const fakeGoogle = () => makeFakeGoogle({ clientId: CLIENT_ID, secret: SECRET, nowS: () => now });
 
-async function boot(o: { pagesPerMinute?: number; noKeys?: boolean } = {}) {
+async function boot(o: { pagesPerMinute?: number; noKeys?: boolean; log?: (l: string) => void } = {}) {
   const c = makeCloud();
   const g = fakeGoogle();
   const registry = new Registry({ dbPath: join(c.dir, "cloud.db"), nowMs: () => now * 1000 });
   const names = new Names({ dbPath: join(c.dir, "cloud.db"), registry, origin: ORIGIN, nowMs: () => now * 1000 });
   const subSecret = randomBytes(32);
   const google = createGoogleClient({ clientId: CLIENT_ID, clientSecret: () => SECRET, doFetch: g.doFetch, nowMs: () => now * 1000 });
-  const { server, webSizes } = createCloudServer({ store: c.store, registry, names, google, subSecret, publicOrigin: ORIGIN, nowMs: () => now * 1000, ...(o.pagesPerMinute ? { pagesPerMinute: o.pagesPerMinute } : {}) });
+  const { server, webSizes } = createCloudServer({ store: c.store, registry, names, google, subSecret, publicOrigin: ORIGIN, nowMs: () => now * 1000, ...(o.pagesPerMinute ? { pagesPerMinute: o.pagesPerMinute } : {}), ...(o.log ? { log: o.log } : {}) });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   closers.push(() => { server.close(); names.close(); registry.close(); c.store.close(); });
   // The signing keys, as the Mac's daily run uploads them.
@@ -379,6 +379,118 @@ describe("C0 /approve at the cloud", () => {
     const stale = sign(null, Buffer.from(`${SIGN_D84_REGISTER}${pk}\nalice\n${n}\n${now - 601}`), k.privateKey).toString("base64url");
     expect((await post({ public_key: pk, name: "alice", nonce: n, iat: now - 601, sig: stale })).status).toBe(400);
     expect((await get(t, `/approve?t=${"A".repeat(43)}`)).status).toBe(404);
+  });
+
+  /** An instance's signed D84 register over HTTP; its key, nonce and the cloud's answer. */
+  async function d84(t: T, name = "alice") {
+    const k = generateKeyPairSync("ed25519");
+    const pk = rawX(k.publicKey), n = randomBytes(32).toString("base64url");
+    const sig = sign(null, Buffer.from(`${SIGN_D84_REGISTER}${pk}\n${name}\n${n}\n${now}`), k.privateKey).toString("base64url");
+    const r = await fetch(`${t.base}/api/v1/instances`, { method: "POST", body: JSON.stringify({ public_key: pk, name, nonce: n, iat: now, sig }) });
+    expect(r.status).toBe(200);
+    const a = await r.json() as { request_id: string; challenge: string; user_code: string; approve_url: string };
+    const done = () => fetch(`${t.base}/api/v1/instances/${a.request_id}/complete`, { method: "POST", body: JSON.stringify({ signature: sign(null, Buffer.from(SIGN_REGISTER + a.challenge), k.privateKey).toString("base64url") }) });
+    return { k, pk, n, ...a, done };
+  }
+  /** Types a code at /link from an address: the form (its cookie and CSRF), then the post. */
+  async function enter(t: T, code: string, ip = "198.51.100.7") {
+    const form = await get(t, "/link", undefined, { "orcie-client-ip": ip });
+    expect(form.status).toBe(200);
+    const csrf = /name="csrf" value="([^"]+)"/.exec(await form.text())![1]!;
+    const c = /__Host-orcie-link=([^;]+)/.exec(form.headers.get("set-cookie")!)![1]!;
+    return fetch(`${t.base}/link`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie: `__Host-orcie-link=${c}`, origin: ORIGIN, "orcie-client-ip": ip }, body: new URLSearchParams({ csrf, code }).toString() });
+  }
+
+  it("D84 /link: the terminal's code leads to Google with the instance's nonce and the 'orcie setup' page; the code works once", async () => {
+    const t = await boot();
+    const a = await d84(t);
+    const r = await enter(t, a.user_code.toLowerCase());
+    expect(r.status).toBe(302);
+    const to = new URL(r.headers.get("location")!);
+    expect(to.searchParams.get("nonce")).toBe(a.n);
+    const html = await (await get(t, `/auth/google/callback?${new URLSearchParams(t.g.consent(to.href))}`, cookieFrom(r))).text();
+    expect(html).toContain("Only continue if you just ran <code>orcie setup</code> yourself.");
+    expect(html).toContain(a.pk.slice(0, 8));
+    expect(html.indexOf('value="deny"')).toBeLessThan(html.indexOf('value="approve"'));
+    expect((await enter(t, a.user_code)).status).toBe(400);
+  });
+
+  it("D84 /link: the form needs its own cookie and CSRF value and a same-origin post", async () => {
+    const t = await boot();
+    const a = await d84(t);
+    const post = (h: Record<string, string>, b: Record<string, string>) => fetch(`${t.base}/link`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", ...h }, body: new URLSearchParams(b).toString() });
+    expect((await post({ origin: ORIGIN }, { csrf: "x".repeat(43), code: a.user_code })).status).toBe(400);
+    expect((await post({ origin: ORIGIN, cookie: "__Host-orcie-link=" + "y".repeat(43) }, { csrf: "x".repeat(43), code: a.user_code })).status).toBe(400);
+    expect((await post({ origin: "https://evil.example", cookie: "__Host-orcie-link=" + "x".repeat(43) }, { csrf: "x".repeat(43), code: a.user_code })).status).toBe(403);
+    // Nothing above used the code up.
+    expect((await enter(t, a.user_code)).status).toBe(302);
+  });
+
+  it("D84 /link: after 5 wrong codes from one address the 6th is refused even if right; another address still works", async () => {
+    const t = await boot();
+    const a = await d84(t);
+    for (let n = 0; n < 5; n++) expect((await enter(t, "BBBB-BBBB")).status).toBe(400);
+    expect((await enter(t, a.user_code)).status).toBe(429);
+    expect((await enter(t, a.user_code, "198.51.100.8")).status).toBe(302);
+    now += 601;
+    const b = await d84(t, "bob");
+    expect((await enter(t, b.user_code)).status).toBe(302);
+  });
+
+  it(`D84 /link: after ${LINK_WRONG_GLOBAL} wrong codes in an hour every code is refused, with minutes to wait and one log line; the web link still works`, async () => {
+    const lines: string[] = [];
+    now = Math.floor(TEST_NOW / 3600) * 3600 + 600; // ten minutes into a clock hour
+    const t = await boot({ log: (l) => lines.push(l) });
+    const a = await d84(t);
+    for (let n = 0; n < LINK_WRONG_GLOBAL; n++) await enter(t, "BBBB-BBBB", `2001:db8::${n.toString(16)}`);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(`after ${LINK_WRONG_GLOBAL} wrong codes`);
+    const r = await enter(t, a.user_code, "192.0.2.1");
+    expect(r.status).toBe(429);
+    expect(await r.text()).toContain("Too many attempts right now, try again in 50 minutes.");
+    expect((await get(t, `/approve?t=${new URL(a.approve_url).searchParams.get("t")}`)).status).toBe(302);
+    expect(lines).toHaveLength(1);
+    now += 50 * 60;
+    const b = await d84(t, "bob");
+    expect((await enter(t, b.user_code, "192.0.2.1")).status).toBe(302);
+  });
+
+  it("D84: the request id alone opens nothing; the approve link works once", async () => {
+    const t = await boot();
+    const a = await d84(t);
+    expect((await get(t, `/approve?request=${a.request_id}`)).status).toBe(404);
+    const t1 = new URL(a.approve_url).search;
+    expect((await get(t, `/approve${t1}`)).status).toBe(302);
+    expect((await get(t, `/approve${t1}`)).status).toBe(404);
+  });
+
+  it("D84 complete over HTTP: slow_down, then expired_token", async () => {
+    const t = await boot();
+    const a = await d84(t);
+    expect((await a.done()).status).toBe(202);
+    const fast = await a.done();
+    expect(fast.status).toBe(429);
+    expect(await fast.json()).toEqual({ error: "slow_down" });
+    now += 601;
+    const gone = await a.done();
+    expect(gone.status).toBe(410);
+    expect(await gone.json()).toEqual({ error: "expired_token" });
+  });
+
+  it("D84: a name another Orcie holds is refused at approve; the instance hears 409 name_taken", async () => {
+    const t = await boot();
+    const other = instance(t);
+    const rid = claim(t, other, "alice");
+    expect(t.names.approve(rid, "google:google-sub-1").ok).toBe(true);
+    const a = await d84(t, "alice");
+    const p = await approvePage(t, new URL(a.approve_url).pathname + new URL(a.approve_url).search);
+    const r = await answer(t, p.cookie, { decision: "approve", csrf: p.csrf! });
+    expect(r.status).toBe(409);
+    expect(await r.text()).toContain("Another Orcie has this address now");
+    const c = await a.done();
+    expect(c.status).toBe(409);
+    expect(await c.json()).toEqual({ error: "name_taken" });
+    expect(t.registry.instance(other.id)).toBeDefined();
   });
 
   it("registration denied: the instance hears 403; an unknown or expired request gets no Google step", async () => {

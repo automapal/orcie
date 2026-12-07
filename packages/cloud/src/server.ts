@@ -28,13 +28,15 @@ export interface CloudServerOptions {
   readonly nameDomain?: string;
   /** Requests per client address per minute on the browser pages (/signin, its confirmation, /approve, Google's callback): each costs a Google round trip. */
   readonly pagesPerMinute?: number;
+  /** Where the cloud writes an operational line (the /link lockout); default stderr. */
+  readonly log?: (line: string) => void;
   /** Lookups signed by the relay (checked first) use their own bucket, so strangers can't spend it and the relay's own checks aren't throttled by them. */
   readonly relayPerMinute?: number;
   /** D74: the official website, served on the cloud's own host for GET and HEAD of its paths (`loadSite`). */
   readonly site?: Site;
 }
 
-const PAGES = new Set(["/signin", "/signin/confirm", "/approve", "/auth/google/callback"]);
+const PAGES = new Set(["/signin", "/signin/confirm", "/approve", "/auth/google/callback", "/link"]);
 
 const MAX_BODY = 256 * 1024;
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -91,7 +93,7 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
   });
 
   const web = o.google && o.registry && o.subSecret && o.subSecret.length >= 32
-    ? createWeb({ google: o.google, registry: o.registry, store: o.store, ...(o.names ? { names: o.names } : {}), origin: (o.publicOrigin ?? "https://orcie.automapal.com").replace(/\/+$/, ""), nameDomain: o.nameDomain ?? NAME_DOMAIN, subSecret: o.subSecret, nowMs }, { send, json, readBody, address: clientAddress })
+    ? createWeb({ google: o.google, registry: o.registry, store: o.store, ...(o.names ? { names: o.names } : {}), origin: (o.publicOrigin ?? "https://orcie.automapal.com").replace(/\/+$/, ""), nameDomain: o.nameDomain ?? NAME_DOMAIN, subSecret: o.subSecret, nowMs, ...(o.log ? { log: o.log } : {}) }, { send, json, readBody, address: clientAddress })
     : undefined;
 
   const readJson = async (req: IncomingMessage, res: ServerResponse): Promise<unknown> => {
@@ -169,7 +171,9 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
           case "registered": return json(res, 200, { instance_id: r.instanceId, ...(r.idToken ? { name: r.name, id_token: r.idToken } : {}) });
           case "waiting": return json(res, 202, { status: "waiting" });
           case "denied": return json(res, 403, { error: "refused" });
-          case "expired": return json(res, 410, { error: "request_expired" });
+          case "expired": return json(res, 410, { error: r.d84 ? "expired_token" : "request_expired" });
+          case "slow_down": return json(res, 429, { error: "slow_down" });
+          case "name_taken": return json(res, 409, { error: "name_taken" });
           default: return json(res, 404, { error: "not_found" });
         }
       }
