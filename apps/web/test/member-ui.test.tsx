@@ -105,6 +105,22 @@ describe("the read-only note is not permanent", () => {
     await waitFor(() => expect(api.postMessage).toHaveBeenCalledTimes(2));
     expect(screen.queryByTestId("read-only-note")).toBeNull();
   });
+  it("a session re-read that says canSend:true brings the composer back without Try again", async () => {
+    const api = memberApi(async () => { throw new ApiError(403, "cannot_send"); });
+    window.history.replaceState({}, "", "/c/room1");
+    const el = (extra: Record<string, unknown>) => <App api={api} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner={false} {...extra} />;
+    const { rerender } = render(el({}));
+    fireEvent.change(await screen.findByTestId("composer-input"), { target: { value: "hi" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await screen.findByTestId("read-only-note");
+    rerender(el({ canSend: true }));
+    expect(await screen.findByTestId("composer-input")).toBeInTheDocument();
+    expect(screen.queryByTestId("read-only-note")).toBeNull();
+    // and the refusal is forgotten, not just hidden: a session that no longer says anything doesn't bring the note back
+    rerender(el({}));
+    expect(screen.getByTestId("composer-input")).toBeInTheDocument();
+    expect(screen.queryByTestId("read-only-note")).toBeNull();
+  });
   it("when the session itself says canSend:false there is nothing to retry, and canSend:true shows the composer", async () => {
     const { unmount } = mount(memberApi(async () => ({})), { canSend: false });
     await screen.findByTestId("read-only-note");
