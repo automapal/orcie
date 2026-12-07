@@ -26,11 +26,18 @@ export function acquireDataDirLock(dataDir: string, opts: { pid?: number; alive?
   const alive = opts.alive ?? pidAlive;
   const path = lockPath(dataDir);
   for (let attempt = 0; attempt < 3; attempt++) {
+    // Write the pid to a private file and link it into place: the lock never exists without a pid in it, and link fails
+    // (EEXIST) if a lock is already there. Creating it empty with wx and writing after would leave a moment a second
+    // starter reads as stale.
+    const tmp = `${path}.new.${pid}.${Math.random().toString(36).slice(2)}`;
     try {
-      const fd = openSync(path, "wx", 0o600);
+      const fd = openSync(tmp, "wx", 0o600);
       try { writeSync(fd, `${pid}\n`); } finally { closeSync(fd); }
+      linkSync(tmp, path);
+      rmSync(tmp, { force: true });
       return { release: () => { try { if (Number(readFileSync(path, "utf8").trim()) === pid) rmSync(path, { force: true }); } catch { /* already gone */ } } };
     } catch (e) {
+      rmSync(tmp, { force: true });
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
     }
     let other = NaN; let mtime = 0;
