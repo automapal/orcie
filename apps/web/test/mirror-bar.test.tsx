@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { MirrorBar } from "../src/MirrorBar";
+import { ApiError } from "../src/api";
 
 const mine = [{ id: "a1", name: "Scout", status: "idle" }, { id: "a2", name: "Mina", status: "idle" }];
 
@@ -39,5 +40,12 @@ describe("MirrorBar", () => {
     fireEvent.click(screen.getByLabelText("Remove Mina"));
     await waitFor(() => expect(onRemove).toHaveBeenCalledWith("a2"));
     expect(onLeave).not.toHaveBeenCalled();
+  });
+  it("a host-removed agent that is added again gets the host's line, not a generic one", async () => {
+    const onAdd = vi.fn().mockRejectedValue(new ApiError(409, "agent_removed"));
+    render(<MirrorBar mirror={{ hostOrg: "Acme", state: "active", agents: [] }} myAgents={mine} onAdd={onAdd} onRemove={vi.fn()} onLeave={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("mirror-add"));
+    fireEvent.click(screen.getByLabelText("Scout"));
+    await waitFor(() => expect(screen.getByTestId("mirror-error").textContent).toBe("This agent was removed from this room and can't be added back yet."));
   });
 });
