@@ -63,6 +63,17 @@ describe("setup", () => {
     expect(w.logs.join("\n")).toContain("http://127.0.0.1:8088");
     expect(w.logs.join("\n")).toContain("one-time link");
   });
+  it("a release install refuses fake mode and starts nothing; a test-build package allows it (D86, QA)", async () => {
+    const rel = world({ prebuilt: true, buildId: "0.0.38+abc1234" });
+    expect(await setup(rel.deps, { fake: true })).toBe(1);
+    expect(rel.spawned).toEqual([]);
+    expect(rel.ran).toEqual([]);
+    expect(readSettings(rel.deps)).toBeUndefined();
+    expect(rel.logs.join("\n")).toContain("isn't available");
+    const test = world({ prebuilt: true, testBuild: true, buildId: "0.0.38+abc1234" });
+    expect(await setup(test.deps, { fake: true })).toBe(0);
+    expect(test.spawned.length).toBe(1);
+  });
   it("an installed release package is already built: setup runs no npm, and still builds the agent image", async () => {
     const w = world({ prebuilt: true, buildId: "0.0.38+abc1234" });
     expect(await setup(w.deps)).toBe(0);

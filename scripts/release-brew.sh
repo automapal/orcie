@@ -119,6 +119,13 @@ if ! "$work/src/tools/check-release-package.sh" "$work/pkg"; then echo "The pack
   && git tag "v$ver" && git push -q origin HEAD:main "v$ver" )
 # The cask pins the release commit as well as the tag: Homebrew refuses the download if the tag was moved since.
 rel_sha="$(cd "$work/rel" && git rev-parse HEAD)"
+# D86: the Linux installer (install.sh) downloads a release file and its required sha256, and LATEST for the newest version.
+( cd "$work" && mkdir -p "assets/orcie-$ver" && (cd rel && git archive HEAD) | tar -x -C "assets/orcie-$ver" \
+  && tar -czf "assets/orcie-$ver.tar.gz" -C assets "orcie-$ver" && (cd assets && shasum -a 256 "orcie-$ver.tar.gz" > "orcie-$ver.tar.gz.sha256") \
+  && echo "$ver" > assets/LATEST \
+  && gh release create "v$ver" --repo "$REL_REPO" --verify-tag --latest --title "orcie $ver" --notes "Built from $SRC_REPO $short." \
+       "assets/orcie-$ver.tar.gz" "assets/orcie-$ver.tar.gz.sha256" assets/LATEST >/dev/null ) \
+  || echo "note: the GitHub release files for v$ver (Linux install) weren't made; make them by hand."
 git worktree remove --force "$work/src"
 
 gh repo clone "$TAP_REPO" "$work/tap" -- -q

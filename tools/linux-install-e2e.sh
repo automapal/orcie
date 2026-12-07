@@ -16,41 +16,66 @@ name="node-v$NODE_VERSION-linux-$narch.tar.gz"; m="$cache/node/v$NODE_VERSION"
 [ -f "$m/SHASUMS256.txt" ] || curl -fsSL "https://nodejs.org/dist/v$NODE_VERSION/SHASUMS256.txt" -o "$m/SHASUMS256.txt"
 [ -f "$m/$name" ] || curl -fsSL "https://nodejs.org/dist/v$NODE_VERSION/$name" -o "$m/$name"
 
-# The release package from this checkout, as the releases host would serve it: X.Y.Z.tar.gz, its sha256, and "latest".
-ver=9.9.9
-scripts/package-release.sh "$ver" "$work/pkg" >/dev/null
-printf '%s\n%s\n' "$ver" "$(git rev-parse HEAD)" > "$work/pkg/RELEASE"
-mkdir -p "$work/rel"; mv "$work/pkg" "$work/orcie-$ver"
-(cd "$work" && COPYFILE_DISABLE=1 tar --no-xattrs -czf "rel/$ver.tar.gz" "orcie-$ver" 2>/dev/null || tar -czf "rel/$ver.tar.gz" "orcie-$ver")
-(cd "$work/rel" && { sha256sum "$ver.tar.gz" 2>/dev/null || shasum -a 256 "$ver.tar.gz"; } > "$ver.tar.gz.sha256" && echo "$ver" > latest)
+# Release hosts laid out like GitHub releases (latest/download/LATEST, download/vX.Y.Z/orcie-X.Y.Z.tar.gz and .sha256):
+#   rel  the release package from this checkout, as release-brew.sh makes it
+#   tst  the same package marked TEST-BUILD (the only kind that may run fake mode), as 9.9.8
+#   bad  a package that doesn't match its sha256;  nosum  a package with no sha256
+host() { # host <dir> <version> <package-dir>
+  mkdir -p "$1/latest/download" "$1/download/v$2"; echo "$2" > "$1/latest/download/LATEST"
+  (cd "$(dirname "$3")" && COPYFILE_DISABLE=1 tar --no-xattrs -czf "$1/download/v$2/orcie-$2.tar.gz" "$(basename "$3")" 2>/dev/null || tar -czf "$1/download/v$2/orcie-$2.tar.gz" "$(basename "$3")")
+  (cd "$1/download/v$2" && { sha256sum "orcie-$2.tar.gz" 2>/dev/null || shasum -a 256 "orcie-$2.tar.gz"; } > "orcie-$2.tar.gz.sha256")
+}
+scripts/package-release.sh 9.9.9 "$work/orcie-9.9.9" >/dev/null
+printf '%s\n%s\n' 9.9.9 "$(git rev-parse HEAD)" > "$work/orcie-9.9.9/RELEASE"
+tools/check-release-package.sh "$work/orcie-9.9.9" >/dev/null || { echo "the package failed its release check"; exit 1; }
+cp -R "$work/orcie-9.9.9" "$work/orcie-9.9.8"; printf '%s\n%s\n' 9.9.8 "$(git rev-parse HEAD)" > "$work/orcie-9.9.8/RELEASE"; touch "$work/orcie-9.9.8/TEST-BUILD"
+if tools/check-release-package.sh "$work/orcie-9.9.8" >/dev/null 2>&1; then echo "a TEST-BUILD package passed the release check"; exit 1; fi
+host "$work/rel" 9.9.9 "$work/orcie-9.9.9"; host "$work/tst" 9.9.8 "$work/orcie-9.9.8"
+host "$work/bad" 9.9.9 "$work/orcie-9.9.9"; echo "$(printf '0%.0s' $(seq 64))  orcie-9.9.9.tar.gz" > "$work/bad/download/v9.9.9/orcie-9.9.9.tar.gz.sha256"
+host "$work/nosum" 9.9.9 "$work/orcie-9.9.9"; rm "$work/nosum/download/v9.9.9/orcie-9.9.9.tar.gz.sha256"
 cp scripts/install.sh "$work/install.sh"
-# A host whose package doesn't match its sha256: the installer must refuse it and install nothing.
-mkdir -p "$work/bad"; cp "$work/rel/$ver.tar.gz" "$work/rel/latest" "$work/bad/"; echo "0000000000000000000000000000000000000000000000000000000000000000  $ver.tar.gz" > "$work/bad/$ver.tar.gz.sha256"
+# The script cut off at every tenth of its length, as a dropped `curl | sh` would leave it.
+n=$(wc -c < scripts/install.sh); for t in 1 2 3 4 5 6 7 8 9; do head -c "$(( n * t / 10 ))" scripts/install.sh > "$work/install-cut-$t.sh"; done
 
 # A clean Ubuntu with only libatomic1 added (Node's Linux build needs it; server images carry it, the minimal image doesn't).
 base="orcie-e2e-linux:$(echo "$image" | tr ':/' '--')"
 docker image inspect "$base" >/dev/null 2>&1 || printf 'FROM %s\nRUN apt-get update && apt-get install -y --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/*\n' "$image" | docker build -q -t "$base" - >/dev/null
 
-docker run --rm --network none -e ORCIE_SKIP_DOCKER=1 \
+cat > "$work/inbox.sh" <<'INBOX'
+set -eu
+cd ~
+export ORCIE_NODE_MIRROR=/node-mirror ORCIE_NODE_VERSION="$NODE_VERSION" PATH="$HOME/.local/bin:$PATH"
+nothing_installed() { [ ! -e "$HOME/.local/bin" ] && [ ! -e "$HOME/.local/share/automapal-orcie" ]; }
+refused() { # refused <label> <expected text> <command...>
+  label="$1" want="$2"; shift 2
+  if "$@" < /dev/null > out.log 2>&1; then echo "FAIL $label: it succeeded"; cat out.log; exit 1; fi
+  [ -z "$want" ] || grep -q "$want" out.log || { echo "FAIL $label: no '$want'"; cat out.log; exit 1; }
+  nothing_installed || { echo "FAIL $label: something was installed"; exit 1; }
+  echo "ok   $label"
+}
+for t in 1 2 3 4 5 6 7 8 9; do refused "a script cut off at $t/10 runs nothing" "" env ORCIE_RELEASES=/e2e/rel sh -c "cat /e2e/install-cut-$t.sh | sh"; done
+refused "a package that fails its sha256" "didn.t match its checksum" env ORCIE_RELEASES=/e2e/bad sh /e2e/install.sh
+refused "a package with no sha256" "couldn.t get the checksum" env ORCIE_RELEASES=/e2e/nosum sh /e2e/install.sh
+
+ORCIE_RELEASES=/e2e/rel sh /e2e/install.sh < /dev/null > install.log 2>&1 || { cat install.log; exit 1; }
+[ "$(orcie version)" = "orcie 9.9.9 (built from $(echo "$SRC" | cut -c1-7))" ] || { echo "FAIL version: $(orcie version)"; exit 1; }
+echo "ok   installed: $(orcie version)"
+if orcie setup --yes --fake < /dev/null > fake.log 2>&1; then echo "FAIL a release ran fake mode"; exit 1; fi
+grep -q "isn't available" fake.log || { cat fake.log; exit 1; }
+! orcie status 2>/dev/null | grep -qi "running" || { echo "FAIL something started"; exit 1; }
+echo "ok   a release refuses --fake and starts nothing"
+
+ORCIE_RELEASES=/e2e/tst sh /e2e/install.sh --version 9.9.8 < /dev/null > install2.log 2>&1 || { cat install2.log; exit 1; }
+orcie setup --yes --fake < /dev/null > setup.log 2>&1 || { tail -30 setup.log; exit 1; }
+ok=""; for i in $(seq 1 30); do if orcie status 2>/dev/null | grep -qi running; then ok=1; break; fi; sleep 1; done
+[ -n "$ok" ] || { echo "FAIL not running"; tail -30 setup.log; exit 1; }
+echo "ok   headless setup on a test build: $(orcie status 2>&1 | grep -i stack | tr -s ' ')"
+orcie down > /dev/null 2>&1 || true
+echo E2E-OK
+INBOX
+
+docker run --rm --network none -e ORCIE_SKIP_DOCKER=1 -e NODE_VERSION="$NODE_VERSION" -e SRC="$(git rev-parse HEAD)" \
   -v "$work:/e2e:ro" -v "$cache/node:/node-mirror:ro" "$base" bash -euo pipefail -c '
     useradd -m tester
-    su tester -c "
-      set -eu
-      cd ~
-      if ORCIE_RELEASES=/e2e/bad ORCIE_NODE_MIRROR=/node-mirror ORCIE_NODE_VERSION='"$NODE_VERSION"' sh /e2e/install.sh < /dev/null > bad.log 2>&1; then echo \"tampered package was installed\"; exit 1; fi
-      grep -q \"didn.t match its checksum\" bad.log || { cat bad.log; exit 1; }
-      [ ! -e \$HOME/.local/bin/orcie ] || { echo \"a command was linked from a tampered package\"; exit 1; }
-      echo \"TAMPERED: refused\"
-      ORCIE_RELEASES=/e2e/rel ORCIE_NODE_MIRROR=/node-mirror ORCIE_NODE_VERSION='"$NODE_VERSION"' sh /e2e/install.sh < /dev/null
-      export PATH=\$HOME/.local/bin:\$PATH
-      echo \"VERSION: \$(orcie version)\"
-      orcie setup --yes --fake < /dev/null > setup.log 2>&1 || { tail -30 setup.log; exit 1; }
-      port=\$(node -e \"console.log(require(process.env.HOME+\\\"/.local/share/automapal-orcie/default/settings.json\\\").port)\" 2>/dev/null || \$HOME/.local/share/automapal-orcie/install/node/bin/node -e \"console.log(require(process.env.HOME+\\\"/.local/share/automapal-orcie/default/settings.json\\\").port)\")
-      ok=\"\"; for i in \$(seq 1 30); do if orcie status 2>/dev/null | grep -qi running; then ok=1; break; fi; sleep 1; done
-      echo \"STATUS: \$(orcie status 2>&1 | head -3 | tr \"\\n\" \" \")\"
-      [ -n \"\$ok\" ] || { tail -30 setup.log; exit 1; }
-      echo \"PORT: \$port\"
-      orcie down > /dev/null 2>&1 || true
-      echo E2E-OK
-    "
+    su tester -c "env NODE_VERSION=$NODE_VERSION SRC=$SRC ORCIE_SKIP_DOCKER=1 sh /e2e/inbox.sh"
   '

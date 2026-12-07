@@ -1,15 +1,17 @@
 #!/bin/sh
+set -eu
+main() { # Everything is in main(), called on the very last line: a download cut off part-way runs nothing, and fails.
 # Install Orcie on Linux (or a Mac without Homebrew), with no browser on the machine (D86).
 #   curl -fsSL <release-host>/install.sh | sh
 #   sh install.sh [--version X.Y.Z] [--dir DIR] [--yes]
 # What it does, and nothing else:
+#   0. Downloads one release and checks it against its sha256 (required) before writing anything.
 #   1. Node.js 22.13 or newer: uses yours, or puts the official build in Orcie's own folder (never system-wide).
 #   2. Docker: uses yours; on Debian or Ubuntu it can install the distro's docker.io (it asks first, and prints the command).
-#   3. The release: downloads one version, checks its sha256, unpacks it into DIR/releases/X.Y.Z, links ~/.local/bin/orcie.
+#   3. The release: unpacks it into DIR/releases/X.Y.Z, links ~/.local/bin/orcie.
 # Your data lives in ~/.local/share/automapal-orcie (Linux) and is never touched here. Uninstall: `orcie uninstall`.
-set -eu
 
-RELEASES="${ORCIE_RELEASES:-https://github.com/automapal/orcie-releases}"   # repo (tag tarballs), or a folder/URL with X.Y.Z.tar.gz
+RELEASES="${ORCIE_RELEASES:-https://github.com/automapal/orcie-releases/releases}"   # see step 3 for the layout
 VERSION="${ORCIE_VERSION_WANTED:-}"
 DIR="${ORCIE_INSTALL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/automapal-orcie/install}"
 BIN="${ORCIE_BIN_DIR:-$HOME/.local/bin}"
@@ -22,7 +24,7 @@ while [ $# -gt 0 ]; do
     --dir) DIR="$2"; shift 2 ;;
     --dir=*) DIR="${1#*=}"; shift ;;
     --yes|-y) YES=1; shift ;;
-    -h|--help) sed -n '2,10p' "$0" 2>/dev/null || true; exit 0 ;;
+    -h|--help) sed -n '4,13p' "$0" 2>/dev/null || true; exit 0 ;;
     *) echo "orcie install: unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -47,10 +49,26 @@ sha256_of() { if have sha256sum; then sha256sum "$1" | cut -d' ' -f1; else shasu
 os="$(uname -s)"; arch="$(uname -m)"
 case "$os" in Linux) plat=linux ;; Darwin) plat=darwin ;; *) die "Orcie runs on Linux and macOS; this is $os." ;; esac
 case "$arch" in x86_64|amd64) narch=x64 ;; aarch64|arm64) narch=arm64 ;; *) die "unsupported CPU: $arch" ;; esac
-mkdir -p "$DIR" "$BIN"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT INT TERM
 
-# 1. Node.js
+# 1. The release, first: downloaded and checked before anything is written. The host is laid out like GitHub releases: latest/download/LATEST names the newest version, and
+#    download/vX.Y.Z/ holds orcie-X.Y.Z.tar.gz with its orcie-X.Y.Z.tar.gz.sha256. The checksum is required (lead's rule).
+if [ -z "$VERSION" ]; then
+  fetch "$RELEASES/latest/download/LATEST" "$tmp/latest" 2>/dev/null || die "couldn't find the newest version at $RELEASES (is it reachable without signing in?). Pass --version."
+  VERSION="$(tr -d ' \r\n' < "$tmp/latest")"
+fi
+case "$VERSION" in *[!0-9.]*|"") die "not a version: $VERSION" ;; esac
+url="$RELEASES/download/v$VERSION/orcie-$VERSION.tar.gz"
+say "Downloading Orcie $VERSION ..."
+fetch "$url.sha256" "$tmp/sum" 2>/dev/null || die "couldn't get the checksum for $VERSION; nothing installed."
+sum="$(cut -d' ' -f1 < "$tmp/sum")"
+case "$sum" in *[!0-9a-f]*|"") die "the checksum file for $VERSION isn't a sha256; nothing installed." ;; esac
+[ "${#sum}" -eq 64 ] || die "the checksum file for $VERSION isn't a sha256; nothing installed."
+fetch "$url" "$tmp/orcie.tgz" || die "couldn't download $url"
+[ "$sum" = "$(sha256_of "$tmp/orcie.tgz")" ] || die "the download didn't match its checksum; nothing installed."
+mkdir -p "$DIR" "$BIN"
+
+# 2. Node.js
 node_ok() { "$1" -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=13)?0:1)' 2>/dev/null; }
 NODE_DIR=""
 if have node && node_ok node; then say "Node.js $(node -v): OK"
@@ -74,7 +92,7 @@ else
   fi
 fi
 
-# 2. Docker
+# 3. Docker
 if have docker && docker info >/dev/null 2>&1; then say "Docker: OK"
 elif [ "$plat" = linux ] && [ -r /etc/os-release ] && grep -qiE '^(ID|ID_LIKE)=.*(debian|ubuntu)' /etc/os-release; then
   sudo=""; [ "$(id -u)" -eq 0 ] || { have sudo && sudo="sudo"; }
@@ -86,24 +104,6 @@ elif [ "$plat" = linux ] && [ -r /etc/os-release ] && grep -qiE '^(ID|ID_LIKE)=.
   else say "Docker: not installed. Orcie needs it to run agents; install Docker, then run 'orcie setup'."; fi
 else say "Docker isn't running. Install Docker Engine (https://docs.docker.com/engine/install/), then run 'orcie setup'."; fi
 
-# 3. The release
-case "$RELEASES" in
-  https://github.com/*)
-    repo="${RELEASES#https://github.com/}"
-    if [ -z "$VERSION" ]; then
-      VERSION="$(fetch "https://api.github.com/repos/$repo/tags" /dev/stdout 2>/dev/null | grep -o '"name": *"v[0-9][0-9.]*"' | head -1 | grep -o '[0-9][0-9.]*')" \
-        || true
-      [ -n "$VERSION" ] || die "couldn't find the latest version at $RELEASES (is it reachable without signing in?). Pass --version."
-    fi
-    url="https://codeload.github.com/$repo/tar.gz/refs/tags/v$VERSION"; sum="" ;;
-  *)
-    [ -n "$VERSION" ] || { fetch "$RELEASES/latest" "$tmp/latest" && VERSION="$(tr -d ' \n' < "$tmp/latest")"; } || die "pass --version"
-    url="$RELEASES/$VERSION.tar.gz"; fetch "$RELEASES/$VERSION.tar.gz.sha256" "$tmp/sum" 2>/dev/null && sum="$(cut -d' ' -f1 < "$tmp/sum")" || sum="" ;;
-esac
-case "$VERSION" in *[!0-9.]*|"") die "not a version: $VERSION" ;; esac
-say "Downloading Orcie $VERSION ..."
-fetch "$url" "$tmp/orcie.tgz" || die "couldn't download $url"
-if [ -n "$sum" ]; then [ "$sum" = "$(sha256_of "$tmp/orcie.tgz")" ] || die "the download didn't match its checksum; nothing installed."; fi
 dest="$DIR/releases/$VERSION"; rm -rf "$dest.new"; mkdir -p "$dest.new"
 tar -xzf "$tmp/orcie.tgz" -C "$dest.new" --strip-components=1
 [ -f "$dest.new/RELEASE" ] && [ -x "$dest.new/orcie" ] || die "that download isn't an Orcie release package."
@@ -121,3 +121,6 @@ say ""
 say "Orcie $VERSION is installed: $BIN/orcie"
 case ":$PATH:" in *":$BIN:"*) ;; *) say "Add it to your PATH:  export PATH=\"$BIN:\$PATH\"   (and put that line in ~/.profile)" ;; esac
 say "Next:  orcie setup"
+}
+
+main "$@"

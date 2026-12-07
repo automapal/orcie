@@ -32,6 +32,8 @@ export interface Deps {
   readonly root: string;
   /** An installed release package: already built, so setup builds only the agent image. */
   readonly prebuilt?: boolean;
+  /** A release package built for tests (a TEST-BUILD file beside RELEASE): only such a package may run fake mode (QA, D86). */
+  readonly testBuild?: boolean;
   readonly dataDir: string;
   readonly workspaceId: string;
   readonly log: (line: string) => void;
@@ -348,6 +350,11 @@ export async function down(d: Deps, graceMs = 15_000): Promise<number> {
 export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; port?: number } = {}): Promise<number> {
   const prior = readSettings(d);
   const mode: "docker" | "fake" = flags.fake === true ? "fake" : flags.fake === false ? "docker" : (prior?.mode ?? "docker"); // a re-run keeps the earlier choice unless told otherwise
+  // Fake mode (no Docker, no AI account, a test login) exists for development and CI, like /api/test: a release refuses it.
+  if (mode === "fake" && d.prebuilt && !d.testBuild) {
+    d.log("Fake mode is for development and tests; this is a release install, so it isn't available. Run `orcie setup` without --fake. Nothing changed.");
+    return 1;
+  }
   d.log(mode === "fake" ? "Setup (fake mode: no Docker, no AI account; for trying things out and CI)." : "Setup: this checks your machine, signs you in to your AI provider, builds the agent image and starts Orcie.");
   d.log("Nothing is installed with sudo and nothing is deleted.\n");
 

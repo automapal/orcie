@@ -75,7 +75,7 @@ function buildIdOf(dir: string): string | undefined {
 
 const deps: Deps = {
   buildId: buildIdOf(root),
-  root, prebuilt: existsSync(join(root, "RELEASE")), dataDir, workspaceId, credentials, runtime,
+  root, prebuilt: existsSync(join(root, "RELEASE")), testBuild: existsSync(join(root, "TEST-BUILD")), dataDir, workspaceId, credentials, runtime,
   log: (l) => console.log(l),
   interactive: process.stdin.isTTY === true && process.stdout.isTTY === true,
   ask: async (q, fallback) => { const rl = createInterface({ input: process.stdin, output: process.stdout }); try { return (await rl.question(`${q} [${fallback}]: `)).trim() || fallback; } finally { rl.close(); } },
