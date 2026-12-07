@@ -128,4 +128,4 @@ Filled by QA on 2026-12-05 from the test names on main, not by running each scen
 
 | Item | Status | Owner |
 |---|---|---|
-| An agent's DM turns wait until its room turn has finished (lead's ruling, 2026-12-06). Today each conversation wakes its own session in the same worktree, so a DM during a room task makes two sessions edit the same files (D84's "duplicate backend-dev", and the earlier "duplicate lead" posts). Until it is built: no DMs to an agent that is working in the room. | missing | orcie-commander (asked) |
+| DMs from other agents (commander included) wait until the receiving agent's running turn has finished, with a "queued" notice to the sender; the owner's DMs still run at once (orcie-commander's version, lead-agreed 2026-12-06). Today each conversation wakes its own session in the same worktree, so a DM during a room task makes two sessions edit the same files (D84's "duplicate backend-dev", and the earlier "duplicate lead" posts). Until it is built: no DMs to an agent that is working in the room. | waiting for the owner's yes | orcie-commander |
