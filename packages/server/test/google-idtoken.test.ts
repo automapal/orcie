@@ -22,7 +22,7 @@ const reason = (r: ReturnType<typeof check>) => (r.ok ? "ok" : r.reason);
 
 describe("Google's ID token, checked by the instance (D84)", () => {
   it("pins Automapal's client id in the release, not from config", () => {
-    expect(GOOGLE_CLIENT_ID).toMatch(/^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/);
+    expect(GOOGLE_CLIENT_ID).toBe("504378860279-n2suloh25ueqf8i4riha8kgg43vmr4ij.apps.googleusercontent.com");
   });
 
   it("a good token gives Google's own sub and the email in lower case", () => {
