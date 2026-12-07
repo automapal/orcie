@@ -43,6 +43,12 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
     advance(a, c, seq) {
       q("INSERT INTO delivery_positions (workspace_id, agent_id, conversation_id, seq) VALUES (?,?,?,?) ON CONFLICT (workspace_id, agent_id, conversation_id) DO UPDATE SET seq=MAX(seq, excluded.seq)").run(workspaceId, a, c, seq);
     },
+    claim(a, c, from, to) {
+      if (!(to > from)) return false;
+      if (Number(q("UPDATE delivery_positions SET seq=? WHERE workspace_id=? AND agent_id=? AND conversation_id=? AND seq=?").run(to, workspaceId, a, c, from).changes) === 1) return true;
+      // No row yet means position 0: the first claim inserts it; a second one finds the row and fails above or here.
+      return from === 0 && Number(q("INSERT OR IGNORE INTO delivery_positions (workspace_id, agent_id, conversation_id, seq) VALUES (?,?,?,?)").run(workspaceId, a, c, to).changes) === 1;
+    },
     unseen(a, c, limit) {
       const pos = this.position(a, c);
       return (q("SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq FROM messages WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND (sender_role != 'system' OR sender_id IN ('reminder','wake')) ORDER BY seq LIMIT ?")
