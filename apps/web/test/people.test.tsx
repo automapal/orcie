@@ -216,7 +216,7 @@ describe("member access (D78): the waiting page and the member state", () => {
   });
   it("reads the status: the owner has none, a missing or unknown one waits, only the server's word approves", () => {
     expect(memberState({ role: "owner", status: "pending" })).toBeUndefined();
-    expect(memberState({ role: "member", status: "needs_enrol", approvedUntil: "2026-12-20T00:00:00Z" })).toEqual({ status: "needs_enrol", approvedUntil: "2026-12-20T00:00:00Z" });
+    expect(memberState({ role: "member", status: "needs_enrol" })?.status, "the retired two-step status waits, never opens the app").toBe("pending");
     expect(memberState({ role: "member", status: "denied", retryAfter: 60 })).toEqual({ status: "denied", retryAfter: 60 });
     expect(memberState({ role: "member" })?.status, "no status waits").toBe("pending");
     expect(memberState({ role: "member", status: "bogus", personState: "approved" } as never)?.status, "an unknown status, even with personState approved, waits").toBe("pending");
@@ -241,18 +241,14 @@ describe("Root with member statuses (D78)", () => {
     render(<Root api={apiFor({ status: "denied", retryAfter: 7 * 86_400 })} EventSourceImpl={ES as never} pollMs={0} />);
     expect(await screen.findByTestId("waiting-denied")).toHaveTextContent("ask again in 7 days");
   });
-  it("a member who must enrol sees the deadline", async () => {
-    render(<Root api={apiFor({ status: "needs_enrol", approvedUntil: "2026-12-20T00:00:00Z" })} EventSourceImpl={ES as never} pollMs={0} />);
-    expect(await screen.findByTestId("twofa-deadline")).toHaveTextContent("Set up two-step by");
-  });
   it("a member body with no status waits even when personState says approved", async () => {
     render(<Root api={apiFor({ personState: "approved", secondFactorRequired: false, secondFactorPassed: true })} EventSourceImpl={ES as never} pollMs={0} />);
     expect(await screen.findByTestId("waiting-lead")).toBeInTheDocument();
   });
 });
 
-describe("People page and member two-step (D78)", () => {
-  it("a turned-off person gets Turn back on, and approved members show their two-step state", async () => {
+describe("People page (D78)", () => {
+  it("a turned-off person gets Turn back on, and nobody shows a two-step state", async () => {
     const setPersonState = vi.fn(async () => person("cy"));
     const api = {
       people: vi.fn(async () => [person("owner", { role: "owner", email: "" }), person("cy", { state: "disabled" }), person("di", { state: "approved", twoFactor: true }), person("ed", { state: "approved", twoFactor: false })]),
@@ -264,24 +260,10 @@ describe("People page and member two-step (D78)", () => {
     const off = byState("disabled")[0]!;
     expect(off).toHaveTextContent("Turn back on");
     expect(off).not.toHaveTextContent("Approve");
-    const two = screen.getAllByTestId("person-twofactor").map((e) => e.textContent);
-    expect(two).toEqual([" · Two-step: set up", " · Two-step: not set up yet"]);
+    expect(screen.queryByTestId("person-twofactor"), "members have no two-step to show").toBeNull();
+    expect(screen.queryByTestId("person-reset-2fa")).toBeNull();
     fireEvent.click(within(off).getByTestId("person-approve"));
     await waitFor(() => expect(setPersonState).toHaveBeenCalledWith("cy", "approved"));
-  });
-  it("Reset two-step asks first, and only for a member who has set it up", async () => {
-    const resetPersonTwoFactor = vi.fn(async () => undefined);
-    const api = {
-      people: vi.fn(async () => [person("di", { state: "approved", twoFactor: true }), person("ed", { state: "approved", twoFactor: false })]),
-      sessions: vi.fn(async () => []), resetPersonTwoFactor,
-    } as unknown as Api;
-    render(<PeoplePage api={api} onSignedOut={() => undefined} />);
-    expect(await screen.findAllByTestId("person-reset-2fa")).toHaveLength(1);
-    fireEvent.click(screen.getByTestId("person-reset-2fa"));
-    expect(resetPersonTwoFactor).not.toHaveBeenCalled();
-    expect(screen.getByText(/sign-ins end now and they set it up again/)).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("person-reset-2fa-confirm"));
-    await waitFor(() => expect(resetPersonTwoFactor).toHaveBeenCalledWith("di"));
   });
 });
 
@@ -299,47 +281,5 @@ describe("PeoplePage denied person (D78)", () => {
     expect(within(rows[1]!).queryByTestId("person-answer")).toBeNull();
     expect(within(rows[2]!).getByTestId("person-answer")).toBeInTheDocument();
     expect(screen.getByTestId("people-pending-note")).toHaveTextContent("1 person is");
-  });
-});
-
-describe("PeoplePage expired two-step (D78)", () => {
-  it("offers one button behind a confirm, shows the email as text, and calls reopen only after the confirm", async () => {
-    const api = {
-      people: vi.fn(async () => [person("owner", { role: "owner", email: "" }), person("eve", { email: "<b>eve@example.test</b>", enrolExpired: true, twoFactor: false } as never)]),
-      sessions: vi.fn(async () => []),
-      reopenEnrolment: vi.fn(async () => undefined),
-      setPersonState: vi.fn(),
-    } as unknown as Api;
-    render(<PeoplePage api={api} onSignedOut={() => undefined} />);
-    const row = (await screen.findAllByTestId("person-row"))[1]!;
-    expect(within(row).getByTestId("person-twofactor")).toHaveTextContent("Two-step not set up in time");
-    expect(within(row).queryByTestId("person-approve")).toBeNull();
-    fireEvent.click(within(row).getByTestId("person-reopen"));
-    expect(api.reopenEnrolment).not.toHaveBeenCalled();
-    expect(within(row).getByTestId("person-reopen-box")).toHaveTextContent("Only do this if you've checked with them. Anyone signed in as <b>eve@example.test</b> can then set up two-step.");
-    expect(row.querySelector("b"), "the email is text, not markup").toBeNull();
-    fireEvent.click(within(row).getByTestId("person-reopen-confirm"));
-    await waitFor(() => expect(api.reopenEnrolment).toHaveBeenCalledWith("eve"));
-    expect(api.setPersonState).not.toHaveBeenCalled();
-  });
-  it("shows nothing extra for an enrolled member or one inside their 14 days", async () => {
-    const api = { people: vi.fn(async () => [person("owner", { role: "owner", email: "" }), person("ann", { twoFactor: true }), person("bo", { twoFactor: false })]), sessions: vi.fn(async () => []) } as unknown as Api;
-    render(<PeoplePage api={api} onSignedOut={() => undefined} />);
-    await screen.findAllByTestId("person-row");
-    expect(screen.queryByTestId("person-reopen")).toBeNull();
-  });
-});
-
-describe("PeoplePage reopen refused as not expired", () => {
-  it("says it is already sorted and reloads the list", async () => {
-    const { ApiError } = await import("../src/api");
-    const peopleFn = vi.fn(async () => [person("owner", { role: "owner", email: "" }), person("eve", { enrolExpired: true, twoFactor: false } as never)]);
-    const api = { people: peopleFn, sessions: vi.fn(async () => []), reopenEnrolment: vi.fn(async () => { throw new ApiError(409, "not_expired"); }) } as unknown as Api;
-    render(<PeoplePage api={api} onSignedOut={() => undefined} />);
-    const row = (await screen.findAllByTestId("person-row"))[1]!;
-    fireEvent.click(within(row).getByTestId("person-reopen"));
-    fireEvent.click(within(row).getByTestId("person-reopen-confirm"));
-    expect(await screen.findByTestId("people-error")).toHaveTextContent("Already sorted, nothing to reopen.");
-    await waitFor(() => expect(peopleFn).toHaveBeenCalledTimes(2));
   });
 });
