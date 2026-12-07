@@ -2,10 +2,10 @@
 // send which frame; it posts nothing itself (posting a reply into a room is the delivery part). Everything a frame says about who
 // sent it is ignored: the pairing it arrived on is the sender, and the org label is that pairing's own record, never a name from a frame.
 //
-// Not wired in: nothing registers these handlers on the peer link yet (that is a separate commit, after QA's review of this one).
+// Wired in server.ts where the peer link is built.
 import { parseRoomFrame, ROOM_LIMITS, type RoomFrame } from "@orcie/contract";
 import type { PeerFrameContext, PeerFrameHandler } from "../adapters/peer-link.js";
-import type { NetRoomStore } from "../adapters/sqlite-netrooms.js";
+import { ORG_REF, type NetRoomStore } from "../adapters/sqlite-netrooms.js";
 
 export interface RoomReceiverDeps {
   store: NetRoomStore;
@@ -16,14 +16,14 @@ export interface RoomReceiverDeps {
   hooks?: {
     /** A reply from an agent that is in the room. `org` is the pairing's name. Delivery (posting) is the next part. */
     reply?(r: { peerId: string; org: string; roomId: string; agentRef: string; text: string; inReplyTo: number; parentSeq?: number }): void | Promise<void>;
-    joined?(r: { peerId: string; roomId: string; agentRef: string }): void;
-    left?(r: { peerId: string; roomId: string; agentRef: string }): void;
+    joined?(r: { peerId: string; org: string; roomId: string; agentRef: string; name: string }): void;
+    left?(r: { peerId: string; org: string; roomId: string; agentRef: string }): void;
   };
 }
 
 export interface RoomReceiver {
   /** One handler per frame type a guest may send. */
-  readonly handlers: Readonly<Record<"room.reply" | "room.leave" | "room.invite.answer" | "room.ack", PeerFrameHandler>>;
+  readonly handlers: Readonly<Record<"room.reply" | "room.leave" | "room.agents" | "room.ack", PeerFrameHandler>>;
   /** A pairing was cut: its memberships and pending invites go, and its reply count is forgotten. */
   peerCut(peerId: string): void;
 }
@@ -50,36 +50,62 @@ export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
     list.push(t); replies.set(peerId, list);
     return true;
   };
+  // Agent changes per peer per hour: a flood of adds and removes cannot fill the room's notices.
+  const changes = new Map<string, number[]>();
+  const changeOk = (peerId: string, n: number): boolean => {
+    const t = d.now().getTime(), from = t - 3_600_000;
+    const list = (changes.get(peerId) ?? []).filter((x) => x > from);
+    if (list.length + n > ROOM_LIMITS.agentChangesPerHour) { changes.set(peerId, list); return false; }
+    for (let i = 0; i < n; i++) list.push(t);
+    changes.set(peerId, list);
+    return true;
+  };
   const limits = { agentsPerRoom: ROOM_LIMITS.remoteAgentsPerRoom, roomsPerPeer: ROOM_LIMITS.roomsPerPeer };
   return {
     handlers: {
       "room.reply": async (ctx) => {
         const got = take(ctx, "room.reply"); if (!got) return;
         const f = got.frame;
-        if (d.store.hasLeft(f.roomId, ctx.peerId, f.agentId)) return refuse(ctx, "room.reply", "left");
+        if (d.store.hasLeft(f.roomId, ctx.peerId, f.agentId) || d.store.hasLeft(f.roomId, ctx.peerId, ORG_REF)) return refuse(ctx, "room.reply", "left");
         if (!d.store.member(f.roomId, ctx.peerId, f.agentId)) return refuse(ctx, "room.reply", "not_in_room");
         if (!rateOk(ctx.peerId)) return refuse(ctx, "room.reply", "rate");
         await d.hooks?.reply?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, agentRef: f.agentId, text: f.text, inReplyTo: f.inReplyTo, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
       },
+      "room.agents": (ctx) => {
+        const got = take(ctx, "room.agents"); if (!got) return;
+        const f = got.frame;
+        // The room must be shared with this pairing (the host's own act), and the pairing must not have left it.
+        if (d.store.hasLeft(f.roomId, ctx.peerId, ORG_REF)) return refuse(ctx, "room.agents", "left");
+        if (!d.store.invite(f.roomId, ctx.peerId, ORG_REF, d.now())) return refuse(ctx, "room.agents", "not_shared");
+        if (!changeOk(ctx.peerId, (f.add?.length ?? 0) + (f.remove?.length ?? 0))) return refuse(ctx, "room.agents", "rate");
+        // These are the pairing's own agents only: every id is checked against what this pairing has in this room, never against the frame.
+        for (const a of f.add ?? []) {
+          const r = d.store.addMember({ roomId: f.roomId, peerId: ctx.peerId, agentRef: a.agentId, name: a.displayName, delivery: "all", joinedAt: d.now().toISOString() }, limits);
+          if (!r.ok) { refuse(ctx, "room.agents", r.reason); continue; }
+          d.hooks?.joined?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, agentRef: a.agentId, name: a.displayName });
+        }
+        for (const id of f.remove ?? []) {
+          if (!d.store.member(f.roomId, ctx.peerId, id)) { refuse(ctx, "room.agents", "not_in_room"); continue; }
+          d.store.leave(f.roomId, ctx.peerId, id, d.now());
+          d.hooks?.left?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, agentRef: id });
+        }
+      },
       "room.leave": (ctx) => {
         const got = take(ctx, "room.leave"); if (!got) return;
         const f = got.frame;
+        if (d.store.hasLeft(f.roomId, ctx.peerId, ORG_REF)) return refuse(ctx, "room.leave", "left");
+        if (f.agentId === undefined) {
+          // The whole Orcie leaves this room (only this room: its other rooms and the pairing stay).
+          const mine = d.store.members(f.roomId).filter((m) => m.peerId === ctx.peerId);
+          if (mine.length === 0 && !d.store.invite(f.roomId, ctx.peerId, ORG_REF, d.now())) return refuse(ctx, "room.leave", "not_in_room");
+          d.store.leaveOrg(f.roomId, ctx.peerId, d.now());
+          for (const m of mine) d.hooks?.left?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, agentRef: m.agentRef });
+          return;
+        }
         if (d.store.hasLeft(f.roomId, ctx.peerId, f.agentId)) return refuse(ctx, "room.leave", "left");
         if (!d.store.member(f.roomId, ctx.peerId, f.agentId)) return refuse(ctx, "room.leave", "not_in_room");
         d.store.leave(f.roomId, ctx.peerId, f.agentId, d.now());
-        d.hooks?.left?.({ peerId: ctx.peerId, roomId: f.roomId, agentRef: f.agentId });
-      },
-      "room.invite.answer": (ctx) => {
-        const got = take(ctx, "room.invite.answer"); if (!got) return;
-        const f = got.frame;
-        if (d.store.hasLeft(f.roomId, ctx.peerId, f.agentId)) return refuse(ctx, "room.invite.answer", "left");
-        const inv = d.store.invite(f.roomId, ctx.peerId, f.agentId, d.now());
-        if (!inv) return refuse(ctx, "room.invite.answer", "no_invite");
-        d.store.dropInvite(f.roomId, ctx.peerId, f.agentId); // an invite is answered once
-        if (!f.accept) return;
-        const r = d.store.addMember({ roomId: f.roomId, peerId: ctx.peerId, agentRef: f.agentId, delivery: inv.delivery, joinedAt: d.now().toISOString() }, limits);
-        if (!r.ok) return refuse(ctx, "room.invite.answer", r.reason);
-        d.hooks?.joined?.({ peerId: ctx.peerId, roomId: f.roomId, agentRef: f.agentId });
+        d.hooks?.left?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, agentRef: f.agentId });
       },
       "room.ack": (ctx) => {
         const got = take(ctx, "room.ack"); if (!got) return;
@@ -90,6 +116,6 @@ export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
         for (const m of mine) d.store.ack(f.roomId, ctx.peerId, m.agentRef, f.upTo);
       },
     },
-    peerCut(peerId) { d.store.removePeer(peerId); replies.delete(peerId); },
+    peerCut(peerId) { d.store.removePeer(peerId); replies.delete(peerId); changes.delete(peerId); },
   };
 }

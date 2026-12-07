@@ -13,9 +13,13 @@ export const ROOM_LIMITS = {
   labelMax: 60,
   orgsMax: 20,
   remoteAgentsPerRoom: 10,
+  /** Agent adds and removes per peer per hour. */
+  agentChangesPerHour: 30,
+  /** Agents added or removed in one `room.agents` frame. */
+  agentsPerFrame: 10,
   roomsPerPeer: 50,
-  /** `room.reply` frames per peer per minute; the 61st is refused. */
-  repliesPerMinute: 60,
+  /** `room.reply` frames per peer per minute; the 21st is refused. */
+  repliesPerMinute: 20,
   /** What the host keeps for a peer that has not acked, and for how long. */
   resendMaxBytes: 5 * 1024 * 1024,
   resendMaxMs: 24 * 60 * 60_000,
@@ -24,20 +28,20 @@ export const ROOM_LIMITS = {
 } as const;
 
 type Base = { readonly seq: number; readonly ts: number };
-export type RoomDelivery = "all" | "mentions";
+export type RoomAgent = { readonly agentId: string; readonly displayName: string };
 export type RoomSender = { readonly org: string; readonly displayName: string; readonly kind: "person" | "agent" };
 
 export type RoomFrame =
-  | (Base & { readonly t: "room.invite"; readonly roomId: string; readonly roomName: string; readonly agentId: string; readonly delivery: RoomDelivery; readonly orgs: readonly string[] })
-  | (Base & { readonly t: "room.invite.answer"; readonly roomId: string; readonly agentId: string; readonly accept: boolean })
-  | (Base & { readonly t: "room.msg"; readonly roomId: string; readonly roomSeq: number; readonly sender: RoomSender; readonly text: string; readonly parentSeq?: number; readonly wake: boolean })
+  | (Base & { readonly t: "room.invite"; readonly roomId: string; readonly roomName: string; readonly orgs: readonly string[] })
+  | (Base & { readonly t: "room.agents"; readonly roomId: string; readonly add?: readonly RoomAgent[]; readonly remove?: readonly string[] })
+  | (Base & { readonly t: "room.msg"; readonly roomId: string; readonly roomSeq: number; readonly sender: RoomSender; readonly text: string; readonly parentSeq?: number; readonly wake: readonly string[] })
   | (Base & { readonly t: "room.reply"; readonly roomId: string; readonly agentId: string; readonly text: string; readonly inReplyTo: number; readonly parentSeq?: number })
   | (Base & { readonly t: "room.ack"; readonly roomId: string; readonly upTo: number })
   | (Base & { readonly t: "room.orgs"; readonly roomId: string; readonly orgs: readonly string[] })
-  | (Base & { readonly t: "room.leave"; readonly roomId: string; readonly agentId: string });
+  | (Base & { readonly t: "room.leave"; readonly roomId: string; readonly agentId?: string });
 
 export type RoomFrameType = RoomFrame["t"];
-export const ROOM_FRAME_TYPES: readonly RoomFrameType[] = ["room.invite", "room.invite.answer", "room.msg", "room.reply", "room.ack", "room.orgs", "room.leave"];
+export const ROOM_FRAME_TYPES: readonly RoomFrameType[] = ["room.invite", "room.agents", "room.msg", "room.reply", "room.ack", "room.orgs", "room.leave"];
 export const isRoomFrameType = (t: unknown): t is RoomFrameType => typeof t === "string" && (ROOM_FRAME_TYPES as readonly string[]).includes(t);
 
 const ID = /^[A-Za-z0-9_-]+$/;
@@ -76,14 +80,27 @@ export function parseRoomFrame(raw: unknown): RoomFrame | undefined {
   const o = raw;
   switch (o["t"]) {
     case "room.invite":
-      if (!exactly(o, [...base, "roomId", "roomName", "agentId", "delivery", "orgs"]) || !id(o["roomId"]) || !label(o["roomName"], ROOM_LIMITS.nameMax) || !id(o["agentId"])
-        || (o["delivery"] !== "all" && o["delivery"] !== "mentions") || !orgs(o["orgs"])) return undefined;
+      if (!exactly(o, [...base, "roomId", "roomName", "orgs"]) || !id(o["roomId"]) || !label(o["roomName"], ROOM_LIMITS.nameMax) || !orgs(o["orgs"])) return undefined;
       return o as unknown as RoomFrame;
-    case "room.invite.answer":
-      if (!exactly(o, [...base, "roomId", "agentId", "accept"]) || !id(o["roomId"]) || !id(o["agentId"]) || typeof o["accept"] !== "boolean") return undefined;
+    case "room.agents": {
+      if (!exactly(o, [...base, "roomId"], ["add", "remove"]) || !id(o["roomId"])) return undefined;
+      const add = o["add"], rem = o["remove"];
+      if (add === undefined && rem === undefined) return undefined;
+      if (add !== undefined) {
+        if (!Array.isArray(add) || add.length < 1 || add.length > ROOM_LIMITS.agentsPerFrame) return undefined;
+        const seen = new Set<string>();
+        for (const a of add) {
+          if (!isObj(a) || !exactly(a, ["agentId", "displayName"]) || !id(a["agentId"]) || !label(a["displayName"], ROOM_LIMITS.labelMax) || seen.has(a["agentId"])) return undefined;
+          seen.add(a["agentId"]);
+        }
+      }
+      if (rem !== undefined && (!Array.isArray(rem) || rem.length < 1 || rem.length > ROOM_LIMITS.agentsPerFrame || !rem.every(id) || new Set(rem).size !== rem.length)) return undefined;
       return o as unknown as RoomFrame;
+    }
     case "room.msg": {
-      if (!exactly(o, [...base, "roomId", "roomSeq", "sender", "text", "wake"], ["parentSeq"]) || !id(o["roomId"]) || !nat(o["roomSeq"]) || !text(o["text"]) || typeof o["wake"] !== "boolean") return undefined;
+      if (!exactly(o, [...base, "roomId", "roomSeq", "sender", "text", "wake"], ["parentSeq"]) || !id(o["roomId"]) || !nat(o["roomSeq"]) || !text(o["text"])) return undefined;
+      const wake = o["wake"];
+      if (!Array.isArray(wake) || wake.length > ROOM_LIMITS.remoteAgentsPerRoom || !wake.every(id) || new Set(wake).size !== wake.length) return undefined;
       if (o["parentSeq"] !== undefined && !nat(o["parentSeq"])) return undefined;
       const s = o["sender"];
       if (!isObj(s) || !exactly(s, ["org", "displayName", "kind"]) || !label(s["org"], ROOM_LIMITS.labelMax) || !label(s["displayName"], ROOM_LIMITS.labelMax) || (s["kind"] !== "person" && s["kind"] !== "agent")) return undefined;
@@ -100,7 +117,7 @@ export function parseRoomFrame(raw: unknown): RoomFrame | undefined {
       if (!exactly(o, [...base, "roomId", "orgs"]) || !id(o["roomId"]) || !orgs(o["orgs"])) return undefined;
       return o as unknown as RoomFrame;
     case "room.leave":
-      if (!exactly(o, [...base, "roomId", "agentId"]) || !id(o["roomId"]) || !id(o["agentId"])) return undefined;
+      if (!exactly(o, [...base, "roomId"], ["agentId"]) || !id(o["roomId"]) || (o["agentId"] !== undefined && !id(o["agentId"]))) return undefined;
       return o as unknown as RoomFrame;
     default:
       return undefined;

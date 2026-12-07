@@ -1,10 +1,10 @@
-// C4 part 1 (docs/design/c4-rooms.md sections 2 and 7; tests 8, 12, 15, 16): what the host accepts from a guest. The receiver is not wired
-// into the peer link yet; these tests call its handlers the way the registry would.
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+// C4 (docs/design/c4-rooms.md sections 2 and 7; tests 8, 12, 15, 16): what the host accepts from a guest. These tests call the receiver's
+// handlers the way the peer link's registry does.
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { openSqliteNetRooms, type NetRoomStore } from "../src/adapters/sqlite-netrooms.js";
+import { openSqliteNetRooms, ORG_REF, type NetRoomStore } from "../src/adapters/sqlite-netrooms.js";
 import { createRoomReceiver, type RoomReceiverDeps } from "../src/domain/room-receiver.js";
 
 let dir = "", store: (NetRoomStore & { close(): void }) | undefined;
@@ -20,10 +20,13 @@ beforeEach(() => {
 });
 afterEach(() => { store?.close(); store = undefined; for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 const LIM = { agentsPerRoom: 10, roomsPerPeer: 50 };
-const join_ = (roomId: string, peerId: string, agentRef: string) => store!.addMember({ roomId, peerId, agentRef, delivery: "all", joinedAt: new Date(t0).toISOString() }, LIM);
+const join_ = (roomId: string, peerId: string, agentRef: string) => store!.addMember({ roomId, peerId, agentRef, name: `Agent ${agentRef}`, delivery: "all", joinedAt: new Date(t0).toISOString() }, LIM);
 let n = 0;
 const frame = (t: string, body: Record<string, unknown>) => ({ t, seq: ++n, ts: t0, ...body });
 const reply = (peerId: string, roomId: string, agentId: string, text = "hello") => ({ peerId, frame: frame("room.reply", { roomId, agentId, text, inReplyTo: 1 }) });
+const share = (roomId: string, peerId: string) => store!.addInvite({ roomId, peerId, agentRef: ORG_REF, delivery: "all", createdAt: new Date(t0).toISOString(), expiresAt: new Date(t0 + 1e9).toISOString() });
+const agents = (peerId: string, roomId: string, body: Record<string, unknown>) => ({ peerId, frame: frame("room.agents", { roomId, ...body }) });
+const add = (id: string, displayName = `Agent ${id}`) => ({ agentId: id, displayName });
 const refusals = () => audits.filter((a) => a.kind === "room.refused").map((a) => a.detail);
 
 describe("C4 receiver: who may send what", () => {
@@ -67,7 +70,7 @@ describe("C4 receiver: who may send what", () => {
     const r = boot();
     const bad = ["x".repeat(101), "a b", "a\nb", "a\u0000b", "", 7, null, { a: 1 }];
     for (const roomId of bad) await r.handlers["room.leave"]({ peerId: "pA", frame: frame("room.leave", { roomId, agentId: "ag1" }) });
-    for (const agentId of bad) await r.handlers["room.invite.answer"]({ peerId: "pA", frame: frame("room.invite.answer", { roomId: "r1", agentId, accept: true }) });
+    for (const agentId of bad) await r.handlers["room.agents"](agents("pA", "r1", { add: [{ agentId, displayName: "A" }] }));
     await r.handlers["room.leave"]({ peerId: "pA", frame: frame("room.reply", { roomId: "r1", agentId: "ag1", text: "x", inReplyTo: 1 }) });
     expect(refusals()).toHaveLength(bad.length * 2 + 1);
     expect(refusals().every((d) => d.endsWith("bad_frame"))).toBe(true);
@@ -84,19 +87,19 @@ describe("C4 receiver: who may send what", () => {
 });
 
 describe("C4 receiver: leaving is final (test 16)", () => {
-  it("after room.leave, a reply, a second leave and an invite answer for that pair are refused, also after a restart", async () => {
+  it("after room.leave, a reply, a second leave and an add for that pair are refused, also after a restart", async () => {
     let r = boot(); join_("r1", "pA", "ag1");
-    store!.addInvite({ roomId: "r1", peerId: "pA", agentRef: "ag1", delivery: "all", createdAt: new Date(t0).toISOString(), expiresAt: new Date(t0 + 1e6).toISOString() });
+    share("r1", "pA");
     await r.handlers["room.leave"]({ peerId: "pA", frame: frame("room.leave", { roomId: "r1", agentId: "ag1" }) });
     expect(store!.member("r1", "pA", "ag1")).toBeUndefined();
     const again = async () => {
       await r.handlers["room.reply"](reply("pA", "r1", "ag1"));
       await r.handlers["room.leave"]({ peerId: "pA", frame: frame("room.leave", { roomId: "r1", agentId: "ag1" }) });
-      await r.handlers["room.invite.answer"]({ peerId: "pA", frame: frame("room.invite.answer", { roomId: "r1", agentId: "ag1", accept: true }) });
+      await r.handlers["room.agents"](agents("pA", "r1", { add: [add("ag1")] }));
     };
     await again();
     expect(replies).toEqual([]); expect(store!.member("r1", "pA", "ag1")).toBeUndefined();
-    expect(refusals()).toEqual(Array(3).fill(0).map((_, i) => `pairing pA: ${["room.reply", "room.leave", "room.invite.answer"][i]} refused: left`));
+    expect(refusals()).toEqual(Array(3).fill(0).map((_, i) => `pairing pA: ${["room.reply", "room.leave", "room.agents"][i]} refused: left`));
     // The server restarts: the database is the only memory.
     store!.close(); store = openSqliteNetRooms(dir, "w"); r = boot(); audits = [];
     await again();
@@ -115,68 +118,96 @@ describe("C4 receiver: leaving is final (test 16)", () => {
 });
 
 describe("C4 receiver: limits (test 12)", () => {
-  it("the 61st reply in a minute is refused, and the next minute starts fresh", async () => {
+  it("the 21st reply in a minute is refused, and the next minute starts fresh", async () => {
     const r = boot(); join_("r1", "pA", "ag1");
-    for (let i = 0; i < 60; i++) await r.handlers["room.reply"](reply("pA", "r1", "ag1", `m${i}`));
-    expect(replies).toHaveLength(60);
-    await r.handlers["room.reply"](reply("pA", "r1", "ag1", "m60"));
-    expect(replies).toHaveLength(60); expect(refusals()).toEqual(["pairing pA: room.reply refused: rate"]);
+    for (let i = 0; i < 20; i++) await r.handlers["room.reply"](reply("pA", "r1", "ag1", `m${i}`));
+    expect(replies).toHaveLength(20);
+    await r.handlers["room.reply"](reply("pA", "r1", "ag1", "m20"));
+    expect(replies).toHaveLength(20); expect(refusals()).toEqual(["pairing pA: room.reply refused: rate"]);
     t0 += 61_000;
     await r.handlers["room.reply"](reply("pA", "r1", "ag1", "later"));
-    expect(replies).toHaveLength(61);
+    expect(replies).toHaveLength(21);
   });
 
   it("the limit is per peer", async () => {
     const r = boot(); join_("r1", "pA", "ag1"); join_("r1", "pB", "bg1");
-    for (let i = 0; i < 60; i++) await r.handlers["room.reply"](reply("pA", "r1", "ag1"));
+    for (let i = 0; i < 20; i++) await r.handlers["room.reply"](reply("pA", "r1", "ag1"));
     await r.handlers["room.reply"](reply("pB", "r1", "bg1"));
-    expect(replies).toHaveLength(61);
+    expect(replies).toHaveLength(21);
   });
 
-  it("the 51st room for a peer and the 11th remote agent in a room are refused, from an invite answer", async () => {
+  it("the 51st room for a peer and the 11th remote agent in a room are refused, from room.agents", async () => {
     const r = boot();
-    const invite = (roomId: string, peerId: string, agentRef: string) => store!.addInvite({ roomId, peerId, agentRef, delivery: "all", createdAt: new Date(t0).toISOString(), expiresAt: new Date(t0 + 1e6).toISOString() });
-    const accept = (roomId: string, peerId: string, agentRef: string) => r.handlers["room.invite.answer"]({ peerId, frame: frame("room.invite.answer", { roomId, agentId: agentRef, accept: true }) });
-    for (let i = 0; i < 50; i++) { invite(`room${i}`, "pA", "ag"); await accept(`room${i}`, "pA", "ag"); }
+    for (let i = 0; i < 50; i++) { t0 += 3_700_000; share(`room${i}`, "pA"); await r.handlers["room.agents"](agents("pA", `room${i}`, { add: [add("ag")] })); }
     expect(store!.roomsOfPeer("pA")).toBe(50);
-    invite("room50", "pA", "ag"); await accept("room50", "pA", "ag");
+    t0 += 3_700_000; share("room50", "pA"); await r.handlers["room.agents"](agents("pA", "room50", { add: [add("ag")] }));
     expect(store!.roomsOfPeer("pA")).toBe(50); expect(store!.member("room50", "pA", "ag")).toBeUndefined();
-    expect(refusals()).toEqual(["pairing pA: room.invite.answer refused: peer_full"]);
+    expect(refusals()).toEqual(["pairing pA: room.agents refused: peer_full"]);
     audits = [];
-    // Ten agents from ten peers in one room, an eleventh refused.
-    for (let i = 0; i < 10; i++) { peers[`q${i}`] = { state: "active", name: `Org ${i}` }; invite("big", `q${i}`, "a"); await accept("big", `q${i}`, "a"); }
+    for (let i = 0; i < 10; i++) { peers[`q${i}`] = { state: "active", name: `Org ${i}` }; share("big", `q${i}`); await r.handlers["room.agents"](agents(`q${i}`, "big", { add: [add("a")] })); }
     expect(store!.members("big")).toHaveLength(10);
-    peers["q10"] = { state: "active", name: "Org 10" }; invite("big", "q10", "a"); await accept("big", "q10", "a");
+    peers["q10"] = { state: "active", name: "Org 10" }; share("big", "q10"); await r.handlers["room.agents"](agents("q10", "big", { add: [add("a")] }));
     expect(store!.members("big")).toHaveLength(10);
-    expect(refusals()).toEqual(["pairing q10: room.invite.answer refused: room_full"]);
+    expect(refusals()).toEqual(["pairing q10: room.agents refused: room_full"]);
+  });
+
+  it("the 31st agent change in an hour is refused, and the hour starts fresh", async () => {
+    const r = boot(); share("r1", "pA");
+    for (let i = 0; i < 10; i++) await r.handlers["room.agents"](agents("pA", "r1", { add: [add(`a${i}`)], remove: [`a${i}`], }));
+    // 10 frames of 2 changes = 20; one more frame of 10 adds would be 30, the next change is the 31st.
+    await r.handlers["room.agents"](agents("pA", "r1", { remove: ["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9"] }));
+    expect(refusals().filter((x) => x.endsWith("rate"))).toEqual([]);
+    audits = [];
+    await r.handlers["room.agents"](agents("pA", "r1", { remove: ["a1"] }));
+    expect(refusals()).toEqual(["pairing pA: room.agents refused: rate"]);
+    t0 += 3_700_000; audits = [];
+    await r.handlers["room.agents"](agents("pA", "r1", { add: [add("fresh")] }));
+    expect(store!.member("r1", "pA", "fresh")).toBeDefined();
   });
 });
 
-describe("C4 receiver: invite answers and acks", () => {
-  const inv = (roomId: string, peerId: string, agentRef: string, ttl = 1e6) => store!.addInvite({ roomId, peerId, agentRef, delivery: "mentions", createdAt: new Date(t0).toISOString(), expiresAt: new Date(t0 + ttl).toISOString() });
-  const ans = (r: ReturnType<typeof boot>, roomId: string, agentId: string, accept: boolean, peerId = "pA") => r.handlers["room.invite.answer"]({ peerId, frame: frame("room.invite.answer", { roomId, agentId, accept }) });
-
-  it("an answer with no invite, or to an expired invite, or from another peer, adds nothing", async () => {
+describe("C4 receiver: room.agents, the whole Orcie leaving, and acks", () => {
+  it("an add for a room that is not shared with this pairing is refused, and so is one from another pairing", async () => {
     const r = boot();
-    await ans(r, "r1", "ag1", true);
-    inv("r1", "pA", "ag1", 1000); t0 += 2000;
-    await ans(r, "r1", "ag1", true);
-    inv("r2", "pA", "ag1"); await ans(r, "r2", "ag1", true, "pB");
-    expect(store!.members("r1")).toEqual([]); expect(store!.members("r2")).toEqual([]);
-    expect(refusals()).toEqual(["pairing pA: room.invite.answer refused: no_invite", "pairing pA: room.invite.answer refused: no_invite", "pairing pB: room.invite.answer refused: no_invite"]);
+    await r.handlers["room.agents"](agents("pA", "r1", { add: [add("ag1")] }));
+    share("r1", "pA"); await r.handlers["room.agents"](agents("pB", "r1", { add: [add("bg1")] }));
+    expect(store!.members("r1")).toEqual([]);
+    expect(refusals()).toEqual(["pairing pA: room.agents refused: not_shared", "pairing pB: room.agents refused: not_shared"]);
   });
 
-  it("accept adds the agent with the invite's delivery mode and calls joined; the invite is used up", async () => {
+  it("an add of the pairing's own agent joins it under the pairing's org; the name is only a label; the share stays for more adds", async () => {
     const joined: any[] = []; const r = boot({ hooks: { joined: (j) => joined.push(j) } });
-    inv("r1", "pA", "ag1"); await ans(r, "r1", "ag1", true);
-    expect(store!.member("r1", "pA", "ag1")).toMatchObject({ delivery: "mentions" }); expect(joined).toEqual([{ peerId: "pA", roomId: "r1", agentRef: "ag1" }]);
-    await ans(r, "r1", "ag1", true);
-    expect(refusals()).toEqual(["pairing pA: room.invite.answer refused: no_invite"]);
+    share("r1", "pA");
+    await r.handlers["room.agents"](agents("pA", "r1", { add: [add("ag1", "Scout")] }));
+    await r.handlers["room.agents"](agents("pA", "r1", { add: [add("ag2", "Writer")] }));
+    expect(store!.members("r1").map((m) => [m.agentRef, m.name])).toEqual([["ag1", "Scout"], ["ag2", "Writer"]]);
+    expect(joined).toEqual([{ peerId: "pA", org: "Alpha Org", roomId: "r1", agentRef: "ag1", name: "Scout" }, { peerId: "pA", org: "Alpha Org", roomId: "r1", agentRef: "ag2", name: "Writer" }]);
+    await r.handlers["room.agents"](agents("pA", "r1", { add: [add("ag1", "Scout")] }));
+    expect(refusals()).toEqual(["pairing pA: room.agents refused: already_in"]);
   });
 
-  it("decline leaves nothing behind", async () => {
-    const r = boot(); inv("r1", "pA", "ag1"); await ans(r, "r1", "ag1", false);
-    expect(store!.members("r1")).toEqual([]); expect(store!.invite("r1", "pA", "ag1", new Date(t0))).toBeUndefined(); expect(store!.hasLeft("r1", "pA", "ag1")).toBe(false);
+  it("a remove takes only an agent this pairing has in the room; a remove of anything else is refused", async () => {
+    const left: any[] = []; const r = boot({ hooks: { left: (l) => left.push(l) } });
+    share("r1", "pA"); join_("r1", "pA", "ag1"); join_("r1", "pB", "bg1");
+    await r.handlers["room.agents"](agents("pA", "r1", { remove: ["bg1", "nope", "ag1"] }));
+    expect(store!.member("r1", "pB", "bg1")).toBeDefined(); expect(store!.member("r1", "pA", "ag1")).toBeUndefined();
+    expect(left).toEqual([{ peerId: "pA", org: "Alpha Org", roomId: "r1", agentRef: "ag1" }]);
+    expect(refusals()).toEqual(["pairing pA: room.agents refused: not_in_room", "pairing pA: room.agents refused: not_in_room"]);
+  });
+
+  it("room.leave without an agent takes the whole Orcie out of this room only, and it cannot add or reply there again (test 16)", async () => {
+    const left: any[] = []; const r = boot({ hooks: { reply: (x) => { replies.push(x); }, left: (l) => left.push(l) } });
+    share("r1", "pA"); share("r2", "pA"); join_("r1", "pA", "ag1"); join_("r1", "pA", "ag2"); join_("r2", "pA", "ag1");
+    await r.handlers["room.leave"]({ peerId: "pA", frame: frame("room.leave", { roomId: "r1" }) });
+    expect(store!.members("r1")).toEqual([]); expect(left).toHaveLength(2);
+    expect(store!.member("r2", "pA", "ag1")).toBeDefined(); expect(store!.invite("r2", "pA", ORG_REF, new Date(t0))).toBeDefined();
+    await r.handlers["room.reply"](reply("pA", "r1", "ag1"));
+    await r.handlers["room.agents"](agents("pA", "r1", { add: [add("ag1")] }));
+    await r.handlers["room.leave"]({ peerId: "pA", frame: frame("room.leave", { roomId: "r1" }) });
+    expect(replies).toEqual([]); expect(store!.members("r1")).toEqual([]);
+    expect(refusals()).toEqual(["left", "left", "left"].map((x, i) => `pairing pA: ${["room.reply", "room.agents", "room.leave"][i]} refused: ${x}`));
+    await r.handlers["room.reply"](reply("pA", "r2", "ag1"));
+    expect(replies).toHaveLength(1);
   });
 
   it("an ack only moves forward, and only for a room the peer is in", async () => {
@@ -199,14 +230,5 @@ describe("C4 receiver: a cut pairing", () => {
     expect(store!.hasLeft("r2", "pA", "ag1")).toBe(true);
     await r.handlers["room.reply"](reply("pA", "r1", "ag1"));
     expect(replies).toEqual([]);
-  });
-});
-
-describe("C4 receiver: not wired in yet", () => {
-  it("nothing in the server registers a room frame handler in this commit", () => {
-    for (const f of ["src/adapters/http/server.ts", "src/adapters/peer-link.ts", "src/main.ts"]) {
-      const src = readFileSync(join(__dirname, "..", f), "utf8");
-      expect(src, f).not.toMatch(/room-receiver|createRoomReceiver|register\(\s*["']room\./);
-    }
   });
 });
