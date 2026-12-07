@@ -302,6 +302,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           .catch((e) => { if (e instanceof SignedOutError) goSignedOut(); })
           .finally(() => { listsRefreshing.current = false; });
       }
+      // A shared room ends from the host's side with a system line and no other signal: take the list again, so the mirror bar shows it.
+      if (ev.type === "message" && ev.message.senderRole === "system" && !listsRefreshing.current) void api.conversations().then((l) => setConversations(l)).catch(() => undefined);
       dispatch({ type: "event", ev });
     } });
     return () => stream.close();
