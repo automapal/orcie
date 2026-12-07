@@ -171,6 +171,8 @@ export interface ServerOptions {
   readonly providers?: ProviderRegistry;
   /** Tests only (with testLogin): replies the built-in fake provider gives first, set before start-up's retries run (G4). */
   readonly fakeScript?: readonly ScriptedReply[];
+  /** C3/C4: which conversations run restricted turns (see the router's `restricted`). Unset until the peer DM store sets it; tests set it. */
+  readonly restricted?: NonNullable<Parameters<typeof createRouter>[0]["restricted"]>;
   /** Tests only (with testLogin): the fake provider's first turn waits for POST /api/test/release, a start-up retry included (G4). */
   readonly fakeBlockFirstTurn?: boolean;
   /** Only with testLogin and the default registry: providers added next to the fake one (e2e of the ChatGPT sign-in, D49). */
@@ -846,7 +848,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // (external and any host-session agent never do); the test provider only on a test server.
   const codeHost = createCodeHost({ enabled: VAULT_ENABLED, vault: () => vault, agent: (id) => store.agent(id), audit, clock,
     containerProviders: new Set(["claude", "openai", ...(defaultFake ? [defaultFake.id] : [])]), sudo: (a) => a.sudo === true });
-  const router = createRouter({ codeHost: (ctx, host) => codeHost.credential(ctx, host), roster: (cid) => rosterOf(cid), memberCharge: (pid, t) => people.addUsage(pid, utcDay(clock.now()), 0, t), imageData, egress, store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
+  const router = createRouter({ ...(opts.restricted ? { restricted: opts.restricted } : {}), codeHost: (ctx, host) => codeHost.credential(ctx, host), roster: (cid) => rosterOf(cid), memberCharge: (pid, t) => people.addUsage(pid, utcDay(clock.now()), 0, t), imageData, egress, store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
     if (opts.containers!.hasBrowser?.(agentId) === false) return { ok: false, release: () => undefined };
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
@@ -1391,7 +1393,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!local || !given || !sameToken(given, serviceToken) || !defaultFake) { req.resume(); return send(res, 401); }
           if (key === "GET /api/test/turns") {
             return send(res, 200, { turns: defaultFake.turns.map((t) => ({
-              agentId: t.agentId, model: t.model, prompt: t.prompt, system: t.system ?? "", sessionIn: t.sessionRef?.value ?? null, sessionOut: t.sessionOut, toolResults: t.toolResults,
+              agentId: t.agentId, model: t.model, prompt: t.prompt, system: t.system ?? "", sessionIn: t.sessionRef?.value ?? null, sessionOut: t.sessionOut, toolResults: t.toolResults, restricted: t.restricted === true, web: t.web === true, browser: t.browser === true, images: t.images?.length ?? 0,
             })) });
           }
           if (key === "POST /api/test/script") {
@@ -1403,7 +1405,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             const okCall = (c: unknown) => typeof c === "object" && c !== null && !Array.isArray(c) && ["args,name", "args,hold,name"].includes(Object.keys(c).sort().join()) && ((c as { hold?: unknown }).hold ?? true) === true
               && typeof (c as { name: unknown }).name === "string" && /^(?:[a-z_]{1,40}|WebSearch|WebFetch|Bash|Write|Edit|Read)$/.test((c as { name: string }).name)
               && typeof (c as { args: unknown }).args === "object" && (c as { args: unknown }).args !== null && !Array.isArray((c as { args: unknown }).args);
-            const okFail = (x: unknown) => typeof x === "object" && x !== null && !Array.isArray(x) && Object.keys(x).join() === "fail" && ["model_not_found", "transient"].includes((x as { fail: unknown }).fail as string);
+            const okFail = (x: unknown) => typeof x === "object" && x !== null && !Array.isArray(x) && Object.keys(x).join() === "fail" && ["model_not_found", "transient", "restricted_unsupported"].includes((x as { fail: unknown }).fail as string);
             const okReply = (x: unknown) => okText(x) || okFail(x) || (typeof x === "object" && x !== null && !Array.isArray(x)
               && Object.keys(x).every((k) => k === "text" || k === "tools") && ((x as { text?: unknown }).text === undefined || okText((x as { text?: unknown }).text))
               && Array.isArray((x as { tools?: unknown }).tools) && (x as { tools: unknown[] }).tools.length >= 1 && (x as { tools: unknown[] }).tools.length <= 5 && (x as { tools: unknown[] }).tools.every(okCall));

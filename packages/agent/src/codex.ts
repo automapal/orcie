@@ -46,6 +46,8 @@ export function tomlString(s: string): string {
 /** Arguments for one turn. Throws on anything malformed, and without the model tunnel (D46: no key ever enters the container). */
 /** `mcpPath` is for tests only (CI has the build in the checkout); the image uses MCP_SERVER_PATH. */
 export function codexArgs(input: RunInput, opts: { reaper?: string | undefined; execCwd?: string | undefined; mcpPath?: string | undefined } = {}): string[] {
+  // C3/D81: a restricted turn needs the shell, patch and file tools off, which this runner cannot guarantee yet (GAPS); refuse it.
+  if ((input as { restricted?: boolean }).restricted === true) throw new Error("restricted turns are not supported by this runner");
   if (!validModel(input.model) || !CODEX_MODELS.includes(input.model)) throw new Error("model not approved for the Codex runner");
   if (input.sessionId !== undefined && !validSession(input.sessionId)) throw new Error("invalid session");
   if (input.system !== undefined && !validSystem(input.system)) throw new Error("invalid system text");

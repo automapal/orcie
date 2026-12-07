@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createClaudeProvider, extractToken, runContainerTurn, TURN_QUIET_ERROR } from "../src/adapters/claude-provider.js";
+import { createClaudeProvider, extractToken, RESTRICTED_UNSUPPORTED, runContainerTurn, TURN_QUIET_ERROR } from "../src/adapters/claude-provider.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
@@ -276,5 +276,52 @@ describe("turn stream: cancelled on every early stop (D61, QA)", () => {
     const s = counted([{ type: "session", id: "s-1" }, { type: "text", text: "done" }], true);
     expect(await drain(await turn(s.response))).toEqual([{ type: "text", text: "done" }]);
     expect(s.seen.cancelled).toBe(0);
+  });
+
+  describe("restricted turns (C3)", () => {
+    const turnOk = () => new Response([{ type: "session", id: "s1" }, { type: "text", text: "ok" }].map((x) => JSON.stringify(x) + "\n").join(""), { headers: { "X-Orcie-Restricted": "1" } });
+    const run = async (cap: () => Response | Promise<Response>, turn: () => Response = turnOk, restricted = true) => {
+      const { provider, credentials, calls } = await setup((url) => (url.endsWith("/capabilities") ? cap() : turn()));
+      credentials.put("provider", "claude", OAUTH);
+      const res = await drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet", ...(restricted ? { restricted: true } : {}) })).then(() => "ok", (e: Error) => e.message);
+      return { res, calls };
+    };
+    const turned = (calls: Array<{ url: string }>) => calls.filter((c) => c.url.endsWith("/turn")).length;
+    it("asks /capabilities with the agent token first, then sends restricted: true on /turn", async () => {
+      const { res, calls } = await run(() => new Response(JSON.stringify({ restricted: true })));
+      expect(res).toBe("ok");
+      expect(calls.map((c) => c.url.replace(/^.*:\d+/, ""))).toEqual(["/capabilities", "/turn"]);
+      expect((calls[0]!.init.headers as Record<string, string>)["Authorization"]).toBe("Bearer agent-token-1234567890");
+      expect(JSON.parse(String(calls[1]!.init.body)).restricted).toBe(true);
+    });
+    it("never sends /turn when the image can't: 404, false, a string, an empty body, garbage or a failed call", async () => {
+      for (const cap of [
+        () => new Response("{}", { status: 404 }), () => new Response(JSON.stringify({ restricted: false })), () => new Response(JSON.stringify({ restricted: "true" })),
+        () => new Response(JSON.stringify({ restricted: 1 })), () => new Response(""), () => new Response("not json"), () => { throw new Error("connection refused"); },
+      ]) {
+        const { res, calls } = await run(cap);
+        expect(res).toBe(RESTRICTED_UNSUPPORTED);
+        expect(turned(calls)).toBe(0);
+      }
+    });
+    it("asks every time: a second turn checks again", async () => {
+      let n = 0;
+      const { provider, credentials, calls } = await setup((url) => (url.endsWith("/capabilities") ? (n++ === 0 ? new Response(JSON.stringify({ restricted: true })) : new Response(JSON.stringify({ restricted: false }))) : turnOk()));
+      credentials.put("provider", "claude", OAUTH);
+      const go = () => drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet", restricted: true })).then(() => "ok", (e: Error) => e.message);
+      expect(await go()).toBe("ok");
+      expect(await go()).toBe(RESTRICTED_UNSUPPORTED);
+      expect(calls.filter((c) => c.url.endsWith("/capabilities"))).toHaveLength(2);
+    });
+    it("refuses a stream that doesn't carry the restricted header, and drops nothing into the turn", async () => {
+      const { res } = await run(() => new Response(JSON.stringify({ restricted: true })), () => new Response(JSON.stringify({ type: "text", text: "leak" }) + "\n"));
+      expect(res).toBe(RESTRICTED_UNSUPPORTED);
+    });
+    it("a normal turn never asks /capabilities and never sends the flag", async () => {
+      const { res, calls } = await run(() => new Response("{}", { status: 404 }), () => ndjson({ type: "session", id: "s1" }, { type: "text", text: "ok" }), false);
+      expect(res).toBe("ok");
+      expect(calls.map((c) => c.url.replace(/^.*:\d+/, ""))).toEqual(["/turn"]);
+      expect(JSON.parse(String(calls[0]!.init.body)).restricted).toBeUndefined();
+    });
   });
 });

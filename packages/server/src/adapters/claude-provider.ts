@@ -1,3 +1,4 @@
+import { RESTRICTED_UNSUPPORTED } from "../domain/turns.js";
 import { spawn } from "node:child_process";
 import { Readable } from "node:stream";
 import { safeHost } from "../domain/activity.js";
@@ -109,6 +110,7 @@ export interface ContainerTurnDeps {
  * cut long quiet turns ("terminated") before the ping existed; this shorter limit always fires first.
  */
 export const TURN_IDLE_MS = 120_000;
+export { RESTRICTED_UNSUPPORTED };
 export const TURN_QUIET_ERROR = "the agent stopped responding (nothing for 2 minutes)";
 
 /** One turn: POST /turn to the agent's service, then its NDJSON lines (text, tools, usage, tool calls, D46 model calls). */
@@ -126,13 +128,22 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
       if (info.state !== "running" || !info.hostPort) throw new Error("agent container is not running");
       const token = t.agentToken(input.agentId);
       if (!token) throw new Error("agent has no token");
+      // C3 (QA): before any restricted prompt leaves the server, ask the image whether it really runs restricted turns. Asked every
+      // time, never cached; only `restricted === true` passes, so an old image (404), a runner that can't (false) or garbage refuses.
+      if (input.restricted === true) {
+        const cap = await t.fetch(`http://127.0.0.1:${info.hostPort}/capabilities`, { headers: { Authorization: `Bearer ${token}` }, signal: abort.signal }).catch(() => undefined);
+        const body = cap && cap.ok ? ((await cap.json().catch(() => undefined)) as { restricted?: unknown } | undefined) : undefined;
+        if (!body || body.restricted !== true) throw new Error(RESTRICTED_UNSUPPORTED);
+      }
       const r = await t.fetch(`http://127.0.0.1:${info.hostPort}/turn`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         signal: abort.signal,
-        body: JSON.stringify({ prompt: input.prompt, model: input.model, ...(input.images && input.images.length > 0 ? { images: input.images } : {}), ...(input.sessionRef ? { sessionId: input.sessionRef.value } : {}), ...(input.system ? { system: input.system } : {}), web: input.web === true, browser: input.browser === true, serverDecides: true }),
+        body: JSON.stringify({ prompt: input.prompt, model: input.model, ...(input.images && input.images.length > 0 ? { images: input.images } : {}), ...(input.sessionRef ? { sessionId: input.sessionRef.value } : {}), ...(input.system ? { system: input.system } : {}), web: input.web === true, browser: input.browser === true, serverDecides: true, ...(input.restricted === true ? { restricted: true } : {}) }),
       });
       if (!r.ok || !r.body) throw new Error(`agent service answered ${r.status}`);
+      // Second check: the stream itself must say it ran restricted (the header comes from the same code path that dropped the tools).
+      if (input.restricted === true && r.headers.get("x-orcie-restricted") !== "1") { abort.abort(); throw new Error(RESTRICTED_UNSUPPORTED); }
       let sessionValue = input.sessionRef?.value;
       const base = `http://127.0.0.1:${info.hostPort}`;
       const answer = (id: string, body: { ok: boolean; result?: string; error?: string }) =>

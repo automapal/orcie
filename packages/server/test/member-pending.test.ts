@@ -25,7 +25,8 @@ function raw(base: string, method: string, path: string, headers: Array<[string,
     });
     r.on("error", bad);
     for (const [k, v] of headers) r.appendHeader(k, v);
-    if (body !== undefined) r.end(body); else r.end();
+    // A body needs framing: Node does not add Content-Length to a DELETE, and the unframed bytes then corrupt the next request on a reused socket (Node 26).
+    if (body !== undefined) { r.setHeader("Content-Length", Buffer.byteLength(body)); r.end(body); } else r.end();
   });
 }
 const pub = (method: string, path: string, headers: Array<[string, string]> = [], body?: string) =>
