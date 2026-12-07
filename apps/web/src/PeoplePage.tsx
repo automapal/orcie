@@ -92,7 +92,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
           <ul className="admin-list">
             {people.map((p) => (
               <li key={p.id} className="admin-row" data-testid="person-row" data-state={p.state}>
-                <div className="admin-main">
+                <div className={editing === p.id ? "admin-main editing" : "admin-main"}>
                   <span className="admin-name">{p.displayName}{p.role === "owner" ? <span className="admin-tag">Owner</span> : null}</span>
                   <span className="admin-sub">{p.email || "Local sign-in only"} · {p.state === "pending" && p.deniedUntil ? <span data-testid="person-denied">Denied, can ask again {until(p.deniedUntil)}</span> : STATE_WORD[p.state]}{p.lastSeenAt ? ` · seen ${ago(p.lastSeenAt)}` : ""}</span>
                   {p.role !== "owner" && p.state === "approved" ? <span className="admin-sub" data-testid="person-scope">{scopeLine(p, rooms ?? [], agents ?? [])}</span> : null}
@@ -102,10 +102,10 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
                       onError={(e) => { if (e instanceof SignedOutError) onSignedOut(); else setError(refusalText(e)); }}
                       onDone={() => { setEditing(undefined); setSaved(p.id); void load(); }} /> : null}
                 </div>
-                {p.role !== "owner" ? (
+                {p.role !== "owner" && editing !== p.id ? (
                   <div className="admin-actions">
                     {p.state === "pending" && !p.deniedUntil ? <button type="button" data-testid="person-answer" onClick={onOpenNeeds}>Answer on Needs you</button> : null}
-                    {p.state === "approved" && editing !== p.id ? <button type="button" data-testid="person-edit-access" disabled={busy !== undefined} onClick={() => { setEditing(p.id); setSaved(undefined); setError(undefined); }}>Edit access</button> : null}
+                    {p.state === "approved" ? <button type="button" data-testid="person-edit-access" disabled={busy !== undefined} onClick={() => { setEditing(p.id); setSaved(undefined); setError(undefined); }}>Edit access</button> : null}
                     {p.state === "disabled" ? <button type="button" data-testid="person-approve" disabled={busy !== undefined} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"))}>Turn back on</button> : null}
                     {p.state !== "disabled" ? (confirming === p.id
                       ? <span className="admin-confirm"><span>Turn off {p.displayName}? Their sign-ins end now.</span>

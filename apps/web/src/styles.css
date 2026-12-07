@@ -327,6 +327,7 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .admin-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; }
 .admin-row + .admin-row { border-top: 1px solid var(--line); }
 .admin-main { display: flex; flex-direction: column; min-width: 0; }
+.admin-main.editing { flex: 1 1 100%; }
 .admin-name { font-weight: 600; overflow-wrap: anywhere; }
 .admin-sub { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .admin-tag { margin-left: 6px; padding: 0 6px; font-size: 11px; font-weight: 500; border-radius: 4px; background: color-mix(in srgb, var(--accent) 15%, transparent); }

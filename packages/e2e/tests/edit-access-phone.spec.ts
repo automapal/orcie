@@ -26,6 +26,8 @@ test("the owner can open Edit access for a person on a phone, change it, and see
   const edit = row.getByTestId("person-edit-access");
   expect((await edit.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await edit.click();
+  await expect(row.getByTestId("person-disable")).toHaveCount(0);
+  expect((await row.getByTestId("edit-access-form").boundingBox())!.width).toBeGreaterThan(300);
   await row.getByTestId("access-role-member").check();
   const save = row.getByTestId("edit-access-save");
   expect((await save.boundingBox())!.height).toBeGreaterThanOrEqual(44);

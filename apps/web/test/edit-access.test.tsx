@@ -74,4 +74,12 @@ describe("People: scope line and Edit access", () => {
     fireEvent.click(screen.getByTestId("edit-access-save"));
     await waitFor(() => expect(setAccess).toHaveBeenCalledWith("mia", { role: "member", canSend: false, rooms: ["r1"], agents: ["a1"] }));
   });
+  it("while the form is open the row's other buttons are out of the way, and come back after Cancel", async () => {
+    mount([person("mia", { canSend: true, grants: { rooms: [], agents: [] } })]);
+    fireEvent.click(await screen.findByTestId("person-edit-access"));
+    expect(screen.queryByTestId("person-disable")).toBeNull();
+    expect(screen.queryByTestId("person-edit-access")).toBeNull();
+    fireEvent.click(screen.getByTestId("edit-access-cancel"));
+    expect(screen.getByTestId("person-disable")).toBeInTheDocument();
+  });
 });
