@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { CloudSection } from "../src/CloudSection";
 import { ConnectFlow, CONNECT_CODES, connectOutcomeText } from "../src/ConnectReturn";
-import { ApiError, type CloudStatus } from "../src/api";
+import { Api, ApiError, type CloudStatus } from "../src/api";
 
 const APPROVE = "https://orcie.automapal.com/approve/r1";
 const fakeApi = (over: Record<string, unknown> = {}) => ({
@@ -134,5 +134,28 @@ describe("Connect on the page (D84)", () => {
     section({ cloudStatus: vi.fn(async () => ({ offered: true, registered: true, signInReady: true, instanceId: "inst_1" } as CloudStatus)) });
     await screen.findByTestId("cloud-connected");
     expect(screen.queryByTestId("cloud-link-offer")).toBeNull();
+  });
+});
+
+describe("Api.cloudConnectPending (D84)", () => {
+  const apiWith = (status: number, body: unknown) => {
+    const f = async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    return new Api({ fetch: f as unknown as typeof fetch });
+  };
+  it("a 404 means no flow: undefined", async () => {
+    expect(await apiWith(404, { error: "not found" }).cloudConnectPending()).toBeUndefined();
+  });
+  it("a 500 throws, so a server error is never shown as 'no longer waiting'", async () => {
+    await expect(apiWith(500, { error: "boom" }).cloudConnectPending()).rejects.toBeInstanceOf(ApiError);
+  });
+  it("a 200 with a state it doesn't know, or an email that is empty or too long, is dropped (undefined)", async () => {
+    expect(await apiWith(200, { state: "approved" }).cloudConnectPending()).toBeUndefined();
+    expect(await apiWith(200, { state: "confirm", email: "" }).cloudConnectPending()).toBeUndefined();
+    expect(await apiWith(200, { state: "confirm", email: "a".repeat(321) }).cloudConnectPending()).toBeUndefined();
+  });
+  it("reads the three known shapes", async () => {
+    expect(await apiWith(200, { state: "waiting" }).cloudConnectPending()).toEqual({ state: "waiting" });
+    expect(await apiWith(200, { state: "confirm", email: "ann@example.test" }).cloudConnectPending()).toEqual({ state: "confirm", email: "ann@example.test" });
+    expect(await apiWith(200, { state: "failed", code: "token_stale" }).cloudConnectPending()).toEqual({ state: "failed", code: "token_stale" });
   });
 });
