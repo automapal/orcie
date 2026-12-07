@@ -24,11 +24,12 @@ async function mirrorRoom(page: import("@playwright/test").Page, mirror: () => M
 test("a mirror has no message box, a tappable Add my agent and Leave, and no sideways scroll", async ({ page }) => {
   let m: Mirror = { hostOrg: "Acme", state: "active", agents: [] };
   const room = await mirrorRoom(page, () => m);
-  let added: unknown; let left = false;
+  let added: unknown; let removed = false; let left = false;
   const agents = (await (await page.request.get("/api/agents")).json()) as { agents: { id: string; name: string }[] };
   test.skip(agents.agents.length === 0, "this server has no agent");
   const mine = agents.agents[0]!;
   await page.route(`**/api/conversations/${room.id}/mirror/agents`, async (r) => { added = r.request().postDataJSON(); m = { ...m, agents: [{ agentId: mine.id, name: mine.name }] }; await r.fulfill({ json: {} }); });
+  await page.route(`**/api/conversations/${room.id}/mirror/agents/${mine.id}`, async (r) => { removed = r.request().method() === "DELETE"; m = { ...m, agents: [] }; await r.fulfill({ json: {} }); });
   await page.route(`**/api/conversations/${room.id}/mirror/leave`, async (r) => { left = true; m = { ...m, state: "ended", ended: "left" }; await r.fulfill({ json: {} }); });
   await page.goto(`/c/${room.id}`);
   const bar = page.getByTestId("mirror-bar");
@@ -41,6 +42,12 @@ test("a mirror has no message box, a tappable Add my agent and Leave, and no sid
   await page.getByTestId("mirror-add").click();
   await page.getByLabel(mine.name, { exact: true }).first().click();
   await expect.poll(() => added).toEqual({ agentId: mine.id });
+  const rm = page.getByTestId("mirror-remove");
+  await expect(rm).toHaveCount(1);
+  expect((await rm.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await rm.click();
+  await expect.poll(() => removed).toBe(true);
+  await expect(page.getByTestId("mirror-remove")).toHaveCount(0);
   await page.getByTestId("mirror-leave").click();
   await expect.poll(() => left).toBe(true);
   await expect(page.getByTestId("mirror-line")).toContainText("You left this shared room");

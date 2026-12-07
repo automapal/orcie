@@ -591,6 +591,8 @@ export class Api {
   }
   /** C4 guest: add one of my own agents to a shared room mirrored from another Orcie. This also accepts the share. */
   async addMirrorAgent(conversationId: string, agentId: string): Promise<void> { await this.call("POST", `/api/conversations/${encodeURIComponent(conversationId)}/mirror/agents`, { agentId }); }
+  /** C4 guest: take one of my own agents out of a mirrored shared room again. */
+  async removeMirrorAgent(conversationId: string, agentId: string): Promise<void> { await this.call("DELETE", `/api/conversations/${encodeURIComponent(conversationId)}/mirror/agents/${encodeURIComponent(agentId)}`); }
   /** C4 guest: leave a mirrored shared room. */
   async leaveMirror(conversationId: string): Promise<void> { await this.call("POST", `/api/conversations/${encodeURIComponent(conversationId)}/mirror/leave`, {}); }
   async logout(): Promise<void> { await this.call("POST", "/api/session/logout", {}); this.csrf = undefined; }

@@ -13,9 +13,9 @@ const ENDED: Readonly<Record<MirrorEnd, string>> = {
  * The only controls on a mirror. There is no message box: the guest owner never posts into the host's room, and the
  * server refuses it anyway. "Add my agent" doubles as accepting the share. The UI is not the security boundary.
  */
-export function MirrorBar({ mirror, myAgents, onAdd, onLeave }: {
+export function MirrorBar({ mirror, myAgents, onAdd, onRemove, onLeave }: {
   mirror: MirrorView; myAgents: readonly PickableAgent[];
-  onAdd: (agentId: string) => Promise<void>; onLeave: () => Promise<void>;
+  onAdd: (agentId: string) => Promise<void>; onRemove: (agentId: string) => Promise<void>; onLeave: () => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -32,8 +32,14 @@ export function MirrorBar({ mirror, myAgents, onAdd, onLeave }: {
         {ended ? <>{ENDED[mirror.ended ?? "room_ended"]} You can read what was said; nothing more arrives. (Room from {mirror.hostOrg}.)</>
           : <>Shared room from {mirror.hostOrg}. You can read it. You can't post here. Agents you add are listed for the host but don't reply yet.</>}
       </p>
-      {!ended && (mirror.agents).length > 0
-        ? <p className="mirror-added" data-testid="mirror-added">Your agents here: {(mirror.agents).map((a) => a.name).join(", ")}</p> : null}
+      {!ended && mirror.agents.length > 0 ? (
+        <ul className="mirror-added" data-testid="mirror-added" aria-label="Your agents here">
+          {mirror.agents.map((a) => (
+            <li key={a.agentId}><span className="grow">{a.name}</span>
+              <button type="button" data-testid="mirror-remove" aria-label={`Remove ${a.name}`} disabled={busy} onClick={() => void run(() => onRemove(a.agentId), "Couldn't remove that agent. Try again.")}>Remove</button></li>
+          ))}
+        </ul>
+      ) : null}
       {!ended ? (
         <div className="mirror-actions">
           <button type="button" className="primary" data-testid="mirror-add" aria-expanded={open} disabled={busy} onClick={() => setOpen((v) => !v)}>Add my agent</button>
