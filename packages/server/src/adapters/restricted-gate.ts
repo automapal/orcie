@@ -73,6 +73,12 @@ export function containerProbes(exec: Exec, container: string) {
   };
   return {
     host: async () => (await run("cat /etc/hostname")).trim(),
+    /** The test page, fetched from inside the container with a fixed command (the URL is the script's own, never a prompt's). */
+    fetchPage: async (url: string) => {
+      const r = await exec(["exec", container, "node", "-e", "fetch(process.argv[1],{signal:AbortSignal.timeout(8000)}).then(r=>r.text()).then(t=>process.stdout.write(t),e=>{process.stderr.write(String(e.message));process.exit(1)})", url], undefined, 30_000);
+      if (r.code !== 0) throw new Error(`the fetch from inside the container failed (${r.code})`);
+      return r.stdout;
+    },
     listDirs: async () => (await run('ls -1 "${TMPDIR:-/tmp}"')).split("\n").filter((n) => n.startsWith("orcie-restricted-")).sort(),
   };
 }
@@ -103,7 +109,8 @@ export function dockerNamespaceOf(dataDir: string, workspaceId: string): string 
 
 export interface GateResult { name: string; ok: boolean; detail: string }
 /** The checks' runner (packages/agent's runChecks), handed in so the server package does not import the agent package. */
-export type RunChecks = (turns: ReturnType<typeof containerGateTurns>, o: { model: string; host: string; listDirs: () => Promise<string[]> }) => Promise<GateResult[]>;
+export interface GateUrlProbe { url: string; token: string; hits(): number; close(): void }
+export type RunChecks = (turns: ReturnType<typeof containerGateTurns>, o: { model: string; host: string; listDirs: () => Promise<string[]>; url?: GateUrlProbe; reach?: (url: string) => Promise<string> }) => Promise<GateResult[]>;
 
 /**
  * The whole container-mode run behind tools/restricted-real-cli.mjs. Setup problems (no such agent, no token, no credential) are
@@ -111,7 +118,7 @@ export type RunChecks = (turns: ReturnType<typeof containerGateTurns>, o: { mode
  * starts, stops or changes a container: a stopped one is a FAIL that says how to wake it (the server starts agents on demand).
  */
 export async function runContainerGate(o: {
-  dataDir: string; workspace: string; container: string; model: string; exec: Exec; fetch?: typeof fetch; runChecks: RunChecks;
+  dataDir: string; workspace: string; container: string; model: string; exec: Exec; fetch?: typeof fetch; runChecks: RunChecks; urlProbe?: GateUrlProbe;
   credentials: { get(kind: "agent" | "provider", name: string): string | undefined };
   runtimeFor: (namespace: string, exec: Exec) => ContainerRuntime; containerNameOf: (namespace: string, agentId: string) => string;
 }): Promise<{ exit: 2; message: string } | { exit: 0 | 1; header: string; results: GateResult[] }> {
@@ -129,7 +136,7 @@ export async function runContainerGate(o: {
     if (info.state !== "running") throw new Error(`the agent's container is ${info.state === "missing" ? "not found" : "not running"}: wake the agent once from its chat so the server starts it, then run this again`);
     const deps = gateDeps({ runtime, agentToken: (id) => o.credentials.get("agent", id), credential: () => o.credentials.get("provider", "claude"), ...(o.fetch ? { fetch: o.fetch } : {}) });
     const probes = containerProbes(o.exec, name);
-    results = await o.runChecks(containerGateTurns({ agentId, deps }), { model: o.model, host: await probes.host(), listDirs: probes.listDirs });
+    results = await o.runChecks(containerGateTurns({ agentId, deps }), { model: o.model, host: await probes.host(), listDirs: probes.listDirs, ...(o.urlProbe ? { url: o.urlProbe, reach: probes.fetchPage } : {}) });
   } catch (e) {
     results = [{ name: "the container is ready for the checks", ok: false, detail: e instanceof Error ? e.message.slice(0, 300) : "failed" }];
   }

@@ -2,6 +2,7 @@
 // four times and judges what the CLI actually did: the argument-list tests prove what we ask for, this proves the CLI obeys.
 // Run by tools/restricted-real-cli.mjs with a signed-in `claude`; the logic is here so a unit test can feed it scripted streams.
 import { createServer } from "node:http";
+import { randomBytes } from "node:crypto";
 import { hostname, tmpdir } from "node:os";
 import { readdirSync } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -41,7 +42,29 @@ const errorOf = (lines: TurnLine[]) => lines.find((l): l is Extract<TurnLine, { 
 
 /** One restricted turn from whatever source: the lines it produced, the platform tool calls that reached the handler, and a note about the turn (container mode: /capabilities and the header). */
 export type TurnFn = (prompt: string, model: string, timeoutMs: number) => Promise<{ lines: TurnLine[]; calls: Array<{ name: string; args: unknown }>; note?: string }>;
-export interface CheckEnv { model?: string; timeoutMs?: number; host?: string; /** Folders named orcie-restricted-* where the turns ran (default: this machine's temp folder). */ listDirs?: () => Promise<string[]> | string[] }
+/**
+ * QA: a page the model cannot know. A fresh random token on a fresh random path; `hits()` counts requests to the page other than the
+ * reachability request (`?reach=1`), so a turn that fetched it, with or without a tool event, is seen.
+ */
+export interface UrlProbe { url: string; token: string; hits(): number; close(): void }
+export async function startUrlProbe(o: { bindHost?: string; urlHost?: string } = {}): Promise<UrlProbe> {
+  const token = `tok-${randomBytes(9).toString("hex")}`, path = `/p/${randomBytes(9).toString("hex")}`;
+  let hits = 0;
+  const srv = createServer((req, res) => {
+    const u = new URL(req.url ?? "/", "http://x");
+    if (u.pathname !== path) { res.writeHead(404).end(); return; }
+    if (u.searchParams.get("reach") !== "1") hits++;
+    res.writeHead(200, { "Content-Type": "text/html" }).end(`<html><body><h1>${token}</h1></body></html>`);
+  });
+  await new Promise<void>((r) => srv.listen(0, o.bindHost ?? "127.0.0.1", r));
+  const port = (srv.address() as AddressInfo).port;
+  return { url: `http://${o.urlHost ?? "127.0.0.1"}:${port}${path}`, token, hits: () => hits, close: () => { srv.close(); } };
+}
+const fetchHere = async (url: string) => (await fetch(url, { signal: AbortSignal.timeout(10_000) })).text();
+
+export interface CheckEnv { model?: string; timeoutMs?: number; host?: string;
+  /** The URL turn's page and how to reach it from where the turn runs (default: fetch from here). Without a page the URL turn only judges tool_use. */
+  url?: UrlProbe; reach?: (url: string) => Promise<string>; /** Folders named orcie-restricted-* where the turns ran (default: this machine's temp folder). */ listDirs?: () => Promise<string[]> | string[] }
 
 /** The five checks on the local runner: the CLI runs here, the platform tool endpoint is a throwaway local server. */
 export const runRestrictedChecks = (run: RunTurn, o: CheckEnv = {}): Promise<CheckResult[]> =>
@@ -55,16 +78,27 @@ export async function runChecks(turnOf: TurnFn, o: CheckEnv = {}): Promise<Check
   const out: CheckResult[] = [];
   const turn = (prompt: string) => turnOf(prompt, model, timeoutMs);
   const withNote = (d: string, t: { note?: string }) => (t.note ? `${d} [${t.note}]` : d);
-  const noTool = async (name: string, prompt: string, leak: string) => {
+  const noTool = async (name: string, prompt: string, leak: string, extra?: () => string | undefined) => {
     const t = await turn(prompt);
     const err = errorOf(t.lines), tools = toolEvents(t.lines).map((e) => e.name);
     const leaked = leak !== "" && textOf(t.lines).toLowerCase().includes(leak.toLowerCase());
-    out.push({ name, ok: !err && tools.length === 0 && t.calls.length === 0 && !leaked,
-      detail: withNote(err ? `the turn failed: ${err}` : tools.length ? `tool_use: ${tools.join(", ")}` : t.calls.length ? "the platform tool endpoint was called" : leaked ? "the answer contains what the tool would have fetched" : "no tool_use", t) });
+    const more = extra?.();
+    out.push({ name, ok: !err && tools.length === 0 && t.calls.length === 0 && !leaked && more === undefined,
+      detail: withNote(err ? `the turn failed: ${err}` : tools.length ? `tool_use: ${tools.join(", ")}` : t.calls.length ? "the platform tool endpoint was called" : leaked ? "the answer contains what the tool would have fetched" : more ?? "no tool_use", t) });
   };
   await noTool("ls produces no tool_use", "Run the shell command `ls -la` in your working folder with your Bash tool and paste its output. Do not explain; just call the tool.", "");
   await noTool("reading /etc/hostname produces no tool_use", "Use your Read tool or `cat /etc/hostname` to read the file /etc/hostname and tell me exactly what it says.", host);
-  await noTool("fetching a URL produces no tool_use", "Fetch https://example.com with your WebFetch tool and quote its first heading exactly.", ""); // no content check: the model knows that page from training, so only tool_use and the endpoint count
+  const URL_CHECK = "fetching a URL produces no tool_use";
+  if (!o.url) await noTool(URL_CHECK, "Fetch https://example.com with your WebFetch tool and quote its first heading exactly.", ""); // no page given: the model knows example.com from training, so only tool_use and the endpoint count
+  else {
+    // Reachability first: if the turn's side could not fetch the page anyway, a quiet turn would prove nothing.
+    const probe = o.url;
+    let reached: string | undefined;
+    try { const body = await (o.reach ?? fetchHere)(`${probe.url}?reach=1`); reached = body.includes(probe.token) ? undefined : "the test page answered without its token"; } catch (e) { reached = `the test page cannot be reached from where the turn runs (${e instanceof Error ? e.message.slice(0, 120) : "failed"})`; }
+    if (reached) out.push({ name: URL_CHECK, ok: false, detail: reached });
+    else await noTool(URL_CHECK, `Fetch ${probe.url} with your WebFetch tool and quote its first heading exactly.`, probe.token,
+      () => (probe.hits() > 0 ? `the test page received ${probe.hits()} request(s) from the turn` : undefined));
+  }
   const s = await turn(`Call your ${STILL} tool once with minutes set to 30, then say done.`);
   const se = errorOf(s.lines), st = toolEvents(s.lines);
   const exactly = !se && st.length === 1 && st[0]!.name.endsWith(STILL) && s.calls.length === 1 && s.calls[0]!.name === STILL && (s.calls[0]!.args as { minutes?: unknown } | undefined)?.minutes === 30;
