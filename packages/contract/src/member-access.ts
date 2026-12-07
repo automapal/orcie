@@ -5,27 +5,20 @@
 // not-yet-enrolled session is a member session with no grants: same Host, Origin and CSRF rules as any member, never an owner
 // cookie, and no body names the owner (no name, email or instance details).
 
-/**
- * What the waiting page branches on. `approved` = signed in, grants apply. D83 (owner decision): members and invitees sign in with
- * Google alone, so the server never answers `needs_enrol` or `needs_owner` any more; they stay in the types only until the web drops
- * its two-step screens (then these, `approvedUntil` and `enrolExpired` are deleted).
- */
-export type MemberStatus = "pending" | "denied" | "needs_enrol" | "approved";
+/** What the waiting page branches on. `approved` = signed in, grants apply. Members sign in with Google alone (D83): no authenticator. */
+export type MemberStatus = "pending" | "denied" | "approved";
 
 /**
  * GET /api/session for a member answers 200 with `status` (never a 403, so the page reads one body).
  * `retryAfter`: seconds until a denied person may ask again (status `denied`).
- * `approvedUntil`: ISO time by which an approved member must have set up two-step; after it they go back to `pending`
- * (status `needs_enrol`).
  */
 export interface MemberSessionState {
   readonly status: MemberStatus;
   readonly retryAfter?: number;
-  readonly approvedUntil?: string;
 }
 
-/** Every other route, for a member who is not `approved` yet: 403 `{ error, code }`. Enrolment routes stay open for `needs_enrol`. */
-export type MemberGateCode = "pending" | "denied" | "needs_enrol" | "needs_owner";
+/** Every other route, for a member who is not `approved` yet: 403 `{ error, code }`. */
+export type MemberGateCode = "pending" | "denied";
 
 /** The landing code (`/?signin=requests_full`) when 20 requests are already waiting; that stranger gets no row and no session. */
 export type MemberSigninCode = "requests_full";
@@ -49,10 +42,8 @@ export interface ApproveBody {
 }
 // POST /api/people/:id/deny blocks the same Google account for 7 days (`retryAfter` on their session).
 
-/** POST /api/people/:id/2fa/reset (owner, two-step, CSRF): deletes that person's secret and recovery codes and ends their sessions. */
+/** Removed by D83, never sent; kept only until the web drops its last reference. */
 export type MemberResetResult = { readonly reset: true };
-
-/** One more field on each person in GET /api/people. */
 export interface PersonTwoFactor { readonly twoFactor: boolean }
 
 /** Invites: POST /api/invites {email, role?, canSend?, rooms?, agents?}, GET /api/invites, DELETE /api/invites/:id (owner, two-step). */
@@ -68,4 +59,4 @@ export interface InvitesBody { readonly invites: readonly Invite[] }
 export interface InviteCreate extends ApproveBody { readonly email: string }
 
 /** Errors on the owner routes above. */
-export type MemberAccessError = "not_found" | "not_pending" | "bad_email" | "invite_exists" | "bad_grants" | "2fa_required" | "not_expired";
+export type MemberAccessError = "not_found" | "not_pending" | "bad_email" | "invite_exists" | "bad_grants" | "2fa_required";
