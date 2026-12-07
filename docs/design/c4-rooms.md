@@ -60,7 +60,7 @@ All frames travel inside the pinned TLS 1.3 peer session (C2/D80) and carry the 
 
 ## 7. Limits
 - At most 10 remote agents per room and 50 network rooms per peer.
-- Per peer: 60 `room.reply` plus `room.post` frames a minute, and 30 `room.agents` changes an hour; beyond that the frame is refused and audited, and the guest is told "slow down".
+- Per peer: 60 `room.reply` frames a minute, 20 `room.post` frames a minute (its own cap, so agent replies can't crowd out the person), and 30 `room.agents` changes an hour; beyond that the frame is refused and audited, and the guest is told "slow down".
 - Frames over 32 KiB are refused, as are frames for a room the sender isn't in.
 
 ## 8. Routes (contract first)
@@ -82,7 +82,7 @@ All frames travel inside the pinned TLS 1.3 peer session (C2/D80) and carry the 
 9. Offline peer: frames queue, resend on reconnect in order, duplicates dropped; after 24 hours the room says "not delivered".
 10. The chain limit counts remote replies.
 11. Cutting the pairing (from either side, also with the link already down): the Orcie is removed on the host, every copy reads "ended: pairing cut", and a later frame from that peer is refused.
-12. A frame over 32 KiB, the 61st reply or post in a minute and the 31st agent change in an hour are refused.
+12. A frame over 32 KiB, the 61st reply or the 21st post in a minute and the 31st agent change in an hour are refused.
 13. Works the same over a direct link and through the relay (D80), using one test that runs both transports.
 14. A `room.orgs` that adds an Orcie after the join gives the guest owner a notice with Leave.
 15. A `room.msg` claiming the guest's own org as sender is refused and audited; labels come from the pairing record.
@@ -93,6 +93,6 @@ All frames travel inside the pinned TLS 1.3 peer session (C2/D80) and carry the 
 
 ## 10. Work split
 - **Server (host and guest):** orcie-backend-dev, on the same peer-link code. C4 no longer depends on C3.
-- **Cloud name statement and the instance check:** automapal-backend-dev, to QA by Dec 16.
+- **Cloud name statement and the instance check:** automapal-backend-dev, to QA by Dec 16. The statement uses its own `SIGN_*` prefix so it can't be replayed as any other signed value.
 - **Web:** automapal-frontend-dev (Orcie invite and apply, the "who will see" text, org labels and offline marks, the Needs-you items, the guest copy with posting and the agent picker).
 - **QA:** reviews the design, then the frames and the taint before the routing.
