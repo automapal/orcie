@@ -191,9 +191,9 @@ and never count as an owner-run `pass`.
    from the owner. Check at 1280 and 390.
 3. Owner-only route (server test): PUT /api/conversations/:id/agents/:agentId/
    owner-context {enabled}. A member or viewer gets 404, so do an agent not in
-   the room and a DM or agent-pair id. A bad body gets 400. The owner's call
-   needs 2FA and CSRF. `ownerContext` appears only in the owner's view; a
-   member's view and a member's stream event never carry it.
+   the room and a DM or agent-pair id. A bad body gets 400. A call without
+   2FA, or without a CSRF token, is refused (one test each). A member's room
+   view and stream event carry no ownerContext field.
 4. Per agent, per room (server test): turning it on for one agent in one room
    changes nothing for another agent in that room, or for the same agent in
    another room.
