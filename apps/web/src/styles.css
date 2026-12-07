@@ -1381,7 +1381,7 @@ select:disabled { opacity: .55; cursor: default; }
 .invites .invite-email input { width: 100%; box-sizing: border-box; min-height: 40px; }
 @media (max-width: 700px) { .invites .req-options button, .invites > button { min-height: 44px; } .invites .invite-email input { min-height: 44px; } }
 
-/* C4: sharing a room with another Orcie (owner), and the org label on a remote agent's posts. */
+/* C4: sharing a room with another Orcie (host owner). */
 .org-tag { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--line); border-radius: 6px; font-size: 11px; font-weight: 600; color: var(--muted); vertical-align: 1px; max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .room-share-pop { min-width: 280px; }
 .share-org { padding: 4px 0; border-bottom: 1px solid var(--line); }
@@ -1392,3 +1392,8 @@ select:disabled { opacity: .55; cursor: default; }
 .share-with:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
 .link.danger { color: var(--bad); }
 @media (max-width: 640px) { .chat-header .hdr-btn[data-testid="room-share"] { height: 44px; } .share-row, .share-with { min-height: 44px; } .share-row .link { min-height: 44px; padding: 0 8px; } }
+/* C4 guest mirror: the only controls on a shared room mirrored from another Orcie. */
+.mirror-bar { padding: 10px 12px; border-top: 1px solid var(--border, #ddd); display: flex; flex-direction: column; gap: 8px; }
+.mirror-bar p { margin: 0; overflow-wrap: anywhere; }
+.mirror-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.mirror-actions button { min-height: 44px; min-width: 44px; }

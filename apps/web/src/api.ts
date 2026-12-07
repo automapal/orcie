@@ -589,6 +589,10 @@ export class Api {
     return raw.filter((h) => isValidId(h.conversationId) && isValidSeq(h.seq) && typeof h.snippet === "string" && typeof h.senderName === "string")
       .map((h) => ({ ...h, snippet: h.snippet.slice(0, SEARCH_LIMITS.snippetMax), marks: Array.isArray(h.marks) ? h.marks.filter((m) => Array.isArray(m) && m.length === 2 && Number.isInteger(m[0]) && Number.isInteger(m[1]) && m[0] >= 0 && m[0] < m[1] && m[1] <= h.snippet.length) : [] }));
   }
+  /** C4 guest: add one of my own agents to a shared room mirrored from another Orcie. This also accepts the share. */
+  async addMirrorAgent(conversationId: string, agentId: string): Promise<void> { await this.call("POST", `/api/conversations/${encodeURIComponent(conversationId)}/mirror/agents`, { agentId }); }
+  /** C4 guest: leave a mirrored shared room. */
+  async leaveMirror(conversationId: string): Promise<void> { await this.call("POST", `/api/conversations/${encodeURIComponent(conversationId)}/mirror/leave`, {}); }
   async logout(): Promise<void> { await this.call("POST", "/api/session/logout", {}); this.csrf = undefined; }
 
   async conversations(): Promise<readonly ConversationView[]> {

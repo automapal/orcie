@@ -1,0 +1,49 @@
+import { expect, test } from "@playwright/test";
+import { signInAsOwner } from "./helpers";
+
+// A shared room mirrored from another Orcie, at phone size, answered by route mocks. The server side (frames, stamping, refusals)
+// has its own tests; this checks the page: no message box, the two controls are tappable, the ended line, no sideways scroll.
+test.use({ viewport: { width: 390, height: 844 } });
+
+type Mirror = { hostOrg: string; state: "active" | "ended"; ended?: string; agents: { agentId: string; name: string }[] };
+
+async function mirrorRoom(page: import("@playwright/test").Page, mirror: () => Mirror) {
+  await signInAsOwner(page.request);
+  const list = (await (await page.request.get("/api/conversations")).json()) as { conversations: { id: string; kind: string }[] };
+  const room = list.conversations.find((c) => c.kind === "room");
+  test.skip(!room, "this server has no room");
+  await page.route("**/api/conversations", async (r) => {
+    if (r.request().method() !== "GET") return r.fallback();
+    const res = await r.fetch();
+    const body = await res.json() as { conversations: { id: string }[] };
+    await r.fulfill({ response: res, json: { ...body, conversations: body.conversations.map((c) => (c.id === room!.id ? { ...c, mirror: mirror() } : c)) } });
+  });
+  return room!;
+}
+
+test("a mirror has no message box, a tappable Add my agent and Leave, and no sideways scroll", async ({ page }) => {
+  let m: Mirror = { hostOrg: "Acme", state: "active", agents: [] };
+  const room = await mirrorRoom(page, () => m);
+  let added: unknown; let left = false;
+  const agents = (await (await page.request.get("/api/agents")).json()) as { agents: { id: string; name: string }[] };
+  test.skip(agents.agents.length === 0, "this server has no agent");
+  const mine = agents.agents[0]!;
+  await page.route(`**/api/conversations/${room.id}/mirror/agents`, async (r) => { added = r.request().postDataJSON(); m = { ...m, agents: [{ agentId: mine.id, name: mine.name }] }; await r.fulfill({ json: {} }); });
+  await page.route(`**/api/conversations/${room.id}/mirror/leave`, async (r) => { left = true; m = { ...m, state: "ended", ended: "left" }; await r.fulfill({ json: {} }); });
+  await page.goto(`/c/${room.id}`);
+  const bar = page.getByTestId("mirror-bar");
+  await expect(bar).toBeVisible();
+  await expect(page.getByTestId("mirror-line")).toContainText("Shared room from Acme");
+  await expect(page.getByTestId("mirror-line")).toContainText("don't reply yet");
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  for (const id of ["mirror-add", "mirror-leave"]) expect((await page.getByTestId(id).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+  await page.getByTestId("mirror-add").click();
+  await page.getByLabel(mine.name, { exact: true }).first().click();
+  await expect.poll(() => added).toEqual({ agentId: mine.id });
+  await page.getByTestId("mirror-leave").click();
+  await expect.poll(() => left).toBe(true);
+  await expect(page.getByTestId("mirror-line")).toContainText("You left this shared room");
+  await expect(page.getByTestId("mirror-add")).toHaveCount(0);
+  await expect(page.getByTestId("mirror-leave")).toHaveCount(0);
+});
