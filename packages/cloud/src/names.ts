@@ -97,6 +97,18 @@ export class Names {
     return undefined;
   }
 
+  /**
+   * D84: whether `name` is free for the key `publicKey`, which may not be registered yet: not another instance's name, and not
+   * held for another key or instance. Its own name (the same key registering again) is free.
+   */
+  freeFor(name: string, publicKey: string): boolean {
+    const have = this.db.prepare("SELECT instance_id FROM names WHERE name = ?").get(name) as { instance_id: string } | undefined;
+    if (have && this.o.registry.instanceAny(have.instance_id)?.publicKey !== publicKey) return false;
+    const hold = this.db.prepare("SELECT instance_id, until FROM name_holds WHERE name = ?").get(name) as { instance_id: string; until: number } | undefined;
+    if (hold && hold.until > this.nowS() && hold.instance_id !== `key:${publicKey}` && this.o.registry.instanceAny(hold.instance_id)?.publicKey !== publicKey) return false;
+    return true;
+  }
+
   /** `POST /api/v1/names`: the raw body and the `orcie-instance-signature` header. */
   claim(raw: Buffer, sigHeader: unknown): Reply {
     const s = this.signed(raw, sigHeader);

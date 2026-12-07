@@ -6,6 +6,18 @@ import { DatabaseSync } from "node:sqlite";
 import { checkName } from "@orcie/contract";
 
 export const SIGN_REGISTER = "orcie-c0-register\n";
+/** D84: the signed register. `sig` is the instance key over this label and the fields, one per line. */
+export const SIGN_D84_REGISTER = "orcie-d84-register\n";
+/** D84: how far the register's `iat` may be from the cloud's clock, in seconds. */
+export const D84_IAT_SKEW_S = 10 * 60;
+/** D84: the user code's letters: no vowels (no words) and no look-alikes. */
+export const USER_CODE_LETTERS = "BCDFGHJKMNPQRSTVWXZ";
+/** D84: how long the id_token waits for the instance after approval, if nobody asks for it. */
+export const ID_TOKEN_TTL_S = 10 * 60;
+/** D84: signed starts one client address may make per hour (each also keeps its nonce, so a nonce is used once). */
+export const D84_STARTS_PER_HOUR = 10;
+/** D84: the poll interval the instance is told; a poll sooner than this after the last one gets `slow_down`. */
+export const D84_INTERVAL_S = 5;
 export const CHALLENGE_TTL_S = 10 * 60;
 /** How long after the owner approved a registration its first claim of the name shown on that page is approved at once. */
 export const FIRST_NAME_S = 30 * 60;
@@ -15,15 +27,26 @@ const B64U = /^[A-Za-z0-9_-]+$/;
 export const REQUEST_ID = /^[A-Za-z0-9_-]{22}$/;
 
 export type StartResult = { ok: true; requestId: string; challenge: string } | { ok: false; code: "malformed" | "rate_limited" };
+export type D84StartResult =
+  | { ok: true; requestId: string; challenge: string; userCode: string; approveToken: string }
+  | { ok: false; code: "malformed" | "bad_signature" | "stale" | "rate_limited" };
 export type CompleteResult =
-  | { status: "registered"; instanceId: string }
+  | { status: "registered"; instanceId: string; name?: string; idToken?: string }
   | { status: "waiting" }
   | { status: "denied" }
-  | { status: "expired" }
+  | { status: "expired"; d84?: true }
+  | { status: "slow_down" }
+  | { status: "name_taken" }
   | { status: "unknown" };
-export type ApproveResult = { ok: true; instanceId: string } | { ok: false; code: "unknown" | "expired" | "already_decided" | "key_registered" };
+export type ApproveResult = { ok: true; instanceId: string } | { ok: false; code: "unknown" | "expired" | "already_decided" | "key_registered" | "name_taken" };
 
 const token = (bytes: number): string => randomBytes(bytes).toString("base64url");
+/** 8 letters from USER_CODE_LETTERS, without modulo bias (rejection sampling). */
+function makeUserCode(): string {
+  let out = "";
+  while (out.length < 8) for (const b of randomBytes(16)) if (b < 19 * 13 && out.length < 8) out += USER_CODE_LETTERS[b % 19];
+  return out;
+}
 
 export function ed25519FromRaw(x: string) {
   if (!B64U.test(x) || Buffer.from(x, "base64url").length !== 32 || x.length !== 43) return undefined;
@@ -48,6 +71,13 @@ export class Registry {
     const cols = new Set((this.db.prepare("PRAGMA table_info(registrations)").all() as Array<{ name: string }>).map((c) => c.name));
     if (!cols.has("name")) this.db.exec("ALTER TABLE registrations ADD COLUMN name TEXT");
     if (!cols.has("approved_at")) this.db.exec("ALTER TABLE registrations ADD COLUMN approved_at INTEGER");
+    // D84: the instance's nonce (passed to Google), the user code and approve token, Google's id_token until handed over,
+    // and whether it was handed over (every poll after that is "unknown").
+    for (const c of ["nonce", "user_code", "approve_token", "id_token", "shown_name"]) if (!cols.has(c)) this.db.exec(`ALTER TABLE registrations ADD COLUMN ${c} TEXT`);
+    if (!cols.has("handed")) this.db.exec("ALTER TABLE registrations ADD COLUMN handed INTEGER NOT NULL DEFAULT 0");
+    if (!cols.has("last_poll")) this.db.exec("ALTER TABLE registrations ADD COLUMN last_poll INTEGER");
+    // D84: every signed start, kept an hour: the per-address hourly cap, and each nonce used once even after its request is gone.
+    this.db.exec("CREATE TABLE IF NOT EXISTS d84_starts (nonce TEXT PRIMARY KEY, client TEXT NOT NULL, at INTEGER NOT NULL)");
   }
   private readonly nowMs: () => number;
 
@@ -68,6 +98,67 @@ export class Registry {
     return { ok: true, requestId, challenge };
   }
 
+  /**
+   * D84: the signed register. The instance signs `SIGN_D84_REGISTER` + public_key, name, nonce, iat (one per line) with the key
+   * it registers, so nobody can change the name or nonce on the way. One pending request per key: a new one replaces it.
+   */
+  startD84(body: { public_key?: unknown; name?: unknown; nonce?: unknown; iat?: unknown; sig?: unknown }, client: string): D84StartResult {
+    const { public_key: pk, name, nonce, iat, sig } = body;
+    if (typeof pk !== "string" || typeof name !== "string" || typeof nonce !== "string" || typeof sig !== "string" || typeof iat !== "number" || !Number.isSafeInteger(iat)) return { ok: false, code: "malformed" };
+    const pub = ed25519FromRaw(pk);
+    if (!pub || checkName(name) !== "ok" || nonce.length !== 43 || !B64U.test(nonce) || !B64U.test(sig)) return { ok: false, code: "malformed" };
+    const s = Buffer.from(sig, "base64url");
+    if (s.length !== 64 || !verify(null, Buffer.from(`${SIGN_D84_REGISTER}${pk}\n${name}\n${nonce}\n${iat}`), pub, s)) return { ok: false, code: "bad_signature" };
+    if (Math.abs(this.nowS() - iat) > D84_IAT_SKEW_S) return { ok: false, code: "stale" };
+    // A nonce is used once: a replayed register (same nonce) is refused even after its request is gone from the pending set.
+    // The starts table keeps nonces an hour, longer than the iat window either side, so an older replay is already stale.
+    const now = this.nowS();
+    this.db.prepare("DELETE FROM d84_starts WHERE at < ?").run(now - 3600);
+    if (this.db.prepare("SELECT 1 FROM d84_starts WHERE nonce = ?").get(nonce) || this.db.prepare("SELECT 1 FROM registrations WHERE nonce = ?").get(nonce)) return { ok: false, code: "stale" };
+    const starts = (this.db.prepare("SELECT COUNT(*) AS n FROM d84_starts WHERE client = ?").get(client) as { n: number }).n;
+    if (starts >= D84_STARTS_PER_HOUR) return { ok: false, code: "rate_limited" };
+    this.db.prepare("INSERT INTO d84_starts (nonce, client, at) VALUES (?, ?, ?)").run(nonce, client, now);
+    this.db.prepare("DELETE FROM registrations WHERE public_key = ? AND state = 'pending' AND nonce IS NOT NULL").run(pk);
+    const r = this.start(pk, client, name);
+    if (!r.ok) return r;
+    const userCode = makeUserCode(), approveToken = token(32);
+    this.db.prepare("UPDATE registrations SET nonce = ?, user_code = ?, approve_token = ?, shown_name = ? WHERE request_id = ?").run(nonce, userCode, approveToken, name, r.requestId);
+    return { ok: true, requestId: r.requestId, challenge: r.challenge, userCode, approveToken };
+  }
+
+  /** D84: the pending request an approve link's own token stands for (never the request id itself). The token works once. */
+  takeApproveToken(t: string): string | undefined {
+    if (t.length !== 43 || !B64U.test(t)) return undefined;
+    const r = this.db.prepare("SELECT request_id, created FROM registrations WHERE approve_token = ? AND state = 'pending'").get(t) as { request_id: string; created: number } | undefined;
+    if (!r || r.created + CHALLENGE_TTL_S < this.nowS()) return undefined;
+    this.db.prepare("UPDATE registrations SET approve_token = NULL WHERE request_id = ?").run(r.request_id);
+    return r.request_id;
+  }
+
+  /**
+   * D84: the pending request a typed user code stands for; case, spaces and the dash don't matter. The code works once.
+   * Undefined for a code that is malformed, unknown, used, or older than CHALLENGE_TTL_S.
+   */
+  takeUserCode(typed: string): string | undefined {
+    const c = typed.toUpperCase().replace(/[\s-]/g, "");
+    if (c.length !== 8 || [...c].some((ch) => !USER_CODE_LETTERS.includes(ch))) return undefined;
+    const r = this.db.prepare("SELECT request_id, created FROM registrations WHERE user_code = ? AND state = 'pending'").get(c) as { request_id: string; created: number } | undefined;
+    if (!r || r.created + CHALLENGE_TTL_S < this.nowS()) return undefined;
+    this.db.prepare("UPDATE registrations SET user_code = NULL WHERE request_id = ?").run(r.request_id);
+    return r.request_id;
+  }
+
+  /** D84: the name and key of a signed request, for the name check at approve; undefined for an older request. */
+  d84Name(requestId: string): { name: string; publicKey: string } | undefined {
+    const r = this.row(requestId);
+    return r?.nonce && r.shown_name ? { name: r.shown_name, publicKey: r.public_key } : undefined;
+  }
+
+  /** D84: the instance's nonce for a request, which /approve passes to Google; undefined for an older (unsigned) request. */
+  nonceOf(requestId: string): string | undefined {
+    return this.row(requestId)?.nonce ?? undefined;
+  }
+
   /** What /approve shows the owner: only the request's age and a short fingerprint of the key. Undefined when unknown or expired. */
   pending(requestId: string): { fingerprint: string; name?: string } | undefined {
     const r = this.row(requestId);
@@ -86,27 +177,38 @@ export class Registry {
   }
 
   /** The owner approved (called by /approve after Google sign-in). A key already registered to another owner is never taken over. */
-  approve(requestId: string, owner: string): ApproveResult {
+  approve(requestId: string, owner: string, idToken?: string): ApproveResult {
     const r = this.row(requestId);
     if (!r) return { ok: false, code: "unknown" };
     if (r.created + CHALLENGE_TTL_S < this.nowS()) return { ok: false, code: "expired" };
     if (r.state !== "pending") return { ok: false, code: "already_decided" };
     const have = this.db.prepare("SELECT instance_id, owner, revoked FROM instances WHERE public_key = ?").get(r.public_key) as { instance_id: string; owner: string; revoked: number } | undefined;
     if (have && (have.owner !== owner || have.revoked)) return { ok: false, code: "key_registered" };
+    // D84: two pending requests for one name: only the first approved gets it. A later one, from another key, while the
+    // first one's name grant is unused and young, is refused and its instance hears 409 name_taken.
+    if (r.nonce && r.shown_name) {
+      const first = this.db.prepare("SELECT 1 FROM registrations WHERE state = 'approved' AND name = ? AND public_key <> ? AND approved_at >= ?").get(r.shown_name, r.public_key, this.nowS() - FIRST_NAME_S);
+      if (first) { this.nameTaken(requestId); return { ok: false, code: "name_taken" }; }
+    }
     const instanceId = have?.instance_id ?? token(16);
     this.db.exec("BEGIN IMMEDIATE");
     try {
       if (!have) this.db.prepare("INSERT INTO instances (instance_id, public_key, owner, created) VALUES (?, ?, ?, ?)").run(instanceId, r.public_key, owner, this.nowS());
-      this.db.prepare("UPDATE registrations SET state = 'approved', owner = ?, instance_id = ?, approved_at = ? WHERE request_id = ?").run(owner, instanceId, this.nowS(), requestId);
+      this.db.prepare("UPDATE registrations SET state = 'approved', owner = ?, instance_id = ?, approved_at = ?, id_token = ? WHERE request_id = ?").run(owner, instanceId, this.nowS(), r.nonce && idToken ? idToken : null, requestId);
       this.db.exec("COMMIT");
     } catch (e) { try { this.db.exec("ROLLBACK"); } catch { /* ended */ } throw e; }
     return { ok: true, instanceId };
   }
 
+  /** D84: the name on a pending request is taken (by another instance, or another request approved first): the request ends. */
+  nameTaken(requestId: string): void {
+    this.db.prepare("UPDATE registrations SET state = 'name_taken', user_code = NULL, approve_token = NULL WHERE request_id = ? AND state = 'pending'").run(requestId);
+  }
+
   deny(requestId: string): boolean {
     const r = this.row(requestId);
     if (!r || r.state !== "pending") return false;
-    this.db.prepare("UPDATE registrations SET state = 'denied' WHERE request_id = ?").run(requestId);
+    this.db.prepare("UPDATE registrations SET state = 'denied', user_code = NULL, approve_token = NULL WHERE request_id = ?").run(requestId);
     return true;
   }
 
@@ -122,10 +224,25 @@ export class Registry {
     if (!r || !pub || sig.length !== 64 || !verify(null, Buffer.from(SIGN_REGISTER + r.challenge), pub, sig)) return { status: "unknown" };
     if (r.state === "approved" && r.instance_id) {
       const inst = this.db.prepare("SELECT revoked FROM instances WHERE instance_id = ?").get(r.instance_id) as { revoked: number } | undefined;
-      return inst && !inst.revoked ? { status: "registered", instanceId: r.instance_id } : { status: "denied" };
+      if (!inst || inst.revoked) return { status: "denied" };
+      if (!r.nonce) return { status: "registered", instanceId: r.instance_id }; // an older Mac: no token, asked again as often as it likes
+      // D84: the id_token is handed over once. Every poll after that, and a token nobody fetched within ID_TOKEN_TTL_S, is unknown.
+      if (r.handed || !r.id_token || (r.approved_at ?? 0) + ID_TOKEN_TTL_S < this.nowS()) {
+        this.db.prepare("UPDATE registrations SET id_token = NULL, handed = 1 WHERE request_id = ?").run(requestId);
+        return { status: "unknown" };
+      }
+      this.db.prepare("UPDATE registrations SET id_token = NULL, handed = 1 WHERE request_id = ?").run(requestId);
+      return { status: "registered", instanceId: r.instance_id, idToken: r.id_token, ...(r.shown_name ? { name: r.shown_name } : {}) };
     }
     if (r.state === "denied") return { status: "denied" };
-    if (r.created + CHALLENGE_TTL_S < this.nowS()) return { status: "expired" };
+    if (r.state === "name_taken") return { status: "name_taken" };
+    if (r.created + CHALLENGE_TTL_S < this.nowS()) return r.nonce ? { status: "expired", d84: true } : { status: "expired" };
+    if (r.nonce) {
+      // D84: polled sooner than the interval since the last poll that counted: slow_down, and this poll doesn't count.
+      const now = this.nowS();
+      if (r.last_poll !== null && now - r.last_poll < D84_INTERVAL_S) return { status: "slow_down" };
+      this.db.prepare("UPDATE registrations SET last_poll = ? WHERE request_id = ?").run(now, requestId);
+    }
     return { status: "waiting" };
   }
 
@@ -151,8 +268,8 @@ export class Registry {
     return this.db.prepare("UPDATE instances SET revoked = 1 WHERE instance_id = ?").run(instanceId).changes > 0;
   }
 
-  private row(requestId: string): { request_id: string; public_key: string; challenge: string; created: number; state: string; owner: string | null; instance_id: string | null; name: string | null } | undefined {
+  private row(requestId: string): { request_id: string; public_key: string; challenge: string; created: number; state: string; owner: string | null; instance_id: string | null; name: string | null; nonce: string | null; id_token: string | null; handed: number; approved_at: number | null; shown_name: string | null; last_poll: number | null } | undefined {
     if (!REQUEST_ID.test(requestId)) return undefined;
-    return this.db.prepare("SELECT request_id, public_key, challenge, created, state, owner, instance_id, name FROM registrations WHERE request_id = ?").get(requestId) as never;
+    return this.db.prepare("SELECT request_id, public_key, challenge, created, state, owner, instance_id, name, nonce, id_token, handed, approved_at, shown_name, last_poll FROM registrations WHERE request_id = ?").get(requestId) as never;
   }
 }
