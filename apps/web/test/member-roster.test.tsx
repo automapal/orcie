@@ -16,7 +16,7 @@ const mixed = [{ name: "open1", answersYou: true }, { name: "HR", answersYou: fa
 describe("the roster in a member's room header", () => {
   it("lists people first with 'you' marked, then agents, and says which agent does not answer", () => {
     render(<ChatHeader conversation={{ ...base } as never} members={[]} working={false} roster={{ people, agents: mixed }} />);
-    expect(screen.getByTestId("member-stack")).toHaveTextContent("5 members");
+    expect(screen.getByTestId("member-stack")).toHaveTextContent("5 in this room");
     const rows = screen.getAllByTestId(/^roster-(person|agent)$/);
     expect(rows.map((r) => r.getAttribute("data-testid"))).toEqual(["roster-person", "roster-person", "roster-person", "roster-agent", "roster-agent"]);
     expect(rows[1]).toHaveTextContent("Mia");
@@ -26,15 +26,18 @@ describe("the roster in a member's room header", () => {
     expect(rows[4]).toHaveTextContent("doesn't answer you");
     expect(document.body.textContent).not.toContain("@");
   });
-  it("says 'No agent in this room for you' when no agent answers them, even if the room has agents", () => {
+  it("says 'No agent here answers you' when no agent answers them, even if the room has agents", () => {
     render(<ChatHeader conversation={{ ...base } as never} members={[]} working={false} roster={{ people, agents: [{ name: "HR", answersYou: false }] }} />);
-    expect(screen.getByText("No agent in this room for you")).toBeInTheDocument();
+    expect(screen.getByText("No agent here answers you")).toBeInTheDocument();
     expect(screen.getByTestId("roster")).toHaveTextContent("doesn't answer you");
   });
-  it("with an agent that answers them the line is the member count instead", () => {
+  it("with an agent that answers them the line names it, and the button counts everyone", () => {
     render(<ChatHeader conversation={{ ...base } as never} members={[]} working={false} roster={{ people: [{ name: "Mia", you: true }], agents: [{ name: "open1", answersYou: true }] }} />);
-    expect(screen.queryByText("No agent in this room for you")).toBeNull();
-    expect(screen.getAllByText("2 members").length).toBeGreaterThan(0);
+    expect(screen.queryByText("No agent here answers you")).toBeNull();
+    expect(screen.getByText("open1 answers you")).toBeInTheDocument();
+    expect(screen.getByTestId("member-stack")).toHaveAttribute("aria-label", "2 in this room");
+    expect(screen.getByTestId("member-stack")).toHaveTextContent("2");
+    expect(document.body.textContent).not.toContain("2 members");
   });
   it("without a roster (the owner, or an older server) the old member list is unchanged", () => {
     render(<ChatHeader conversation={{ ...base, memberIds: ["a1"] } as never} members={[{ id: "a1", name: "open1", status: "idle" }]} working={false} isOwner />);
@@ -72,5 +75,12 @@ describe("a member's room page uses the roster", () => {
     mount(api({ ...base, memberIds: ["a1"], people, agents: [{ name: "open1", answersYou: true, id: "a1" }] }));
     await screen.findByTestId("roster");
     expect(document.body.textContent).not.toContain("for you yet.");
+  });
+  it("names two answering agents, and counts beyond two", () => {
+    const a = (n: string, y = true) => ({ name: n, answersYou: y });
+    const { rerender } = render(<ChatHeader conversation={{ ...base } as never} members={[]} working={false} roster={{ people, agents: [a("A"), a("B"), a("C", false)] }} />);
+    expect(screen.getByText("A and B answer you")).toBeInTheDocument();
+    rerender(<ChatHeader conversation={{ ...base } as never} members={[]} working={false} roster={{ people, agents: [a("A"), a("B"), a("C")] }} />);
+    expect(screen.getByText("3 agents answer you")).toBeInTheDocument();
   });
 });

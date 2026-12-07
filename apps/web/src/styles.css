@@ -604,7 +604,12 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
   .chat-status .agent-resources, .chat-status .agent-model, .chat-status .agent-role, .chat-status .sep { display: none; }
   .chat-header [data-testid="header-restart"] { display: none; }
   .chat-header .member-count { display: none; }
+  .chat-header details.members > summary.roster-btn { min-width: 44px; min-height: 44px; box-sizing: border-box; justify-content: center; }
 }
+.roster-btn { gap: 4px; cursor: pointer; }
+.roster-btn .roster-icon { flex: none; }
+.roster-btn .roster-n { font-size: 13px; font-weight: 600; }
+.roster-btn .member-count { margin-left: 0; }
 .seg { display: inline-flex; padding: 2px; border: 1px solid var(--line); border-radius: 8px; gap: 2px; }
 .seg button { height: 24px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
 .seg button[aria-checked="true"] { background: color-mix(in srgb, var(--fg) 8%, var(--bg)); color: var(--fg); font-weight: 600; }
@@ -1119,6 +1124,7 @@ input.switch:disabled { opacity: .55; cursor: default; }
 .notice.claude-banner span { flex: 1 1 240px; }
 .phone-notice { display: none; }
 .phone-notice .notice.claude-banner { margin: 0 0 8px; color: var(--side-title, #fff); background: color-mix(in srgb, var(--warn, #e0a800) 18%, transparent); flex-wrap: nowrap; }
+.phone-notice .notice:not(.claude-banner) button.link { min-height: 44px; min-width: 44px; padding: 0 10px; }
 .phone-notice .notice:not(.claude-banner) { margin: 0 0 8px; padding: 8px 10px; border-radius: 6px; line-height: 1.35; color: var(--side-title, #fff); background: color-mix(in srgb, var(--warn, #e0a800) 18%, transparent); }
 .phone-notice .notice.claude-banner span { flex: 1 1 auto; line-height: 1.35; }
 .phone-notice .notice.claude-banner .gs-action { flex: none; width: auto; min-height: 44px; padding: 6px 14px; display: inline-flex; align-items: center; justify-content: center; }

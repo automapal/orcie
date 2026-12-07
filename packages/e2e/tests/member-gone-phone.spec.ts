@@ -29,8 +29,40 @@ test("a member whose open room is taken away sees why in the sidebar, with a Dis
   await expect(page.getByTestId("member-notice")).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId("member-notice")).toContainText("The owner no longer shares this room with you.");
   const dismiss = page.getByTestId("member-notice-dismiss");
-  expect((await dismiss.boundingBox())!.height).toBeGreaterThanOrEqual(40);
+  expect((await dismiss.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
   await dismiss.click();
   await expect(page.getByTestId("member-notice")).toHaveCount(0);
+});
+
+test("a member can find and open the room roster on a phone: a counted button of at least 44px", async ({ page }) => {
+  await signInAsOwner(page.request);
+  const list = (await (await page.request.get("/api/conversations")).json()) as { conversations: { id: string; kind: string }[] };
+  const room = list.conversations.find((c) => c.kind === "room");
+  test.skip(!room, "this server has no room");
+  await page.route("**/api/session", async (r) => {
+    const res = await r.fetch();
+    const body = await res.json() as Record<string, unknown>;
+    await r.fulfill({ response: res, json: { ...body, role: "member", status: "approved", canSend: true, secondFactorRequired: false } });
+  });
+  await page.route("**/api/conversations", async (r) => {
+    const res = await r.fetch();
+    const body = await res.json() as { conversations: { id: string }[] };
+    const conversations = body.conversations.map((c) => c.id === room!.id
+      ? { ...c, people: [{ name: "Owner" }, { name: "Mei Lin", you: true }], agents: [{ name: "Answerer", answersYou: true }, { name: "Quizzer", answersYou: false }] } : c);
+    await r.fulfill({ response: res, json: { ...body, conversations } });
+  });
+  await page.goto(`/c/${room!.id}`);
+  const btn = page.getByTestId("member-stack");
+  await expect(btn).toBeVisible();
+  await expect(btn).toContainText("4");
+  const box = (await btn.boundingBox())!;
+  expect(box.width).toBeGreaterThanOrEqual(44);
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  await expect(page.getByText("Answerer answers you").first()).toBeVisible();
+  await btn.click();
+  await expect(page.getByTestId("roster")).toBeVisible();
+  await expect(page.getByTestId("roster-person")).toHaveCount(2);
+  await expect(page.getByTestId("roster-agent").nth(1)).toContainText("doesn't answer you");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
 });
