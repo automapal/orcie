@@ -1693,6 +1693,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         // email becomes approved with exactly those grants (consume is wired into the Google callback separately).
         case "GET /api/invites": return send(res, 200, { invites: invites.list(clock.now()).map(({ grants: _g, ...i }) => i) });
         case "POST /api/invites": {
+          // An invite approves a stranger in advance, so it needs the owner's two-step like the vault and VM routes.
+          if (!browserTwoFactorOk(session)) { req.resume(); return send(res, 403, { error: "turn on two-step sign-in in Settings before inviting someone", code: "2fa_required" }); }
           const body = await readJson(req);
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !["email", "role", "canSend", "rooms", "agents"].includes(k))) return send(res, 400, { error: "bad_request", code: "bad_grants" });
@@ -1712,7 +1714,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         }
         case "DELETE /api/invites/:id": {
           req.resume();
-          if (!invites.delete(id!)) return send(res, 404, { error: "not_found", code: "not_found" });
+          const gone = invites.delete(id!);
+          if (gone === "missing") return send(res, 404, { error: "not_found", code: "not_found" });
+          if (gone === "used") return send(res, 409, { error: "this invite was already used; remove the person's access on the People page", code: "invite_used" });
           audit.record({ kind: "invite.deleted", detail: id! }, clock.now());
           return send(res, 204);
         }

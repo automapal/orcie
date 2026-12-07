@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,14 +39,27 @@ describe("invites store (D78 part (c))", () => {
   });
   it("a deleted invite can't be used, and an expired or used one lets the owner invite the email again", () => {
     const i = s.create("a@x.org", g, t0)!;
-    expect(s.delete(i.id)).toBe(true);
-    expect(s.delete(i.id)).toBe(false);
+    expect(s.delete(i.id)).toBe("deleted");
+    expect(s.delete(i.id)).toBe("missing");
     expect(s.consume("a@x.org", "s", t0)).toBeUndefined();
     s.create("b@x.org", g, t0);
     s.consume("b@x.org", "s", t0);
     expect(s.create("b@x.org", g, t0)).toBeDefined();
     expect(s.create("c@x.org", g, t0)).toBeDefined();
     expect(s.create("c@x.org", g, at(INVITE_TTL_MS))).toBeDefined();
+  });
+  it("binds the invite to the Google sub that used it", () => {
+    s.create("a@x.org", g, t0);
+    s.consume("A@x.org", "sub-42", t0);
+    const db = new (createRequire(import.meta.url)("node:sqlite").DatabaseSync)(join(dir, "orcie.db"));
+    expect(db.prepare("SELECT used_by_sub AS s, used_at AS u FROM invites").get()).toEqual({ s: "sub-42", u: t0.toISOString() });
+    db.close();
+  });
+  it("a used invite can't be deleted: its row records who took it", () => {
+    const i = s.create("u@x.org", g, t0)!;
+    s.consume("u@x.org", "sub-1", t0);
+    expect(s.delete(i.id)).toBe("used");
+    expect(s.list(t0)[0]!.status).toBe("used");
   });
   it("invites are kept per workspace", () => {
     const other = openSqliteInvites(dir, "w2");

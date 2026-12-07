@@ -3,23 +3,22 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ownerSession } from "./browser-auth.js";
+import { openSqliteInvites } from "../src/adapters/sqlite-invites.js";
+import { openSqlitePeople, OWNER_ID } from "../src/adapters/sqlite-people.js";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 
 let dir = "", keyDir = "", srv: RunningServer | undefined;
-let now = Date.parse("2026-12-07T10:00:00Z");
-beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-invr-")); keyDir = mkdtempSync(join(tmpdir(), "orcie-invrk-")); now = Date.parse("2026-12-07T10:00:00Z"); });
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-invr-")); keyDir = mkdtempSync(join(tmpdir(), "orcie-invrk-")); });
 afterEach(async () => { await srv?.stop(); srv = undefined; rmSync(dir, { recursive: true, force: true }); rmSync(keyDir, { recursive: true, force: true }); });
 
-async function owner() {
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock: { now: () => new Date(now) } });
-  const tok = readFileSync(join(dir, "service-token"), "utf8").trim();
-  const r = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tok}` }, body: JSON.stringify({ as: "owner" }) });
-  const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
-  const csrf = ((await (await fetch(`${srv.url}/api/session`, { headers: { cookie } })).json()) as any).csrfToken as string;
+async function owner(twoFactor = true) {
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true });
+  const { cookie, csrf } = await ownerSession(srv.url, dir, twoFactor);
   const call = (method: string, path: string, body?: unknown, withCsrf = true) => fetch(`${srv!.url}${path}`, {
     method, headers: { cookie, ...(withCsrf ? { "x-csrf-token": csrf } : {}), ...(body !== undefined ? { "content-type": "application/json" } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
-  return { call, tok };
+  return { call };
 }
 
 describe("invite routes (D78 part (c))", () => {
@@ -54,6 +53,39 @@ describe("invite routes (D78 part (c))", () => {
     expect((await call("POST", "/api/invites", { email: "a@x.org", rooms: ["no-such-room"] })).status).toBe(400);
     expect((await call("POST", "/api/invites", { email: "a@x.org", agents: ["no-such-agent"] })).status).toBe(400);
     expect((await call("POST", "/api/invites", { email: "a@x.org", canSend: "yes" })).status).toBe(400);
+    expect(((await (await call("GET", "/api/invites")).json()) as any).invites).toHaveLength(0);
+  });
+  it("an owner without two-step can list but not create (403 2fa_required), and nothing is created", async () => {
+    const { call } = await owner(false);
+    const r = await call("POST", "/api/invites", { email: "a@x.org" });
+    expect(r.status).toBe(403);
+    expect(((await r.json()) as any).code).toBe("2fa_required");
+    expect(((await (await call("GET", "/api/invites")).json()) as any).invites).toHaveLength(0);
+  });
+  it("revoking a used invite is 409 invite_used and the row stays", async () => {
+    const { call } = await owner();
+    const inv = (await (await call("POST", "/api/invites", { email: "u@x.org" })).json()) as any;
+    const st = openSqliteInvites(dir, "default"); // the Google callback is wired separately, so the sign-in is played through the store
+    expect(st.consume("u@x.org", "sub-1", new Date())).toBeDefined();
+    st.close();
+    const r = await call("DELETE", `/api/invites/${inv.id}`);
+    expect(r.status).toBe(409);
+    expect(((await r.json()) as any).code).toBe("invite_used");
+    const list = ((await (await call("GET", "/api/invites")).json()) as any).invites;
+    expect(list).toHaveLength(1);
+    expect(list[0].status).toBe("used");
+    expect(((await (await call("GET", "/api/audit?kind=invite.deleted")).json()) as any).entries).toHaveLength(0);
+  });
+  it("refuses an invite for the owner's own email, in any case, with bad_email", async () => {
+    const people = openSqlitePeople(dir, "default", new Date());
+    people.setSub(OWNER_ID, "owner-sub", "boss@x.org");
+    people.close();
+    const { call } = await owner();
+    for (const e of ["boss@x.org", "Boss@X.org"]) {
+      const r = await call("POST", "/api/invites", { email: e });
+      expect(r.status, e).toBe(400);
+      expect(((await r.json()) as any).code).toBe("bad_email");
+    }
     expect(((await (await call("GET", "/api/invites")).json()) as any).invites).toHaveLength(0);
   });
   it("needs the CSRF token and a session; nothing is created without them", async () => {
