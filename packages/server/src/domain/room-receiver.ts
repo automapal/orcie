@@ -17,7 +17,7 @@ export interface RoomReceiverDeps {
     /** A reply from an agent that is in the room. `org` is the pairing's name. Delivery (posting) is the next part. */
     reply?(r: { peerId: string; org: string; roomId: string; agentRef: string; text: string; inReplyTo: number; parentSeq?: number }): void | Promise<void>;
     joined?(r: { peerId: string; org: string; roomId: string; agentRef: string; name: string }): void;
-    left?(r: { peerId: string; org: string; roomId: string; agentRef: string }): void;
+    left?(r: { peerId: string; org: string; roomId: string; agentRef: string; name: string }): void;
   };
 }
 
@@ -85,9 +85,10 @@ export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
           d.hooks?.joined?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, agentRef: a.agentId, name: a.displayName });
         }
         for (const id of f.remove ?? []) {
-          if (!d.store.member(f.roomId, ctx.peerId, id)) { refuse(ctx, "room.agents", "not_in_room"); continue; }
+          const m = d.store.member(f.roomId, ctx.peerId, id);
+          if (!m) { refuse(ctx, "room.agents", "not_in_room"); continue; }
           d.store.leave(f.roomId, ctx.peerId, id, d.now());
-          d.hooks?.left?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, agentRef: id });
+          d.hooks?.left?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, agentRef: id, name: m.name });
         }
       },
       "room.leave": (ctx) => {
@@ -99,13 +100,14 @@ export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
           const mine = d.store.members(f.roomId).filter((m) => m.peerId === ctx.peerId);
           if (mine.length === 0 && !d.store.invite(f.roomId, ctx.peerId, ORG_REF, d.now())) return refuse(ctx, "room.leave", "not_in_room");
           d.store.leaveOrg(f.roomId, ctx.peerId, d.now());
-          for (const m of mine) d.hooks?.left?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, agentRef: m.agentRef });
+          for (const m of mine) d.hooks?.left?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, agentRef: m.agentRef, name: m.name });
           return;
         }
         if (d.store.hasLeft(f.roomId, ctx.peerId, f.agentId)) return refuse(ctx, "room.leave", "left");
-        if (!d.store.member(f.roomId, ctx.peerId, f.agentId)) return refuse(ctx, "room.leave", "not_in_room");
+        const one = d.store.member(f.roomId, ctx.peerId, f.agentId);
+        if (!one) return refuse(ctx, "room.leave", "not_in_room");
         d.store.leave(f.roomId, ctx.peerId, f.agentId, d.now());
-        d.hooks?.left?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, agentRef: f.agentId });
+        d.hooks?.left?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, agentRef: f.agentId, name: one.name });
       },
       "room.ack": (ctx) => {
         const got = take(ctx, "room.ack"); if (!got) return;

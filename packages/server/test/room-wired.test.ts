@@ -81,6 +81,25 @@ describe("C4 rooms over a real link", () => {
     expect(a.srv.roomsForTest!.members(shared)).toEqual([]);
   });
 
+  it("the host room gets a system line when a pairing's agent joins or leaves, and that line is never forwarded", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    const { aToB, bToA } = await pair(a, b);
+    const shared = await room(a);
+    a.srv.roomsForTest!.share(shared, aToB);
+    const got: any[] = [];
+    b.srv.roomsForTest!.guest.isMirror = (roomId, peerId) => peerId === bToA && roomId === shared;
+    b.srv.roomsForTest!.guest.msg = (r: any) => { got.push(r); };
+    const link = b.srv.roomsForTest!.link();
+    const lines = async () => ((await a.get(`/api/conversations/${shared}/messages`)).messages ?? []).filter((m: any) => m.senderRole === "system").map((m: any) => m.text);
+    link.sendAgents(bToA, shared, { add: [{ agentId: "scout", displayName: "Scout" }] });
+    await until(async () => (await lines()).includes("Scout (Beta) joined the room."));
+    link.sendAgents(bToA, shared, { remove: ["scout"] });
+    await until(async () => (await lines()).includes("Scout (Beta) left the room."));
+    await new Promise((r) => setTimeout(r, 300));
+    // Neither line went back out as a room.msg.
+    expect(got.filter((g) => /joined the room|left the room/.test(g.text))).toEqual([]);
+  });
+
   it("the guest's first add is its acceptance: the share, made for 7 days, no longer lapses", async () => {
     const a = await instance("Alpha"), b = await instance("Beta");
     const { aToB, bToA } = await pair(a, b);
