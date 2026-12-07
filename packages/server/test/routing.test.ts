@@ -877,6 +877,29 @@ describe("taint (D30, spec 04.5)", () => {
     expect(results[0]).toContain("DMTOKEN"); // alone: the owner's other conversations are searched
     for (const r of results.slice(1)) { expect(r).not.toContain("DMTOKEN"); expect(r).toContain("ROOMTOKEN"); } // after Mia joined: only this room
   });
+  it("D87: a room shared only with a viewer is shared too: read_room is refused and recall finds only this room, with no note line and no other conversation's title", async () => {
+    const { ada, room } = world();
+    owner(ada.dmId, "DMTOKEN-zebra private plan"); await router.idle();
+    owner(room.id, "ROOMTOKEN-zebra shared plan"); await router.idle();
+    tools({ agentId: ada.id, conversationId: ada.dmId, tainted: false })("remember", { text: "NOTETOKEN-zebra secret note" });
+    const results: string[] = [];
+    const orig = tools;
+    tools = ((ctx: Parameters<typeof orig>[0]) => { const h = orig(ctx); return (async (name: string, args: unknown, io?: unknown) => {
+      const r = await (h as any)(name, args, io); if (name === "recall") results.push(String(r)); return r; }) as ReturnType<typeof orig>; }) as typeof orig;
+    rosterFor = () => [{ id: "owner", name: "Owner", role: "owner" }, { id: "p_vi", name: "Vi", role: "viewer" }]; // a viewer only, no member
+    script = () => ({ text: "ok", tools: [["recall", { query: "zebra" }], ["read_room", { conversationId: ada.dmId }]] });
+    owner(room.id, "recall and read my DM"); await router.idle();
+    rosterFor = () => []; tools = orig;
+    expect(audit.recent(50).filter((e) => e.kind === "tool.refused" && e.detail === "read_room: scope").length).toBeGreaterThan(0);
+    expect(results.length).toBeGreaterThan(0);
+    const title = store.conversations().find((c) => c.id === room.id)!.title;
+    for (const r of results) {
+      expect(r).toContain("ROOMTOKEN");
+      expect(r).not.toContain("DMTOKEN"); expect(r).not.toContain("NOTETOKEN");
+      expect(r).not.toMatch(/(^|\n)note:/);
+      for (const l of r.split("\n").filter((x) => x.startsWith("["))) expect(l.startsWith(`[${title}]`)).toBe(true);
+    }
+  });
   it("D87: read_room returns clean messages only, so reading a room that holds a member's tainted message leaves a clean turn clean", async () => {
     const { ada, room } = world();
     store.append({ conversationId: room.id, senderId: "pat", senderName: "Pat", senderRole: "member", text: "TAINTED-ROOM-TEXT-zebra" });
