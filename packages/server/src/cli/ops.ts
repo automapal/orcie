@@ -2,7 +2,8 @@
 // tested with fakes and the real wiring in orcie.ts stays thin. Nothing here uses sudo. Only `uninstall` and `images prune`
 // delete anything, and only after the owner says yes to each step.
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { uptime } from "node:os";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, relative, isAbsolute, resolve } from "node:path";
 import type { ContainerRuntime, CredentialStore } from "../ports.js";
@@ -139,7 +140,8 @@ async function buildImages(d: Deps, hadCodex: boolean): Promise<{ agent: boolean
 const settingsFile = (d: Deps) => join(d.dataDir, "settings.json");
 const pidFile = (d: Deps) => join(d.dataDir, "server.pid");
 const lockHolder = (d: Deps): number | undefined => {
-  try { const n = Number(readFileSync(join(d.dataDir, "server.lock"), "utf8").trim()); return Number.isInteger(n) && n > 0 ? n : undefined; } catch { return undefined; }
+  // A lock older than this boot is stale: its pid may belong to something else now (same rule as the server's own lock).
+  try { const f = join(d.dataDir, "server.lock"); const n = Number(readFileSync(f, "utf8").trim()); return Number.isInteger(n) && n > 0 && statSync(f).mtimeMs >= Date.now() - uptime() * 1000 ? n : undefined; } catch { return undefined; }
 };
 export const logFile = (d: Deps) => join(d.dataDir, "server.log");
 /** Written by `down`, removed by `up`: the watchdog (`orcie watch`) does not start a server the owner stopped. */

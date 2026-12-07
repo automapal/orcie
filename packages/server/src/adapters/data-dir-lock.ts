@@ -1,4 +1,5 @@
-import { closeSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
+import { closeSync, linkSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import { uptime } from "node:os";
 import { join } from "node:path";
 
 /**
@@ -20,7 +21,7 @@ const pidAlive = (pid: number): boolean => {
   try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; }
 };
 
-export function acquireDataDirLock(dataDir: string, opts: { pid?: number; alive?: (pid: number) => boolean } = {}): DataDirLock {
+export function acquireDataDirLock(dataDir: string, opts: { pid?: number; alive?: (pid: number) => boolean; bootMs?: number; betweenReadAndTakeover?: () => void } = {}): DataDirLock {
   const pid = opts.pid ?? process.pid;
   const alive = opts.alive ?? pidAlive;
   const path = lockPath(dataDir);
@@ -32,10 +33,23 @@ export function acquireDataDirLock(dataDir: string, opts: { pid?: number; alive?
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
     }
-    let other = NaN;
-    try { other = Number(readFileSync(path, "utf8").trim()); } catch { continue; } // vanished between the two calls: try again
-    if (Number.isInteger(other) && other > 0 && other !== pid && alive(other)) throw new DataDirLockedError(other, dataDir);
-    rmSync(path, { force: true }); // dead owner, our own stale pid, or an empty or garbled file
+    let other = NaN; let mtime = 0;
+    try { other = Number(readFileSync(path, "utf8").trim()); mtime = statSync(path).mtimeMs; } catch { continue; } // vanished between the calls: try again
+    // A lock written before this machine booted cannot belong to a running server, whatever now holds its pid (pids are reused).
+    const bootMs = opts.bootMs ?? Date.now() - uptime() * 1000;
+    const live = Number.isInteger(other) && other > 0 && other !== pid && mtime >= bootMs && alive(other);
+    if (live) throw new DataDirLockedError(other, dataDir);
+    opts.betweenReadAndTakeover?.();
+    // Take the stale file away by renaming it to a name of our own, then look at what we got. A plain delete here could remove a
+    // lock another starter created a moment ago, leaving two servers. If it is not the stale one, put it back (link fails if
+    // someone has made a new lock since) and start over: the next read finds its owner alive.
+    const mine = `${path}.stale.${pid}.${Math.random().toString(36).slice(2)}`;
+    try { renameSync(path, mine); } catch { continue; }
+    let got = "";
+    try { got = readFileSync(mine, "utf8").trim(); } catch { /* unreadable: treat as stale */ }
+    if (got === String(other) || got === "") { rmSync(mine, { force: true }); continue; }
+    try { linkSync(mine, path); } catch { /* a newer lock exists: it wins */ }
+    rmSync(mine, { force: true });
   }
   throw new Error(`could not take the lock on ${dataDir}`);
 }

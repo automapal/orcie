@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync, existsSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, existsSync, utimesSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -46,5 +46,31 @@ describe("data directory lock (D87)", () => {
     expect(() => acquireDataDirLock(d, { pid: process.pid + 1 })).toThrow(DataDirLockedError);
     writeFileSync(lockPath(d), "2147483646\n");
     expect(() => acquireDataDirLock(d, { pid: process.pid + 1 })).not.toThrow();
+  });
+});
+
+describe("data directory lock: reused pids and takeover races (QA, 2026-12-07)", () => {
+  it("a lock from before boot is taken over even if its pid is alive now", () => {
+    const d = dir();
+    writeFileSync(lockPath(d), "777\n");
+    const old = new Date(Date.now() - 3 * 86_400_000);
+    utimesSync(lockPath(d), old, old);
+    acquireDataDirLock(d, { pid: 222, alive: () => true, bootMs: Date.now() - 86_400_000 });
+    expect(readFileSync(lockPath(d), "utf8").trim()).toBe("222");
+  });
+  it("a lock from after boot with a live pid still blocks", () => {
+    const d = dir();
+    writeFileSync(lockPath(d), "777\n");
+    expect(() => acquireDataDirLock(d, { pid: 222, alive: () => true, bootMs: Date.now() - 86_400_000 })).toThrow(DataDirLockedError);
+  });
+  it("two starters on one stale lock: the second does not delete the first's new lock", () => {
+    const d = dir();
+    writeFileSync(lockPath(d), "999\n"); // dead owner
+    const alive = (p: number) => p === 111;
+    let a: { release(): void } | undefined;
+    // B has read the stale lock; before B takes it over, A runs a whole start and takes the lock.
+    expect(() => acquireDataDirLock(d, { pid: 222, alive, betweenReadAndTakeover: () => { a = acquireDataDirLock(d, { pid: 111, alive }); } })).toThrow(DataDirLockedError);
+    expect(a).toBeDefined();
+    expect(readFileSync(lockPath(d), "utf8").trim()).toBe("111");
   });
 });

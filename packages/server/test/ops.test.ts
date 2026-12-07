@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -235,6 +235,13 @@ describe("up, down, status", () => {
     expect(w.logs.at(-1)).toMatch(/pid 4242.*already using/);
     expect(w.spawned).toHaveLength(0);
     expect(readFileSync(join(dataDir, "server.pid"), "utf8").trim()).toBe("4242");
+  });
+  it("up ignores a lock written before this boot even if its pid is alive now (D87)", async () => {
+    const w = world(); await setup(w.deps, { fake: true }); await down(w.deps);
+    writeFileSync(join(dataDir, "server.lock"), "4242\n"); w.alive.add(4242);
+    const old = new Date(Date.now() - 400 * 86_400_000); utimesSync(join(dataDir, "server.lock"), old, old);
+    w.spawned.length = 0;
+    expect(await up(w.deps)).toBe(0); expect(w.spawned).toHaveLength(1);
   });
   it("up starts when the lock belongs to a dead server (D87)", async () => {
     const w = world(); await setup(w.deps, { fake: true }); await down(w.deps);
