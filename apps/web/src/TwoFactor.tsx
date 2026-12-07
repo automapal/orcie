@@ -129,9 +129,14 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
   async function confirm(e?: FormEvent) {
     e?.preventDefault();
     if (code.length !== 6 || busy) return;
-    // On the public address the server also answers setup_code_required when another session started setup: say that, not "wrong code".
-    const body = await run(() => api.twoFactorConfirm(code), (err) =>
-      err instanceof ApiError && err.code === "setup_code_required" ? "Setup was started in another tab or window. Start it again here." : twoFactorErrorText(err));
+    // On the public address the server also answers setup_code_required when another session started setup. The code was used up there,
+    // so go back to Start (the setup-code field shows again) and say what to do.
+    let another = false;
+    const body = await run(() => api.twoFactorConfirm(code), (err) => {
+      if (err instanceof ApiError && err.code === "setup_code_required") { another = true; return "Setup was started in another tab or window. Finish it there, or run orcie 2fa setup-code for a new code and start again here."; }
+      return twoFactorErrorText(err);
+    });
+    if (another) { setSecret(undefined); setStep("start"); }
     if (body) { setCodes(body.recoveryCodes.filter((c) => typeof c === "string")); setSecret(undefined); setStep("codes"); onCodes?.(); }
     else setCode("");
   }
