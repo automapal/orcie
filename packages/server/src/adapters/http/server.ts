@@ -630,20 +630,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const publishAccess = () => store.publishEvent({ type: "access", waiting: people.pendingOpen(clock.now()).length });
   /** Deletes requests nobody answered in 14 days and denials that ended; ends their sessions. */
   const APPROVAL_TTL_MS = 14 * 86_400_000;
+  /**
+   * D78 (lead's ruling): an approved member on a public address who has not set up their own two-step within 14 days of approval
+   * loses only the public address (403 needs_owner there, no enrolment); local use is unchanged and nothing ever expires there.
+   * Worked out on each request from `approved_at`, never from a state a sweep sets.
+   */
+  const enrolExpired = (p: Person) => !!publicHost && p.role !== "owner" && p.state === "approved" && p.approvedAt !== null
+    && Date.parse(p.approvedAt) + APPROVAL_TTL_MS <= clock.now().getTime() && !twofaOf(p).enrolled();
   const sweepAccessRequests = () => {
-    // An approved member on a public address who has not set up their own two-step within 14 days goes back to pending (the owner
-    // approves again). Their grants stay; they are never deleted. Not in effect without a public address.
-    if (publicHost) {
-      let back = 0;
-      for (const p of people.approvedBefore(clock.now(), APPROVAL_TTL_MS)) {
-        if (twofaOf(p).enrolled()) continue;
-        people.setState(p.id, "pending", clock.now());
-        cutStreams(sessions.deletePerson(p.id));
-        audit.record({ kind: "access.expired", detail: p.id }, clock.now());
-        back++;
-      }
-      if (back) publishAccess();
-    }
     const gone = people.sweepRequests(clock.now(), REQUEST_TTL_MS);
     for (const id of gone) { cutStreams(sessions.deletePerson(id)); memberTwofa.delete(id); memberTwofaStores.get(id)?.close(); memberTwofaStores.delete(id); }
     if (gone.length) publishAccess();
@@ -1273,6 +1267,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (pub) {
             const mine = twofaOf(session.person);
             if (!mine.enrolled()) {
+              if (enrolExpired(session.person)) { req.resume(); return send(res, 403, { error: "needs_owner", code: "needs_owner" }); }
               if (!(method === "POST" && (pat === "/api/2fa/enroll" || pat === "/api/2fa/confirm")) && !(method === "GET" && pat === "/api/2fa")) { req.resume(); return send(res, 403, { error: "needs_enrol", code: "needs_enrol" }); }
             } else if (!session.passed) {
               if (!(method === "POST" && pat === "/api/2fa/verify") && !(method === "GET" && pat === "/api/2fa")) { req.resume(); return send(res, 403, { error: "2fa_required", code: "2fa_required" }); }
@@ -1662,6 +1657,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             id: p.id, displayName: p.displayName, email: p.email, state: p.state, role: p.role, createdAt: p.createdAt,
             ...(p.lastSeenAt ? { lastSeenAt: p.lastSeenAt } : {}), googleLinked: p.googleSub !== null,
             twoFactor: twofaOf(p).enrolled(),
+            ...(enrolExpired(p) ? { enrolExpired: true } : {}),
             ...(p.state === "pending" && people.denial(p.id, clock.now()) ? { deniedUntil: new Date(people.denial(p.id, clock.now())!).toISOString() } : {}),
             ...(p.role === "owner" ? {} : { canSend: p.canSend, grants: people.grants(p.id) }),
           }));
@@ -1721,6 +1717,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           audit.record({ kind: "person.access", detail: `${person.id}: role ${role}, canSend ${can}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
           const p = people.get(person.id)!;
           return send(res, 200, { id: p.id, role: p.role, canSend: p.canSend, grants: people.grants(p.id) });
+        }
+        case "POST /api/people/:id/reopen-enrolment": {
+          // The member did not set up two-step in 14 days: lets them try again on the public address. Grants are not touched.
+          req.resume();
+          const person = people.get(id!);
+          if (!person) return send(res, 404, { error: "not_found", code: "not_found" });
+          if (person.role === "owner" || person.state !== "approved" || !enrolExpired(person)) return send(res, 409, { error: "not_expired", code: "not_expired" });
+          people.restartApproval(person.id, clock.now());
+          audit.record({ kind: "person.enrolment_reopened", detail: person.id }, clock.now());
+          return send(res, 200, { reopened: true, approvedUntil: new Date(clock.now().getTime() + APPROVAL_TTL_MS).toISOString() });
         }
         case "POST /api/people/:id/2fa/reset": {
           // D78: a member lost their phone. Deletes that person's secret and recovery codes and ends all their sessions; the owner's own
@@ -1941,12 +1947,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const memberTwoStep = !isOwner && isPub(req) && me.state === "approved";
           const required = isOwner ? twofa.required() : memberTwoStep;
           const deniedUntil = !isOwner && me.state === "pending" ? people.denial(me.id, clock.now()) : undefined;
-          const status: MemberStatus | undefined = isOwner ? undefined : deniedUntil ? "denied" : me.state !== "approved" ? "pending" : memberTwoStep && !mine.enrolled() ? "needs_enrol" : "approved";
+          const status: MemberStatus | undefined = isOwner ? undefined : deniedUntil ? "denied" : me.state !== "approved" ? "pending" : memberTwoStep && !mine.enrolled() && !enrolExpired(me) ? "needs_enrol" : "approved";
           const body: SessionBody = {
             personId: me.id, displayName: me.displayName, role: me.role, csrfToken: session!.csrf,
             secondFactorPassed: session!.passed || !required, secondFactorRequired: required, secondFactorEnrolled: isOwner ? twofa.enrolled() : memberTwoStep && mine.enrolled(),
             personState: me.state,
             ...(status ? { status } : {}),
+            ...(!isOwner && memberTwoStep && enrolExpired(me) ? { enrolExpired: true } : {}),
             ...(status === "needs_enrol" && me.approvedAt ? { approvedUntil: new Date(Date.parse(me.approvedAt) + APPROVAL_TTL_MS).toISOString() } : {}),
             ...(deniedUntil ? { retryAfter: Math.max(1, Math.ceil((deniedUntil - clock.now().getTime()) / 1000)) } : {}),
             // Route groups served here. The page calls one only when its flag is on (no 501s at start-up).

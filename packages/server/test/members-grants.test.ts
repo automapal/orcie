@@ -217,3 +217,19 @@ describe("D78: member threads and search follow the grants", () => {
     expect((await call(w.mia, "GET", `/api/conversations/${w.granted}/threads/${seq}`)).status).toBe(404);
   });
 });
+
+describe("D78: without a public address nothing expires", () => {
+  it("a member approved 400 days ago still reads their granted room and the list shows no enrolExpired", async () => {
+    let now = Date.now();
+    await boot({ clock: { now: () => new Date(now) }, sessionIdleMs: 900 * 86_400_000, sessionMaxMs: 900 * 86_400_000 });
+    const owner = await login({ as: "owner" });
+    const granted = await json(await call(owner, "POST", "/api/rooms", { title: "Open", agentIds: ["echo"] }));
+    const mia = await login({ as: "person", email: "mia@example.com" });
+    await call(owner, "PATCH", `/api/people/${mia.id}`, { state: "approved" });
+    await call(owner, "PUT", `/api/people/${mia.id}/access`, { role: "member", canSend: true, rooms: [granted.id], agents: ["echo"] });
+    now += 400 * 86_400_000;
+    expect((await call(mia, "GET", `/api/conversations/${granted.id}`)).status).toBe(200);
+    const row = (await json(await call(owner, "GET", "/api/people"))).people.find((p: any) => p.id === mia.id);
+    expect([row.state, row.enrolExpired]).toEqual(["approved", undefined]);
+  });
+});

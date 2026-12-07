@@ -267,60 +267,103 @@ describe("the sweep of access requests", () => {
 
 const mutate = (w: { cookie: string; csrf: string }) => [["Cookie", w.cookie], ["Origin", ORIGIN], ["x-csrf-token", w.csrf], ["content-type", "application/json"]] as Array<[string, string]>;
 
-describe("the 14-day approval expiry", () => {
+describe("the 14-day two-step deadline (lead's ruling: only the public address is lost)", () => {
   const approvedMember = async () => {
     const w = await world();
     const r = await w.signIn("sub-m", "m@example.com");
     const cookie = cookieOf(r);
     const id = (await w.requests()).requests[0].id as string;
-    expect((await local(w.owner, "POST", `/api/people/${id}/approve`, { role: "member", canSend: true })).status).toBe(200);
+    const grants = { role: "member", canSend: true };
+    expect((await local(w.owner, "POST", `/api/people/${id}/approve`, grants)).status).toBe(200);
     const csrf = (await sessionOf(cookie)).csrfToken as string;
     return { ...w, id, cookie, csrf, approvedAt: nowMs };
   };
+  const enrolStart = async (m: { cookie: string; csrf: string }) => json(await pub("POST", "/api/2fa/enroll", mutate(m), "{}"));
 
-  it("an approved member who has not set up two-step goes back to pending at 14 days, keeps their grants, and their session ends", async () => {
+  it("at 14 days minus 1 ms an unenrolled member can still enrol; at exactly 14 days the public address answers needs_owner on every route", async () => {
     const m = await approvedMember();
     nowMs = m.approvedAt + 14 * DAY - 1;
     const near = await sessionOf(m.cookie);
     expect(near.status).toBe("needs_enrol");
     expect(Date.parse(near.approvedUntil)).toBe(m.approvedAt + 14 * DAY);
+    expect(near.enrolExpired).toBeUndefined();
+    expect((await pub("POST", "/api/2fa/enroll", mutate(m), "{}")).status).toBe(200);
     nowMs = m.approvedAt + 14 * DAY;
-    expect((await pub("GET", "/api/session", [["Cookie", m.cookie]])).status).toBe(200); // the call that notices it
-    expect((await pub("GET", "/api/session", [["Cookie", m.cookie]])).status).toBe(401); // the session was ended
-    const again = await sessionOf(cookieOf(await m.signIn("sub-m", "m@example.com")));
-    expect(again.status).toBe("pending");
-    const row = (await m.people()).find((p) => p.id === m.id);
-    expect([row.state, row.canSend]).toEqual(["pending", true]);
+    const late = await sessionOf(m.cookie); // a session that was already open
+    expect([late.status, late.enrolExpired, late.role]).toEqual(["approved", true, "member"]);
+    for (const [method, p] of [["GET", "/api/conversations"], ["GET", "/api/2fa"], ["POST", "/api/2fa/enroll"], ["POST", "/api/2fa/confirm"], ["GET", "/api/vault"]] as const) {
+      const x = await pub(method, p, mutate(m), method === "POST" ? "{}" : undefined);
+      expect([method, p, x.status, json(x).code]).toEqual([method, p, 403, "needs_owner"]);
+    }
   });
 
-  it("a member who expired to pending is not deleted by the request sweep, however long they wait", async () => {
+  it("an enrolment started in time but confirmed late is refused", async () => {
     const m = await approvedMember();
+    nowMs = m.approvedAt + 14 * DAY - 5;
+    const e = await enrolStart(m);
+    const key = base32Decode(e.secret);
     nowMs = m.approvedAt + 14 * DAY;
-    await m.requests();
+    const c = await pub("POST", "/api/2fa/confirm", mutate(m), JSON.stringify({ code: codeAt(key, Math.floor(nowMs / 30_000)) }));
+    expect([c.status, json(c).code]).toEqual([403, "needs_owner"]);
+    expect((await m.people()).find((p) => p.id === m.id).twoFactor).toBe(false);
+  });
+
+  it("the member stays approved with their grants and is never swept, however long they wait; the owner sees enrolExpired", async () => {
+    const m = await approvedMember();
     nowMs = m.approvedAt + 60 * DAY;
     await m.requests();
-    expect((await m.people()).find((p) => p.id === m.id)?.state).toBe("pending");
+    const row = (await m.people()).find((p) => p.id === m.id);
+    expect([row.state, row.canSend, row.enrolExpired]).toEqual(["approved", true, true]);
+    expect((await m.people()).filter((p) => p.id !== m.id && p.enrolExpired)).toEqual([]);
   });
 
-  it("approving again after the expiry starts a new 14 days", async () => {
+  it("reopening restores the public address, restarts 14 days and keeps grants exactly", async () => {
+    const m = await approvedMember();
+    const before = (await m.people()).find((p) => p.id === m.id).grants;
+    nowMs = m.approvedAt + 15 * DAY;
+    expect((await local(m.owner, "POST", `/api/people/${m.id}/reopen-enrolment`)).status).toBe(200);
+    const row = (await m.people()).find((p) => p.id === m.id);
+    expect([row.enrolExpired, row.canSend, row.grants]).toEqual([undefined, true, before]);
+    expect((await pub("POST", "/api/2fa/enroll", mutate(m), "{}")).status).toBe(200);
+    nowMs += 14 * DAY;
+    expect((await pub("GET", "/api/2fa", mutate(m))).status).toBe(403);
+  });
+
+  it("reopen is refused (409) for the owner, a pending person, an enrolled member and one still inside their 14 days; unknown is 404; it is audited", async () => {
+    const m = await approvedMember();
+    const re = (id: string) => local(m.owner, "POST", `/api/people/${id}/reopen-enrolment`);
+    expect((await re(m.id)).status).toBe(409); // inside 14 days
+    expect((await re("owner")).status).toBe(409);
+    expect((await re("p_nobody")).status).toBe(404);
+    await m.signIn("sub-p", "p@example.com", "198.51.100.9");
+    const pending = (await m.requests()).requests[0].id as string;
+    expect((await re(pending)).status).toBe(409);
+    const e = await enrolStart(m);
+    expect((await pub("POST", "/api/2fa/confirm", mutate(m), JSON.stringify({ code: codeAt(base32Decode(e.secret), Math.floor(nowMs / 30_000)) }))).status).toBe(200);
+    nowMs = m.approvedAt + 30 * DAY;
+    expect((await re(m.id)).status).toBe(409); // enrolled
+    const kinds = ((await (await local(m.owner, "GET", "/api/audit")).json() as any).entries as any[]).map((x) => x.kind);
+    expect(kinds).not.toContain("person.enrolment_reopened");
+  });
+
+  it("an expired member who is reopened is audited, and the owner and a member can never call the route", async () => {
     const m = await approvedMember();
     nowMs = m.approvedAt + 15 * DAY;
-    await m.requests();
-    expect((await local(m.owner, "POST", `/api/people/${m.id}/approve`, {})).status).toBe(200);
-    nowMs += 14 * DAY - 1;
-    await m.requests();
-    expect((await m.people()).find((p) => p.id === m.id)?.state).toBe("approved");
+    const csrf = (await sessionOf(m.cookie)).csrfToken as string;
+    const x = await pub("POST", `/api/people/${m.id}/reopen-enrolment`, [["Cookie", m.cookie], ["Origin", ORIGIN], ["x-csrf-token", csrf], ["content-type", "application/json"]], "{}");
+    expect([404, 403]).toContain(x.status);
+    expect((await local(m.owner, "POST", `/api/people/${m.id}/reopen-enrolment`)).status).toBe(200);
+    const kinds = ((await (await local(m.owner, "GET", "/api/audit")).json() as any).entries as any[]).map((e) => e.kind);
+    expect(kinds).toContain("person.enrolment_reopened");
   });
 
-  it("a member who has set up two-step does not expire", async () => {
+  it("a member who has set up two-step never expires", async () => {
     const m = await approvedMember();
-    const e = json(await pub("POST", "/api/2fa/enroll", mutate(m), "{}"));
+    const e = await enrolStart(m);
     const key = base32Decode(e.secret);
-    const c = await pub("POST", "/api/2fa/confirm", mutate(m), JSON.stringify({ code: codeAt(key, Math.floor(nowMs / 30_000)) }));
-    expect(c.status).toBe(200);
+    expect((await pub("POST", "/api/2fa/confirm", mutate(m), JSON.stringify({ code: codeAt(key, Math.floor(nowMs / 30_000)) }))).status).toBe(200);
     nowMs = m.approvedAt + 30 * DAY;
-    await m.requests();
-    expect((await m.people()).find((p) => p.id === m.id)?.state).toBe("approved");
+    expect((await m.people()).find((p) => p.id === m.id).enrolExpired).toBeUndefined();
   });
 
   it("a person created on this computer and denied is still there after 7 days", async () => {
