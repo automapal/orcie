@@ -858,6 +858,25 @@ describe("taint (D30, spec 04.5)", () => {
     rosterFor = () => []; tools = orig;
     expect(audit.recent(50).filter((e) => e.kind === "tool.refused" && e.detail === "read_room: scope").length).toBeGreaterThan(0);
   });
+  it("D87: recall reads whether the room is shared on every call: a member joins after the first call and the next recall finds only this room", async () => {
+    const { ada, room } = world();
+    owner(ada.dmId, "DMTOKEN-zebra private plan"); await router.idle();
+    owner(room.id, "ROOMTOKEN-zebra shared plan"); await router.idle();
+    const results: string[] = [];
+    const orig = tools;
+    tools = ((ctx: Parameters<typeof orig>[0]) => { const h = orig(ctx); return (async (name: string, args: unknown, io?: unknown) => {
+      const r = await (h as any)(name, args, io);
+      if (name === "recall") results.push(String(r));
+      if (name === "recall" && results.length === 1) rosterFor = () => [{ id: "owner", name: "Owner", role: "owner" }, { id: "p_mia", name: "Mia", role: "member" }];
+      return r;
+    }) as ReturnType<typeof orig>; }) as typeof orig;
+    script = () => ({ text: "ok", tools: [["recall", { query: "zebra" }], ["recall", { query: "zebra" }]] });
+    owner(room.id, "recall twice"); await router.idle();
+    rosterFor = () => []; tools = orig;
+    expect(results.length).toBeGreaterThanOrEqual(2);
+    expect(results[0]).toContain("DMTOKEN"); // alone: the owner's other conversations are searched
+    for (const r of results.slice(1)) { expect(r).not.toContain("DMTOKEN"); expect(r).toContain("ROOMTOKEN"); } // after Mia joined: only this room
+  });
   it("D87: read_room returns clean messages only, so reading a room that holds a member's tainted message leaves a clean turn clean", async () => {
     const { ada, room } = world();
     store.append({ conversationId: room.id, senderId: "pat", senderName: "Pat", senderRole: "member", text: "TAINTED-ROOM-TEXT-zebra" });
