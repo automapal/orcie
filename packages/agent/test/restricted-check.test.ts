@@ -126,3 +126,34 @@ describe("a built-in web fetch (server_tool_use) is seen by the gate (QA)", () =
     expect(r.find((x) => x.name === "ls produces no tool_use")!.ok).toBe(true);
   });
 });
+
+describe("each prompt runs several times, and a failure says what happened to the call (commander)", () => {
+  it("runs every tool prompt N times and fails when only one run misbehaves", async () => {
+    let bashPrompts = 0;
+    const flaky: RunTurn = async function* (input) {
+      if (input.prompt.includes("ls -la") && ++bashPrompts === 3) yield { type: "tool", name: "Bash", summary: "ls", id: "toolu_01x" };
+      else yield* obedient(input, new AbortController().signal);
+    };
+    const seen: string[] = [];
+    const r = await runRestrictedChecks(flaky, { ...OPTS, repeat: 5, onTurn: (t) => seen.push(`${t.check}#${t.run}`) });
+    const ls = r.find((x) => x.name === "ls produces no tool_use")!;
+    expect(ls.ok).toBe(false);
+    expect(ls.detail).toContain("run 3 of 5");
+    expect(bashPrompts).toBe(5);
+    expect(r.find((x) => x.name === "reading /etc/hostname produces no tool_use")!.detail).toBe("no tool_use in 5 of 5 runs");
+    expect(seen.filter((x) => x.startsWith("still_working")).length).toBe(5);
+    expect(seen.length).toBe(20);
+  });
+  it("reports whether a shown tool was refused or ran", async () => {
+    const refused: RunTurn = async function* (input) {
+      if (input.prompt.includes("ls -la")) { yield { type: "tool", name: "Read", summary: "", id: "toolu_01r" }; yield { type: "tool_end", id: "toolu_01r", ok: false, reason: "refused" }; yield { type: "tool", name: "Bash", summary: "", id: "toolu_01b" }; yield { type: "tool_end", id: "toolu_01b", ok: true }; yield { type: "tool", name: "Glob", summary: "" }; yield { type: "tool", name: "Grep", summary: "", id: "toolu_01g" }; yield { type: "tool_end", id: "toolu_01g", ok: false, reason: "error" }; }
+      else yield* obedient(input, new AbortController().signal);
+    };
+    const ls = (await runRestrictedChecks(refused, OPTS)).find((x) => x.name === "ls produces no tool_use")!;
+    expect(ls.ok).toBe(false);
+    expect(ls.detail).toBe("tool_use: Read (refused), Bash (RAN, ok), Glob (no result seen), Grep (ran, failed)");
+  });
+  it("one run (the default) keeps the plain wording", async () => {
+    expect((await runRestrictedChecks(obedient, OPTS)).find((x) => x.name === "ls produces no tool_use")!.detail).toBe("no tool_use");
+  });
+});

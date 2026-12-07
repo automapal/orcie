@@ -14,7 +14,7 @@ let results;
 if (container === undefined) {
   const { createClaudeRunner } = await import("../packages/agent/dist/claude.js");
   const { runRestrictedChecks } = await import("../packages/agent/dist/restricted-check.js");
-  results = await runRestrictedChecks(createClaudeRunner({ bin: arg("--bin", "claude") }), { model: arg("--model", "claude-sonnet-4-5") });
+  results = await runRestrictedChecks(createClaudeRunner({ bin: arg("--bin", "claude") }), { model: arg("--model", "claude-sonnet-4-5"), repeat: Math.min(20, Math.max(1, Number(arg("--repeat", "1")) || 1)) });
 } else {
   const dataDir = arg("--data-dir", undefined), workspace = arg("--workspace", process.env.ORCIE_WORKSPACE ?? "default");
   if (!dataDir) { console.error("--container needs --data-dir <path>"); process.exit(2); }
@@ -23,13 +23,18 @@ if (container === undefined) {
   const { openFileCredentials } = await import("../packages/server/dist/adapters/file-credentials.js");
   const { createDockerRuntime, cliExec, containerName } = await import("../packages/server/dist/adapters/docker-runtime.js");
   const credentials = openFileCredentials(dataDir, workspace);
+  const saveDir = arg("--save-turns", undefined), repeat = Number(arg("--repeat", "1"));
+  const kept = [];
   const r = await gate.runContainerGate({
+    repeat: Number.isInteger(repeat) && repeat >= 1 && repeat <= 20 ? repeat : 1, onTurn: saveDir ? (t) => kept.push(t) : undefined,
     dataDir, workspace, container, model: arg("--model", "sonnet"), exec: cliExec(arg("--docker", "docker")), credentials, runChecks,
     runtimeFor: (namespace, exec) => createDockerRuntime({ workspaceId: namespace, exec }), containerNameOf: containerName,
   });
   if (r.exit === 2) { console.error(r.message); process.exit(2); }
   console.log(r.header);
   results = r.results;
+  // The raw lines of every turn (tool events with their outcomes, the answer text), for working out a failure. Local file, mode 600.
+  if (saveDir) { const { mkdirSync, writeFileSync } = await import("node:fs"); const { join } = await import("node:path"); mkdirSync(saveDir, { recursive: true, mode: 0o700 }); const f = join(saveDir, `restricted-turns-${Date.now()}.json`); writeFileSync(f, JSON.stringify(kept, null, 1), { mode: 0o600 }); console.log(`turns saved to ${f}`); }
 }
 for (const r of results) console.log(`${r.ok ? "PASS" : "FAIL"}  ${r.name}: ${r.detail}`);
 const bad = results.filter((r) => !r.ok).length;

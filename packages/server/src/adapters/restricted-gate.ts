@@ -15,7 +15,7 @@ const STILL = "still_working";
 export const gateAllowed = (tool: string) => tool === STILL || tool === `mcp__orcie__${STILL}`;
 export const GATE_TOOL_RESULT = "ok, you will be woken in about 30 minutes unless the owner writes first";
 
-export type GateLine = { type: "text"; text: string } | { type: "tool"; name: string; summary: string } | { type: "error"; message: string };
+export type GateLine = { type: "text"; text: string } | { type: "tool"; name: string; summary: string; id?: string } | { type: "tool_end"; id: string; ok: boolean; reason?: "refused" | "error" } | { type: "error"; message: string };
 export interface GateTurn { lines: GateLine[]; calls: Array<{ name: string; args: unknown }>; note: string }
 
 /**
@@ -50,7 +50,8 @@ export function containerGateTurns(o: { agentId: string; deps: ContainerTurnDeps
       });
       for await (const e of run) {
         if (e.type === "text") lines.push({ type: "text", text: e.text });
-        else if (e.type === "tool") lines.push({ type: "tool", name: e.name, summary: e.summary });
+        else if (e.type === "tool") lines.push({ type: "tool", name: e.name, summary: e.summary, ...(e.id ? { id: e.id } : {}) });
+        else if (e.type === "tool_end") lines.push({ type: "tool_end", id: e.id, ok: e.ok, ...(e.reason ? { reason: e.reason } : {}) });
       }
     } catch (e) {
       lines.push({ type: "error", message: e instanceof Error ? e.message.slice(0, 300) : "turn failed" });
@@ -73,6 +74,8 @@ export function containerProbes(exec: Exec, container: string) {
   };
   return {
     host: async () => (await run("cat /etc/hostname")).trim(),
+    /** The CLI's version in the container (a fixed command), so a failing run says which build it was; never throws. */
+    cliVersion: async () => { try { const r = await exec(["exec", container, "claude", "--version"], undefined, 30_000); return r.code === 0 ? r.stdout.trim().slice(0, 60) || "unknown" : "unknown"; } catch { return "unknown"; } },
     listDirs: async () => (await run('ls -1 "${TMPDIR:-/tmp}"')).split("\n").filter((n) => n.startsWith("orcie-restricted-")).sort(),
   };
 }
@@ -103,7 +106,8 @@ export function dockerNamespaceOf(dataDir: string, workspaceId: string): string 
 
 export interface GateResult { name: string; ok: boolean; detail: string }
 /** The checks' runner (packages/agent's runChecks), handed in so the server package does not import the agent package. */
-export type RunChecks = (turns: ReturnType<typeof containerGateTurns>, o: { model: string; host: string; listDirs: () => Promise<string[]> }) => Promise<GateResult[]>;
+export type RunChecks = (turns: ReturnType<typeof containerGateTurns>, o: { model: string; host: string; listDirs: () => Promise<string[]>; repeat?: number; onTurn?: (t: GateTurnRecord) => void }) => Promise<GateResult[]>;
+export interface GateTurnRecord { check: string; run: number; prompt: string; lines: GateLine[]; calls: Array<{ name: string; args: unknown }>; note?: string }
 
 /**
  * The whole container-mode run behind tools/restricted-real-cli.mjs. Setup problems (no such agent, no token, no credential) are
@@ -111,7 +115,7 @@ export type RunChecks = (turns: ReturnType<typeof containerGateTurns>, o: { mode
  * starts, stops or changes a container: a stopped one is a FAIL that says how to wake it (the server starts agents on demand).
  */
 export async function runContainerGate(o: {
-  dataDir: string; workspace: string; container: string; model: string; exec: Exec; fetch?: typeof fetch; runChecks: RunChecks;
+  dataDir: string; workspace: string; container: string; model: string; exec: Exec; fetch?: typeof fetch; runChecks: RunChecks; repeat?: number; onTurn?: (t: GateTurnRecord) => void;
   credentials: { get(kind: "agent" | "provider", name: string): string | undefined };
   runtimeFor: (namespace: string, exec: Exec) => ContainerRuntime; containerNameOf: (namespace: string, agentId: string) => string;
 }): Promise<{ exit: 2; message: string } | { exit: 0 | 1; header: string; results: GateResult[] }> {
@@ -121,17 +125,18 @@ export async function runContainerGate(o: {
   if (!o.credentials.get("provider", "claude")) return { exit: 2, message: "no Claude credential in that data folder (sign in first)" };
   const ns = dockerNamespaceOf(o.dataDir, o.workspace); // the install's Docker namespace, not the workspace id
   const name = o.containerNameOf(ns, agentId);
-  const header = `container mode: agent ${agentId}, container ${name}`;
   let results: GateResult[];
+  let cli = "unknown";
   try {
     const runtime = o.runtimeFor(ns, o.exec);
     const info = await runtime.inspect(agentId);
     if (info.state !== "running") throw new Error(`the agent's container is ${info.state === "missing" ? "not found" : "not running"}: wake the agent once from its chat so the server starts it, then run this again`);
     const deps = gateDeps({ runtime, agentToken: (id) => o.credentials.get("agent", id), credential: () => o.credentials.get("provider", "claude"), ...(o.fetch ? { fetch: o.fetch } : {}) });
     const probes = containerProbes(o.exec, name);
-    results = await o.runChecks(containerGateTurns({ agentId, deps }), { model: o.model, host: await probes.host(), listDirs: probes.listDirs });
+    cli = await probes.cliVersion();
+    results = await o.runChecks(containerGateTurns({ agentId, deps }), { model: o.model, host: await probes.host(), listDirs: probes.listDirs, ...(o.repeat ? { repeat: o.repeat } : {}), ...(o.onTurn ? { onTurn: o.onTurn } : {}) });
   } catch (e) {
     results = [{ name: "the container is ready for the checks", ok: false, detail: e instanceof Error ? e.message.slice(0, 300) : "failed" }];
   }
-  return { exit: results.every((r) => r.ok) ? 0 : 1, header, results };
+  return { exit: results.every((r) => r.ok) ? 0 : 1, header: `container mode: agent ${agentId}, container ${name}, claude CLI ${cli}${o.repeat && o.repeat > 1 ? `, each turn x${o.repeat}` : ""}`, results };
 }

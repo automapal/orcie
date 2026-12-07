@@ -132,13 +132,13 @@ describe("runContainerGate (what the script runs)", () => {
   it("names the container from settings.json's dockerNamespace, not the workspace", async () => {
     const t = make({ settings: { dockerNamespace: "abc123def456" }, state: "running" });
     const r = await t.run();
-    expect(r).toMatchObject({ exit: 0, header: "container mode: agent answerer, container automapal-orcie-abc123def456-answerer" });
+    expect(r).toMatchObject({ exit: 0, header: "container mode: agent answerer, container automapal-orcie-abc123def456-answerer, claude CLI unknown" });
     expect(t.seen.namespace).toBe("abc123def456");
     expect(t.seen.exec.every((c) => c[1] === "automapal-orcie-abc123def456-answerer")).toBe(true);
   });
   it("falls back to the workspace id only when settings.json has no namespace", async () => {
     const t = make({ state: "running" });
-    expect(await t.run()).toMatchObject({ header: "container mode: agent answerer, container automapal-orcie-acc-answerer" });
+    expect(await t.run()).toMatchObject({ header: "container mode: agent answerer, container automapal-orcie-acc-answerer, claude CLI unknown" });
   });
   it("a stopped or missing container is one FAIL result that says how to wake it, and nothing is started", async () => {
     for (const state of ["stopped", "missing"] as const) {
@@ -160,5 +160,34 @@ describe("runContainerGate (what the script runs)", () => {
     expect(none).toMatchObject({ exit: 2 });
     expect((none as { message: string }).message).toContain("--workspace");
     expect(await make({ state: "running" }).run({ credentials: { get: () => undefined } })).toMatchObject({ exit: 2 });
+  });
+});
+
+describe("what a failing run needs to show (commander)", () => {
+  it("carries the tool's id and its outcome (tool_end) from the stream", async () => {
+    const s = service({ lines: [{ type: "tool", name: "Read", summary: "", id: "toolu_01r" }, { type: "tool_end", id: "toolu_01r", ok: false, reason: "refused" }] });
+    const t = await turnsOf(s)("go", "sonnet", 5000);
+    expect(t.lines).toEqual([{ type: "tool", name: "Read", summary: "", id: "toolu_01r" }, { type: "tool_end", id: "toolu_01r", ok: false, reason: "refused" }]);
+  });
+  it("reads the CLI version in the container with a fixed command, and never throws", async () => {
+    const calls: string[][] = [];
+    const p = containerProbes(async (argv) => { calls.push([...argv]); return { code: 0, stdout: "2.1.5 (Claude Code)\n", stderr: "" }; }, "c1");
+    expect(await p.cliVersion()).toBe("2.1.5 (Claude Code)");
+    expect(calls).toEqual([["exec", "c1", "claude", "--version"]]);
+    expect(await containerProbes(async () => ({ code: 1, stdout: "", stderr: "" }), "c").cliVersion()).toBe("unknown");
+    expect(await containerProbes(async () => { throw new Error("x"); }, "c").cliVersion()).toBe("unknown");
+  });
+  it("runContainerGate puts the version and the repeat count in its header and passes repeat and onTurn on", async () => {
+    const d = mkdtempSync(join(tmpdir(), "orcie-gate-")); dirs.push(d);
+    const db = new DatabaseSync(join(d, "orcie.db"));
+    db.exec("CREATE TABLE agents (workspace_id TEXT, id TEXT, name TEXT)"); db.exec("INSERT INTO agents VALUES ('acc','answerer','answerer')"); db.close();
+    const exec = async (argv: readonly string[]) => ({ code: 0, stderr: "", stdout: argv.includes("--version") ? "9.9.9\n" : "h1\n" });
+    let got: { repeat?: unknown; onTurn?: unknown } = {};
+    const onTurn = () => {};
+    const r = await runContainerGate({ dataDir: d, workspace: "acc", container: "answerer", model: "sonnet", exec, repeat: 5, onTurn,
+      credentials: { get: () => "x" }, runtimeFor: () => ({ inspect: async () => ({ state: "running", hostPort: 1 }) }) as unknown as ContainerRuntime,
+      containerNameOf: (ns, id) => `c-${ns}-${id}`, runChecks: async (_t, o) => { got = o; return [{ name: "x", ok: true, detail: "" }]; } });
+    expect(r).toMatchObject({ exit: 0, header: "container mode: agent answerer, container c-acc-answerer, claude CLI 9.9.9, each turn x5" });
+    expect(got).toMatchObject({ repeat: 5, onTurn });
   });
 });
