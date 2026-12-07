@@ -247,7 +247,8 @@ owner-run `pass`.
 2. **Joining a room:** the host invites by identifier, or the other Orcie applies. The other owner's
    accept screen says "<org> and these Orcies will see every message in this room from now on: …" and
    shows the key fingerprint and, when the two aren't paired yet, "This also pairs your Orcie with
-   <org>." Two people act; the key is pinned only on accept; a later key change
+   <org>." For an Orcie that is already paired, the screen shows the org and the pinned fingerprint
+   instead. Two people act; the key is pinned only on accept; a later key change
    breaks the pairing and tells both owners. Server test 2: the name statement is refused for a key
    in no current list, a list not signed by the root, an expired statement, another name, a revoked
    instance and a bare key.
