@@ -25,9 +25,9 @@ describe("the local address alone grants nothing", () => {
       if (r.access === "health" || r.access === "public") continue;
       const key = `${r.method} ${r.pattern}`;
       const path = r.pattern.replace(/:[A-Za-z]+/g, "x1");
-      for (const headers of [{ host: local }, { host: "127.0.0.1:8088" }, { host: local, origin: `http://${local}` }]) {
-        const body = r.method === "GET" || r.method === "HEAD" ? undefined : "{}";
-        const res = await fetch(`${srv.url}${path}`, { method: r.method, headers: { ...headers, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body } : {}), redirect: "manual" });
+      for (const headers of [{ host: local }, { host: "127.0.0.1:8088" }, { host: local, origin: `http://${local}` }] as Array<Record<string, string>>) {
+        const body: string | undefined = r.method === "GET" ? undefined : "{}";
+        const res = await fetch(`${srv.url}${path}`, { method: r.method, headers: { ...headers, ...(body ? { "content-type": "application/json" } : {}) }, ...(body !== undefined ? { body } : {}), redirect: "manual" });
         await res.arrayBuffer();
         checked++;
         if (OPEN.has(key)) { if (res.status !== 200) wrong.push(`${key} ${res.status}`); continue; }
