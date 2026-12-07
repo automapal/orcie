@@ -21,7 +21,7 @@ function refusalText(e: unknown): string {
 }
 
 /** Owner only (spec 04 section 1): approve or turn off people, and see and end sign-ins. */
-export function PeoplePage({ api, onSignedOut, onBack }: { api: Api; onSignedOut: () => void; onBack?: (() => void) | undefined }) {
+export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds }: { api: Api; onSignedOut: () => void; onBack?: (() => void) | undefined; onOpenNeeds?: (() => void) | undefined }) {
   const [people, setPeople] = useState<readonly PersonView[] | undefined>(undefined);
   const [sessions, setSessions] = useState<readonly SessionView[]>([]);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -60,7 +60,8 @@ export function PeoplePage({ api, onSignedOut, onBack }: { api: Api; onSignedOut
                 </div>
                 {p.role !== "owner" ? (
                   <div className="admin-actions">
-                    {p.state !== "approved" ? <button type="button" data-testid="person-approve" disabled={busy !== undefined} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"))}>{p.state === "disabled" ? "Turn back on" : "Approve"}</button> : null}
+                    {p.state === "pending" ? <button type="button" data-testid="person-answer" onClick={onOpenNeeds}>Answer on Needs you</button> : null}
+                    {p.state === "disabled" ? <button type="button" data-testid="person-approve" disabled={busy !== undefined} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"))}>Turn back on</button> : null}
                     {p.state === "approved" && p.twoFactor === true ? (confirming === `2fa:${p.id}`
                       ? <span className="admin-confirm"><span>Reset two-step for {p.displayName}? Their sign-ins end now and they set it up again.</span>
                           <button type="button" className="danger" data-testid="person-reset-2fa-confirm" onClick={() => void act(p.id, () => api.resetPersonTwoFactor(p.id))}>Reset</button>

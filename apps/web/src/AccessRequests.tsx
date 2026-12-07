@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import type { AccessRequest, ApproveBody } from "./contract";
-import { ago } from "./relativeTime";
+import { ago, until } from "./relativeTime";
 
 export function accessErrorText(e: unknown): string {
   if (e instanceof ApiError) {
@@ -87,7 +87,7 @@ function AccessCard({ r, api, rooms, agents, reload, onSignedOut }: {
     <li className="req-card" data-testid="access-card" data-id={r.id}>
       <div className="req-head">
         <b data-testid="access-name">{r.displayName}</b>
-        <span className="req-meta"><span data-testid="access-email">{r.email}</span> · asked {ago(r.requestedAt)} · expires {ago(r.expiresAt)}</span>
+        <span className="req-meta"><span data-testid="access-email">{r.email}</span> · asked {ago(r.requestedAt)} · expires {until(r.expiresAt)}</span>
       </div>
       <p className="req-body">Signed in with Google and is waiting. They see nothing until you approve.</p>
       {mode === "approve" ? (

@@ -82,18 +82,21 @@ describe("PeoplePage", () => {
       setPersonState: vi.fn(async () => person("ann")),
       revokeSession: vi.fn(async () => undefined),
     } as unknown as Api;
-    render(<PeoplePage api={api} onSignedOut={() => undefined} />);
+    const openNeeds = vi.fn();
+    render(<PeoplePage api={api} onSignedOut={() => undefined} onOpenNeeds={openNeeds} />);
     const rows = await screen.findAllByTestId("person-row");
     expect(rows).toHaveLength(3);
     expect(rows[0]!.querySelector("[data-testid=person-disable]"), "the owner's own record has no actions").toBeNull();
     expect(screen.getByTestId("people-pending-note")).toHaveTextContent("1 person");
     expect(rows[2]!.querySelector("b")).toBeNull();
-    fireEvent.click(rows[1]!.querySelector("[data-testid=person-approve]")!);
-    await waitFor(() => expect(api.setPersonState).toHaveBeenCalledWith("ann", "approved"));
+    expect(rows[1]!.querySelector("[data-testid=person-approve]"), "a pending person is answered on Needs you, never by PATCH").toBeNull();
+    fireEvent.click(rows[1]!.querySelector("[data-testid=person-answer]")!);
+    expect(openNeeds).toHaveBeenCalledTimes(1);
+    expect(api.setPersonState).not.toHaveBeenCalled();
     fireEvent.click((await screen.findAllByTestId("person-disable"))[0]!);
-    expect(api.setPersonState).toHaveBeenCalledTimes(1);
+    expect(api.setPersonState).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("person-disable-confirm"));
-    await waitFor(() => expect(api.setPersonState).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(api.setPersonState).toHaveBeenCalledTimes(1));
     const sess = screen.getAllByTestId("session-row");
     expect(sess[0]).toHaveTextContent("This browser");
     fireEvent.click(sess[1]!.querySelector("[data-testid=session-revoke]")!);

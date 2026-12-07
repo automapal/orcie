@@ -101,3 +101,14 @@ describe("access requests on the Needs you page (D78)", () => {
     expect(r.full).toBe(true);
   });
 });
+
+describe("until", () => {
+  it("says when a request lapses, not 'just now'", async () => {
+    const { until } = await import("../src/relativeTime");
+    const now = Date.parse("2026-12-07T12:00:00Z");
+    expect(until("2026-12-21T12:00:00Z", now)).toMatch(/^on /);
+    expect(until("2026-12-10T12:00:00Z", now)).toBe("in 3 days");
+    expect(until("2026-12-08T12:00:00Z", now)).toBe("tomorrow");
+    expect(until("2026-12-07T15:00:00Z", now)).toBe("in 3 h");
+  });
+});
