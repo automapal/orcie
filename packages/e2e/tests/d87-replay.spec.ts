@@ -13,7 +13,8 @@ import { CSRF, raw, serviceToken, signInAsOwner } from "./helpers";
 // "Sees" means the turn's prompt, or the provider session it resumes (followed back through sessionIn/sessionOut),
 // contains the earlier message. The fake provider's replies are scripted, so the "no 'I don't have the earlier part'"
 // check only has teeth with a real provider. With the fake, the history check on what the agent was given is the
-// one that decides.
+// one that decides. D87 (bb4744c6) also splits taint: the reply written during the web turn is tainted, so the clean
+// follow-ups must not get its text (a placeholder only); the owner's own messages stay visible.
 
 interface Turn { agentId: string; prompt: string; system?: string; sessionIn: string | null; sessionOut: string; toolResults?: Array<{ name: string; ok: boolean; out: string }> }
 interface Msg { seq: number; senderRole: string; senderId: string; text: string; parentSeq?: number | null }
@@ -74,10 +75,12 @@ function context(all: Turn[], t: Turn): string {
   for (let i = all.indexOf(t) - 1; at && i >= 0; i--) if (all[i]!.sessionOut === at && all[i]!.agentId === t.agentId) { parts.unshift(all[i]!.prompt); at = all[i]!.sessionIn; }
   return parts.join("\n");
 }
-async function sees(t: Turn, expected: string[], label: string) {
+async function sees(t: Turn, expected: string[], label: string, hidden: string[] = []) {
   const all = await turns();
   const ctx = context(all, all.find((x) => x.sessionOut === t.sessionOut && x.prompt === t.prompt) ?? t);
   for (const e of expected) expect(ctx, `${label}: the agent sees "${e}"`).toContain(e);
+  // D87 taint split: a clean turn sees a tainted message only as a placeholder (sender and time), never its text.
+  for (const h of hidden) expect(ctx, `${label}: tainted text "${h}" stays out of a clean turn`).not.toContain(h);
 }
 
 test("D87 replay: after a web (tainted) turn, try again / what did I just say / summary / thread follow-up all see the history, one reply each", async ({ request }) => {
@@ -95,13 +98,13 @@ test("D87 replay: after a web (tainted) turn, try again / what did I just say / 
   expect((web.turn.toolResults ?? []).map((x) => [x.name, x.ok]), "the web read ran (and taints this turn)").toEqual([["WebFetch", true]]);
 
   const again = await say(request, a.dmId, "try again");
-  await sees(again.turn, [c.web, c.r1, c.h3, c.h2, c.h1], "try again");
+  await sees(again.turn, [c.web, c.h3, c.h2, c.h1], "try again", [c.r1]);
   const just = await say(request, a.dmId, "what did I just say?");
-  await sees(just.turn, ["try again", c.web, c.h1], "what did I just say");
+  await sees(just.turn, ["try again", c.web, c.h1], "what did I just say", [c.r1]);
   const summary = await say(request, a.dmId, "summary of what you have done");
-  await sees(summary.turn, [c.h1, c.h2, c.h3, c.web, c.r1, "try again", "what did I just say"], "summary");
+  await sees(summary.turn, [c.h1, c.h2, c.h3, c.web, "try again", "what did I just say"], "summary", [c.r1]);
   const thread = await say(request, a.dmId, "and the cheapest of those?", web.seq);
-  await sees(thread.turn, [c.web, c.r1, c.h1], "thread follow-up");
+  await sees(thread.turn, [c.web, c.h1], "thread follow-up", [c.r1]);
 
   const all = await messages(request, a.dmId);
   const owner = all.filter((m) => m.senderRole === "owner");
