@@ -176,3 +176,42 @@ Held until the owner answers: the "Agents they can DM" list.
 Guest-access section, once D88 ships: steps 2, 3 and 5 lose their agent
 halves; the empty-room note ("Agents in #X won't answer them unless you tick
 them") goes away with the picker.
+
+## Private context in shared rooms under D89 (from the release that carries D89)
+
+Applies from the release that carries D89. Each step is `pass|fail|skip`, with
+who ran it and the commit. Server-test steps cite a test by hash with QA's run
+and never count as an owner-run `pass`.
+
+1. Default off (screen): after the update, every agent's "may use my private
+   context in shared rooms" switch is off in every room that has members,
+   including rooms that existed before the update.
+2. Switch text (screen): the switch is in the room's member list next to the
+   mode switch and says plainly that members may read what the agent knows
+   from the owner. Check at 1280 and 390.
+3. Owner-only route (server test): PUT /api/conversations/:id/agents/:agentId/
+   owner-context {enabled}. A member or viewer gets 404, so do an agent not in
+   the room and a DM or agent-pair id. A bad body gets 400. The owner's call
+   needs 2FA and CSRF. `ownerContext` appears only in the owner's view; a
+   member's view and a member's stream event never carry it.
+4. Per agent, per room (server test): turning it on for one agent in one room
+   changes nothing for another agent in that room, or for the same agent in
+   another room.
+5. Audit (server test): each change writes one row with the conversation id,
+   the agent id, the old and new values and no text. Setting the same value
+   writes none.
+6. Switch off (server test, QA's test 1): a token seeded in the owner's DM never
+   appears in a shared-room turn's prompt, its read_room or its recall.
+7. Switch on (server test, QA's test 2): the owner-DM token can appear in that
+   room for that agent. A token from member A's DM never reaches a room that
+   member B is in. A token from another shared room never appears.
+8. Either setting (server test, QA's test 3): a vault value never appears in a
+   shared-room prompt or tool result. A turn a member triggers there still has
+   vault_get, egress and remember refused.
+9. Listen-only agents (server test): the owner's @mention turn follows that
+   room's setting. While the agent only listens, the setting has no effect.
+10. Owner walk (screen, skip until someone runs it): keep the switch off for the
+   first run. Then, in a throwaway room with a second account, turn it on for
+   one agent, ask that agent in the room about something the owner told it in
+   their DM, and check that the answer uses it. Turn the switch off, ask
+   again, and check that it no longer does.
