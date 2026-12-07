@@ -83,8 +83,10 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
   return hit ? [hit, ...items.filter((c) => c.id !== id)] : items;
 }
 
-export function Sidebar({ agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), helpAgents = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, onOpenTasks, tasksOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted }: {
+export function Sidebar({ agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), helpAgents = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, onOpenTasks, tasksOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted, memberView = false }: {
   conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void;
+  /** A member, not the owner: the empty sections say nothing about hiring. */
+  memberView?: boolean;
   onNewAgent?: () => void; onNewRoom?: () => void; hrDmId?: string | undefined; onSetUpTwoFactor?: (() => void) | undefined;
   /** Owner only: the People and Settings pages. */
   onOpenPage?: ((page: "people" | "settings") => void) | undefined; page?: "people" | "settings" | undefined;
@@ -192,7 +194,7 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
         </ul>
         {sections.map(([id, label, items, add]) => (
           <Section key={id} id={id} label={label} items={items} collapsed={isCollapsed(collapsed, id)} onToggle={() => toggle(id)} render={row} add={add}
-            empty={q ? (items.length === 0 ? "No matches" : undefined) : EMPTY[id]}
+            empty={q ? (items.length === 0 ? "No matches" : undefined) : (memberView ? MEMBER_EMPTY[id] : EMPTY[id])}
             extra={id === "section-direct" && onAddExternal ? { label: "+ Add an external agent", testId: "external-add", onClick: onAddExternal } : undefined} />
         ))}
       </div>
@@ -265,6 +267,13 @@ const EMPTY: Readonly<Record<string, string>> = {
   "section-rooms": "No rooms yet. Rooms are group chats with several agents.",
   "section-direct": "No agents yet. Hire one to get started.",
   "section-agent-chats": "When agents message each other, their chats show up here.",
+};
+
+/** The same for a member: nothing to hire or create, only what the owner has shared. */
+const MEMBER_EMPTY: Readonly<Record<string, string>> = {
+  "section-rooms": "No rooms shared with you yet.",
+  "section-direct": "No agents shared with you yet.",
+  "section-agent-chats": "",
 };
 
 /** On a phone there is no Ctrl+K, so tapping the search box opens the quick switcher (U9). */

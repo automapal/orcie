@@ -12,7 +12,7 @@ type S = { cookie: string; csrf: string };
 const token = () => readFileSync(join(dir, "service-token"), "utf8").trim();
 async function boot(extra: Record<string, unknown> = {}) {
   dir = mkdtempSync(join(tmpdir(), "orcie-m-")); dirs.push(dir);
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, memberSending: true, ...extra });
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, ...extra });
 }
 async function login(as: unknown): Promise<S & { id: string }> {
   const r = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token()}` }, body: JSON.stringify(as) });
@@ -111,7 +111,7 @@ describe("L2.3 member posting (S11, taint)", () => {
     expect((await post(w, w.granted, { text: "x", clientMessageId: "b3", attachmentIds: ["f_" + "A".repeat(22)] })).status).toBe(400);
   });
 
-  it("posting needs every condition: the grant on the room (else 404), the person's can-send, a member role, and the server switch", async () => {
+  it("posting needs every condition: the grant on the room (else 404), the person's can-send, and a member role", async () => {
     const w = await world();
     expect((await post(w, w.hidden, { text: "x", clientMessageId: "c1" })).status).toBe(404);
     expect((await post(w, "nope", { text: "x", clientMessageId: "c2" })).status).toBe(404);
@@ -124,14 +124,15 @@ describe("L2.3 member posting (S11, taint)", () => {
     expect(nothing).toEqual([]);
   });
 
-  it("with the server's member-sending switch off, nobody posts", async () => {
-    await boot({ memberSending: false });
-    const owner = await login({ as: "owner" });
-    const room = await json(await call(owner, "POST", "/api/rooms", { title: "Open", agentIds: ["echo"] }));
-    const mia = await login({ as: "person", email: "mia@example.com" });
-    await call(owner, "PATCH", `/api/people/${mia.id}`, { state: "approved" });
-    await call(owner, "PUT", `/api/people/${mia.id}/access`, { role: "member", canSend: true, rooms: [room.id], agents: ["echo"] });
-    expect((await call(mia, "POST", `/api/conversations/${room.id}/messages`, { text: "x", clientMessageId: "d1" })).status).toBe(403);
+  it("a member's session says whether they may post (canSend), never on the owner's", async () => {
+    const w = await world();
+    const mine = async () => (await json(await call(w.mia, "GET", "/api/session"))).canSend;
+    expect(await mine()).toBe(true);
+    await call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "member", canSend: false, rooms: [w.granted], agents: ["echo"] });
+    expect(await mine()).toBe(false);
+    await call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "viewer", canSend: true, rooms: [w.granted], agents: ["echo"] });
+    expect(await mine()).toBe(false);
+    expect((await json(await call(w.owner, "GET", "/api/session"))).canSend).toBeUndefined();
   });
 
   it("a member's message wakes only the agents granted to them", async () => {
@@ -215,6 +216,32 @@ describe("D78: member threads and search follow the grants", () => {
     await call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "member", canSend: true, rooms: [], agents: [] });
     expect((await json(await call(w.mia, "GET", "/api/search?q=yak"))).results).toEqual([]);
     expect((await call(w.mia, "GET", `/api/conversations/${w.granted}/threads/${seq}`)).status).toBe(404);
+  });
+});
+
+describe("owner narrows a signed-in member's rooms (Edit access)", () => {
+  it("removing a room takes effect on the member's next request: post 404, gone from the list, messages 404, search empty; the kept room still works", async () => {
+    const w = await world();
+    const both = (rooms: string[], agents = ["echo"]) => call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "member", canSend: true, rooms, agents });
+    expect((await both([w.granted, w.hidden])).status).toBe(200);
+    const mia = (cid: string, text: string, id: string) => call(w.mia, "POST", `/api/conversations/${cid}/messages`, { text, clientMessageId: id });
+    expect((await mia(w.hidden, "narwhal note", "r1")).status).toBe(201);
+    expect((await json(await call(w.mia, "GET", "/api/conversations"))).conversations.map((c: any) => c.id).sort()).toEqual([w.granted, w.hidden].sort());
+    expect((await json(await call(w.mia, "GET", "/api/search?q=narwhal"))).results.length).toBeGreaterThan(0);
+    await srv!.idle();
+    expect((await both([w.granted])).status).toBe(200);
+    // Same session, no re-login: the removed room answers exactly like one that does not exist.
+    const gone = await mia(w.hidden, "still here?", "r2");
+    const never = await mia("nope", "still here?", "r3");
+    expect([gone.status, never.status]).toEqual([404, 404]);
+    expect(await gone.text()).toBe(await never.text());
+    expect((await json(await call(w.mia, "GET", "/api/conversations"))).conversations.map((c: any) => c.id)).toEqual([w.granted]);
+    expect((await call(w.mia, "GET", `/api/conversations/${w.hidden}/messages`)).status).toBe(404);
+    expect((await json(await call(w.mia, "GET", "/api/search?q=narwhal"))).results).toEqual([]);
+    expect((await mia(w.granted, "kept room", "r4")).status).toBe(201);
+    // Widening again restores it with no re-login.
+    expect((await both([w.granted, w.hidden])).status).toBe(200);
+    expect((await mia(w.hidden, "back again", "r5")).status).toBe(201);
   });
 });
 

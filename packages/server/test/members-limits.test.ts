@@ -12,7 +12,7 @@ afterEach(async () => { await srv?.stop(); srv = undefined; for (const d of dirs
 type S = { cookie: string; csrf: string };
 const json = async (r: Response) => r.json() as Promise<any>;
 const call = (s: S, method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { cookie: s.cookie, "x-csrf-token": s.csrf, ...(body !== undefined ? { "content-type": "application/json" } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
-async function boot(dir: string) { srv = await startServer({ port: 0, dataDir: dir, testLogin: true, memberSending: true }); }
+async function boot(dir: string) { srv = await startServer({ port: 0, dataDir: dir, testLogin: true }); }
 async function login(dir: string, as: unknown): Promise<S & { id: string }> {
   const token = readFileSync(join(dir, "service-token"), "utf8").trim();
   const r = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(as) });

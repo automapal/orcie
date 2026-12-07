@@ -140,7 +140,7 @@ describe("tasks: owner routes", () => {
     return { cookie, csrf: me.csrfToken, id: me.personId };
   }
   it("the owner adds, lists, cancels, approves and retries; a body naming source, state, attempts or held is refused; a member gets 404 on every route", async () => {
-    const dir = tmp(); srv = await startServer({ port: 0, dataDir: dir, testLogin: true, memberSending: true });
+    const dir = tmp(); srv = await startServer({ port: 0, dataDir: dir, testLogin: true });
     const owner = await login(dir, { as: "owner" });
     const room = (await json(await call(owner, "POST", "/api/rooms", { title: "Open", agentIds: ["echo"] }))).id as string;
     const added = await call(owner, "POST", "/api/tasks", { agentId: "echo", title: "Check", text: "look" });

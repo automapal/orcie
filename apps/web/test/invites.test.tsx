@@ -23,15 +23,21 @@ describe("Invites (D78)", () => {
     expect(within(rows[2]!).queryByTestId("invite-revoke")).toBeNull();
     expect(rows[0]).toHaveTextContent(/expires on /); // past a week the date shows
   });
-  it("creating starts with nothing ticked and sends exactly the ticked grants", async () => {
+  it("a new invite starts as 'read and send' with no rooms or agents ticked, and 'Read only' is one click", async () => {
     const createInvite = vi.fn(async () => inv("dd44dd44dd44dd44", "open"));
     mount({ invites: vi.fn(async () => []), createInvite });
     fireEvent.click(await screen.findByTestId("invite-new"));
-    expect(screen.getByTestId("access-role-viewer")).toBeChecked();
+    expect(screen.getByTestId("access-role-member")).toBeChecked();
     expect(screen.getAllByTestId("access-room").every((b) => !(b as HTMLInputElement).checked)).toBe(true);
+    expect(screen.getAllByTestId("access-agent").every((b) => !(b as HTMLInputElement).checked)).toBe(true);
     fireEvent.change(screen.getByTestId("invite-email"), { target: { value: " Ann@Example.test " } });
     fireEvent.click(screen.getByTestId("invite-create"));
-    await waitFor(() => expect(createInvite).toHaveBeenCalledWith({ email: "Ann@Example.test", role: "viewer", rooms: [], agents: [] }));
+    await waitFor(() => expect(createInvite).toHaveBeenCalledWith({ email: "Ann@Example.test", role: "member", canSend: true, rooms: [], agents: [] }));
+    fireEvent.click(await screen.findByTestId("invite-new"));
+    fireEvent.click(screen.getByTestId("access-role-viewer"));
+    fireEvent.change(screen.getByTestId("invite-email"), { target: { value: "ro@example.test" } });
+    fireEvent.click(screen.getByTestId("invite-create"));
+    await waitFor(() => expect(createInvite).toHaveBeenLastCalledWith({ email: "ro@example.test", role: "viewer", rooms: [], agents: [] }));
   });
   it("a send invite carries canSend and the picked room and agent", async () => {
     const createInvite = vi.fn(async () => inv("dd44dd44dd44dd44", "open"));
