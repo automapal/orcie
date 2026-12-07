@@ -116,6 +116,12 @@ describe("an invited person can @ the agents of a room", () => {
     fireEvent.mouseDown(options[0]!);
     await waitFor(() => expect((screen.getByTestId("composer-input") as HTMLTextAreaElement).value).toBe("@open1 "));
   });
+  it("an agent with no mode counts as answering: it is listed before a listener and not marked", async () => {
+    mount(api({ ...base, memberIds: ["a1"], people, agents: [{ name: "HR", mode: "listens" as const }, { name: "plain", id: "a1" }] }));
+    fireEvent.click(await screen.findByTestId("composer-at"));
+    const options = await screen.findAllByTestId("mention-option");
+    expect(options.map((o) => [o.querySelector(".mention-name")?.textContent, o.querySelector(".mention-role")?.textContent ?? ""])).toEqual([["plain", ""], ["HR", "listens only"]]);
+  });
   it("typing @ and part of a name narrows the list", async () => {
     mount(api({ ...base, memberIds: ["a1"], people, agents: mixed.map((a) => (a.mode === "answers" ? { ...a, id: "a1" } : a)) }));
     const box = (await screen.findByTestId("composer-input")) as HTMLTextAreaElement;
