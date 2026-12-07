@@ -267,6 +267,9 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
     try { body = JSON.parse(raw); } catch { return json(400, { error: "bad json" }); }
     const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
     if (typeof b["prompt"] !== "string" || b["prompt"] === "" || !validModel(b["model"]) || (b["sessionId"] !== undefined && !validSession(b["sessionId"])) || (b["system"] !== undefined && !validSystem(b["system"])) || (b["web"] !== undefined && typeof b["web"] !== "boolean") || (b["browser"] !== undefined && typeof b["browser"] !== "boolean") || (b["serverDecides"] !== undefined && typeof b["serverDecides"] !== "boolean") || (b["restricted"] !== undefined && typeof b["restricted"] !== "boolean") || (b["restricted"] === true && (b["sessionId"] !== undefined || b["web"] === true || b["browser"] === true || (Array.isArray(b["images"]) && b["images"].length > 0)))) return json(400, { error: "bad request" });
+    // A restricted turn only runs on a runner that really switches its tools off; otherwise it is refused before any stream starts.
+    const restricted = b["restricted"] === true;
+    if (restricted && opts.runner.restricted !== true) return json(400, { error: "restricted turns are not supported by this runner" });
     const images = turnImages(b["images"]);
     if (images === "bad") return json(400, { error: "bad request" });
     const ac = new AbortController();
@@ -275,7 +278,7 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
     if (active >= maxTurns && queue.length >= maxQueued) return json(429, { error: "busy" });
     // D61: the answer starts at once and a ping line goes out every PING_MS until it ends, also while the turn waits for a
     // slot, so the server's idle limit only ever ends a stream that has really stopped.
-    res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Orcie-Restricted": "1" });
+    res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...(restricted ? { "X-Orcie-Restricted": "1" } : {}) });
     const ping = setInterval(() => { if (!res.writableEnded) res.write(PING_LINE); }, opts.pingMs ?? PING_MS);
     res.on("close", () => clearInterval(ping));
     if (active >= maxTurns) {

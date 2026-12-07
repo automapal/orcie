@@ -64,3 +64,35 @@ describe("capabilities, asked before any prompt is sent", () => {
     expect(await ask(withDecide(none, toolAllowed))).toEqual({ status: 200, body: { restricted: false } });
   });
 });
+
+describe("the X-Orcie-Restricted header (C3, QA): only a restricted turn on a restricted runner carries it", () => {
+  const TOKEN = "t".repeat(24);
+  const turn = async (runnerRestricted: boolean, body: Record<string, unknown>) => {
+    async function* lines() { yield { type: "session" as const, id: "s1" }; yield { type: "text" as const, text: "ok" }; }
+    const runner = Object.assign(lines as unknown as ReturnType<typeof withDecide>, { restricted: runnerRestricted, decide: toolAllowed });
+    const srv = createAgentService({ token: TOKEN, runner });
+    srv.listen(0, "127.0.0.1"); await once(srv, "listening");
+    try {
+      const port = (srv.address() as { port: number }).port;
+      const r = await fetch(`http://127.0.0.1:${port}/turn`, { method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ prompt: "hi", model: "sonnet", ...body }) });
+      const text = await r.text();
+      return { status: r.status, header: r.headers.get("x-orcie-restricted"), text };
+    } finally { srv.close(); }
+  };
+  it("a normal turn has no header, even on a runner that supports restricted turns", async () => {
+    const r = await turn(true, {});
+    expect(r.status).toBe(200);
+    expect(r.header).toBeNull();
+  });
+  it("a restricted turn on a restricted runner carries it", async () => {
+    const r = await turn(true, { restricted: true });
+    expect(r.status).toBe(200);
+    expect(r.header).toBe("1");
+  });
+  it("a restricted turn on a runner that can't switch tools off is a 400 with no stream", async () => {
+    const r = await turn(false, { restricted: true });
+    expect(r.status).toBe(400);
+    expect(r.header).toBeNull();
+    expect(r.text).not.toContain("session");
+  });
+});
