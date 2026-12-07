@@ -239,21 +239,20 @@ export const MCP_SERVER_PATH = "/app/dist/mcp.js";
 
 /** Every built-in tool the CLI has, for a restricted turn's deny list (belt and braces beside `--tools ""`). */
 export const RESTRICTED_DENIED: readonly string[] = ["Bash", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep", "LS", "Task", "TodoWrite", "ToolSearch", "WebFetch", "WebSearch", "KillShell", "BashOutput", "ExitPlanMode", BROWSER_SERVER];
-export const RESTRICTED_TOOL = "mcp__orcie__still_working";
 
 /**
- * A restricted turn (C3 peer turns, D81 guest turns): the CLI starts with no built-in tools at all, one MCP server that offers
- * only `still_working`, no browser, never a resumed session, and no settings from the container. Built from nothing else, so
- * a restricted turn can't pick up a tool a normal turn gets.
+ * A restricted turn (C3 peer turns, D81 guest turns): the CLI starts with no built-in tools at all and no MCP server at all,
+ * so the `tools` list in its init line is empty and a turn that shows anything else is refused (see `restricted-gate.ts`).
+ * No browser, never a resumed session, no settings from the container. Built from nothing else, so a restricted turn can't
+ * pick up a tool a normal turn gets. `--strict-mcp-config` with an empty server list makes the CLI ignore every other MCP config.
  */
 export function restrictedClaudeArgs(input: RunInput): string[] {
   if (!validModel(input.model)) throw new Error("invalid model");
   if (input.sessionId !== undefined) throw new Error("a restricted turn is never resumed");
-  const servers = input.tools ? { orcie: { command: NODE_BIN, args: [MCP_SERVER_PATH], env: { ORCIE_TOOL_URL: input.tools.url, ORCIE_TURN_TOKEN: input.tools.token, ORCIE_TOOL_ONLY: "still_working" } } } : {};
   return ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--tools", "", "--strict-mcp-config",
-    "--allowedTools", RESTRICTED_TOOL, "--disallowedTools", RESTRICTED_DENIED.join(","), "--model", input.model,
+    "--disallowedTools", RESTRICTED_DENIED.join(","), "--model", input.model,
     ...(input.system !== undefined ? (validSystem(input.system) ? ["--append-system-prompt", input.system] : (() => { throw new Error("invalid system text"); })()) : []),
-    "--mcp-config", JSON.stringify({ mcpServers: servers })];
+    "--mcp-config", JSON.stringify({ mcpServers: {} })];
 }
 
 export function claudeArgs(input: RunInput): string[] {
