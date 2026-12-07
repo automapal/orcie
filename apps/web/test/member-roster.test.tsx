@@ -46,10 +46,10 @@ describe("the roster in a member's room header", () => {
   });
 });
 
-function api(room: Record<string, unknown>) {
+function api(room: Record<string, unknown>, agentList: unknown[] = []) {
   return {
     session: vi.fn(async () => ({ personId: "m", displayName: "Mia", role: "member", status: "approved", canSend: true, secondFactorPassed: true, csrfToken: "t" })),
-    conversations: vi.fn(async () => [room]), messages: vi.fn(async () => []), agents: vi.fn(async () => []), people: vi.fn(async () => []),
+    conversations: vi.fn(async () => [room]), messages: vi.fn(async () => []), agents: vi.fn(async () => agentList), people: vi.fn(async () => []),
     authMethods: vi.fn(async () => ({ google: false })), peers: vi.fn(async () => []), providers: vi.fn(async () => []), version: vi.fn(async () => ({ version: "dev" })),
     csrfToken: () => "t",
   } as unknown as Api;
@@ -82,5 +82,25 @@ describe("a member's room page uses the roster", () => {
     expect(screen.getByText("A and B answer you")).toBeInTheDocument();
     rerender(<ChatHeader conversation={{ ...base } as never} members={[]} working={false} roster={{ people, agents: [a("A"), a("B"), a("C")] }} />);
     expect(screen.getByText("3 agents answer you")).toBeInTheDocument();
+  });
+});
+
+describe("D88: a member never gets the owner's mode switch (App, not just the header)", () => {
+  const agent = { id: "a1", name: "open1", status: "idle", kind: "internal", model: "m", profile: { role: "x" } };
+  it("with a roster, no switch", async () => {
+    mount(api({ ...base, memberIds: ["a1"], people, agents: [{ name: "open1", mode: "listens" as const, id: "a1" }] }, [agent]));
+    fireEvent.click(await screen.findByTestId("member-stack"));
+    expect(screen.queryByTestId("agent-mode-toggle")).toBeNull();
+  });
+  it("with an older server (no roster, the plain member list), still no switch", async () => {
+    mount(api({ ...base, memberIds: ["a1"] }, [agent]));
+    fireEvent.click(await screen.findByTestId("member-stack"));
+    expect(screen.getAllByTestId("member-row").length).toBeGreaterThan(0);
+    expect(screen.queryByTestId("agent-mode-toggle")).toBeNull();
+  });
+  it("the owner does get the switch in the same page", async () => {
+    mount(api({ ...base, memberIds: ["a1"] }, [agent]), true);
+    fireEvent.click(await screen.findByTestId("member-stack"));
+    expect(screen.getAllByTestId("agent-mode-toggle").length).toBeGreaterThan(0);
   });
 });
