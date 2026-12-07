@@ -50,9 +50,10 @@ describe("the router's restricted turn", () => {
       expect(x.images).toBe(0);
       expect(x.prompt.startsWith(RESTRICTED_NOTE)).toBe(true);
       expect(x.prompt).not.toContain("PINEAPPLE-NOTE");
-      // Lead: the agent's own profile is shared on purpose (the share screen says so); the owner's org text never is.
-      for (const m of ["DESC-MARKER", "INSTR-MARKER", "SKILL-MARKER", "MEM-MARKER", "Support lead"]) expect(x.system, m).toContain(m);
-      for (const m of ["TEAM-MARKER", "RESP-MARKER"]) expect(x.system, m).not.toContain(m);
+      // Lead and QA: role, description, instructions and skills are shared on purpose (the share screen says so). Starting memory,
+      // team and responsibilities never are, and neither is the org text. RESTRICTED_NOTE rides in the prompt (checked above).
+      for (const m of ["DESC-MARKER", "INSTR-MARKER", "SKILL-MARKER", "Support lead"]) expect(x.system, m).toContain(m);
+      for (const m of ["MEM-MARKER", "TEAM-MARKER", "RESP-MARKER"]) expect(x.system, m).not.toContain(m);
     }
     expect(t[2].prompt).not.toContain("first"); // the earlier message is not carried over
     // The restricted turns saved no session: the next ordinary turn resumes the ordinary one.
