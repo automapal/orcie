@@ -1,5 +1,5 @@
 import { openSqliteAudit } from "./adapters/sqlite-audit.js";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { claudeProviderKeys, createClaudeProvider } from "./adapters/claude-provider.js";
@@ -13,6 +13,7 @@ import { createProviderRegistry } from "./domain/provider-registry.js";
 import { startServer, type ProviderKeys } from "./adapters/http/server.js";
 import { HIRE_CAPS } from "./domain/hiring.js";
 import { openColimaVm } from "./adapters/colima-vm.js";
+import { acquireDataDirLock, DataDirLockedError, type DataDirLock } from "./adapters/data-dir-lock.js";
 
 const env = process.env;
 // A packaged release (RELEASE at the package root, written by scripts/package-release.sh) never runs with a test switch: test
@@ -26,6 +27,14 @@ if (testSwitches.length > 0 && existsSync(join(releaseRoot, "RELEASE"))) {
 }
 const dataDir = resolve(env["ORCIE_DATA_DIR"] ?? ".data/local");
 const workspaceId = env["ORCIE_WORKSPACE"] ?? "default";
+// One server per data directory, taken before any database opens (D87).
+mkdirSync(dataDir, { recursive: true });
+let dataLock: DataDirLock;
+try { dataLock = acquireDataDirLock(dataDir); } catch (e) {
+  if (e instanceof DataDirLockedError) { console.error(`orcie: not starting: ${e.message}`); process.exit(1); }
+  throw e;
+}
+process.on("exit", () => dataLock.release());
 
 // ORCIE_AGENT_IMAGE turns on real agents: one container per agent on the Docker CLI, the Claude provider with the
 // owner's subscription token. Without it the server keeps the fake provider (no Docker, no token), as CI does.

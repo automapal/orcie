@@ -138,6 +138,9 @@ async function buildImages(d: Deps, hadCodex: boolean): Promise<{ agent: boolean
 }
 const settingsFile = (d: Deps) => join(d.dataDir, "settings.json");
 const pidFile = (d: Deps) => join(d.dataDir, "server.pid");
+const lockHolder = (d: Deps): number | undefined => {
+  try { const n = Number(readFileSync(join(d.dataDir, "server.lock"), "utf8").trim()); return Number.isInteger(n) && n > 0 ? n : undefined; } catch { return undefined; }
+};
 export const logFile = (d: Deps) => join(d.dataDir, "server.log");
 /** Written by `down`, removed by `up`: the watchdog (`orcie watch`) does not start a server the owner stopped. */
 export const stoppedMark = (d: Deps) => join(d.dataDir, "stopped");
@@ -320,6 +323,9 @@ export async function up(d: Deps): Promise<number> {
     // The server reports these in /api/status and refuses to start an agent from an image labelled with another build.
     ...(d.buildId ? { ORCIE_BUILD: d.buildId, ORCIE_VERSION: d.buildId.split("+")[0]! } : {}),
   };
+  // A live server already holds this data directory: say so and leave its pid file alone (D87).
+  const holder = lockHolder(d);
+  if (holder !== undefined && d.alive(holder)) { d.log(`Another Orcie server (pid ${holder}) is already using ${d.dataDir}. Run "orcie down" first.`); return 1; }
   const pid = d.spawnServer(env);
   writeFileSync(pidFile(d), `${pid}\n`, { mode: 0o600 });
   for (let i = 0; i < 100; i++) {

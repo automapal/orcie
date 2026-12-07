@@ -227,6 +227,21 @@ describe("up, down, status", () => {
     await setup(w.deps, {}); expect(readSettings(w.deps)!.mode).toBe("fake");
     await setup(w.deps, { fake: false }); expect(readSettings(w.deps)!.mode).toBe("docker");
   });
+  it("up refuses when a live server holds the data directory, and leaves its pid file alone (D87)", async () => {
+    const w = world(); await setup(w.deps, { fake: true }); await down(w.deps);
+    writeFileSync(join(dataDir, "server.pid"), "4242\n"); writeFileSync(join(dataDir, "server.lock"), "4242\n"); w.alive.add(4242);
+    w.spawned.length = 0;
+    expect(await up(w.deps)).toBe(1);
+    expect(w.logs.at(-1)).toMatch(/pid 4242.*already using/);
+    expect(w.spawned).toHaveLength(0);
+    expect(readFileSync(join(dataDir, "server.pid"), "utf8").trim()).toBe("4242");
+  });
+  it("up starts when the lock belongs to a dead server (D87)", async () => {
+    const w = world(); await setup(w.deps, { fake: true }); await down(w.deps);
+    writeFileSync(join(dataDir, "server.lock"), "4242\n"); // 4242 is not alive
+    w.spawned.length = 0;
+    expect(await up(w.deps)).toBe(0); expect(w.spawned).toHaveLength(1);
+  });
   it("up reports a server that dies on start, with the log path", async () => {
     const w = world(); await setup(w.deps, { fake: true }); await down(w.deps);
     w.deps = { ...w.deps, spawnServer: () => 4999, get: async () => undefined };
