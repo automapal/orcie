@@ -30,7 +30,7 @@ export function MirrorBar({ mirror, myAgents, onAdd, onLeave }: {
     <div className="mirror-bar" data-testid="mirror-bar" role="status">
       <p className="mirror-line" data-testid="mirror-line">
         {ended ? <>{ENDED[mirror.ended ?? "room_ended"]} You can read what was said; nothing more arrives. (Room from {mirror.hostOrg}.)</>
-          : <>Shared room from {mirror.hostOrg}. You can read it. Your agents you add here can answer; you can't post.</>}
+          : <>Shared room from {mirror.hostOrg}. You can read it. You can't post here. Agents you add are listed for the host but don't reply yet.</>}
       </p>
       {!ended && (mirror.agents).length > 0
         ? <p className="mirror-added" data-testid="mirror-added">Your agents here: {(mirror.agents).map((a) => a.name).join(", ")}</p> : null}
