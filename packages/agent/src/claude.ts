@@ -289,7 +289,14 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
     if (emptyDir) child.on("close", () => { try { rmSync(emptyDir, { recursive: true, force: true }); } catch { /* best effort */ } });
     let stderr = "";
     child.stderr.on("data", (d: Buffer) => { stderr = (stderr + d.toString()).slice(-2000); });
-    const exited = new Promise<number>((res) => child.on("close", (c) => res(c ?? 1)));
+    // The program may not start at all (missing binary): that is an "error" event and no "close", so it ends the turn here
+    // instead of crashing the process or hanging; the stdin write then fails too, which is ignored.
+    let spawnError: string | undefined;
+    child.stdin.on("error", () => {});
+    const exited = new Promise<number>((res) => {
+      child.on("close", (c) => res(c ?? 1));
+      child.on("error", (e) => { spawnError = e.message; res(127); child.stdout.destroy(); });
+    });
     let buf = "";
     let failed = false;
     try {
@@ -304,10 +311,13 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
       }
       if (buf.trim()) for (const l of parseClaudeLine(buf)) { if (l.type === "error") failed = true; yield l; }
       const code = await exited;
-      if (code !== 0 && !failed && !signal.aborted) yield { type: "error", message: `claude exited with code ${code}${stderr ? `: ${stderr.trim().split("\n").pop()}` : ""}` };
+      if (spawnError !== undefined && !signal.aborted) yield { type: "error", message: `claude could not be started: ${spawnError}` };
+      else if (code !== 0 && !failed && !signal.aborted) yield { type: "error", message: `claude exited with code ${code}${stderr ? `: ${stderr.trim().split("\n").pop()}` : ""}` };
     } finally {
       signal.removeEventListener("abort", kill);
       kill();
+      // However the turn ended (done, failed, never started, aborted), the restricted turn's folder goes too.
+      if (emptyDir) { try { rmSync(emptyDir, { recursive: true, force: true }); } catch { /* best effort */ } }
     }
   }, toolAllowed, { restricted: true });
 }
