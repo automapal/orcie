@@ -96,8 +96,9 @@ with who ran it and the commit. Server-test steps cite a test by hash with
 QA's run and never count as an owner-run `pass`.
 
 1. Invite: invite a Gmail address with one room ticked.
-   Pass: the room part of the form has no agents list. The separate
-   "Agents they can DM" list may be present.
+   Pass: the form has no agents list at all (invite form, access requests
+   and Edit access), and the person's scope line reads like "#General,
+   #Design · can post", with no agent count.
 2. Default: the invitee posts "hi (PM check)" in that room.
    Pass: every agent in it answers within 2 minutes.
 3. Listens only (screen): the owner sets one agent to "listens only" in the
@@ -176,7 +177,6 @@ QA's run and never count as an owner-run `pass`.
    names no rooms. Server half (cited): the list is empty when nobody gains
    anything, and members never see it.
 
-Held until the owner answers: the "Agents they can DM" list.
 
 Guest-access section, once D88 ships: steps 2, 3 and 5 lose their agent
 halves; the empty-room note ("Agents in #X won't answer them unless you tick
