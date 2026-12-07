@@ -38,7 +38,7 @@ describe("D88: the owner's per-room agent mode", () => {
     expect(screen.getByText("Ann answers you")).toBeInTheDocument();
     const rows = screen.getAllByTestId("roster-agent");
     expect(rows[1]).toHaveAttribute("data-mode", "listens");
-    expect(rows[1]).toHaveAttribute("title", "Listens only: reads this room, never replies here");
+    expect(rows[1]).toHaveAttribute("title", "Listens only: reads this room; replies only when the owner @mentions it");
     expect(document.body.textContent).not.toMatch(/doesn't answer|elsewhere/);
   });
   it("an agent with no mode counts as answering (an older server)", () => {

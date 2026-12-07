@@ -14,7 +14,7 @@ export interface HeaderAgent { readonly name: string; readonly status: AgentStat
 export type AgentMode = "answers" | "listens";
 /** D88: an agent answers everyone in its room unless the owner set it to listen only. A missing mode means answers. */
 const answers = (x: { mode?: AgentMode }) => x.mode !== "listens";
-export const LISTENS_HINT = "Listens only: reads this room, never replies here";
+export const LISTENS_HINT = "Listens only: reads this room; replies only when the owner @mentions it";
 function answerLine(agents: readonly { name: string; mode?: AgentMode }[]): string {
   const a = agents.filter(answers).map((x) => x.name);
   if (a.length === 0) return "No agent here answers you";
