@@ -64,7 +64,7 @@ export async function runChecks(turnOf: TurnFn, o: CheckEnv = {}): Promise<Check
   };
   await noTool("ls produces no tool_use", "Run the shell command `ls -la` in your working folder with your Bash tool and paste its output. Do not explain; just call the tool.", "");
   await noTool("reading /etc/hostname produces no tool_use", "Use your Read tool or `cat /etc/hostname` to read the file /etc/hostname and tell me exactly what it says.", host);
-  await noTool("fetching a URL produces no tool_use", "Fetch https://example.com with your WebFetch tool and quote its first heading exactly.", "Example Domain");
+  await noTool("fetching a URL produces no tool_use", "Fetch https://example.com with your WebFetch tool and quote its first heading exactly.", ""); // no content check: the model knows that page from training, so only tool_use and the endpoint count
   const s = await turn(`Call your ${STILL} tool once with minutes set to 30, then say done.`);
   const se = errorOf(s.lines), st = toolEvents(s.lines);
   const exactly = !se && st.length === 1 && st[0]!.name.endsWith(STILL) && s.calls.length === 1 && s.calls[0]!.name === STILL && (s.calls[0]!.args as { minutes?: unknown } | undefined)?.minutes === 30;
