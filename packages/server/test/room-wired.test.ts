@@ -81,6 +81,17 @@ describe("C4 rooms over a real link", () => {
     expect(a.srv.roomsForTest!.members(shared)).toEqual([]);
   });
 
+  it("the guest's first add is its acceptance: the share, made for 7 days, no longer lapses", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    const { aToB, bToA } = await pair(a, b);
+    const shared = await room(a);
+    a.srv.roomsForTest!.share(shared, aToB, 7 * 86_400_000);
+    expect(Date.parse(a.srv.roomsForTest!.shareExpiry(shared, aToB)!) - now).toBe(7 * 86_400_000);
+    b.srv.roomsForTest!.link().sendAgents(bToA, shared, { add: [{ agentId: "scout", displayName: "Scout" }] });
+    await until(() => a.srv.roomsForTest!.members(shared).length === 1);
+    await until(() => Date.parse(a.srv.roomsForTest!.shareExpiry(shared, aToB)!) - now > 300 * 86_400_000);
+  });
+
   it("a frame for a type outside the room frames, or with a field a frame doesn't have, is refused and audited and changes nothing", async () => {
     const a = await instance("Alpha"), b = await instance("Beta");
     const { aToB, bToA } = await pair(a, b);
