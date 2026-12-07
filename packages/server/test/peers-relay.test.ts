@@ -12,6 +12,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createRelay, rawKey, TrafficCap, type Lookup, type Relay } from "@orcie/relay";
 import { decodePairingCode, fromBase64Url, peerDialText, peerPairText, toBase64Url, PEER_RELAY_PATH } from "@orcie/contract";
 import { loadPeerIdentity } from "../src/adapters/peer-identity.js";
+import { acceptAddressFrame } from "../src/adapters/peer-link.js";
+import { peerAddressText } from "@orcie/contract";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
 import { base32Decode, codeAt } from "../src/domain/totp.js";
@@ -25,7 +27,7 @@ afterEach(async () => {
 });
 const until = async (f: () => Promise<boolean> | boolean, ms = 10_000) => { const t = Date.now(); while (!(await f())) { if (Date.now() - t > ms) throw new Error("timed out"); await new Promise((r) => setTimeout(r, 25)); } };
 
-async function startRelay() {
+async function startRelay(recheckMs = 100) {
   const lookups = { get: async (name: string): Promise<Lookup> => {
     for (const n of nodes) {
       const r = n.srv.testCloudNames?.lookup(name);
@@ -34,7 +36,7 @@ async function startRelay() {
     }
     return { kind: "unknown" };
   }, forget: () => undefined, cached: () => true, allowNew: () => true };
-  relay = createRelay({ tunnelHost: "relay.orcie.automapal.com", lookups, cap: new TrafficCap({ file: join(mkdtempSync(join(tmpdir(), "d80-cap-")), "cap.json"), readIface: () => undefined }), domain: DOMAIN, log: () => undefined, recheckMs: 100 });
+  relay = createRelay({ tunnelHost: "relay.orcie.automapal.com", lookups, cap: new TrafficCap({ file: join(mkdtempSync(join(tmpdir(), "d80-cap-")), "cap.json"), readIface: () => undefined }), domain: DOMAIN, log: () => undefined, recheckMs });
   relayPort = await new Promise<number>((r) => (relay!.server as Server).listen(0, "127.0.0.1", () => r((relay!.server.address() as { port: number }).port)));
 }
 /** A server registered with its cloud, its owner past two-step, its name claimed and the tunnel up. */
@@ -198,8 +200,11 @@ describe("D80: two Orcies pair and talk through the relay", () => {
     expect(onB.find((p) => p.id === ab.onAcceptor)?.connected).toBe(false);
     // Bravo's header is signed for Alpha's instance id, so Charlie's gate refuses it before any 101: no inner TLS, no frame.
     // And were a gate to let it through, the inner TLS pin (Alpha's key) is the second check: the next test drives that.
-    const onC = ((await (await api(c, "GET", "/api/peers")).json()) as { peers: { connected: boolean }[] }).peers;
-    expect(onC.every((p) => !p.connected)).toBe(true);
+    // Charlie knows only its own pairing with Bravo (which may well reconnect); nothing for Alpha's pairing reached it.
+    const onC = ((await (await api(c, "GET", "/api/peers")).json()) as { peers: { instanceId: string }[] }).peers;
+    expect(onC.map((p) => p.instanceId)).toEqual([loadPeerIdentity(b.dir).instanceId]);
+    const ca = openSqliteAudit(c.dir, "default"); const cr = ca.recent(300); ca.close();
+    expect(cr.filter((e) => e.kind === "peer.paired").length).toBe(1);
   }, 40_000);
 
   it("the key pin behind the relay: a stream that reaches an Orcie with another key gets no frame and no session", async () => {
@@ -217,6 +222,40 @@ describe("D80: two Orcies pair and talk through the relay", () => {
     const a2 = openSqliteAudit(b.dir, "default"); const r = a2.recent(300); a2.close();
     expect(r.some((e) => e.kind === "peer.refused" && /relay:charlie presented a key other than the pinned one/.test(e.detail ?? ""))).toBe(true);
   }, 40_000);
+
+  it("a rename: the live peer gets the signed new address over the old tunnel, stores it and redials the new name", async () => {
+    // The relay's real recheck (60 s): the old tunnel lives until the instance closes it after telling its peers. (With a
+    // 100 ms recheck the relay drops it the moment the cloud approves, before any frame can go out.)
+    await startRelay(60_000);
+    const a = await node("alpha"), b = await node("bravo");
+    const ab = await pair(a, b);
+    expect((await api(a, "POST", "/api/cloud/name", { name: "alpha-two" })).status).toBe(200);
+    const addr = async () => ((await (await api(b, "GET", "/api/peers")).json()) as { peers: { id: string; address: string }[] }).peers.find((p) => p.id === ab.onAcceptor)?.address;
+    await until(async () => (await addr()) === "relay:alpha-two");
+    await until(() => relay!.tunnels().includes("alpha-two"));
+    await b.srv.peersForTest!.dropSessions();
+    // Each try starts clean (dropSessions also clears the redial backoff): the new tunnel may still be settling on Alpha's side.
+    await until(async () => { await b.srv.peersForTest!.dropSessions(); await b.srv.peersForTest!.reconnectNow(); await new Promise((r) => setTimeout(r, 300));
+      return ((await (await api(b, "GET", "/api/peers")).json()) as { peers: { id: string; connected: boolean }[] }).peers.find((p) => p.id === ab.onAcceptor)?.connected === true; }, 15_000);
+    await until(async () => ((await (await api(b, "GET", "/api/peers")).json()) as { peers: { id: string; connected: boolean }[] }).peers.find((p) => p.id === ab.onAcceptor)?.connected === true);
+    const a2 = openSqliteAudit(b.dir, "default"); const r = a2.recent(300); a2.close();
+    expect(r.map((e) => e.kind)).toContain("peer.address_changed");
+  }, 40_000);
+
+  it("an address message is taken only when signed by the pinned key, for a cloud address, on a cloud pairing, in time", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "d80-addr-")), other = mkdtempSync(join(tmpdir(), "d80-addr2-"));
+    try {
+      const id = loadPeerIdentity(dir), stranger = loadPeerIdentity(other);
+      const at = Date.now(), address = "relay:new-name";
+      const sigBy = (k: string, a = address, t = at) => toBase64Url(sign(null, Buffer.from(peerAddressText(a, t)), k));
+      expect(acceptAddressFrame(id.publicKey, "relay:old-name", { address, at, sig: sigBy(id.keyPem) }, at)).toBe(address);
+      expect(acceptAddressFrame(id.publicKey, "relay:old-name", { address, at, sig: sigBy(stranger.keyPem) }, at)).toBeUndefined(); // not the pinned key
+      expect(acceptAddressFrame(id.publicKey, "relay:old-name", { address, at, sig: sigBy(id.keyPem, "relay:other-name") }, at)).toBeUndefined(); // signed another address
+      expect(acceptAddressFrame(id.publicKey, "relay:old-name", { address: "10.0.0.5:7792", at, sig: sigBy(id.keyPem, "10.0.0.5:7792") }, at)).toBeUndefined(); // not a cloud address
+      expect(acceptAddressFrame(id.publicKey, "10.0.0.4:7792", { address, at, sig: sigBy(id.keyPem) }, at)).toBeUndefined(); // a direct pairing stays direct
+      expect(acceptAddressFrame(id.publicKey, "relay:old-name", { address, at, sig: sigBy(id.keyPem) }, at + 6 * 60_000)).toBeUndefined(); // too old
+    } finally { rmSync(dir, { recursive: true, force: true }); rmSync(other, { recursive: true, force: true }); }
+  });
 
   it("five wrong first-contact secrets for one code, from anywhere, end the code; a right one after that is refused", async () => {
     await startRelay();

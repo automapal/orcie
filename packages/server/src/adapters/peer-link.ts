@@ -9,7 +9,7 @@ import type { Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import {
   PEER_EXPORTER_LABEL, PEER_LIMITS, PEER_RELAY_NONCE_KEEP_MS, PEER_RELAY_PAIR_FAILS, PEER_RELAY_SKEW_MS, PEER_RELAY_UPGRADE, decodePairingCode,
-  encodePairingCode, fromBase64Url, isLoopbackHost, pairingFingerprint, parsePeerAddress, parsePeerRelayAuth, parseRelayAddress, peerDialText, peerPairText,
+  encodePairingCode, fromBase64Url, isLoopbackHost, pairingFingerprint, parsePeerAddress, parsePeerRelayAuth, parseRelayAddress, peerAddressText, peerDialText, peerPairText,
   toBase64Url,
   type PairingCodeCreated, type PeerFrame, type PeerView,
 } from "@orcie/contract";
@@ -58,6 +58,23 @@ interface Conn {
   onFrame: (f: PeerFrame) => void;
 }
 
+/**
+ * D80 point 4: an `address` frame from a peer whose key is `pinned`. The new address is taken only if it is a valid
+ * "relay:<name>", the pairing already goes through the relay, the signature over peerAddressText(address, at) is the pinned
+ * key's, and `at` is within the frame time window of `nowMs`. Returns the address to store, or undefined (ignored).
+ */
+export function acceptAddressFrame(pinned: Uint8Array, current: string, f: { address?: unknown; at?: unknown; sig?: unknown }, nowMs: number): string | undefined {
+  if (typeof f.address !== "string" || typeof f.at !== "number" || typeof f.sig !== "string") return undefined;
+  if (!parseRelayAddress(f.address) || !parseRelayAddress(current) || f.address === current) return undefined;
+  if (Math.abs(f.at - nowMs) > PEER_LIMITS.clockSkewMs) return undefined;
+  const sig = fromBase64Url(f.sig);
+  if (!sig || sig.length !== 64) return undefined;
+  try {
+    const key = createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), Buffer.from(pinned)]), format: "der", type: "spki" });
+    return verify(null, Buffer.from(peerAddressText(f.address, f.at)), key, Buffer.from(sig)) ? f.address : undefined;
+  } catch { return undefined; }
+}
+
 export interface PeerLink {
   listener(): { host: string; port: number } | null;
   createCode(label: string): Promise<PeerResult<PairingCodeCreated>>;
@@ -76,6 +93,11 @@ export interface PeerLink {
   relayUpgrade(upgrade: unknown, auth: unknown, sock: Duplex, head: Buffer): boolean;
   /** Dials every paired instance that has an address and no open session (the timer does this every 30 s). */
   reconnectNow(): Promise<void>;
+  /**
+   * D80 point 4: this instance's cloud name changed. Tells every live peer the new address, signed with the identity key, and
+   * resolves once the frames are written (at most 2 s), so the caller can then close the old tunnel.
+   */
+  announceAddress(address: string): Promise<void>;
   /** Ends every open session (tests: a redial then has to go through again). */
   dropSessions(): void;
   /** Tests only (test login): the relay gate lets every well-formed header through, to drive the inner key pin. */
@@ -98,6 +120,7 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
   const pairFails = new Map<string, number>(); // D80: wrong first-contact HMACs per code id, from any address
   const relayNext = new Map<string, { at: number; wait: number }>(); // D80: redial backoff for peers behind the relay
   let gateOpenForTest = false;
+  const addressAcks = new Map<Conn, () => void>(); // D80 point 4: sessions told a new address, waiting for their address_ok
 
   const fingerprint = async (p: PeerRow) => {
     let f = fps.get(p.id);
@@ -137,8 +160,9 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
     socket.on("error", () => undefined);
     return c;
   }
-  const firstFrame = (c: Conn, ms: number = PEER_LIMITS.handshakeMs) => new Promise<PeerFrame | undefined>((resolve) => {
-    const t = setTimeout(() => { resolve(undefined); c.socket.destroy(); }, ms);
+  /** The next frame, or undefined after `ms`; on that timeout the connection is closed unless `keepOnTimeout`. */
+  const firstFrame = (c: Conn, ms: number = PEER_LIMITS.handshakeMs, keepOnTimeout = false) => new Promise<PeerFrame | undefined>((resolve) => {
+    const t = setTimeout(() => { resolve(undefined); if (!keepOnTimeout) c.socket.destroy(); }, ms);
     c.onFrame = (f) => { clearTimeout(t); resolve(f); };
     c.socket.once("close", () => { clearTimeout(t); resolve(undefined); });
   });
@@ -160,6 +184,14 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
     if (!p || p.state === "cut") { c.socket.destroy(); return; }
     d.store.update(p.id, { lastSeenAt: now().toISOString() });
     if (f.t === "ping") { send(c, { t: "pong" }); return; }
+    if (f.t === "address") {
+      const next = acceptAddressFrame(p.key, p.address, f, now().getTime());
+      if (next) { d.store.update(p.id, { address: next }); relayNext.delete(p.id); audit("peer.address_changed", `pairing ${p.id}: the other instance moved to ${next}`); }
+      else audit("peer.refused", `pairing ${p.id}: an address message that was not signed by the pinned key, or not a cloud address`);
+      send(c, { t: "address_ok" });
+      return;
+    }
+    if (f.t === "address_ok") { addressAcks.get(c)?.(); addressAcks.delete(c); return; }
     if (f.t === "pong") return;
     if (f.t === "cut") {
       d.store.update(p.id, { state: "cut" });
@@ -406,7 +438,9 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
     if (!c) return;
     const cur = d.store.peer(p.id);
     if (!cur || cur.state === "cut") { c.socket.destroy(); return; }
-    const first = firstFrame(c, 1500);
+    // Silence here means accepted: a paired instance with nothing to say yet (a pairing neither side has confirmed) must keep
+    // the session. (Before, the timeout closed it, so such a pairing could never reconnect.)
+    const first = firstFrame(c, 1500, true);
     send(c, { t: "hello", instanceId: d.identity.instanceId });
     const f = await first; // either nothing yet (accepted; frames follow) or a refusal
     if (f?.t === "refused") {
@@ -546,6 +580,22 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
       await Promise.all(d.store.peers().filter((p) => p.state !== "cut" && p.address && !sessions.has(p.id)).map((p) => reconnect(p)));
     },
     openGateForTest() { gateOpenForTest = true; },
+    async announceAddress(address) {
+      if (!parseRelayAddress(address)) return;
+      const at = now().getTime();
+      const sig = toBase64Url(sign(null, Buffer.from(peerAddressText(address, at)), d.identity.keyPem));
+      await Promise.race([
+        // Each peer answers address_ok once it has the frame; only then is the old tunnel safe to close.
+        Promise.all([...sessions.values()].map((c) => new Promise<void>((ok) => {
+          if (c.socket.destroyed) return ok();
+          addressAcks.set(c, ok);
+          c.socket.once("close", () => { addressAcks.delete(c); ok(); });
+          send(c, { t: "address", address, at, sig });
+        }))),
+        new Promise<void>((ok) => setTimeout(ok, 2000).unref()),
+      ]);
+      audit("peer.address_announced", `${sessions.size} paired instance(s) told the new address ${address}`);
+    },
     dropSessions() { for (const c of sessions.values()) c.socket.destroy(); sessions.clear(); relayNext.clear(); },
     async stop() {
       stopped = true;

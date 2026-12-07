@@ -159,6 +159,7 @@ export function parseRelayAddress(a: string): string | undefined {
 }
 export const isPeerAddress = (a: string): boolean => parsePeerAddress(a) !== undefined || parseRelayAddress(a) !== undefined;
 export const peerPairText = (codeId: string, ts: number, nonce: string, target: string) => `orcie-peer-pair|${codeId}|${ts}|${nonce}|${target}`;
+export const peerAddressText = (address: string, at: number) => `orcie-peer-address|${address}|${at}`;
 export const peerDialText = (ts: number, nonce: string, target: string) => `orcie-peer-dial|${ts}|${nonce}|${target}`;
 
 export type PeerRelayAuth =
@@ -249,5 +250,10 @@ export type PeerFrame =
   /** The sender's owner confirmed; `fingerprint` is what the sender computed. A different one keeps the pairing from activating. */
   | { readonly t: "confirm"; readonly seq: number; readonly ts: number; readonly fingerprint: string }
   | { readonly t: "cut"; readonly seq: number; readonly ts: number }
+  /** D80: the sender's cloud name changed; sent to live peers before its old tunnel closes. `sig` is the sender's Ed25519
+   * signature (base64url) over peerAddressText(address, at); the receiver checks it against the pinned key. */
+  | { readonly t: "address"; readonly seq: number; readonly ts: number; readonly address: string; readonly at: number; readonly sig: string }
+  /** The answer to `address` (whether or not it was taken), so the sender knows the frame arrived before its tunnel closes. */
+  | { readonly t: "address_ok"; readonly seq: number; readonly ts: number }
   | { readonly t: "ping"; readonly seq: number; readonly ts: number }
   | { readonly t: "pong"; readonly seq: number; readonly ts: number };

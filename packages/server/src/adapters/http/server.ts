@@ -3162,6 +3162,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           audit.record({ kind: "cloud.name_active", detail: changed ? `${st.active ?? ""} -> ${r.name}` : r.name }, clock.now());
           // QA: renaming ends every session on this instance, the owner's own included.
           if (changed) { const keys = sessions.deleteAll(); cutStreams(keys); audit.record({ kind: "cloud.name_changed", detail: `${keys.length} sign-ins ended` }, clock.now()); }
+          // D80 point 4: live peers hear the new address over the old tunnel, before it closes.
+          if (changed) await peers?.announceAddress(`relay:${r.name}`).catch(() => undefined);
           c1Reset();
           void c1Connect();
           return;
