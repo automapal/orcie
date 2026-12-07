@@ -31,6 +31,13 @@ done
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'orcie install: %s\n' "$*" >&2; exit 1; }
+# DIR and BIN are written into the launcher below: refuse anything a shell would read differently (QA).
+for v in "$DIR" "$BIN"; do
+  case "$v" in *'"'*|*'$'*|*'`'*|*'\'*) die "the folder '$v' has a character the launcher can't hold safely (\" \$ \` or a backslash); pick another with --dir." ;; esac
+  case "$v" in *"
+"*) die "a folder name can't contain a line break." ;; esac
+  case "$v" in /*) ;; *) die "the folder '$v' must be an absolute path." ;; esac
+done
 have() { command -v "$1" >/dev/null 2>&1; }
 # Questions need a terminal; piped into sh, read from /dev/tty. With no terminal and no --yes, the answer is no.
 ask() {
@@ -98,7 +105,7 @@ elif [ "$plat" = linux ] && [ -r /etc/os-release ] && grep -qiE '^(ID|ID_LIKE)=.
   sudo=""; [ "$(id -u)" -eq 0 ] || { have sudo && sudo="sudo"; }
   cmd="$sudo apt-get update && $sudo apt-get install -y docker.io && $sudo systemctl enable --now docker && $sudo usermod -aG docker $(id -un)"
   if [ -n "${ORCIE_SKIP_DOCKER:-}" ]; then say "Docker: skipped (ORCIE_SKIP_DOCKER)."
-  elif ask "Docker isn't running. Install the distro's docker.io now? This runs: $cmd"; then
+  elif ask "Docker isn't running. Install the distro's docker.io now, and add $(id -un) to the docker group (members of the docker group can act as root)? This runs: $cmd"; then
     sh -c "$cmd" || die "installing Docker failed; run the command above yourself, then this script again."
     say "Docker installed. Log out and back in (or run 'newgrp docker') so your user can use it."
   else say "Docker: not installed. Orcie needs it to run agents; install Docker, then run 'orcie setup'."; fi
