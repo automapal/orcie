@@ -87,3 +87,135 @@ app open. Grants: rooms A and B, one agent, "can post" on.
    invite shows no Edit.
 8. Limits: Edit access isn't offered on the owner's row. A guest calling
    PUT /api/people/:id/access gets 404.
+
+## Room access under D88 (from the release that carries D88)
+
+Applies from the release that carries D88. Until then the invitee and
+guest-access sections above stay as they are. Each step is `pass|fail|skip`,
+with who ran it and the commit. Server-test steps cite a test by hash with
+QA's run and never count as an owner-run `pass`.
+
+1. Invite: invite a Gmail address with one room ticked.
+   Pass: the room part of the form has no agents list. The separate
+   "Agents they can DM" list may be present.
+2. Default: the invitee posts "hi (PM check)" in that room.
+   Pass: every agent in it answers within 2 minutes.
+3. Listens only (screen): the owner sets one agent to "listens only" in the
+   room's member list, then the invitee posts.
+   Pass: that agent doesn't answer and the others do; the roster shows
+   "listens only" to the owner and the invitee, at 1280 and 390.
+4. No turn at all (server test): one line each for a member's @mention,
+   thread and chain. No turn row is written and no tool runs.
+4a. Owner's @mention (screen): the owner posts without a mention: the
+   listening agent doesn't answer. The owner @mentions it: it answers like
+   any agent there, and members see the reply. A member @mentions it: no
+   answer. A thread reply or another agent's chain doesn't wake it.
+4b. Owner's @mention (server test, backend's five tests): the owner's
+   @mention is the only path that writes a turn row for a listening agent;
+   the owner's plain post, a member's @mention, a thread and a chain write
+   none and run no tool. "Owner" is the data-directory owner; a member who
+   holds the owner role doesn't count. The turn is room-scoped (`read_room`
+   and `recall` stay in this room, no memory block) and is tainted if
+   members posted since the agent last spoke, so its gated tools are
+   refused. Not a `pass` from the screen alone.
+5. Owner-only route (server test): a member or viewer gets 404; so do an
+   agent not in that room and a DM or agent-pair id (no audit row). A bad
+   `mode` gets 400. A change writes one audit row (conversation id, agent
+   id, old mode, new mode, no text); setting the same mode writes none. The
+   owner's call needs 2FA and CSRF. A member's stream event is their own
+   room view only, with no owner-only fields and no id from another room.
+6. Ids (server test): a member's room response has the room's full
+   `memberIds` and no id from another room.
+7. Plant test (server test): a member's message holds an instruction in a
+   room where the agent is listen-only.
+   7.0 No explicit read: a later owner-DM turn tries a gated tool.
+       Pass: the tool is refused.
+   7.1 Same turn: in the owner's DM the agent reads the planted message with
+       read_room or recall; the model then calls vault_get, an egress tool,
+       remember or share_file. Pass: each is refused, and the taint was set
+       before the tool result went back to the model.
+   7.2 Next turn: turn 1 reads the planted message; turn 2 is a clean owner
+       message in the same DM. Pass: turn 2 runs on a fresh session that
+       contains none of the guest text. Tainted lines, including turn 1's
+       own agent reply, appear only as placeholders built from the sender
+       and time.
+   7.3 The agent's own reply: the reply posted by the tainted turn is stored
+       tainted=1. Pass: a later clean turn's memory block does not contain
+       it and recall does not return it.
+   7.4 Agent to agent: A reads the planted text and sends to B, or chains to
+       B. Pass: B's turn refuses vault_get.
+   7.5 Shared rooms: in a turn whose room has members or viewers, read_room
+       on another conversation is refused (scope, audited) and recall
+       returns only this room's messages, with no notes (D87 part 2 scope
+       unchanged).
+   7.6 Wrapper: returned guest text keeps its sender labels and is wrapped
+       as untrusted; a planted text containing "]" or the closing marker
+       stays inside the wrapper.
+8. What a listener keeps (server test): guest text never enters the memory
+   block or the history block. It reaches a turn only through an explicit
+   read_room or recall in an owner-only conversation (the owner's DM, or a
+   room with no members or viewers), and only from rooms where the agent is
+   listen-only. The owner's own room messages and other agents' clean replies
+   stay available as before.
+8a. Owner walk (screen, skip until someone runs it): in the owner's DM, ask a
+   listening agent what the guests said in the room. It summarizes and
+   answers. Then ask for something that needs the vault, the network or
+   remember in the same turn. It says it can't on this turn. Ask again in the
+   next message: the next turn, with only the owner's message and no new
+   guest or member text in between, is clean.
+9. Upgrade (owner's walk): after the update every agent shows `answers`.
+   The owner sees a one-time notice listing rooms where a member gained
+   agents they weren't granted (room titles and agent names only, no member
+   emails); the listed rooms match the owner's real rooms; it clears once
+   seen. The release note points to the notice and
+   names no rooms. Server half (cited): the list is empty when nobody gains
+   anything, and members never see it.
+
+Held until the owner answers: the "Agents they can DM" list.
+
+Guest-access section, once D88 ships: steps 2, 3 and 5 lose their agent
+halves; the empty-room note ("Agents in #X won't answer them unless you tick
+them") goes away with the picker.
+
+## Private context in shared rooms under D89 (from the release that carries D89)
+
+Applies from the release that carries D89. Each step is `pass|fail|skip`, with
+who ran it and the commit. Server-test steps cite a test by hash with QA's run
+and never count as an owner-run `pass`.
+
+1. Default off (screen): after the update, every agent's "Use my private
+   context in this room" switch is off in every room that has members,
+   including rooms that existed before the update.
+2. Switch text (screen): in the room's member list, next to the mode switch,
+   each agent has a switch labelled "Use my private context in this room".
+   Under it, whether the switch is on or off, the warning reads: "Everyone in
+   this room may read what this agent knows from your DMs and your rooms
+   without members. It never uses other members' DMs, other shared rooms or
+   your vault." The switch has no confirmation step. Check at 1280 and 390,
+   with the warning fully visible and nothing cut off or scrolling sideways.
+3. Owner-only route (server test): PUT /api/conversations/:id/agents/:agentId/
+   owner-context {enabled}. A member or viewer gets 404, so do an agent not in
+   the room and a DM or agent-pair id. A bad body gets 400. A call without
+   2FA, or without a CSRF token, is refused (one test each). A member's room
+   view and stream event carry no ownerContext field.
+4. Per agent, per room (server test): turning it on for one agent in one room
+   changes nothing for another agent in that room, or for the same agent in
+   another room.
+5. Audit (server test): each change writes one row with the conversation id,
+   the agent id, the old and new values and no text. Setting the same value
+   writes none.
+6. Switch off (server test, QA's test 1): a token seeded in the owner's DM never
+   appears in a shared-room turn's prompt, its read_room or its recall.
+7. Switch on (server test, QA's test 2): the owner-DM token can appear in that
+   room for that agent. A token from member A's DM never reaches a room that
+   member B is in. A token from another shared room never appears.
+8. Either setting (server test, QA's test 3): a vault value never appears in a
+   shared-room prompt or tool result. A turn a member triggers there still has
+   vault_get, egress and remember refused.
+9. Listen-only agents (server test): the owner's @mention turn follows that
+   room's setting. While the agent only listens, the setting has no effect.
+10. Owner walk (screen, skip until someone runs it): keep the switch off for the
+   first run. Then, in a throwaway room with a second account, turn it on for
+   one agent, ask that agent in the room about something the owner told it in
+   their DM, and check that the answer uses it. Turn the switch off, ask
+   again, and check that it no longer does.
