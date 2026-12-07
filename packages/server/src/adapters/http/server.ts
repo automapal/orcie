@@ -1830,6 +1830,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (staticPublic) return send(res, 409, { error: "this Orcie has a fixed public address", code: "public_fixed" });
           if (!cloud?.instanceId()) return send(res, 409, { error: "connect to the cloud first", code: "not_registered" });
           if (cloudStore.nameState().active === name) return send(res, 409, { error: "that is already this Orcie's name", code: "same_name" });
+          // The same name already on its way for this Orcie (e.g. claimed right after Connect while the page still showed the
+          // picker): the claim in flight, not a second one. Only this instance's own pending claim; the cloud is not asked.
+          const pend = cloudStore.nameState().pending;
+          if (pend && pend.name === name && pend.until > clock.now().getTime()) return send(res, 200, { approveUrl: pend.approveUrl });
           const r = await c1ClaimName(name);
           if (!r.ok) return send(res, r.code === "cloud_unreachable" ? 502 : r.code === "name_taken" || r.code === "name_held" ? 409 : 400, { error: NAME_TEXT[r.code] ?? "the cloud refused the name", code: r.code });
           return send(res, 200, { approveUrl: r.approveUrl });

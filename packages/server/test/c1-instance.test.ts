@@ -379,6 +379,21 @@ describe("Connect with a name (the name is typed once)", () => {
     expect((await cloudState(o.cookie))["nameState"]).toBe("refused");
   });
 
+  it("claiming the name that is already on its way answers with that claim; the cloud isn't asked twice", async () => {
+    await boot();
+    srv!.testCloudNames!.hold(true); // the owner hasn't approved the name yet
+    const o = await owner(false);
+    expect((await connect(o, { name: "ann" })).status).toBe(200);
+    await until(async () => (await cloudState(o.cookie))["nameState"] === "pending");
+    const first = (await cloudState(o.cookie))["nameApproveUrl"];
+    const again = await claim(o, "ann");
+    expect([again.status, await again.json()]).toEqual([200, { approveUrl: first }]);
+    expect(audit().filter((l) => l.startsWith("cloud.name_claimed"))).toEqual(["cloud.name_claimed ann"]);
+    // another name is a new claim, as before
+    expect((await claim(o, "bea")).status).toBe(200);
+    expect(audit().filter((l) => l.startsWith("cloud.name_claimed"))).toHaveLength(2);
+  });
+
   it("no name registers as before, and claims nothing", async () => {
     await boot();
     const o = await owner(false);
