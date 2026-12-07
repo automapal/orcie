@@ -4,7 +4,8 @@
 // this page only asks for the right thing.
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
-import type { AccessRequest, ApproveBody } from "./contract";
+import type { AccessRequest } from "./contract";
+import { GrantsPicker, useGrants } from "./GrantsPicker";
 import { ago, until } from "./relativeTime";
 
 export function accessErrorText(e: unknown): string {
@@ -16,8 +17,6 @@ export function accessErrorText(e: unknown): string {
   }
   return "That didn't work. Try again.";
 }
-
-type Choice = "viewer" | "member";
 
 export function AccessRequests({ api, rooms, agents, changes, onCount, onSignedOut }: {
   api: Api;
@@ -65,13 +64,10 @@ function AccessCard({ r, api, rooms, agents, reload, onSignedOut }: {
   reload: () => Promise<void>; onSignedOut: () => void;
 }) {
   const [mode, setMode] = useState<"idle" | "approve" | "deny">("idle");
-  const [choice, setChoice] = useState<Choice>("viewer");
-  const [pickedRooms, setPickedRooms] = useState<ReadonlySet<string>>(new Set());
-  const [pickedAgents, setPickedAgents] = useState<ReadonlySet<string>>(new Set());
+  const grants = useGrants();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
 
-  const toggle = (set: ReadonlySet<string>, id: string): ReadonlySet<string> => { const n = new Set(set); if (n.has(id)) n.delete(id); else n.add(id); return n; };
   async function run(f: () => Promise<unknown>) {
     setBusy(true); setError(undefined);
     try { await f(); await reload(); }
@@ -79,10 +75,8 @@ function AccessCard({ r, api, rooms, agents, reload, onSignedOut }: {
     finally { setBusy(false); }
   }
   function approve() {
-    const grants: ApproveBody = { role: choice, ...(choice === "member" ? { canSend: true } : {}), rooms: [...pickedRooms], agents: [...pickedAgents] };
-    void run(() => api.approveAccess(r.id, grants));
+    void run(() => api.approveAccess(r.id, grants.body()));
   }
-  const nothing = pickedRooms.size === 0 && pickedAgents.size === 0;
   return (
     <li className="req-card" data-testid="access-card" data-id={r.id}>
       <div className="req-head">
@@ -92,24 +86,7 @@ function AccessCard({ r, api, rooms, agents, reload, onSignedOut }: {
       <p className="req-body">Signed in with Google and is waiting. They see nothing until you approve.</p>
       {mode === "approve" ? (
         <div className="access-picker" data-testid="access-picker">
-          <fieldset>
-            <legend>What they can do</legend>
-            <label><input type="radio" name={`role-${r.id}`} data-testid="access-role-viewer" checked={choice === "viewer"} onChange={() => setChoice("viewer")} /> Read only</label>
-            <label><input type="radio" name={`role-${r.id}`} data-testid="access-role-member" checked={choice === "member"} onChange={() => setChoice("member")} /> Read and send messages</label>
-          </fieldset>
-          <fieldset>
-            <legend>Rooms they can see</legend>
-            {rooms.length === 0 ? <p className="admin-sub">No rooms yet.</p> : rooms.map((c) => (
-              <label key={c.id}><input type="checkbox" data-testid="access-room" checked={pickedRooms.has(c.id)} onChange={() => setPickedRooms((s) => toggle(s, c.id))} /> {c.title}</label>
-            ))}
-          </fieldset>
-          <fieldset>
-            <legend>Agents they can talk to</legend>
-            {agents.length === 0 ? <p className="admin-sub">No agents yet.</p> : agents.map((a) => (
-              <label key={a.id}><input type="checkbox" data-testid="access-agent" checked={pickedAgents.has(a.id)} onChange={() => setPickedAgents((s) => toggle(s, a.id))} /> {a.name}</label>
-            ))}
-          </fieldset>
-          {nothing ? <p className="req-meta" data-testid="access-nothing">Nothing is ticked, so they can sign in but see nothing.</p> : null}
+          <GrantsPicker name={r.id} rooms={rooms} agents={agents} state={grants.state} onChange={grants.set} />
           <div className="req-options">
             <button type="button" className="primary" data-testid="access-approve-confirm" disabled={busy} onClick={approve}>Approve</button>
             <button type="button" data-testid="access-cancel" disabled={busy} onClick={() => setMode("idle")}>Cancel</button>

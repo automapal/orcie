@@ -12,7 +12,7 @@ import { checkName, NAME_DOMAIN } from "./contract";
 import {
   AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView, type TaskView, TASK_LIMITS,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
-  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
+  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type Invite, type InviteCreate, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
 import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
 import { normalizePauseEvent } from "./pause-state";
@@ -513,6 +513,22 @@ export class Api {
   /** D78: the owner lets a member whose two-step deadline passed set it up on the public address again. Grants stay as they are. */
   async reopenEnrolment(personId: string): Promise<void> {
     await this.call<unknown>("POST", `/api/people/${Api.id(personId)}/reopen-enrolment`, {});
+  }
+  /** D78: invites (owner, two-step). Rows with a bad id, email, status or time are dropped. */
+  async invites(): Promise<readonly Invite[]> {
+    const r = await this.call<{ invites?: unknown }>("GET", "/api/invites");
+    const statuses = ["open", "used", "expired"];
+    return (Array.isArray(r?.invites) ? r.invites : []).filter((i): i is Invite => {
+      const v = i as Invite;
+      return typeof v === "object" && v !== null && isValidId(v.id) && typeof v.email === "string" && v.email.length > 0 && v.email.length <= 320
+        && statuses.includes(v.status) && typeof v.createdAt === "string" && typeof v.expiresAt === "string";
+    });
+  }
+  async createInvite(body: InviteCreate): Promise<Invite> {
+    return this.call<Invite>("POST", "/api/invites", body);
+  }
+  async deleteInvite(id: string): Promise<void> {
+    await this.call<unknown>("DELETE", `/api/invites/${Api.id(id)}`);
   }
   /** D78: people waiting to be let in (owner, two-step). Items with a malformed id, name or time are dropped. */
   async accessRequests(): Promise<AccessRequestsBody> {

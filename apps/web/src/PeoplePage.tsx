@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import type { PersonView, SessionView } from "./contract";
 import { ago, until } from "./relativeTime";
+import { Invites } from "./Invites";
 
 /** What the owner sees of a member's own two-step (D78). Only for people who can sign in. */
 export function twoFactorWord(p: PersonView): string | undefined {
@@ -15,6 +16,7 @@ const STATE_WORD: Readonly<Record<PersonView["state"], string>> = { pending: "Wa
 function refusalText(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "owner_record") return "The owner's own account can't be changed here.";
+    if (e.code === "not_expired") return "Already sorted, nothing to reopen.";
     if (e.code === "not_found" || e.status === 404) return "That person or sign-in no longer exists.";
     if (e.status === 403) return "You are not allowed to do that.";
   }
@@ -22,7 +24,7 @@ function refusalText(e: unknown): string {
 }
 
 /** Owner only (spec 04 section 1): approve or turn off people, and see and end sign-ins. */
-export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds }: { api: Api; onSignedOut: () => void; onBack?: (() => void) | undefined; onOpenNeeds?: (() => void) | undefined }) {
+export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agents }: { api: Api; onSignedOut: () => void; onBack?: (() => void) | undefined; onOpenNeeds?: (() => void) | undefined; rooms?: readonly { id: string; title: string }[]; agents?: readonly { id: string; name: string }[] }) {
   const [people, setPeople] = useState<readonly PersonView[] | undefined>(undefined);
   const [sessions, setSessions] = useState<readonly SessionView[]>([]);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -38,7 +40,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds }: { api: Api
   async function act(key: string, f: () => Promise<unknown>) {
     setBusy(key); setError(undefined); setConfirming(undefined);
     try { await f(); await load(); }
-    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else setError(refusalText(e)); }
+    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else { setError(refusalText(e)); if (e instanceof ApiError && e.code === "not_expired") await load(); } }
     finally { setBusy(undefined); }
   }
   const nameOf = (id: string) => people?.find((p) => p.id === id)?.displayName ?? "Someone";
@@ -102,6 +104,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds }: { api: Api
               </li>
             ))}
           </ul>
+          <Invites api={api} rooms={rooms ?? []} agents={agents ?? []} onSignedOut={onSignedOut} />
         </>
       )}
     </section>

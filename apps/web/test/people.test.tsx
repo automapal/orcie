@@ -329,3 +329,17 @@ describe("PeoplePage expired two-step (D78)", () => {
     expect(screen.queryByTestId("person-reopen")).toBeNull();
   });
 });
+
+describe("PeoplePage reopen refused as not expired", () => {
+  it("says it is already sorted and reloads the list", async () => {
+    const { ApiError } = await import("../src/api");
+    const peopleFn = vi.fn(async () => [person("owner", { role: "owner", email: "" }), person("eve", { enrolExpired: true, twoFactor: false } as never)]);
+    const api = { people: peopleFn, sessions: vi.fn(async () => []), reopenEnrolment: vi.fn(async () => { throw new ApiError(409, "not_expired"); }) } as unknown as Api;
+    render(<PeoplePage api={api} onSignedOut={() => undefined} />);
+    const row = (await screen.findAllByTestId("person-row"))[1]!;
+    fireEvent.click(within(row).getByTestId("person-reopen"));
+    fireEvent.click(within(row).getByTestId("person-reopen-confirm"));
+    expect(await screen.findByTestId("people-error")).toHaveTextContent("Already sorted, nothing to reopen.");
+    await waitFor(() => expect(peopleFn).toHaveBeenCalledTimes(2));
+  });
+});
