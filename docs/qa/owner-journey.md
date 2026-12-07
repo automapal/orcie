@@ -110,6 +110,10 @@ QA's run and never count as an owner-run `pass`.
    replies only when the owner @mentions it". The owner's switch in the
    member list reads "Listen only" / "Let it answer" and is not shown to
    members. Check at 1280 and 390.
+3a. Remote agents (from the release that carries C4): a remote member's row in
+   the host's member list has no "Listen only" / "Let it answer" switch.
+   Server half: the mode route answers 404 for a remote member (D88 test).
+   The screen check is `skip` until two real instances run D88 and C4.
 4. No turn at all (server test): one line each for a member's @mention,
    thread and chain. No turn row is written and no tool runs.
 4a. Owner's @mention (screen): the owner posts without a mention: the
@@ -242,3 +246,7 @@ commits are on the pair; then each is `pass|fail` from what was seen on screen. 
    audit entry.
 5. **Pairing cut, from either side:** the guest's mirrors read "ended: pairing cut" without waiting
    for a frame. A later frame from that peer is refused (test 11).
+6. **A frame can't change the other side's agent** (server test 8): a frame type outside the seven
+   `room.*` types, and a known type with extra fields that try to change the receiver's agents,
+   settings, mode, tools or vault grants, are each refused and audited. Mutation: loosening the parse
+   fails it. Never an owner-run `pass`.
