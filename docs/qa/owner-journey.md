@@ -102,8 +102,12 @@ QA's run and never count as an owner-run `pass`.
    Pass: every agent in it answers within 2 minutes.
 3. Listens only (screen): the owner sets one agent to "listens only" in the
    room's member list, then the invitee posts.
-   Pass: that agent doesn't answer and the others do; the roster shows
-   "listens only" to the owner and the invitee, at 1280 and 390.
+   Pass: that agent doesn't answer and the others do. Exact strings, the
+   same for owner and invitee: the roster tag reads "listens only", and its
+   tooltip (tag and roster row) reads "Listens only: reads this room;
+   replies only when the owner @mentions it". The owner's switch in the
+   member list reads "Listen only" / "Let it answer" and is not shown to
+   members. Check at 1280 and 390.
 4. No turn at all (server test): one line each for a member's @mention,
    thread and chain. No turn row is written and no tool runs.
 4a. Owner's @mention (screen): the owner posts without a mention: the
