@@ -4,8 +4,10 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { M1_ROUTES } from "@orcie/contract";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { createFakeIdp, type IdentityProvider } from "../src/adapters/google-idp.js";
+import { openSqliteTwoFactor } from "../src/adapters/sqlite-twofa.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { base32Decode, codeAt } from "../src/domain/totp.js";
 
@@ -152,5 +154,29 @@ describe("members sign in with Google alone (D83)", () => {
     expect(owner.cookie).toBeTruthy();
     const r = await pub("GET", "/api/conversations", [["Cookie", owner.cookie]]);
     expect(r.status).not.toBe(200);
+  });
+
+  it("start-up deletes the two-step rows an earlier version kept for members and leaves the owner's", async () => {
+    const m = openSqliteTwoFactor(dir, "default:member:p_old"), o = openSqliteTwoFactor(dir, "default");
+    m.setPending("enc-m", "fp"); m.confirm(5, ["h1", "h2"]);
+    o.setPending("enc-o", "fp"); o.confirm(7, ["o1"]);
+    m.close(); o.close();
+    await start();
+    const m2 = openSqliteTwoFactor(dir, "default:member:p_old"), o2 = openSqliteTwoFactor(dir, "default");
+    expect([m2.get().enrolled, m2.unusedRecovery()]).toEqual([false, []]);
+    expect([o2.get().enrolled, o2.unusedRecovery()]).toEqual([true, ["o1"]]);
+    m2.close(); o2.close();
+  });
+
+  it("every owner and local route in the contract looks missing to a Google-only member on the public address", async () => {
+    const { session } = await world();
+    const a = await session();
+    const routes = M1_ROUTES.filter((r) => r.access === "owner" || r.access === "local");
+    expect(routes.length).toBeGreaterThan(40);
+    for (const r of routes) {
+      const path = r.pattern.replace(/:[A-Za-z]+/g, "x");
+      const res = await pub(r.method, path, mutate(a), r.method === "GET" ? undefined : "{}");
+      expect([r.method, r.pattern, res.status]).toEqual([r.method, r.pattern, 404]);
+    }
   });
 });
