@@ -6,7 +6,11 @@
 // flow's nonce and a verified email.
 import { createHash, createPublicKey, verify, type KeyObject } from "node:crypto";
 
-export interface GoogleIdentity { readonly sub: string; readonly email: string; readonly name: string }
+export interface GoogleIdentity {
+  readonly sub: string; readonly email: string; readonly name: string;
+  /** D84: Google's ID token exactly as Google issued it (already checked here), for an instance that checks it itself. */
+  readonly idToken?: string;
+}
 
 export interface GoogleClient {
   authorizeUrl(p: { state: string; nonce: string; codeChallenge: string; redirectUri: string }): string;
@@ -91,7 +95,8 @@ export function createGoogleClient(o: { clientId: string; clientSecret: () => st
         if (r.status !== 200) { await r.body?.cancel().catch(() => undefined); return undefined; }
         const j = (await r.json()) as { id_token?: unknown };
         if (typeof j.id_token !== "string") return undefined;
-        return checkIdToken(j.id_token, { keys: await keysFor(j.id_token), clientId: o.clientId, nonce: p.nonce, nowS: p.nowS });
+        const who = checkIdToken(j.id_token, { keys: await keysFor(j.id_token), clientId: o.clientId, nonce: p.nonce, nowS: p.nowS });
+        return who ? { ...who, idToken: j.id_token } : undefined;
       } catch { return undefined; }
     },
   };
