@@ -10,6 +10,15 @@ import type { AgentStatus, ConversationView } from "./contract";
 export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string; readonly profile?: { readonly role: string }; readonly web?: boolean }
 
 // Conversation header (design §3): title, then a status line that says what the agents are doing.
+/** The one thing a member needs from the subtitle: who answers them. */
+function answerLine(agents: readonly { name: string; answersYou: boolean }[]): string {
+  const a = agents.filter((x) => x.answersYou).map((x) => x.name);
+  if (a.length === 0) return "No agent here answers you";
+  if (a.length === 1) return `${a[0]} answers you`;
+  if (a.length === 2) return `${a[0]} and ${a[1]} answer you`;
+  return `${a.length} agents answer you`;
+}
+
 export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onEditMemberProfile, roomControls, agentMenu, onOpenSettings, browserButton, isOwner = false, roster, providerOff, pairNames }: {
   conversation: ConversationView; agent?: HeaderAgent | undefined; working: boolean; workingNames?: readonly string[];
   /** Only the owner sees why a browser is off (it describes the host's set-up, and only the owner can act on it); members see the Browser tag. */
@@ -50,7 +59,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   if (isRoom || !agent) {
     const n = members?.length ?? 0;
     line = working && workingNames.length > 0 ? `${workingNames.join(", ")} working` : working ? "Working…"
-      : isRoom && roster ? (roster.agents.some((a) => a.answersYou) ? `${rosterCount} ${rosterCount === 1 ? "member" : "members"}` : "No agent in this room for you")
+      : isRoom && roster ? (answerLine(roster.agents))
       : isRoom ? (n === 0 ? (isOwner ? "No agents yet" : "No agent in this room for you") : `${n} ${n === 1 ? "member" : "members"}`)
       : isPair && pair.length >= 2 ? `Private chat between ${pair.slice(0, -1).join(", ")} and ${pair[pair.length - 1]}` : "";
     dot = working ? "working" : "idle";
@@ -98,8 +107,10 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
       </div>
       {isRoom && roster && rosterCount > 0 ? (
         <details className="members" data-testid="member-menu">
-          <summary className="member-stack" data-testid="member-stack" aria-label={`${rosterCount} members`}>
-            <span className="member-count">{rosterCount} {rosterCount === 1 ? "member" : "members"}</span>
+          <summary className="member-stack roster-btn" data-testid="member-stack" aria-label={`${rosterCount} in this room`}>
+            <svg className="roster-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="9" cy="8" r="3.2" /><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6" /><circle cx="17" cy="9" r="2.4" /><path d="M17 14.2c2.4 0 4 1.8 4 4.3" /></svg>
+            <span className="roster-n">{rosterCount}</span>
+            <span className="member-count"> in this room</span>
           </summary>
           <ul className="member-list" data-testid="roster">
             {roster.people.map((p, i) => (
