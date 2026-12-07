@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openSqliteStore } from "../src/adapters/sqlite-store.js";
 import { openSqliteMemory } from "../src/adapters/sqlite-memory.js";
-import { buildMemoryBlock, flatten, line, MEANWHILE_MAX, neutralize, QUOTED_DATA_HEADER } from "../src/domain/memory-block.js";
+import { buildMemoryBlock, flatten, line, MEANWHILE_MAX, neutralize, QUOTED_DATA_HEADER, rankRelated, terms } from "../src/domain/memory-block.js";
 import { createToolHandlers } from "../src/domain/agent-tools.js";
 import type { MemoryStore, Store } from "../src/ports.js";
 
@@ -129,14 +129,50 @@ describe("memory block", () => {
     mem.remember(ada.id, "now prefers coffee", clock.now());
     expect(b(false)).toContain("prefers coffee");
   });
-  it("recalls a fact told in the DM inside the room (L1 done-when)", () => {
+  it("recalls a fact told in the DM inside the room even when it is older than the digest (L1 done-when)", () => {
     const { ada, room } = setup();
     say(ada.dmId, "my sister's name is Marguerite");
-    say(ada.dmId, "unrelated chatter about weather", "agent", "Ada");
+    for (let i = 0; i < 30; i++) say(ada.dmId, `unrelated chatter about weather number ${i}`, "agent", "Ada");
     const block = buildMemoryBlock(mem, { agentId: ada.id, conversationId: room.id, prompt: "what is my sister called? name?", sessionIsNew: true });
     expect(block).toContain("Possibly related");
     expect(block).toContain("Marguerite");
-    expect(block).not.toContain("weather");
+    expect(block.split("Meanwhile")[0]).toContain("Marguerite"); // listed under "Possibly related", before the digest
+  });
+  it("a new conversation, with no cursor, starts with the newest messages of the agent's others (legacy Meanwhile with no cursor)", () => {
+    const { ada, room } = setup();
+    for (let i = 0; i < 30; i++) say(ada.dmId, `earlier thing ${i}`);
+    for (const sessionIsNew of [true, false]) {
+      const block = buildMemoryBlock(mem, { agentId: ada.id, conversationId: room.id, prompt: "zzz", sessionIsNew });
+      expect(block).toContain("Meanwhile");
+      expect(block).toContain("earlier thing 29");
+      expect(block).not.toContain("earlier thing 4\n");
+      expect(block).toContain("5 earlier message(s) omitted");
+    }
+  });
+  it("a session that is new gets the digest even if the conversation has a cursor; a resumed one only what is newer", () => {
+    const { ada, room } = setup();
+    say(ada.dmId, "old dm fact");
+    mem.touch(ada.id, room.id, clock.now());
+    say(ada.dmId, "fresh dm fact");
+    const resumed = buildMemoryBlock(mem, { agentId: ada.id, conversationId: room.id, prompt: "zzz", sessionIsNew: false });
+    expect(resumed).toContain("fresh dm fact"); expect(resumed).not.toContain("old dm fact");
+    const fresh = buildMemoryBlock(mem, { agentId: ada.id, conversationId: room.id, prompt: "zzz", sessionIsNew: true });
+    expect(fresh).toContain("fresh dm fact"); expect(fresh).toContain("old dm fact");
+  });
+  it("automatic recall reaches facts older than the newest 400 messages", () => {
+    const { ada, room } = setup();
+    say(ada.dmId, "the warehouse alarm code is pineapple");
+    for (let i = 0; i < 450; i++) say(ada.dmId, `filler line ${i} about nothing`);
+    const block = buildMemoryBlock(mem, { agentId: ada.id, conversationId: room.id, prompt: "what was the warehouse alarm code?", sessionIsNew: true });
+    expect(block).toContain("pineapple");
+  });
+  it("marks the agent's own messages as 'you', shows the time, and clips a line at 400 characters with an ellipsis", () => {
+    const { ada, room } = setup();
+    say(ada.dmId, "I decided to use Postgres", "agent", "Ada");
+    say(ada.dmId, "x".repeat(450));
+    const block = buildMemoryBlock(mem, { agentId: ada.id, conversationId: room.id, prompt: "zzz", sessionIsNew: true });
+    expect(block).toMatch(/12-03 12:\d\d \[Ada\] you: I decided to use Postgres/);
+    expect(block).toContain(`${"x".repeat(400)}…`); expect(block).not.toContain("x".repeat(401));
   });
   it("shows what happened elsewhere since this conversation was last looked at, at most 25", () => {
     const { ada, room } = setup();
@@ -158,5 +194,25 @@ describe("memory block", () => {
   it("is empty for an agent with nothing to remember", () => {
     const { ada } = setup();
     expect(buildMemoryBlock(mem, { agentId: ada.id, conversationId: ada.dmId, prompt: "hello there", sessionIsNew: true })).toBe("");
+  });
+});
+
+describe("relevance ranking (legacy memory.ts)", () => {
+  const m = (text: string, mine = false, n = 0) => ({ conversationId: "c", conversationTitle: "T", seq: n, senderName: "S", text, createdAt: `2026-12-03T12:00:${String(n).padStart(2, "0")}Z`, ...(mine ? { mine } : {}) });
+  it("drops stop words and short words, and matches a plural to its singular", () => {
+    expect([...terms("What is the best of the chocolates, please?")].sort()).toEqual(["best", "chocolate", "chocolates"]);
+    expect(rankRelated([m("i love chocolate")], "the chocolates")[0]?.text).toBe("i love chocolate");
+    expect(rankRelated([m("the what and the")], "the what and the")).toEqual([]);
+  });
+  it("a rare word outranks a common one, however many common words match", () => {
+    const common = Array.from({ length: 20 }, (_, i) => m(`meeting notes about the project plan ${i}`, false, i));
+    const rare = m("godiva dark chocolate is the one", false, 30);
+    const out = rankRelated([rare, ...common].reverse(), "project meeting plan godiva", 3); // newest first
+    expect(out[0]).toBe(rare);
+  });
+  it("the agent's own message beats an equal one, and k limits the result (8 by default)", () => {
+    const a = m("deploy key rotated on friday", false, 1), b = m("deploy key rotated on friday", true, 0);
+    expect(rankRelated([a, b], "deploy key")[0]).toBe(b);
+    expect(rankRelated(Array.from({ length: 20 }, (_, i) => m(`rotated key ${i}`, false, i)).reverse(), "rotated key")).toHaveLength(8);
   });
 });

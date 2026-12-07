@@ -444,6 +444,8 @@ export interface JournalMessage {
   readonly senderName: string;
   readonly text: string;
   readonly createdAt: string;
+  /** `others()` only: the agent itself wrote this message (its own words rank higher in automatic recall). */
+  readonly mine?: boolean;
 }
 
 /** Long-term memory (spec 03.2). The journal is derived from the stored messages, never copied, so it cannot drift. */

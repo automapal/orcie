@@ -153,7 +153,8 @@ beforeEach(() => {
       return {
         session: Promise.resolve(session),
         async *[Symbol.asyncIterator](): AsyncGenerator<TurnEvent> {
-          const r = await script(ctx);
+          // The scripts answer the new messages, as a model would: the memory block (now also shown in a new conversation) is background, so it is not matched on. `calls` keeps the full prompt.
+          const r = await script({ ...ctx, prompt: ctx.prompt.replace(/<memory>[\s\S]*?<\/memory>\n*/, "") });
           if (r instanceof Error) throw r;
           if (typeof r !== "string") for (const [name, args] of r.tools) await input.onToolCall!(name, args).catch(() => {});
           if (typeof r !== "string") for (const name of r.stream ?? []) yield { type: "tool", name, summary: name === "Read" ? "src/\u0000app.ts" : "" };
