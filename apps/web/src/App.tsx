@@ -472,6 +472,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     ? ((selected as { memberIds?: readonly string[] }).memberIds ?? []).map((id) => agentsLive.find((a) => a.id === id)).filter((a): a is NonNullable<typeof a> => !!a)
         .map((a) => ({ id: a.id, name: a.name, role: a.profile?.role ?? "", status: workingHere.includes(a.id) && a.status !== "browsing" ? "working" : a.status }))
     : undefined;
+  // A member's view of a room: the server says who is in it and which agents answer them. Absent from an older server and for the owner.
+  const sel = selected as { people?: readonly { name: string; you?: true }[]; agents?: readonly { name: string; answersYou: boolean }[] } | undefined;
+  const memberRoster = !isOwner && selected?.kind === "room" && (sel?.people || sel?.agents) ? { people: sel?.people ?? [], agents: sel?.agents ?? [] } : undefined;
   const hrDmId = allAgents.find((a) => agentRole(a) === "hr")?.dmId;
   const openAgent = selected?.kind === "owner-dm" ? agentsLive.find((a) => a.dmId === selected.id) : undefined;
   // B3: agents here whose browser is on (the DM's agent, or a room's members), and the panel that opens by itself when one of
@@ -930,7 +933,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         ) : null}
         {(panel === "none" || panel === "hire") && selected ? (
           <>
-            <ChatHeader conversation={selected} agent={openAgent} working={workingNow.length > 0} isOwner={isOwner}
+            <ChatHeader conversation={selected} agent={openAgent} working={workingNow.length > 0} isOwner={isOwner} roster={memberRoster}
               pairNames={selected.kind === "agent-pair" ? (selected as { memberIds?: readonly string[] }).memberIds?.map((id) => allAgents.find((a) => a.id === id)?.name).filter((n): n is string => !!n) : undefined}
               providerOff={isOwner && openAgent && openAgent.kind !== "external" ? providerList.find((p) => p.id === (openAgent.providerId ?? "claude") && !p.signedIn)?.label : undefined}
               workingNames={workingNow.map((id) => agentsLive.find((a) => a.id === id)?.name ?? id)}
@@ -956,7 +959,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}
               newFromSeq={newFromSeq} onLoadOlder={() => loadOlder(selected.id)} onRetry={retryPending} onDiscard={discardPending}
               callsByReply={calls?.id === selected.id ? calls.byReply : undefined}
-              emptyText={selected.kind === "room" ? (roomMembers && roomMembers.length === 0
+              emptyText={selected.kind === "room" ? ((memberRoster ? !memberRoster.agents.some((a) => a.answersYou) : roomMembers && roomMembers.length === 0)
                 ? (!isOwner ? `No agent in #${selected.title} for you yet.` : `No agents in #${selected.title} yet. Use + Add agents at the top to bring some in; then a message that names no agent goes to all of them, and @name asks just one.`)
                 : `This is the start of #${selected.title}. A message that names no agent goes to every agent here; start with @name to ask just one.`) : `This is the start of your direct message with ${openAgent?.name ?? selected.title}. Say hello to get started.`} />
             {panel === "hire" && planHidden && selected.id === hrDmId ? (
