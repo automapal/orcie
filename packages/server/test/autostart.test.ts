@@ -88,7 +88,10 @@ describe("orcie autostart (Linux: a systemd user service, D86)", () => {
   /** Linux deps: systemctl answers per `systemctl`, loginctl per `linger` ("yes" or "no") and whether enable-linger works with/without sudo. */
   function lw(o: { systemctl?: (args: readonly string[]) => number; linger?: "yes" | "no"; lingerSelf?: boolean; lingerSudo?: boolean } = {}) {
     const w = world();
-    const deps: Deps = { ...w.deps, run: async (cmd, args) => {
+    // A Linux data folder has no spaces (~/.local/share/automapal-orcie/...); the unit refuses white space.
+    const ldir = join(root, "linux-data"); mkdirSync(ldir, { recursive: true });
+    writeFileSync(join(ldir, "settings.json"), readFileSync(join(dataDir, "settings.json")));
+    const deps: Deps = { ...w.deps, dataDir: ldir, run: async (cmd, args) => {
       w.ran.push([cmd, ...args].join(" "));
       if (cmd === "systemctl") return { code: o.systemctl?.(args) ?? 0, stdout: "", stderr: "" };
       if (cmd === "loginctl" && args[0] === "show-user") return { code: 0, stdout: `Linger=${o.linger ?? "yes"}\n`, stderr: "" };
@@ -96,21 +99,22 @@ describe("orcie autostart (Linux: a systemd user service, D86)", () => {
       if (cmd === "sudo") return { code: o.lingerSudo ? 0 : 1, stdout: "", stderr: "" };
       return { code: 0, stdout: "", stderr: "" };
     } };
-    const a: AutostartDeps = { platform: "linux", home, uid: 1000, user: "tester", launcher: "/home/tester/.local/bin/orcie", path: "/home/tester/.local/bin:/usr/bin:/bin" };
+    const a: AutostartDeps = { platform: "linux", home, uid: 1000, user: "tester", tty: true, launcher: "/home/tester/.local/bin/orcie", path: "/home/tester/.local/bin:/usr/bin:/bin" };
     return { ...w, deps, a };
   }
   const unitFile = () => join(home, ".config/systemd/user/orcie-abc123.service");
   it("on: a user unit (never root) running orcie watch with this install's settings, Restart=always; data folder 0700, token 0600", async () => {
-    settings(); writeFileSync(join(dataDir, "service-token"), "t"); chmodSync(dataDir, 0o755); chmodSync(join(dataDir, "service-token"), 0o644);
+    settings();
     const w = lw();
+    const ld = w.deps.dataDir; writeFileSync(join(ld, "service-token"), "t"); chmodSync(ld, 0o755); chmodSync(join(ld, "service-token"), 0o644);
     expect(await autostart(w.deps, w.a, ["on"])).toBe(0);
     const u = readFileSync(unitFile(), "utf8");
     expect(u).toContain('ExecStart="/home/tester/.local/bin/orcie" watch');
-    expect(u).toContain(`Environment="ORCIE_DATA_DIR=${dataDir}"`);
+    expect(u).toContain(`Environment="ORCIE_DATA_DIR=${ld}"`);
     expect(u).toContain("Restart=always"); expect(u).toContain("WantedBy=default.target"); expect(u).toContain("UMask=0077");
     expect(u).not.toMatch(/^User=|TOKEN|SECRET/m);
-    expect(statSync(dataDir).mode & 0o777).toBe(0o700);
-    expect(statSync(join(dataDir, "service-token")).mode & 0o777).toBe(0o600);
+    expect(statSync(ld).mode & 0o777).toBe(0o700);
+    expect(statSync(join(ld, "service-token")).mode & 0o777).toBe(0o600);
     expect(w.ran).toEqual(["systemctl --user daemon-reload", "systemctl --user enable --now orcie-abc123.service", "loginctl show-user tester --property=Linger"]);
     expect(w.ran.some((r) => r.startsWith("sudo"))).toBe(false);
     expect(unitNameFor(w.deps)).toBe("orcie-abc123.service");
@@ -126,6 +130,9 @@ describe("orcie autostart (Linux: a systemd user service, D86)", () => {
     const i = viaSudo.out.findIndex((l) => l.includes("Running: sudo loginctl enable-linger tester"));
     expect(i).toBeGreaterThan(-1);
     expect(viaSudo.ran.at(-1)).toBe("sudo loginctl enable-linger tester");
+    const script = lw({ linger: "no", lingerSudo: true });
+    expect(await autostart(script.deps, { ...script.a, tty: false }, ["on"])).toBe(0);
+    expect(script.ran.at(-1)).toBe("sudo -n loginctl enable-linger tester"); // no terminal: never waits at a password prompt
     const no = lw({ linger: "no" });
     expect(await autostart(no.deps, no.a, ["on"])).toBe(0);
     expect(no.out.join("\n")).toContain("Linger is still off");
@@ -134,6 +141,7 @@ describe("orcie autostart (Linux: a systemd user service, D86)", () => {
     settings();
     const w = lw();
     expect(await autostart(w.deps, { ...w.a, launcher: "/home/$USER/orcie" }, ["on"])).toBe(1);
+    expect(await autostart(w.deps, { ...w.a, launcher: "/home/my files/orcie" }, ["on"])).toBe(1); // white space (QA)
     expect(existsSync(unitFile())).toBe(false); expect(w.ran).toEqual([]);
     const r = lw({ systemctl: (args) => (args[1] === "enable" ? 1 : 0) });
     expect(await autostart(r.deps, r.a, ["on"])).toBe(1);
