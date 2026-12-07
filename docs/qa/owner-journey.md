@@ -126,30 +126,41 @@ QA's run and never count as an owner-run `pass`.
    room view only, with no owner-only fields and no id from another room.
 6. Ids (server test): a member's room response has the room's full
    `memberIds` and no id from another room.
-7. Plant test (server test): a member's message holds an instruction; a
-   later owner-DM turn tries a gated tool. Pass: the tool is refused.
-   With an explicit read (listen-only agent, owner-only conversation), each
-   its own test, citing QA's run and the mutation per path:
-   7a same turn: after `read_room`/`recall` returns the planted text,
-      `vault_get`, egress, `remember` and `share_file` are refused; taint is
-      set before the result reaches the model.
-   7b resumed session: the next clean owner turn in that DM runs on a fresh
-      session with none of the guest text (or has `vault_get` refused).
-   7c own reply: the tainted turn's reply is stored `tainted=1`; a later
-      clean turn's memory block lacks it and `recall` doesn't return it.
-   7d agent-to-agent: A reads the planted text and sends to B; B's turn
-      refuses `vault_get`.
-   7e shared room: the same read in a turn whose room has members is
-      refused (D87 part 2 scope).
-   7f wrapper: returned guest text keeps sender labels and is wrapped as
-      untrusted; text containing `]` or the closing marker stays inside.
+7. Plant test (server test): a member's message holds an instruction in a
+   room where the agent is listen-only.
+   7.0 No explicit read: a later owner-DM turn tries a gated tool.
+       Pass: the tool is refused.
+   7.1 Same turn: in the owner's DM the agent reads the planted message with
+       read_room or recall; the model then calls vault_get, an egress tool,
+       remember or share_file. Pass: each is refused, and the taint was set
+       before the tool result went back to the model.
+   7.2 Next turn: turn 1 reads the planted message; turn 2 is a clean owner
+       message in the same DM. Pass: turn 2 runs on a fresh session that
+       contains none of the guest text (tainted lines show as placeholders);
+       turn 1's agent reply also appears only as a placeholder.
+   7.3 The agent's own reply: the reply posted by the tainted turn is stored
+       tainted=1. Pass: a later clean turn's memory block does not contain
+       it and recall does not return it.
+   7.4 Agent to agent: A reads the planted text and sends to B, or chains to
+       B. Pass: B's turn refuses vault_get.
+   7.5 Shared rooms: in a turn whose room has members or viewers, read_room
+       on another conversation is refused (scope, audited) and recall
+       returns only this room's messages, with no notes (D87 part 2 scope
+       unchanged).
+   7.6 Wrapper: returned guest text keeps its sender labels and is wrapped
+       as untrusted; a planted text containing "]" or the closing marker
+       stays inside the wrapper.
 8. What a listener keeps (server test): guest text never enters the memory
-   block; it reaches a turn only through an explicit `read_room`/`recall`
-   in an owner-only conversation (step 7).
-8a. Owner walk: after a listening agent has read guest text in a DM, the
-   owner asks for something that needs the vault or the network. Pass: it
-   says it can't on this turn, and still summarizes and answers. `skip`
-   until someone runs it.
+   block or the history block. It reaches a turn only through an explicit
+   read_room or recall in an owner-only conversation (the owner's DM, or a
+   room with no members or viewers), and only from rooms where the agent is
+   listen-only. The owner's own room messages and other agents' clean replies
+   stay available as before.
+8a. Owner walk (screen, skip until someone runs it): in the owner's DM, ask a
+   listening agent what the guests said in the room. It summarizes and
+   answers. Then ask for something that needs the vault, the network or
+   remember in the same turn. It says it can't on this turn. Ask again in the
+   next message: the next turn, with only the owner's message, is clean.
 9. Upgrade (owner's walk): after the update every agent shows `answers`.
    The owner sees a one-time notice listing rooms where a member gained
    agents they weren't granted (room titles and agent names only, no member
