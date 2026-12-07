@@ -170,12 +170,18 @@ describe("fingerprint check", () => {
 });
 
 describe("pairing section", () => {
-  it("stays hidden while the server answers 501", async () => {
+  it("says pairing isn't available when the server lacks or refuses the routes, instead of hiding (D85)", async () => {
     const api = { peersAvailable: vi.fn(async () => false), peers: vi.fn() } as unknown as Api;
-    const { container } = render(<PairingSection api={api} onSignedOut={vi.fn()} pollMs={0} />);
-    await act(async () => { await Promise.resolve(); });
-    expect(container).toBeEmptyDOMElement();
+    render(<PairingSection api={api} onSignedOut={vi.fn()} pollMs={0} />);
+    expect(await screen.findByTestId("pair-unavailable")).toHaveTextContent("isn't available here");
+    expect(screen.queryByTestId("pair-create")).toBeNull();
     expect(api.peers).not.toHaveBeenCalled();
+  });
+  it("counts 404 (refused on this address) and 501 as unavailable, and 200 as available", async () => {
+    for (const [status, ok] of [[404, false], [501, false], [200, true]] as const) {
+      const api = new Api({ fetch: vi.fn(async () => new Response("{}", { status })) as unknown as typeof fetch });
+      expect(await api.peersAvailable(), String(status)).toBe(ok);
+    }
   });
   it("lists pairings with their state, and cuts only after a second click", async () => {
     const list = [
