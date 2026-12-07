@@ -69,6 +69,12 @@ describe("the router's restricted turn", () => {
     await b.say("hi");
     expect((await b.turns())[0].system).toBe('You are "echo".');
   });
+  it("an agent whose profile is only starting memory gets its name and nothing from the memory", async () => {
+    const b = await boot();
+    expect((await b.patch({ profile: { role: "", description: "", instructions: "", skills: "", startingMemory: "ONLY-MEM-MARKER" } })).status).toBe(200);
+    await b.say("hi");
+    expect((await b.turns())[0].system).toBe('You are "echo".');
+  });
   it("an ordinary conversation is untouched: no flag, and it keeps its own session", async () => {
     const b = await boot(); b.state.on = false;
     await b.say("one"); await b.say("two");
