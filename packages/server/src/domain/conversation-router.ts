@@ -246,6 +246,8 @@ export function createRouter(d: RouterDeps): Router {
     if (!agent || !kind) return;
     if (agent.providerId === EXTERNAL_PROVIDER) return; // external (07.5): its remote client reads the inbox; nothing runs here
     if (!d.delivery.members(conversationId).some((m) => m.id === agentId)) return; // left the room since the wake
+    // D87: the position this turn starts from; at the end the turn claims its batch from exactly here, so one message gets one reply.
+    const startPos = d.delivery.position(agentId, conversationId);
     const unseen = d.delivery.unseen(agentId, conversationId, BATCH);
     if (unseen.length === 0) {
       // Nothing left to handle: an interrupted turn whose batch another turn already answered needs no retry.
@@ -272,13 +274,13 @@ export function createRouter(d: RouterDeps): Router {
     }
     if (tainted) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 0) + 1);
     try {
-      await turnBody(agent, agentId, conversationId, kind, asked, unseen, tainted, ownerClears, retry);
+      await turnBody(agent, agentId, conversationId, kind, asked, unseen, tainted, ownerClears, retry, startPos);
     } finally {
       if (tainted) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
     }
   }
 
-  async function turnBody(agent: AgentRow, agentId: string, conversationId: string, kind: "owner-dm" | "room" | "agent-pair", asked: boolean, unseen: ReturnType<DeliveryStore["unseen"]>, tainted: boolean, freshAfterTaint = false, retry?: TurnRow) {
+  async function turnBody(agent: AgentRow, agentId: string, conversationId: string, kind: "owner-dm" | "room" | "agent-pair", asked: boolean, unseen: ReturnType<DeliveryStore["unseen"]>, tainted: boolean, freshAfterTaint = false, retry?: TurnRow, startPos?: number) {
     const found = await d.providers.resolve(agent.providerId);
     if (!found.ok) { // fail closed: no turn, no other provider; say so once (spec 09.1)
       if (retry) putPending(retry); // still owed a retry once the provider is back
@@ -536,13 +538,21 @@ export function createRouter(d: RouterDeps): Router {
         turnGate.end();
         for (const id of [...openItems]) endItem(id, completed); // stopped or failed: whatever is still open ends, not ok
       }
+      const last = unseen[unseen.length - 1]!.seq;
+      /** D87: claims the batch from where this turn started; false if another turn (or another server) already handled it. */
+      const claimed = () => {
+        if (startPos === undefined || !d.delivery.claim) { d.delivery.advance(agentId, conversationId, last); return true; }
+        if (d.delivery.claim(agentId, conversationId, startPos, last)) return true;
+        d.audit.record({ kind: "turn.duplicate_dropped", agentId, conversationId, detail: `messages ${startPos + 1}-${last} were already handled by another turn; this reply was not posted` }, d.clock.now());
+        return false;
+      };
       if (refusedRestricted) {
-        d.delivery.advance(agentId, conversationId, unseen[unseen.length - 1]!.seq); // handled: the caller answers with its fixed text
+        if (!claimed()) return; // handled: the caller answers with its fixed text
         rt?.refused?.(RESTRICTED_UNSUPPORTED);
         return;
       }
       if (abort.signal.aborted) return; // cancelled: post nothing, keep the messages unseen
-      d.delivery.advance(agentId, conversationId, unseen[unseen.length - 1]!.seq); // only after a successful turn: nothing is lost
+      if (!claimed()) return; // only after a successful turn: nothing is lost; and only once: one message, one reply
       d.memory.touch(agentId, conversationId, d.clock.now()); // "last looked at" moves only with the position, so a failed turn loses no 'meanwhile' lines
       const out = replyToPost(lastBlock(blocks), { asked, usedTools });
       // The turn's tool calls are tied to the reply it posted, so a client can show them under that message (L3).

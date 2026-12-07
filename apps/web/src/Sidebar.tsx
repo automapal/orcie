@@ -271,7 +271,7 @@ const EMPTY: Readonly<Record<string, string>> = {
 
 /** The same for a member: nothing to hire or create, only what the owner has shared. */
 const MEMBER_EMPTY: Readonly<Record<string, string>> = {
-  "section-rooms": "No rooms shared with you yet.",
+  "section-rooms": "No rooms shared with you.",
   "section-direct": "No agents shared with you yet.",
   "section-agent-chats": "",
 };
