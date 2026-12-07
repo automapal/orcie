@@ -78,7 +78,7 @@ export function RoomSharing({ loadPaired, sharedWith, remoteMembers, onShare, on
                   <ul className="share-agents">
                     {agents.map((m) => (
                       <li key={m.agentId} className="share-row" data-testid="share-agent">
-                        <span className="share-name">{m.name} <span className="org-tag">{m.org}</span></span>
+                        <span className="share-name">{m.name}</span>
                         <button type="button" className="link danger" data-testid="share-remove-agent" disabled={busy !== undefined}
                           aria-label={`Remove ${m.name} (${m.org}) from this room`}
                           onClick={() => void run(`agent:${m.peerId}:${m.agentId}`, () => onRemoveAgent(m.peerId, m.agentId))}>{busy === `agent:${m.peerId}:${m.agentId}` ? "Removing…" : "Remove"}</button>
