@@ -47,7 +47,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   if (isRoom || !agent) {
     const n = members?.length ?? 0;
     line = working && workingNames.length > 0 ? `${workingNames.join(", ")} working` : working ? "Working…"
-      : isRoom ? (n === 0 ? "No agents yet" : `${n} ${n === 1 ? "member" : "members"}`)
+      : isRoom ? (n === 0 ? (isOwner ? "No agents yet" : "No agent in this room for you") : `${n} ${n === 1 ? "member" : "members"}`)
       : isPair && pair.length >= 2 ? `Private chat between ${pair.slice(0, -1).join(", ")} and ${pair[pair.length - 1]}` : "";
     dot = working ? "working" : "idle";
     // No dot for an empty room: green would say "all fine" when nobody is there to answer.

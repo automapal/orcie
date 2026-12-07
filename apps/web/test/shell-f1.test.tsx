@@ -151,7 +151,7 @@ describe("Sidebar (Slack-style)", () => {
 
 describe("ChatHeader", () => {
   it("room with no agents: says so, with no green dot (nothing there to answer)", () => {
-    render(<ChatHeader conversation={conv("design", "room", 0, "design")} members={[]} working={false} />);
+    render(<ChatHeader conversation={conv("design", "room", 0, "design")} members={[]} working={false} isOwner />);
     expect(screen.getByTestId("conversation-status")).toHaveTextContent("No agents yet");
     expect(screen.getByTestId("conversation-status").querySelector('[data-testid="status-dot"]')).toBeNull();
   });

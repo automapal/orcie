@@ -212,6 +212,12 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .post-outgoing-state { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
 .post-unsent .post-outgoing-state span { color: #c0392b; }
 .post-outgoing-state button { padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+.post-outgoing-state { flex-wrap: wrap; }
+.post-outgoing-state .pending-reason { flex: 1 1 12em; min-width: 0; }
+.post-outgoing-state button { white-space: nowrap; flex-shrink: 0; }
+.read-only-note { margin: 0; padding: 12px 16px; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--muted) 10%, var(--bg)); color: var(--muted); font-size: 14px; }
+.read-only-note .link { margin-left: 8px; }
+.member-landing { padding: 24px 16px; color: var(--muted); }
 
 .mbox { display: flex; align-items: flex-end; gap: 8px; margin: 0 16px 16px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
 .mbox:focus-within { border-color: var(--accent); }

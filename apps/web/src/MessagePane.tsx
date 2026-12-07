@@ -148,7 +148,7 @@ export function PendingItem({ p, onRetry, onDiscard }: { p: Pending; onRetry?: (
         <div className="post-outgoing-state">
           {failed ? (
             <>
-              <span role="alert" data-testid="pending-reason">{unsentReason(p.error) ? `Not sent. ${unsentReason(p.error)}` : "Not sent."}</span>
+              <span role="alert" className="pending-reason" data-testid="pending-reason">{unsentReason(p.error) ? `Not sent. ${unsentReason(p.error)}` : "Not sent."}</span>
               {onRetry ? <button type="button" data-testid="pending-retry" onClick={() => onRetry(p.clientId)}>Retry</button> : null}
               {onDiscard ? <button type="button" data-testid="pending-delete" onClick={() => onDiscard(p.clientId)}>Delete</button> : null}
             </>
