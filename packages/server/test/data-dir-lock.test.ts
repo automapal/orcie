@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync, existsSync, utimesSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, existsSync, utimesSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -72,5 +72,19 @@ describe("data directory lock: reused pids and takeover races (QA, 2026-12-07)",
     expect(() => acquireDataDirLock(d, { pid: 222, alive, betweenReadAndTakeover: () => { a = acquireDataDirLock(d, { pid: 111, alive }); } })).toThrow(DataDirLockedError);
     expect(a).toBeDefined();
     expect(readFileSync(lockPath(d), "utf8").trim()).toBe("111");
+  });
+});
+
+describe("data directory lock: written whole, then linked into place", () => {
+  it("leaves no temporary files behind", () => {
+    const d = dir();
+    acquireDataDirLock(d, { pid: 111, alive: () => true }).release();
+    expect(readdirSync(d)).toEqual([]);
+  });
+  it("a start that loses the link race leaves no temporary files", () => {
+    const d = dir();
+    acquireDataDirLock(d, { pid: 111, alive: () => true });
+    expect(() => acquireDataDirLock(d, { pid: 222, alive: () => true })).toThrow(DataDirLockedError);
+    expect(readdirSync(d)).toEqual(["server.lock"]);
   });
 });
