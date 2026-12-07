@@ -6,6 +6,7 @@ import { ago, until } from "./relativeTime";
 /** What the owner sees of a member's own two-step (D78). Only for people who can sign in. */
 export function twoFactorWord(p: PersonView): string | undefined {
   if (p.role === "owner" || p.state !== "approved" || p.twoFactor === undefined) return undefined;
+  if (p.enrolExpired === true && !p.twoFactor) return "Two-step not set up in time";
   return p.twoFactor ? "Two-step: set up" : "Two-step: not set up yet";
 }
 
@@ -62,6 +63,11 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds }: { api: Api
                   <div className="admin-actions">
                     {p.state === "pending" && !p.deniedUntil ? <button type="button" data-testid="person-answer" onClick={onOpenNeeds}>Answer on Needs you</button> : null}
                     {p.state === "disabled" ? <button type="button" data-testid="person-approve" disabled={busy !== undefined} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"))}>Turn back on</button> : null}
+                    {p.state === "approved" && p.enrolExpired === true ? (confirming === `reopen:${p.id}`
+                      ? <span className="admin-confirm" data-testid="person-reopen-box"><span>Only do this if you've checked with them. Anyone signed in as {p.email} can then set up two-step.</span>
+                          <button type="button" className="primary" data-testid="person-reopen-confirm" disabled={busy !== undefined} onClick={() => void act(p.id, () => api.reopenEnrolment(p.id))}>Let them set it up again</button>
+                          <button type="button" onClick={() => setConfirming(undefined)}>Cancel</button></span>
+                      : <button type="button" data-testid="person-reopen" disabled={busy !== undefined} onClick={() => setConfirming(`reopen:${p.id}`)}>Let them set it up again</button>) : null}
                     {p.state === "approved" && p.twoFactor === true ? (confirming === `2fa:${p.id}`
                       ? <span className="admin-confirm"><span>Reset two-step for {p.displayName}? Their sign-ins end now and they set it up again.</span>
                           <button type="button" className="danger" data-testid="person-reset-2fa-confirm" onClick={() => void act(p.id, () => api.resetPersonTwoFactor(p.id))}>Reset</button>
