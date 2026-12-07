@@ -6,7 +6,8 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { M1_ROUTES } from "@orcie/contract";
+import { PUBLIC_DENY, startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { createFakeIdp, type IdentityProvider } from "../src/adapters/google-idp.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { base32Decode, codeAt } from "../src/domain/totp.js";
@@ -187,13 +188,33 @@ describe("signing in on the public address", () => {
     expect((await pub("POST", "/api/conversations/general/messages", [["Cookie", half.cookie], ["Origin", ORIGIN], ["x-csrf-token", half.csrf], ["content-type", "application/json"]], JSON.stringify({ text: "x", clientMessageId: "h1" }))).status).toBe(403);
     const full = await publicSession(srv!, key);
     expect((await pub("GET", "/api/conversations", [["Cookie", full.cookie]])).status).toBe(200);
-    // Peer pairing and external agents are set up from the owner's own computer only.
-    expect((await pub("GET", "/api/peers", [["Cookie", full.cookie]])).status).toBe(404);
-    expect((await pub("GET", "/api/external", [["Cookie", full.cookie]])).status).toBe(404);
-    // D79: the VM is read and resized from the owner's own computer only (QA: a resize restarts every agent).
-    expect((await pub("GET", "/api/system/vm", [["Cookie", full.cookie]])).status).toBe(404);
-    expect((await pub("PUT", "/api/system/vm", [["Cookie", full.cookie], ["Origin", ORIGIN], ["x-csrf-token", full.csrf], ["content-type", "application/json"]], JSON.stringify({ cpus: 2, memGiB: 4, diskGiB: 60, confirm: true }))).status).toBe(404);
-    for (const [m, p] of [["GET", "/api/invites"], ["POST", "/api/invites"], ["DELETE", "/api/invites/x"]] as const) expect((await pub(m, p, [["Cookie", full.cookie], ["Origin", ORIGIN], ["x-csrf-token", full.csrf], ["content-type", "application/json"]], m === "POST" ? JSON.stringify({ email: "a@x.org" }) : undefined)).status, `${m} ${p}`).toBe(404);
+    // D85: the owner who passed two-step has the same rights here as on this computer.
+    const owner = (m: string, p: string, body?: string) => pub(m, p, [["Cookie", full.cookie], ["Origin", ORIGIN], ["x-csrf-token", full.csrf], ["content-type", "application/json"]], body);
+    for (const p of ["/api/peers", "/api/external", "/api/system/vm", "/api/invites"]) expect((await owner("GET", p)).status, p).toBe(200);
+    const made = await owner("POST", "/api/invites", JSON.stringify({ email: "guest@example.com" }));
+    expect(made.status).toBe(201);
+    expect((await owner("DELETE", `/api/invites/${JSON.parse(made.body).id as string}`)).status).toBe(204);
+  });
+  it("D85: the public deny list is exactly this; any change shows up in review", () => {
+    expect(PUBLIC_DENY).toEqual(["/api/2fa/enroll", "/api/2fa/confirm", "/api/2fa/reset", "/api/local-signin", "/api/fleet", "/api/test", "/api/status"]);
+  });
+  it("D85: every route taken off the deny list: a half-signed-in owner is refused and the owner who passed two-step gets through (members: member-google-only)", async () => {
+    await start();
+    const key = await enrolLocally(srv!);
+    const full = await publicSession(srv!, key);
+    const half = await publicSession(srv!); // after the full one: passing the code ends other unpassed sessions
+    const h = (w: { cookie: string; csrf: string }): Array<[string, string]> => [["Cookie", w.cookie], ["Origin", ORIGIN], ["x-csrf-token", w.csrf], ["content-type", "application/json"]];
+    const opened = M1_ROUTES.filter((r) => ["/api/invites", "/api/system/vm", "/api/peers", "/api/external"].some((d) => r.pattern === d || r.pattern.startsWith(`${d}/`)));
+    expect(opened.length).toBeGreaterThan(5);
+    const gets = opened.filter((r) => r.method === "GET" && !r.pattern.includes(":"));
+    expect(gets.length).toBeGreaterThanOrEqual(4);
+    for (const r of opened) {
+      const path = r.pattern.replace(/:[A-Za-z]+/g, "x");
+      const body = r.method === "GET" ? undefined : "{}";
+      const a = await pub(r.method, path, h(half), body);
+      expect([r.method, r.pattern, a.status, JSON.parse(a.body || "{}").error]).toEqual([r.method, r.pattern, 403, "2fa_required"]);
+    }
+    for (const r of gets) expect((await pub(r.method, r.pattern, h(full))).status, r.pattern).toBe(200);
   });
   it("publicAddress comes from the listener the request came in on; a local request can't claim it with Host or X-Forwarded-*", async () => {
     await start();
