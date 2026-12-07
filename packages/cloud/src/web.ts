@@ -5,6 +5,7 @@
 //   POST /approve                                                              the owner's answer (form, with its CSRF token)
 //   POST /signin/confirm                                                       the person's answer to the public-name page (form, CSRF)
 //   POST /api/v1/signin/exchange                                               the instance trades the one-time code, signed
+//   GET  /link, POST /link {code}                                              D84 headless: the owner types the terminal's code
 //
 // Every flow is bound to the browser that started it by a `__Host-` cookie (Secure, HttpOnly, SameSite=Lax) holding a random
 // flow id; Google's `state` is another random value checked against that flow, so a callback can't be replayed into someone
@@ -40,7 +41,7 @@ const REG_REQUEST = /^[A-Za-z0-9_-]{22}$/;
 type Purpose = "signin" | "link";
 type Flow =
   | { kind: "signin"; instanceId: string; purpose: Purpose; state: string; nonce: string; redirectUri: string }
-  | { kind: "approve"; what: "register" | "name"; request: string };
+  | { kind: "approve"; what: "register" | "name"; request: string; via?: "link" };
 type Held = Flow & { addr: string; created: number; googleState: string; googleNonce: string; verifier: string; who?: GoogleIdentity; csrf?: string };
 interface Code { instanceId: string; purpose: Purpose; nonce: string; who: { sub: string; email: string; name: string }; exp: number }
 
@@ -56,7 +57,17 @@ export interface WebOptions {
   /** The cloud-only secret the per-instance `sub` is keyed with. */
   readonly subSecret: Buffer;
   readonly nowMs: () => number;
+  /** One operational line (the /link lockout starting); default stderr. */
+  readonly log?: (line: string) => void;
 }
+
+/** D84 /link: wrong codes one client address may enter per LINK_ADDR_WINDOW_MS; the next entry is refused even if right. */
+export const LINK_WRONG_PER_ADDR = 5;
+export const LINK_ADDR_WINDOW_MS = 10 * 60_000;
+/** D84 /link: wrong codes across all addresses in one clock hour after which every code is refused for the rest of the hour. */
+export const LINK_WRONG_GLOBAL = 200;
+const LINK_COOKIE = "__Host-orcie-link";
+const MAX_LINK_ADDRS = 50_000;
 
 export interface WebHelpers {
   send(res: ServerResponse, status: number, body: string, type?: string, extra?: Record<string, string>): void;
@@ -92,6 +103,10 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
   const flows = new Map<string, Held>();
   const codes = new Map<string, Code>();
   const googleRedirect = `${o.origin}/auth/google/callback`;
+  const log = o.log ?? ((l: string) => process.stderr.write(`${l}\n`));
+  // D84 /link limits: wrong codes per address (times), and the wrong codes in the current clock hour across everyone.
+  const wrongByAddr = new Map<string, number[]>();
+  const global = { hour: -1, wrong: 0 };
 
   const sweep = (): void => {
     const now = o.nowMs();
@@ -135,7 +150,9 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     const mine = [...flows].filter(([, v]) => v.addr === addr);
     for (let i = 0; i <= mine.length - MAX_FLOWS_PER_ADDR; i++) flows.delete(mine[i]![0]);
     const id = rand(32), verifier = rand(48);
-    const held: Held = { ...f, addr, created: o.nowMs(), googleState: rand(24), googleNonce: rand(24), verifier };
+    // D84: a signed registration's Google step carries the instance's own nonce, so the ID token the instance gets back names it.
+    const instanceNonce = f.kind === "approve" && f.what === "register" ? o.registry.nonceOf(f.request) : undefined;
+    const held: Held = { ...f, addr, created: o.nowMs(), googleState: rand(24), googleNonce: instanceNonce ?? rand(24), verifier };
     flows.set(id, held);
     res.writeHead(302, { location: o.google.authorizeUrl({ state: held.googleState, nonce: held.googleNonce, codeChallenge: pkceChallenge(verifier), redirectUri: googleRedirect }), "content-length": 0, "cache-control": "no-store", "referrer-policy": "no-referrer", "set-cookie": setCookie(id, FLOW_TTL_MS / 1000) });
     res.end();
@@ -169,7 +186,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     if (f.what === "register") {
       const p = o.registry.pending(f.request);
       if (!p) return { ok: false, text: "This request has expired or was already answered. Start again from your Orcie." };
-      return { ok: true, html: `<p>An Orcie instance asks to be registered to your account${who ? ` (<b>${esc(who.email)}</b>)` : ""}${p.name ? ` with the address <b>https://${esc(p.name)}.${esc(o.nameDomain)}</b>` : ""}.</p><p>Its key begins with <code>${esc(p.fingerprint)}</code>; check that your Orcie shows the same.</p>` };
+      return { ok: true, html: `<p>An Orcie instance asks to be registered to your account${who ? ` (<b>${esc(who.email)}</b>)` : ""}${p.name ? ` with the address <b>https://${esc(p.name)}.${esc(o.nameDomain)}</b>` : ""}.</p><p>Its key begins with <code>${esc(p.fingerprint)}</code>; check that your Orcie shows the same.</p>${!o.registry.nonceOf(f.request) ? "" : f.via === "link" ? "<p><b>Only continue if you just ran <code>orcie setup</code> yourself.</b> If you didn't, press Cancel.</p>" : "<p><b>Only continue if you just started Connect on your own Orcie.</b> If you didn't, press Cancel.</p>"}` };
     }
     const r = o.names?.pending(f.request);
     if (!r) return { ok: false, text: "This request has expired or was already answered. Start again from your Orcie." };
@@ -177,6 +194,60 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     if (!inst) return { ok: false, text: "This request has expired or was already answered. Start again from your Orcie." };
     if (who && inst.owner !== ownerOf(who)) return { ok: false, text: "This Orcie isn't registered to the account you signed in with." };
     return { ok: true, html: `<p>Your Orcie <code>${esc(r.instanceId)}</code> (key <code>${esc(inst.publicKey.slice(0, 8))}</code>) asks for the address</p><p><b>https://${esc(r.name)}.${esc(o.nameDomain)}</b></p><p>Anyone can reach its sign-in page there.</p>` };
+  };
+
+  /** The code form; its CSRF value is also in a short cookie for this path (double submit) and posts must be same-origin. */
+  const linkForm = (res: ServerResponse, status: number, note = ""): void => {
+    const csrf = rand(32);
+    page(res, status, "Connect your Orcie",
+      `${note}<p>Enter the code your terminal shows.</p><form method="post" action="/link"><input type="hidden" name="csrf" value="${csrf}">`
+      + `<input name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="16" required autofocus> <button>Continue</button></form>`,
+      { "set-cookie": `${LINK_COOKIE}=${csrf}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=600` });
+  };
+  /** Minutes left of a global lockout, or 0 when /link takes codes. */
+  const lockedMinutes = (): number => {
+    const now = o.nowMs(), hour = Math.floor(now / 3_600_000);
+    if (global.hour !== hour) return 0;
+    return global.wrong >= LINK_WRONG_GLOBAL ? Math.max(1, Math.ceil(((hour + 1) * 3_600_000 - now) / 60_000)) : 0;
+  };
+  const wrongFrom = (addr: string): number[] => {
+    const now = o.nowMs();
+    const w = (wrongByAddr.get(addr) ?? []).filter((t) => now - t < LINK_ADDR_WINDOW_MS);
+    if (w.length) wrongByAddr.set(addr, w); else wrongByAddr.delete(addr);
+    return w;
+  };
+  const countWrong = (addr: string): void => {
+    const now = o.nowMs(), hour = Math.floor(now / 3_600_000);
+    const mine = wrongFrom(addr);
+    // Bounded memory: past the cap the oldest address goes (the global count still holds every wrong code).
+    if (!mine.length && wrongByAddr.size >= MAX_LINK_ADDRS) wrongByAddr.delete(wrongByAddr.keys().next().value as string);
+    wrongByAddr.delete(addr);
+    wrongByAddr.set(addr, [...mine, now]);
+    if (global.hour !== hour) { global.hour = hour; global.wrong = 0; }
+    global.wrong++;
+    if (global.wrong === LINK_WRONG_GLOBAL) log(`orcie-cloud: /link lockout started at ${new Date(now).toISOString()} after ${global.wrong} wrong codes this hour`);
+  };
+  const link = async (req: IncomingMessage, res: ServerResponse, m: string): Promise<boolean> => {
+    if (m === "GET") { linkForm(res, 200); return true; }
+    if (m !== "POST") { h.json(res, 405, { error: "method" }); return true; }
+    const origin = req.headers.origin;
+    if (origin !== undefined && origin !== o.origin) { req.resume(); refuse(res, 403, "Refused."); return true; }
+    const raw = await h.readBody(req, 1024);
+    const form = new URLSearchParams(raw?.toString("utf8") ?? "");
+    const csrf = form.get("csrf") ?? "", cookie = cookieOf(req, LINK_COOKIE) ?? "";
+    if (!raw || !csrf || !same(csrf, cookie)) { linkForm(res, 400, "<p>This page has expired. Enter the code again.</p>"); return true; }
+    // Limits before the code is looked at: a right code is refused too, so trying codes past them tells nothing.
+    const mins = lockedMinutes();
+    if (mins > 0) { refuse(res, 429, `Too many attempts right now, try again in ${mins} minute${mins === 1 ? "" : "s"}.`); return true; }
+    const addr = h.address(req);
+    if (wrongFrom(addr).length >= LINK_WRONG_PER_ADDR) { refuse(res, 429, "Too many wrong codes from here. Wait 10 minutes and try again."); return true; }
+    const request = o.registry.takeUserCode(form.get("code") ?? "");
+    if (!request) { countWrong(addr); linkForm(res, 400, "<p>That code didn't work. Check it and try again; it is valid 10 minutes after your terminal shows it.</p>"); return true; }
+    const f = { kind: "approve" as const, what: "register" as const, request, via: "link" as const };
+    const d = describe(f, undefined);
+    if (!d.ok) { refuse(res, 404, d.text); return true; }
+    toGoogle(req, res, f);
+    return true;
   };
 
   return {
@@ -198,9 +269,12 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
       }
 
       if (path === "/approve" && m === "GET") {
-        const request = q("request"), purpose = q("purpose") ?? "register";
+        // D84: the web Connect's link carries its own token (`t`), never the request id; it stands for one pending request.
+        const t = q("t");
+        // A signed (D84) request opens only through its token or its user code: its request id alone opens nothing.
+        const request = t !== undefined ? o.registry.takeApproveToken(t) : q("request"), purpose = t !== undefined ? "register" : q("purpose") ?? "register";
         const what: "name" | "register" | undefined = purpose === "name" ? "name" : purpose === "register" ? "register" : undefined;
-        if (!what || !request || !REG_REQUEST.test(request) || (what === "name" && !o.names)) { refuse(res, 404, "There is no such request."); return true; }
+        if (!what || !request || !REG_REQUEST.test(request) || (what === "name" && !o.names) || (t === undefined && what === "register" && o.registry.nonceOf(request))) { refuse(res, 404, "There is no such request."); return true; }
         const f = { kind: "approve" as const, what, request };
         const d = describe(f, undefined);
         if (!d.ok) { refuse(res, 404, d.text); return true; }
@@ -237,8 +311,11 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         // Signed in: the owner now answers with a form that carries this flow's CSRF token; the cookie stays for that post.
         cur.f.who = who;
         cur.f.csrf = rand(32);
+        // D84: a signed registration's page puts Cancel first (and focused), so a stray Enter refuses.
+        const d84 = f.what === "register" && !!o.registry.nonceOf(f.request);
         const form = `<form method="post" action="/approve"><input type="hidden" name="csrf" value="${cur.f.csrf}">`
-          + `<button name="decision" value="approve">Approve</button><button name="decision" value="deny">Deny</button></form>`;
+          + (d84 ? `<button name="decision" value="deny" autofocus>Cancel</button><button name="decision" value="approve">Approve</button></form>`
+            : `<button name="decision" value="approve">Approve</button><button name="decision" value="deny">Deny</button></form>`);
         page(res, 200, f.what === "name" ? "Approve this address?" : "Approve this Orcie?", d.html + form);
         return true;
       }
@@ -258,8 +335,16 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         const f = cur.f, owner = ownerOf(cur.f.who);
         if (f.what === "register") {
           if (decision === "deny") { o.registry.deny(f.request); page(res, 200, "Denied", "<p>The Orcie was not registered.</p>", clear); return true; }
-          const r = o.registry.approve(f.request, owner);
-          if (!r.ok) { page(res, r.code === "key_registered" ? 409 : 410, "Orcie", `<p>${r.code === "key_registered" ? "This Orcie's key is already registered to another account." : "This request has expired or was already answered."}</p>`, clear); return true; }
+          // D84: the name is checked again now; taken or held by someone else ends the request (the instance hears name_taken).
+          const want = o.registry.d84Name(f.request);
+          if (want && o.names && !o.names.freeFor(want.name, want.publicKey)) {
+            o.registry.nameTaken(f.request);
+            page(res, 409, "Orcie", "<p>Another Orcie has this address now. Start again on your Orcie with another name.</p>", clear);
+            return true;
+          }
+          const r = o.registry.approve(f.request, owner, cur.f.who.idToken);
+          const why: Record<string, string> = { key_registered: "This Orcie's key is already registered to another account.", name_taken: "Another Orcie has this address now. Start again on your Orcie with another name." };
+          if (!r.ok) { page(res, r.code === "key_registered" || r.code === "name_taken" ? 409 : 410, "Orcie", `<p>${esc(why[r.code] ?? "This request has expired or was already answered.")}</p>`, clear); return true; }
           page(res, 200, "Approved", "<p>Your Orcie is registered. You can close this page and go back to it.</p>", clear);
           return true;
         }
@@ -278,6 +363,8 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         return true;
       }
       if (path === "/approve") { h.json(res, 405, { error: "method" }); return true; }
+
+      if (path === "/link") return link(req, res, m);
 
       if (path === "/signin/confirm") {
         if (m !== "POST") { h.json(res, 405, { error: "method" }); return true; }

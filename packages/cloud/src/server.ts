@@ -28,13 +28,15 @@ export interface CloudServerOptions {
   readonly nameDomain?: string;
   /** Requests per client address per minute on the browser pages (/signin, its confirmation, /approve, Google's callback): each costs a Google round trip. */
   readonly pagesPerMinute?: number;
+  /** Where the cloud writes an operational line (the /link lockout); default stderr. */
+  readonly log?: (line: string) => void;
   /** Lookups signed by the relay (checked first) use their own bucket, so strangers can't spend it and the relay's own checks aren't throttled by them. */
   readonly relayPerMinute?: number;
   /** D74: the official website, served on the cloud's own host for GET and HEAD of its paths (`loadSite`). */
   readonly site?: Site;
 }
 
-const PAGES = new Set(["/signin", "/signin/confirm", "/approve", "/auth/google/callback"]);
+const PAGES = new Set(["/signin", "/signin/confirm", "/approve", "/auth/google/callback", "/link"]);
 
 const MAX_BODY = 256 * 1024;
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -91,7 +93,7 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
   });
 
   const web = o.google && o.registry && o.subSecret && o.subSecret.length >= 32
-    ? createWeb({ google: o.google, registry: o.registry, store: o.store, ...(o.names ? { names: o.names } : {}), origin: (o.publicOrigin ?? "https://orcie.automapal.com").replace(/\/+$/, ""), nameDomain: o.nameDomain ?? NAME_DOMAIN, subSecret: o.subSecret, nowMs }, { send, json, readBody, address: clientAddress })
+    ? createWeb({ google: o.google, registry: o.registry, store: o.store, ...(o.names ? { names: o.names } : {}), origin: (o.publicOrigin ?? "https://orcie.automapal.com").replace(/\/+$/, ""), nameDomain: o.nameDomain ?? NAME_DOMAIN, subSecret: o.subSecret, nowMs, ...(o.log ? { log: o.log } : {}) }, { send, json, readBody, address: clientAddress })
     : undefined;
 
   const readJson = async (req: IncomingMessage, res: ServerResponse): Promise<unknown> => {
@@ -145,9 +147,18 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
         if (m !== "POST") return json(res, 405, { error: "method" });
         const body = await readJson(req, res);
         if (body === undefined) return;
+        const origin = o.publicOrigin ?? "https://orcie.automapal.com";
+        // D84 (the signed register, with the instance's nonce): it has a `sig`. Anything else is an older Mac, unchanged.
+        if (isRec(body) && body["sig"] !== undefined) {
+          const r = o.registry.startD84(body, clientAddress(req));
+          if (!r.ok) return r.code === "rate_limited" ? json(res, 429, { error: "rate_limited" }, { "retry-after": "60" }) : json(res, 400, { error: r.code === "malformed" ? "malformed" : "bad_request" });
+          return json(res, 200, {
+            request_id: r.requestId, challenge: r.challenge, user_code: `${r.userCode.slice(0, 4)}-${r.userCode.slice(4)}`,
+            link_url: `${origin}/link`, approve_url: `${origin}/approve?t=${r.approveToken}`, expires_in: 600, interval: 5,
+          });
+        }
         const r = o.registry.start(isRec(body) ? body["public_key"] : undefined, clientAddress(req), isRec(body) ? body["name"] : undefined);
         if (!r.ok) return r.code === "rate_limited" ? json(res, 429, { error: "rate_limited" }, { "retry-after": "60" }) : json(res, 400, { error: "malformed" });
-        const origin = o.publicOrigin ?? "https://orcie.automapal.com";
         return json(res, 200, { request_id: r.requestId, challenge: r.challenge, approve_url: `${origin}/approve?request=${r.requestId}` });
       }
       const reg = /^\/api\/v1\/instances\/([A-Za-z0-9_-]{1,64})\/complete$/.exec(path);
@@ -157,10 +168,12 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
         if (body === undefined) return;
         const r = o.registry.complete(reg[1]!, isRec(body) ? body["signature"] : undefined);
         switch (r.status) {
-          case "registered": return json(res, 200, { instance_id: r.instanceId });
+          case "registered": return json(res, 200, { instance_id: r.instanceId, ...(r.idToken ? { name: r.name, id_token: r.idToken } : {}) });
           case "waiting": return json(res, 202, { status: "waiting" });
           case "denied": return json(res, 403, { error: "refused" });
-          case "expired": return json(res, 410, { error: "request_expired" });
+          case "expired": return json(res, 410, { error: r.d84 ? "expired_token" : "request_expired" });
+          case "slow_down": return json(res, 429, { error: "slow_down" });
+          case "name_taken": return json(res, 409, { error: "name_taken" });
           default: return json(res, 404, { error: "not_found" });
         }
       }

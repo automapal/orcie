@@ -101,6 +101,8 @@ function reducer(s: StreamState, a: Action): StreamState {
 
 const HIRE_PROMPT = "Please hire an agent named ";
 
+const MEMBER_GONE = "The owner no longer shares this room with you.";
+
 export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPollMs = 60_000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor: setUpOutside, onTwoFactorDone, isOwner = true, canSend, signinOutcome }: AppProps) {
   const [signedOut, setSignedOut] = useState(false);
   const [ready, setReady] = useState(false);
@@ -220,6 +222,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const outbox = useRef(new Outbox());
   const onSessionRef = useRef(onSession);
   onSessionRef.current = onSession;
+  const [goneSeen, setGoneSeen] = useState(""); // the room whose 'owner no longer shares it' notice a member dismissed
   const refusedToPost = useRef(false); // the server said this member may not post; cleared by Try again or when the session says canSend again
   useEffect(() => { if (canSend === true || isOwner) refusedToPost.current = false; }, [canSend, isOwner]);
   const goSignedOut = useCallback(() => { outbox.current.freeze(); dispatch({ type: "reset" }); setConversations([]); setSignedOut(true); }, []);
@@ -699,6 +702,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   if (!ready) return <main className="loading"><p>Loading…</p></main>;
 
   const unknown = location.kind === "unknown" || (location.kind === "conversation" && !selected);
+  // A member whose room was taken away: say so plainly, and offer the first room they still have (members have no Home).
+  const firstMemberRoom = !isOwner ? conversations.find((c) => c.kind === "room") : undefined;
+  const memberGone = !isOwner && ready && location.kind === "conversation" && !selected && goneSeen !== location.id;
   const page = location.kind === "people" || location.kind === "settings" ? location.kind : undefined;
   const linkParam = page === "settings" ? new URLSearchParams(window.location.search).get("link") : null;
   const linkPending = linkParam === "pending";
@@ -863,12 +869,13 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     <DetailLoader.Provider value={detailLoader}>
     <MentionNames.Provider value={mentionAll}>
     <div className={`app${selected || page !== undefined || panel !== "none" || (homeOnPhone && location.kind === "home") || location.kind === "twofa" || passwordsOpen || orgOpen || auditOpen || remindersOpen || tasksOpen || needsOpen ? " has-selection" : ""}`}>
-      <Sidebar agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} memberView={!isOwner} onNewAgent={isOwner && hrDmId ? hire : undefined} onNewRoom={isOwner ? () => void showRoomForm() : undefined} onOpenOrg={isOwner ? openOrg : undefined} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen}
+      <Sidebar agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={isOwner ? onSetUpTwoFactor : undefined} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} memberView={!isOwner} onNewAgent={isOwner && hrDmId ? hire : undefined} onNewRoom={isOwner ? () => void showRoomForm() : undefined} onOpenOrg={isOwner ? openOrg : undefined} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen}
         onOpenNeeds={isOwner && ownerPages && requestsOk ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount + accessCount}
         onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
         onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
         pauseControl={isOwner && ownerPages ? <PauseButton paused={pause.paused} onPause={pauseAll} /> : undefined}
-        phoneNotice={showClaudeBanner ? claudeBanner("claude-banner-phone") : undefined}
+        phoneNotice={showClaudeBanner ? claudeBanner("claude-banner-phone")
+          : memberGone ? <p className="notice" role="status" data-testid="member-notice">{MEMBER_GONE} <button type="button" className="link" data-testid="member-notice-dismiss" onClick={() => setGoneSeen(location.kind === "conversation" ? location.id : "")}>Dismiss</button></p> : undefined}
         getStarted={isOwner ? { ...getStartedProgress(getStarted), onOpen: () => { goHome(); setHomeOnPhone(true); } } : undefined} />
       <main className="chat">
         {twoFactor?.enrolled && twoFactor.recoveryCodesLeft !== undefined && twoFactor.recoveryCodesLeft <= 2 ? (
@@ -898,7 +905,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {panel === "none" && location.kind === "home" && isOwner && vmOk ? <VmHomeBanner api={api} onOpenSettings={ownerPages ? () => openPage("settings") : undefined} /> : null}
         {panel === "none" && location.kind === "home" && !isOwner && ready ? (
           <section className="member-landing" data-testid="member-landing">
-            <p>{conversations.length > 0 ? "Pick a room on the left." : "No rooms shared with you yet."}</p>
+            <p>{conversations.length > 0 ? "Pick a room on the left." : "No rooms shared with you."}</p>
           </section>
         ) : null}
         {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} onBack={homeOnPhone ? () => setHomeOnPhone(false) : undefined} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
@@ -925,9 +932,14 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {panel === "none" && unknown ? (
           <section className="admin unknown-page" aria-label="Not found">
             <div className="admin-note unknown-card">
-              <p data-testid="unknown-conversation">That conversation could not be found.</p>
-              <p className="admin-sub">It may have been archived or removed, or the link is wrong.</p>
-              <button type="button" className="primary" data-testid="unknown-home" onClick={goHome}>Go to Home</button>
+              {isOwner ? (<>
+                <p data-testid="unknown-conversation">That conversation could not be found.</p>
+                <p className="admin-sub">It may have been archived or removed, or the link is wrong.</p>
+                <button type="button" className="primary" data-testid="unknown-home" onClick={goHome}>Go to Home</button>
+              </>) : (<>
+                <p data-testid="unknown-conversation">{MEMBER_GONE}</p>
+                {firstMemberRoom ? <button type="button" className="primary" data-testid="unknown-first-room" onClick={() => open(firstMemberRoom)}>Open #{firstMemberRoom.title}</button> : null}
+              </>)}
             </div>
           </section>
         ) : null}
