@@ -97,6 +97,17 @@ describe("Connect on the page (D84)", () => {
     expect(await screen.findByTestId("connect-waiting")).toBeInTheDocument();
     expect(cloudConnect).toHaveBeenCalledWith("ann");
   });
+  it("a 404 from the polling GET means the flow is gone: polling stops and the older register never starts", async () => {
+    const cloudRegister = vi.fn(async () => APPROVE);
+    const cloudConnectPending = vi.fn(async () => undefined);
+    section({ cloudConnect: vi.fn(async () => APPROVE), cloudRegister, cloudConnectPending, cloudConnectConfirm: vi.fn(), cloudConnectCancel: vi.fn() }, { navigate: vi.fn(), connectPollMs: 0 });
+    fireEvent.change(await screen.findByTestId("cloud-connect-name"), { target: { value: "ann" } });
+    fireEvent.click(screen.getByTestId("cloud-connect"));
+    expect(await screen.findByTestId("connect-gone")).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(cloudRegister).not.toHaveBeenCalled();
+    expect(cloudConnectPending.mock.calls.length).toBeLessThanOrEqual(2); // one look at mount, one poll; none after "gone"
+  });
   it("a server without the new route falls back to the older Connect", async () => {
     const cloudRegister = vi.fn(async () => APPROVE);
     section({ cloudConnect: vi.fn(async () => { throw new ApiError(404, "not_found"); }), cloudRegister, cloudStatus: vi.fn(async () => base) });

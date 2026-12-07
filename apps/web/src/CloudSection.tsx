@@ -87,7 +87,7 @@ function tunnelText(s: CloudStatus): string {
   return "Not reachable yet.";
 }
 
-export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000, linkOffer = false, navigate = (url) => { window.open(url, "_blank", "noopener,noreferrer"); }, onLinked }: { api: Pick<Api, "cloudStatus" | "cloudRegister" | "cloudClaimName"> & Partial<Pick<Api, "cloudDisconnect" | "cloudConnect" | "publicAddress" | "cloudConnectPending" | "cloudConnectConfirm" | "cloudConnectCancel">>; onSignedOut: () => void; onNeedTwoFactor?: (() => void) | undefined; pollMs?: number; /** D84: connected, but no owner Google account is linked yet: offer the link once. */ linkOffer?: boolean; /** Leaves for the cloud's Google page (tests replace it). */ navigate?: (url: string) => void; /** The owner's Google account was just linked: reload what depends on it. */ onLinked?: () => void }) {
+export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000, connectPollMs = 5000, linkOffer = false, navigate = (url) => { window.open(url, "_blank", "noopener,noreferrer"); }, onLinked }: { api: Pick<Api, "cloudStatus" | "cloudRegister" | "cloudClaimName"> & Partial<Pick<Api, "cloudDisconnect" | "cloudConnect" | "publicAddress" | "cloudConnectPending" | "cloudConnectConfirm" | "cloudConnectCancel">>; onSignedOut: () => void; onNeedTwoFactor?: (() => void) | undefined; pollMs?: number; /** D84: how often the one Google sign-in is looked at while waiting. */ connectPollMs?: number; /** D84: connected, but no owner Google account is linked yet: offer the link once. */ linkOffer?: boolean; /** Leaves for the cloud's Google page (tests replace it). */ navigate?: (url: string) => void; /** The owner's Google account was just linked: reload what depends on it. */ onLinked?: () => void }) {
   const [s, setS] = useState<CloudStatus | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string; twoFactor: boolean } | undefined>(undefined);
@@ -157,7 +157,7 @@ export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000,
   return (
     <div className="pair-section" id="cloud-section" data-testid="cloud-section">
       <h2>Automapal cloud</h2>
-      {!onPublic && api.cloudConnectPending && api.cloudConnectConfirm && api.cloudConnectCancel ? <ConnectFlow api={api as never} start={flow} onDone={() => { onLinked?.(); void load(); }} onSignedOut={onSignedOut} /> : null}
+      {!onPublic && api.cloudConnectPending && api.cloudConnectConfirm && api.cloudConnectCancel ? <ConnectFlow api={api as never} start={flow} pollMs={connectPollMs} onDone={() => { onLinked?.(); void load(); }} onSignedOut={onSignedOut} /> : null}
       {s.registered ? (
         <>
           <p data-testid="cloud-connected">Connected{s.instanceId ? <> as <code>{s.instanceId}</code></> : null}. {s.signInReady
