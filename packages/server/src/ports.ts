@@ -503,6 +503,8 @@ export interface DeliveryStore {
   unhandledMember(agentId: string, conversationId: string): boolean;
   /** Messages after `after`, oldest first, at most `limit` (read_room for external agents). */
   messagesAfter(conversationId: string, after: number, limit: number): DeliveredMessage[];
+  /** D87: the newest `limit` messages of this conversation with a number below `beforeSeq` (oldest first, system notices left out), and how many older ones there are. */
+  recentBefore?(conversationId: string, beforeSeq: number, limit: number): { messages: DeliveredMessage[]; older: number };
 }
 
 export interface AuditEvent {
