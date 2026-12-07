@@ -510,6 +510,10 @@ export class Api {
   async resetPersonTwoFactor(personId: string): Promise<void> {
     await this.call<unknown>("POST", `/api/people/${Api.id(personId)}/2fa/reset`, {});
   }
+  /** D78: the owner lets a member whose two-step deadline passed set it up on the public address again. Grants stay as they are. */
+  async reopenEnrolment(personId: string): Promise<void> {
+    await this.call<unknown>("POST", `/api/people/${Api.id(personId)}/reopen-enrolment`, {});
+  }
   /** D78: people waiting to be let in (owner, two-step). Items with a malformed id, name or time are dropped. */
   async accessRequests(): Promise<AccessRequestsBody> {
     const r = await this.call<{ requests?: unknown; full?: unknown }>("GET", "/api/people/requests");
