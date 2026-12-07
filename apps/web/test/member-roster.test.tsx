@@ -104,3 +104,28 @@ describe("D88: a member never gets the owner's mode switch (App, not just the he
     expect(screen.getAllByTestId("agent-mode-toggle").length).toBeGreaterThan(0);
   });
 });
+
+// The owner: "受邀人士在 room 里應該要能用 @" (an invited person should be able to @ in a room). They can't read the agent list,
+// so the @ list comes from the room's agents by name: the ones that answer them first, the others marked.
+describe("an invited person can @ the agents of a room", () => {
+  it("the @ button opens the room's agents, answering ones first, and a pick goes into the message", async () => {
+    mount(api({ ...base, memberIds: ["a1"], people, agents: [{ name: "HR", mode: "listens" as const }, { name: "open1", mode: "answers" as const, id: "a1" }] }));
+    fireEvent.click(await screen.findByTestId("composer-at"));
+    const options = await screen.findAllByTestId("mention-option");
+    expect(options.map((o) => [o.querySelector(".mention-name")?.textContent, o.querySelector(".mention-role")?.textContent ?? ""])).toEqual([["open1", ""], ["HR", "listens only"]]);
+    fireEvent.mouseDown(options[0]!);
+    await waitFor(() => expect((screen.getByTestId("composer-input") as HTMLTextAreaElement).value).toBe("@open1 "));
+  });
+  it("typing @ and part of a name narrows the list", async () => {
+    mount(api({ ...base, memberIds: ["a1"], people, agents: mixed.map((a) => (a.mode === "answers" ? { ...a, id: "a1" } : a)) }));
+    const box = (await screen.findByTestId("composer-input")) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "hi @op", selectionStart: 6, selectionEnd: 6 } });
+    const options = await screen.findAllByTestId("mention-option");
+    expect(options.map((o) => o.querySelector(".mention-name")?.textContent)).toEqual(["open1"]);
+  });
+  it("a room with no agents has no @ button", async () => {
+    mount(api({ ...base, people, agents: [] }));
+    await screen.findByTestId("roster");
+    expect(screen.queryByTestId("composer-at")).toBeNull();
+  });
+});
