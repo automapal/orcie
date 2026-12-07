@@ -104,8 +104,11 @@ QA's run and never count as an owner-run `pass`.
    room's member list, then the invitee posts.
    Pass: that agent doesn't answer and the others do; the roster shows
    "listens only" to the owner and the invitee, at 1280 and 390.
-4. No turn at all (server test): one line each for @mention, thread and
-   chain. No turn row is written and no tool runs.
+4. No turn at all (server test): one line each for a member's @mention,
+   thread and chain. No turn row is written and no tool runs.
+4a. Owner's @mention (screen): the owner posts in the room without a mention.
+   Pass: the listening agent doesn't reply. Then the owner @mentions it.
+   Pass: it replies once, visible to the members.
 5. Owner-only route (server test): a member or viewer gets 404; so do an
    agent not in that room and a DM or agent-pair id (no audit row). A bad
    `mode` gets 400. A change writes one audit row (conversation id, agent
@@ -127,8 +130,7 @@ QA's run and never count as an owner-run `pass`.
    names no rooms. Server half (cited): the list is empty when nobody gains
    anything, and members never see it.
 
-Held until the owner answers: the owner's own posts and @mention of a
-listening agent; the "Agents they can DM" list.
+Held until the owner answers: the "Agents they can DM" list.
 
 Guest-access section, once D88 ships: steps 2, 3 and 5 lose their agent
 halves; the empty-room note ("Agents in #X won't answer them unless you tick
