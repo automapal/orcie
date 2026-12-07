@@ -3,9 +3,12 @@
 // instance id, its public key and its owner, never the private key.
 import { createPublicKey, randomBytes, verify } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { checkName } from "@orcie/contract";
 
 export const SIGN_REGISTER = "orcie-c0-register\n";
 export const CHALLENGE_TTL_S = 10 * 60;
+/** How long after the owner approved a registration its first claim of the name shown on that page is approved at once. */
+export const FIRST_NAME_S = 30 * 60;
 const MAX_PENDING_TOTAL = 5_000;
 const MAX_PENDING_PER_CLIENT = 20;
 const B64U = /^[A-Za-z0-9_-]+$/;
@@ -41,6 +44,10 @@ export class Registry {
         state TEXT NOT NULL DEFAULT 'pending', owner TEXT, instance_id TEXT
       );
     `);
+    // The name typed at Connect, shown on the approve page, and when that page was approved (the first-name grant).
+    const cols = new Set((this.db.prepare("PRAGMA table_info(registrations)").all() as Array<{ name: string }>).map((c) => c.name));
+    if (!cols.has("name")) this.db.exec("ALTER TABLE registrations ADD COLUMN name TEXT");
+    if (!cols.has("approved_at")) this.db.exec("ALTER TABLE registrations ADD COLUMN approved_at INTEGER");
   }
   private readonly nowMs: () => number;
 
@@ -48,23 +55,34 @@ export class Registry {
   private nowS(): number { return Math.floor(this.nowMs() / 1000); }
 
   /** Step 1: a new request. `client` is the rate-limit address, only used to cap how many pending requests one address holds. */
-  start(publicKey: unknown, client: string): StartResult {
+  start(publicKey: unknown, client: string, name?: unknown): StartResult {
     if (typeof publicKey !== "string" || !ed25519FromRaw(publicKey)) return { ok: false, code: "malformed" };
+    if (name !== undefined && checkName(name) !== "ok") return { ok: false, code: "malformed" };
     const now = this.nowS();
     this.db.prepare("DELETE FROM registrations WHERE created < ?").run(now - 3600); // keep an hour of history, then forget
     const total = (this.db.prepare("SELECT COUNT(*) AS n FROM registrations WHERE state = 'pending' AND created >= ?").get(now - CHALLENGE_TTL_S) as { n: number }).n;
     const mine = (this.db.prepare("SELECT COUNT(*) AS n FROM registrations WHERE state = 'pending' AND created >= ? AND client = ?").get(now - CHALLENGE_TTL_S, client) as { n: number }).n;
     if (total >= MAX_PENDING_TOTAL || mine >= MAX_PENDING_PER_CLIENT) return { ok: false, code: "rate_limited" };
     const requestId = token(16), challenge = token(32);
-    this.db.prepare("INSERT INTO registrations (request_id, public_key, challenge, created, client) VALUES (?, ?, ?, ?, ?)").run(requestId, publicKey, challenge, now, client);
+    this.db.prepare("INSERT INTO registrations (request_id, public_key, challenge, created, client, name) VALUES (?, ?, ?, ?, ?, ?)").run(requestId, publicKey, challenge, now, client, typeof name === "string" ? name : null);
     return { ok: true, requestId, challenge };
   }
 
   /** What /approve shows the owner: only the request's age and a short fingerprint of the key. Undefined when unknown or expired. */
-  pending(requestId: string): { fingerprint: string } | undefined {
+  pending(requestId: string): { fingerprint: string; name?: string } | undefined {
     const r = this.row(requestId);
     if (!r || r.state !== "pending" || r.created + CHALLENGE_TTL_S < this.nowS()) return undefined;
-    return { fingerprint: r.public_key.slice(0, 8) };
+    return { fingerprint: r.public_key.slice(0, 8), ...(r.name ? { name: r.name } : {}) };
+  }
+
+  /**
+   * The first-name grant, used up by the instance's first name claim whatever it asks for: true only when that claim is for
+   * exactly the name the owner saw on the approve page, within FIRST_NAME_S of approving it. Any later claim gets false.
+   */
+  takeFirstName(instanceId: string, name: string): boolean {
+    const r = this.db.prepare("SELECT request_id, name, approved_at FROM registrations WHERE instance_id = ? AND state = 'approved' AND name IS NOT NULL ORDER BY approved_at DESC LIMIT 1").get(instanceId) as { request_id: string; name: string; approved_at: number | null } | undefined;
+    this.db.prepare("UPDATE registrations SET name = NULL WHERE instance_id = ?").run(instanceId);
+    return !!r && r.name === name && r.approved_at !== null && this.nowS() - r.approved_at <= FIRST_NAME_S;
   }
 
   /** The owner approved (called by /approve after Google sign-in). A key already registered to another owner is never taken over. */
@@ -79,7 +97,7 @@ export class Registry {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       if (!have) this.db.prepare("INSERT INTO instances (instance_id, public_key, owner, created) VALUES (?, ?, ?, ?)").run(instanceId, r.public_key, owner, this.nowS());
-      this.db.prepare("UPDATE registrations SET state = 'approved', owner = ?, instance_id = ? WHERE request_id = ?").run(owner, instanceId, requestId);
+      this.db.prepare("UPDATE registrations SET state = 'approved', owner = ?, instance_id = ?, approved_at = ? WHERE request_id = ?").run(owner, instanceId, this.nowS(), requestId);
       this.db.exec("COMMIT");
     } catch (e) { try { this.db.exec("ROLLBACK"); } catch { /* ended */ } throw e; }
     return { ok: true, instanceId };
@@ -133,8 +151,8 @@ export class Registry {
     return this.db.prepare("UPDATE instances SET revoked = 1 WHERE instance_id = ?").run(instanceId).changes > 0;
   }
 
-  private row(requestId: string): { request_id: string; public_key: string; challenge: string; created: number; state: string; owner: string | null; instance_id: string | null } | undefined {
+  private row(requestId: string): { request_id: string; public_key: string; challenge: string; created: number; state: string; owner: string | null; instance_id: string | null; name: string | null } | undefined {
     if (!REQUEST_ID.test(requestId)) return undefined;
-    return this.db.prepare("SELECT request_id, public_key, challenge, created, state, owner, instance_id FROM registrations WHERE request_id = ?").get(requestId) as never;
+    return this.db.prepare("SELECT request_id, public_key, challenge, created, state, owner, instance_id, name FROM registrations WHERE request_id = ?").get(requestId) as never;
   }
 }
