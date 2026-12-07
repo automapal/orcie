@@ -484,6 +484,14 @@ describe("browser sidecar AppArmor check (D58(d))", () => {
     expect(e.calls.some((c) => c[0] === "rm" && c.at(-1) === "c2")).toBe(false);
     expect(reads(e.calls).map((c) => c[1])).toEqual(["c1", "c2"]);
   });
+  it("the retry waits browserRetryMs before the second start, so AppArmor has time to come up (QA on b944ec76)", async () => {
+    const e = engine((n) => (n === 0 ? "unconfined\n" : `${BROWSER_APPARMOR_CURRENT}\n`));
+    const at: number[] = [];
+    const timed: Exec = (a, i, t) => { if (a[0] === "run" && !a.includes("/app/src/egress.mjs")) at.push(Date.now()); return e.exec(a, i, t); };
+    expect(await startOff(createDockerRuntime({ workspaceId: "default", browserRetryMs: 300, exec: withNets(timed) }))).toBeUndefined();
+    expect(at).toHaveLength(2);
+    expect(at[1]! - at[0]!).toBeGreaterThanOrEqual(290); // timer slack only
+  });
   it("no retry when the refused sidecar couldn't be removed, or the start failed for another reason", async () => {
     const e = engine(() => "unconfined\n", undefined, { rm: 1 });
     expect((await startOff(createDockerRuntime({ workspaceId: "default", browserRetryMs: 0, exec: withNets(e.exec) })))?.removal).toBe("killed");
