@@ -90,6 +90,31 @@ describe("a member in a room", () => {
   });
 });
 
+describe("the read-only note is not permanent", () => {
+  it("refused, then Try again brings the composer back, and the server decides again on the next post", async () => {
+    const api = memberApi(async () => { throw new ApiError(403, "cannot_send"); });
+    mount(api);
+    fireEvent.change(await screen.findByTestId("composer-input"), { target: { value: "hi" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    fireEvent.click(await screen.findByTestId("read-only-retry"));
+    expect(await screen.findByTestId("composer-input")).toBeInTheDocument();
+    expect(screen.queryByTestId("read-only-note")).toBeNull();
+    api.postMessage.mockImplementation(async () => ({}));
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "again" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(api.postMessage).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId("read-only-note")).toBeNull();
+  });
+  it("when the session itself says canSend:false there is nothing to retry, and canSend:true shows the composer", async () => {
+    const { unmount } = mount(memberApi(async () => ({})), { canSend: false });
+    await screen.findByTestId("read-only-note");
+    expect(screen.queryByTestId("read-only-retry")).toBeNull();
+    unmount();
+    mount(memberApi(async () => ({})), { canSend: true });
+    expect(await screen.findByTestId("composer-input")).toBeInTheDocument();
+  });
+});
+
 describe("threads for a member", () => {
   const m = (seq: number, extra: Partial<MessageView> = {}): MessageView => ({
     seq, conversationId: "room1", senderId: "a", senderName: "Ann", senderRole: "agent", text: `text ${seq}`, createdAt: "2026-12-03T10:00:00Z", attachments: [], ...extra,

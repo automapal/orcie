@@ -215,7 +215,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   // U4: a short note on the home screen after a lay-off.
   const [flash, setFlash] = useState<string | undefined>(undefined);
   const outbox = useRef(new Outbox());
-  const refusedToPost = useRef(false); // sticky: the server said this member may not post
+  const refusedToPost = useRef(false); // the server said this member may not post; cleared by Try again or when the session says canSend again
+  useEffect(() => { if (canSend === true || isOwner) refusedToPost.current = false; }, [canSend, isOwner]);
   const goSignedOut = useCallback(() => { outbox.current.freeze(); dispatch({ type: "reset" }); setConversations([]); setSignedOut(true); }, []);
 
   const selectedId = location.kind === "conversation" ? location.id : undefined;
@@ -662,13 +663,13 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
       return got.length;
     } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
-  function retryPending(clientId: string) { void resend(api, outbox.current, clientId).then(() => { if (outbox.current.all().some((p) => p.error === "cannot_send")) refusedToPost.current = true; bump((n) => n + 1); }); }
+  function retryPending(clientId: string) { void resend(api, outbox.current, clientId).then((why) => { if (why === "cannot_send") refusedToPost.current = true; bump((n) => n + 1); }); }
   function discardPending(clientId: string) { outbox.current.discard(clientId); bump((n) => n + 1); }
   async function send(text: string, parentSeq?: number, attachmentIds?: readonly string[]) {
     if (!selectedId) return;
     if (parentSeq === undefined) setPrefill(undefined);
-    await sendMessage(api, outbox.current, selectedId, text, parentSeq, attachmentIds);
-    if (outbox.current.all().some((p) => p.error === "cannot_send")) refusedToPost.current = true;
+    const why = await sendMessage(api, outbox.current, selectedId, text, parentSeq, attachmentIds);
+    if (why === "cannot_send") refusedToPost.current = true; // this send only: an older failed message does not count
     bump((n) => n + 1);
     if (outbox.current.isFrozen()) goSignedOut();
   }
@@ -945,7 +946,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
             ) : null}
             {workingAgents.length > 0 ? <ActivityRow working={workingAgents} /> : <TypingIndicator agentIds={typingNow} names={agentNames} />}
             {!isOwner && (canSend === false || refusedToPost.current)
-              ? <p className="read-only-note" role="status" data-testid="read-only-note">You can read this room. Ask the owner to let you post.</p>
+              ? <p className="read-only-note" role="status" data-testid="read-only-note">You can read this room. Ask the owner to let you post.{canSend !== false ? <> <button type="button" className="link" data-testid="read-only-retry" onClick={() => { refusedToPost.current = false; bump((n) => n + 1); }}>Try again</button></> : null}</p>
               : <MessageBox onSend={(t, ids) => void send(t, undefined, ids)}
               onUpload={filesOk && isOwner ? (f) => api.uploadFile(selected.id, f, f.name) : undefined} mentionables={mentionables} draftKey={selected.id} disabled={(selected as { archived?: boolean }).archived === true} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={(selected as { archived?: boolean }).archived ? "This room is archived" : `Message ${selected.kind === "room" ? "#" : ""}${selected.title}`} />}
           </>

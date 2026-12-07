@@ -35,7 +35,7 @@ export function Invites({ api, rooms, agents, onSignedOut }: {
   const [creating, setCreating] = useState(false);
   const [confirming, setConfirming] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
-  const grants = useGrants();
+  const grants = useGrants("member");
 
   const load = useCallback(async () => {
     try { setInvites(await api.invites()); }
