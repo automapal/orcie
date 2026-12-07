@@ -964,7 +964,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               onEditProfile={openAgent ? () => editProfile(openAgent.id) : undefined}
               onEditMemberProfile={editProfile}
               browserButton={browserButton}
-              roomControls={selected.kind === "room" && isOwner ? (
+              roomControls={selected.kind === "room" && isOwner && !selected.mirror ? (
                 <RoomControls title={selected.title} memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []}
                   agents={agentsLive.map((a) => ({ id: a.id, name: a.name, status: a.status, role: a.profile?.role }))}
                   replyMode={(selected as { replyMode?: "parallel" | "sequential" }).replyMode} archived={(selected as { archived?: boolean }).archived === true}
@@ -982,7 +982,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               newFromSeq={newFromSeq} onLoadOlder={() => loadOlder(selected.id)} onRetry={retryPending} onDiscard={discardPending}
               callsByReply={calls?.id === selected.id ? calls.byReply : undefined}
               emptyText={selected.kind === "room" ? ((memberRoster ? !memberRoster.agents.some((a) => a.answersYou) : roomMembers && roomMembers.length === 0)
-                ? (!isOwner ? `No agent in #${selected.title} for you yet.` : `No agents in #${selected.title} yet. Use + Add agents at the top to bring some in; then a message that names no agent goes to all of them, and @name asks just one.`)
+                ? (selected.mirror ? "Nothing has been posted in this shared room yet." : !isOwner ? `No agent in #${selected.title} for you yet.` : `No agents in #${selected.title} yet. Use + Add agents at the top to bring some in; then a message that names no agent goes to all of them, and @name asks just one.`)
                 : `This is the start of #${selected.title}. A message that names no agent goes to every agent here; start with @name to ask just one.`) : `This is the start of your direct message with ${openAgent?.name ?? selected.title}. Say hello to get started.`} />
             {panel === "hire" && planHidden && selected.id === hrDmId ? (
               <div className="plan-bar" data-testid="plan-bar"><span>{hirePlan ? "HR's agent plan is ready." : "Your agent plan is open."}</span>
