@@ -1,0 +1,76 @@
+// A member sees who is in a room: people by name, then agents, with the ones that don't answer them marked. The server does the
+// filtering (names only, no emails, roles, grants or ids of ungranted agents); the page only shows what it is given.
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { App } from "../src/App";
+import { ChatHeader } from "../src/ChatHeader";
+import type { Api } from "../src/api";
+
+class FakeES { onmessage = null; onerror = null; onopen = null; constructor(public url: string) {} close() { /* */ } }
+afterEach(() => { window.history.replaceState({}, "", "/"); });
+
+const base = { id: "room1", kind: "room", title: "General", unread: 0, lastSeq: 0, lastMessageAt: null, memberIds: [] as string[], lastPreview: "" };
+const people = [{ name: "Steven" }, { name: "Mia", you: true as const }, { name: "Member" }];
+const mixed = [{ name: "open1", answersYou: true }, { name: "HR", answersYou: false }];
+
+describe("the roster in a member's room header", () => {
+  it("lists people first with 'you' marked, then agents, and says which agent does not answer", () => {
+    render(<ChatHeader conversation={{ ...base } as never} members={[]} working={false} roster={{ people, agents: mixed }} />);
+    expect(screen.getByTestId("member-stack")).toHaveTextContent("5 members");
+    const rows = screen.getAllByTestId(/^roster-(person|agent)$/);
+    expect(rows.map((r) => r.getAttribute("data-testid"))).toEqual(["roster-person", "roster-person", "roster-person", "roster-agent", "roster-agent"]);
+    expect(rows[1]).toHaveTextContent("Mia");
+    expect(rows[1]).toHaveTextContent("you");
+    expect(rows[3]).toHaveAttribute("data-answers", "yes");
+    expect(rows[4]).toHaveAttribute("data-answers", "no");
+    expect(rows[4]).toHaveTextContent("doesn't answer you");
+    expect(document.body.textContent).not.toContain("@");
+  });
+  it("says 'No agent in this room for you' when no agent answers them, even if the room has agents", () => {
+    render(<ChatHeader conversation={{ ...base } as never} members={[]} working={false} roster={{ people, agents: [{ name: "HR", answersYou: false }] }} />);
+    expect(screen.getByText("No agent in this room for you")).toBeInTheDocument();
+    expect(screen.getByTestId("roster")).toHaveTextContent("doesn't answer you");
+  });
+  it("with an agent that answers them the line is the member count instead", () => {
+    render(<ChatHeader conversation={{ ...base } as never} members={[]} working={false} roster={{ people: [{ name: "Mia", you: true }], agents: [{ name: "open1", answersYou: true }] }} />);
+    expect(screen.queryByText("No agent in this room for you")).toBeNull();
+    expect(screen.getAllByText("2 members").length).toBeGreaterThan(0);
+  });
+  it("without a roster (the owner, or an older server) the old member list is unchanged", () => {
+    render(<ChatHeader conversation={{ ...base, memberIds: ["a1"] } as never} members={[{ id: "a1", name: "open1", status: "idle" }]} working={false} isOwner />);
+    expect(screen.queryByTestId("roster")).toBeNull();
+    expect(screen.getByTestId("member-menu")).toBeInTheDocument();
+  });
+});
+
+function api(room: Record<string, unknown>) {
+  return {
+    session: vi.fn(async () => ({ personId: "m", displayName: "Mia", role: "member", status: "approved", canSend: true, secondFactorPassed: true, csrfToken: "t" })),
+    conversations: vi.fn(async () => [room]), messages: vi.fn(async () => []), agents: vi.fn(async () => []), people: vi.fn(async () => []),
+    authMethods: vi.fn(async () => ({ google: false })), peers: vi.fn(async () => []), providers: vi.fn(async () => []), version: vi.fn(async () => ({ version: "dev" })),
+    csrfToken: () => "t",
+  } as unknown as Api;
+}
+const mount = (a: Api, isOwner = false) => {
+  window.history.replaceState({}, "", "/c/room1");
+  return render(<App api={a} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner={isOwner} canSend />);
+};
+
+describe("a member's room page uses the roster", () => {
+  it("shows the roster from the room response", async () => {
+    mount(api({ ...base, people, agents: mixed }));
+    expect(await screen.findByTestId("roster")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("member-stack"));
+    expect(screen.getAllByTestId("roster-agent")).toHaveLength(2);
+  });
+  it("a room whose agents are all ungranted says nothing here answers them, not the owner's 'Add agents' text", async () => {
+    mount(api({ ...base, memberIds: [], people, agents: [{ name: "HR", answersYou: false }] }));
+    await waitFor(() => expect(document.body.textContent).toContain("No agent in #General for you yet."));
+    expect(document.body.textContent).not.toContain("Add agents");
+  });
+  it("a room with an answering agent keeps the normal empty text", async () => {
+    mount(api({ ...base, memberIds: ["a1"], people, agents: [{ name: "open1", answersYou: true, id: "a1" }] }));
+    await screen.findByTestId("roster");
+    expect(document.body.textContent).not.toContain("for you yet.");
+  });
+});
