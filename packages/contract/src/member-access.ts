@@ -21,7 +21,7 @@ export interface MemberSessionState {
 }
 
 /** Every other route, for a member who is not `approved` yet: 403 `{ error, code }`. Enrolment routes stay open for `needs_enrol`. */
-export type MemberGateCode = "pending" | "denied" | "needs_enrol";
+export type MemberGateCode = "pending" | "denied" | "needs_enrol" | "needs_owner";
 
 /** The landing code (`/?signin=requests_full`) when 20 requests are already waiting; that stranger gets no row and no session. */
 export type MemberSigninCode = "requests_full";
@@ -64,4 +64,4 @@ export interface InvitesBody { readonly invites: readonly Invite[] }
 export interface InviteCreate extends ApproveBody { readonly email: string }
 
 /** Errors on the owner routes above. */
-export type MemberAccessError = "not_found" | "not_pending" | "bad_email" | "invite_exists" | "bad_grants" | "2fa_required";
+export type MemberAccessError = "not_found" | "not_pending" | "bad_email" | "invite_exists" | "bad_grants" | "2fa_required" | "not_expired";

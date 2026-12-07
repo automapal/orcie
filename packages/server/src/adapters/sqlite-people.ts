@@ -13,6 +13,8 @@ export interface Person {
   googleSub: string | null; createdAt: string; lastSeenAt: string | null;
   /** L2.3: the owner's per-person "can send" grant. Default off. Meaningless for the owner and for viewers. */
   canSend: boolean;
+  /** D78: when the owner last approved them (members only); a member without two-step 14 days later goes back to pending. */
+  approvedAt: string | null;
 }
 /** L2.3: what a member may see. Rooms give access; an agent grant only lets them address that agent in a room they can see. */
 export interface Grants { rooms: string[]; agents: string[] }
@@ -23,7 +25,10 @@ export interface PeopleStore {
   list(): Person[];
   /** A new person, pending, as a member. */
   create(p: { displayName: string; email: string; googleSub: string | null }, at: Date): Person;
-  setState(id: string, state: PersonState): void;
+  /** Approving also records `approvedAt` and clears `requested_at`, so a person approved through the public flow is never swept as a request. */
+  setState(id: string, state: PersonState, at: Date): void;
+  /** Restarts the 14 days of an approved member without touching their grants. */
+  restartApproval(id: string, at: Date): void;
   /** Binds (or with null, removes) the Google account of a person. */
   setSub(id: string, sub: string | null, email?: string): void;
   seen(id: string, at: Date): void;
@@ -79,11 +84,14 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
     CREATE INDEX IF NOT EXISTS member_posts_by_person ON member_posts (workspace_id, person_id, at_ms);
   `);
   try { db.exec("ALTER TABLE people ADD COLUMN requested_at TEXT"); } catch { /* already there */ }
+  try { db.exec("ALTER TABLE people ADD COLUMN approved_at TEXT"); } catch { /* already there */ }
+  // People approved before this column existed get their 14 days from now, not from the past.
+  db.prepare("UPDATE people SET approved_at=? WHERE workspace_id=? AND state='approved' AND role<>'owner' AND approved_at IS NULL").run(now.toISOString(), workspaceId);
   try { db.exec("ALTER TABLE people ADD COLUMN can_send INTEGER NOT NULL DEFAULT 0"); } catch { /* already there */ }
   const q = (sql: string) => db.prepare(sql);
   // The owner always exists, approved; its record is never changed through the API.
   q("INSERT OR IGNORE INTO people (workspace_id, id, display_name, email, state, role, created_at) VALUES (?, ?, 'Owner', '', 'approved', 'owner', ?)").run(workspaceId, OWNER_ID, now.toISOString());
-  const row = (r: any): Person => ({ id: r.id, displayName: r.display_name, email: r.email, state: r.state, role: r.role, googleSub: r.google_sub ?? null, createdAt: r.created_at, lastSeenAt: r.last_seen_at ?? null, canSend: r.can_send === 1 });
+  const row = (r: any): Person => ({ id: r.id, displayName: r.display_name, email: r.email, state: r.state, role: r.role, googleSub: r.google_sub ?? null, createdAt: r.created_at, lastSeenAt: r.last_seen_at ?? null, canSend: r.can_send === 1, approvedAt: r.approved_at ?? null });
   return {
     get(id) { const r = q("SELECT * FROM people WHERE workspace_id=? AND id=?").get(workspaceId, id); return r ? row(r) : undefined; },
     bySub(sub) { const r = q("SELECT * FROM people WHERE workspace_id=? AND google_sub=?").get(workspaceId, sub); return r ? row(r) : undefined; },
@@ -94,7 +102,11 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
         .run(workspaceId, id, p.displayName, p.email, p.googleSub, at.toISOString());
       return this.get(id)!;
     },
-    setState(id, state) { q("UPDATE people SET state=? WHERE workspace_id=? AND id=? AND role<>'owner'").run(state, workspaceId, id); },
+    setState(id, state, at) {
+      if (state === "approved") q("UPDATE people SET state='approved', approved_at=?, requested_at=NULL WHERE workspace_id=? AND id=? AND role<>'owner'").run(at.toISOString(), workspaceId, id);
+      else q("UPDATE people SET state=? WHERE workspace_id=? AND id=? AND role<>'owner'").run(state, workspaceId, id);
+    },
+    restartApproval(id, at) { q("UPDATE people SET approved_at=? WHERE workspace_id=? AND id=? AND state='approved' AND role<>'owner'").run(at.toISOString(), workspaceId, id); },
     setSub(id, sub, email) {
       q("UPDATE people SET google_sub=? WHERE workspace_id=? AND id=?").run(sub, workspaceId, id);
       if (email !== undefined) q("UPDATE people SET email=? WHERE workspace_id=? AND id=?").run(email, workspaceId, id);
