@@ -74,8 +74,9 @@ app open. Grants: rooms A and B, one agent, "can post" on.
    scope line updates. Pass: with no re-login, room B leaves the guest's
    sidebar on their next event, and a post there is refused at once (404,
    the same as a room that doesn't exist).
-4. Revoke is complete for room B: the guest can't open it, search finds
-   nothing from it, and its files can't be fetched (404).
+4. Revoke is complete for room B: the guest can't open it and search finds
+   nothing from it. (Files: members get 404 on /api/files/:id everywhere
+   today. See the open question on granted-room files.)
 5. Widen: owner adds room B back, plus a second agent, and saves. Pass: the
    room and agent appear for the guest with no re-login. The new agent
    answers a "(PM check)" post within 2 minutes.
@@ -85,6 +86,4 @@ app open. Grants: rooms A and B, one agent, "can post" on.
 7. An unused invite can be revoked and reissued with new grants. A used
    invite shows no Edit.
 8. Limits: Edit access isn't offered on the owner's row. A guest calling
-   the route gets 404.
-```
-
+   PUT /api/people/:id/access gets 404.
