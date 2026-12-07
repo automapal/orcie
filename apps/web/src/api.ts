@@ -543,7 +543,7 @@ export class Api {
   async approveAccess(personId: string, grants: ApproveBody): Promise<PersonView> {
     return this.call<PersonView>("POST", `/api/people/${Api.id(personId)}/approve`, grants);
   }
-  /** Owner only (two-step): replace a person's role, posting right and rooms. D88: no agent list; the server refuses a body that sends one. */
+  /** Owner only (two-step): replace a person's role, posting right and rooms. D88: no agent list; a save without agents leaves the stored list unchanged. */
   async setAccess(personId: string, a: { role: "member" | "viewer"; canSend: boolean; rooms: readonly string[] }): Promise<void> {
     await this.call<unknown>("PUT", `/api/people/${Api.id(personId)}/access`, a);
   }

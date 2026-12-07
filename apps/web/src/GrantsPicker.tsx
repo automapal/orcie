@@ -1,5 +1,5 @@
 // D78: the choice of what a new member may do. It starts with nothing ticked (read only, no rooms); the owner ticks each
-// room. D88: a room grant alone decides who an agent answers there, and a member may DM any agent, so there is no agent list. Used for approving a request and for an invite, so both ask the same way.
+// room. D88: the room grant alone decides which agents a member talks to, so there is no agent list. Used for approving a request and for an invite, so both ask the same way.
 import { useState } from "react";
 import type { ApproveBody } from "./contract";
 
