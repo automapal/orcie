@@ -692,7 +692,7 @@ describe("send_message tool", () => {
     if (other === "no-agent") throw new Error("room");
     script = ({ agentId, prompt }) => agentId === "ada" && prompt.includes("send Bo a ping")
       ? { text: "NO_REPLY", tools: [["send_message", { conversationId: room.id, text: "@Bo ping from a tool" }], ["send_message", { conversationId: other.id, text: "leak" }]] }
-      : prompt.includes("ping from a tool") ? "pong" : "NO_REPLY";
+      : prompt.split("New messages:").pop()!.includes("ping from a tool") ? "pong" : "NO_REPLY"; // the new messages, not the history (D87)
     owner(ada.dmId, "send Bo a ping"); await router.idle();
     expect(texts(room.id)).toEqual(["Ada: @Bo ping from a tool", "Bo: pong"]);
     expect(texts(other.id)).toEqual([]);

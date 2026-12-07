@@ -94,7 +94,9 @@ describe("G4: retrying a turn after a restart", () => {
     expect(t).toHaveLength(1);
     expect(t[0].prompt).not.toMatch(/retry/i);
     expect(t[0].prompt).toContain("new one");
-    expect(t[0].prompt).not.toContain("keep failing");
+    // The abandoned message is not handled again; a fresh session shows it only as history (D87), never as a new message.
+    expect(t[0].prompt.split("New messages:").pop()).not.toContain("keep failing");
+    expect(t[0].prompt.split("New messages:")[0]).toMatch(/Recent messages in this conversation[\s\S]*#1 user at [^\n]*: keep failing/);
     expect(held.length).toBe(3);
   });
 

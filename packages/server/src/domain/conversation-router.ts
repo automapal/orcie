@@ -11,7 +11,7 @@ import { createToolGate, type ToolLimits } from "./tool-gate.js";
 import { BROWSER_NOTE, frameHash, neutralise, profileFrame, restrictedFrame } from "./profile.js";
 import { activitySummary, builtinSummary, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
-import { buildTurnPrompt, RESTRICTED_NOTE, RESTRICTED_UNSUPPORTED, replyToPost, rosterBlock, TURN_IMAGE_BYTES, turnImages, wakeNote, type RosterEntry } from "./turns.js";
+import { buildTurnPrompt, HISTORY_LIMITS, historyBlock, RESTRICTED_NOTE, RESTRICTED_UNSUPPORTED, replyToPost, rosterBlock, TURN_IMAGE_BYTES, turnImages, wakeNote, type RosterEntry } from "./turns.js";
 import { createRedactor, redactDeep, type RedactSecret } from "./redact.js";
 
 /** The provider id of external agents (spec 07.5): no container and no provider; a remote client drives them. */
@@ -330,7 +330,11 @@ export function createRouter(d: RouterDeps): Router {
       const earlier = retry ? (d.activity?.calls(turnKey, agentId, conversationId) ?? []) : [];
       // A turn woken by a reply in a thread answers in that thread: the thread of the last message that isn't a notice.
       const threadSeq = [...unseen].reverse().find((m) => m.senderRole !== "system")?.parentSeq;
-      const prompt = rt !== undefined ? buildTurnPrompt({ note: RESTRICTED_NOTE, memoryBlock: "", messages: unseen }) : buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, ...(threadSeq !== undefined ? { thread: threadSeq } : {}), ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, messages: unseen, roster: rosterBlock(d.roster?.(conversationId) ?? []) });
+      // D87: a turn that doesn't resume its session (new, profile edit, taint reset, vault secret, lost session) gets this
+      // conversation's recent history first. In a clean turn tainted lines are placeholders, so the turn stays clean.
+      const hist = rt === undefined && prior === undefined && d.delivery.history ? d.delivery.history(conversationId, unseen[0]!.seq, HISTORY_LIMITS.messages) : undefined;
+      const history = hist ? historyBlock(hist.messages, hist.total, tainted) : "";
+      const prompt = rt !== undefined ? buildTurnPrompt({ note: RESTRICTED_NOTE, memoryBlock: "", messages: unseen }) : buildTurnPrompt({ history, note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, ...(threadSeq !== undefined ? { thread: threadSeq } : {}), ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, messages: unseen, roster: rosterBlock(d.roster?.(conversationId) ?? []) });
       let usedTools = false;
       let refusedRestricted = false;
       const ownerOnly = kind === "owner-dm" && !tainted && unseen.length > 0 && unseen.every((m) => m.senderRole === "owner" && !m.tainted);

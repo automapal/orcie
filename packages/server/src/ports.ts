@@ -485,6 +485,11 @@ export interface DeliveryStore {
    * `from` (another turn, maybe in another process or session, already handled these messages), so the caller posts nothing.
    */
   claim?(agentId: string, conversationId: string, from: number, to: number): boolean;
+  /**
+   * D87: this conversation's messages before `beforeSeq` (people's and agents', the agent's own included; no system notices),
+   * newest first, at most `limit`, and how many there are in all.
+   */
+  history?(conversationId: string, beforeSeq: number, limit: number): { messages: DeliveredMessage[]; total: number };
   /** Messages after the agent's position from others (not its own, not system notices except a due reminder), oldest first. */
   unseen(agentId: string, conversationId: string, limit: number): DeliveredMessage[];
   /** A thread's root (its text, whoever wrote it, a system notice too) and who replied (ids only, no system notices): room thread routing. */

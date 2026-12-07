@@ -49,6 +49,13 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
       // No row yet means position 0: the first claim inserts it; a second one finds the row and fails above or here.
       return from === 0 && Number(q("INSERT OR IGNORE INTO delivery_positions (workspace_id, agent_id, conversation_id, seq) VALUES (?,?,?,?)").run(workspaceId, a, c, to).changes) === 1;
     },
+    history(c, beforeSeq, limit) {
+      const where = "workspace_id=? AND conversation_id=? AND seq<? AND sender_role != 'system'";
+      const total = Number((q(`SELECT COUNT(*) AS n FROM messages WHERE ${where}`).get(workspaceId, c, beforeSeq) as { n: number }).n);
+      const rows = q(`SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq FROM messages WHERE ${where} ORDER BY seq DESC LIMIT ?`)
+        .all(workspaceId, c, beforeSeq, Math.max(1, limit)) as M[];
+      return { messages: rows.map(view), total };
+    },
     unseen(a, c, limit) {
       const pos = this.position(a, c);
       return (q("SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq FROM messages WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND (sender_role != 'system' OR sender_id IN ('reminder','wake')) ORDER BY seq LIMIT ?")
