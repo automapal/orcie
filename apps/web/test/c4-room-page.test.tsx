@@ -2,7 +2,7 @@
 // empty text, and the header counts the agents really in the room on both sides.
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { App } from "../src/App";
+import { App, composerPlaceholder } from "../src/App";
 import type { Api } from "../src/api";
 
 class FakeES {
@@ -54,5 +54,13 @@ describe("C4 on the room page", () => {
       FakeES.last.emit({ id: 1, type: "message", message: { conversationId: "room1", seq: 1, senderId: "system", senderName: "Orcie", senderRole: "system", text: "Scout (Acme) left the room.", createdAt: "2026-12-07T10:00:00Z", attachments: [], lastReplyAt: null } });
     });
     expect(await screen.findByText("No agents yet", { exact: false, selector: "[data-testid='conversation-status'] *, [data-testid='conversation-status']" })).toBeInTheDocument();
+  });
+});
+
+describe("the message box's hint", () => {
+  it("names the room, and cuts a long name so it fits one line at 390", () => {
+    expect(composerPlaceholder("room", "General")).toBe("Message #General");
+    expect(composerPlaceholder("room", "Quarterly planning with Acme and Globex longname")).toBe("Message #Quarterly planning with…");
+    expect(composerPlaceholder("dm", "echo")).toBe("Message echo");
   });
 });

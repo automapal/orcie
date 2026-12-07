@@ -48,13 +48,17 @@ test("the owner shares a room with a paired Orcie, sees its agent with an org ta
   await offer.tap();
   await expect(page.getByTestId("share-agent")).toContainText("Scout");
   expect(calls[0]).toBe(`POST {"peerId":"${PEER.id}"}`);
-  // Shared, the header is at its fullest ("Share (1)"): the long name still reads from its start and ends in an ellipsis.
+  // Shared, the header is at its fullest ("Share (1)"): the long name still reads from its start.
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("room-share-menu")).toHaveCount(0);
   const name = page.locator(".chat-header .chat-title-name");
   await expect(name).toHaveText(`#${LONG}`);
-  expect((await name.boundingBox())!.width, "the room's name keeps room to read").toBeGreaterThanOrEqual(70);
-  expect(await name.evaluate((n) => [getComputedStyle(n).textOverflow, n.scrollWidth > n.clientWidth])).toEqual(["ellipsis", true]);
+  expect((await name.boundingBox())!.width, "the room's name keeps room to read").toBeGreaterThanOrEqual(90);
+  // It wraps to two lines (commander, 28e9f036: one line left "#Quarte…"), then ends in an ellipsis.
+  const box = await name.evaluate((n) => ({ h: n.clientHeight, lh: parseFloat(getComputedStyle(n).lineHeight), more: n.scrollHeight > n.clientHeight }));
+  expect(box.h, "two lines of the name").toBeGreaterThanOrEqual(2 * box.lh - 1);
+  expect(box.more).toBe(true);
+  expect(await page.getByTestId("composer-input").getAttribute("placeholder")).toBe("Message #quarterly-planning-with…");
   await page.getByTestId("room-share").tap();
   const panel = (await page.getByTestId("room-share-menu").boundingBox())!;
   expect(panel.x).toBeGreaterThanOrEqual(0);

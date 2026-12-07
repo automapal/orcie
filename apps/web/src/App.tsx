@@ -105,6 +105,12 @@ const HIRE_PROMPT = "Please hire an agent named ";
 
 const MEMBER_GONE = "The owner no longer shares this room with you.";
 
+/** The message box's hint names the conversation; a long name is cut, so it stays on one line at 390 (commander, 28e9f036). */
+export function composerPlaceholder(kind: string, title: string): string {
+  const name = [...title].length > 24 ? `${[...title].slice(0, 23).join("")}…` : title;
+  return `Message ${kind === "room" ? "#" : ""}${name}`;
+}
+
 export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPollMs = 60_000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor: setUpOutside, onTwoFactorDone, isOwner = true, canSend, signinOutcome }: AppProps) {
   const [signedOut, setSignedOut] = useState(false);
   const [ready, setReady] = useState(false);
@@ -1016,7 +1022,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               : !isOwner && (canSend === false || (canSend !== true && refusedToPost.current))
               ? <p className="read-only-note" role="status" data-testid="read-only-note">You can read this room. Ask the owner to let you post.{canSend !== false ? <> <button type="button" className="link" data-testid="read-only-retry" onClick={() => { refusedToPost.current = false; bump((n) => n + 1); }}>Try again</button></> : null}</p>
               : <MessageBox onSend={(t, ids) => void send(t, undefined, ids)}
-              onUpload={filesOk && isOwner ? (f) => api.uploadFile(selected.id, f, f.name) : undefined} mentionables={mentionables} draftKey={selected.id} disabled={(selected as { archived?: boolean }).archived === true} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={(selected as { archived?: boolean }).archived ? "This room is archived" : `Message ${selected.kind === "room" ? "#" : ""}${selected.title}`} />}
+              onUpload={filesOk && isOwner ? (f) => api.uploadFile(selected.id, f, f.name) : undefined} mentionables={mentionables} draftKey={selected.id} disabled={(selected as { archived?: boolean }).archived === true} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={(selected as { archived?: boolean }).archived ? "This room is archived" : composerPlaceholder(selected.kind, selected.title)} />}
             {postNotice && postNotice.roomId === selected.id && !selected.mirror ? <p className="post-notice" role="status" data-testid="post-notice">{postNotice.text}</p> : null}
           </>
         ) : null}

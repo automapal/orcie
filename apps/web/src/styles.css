@@ -1413,3 +1413,10 @@ select:disabled { opacity: .55; cursor: default; }
   .chat-header [data-testid="room-share"] .share-n { font-size: 12px; }
   .chat-header .room-controls { flex-shrink: 0; }
 }
+
+/* Phones (commander, 28e9f036): a long room name wraps to two lines instead of "#Quarte…", and the member stack shows one avatar
+   (the list is one tap away, "n members" is under the title). */
+@media (max-width: 640px) {
+  .chat-header .chat-title-name { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; line-height: 1.2; }
+  .chat-header .member-stack .avatar:not(:first-child) { display: none; }
+}
