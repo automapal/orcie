@@ -65,6 +65,8 @@ export interface AppProps {
   onTwoFactorDone?: (() => void) | undefined;
   /** The signed-in person is the owner: shows People and Settings. */
   isOwner?: boolean;
+  /** A member whose access has no posting (the session says so). Unknown means the server decides, and a refused post then shows the note. */
+  canSend?: boolean;
   /** A fixed `?signin=` outcome from a failed Google callback, shown on the signed-out screen. */
   signinOutcome?: SigninOutcomeCode | undefined;
 }
@@ -96,7 +98,7 @@ function reducer(s: StreamState, a: Action): StreamState {
 
 const HIRE_PROMPT = "Please hire an agent named ";
 
-export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor: setUpOutside, onTwoFactorDone, isOwner = true, signinOutcome }: AppProps) {
+export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor: setUpOutside, onTwoFactorDone, isOwner = true, canSend, signinOutcome }: AppProps) {
   const [signedOut, setSignedOut] = useState(false);
   const [ready, setReady] = useState(false);
   const [conversations, setConversations] = useState<readonly ConversationView[]>([]);
@@ -213,6 +215,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   // U4: a short note on the home screen after a lay-off.
   const [flash, setFlash] = useState<string | undefined>(undefined);
   const outbox = useRef(new Outbox());
+  const refusedToPost = useRef(false); // sticky: the server said this member may not post
   const goSignedOut = useCallback(() => { outbox.current.freeze(); dispatch({ type: "reset" }); setConversations([]); setSignedOut(true); }, []);
 
   const selectedId = location.kind === "conversation" ? location.id : undefined;
@@ -659,12 +662,13 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
       return got.length;
     } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
-  function retryPending(clientId: string) { void resend(api, outbox.current, clientId).then(() => bump((n) => n + 1)); }
+  function retryPending(clientId: string) { void resend(api, outbox.current, clientId).then(() => { if (outbox.current.all().some((p) => p.error === "cannot_send")) refusedToPost.current = true; bump((n) => n + 1); }); }
   function discardPending(clientId: string) { outbox.current.discard(clientId); bump((n) => n + 1); }
   async function send(text: string, parentSeq?: number, attachmentIds?: readonly string[]) {
     if (!selectedId) return;
     if (parentSeq === undefined) setPrefill(undefined);
     await sendMessage(api, outbox.current, selectedId, text, parentSeq, attachmentIds);
+    if (outbox.current.all().some((p) => p.error === "cannot_send")) refusedToPost.current = true;
     bump((n) => n + 1);
     if (outbox.current.isFrozen()) goSignedOut();
   }
@@ -841,7 +845,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
     <DetailLoader.Provider value={detailLoader}>
     <MentionNames.Provider value={mentionAll}>
     <div className={`app${selected || page !== undefined || panel !== "none" || (homeOnPhone && location.kind === "home") || location.kind === "twofa" || passwordsOpen || orgOpen || auditOpen || remindersOpen || tasksOpen || needsOpen ? " has-selection" : ""}`}>
-      <Sidebar agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen}
+      <Sidebar agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} memberView={!isOwner} onNewAgent={isOwner && hrDmId ? hire : undefined} onNewRoom={isOwner ? () => void showRoomForm() : undefined} onOpenOrg={isOwner ? openOrg : undefined} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen}
         onOpenNeeds={isOwner && ownerPages && requestsOk ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount + accessCount}
         onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
         onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
@@ -927,7 +931,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
               agentMenu={openAgent && isOwner ? <AgentMenu key={openAgent.id} agent={{ id: openAgent.id, name: openAgent.name, role: agentRole(openAgent), autonomy: openAgent.autonomy, size: sizeOf(openAgent), kind: openAgent.kind, providerId: openAgent.providerId }} actions={menuActions} onLaidOff={(a) => laidOff(openAgent.name, a, openAgent.kind)} showRestart /> : undefined} />
             {browserAgent ? <BrowserPanel key={browserAgent.id} api={api} agentId={browserAgent.id} agentName={browserAgent.name} streamState={browsers?.[browserAgent.id]}
               twoFactorOk={twoFactor?.enrolled === true} onSetUpTwoFactor={onSetUpTwoFactor} onClose={closeBrowser} onSignedOut={goSignedOut} /> : null}
-            <MessagePane key={selected.id} conversationId={selected.id} messages={messages} isOwner
+            <MessagePane key={selected.id} conversationId={selected.id} messages={messages} isOwner={isOwner}
               pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)}
               highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}
               newFromSeq={newFromSeq} onLoadOlder={() => loadOlder(selected.id)} onRetry={retryPending} onDiscard={discardPending}
@@ -940,8 +944,10 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
                 <button type="button" className="primary" data-testid="plan-open" onClick={() => setPlanHidden(false)}>Open the plan</button></div>
             ) : null}
             {workingAgents.length > 0 ? <ActivityRow working={workingAgents} /> : <TypingIndicator agentIds={typingNow} names={agentNames} />}
-            <MessageBox onSend={(t, ids) => void send(t, undefined, ids)}
-              onUpload={filesOk && isOwner ? (f) => api.uploadFile(selected.id, f, f.name) : undefined} mentionables={mentionables} draftKey={selected.id} disabled={(selected as { archived?: boolean }).archived === true} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={(selected as { archived?: boolean }).archived ? "This room is archived" : `Message ${selected.kind === "room" ? "#" : ""}${selected.title}`} />
+            {!isOwner && (canSend === false || refusedToPost.current)
+              ? <p className="read-only-note" role="status" data-testid="read-only-note">You can read this room. Ask the owner to let you post.</p>
+              : <MessageBox onSend={(t, ids) => void send(t, undefined, ids)}
+              onUpload={filesOk && isOwner ? (f) => api.uploadFile(selected.id, f, f.name) : undefined} mentionables={mentionables} draftKey={selected.id} disabled={(selected as { archived?: boolean }).archived === true} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={(selected as { archived?: boolean }).archived ? "This room is archived" : `Message ${selected.kind === "room" ? "#" : ""}${selected.title}`} />}
           </>
         ) : null}
       </main>

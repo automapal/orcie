@@ -69,6 +69,8 @@ export function Root(props: AppProps) {
   // revoke or expiry then says "Your sign-in has ended", not "Signing in with Google didn't work" (commander's find).
   const [outcome, setOutcome] = useState(() => takeSigninOutcome());
   const [owner, setOwner] = useState(true);
+  // A member session may say whether the owner let them post; absent means the server decides when they try.
+  const [memberCanSend, setMemberCanSend] = useState<boolean | undefined>(undefined);
 
   const check = useCallback(async () => {
     try {
@@ -77,6 +79,7 @@ export function Root(props: AppProps) {
       const member = memberState(s);
       if (member && (member.status === "pending" || member.status === "denied")) { setScreen({ kind: "waiting", state: member }); return; }
       setOwner(s.role === "owner");
+      setMemberCanSend(s.role !== "owner" && typeof (s as unknown as { canSend?: unknown }).canSend === "boolean" ? (s as unknown as { canSend: boolean }).canSend : undefined);
       if (s.secondFactorRequired && !s.secondFactorPassed) {
         setScreen(s.secondFactorEnrolled ? { kind: "verify" } : { kind: "enroll", required: true });
         return;
@@ -106,7 +109,7 @@ export function Root(props: AppProps) {
     case "verify": return <VerifyScreen api={api} onPassed={restart} onSignedOut={toSignedOut} />;
     case "enroll": return <EnrollScreen api={api} required={screen.required} onDone={restart} onCancel={() => void check()} onSignedOut={toSignedOut} />;
     case "app":
-      return <LoadGuard><Suspense fallback={loading}><App key={generation} {...props} isOwner={owner} signinOutcome={outcome} twoFactor={{ enrolled: screen.enrolled, recoveryCodesLeft: screen.recoveryCodesLeft }}
+      return <LoadGuard><Suspense fallback={loading}><App key={generation} {...props} isOwner={owner} {...(memberCanSend !== undefined ? { canSend: memberCanSend } : {})} signinOutcome={outcome} twoFactor={{ enrolled: screen.enrolled, recoveryCodesLeft: screen.recoveryCodesLeft }}
         onSetUpTwoFactor={screen.enrolled || !screen.canEnroll ? undefined : () => setScreen({ kind: "enroll", required: false })} onTwoFactorDone={restart} /></Suspense></LoadGuard>;
   }
 }

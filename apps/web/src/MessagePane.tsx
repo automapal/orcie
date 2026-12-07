@@ -125,6 +125,18 @@ export function MessagePane(props: MessagePaneProps) {
   );
 }
 
+/** Why a send was refused, in words. The code is the server's stable one; anything else just says it wasn't sent. */
+export function unsentReason(error?: string): string {
+  switch (error) {
+    case "cannot_send": return "The owner hasn't let you post here.";
+    case "rate_limited": case "http_429": return "Too many messages. Wait a moment, then retry.";
+    case "member_budget": return "Daily limit reached. Try again tomorrow.";
+    case "archived": case "http_409": return "This room is archived.";
+    case "http_403": return "You can't post here.";
+    default: return "";
+  }
+}
+
 /** A message the viewer sent that the server has not confirmed. A failed one stays until retried or deleted. */
 export function PendingItem({ p, onRetry, onDiscard }: { p: Pending; onRetry?: ((id: string) => void) | undefined; onDiscard?: ((id: string) => void) | undefined }) {
   const failed = p.state === "failed";
@@ -136,7 +148,7 @@ export function PendingItem({ p, onRetry, onDiscard }: { p: Pending; onRetry?: (
         <div className="post-outgoing-state">
           {failed ? (
             <>
-              <span role="alert">Not sent.</span>
+              <span role="alert" data-testid="pending-reason">{unsentReason(p.error) ? `Not sent. ${unsentReason(p.error)}` : "Not sent."}</span>
               {onRetry ? <button type="button" data-testid="pending-retry" onClick={() => onRetry(p.clientId)}>Retry</button> : null}
               {onDiscard ? <button type="button" data-testid="pending-delete" onClick={() => onDiscard(p.clientId)}>Delete</button> : null}
             </>

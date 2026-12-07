@@ -1,4 +1,4 @@
-import { SignedOutError, type Api } from "./api";
+import { ApiError, SignedOutError, type Api } from "./api";
 import type { Outbox } from "./outbox";
 
 // The message stays in the outbox until the server confirms it. A failure leaves it there, marked
@@ -11,7 +11,7 @@ async function attempt(api: Api, outbox: Outbox, clientId: string): Promise<void
     outbox.confirm(clientId);
   } catch (e) {
     if (e instanceof SignedOutError) { outbox.fail(clientId, "signed out"); outbox.freeze(); return; }
-    outbox.fail(clientId, e instanceof Error ? e.message : "failed");
+    outbox.fail(clientId, e instanceof ApiError ? (e.code ?? `http_${e.status}`) : e instanceof Error ? e.message : "failed");
   }
 }
 
