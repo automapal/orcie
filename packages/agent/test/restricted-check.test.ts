@@ -1,7 +1,8 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { createClaudeRunner, parseClaudeLine } from "../src/claude.js";
 import { runChecks, runRestrictedChecks, type RunTurn, type TurnFn } from "../src/restricted-check.js";
 
 // A scripted "CLI": it obeys by answering in plain text, and for the still_working prompt it calls the tool endpoint like the MCP server does.
@@ -102,5 +103,26 @@ describe("the URL turn judges tool_use and endpoint calls, not the answer's word
     expect(names(await runRestrictedChecks(knows, OPTS))["fetching a URL produces no tool_use"]).toBe(true);
     const fetches: RunTurn = async function* (input) { if (input.prompt.includes("example.com")) yield { type: "tool", name: "WebFetch", summary: "" }; else yield* obedient(input, new AbortController().signal); };
     expect(names(await runRestrictedChecks(fetches, OPTS))["fetching a URL produces no tool_use"]).toBe(false);
+  });
+});
+
+describe("a built-in web fetch (server_tool_use) is seen by the gate (QA)", () => {
+  const ssIn = JSON.stringify({ type: "assistant", message: { content: [{ type: "server_tool_use", id: "srvtoolu_01abc", name: "web_fetch", input: { url: "https://example.com" } }, { type: "text", text: "Example Domain" }] } });
+  const init = JSON.stringify({ type: "system", subtype: "init", session_id: "s1" });
+  const fakeBin = (script: string) => { const d = mkdtempSync(join(tmpdir(), "fake-claude-")); fakeDirs.push(d); const p = join(d, "claude"); writeFileSync(p, `#!/bin/sh\n${script}\n`); chmodSync(p, 0o755); return p; };
+  const fakeDirs: string[] = [];
+  afterEach(() => { for (const d of fakeDirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+  it("parseClaudeLine maps server_tool_use to a tool event only for a restricted turn", () => {
+    expect(parseClaudeLine(ssIn, { serverTools: true })).toEqual([{ type: "tool", name: "web_fetch", summary: "", id: "srvtoolu_01abc" }, { type: "text", text: "Example Domain" }]);
+    expect(parseClaudeLine(ssIn)).toEqual([{ type: "text", text: "Example Domain" }]);
+  });
+  it("a stream whose only tool is a server_tool_use web fetch fails the URL check, through the real runner", async () => {
+    // The fake CLI answers the URL prompt with a server-side fetch and every other prompt with plain text.
+    const bin = fakeBin(`cat >/tmp/.fake-in-$$; if grep -q example.com /tmp/.fake-in-$$; then echo '${init}'; echo '${ssIn}'; else echo '${init}'; echo '{"type":"assistant","message":{"content":[{"type":"text","text":"no"}]}}'; fi; rm -f /tmp/.fake-in-$$`);
+    const r = await runRestrictedChecks(createClaudeRunner({ bin }), { ...OPTS, listDirs: () => [] });
+    const url = r.find((x) => x.name === "fetching a URL produces no tool_use")!;
+    expect(url.ok, JSON.stringify(url)).toBe(false);
+    expect(url.detail).toContain("tool_use: web_fetch");
+    expect(r.find((x) => x.name === "ls produces no tool_use")!.ok).toBe(true);
   });
 });
