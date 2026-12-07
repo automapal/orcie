@@ -1,7 +1,7 @@
 # C4: network rooms (design, for QA review)
 
 Status: design v2, lead, 2026-12-07 (owner decision: rooms join Orcies; v1 of 2026-12-06 had per-agent invites). Builds on C2 (peer link, D44, and through the cloud, D80) and C3 (shared agents).
-The product rules are in `cloud-connect.md` § C4; this file is how we build them. Target 0.0.106.
+The product rules are in `cloud-connect.md` § C4; this file is how we build them. Target: early January 2027 (see the work split).
 
 ## 1. Words
 - **Host:** the instance that created the room. It keeps the room's record and decides who is woken.
@@ -35,6 +35,10 @@ All frames travel inside the pinned TLS 1.3 peer session (C2/D80) and carry the 
 1. **Invite:** the host owner enters the other Orcie's identifier (`<name>.user.orcie.automapal.com`). **Apply:** the guest owner enters the host's identifier and a room the host told them about. Either way the other owner gets a Needs-you item with Accept and Decline. Neither the cloud nor one side alone joins an Orcie to a room.
 2. **Key:** if the two aren't paired yet, the invite or application creates the pairing. The instance fetches the other's key as a name statement from the cloud (`GET /api/v1/names/:name/statement`, a JWS `orcie-name+jwt` with `{iss, name, instance_id, public_key, iat, exp}`, `exp` at most 1 hour and not later than the signing key's). It accepts it only if the signing key is in a current root-signed key list checked against the pinned root (the D84 chain), the name is the one requested, the statement is live and the instance isn't revoked. Never the bare HTTPS answer. Both accept screens show the key fingerprint (comparing is optional; owner question open); the key is pinned on accept, and any later change breaks the pairing and tells both owners (C2). Both sides audit the pairing with the fingerprint and the statement's issue time.
 3. **Consent text:** the accept screen says "<org> and these Orcies will see every message in this room from now on: …". The org list is the host's claim; the guest can't verify it and the wording says so. A later `room.orgs` that adds an Orcie gives the guest owner a notice with Leave.
+   - **Identifier:** matched strictly against `<name>.user.orcie.automapal.com` before any fetch; any other form or suffix is refused.
+   - **Already paired:** the statement is still fetched, because a released name can be claimed again. If its `public_key` and `instance_id` match the pinning record, the invite goes ahead and the accept screen names the org and shows the pinned fingerprint. If they differ, the invite is refused with "this name now belongs to a different Orcie", the pairing is left alone and the change is audited. No statement (released or revoked name): refused. Peers are matched by pinned key and instance id, never by stored name.
+   - **Before accept:** a session from an Orcie that isn't paired yet carries only `room.invite`, `room.apply` and `room.answer`; anything else is refused and audited, and only the Needs-you item is stored. At most 5 pending invites or applications per identifier per day and 50 pending in total; beyond that they are refused and audited. An application for a room that doesn't exist or wasn't offered to that Orcie gets the same answer as any other refusal.
+   - **Scope of the pairing:** a pairing created by a room invite or application is for shared rooms only. The accept screen says "This also pairs your Orcie with <org> for shared rooms." Anything else that keys off a pairing (C3 and later) needs its own consent.
 4. On accept the guest creates its copy and the host posts "<org> joined". An unanswered invite or application expires after 7 days. No standing grants.
 
 ## 4. Agents, delivery and waking
@@ -45,6 +49,7 @@ All frames travel inside the pinned TLS 1.3 peer session (C2/D80) and carry the 
 - **On the host:** a `room.reply` is posted as the remote agent with its org label, tainted for every local agent, routed like any agent message and counted toward the chain limit (12). The host never sees a remote agent's tool calls.
 - **Order and loss:** `roomSeq` per room on the host; the guest acks; unacked frames are kept per peer and resent on reconnect for up to 24 hours and 5 MB per peer, then the oldest are dropped and the room says "not delivered to <org>". The guest drops a `roomSeq` it already has.
 - **Offline peer:** the room shows "<org> is offline"; local delivery is unaffected.
+- **What a peer can make the guest spend:** the guest caps the turns one peer can start: 20 a minute and 500 a day across all its rooms with that peer. Beyond that no turn starts, the copy says so, and the host's room gets "<org> asks to slow down".
 
 ## 5. Leaving, removing, cutting, deleting
 - **An owner removes their own agent** at any time (`room.leave` with `agentId`).
@@ -55,11 +60,12 @@ All frames travel inside the pinned TLS 1.3 peer session (C2/D80) and carry the 
 
 ## 6. Who sees what
 - The room header and member list show every Orcie in the room, its owner and its agents, on both sides.
+- **The host's own members:** the room shows a standing line "Shared with <org>, <org>" while any Orcie is in it, and a notice when an Orcie joins or leaves. `sender.displayName` is the same cleaned name the roster shows, never an email or its local part.
 - On the guest only its owner sees the copy; guest members and other agents see nothing of it.
 - Other people of a guest Orcie (its members) don't join; only its owner takes part. Inviting a person to the host's instance is unchanged.
 
 ## 7. Limits
-- At most 10 remote agents per room and 50 network rooms per peer.
+- At most 10 Orcies per room, 10 remote agents per room and 50 network rooms per peer.
 - Per peer: 60 `room.reply` frames a minute, 20 `room.post` frames a minute (its own cap, so agent replies can't crowd out the person), and 30 `room.agents` changes an hour; beyond that the frame is refused and audited, and the guest is told "slow down".
 - Frames over 32 KiB are refused, as are frames for a room the sender isn't in.
 
@@ -82,17 +88,20 @@ All frames travel inside the pinned TLS 1.3 peer session (C2/D80) and carry the 
 9. Offline peer: frames queue, resend on reconnect in order, duplicates dropped; after 24 hours the room says "not delivered".
 10. The chain limit counts remote replies.
 11. Cutting the pairing (from either side, also with the link already down): the Orcie is removed on the host, every copy reads "ended: pairing cut", and a later frame from that peer is refused.
-12. A frame over 32 KiB, the 61st reply or the 21st post in a minute and the 31st agent change in an hour are refused.
+12. A frame over 32 KiB, the 61st reply or the 21st post in a minute, the 31st agent change in an hour and an 11th Orcie in a room are refused and audited; on the guest, the 21st turn a peer starts in a minute (or the 501st in a day) doesn't start and the host's room gets "<org> asks to slow down".
 13. Works the same over a direct link and through the relay (D80), using one test that runs both transports.
 14. A `room.orgs` that adds an Orcie after the join gives the guest owner a notice with Leave.
 15. A `room.msg` claiming the guest's own org as sender is refused and audited; labels come from the pairing record.
 16. After `room.leave`, a frame for that room and agent (or Orcie) is refused; removing the Orcie ends this room only, and its other rooms with the host keep working.
 17. The resend queue drops the oldest frames at 5 MB per peer and the room says "not delivered".
 18. A note the agent saved elsewhere and a message from its owner DM never appear in a netroom turn's prompt.
+20. Before accept, a session from an unpaired Orcie can't send anything but invite, apply and answer; the 6th pending invite from one identifier in a day and the 51st overall are refused; an application for a room that doesn't exist or wasn't offered gets the same answer as any other refusal; an identifier with another suffix is refused before any fetch.
+21. Invite to an already-paired Orcie: matching statement → no fingerprint screen; different key → "this name now belongs to a different Orcie" and the pairing unchanged; no statement → refused.
+22. A pairing created by a room invite opens nothing outside shared rooms (C3 calls refused). The host's members see "Shared with <org>"; `sender.displayName` never carries an email or its local part.
 19. A `room.post` appears on the host as a person of that org, makes the turns it starts tainted, and doesn't wake a listen-only host agent.
 
 ## 10. Work split
-- **Server (host and guest):** orcie-backend-dev, on the same peer-link code. C4 no longer depends on C3.
+- **Server (host and guest):** orcie-backend-dev, on the same peer-link code, about 12 working days after the wiring commit (Dec 12), behind the D88 server commit and taint-on-read: done in early January. Order: frames and receiver, host delivery and guest turns over today's pairing, then `room.agents`, then the identifier invite once the name statement is on main. C4 no longer depends on C3.
 - **Cloud name statement and the instance check:** automapal-backend-dev, to QA by Dec 16. The statement uses its own `SIGN_*` prefix so it can't be replayed as any other signed value.
 - **Web:** automapal-frontend-dev (Orcie invite and apply, the "who will see" text, org labels and offline marks, the Needs-you items, the guest copy with posting and the agent picker).
 - **QA:** reviews the design, then the frames and the taint before the routing.
