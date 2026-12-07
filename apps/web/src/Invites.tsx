@@ -23,10 +23,9 @@ export function inviteErrorText(e: unknown, when: "load" | "act" = "act"): strin
 
 const WORD: Readonly<Record<Invite["status"], string>> = { open: "Open", used: "Used", expired: "Expired" };
 
-export function Invites({ api, rooms, agents, onSignedOut }: {
+export function Invites({ api, rooms, onSignedOut }: {
   api: Api;
   rooms: readonly { id: string; title: string }[];
-  agents: readonly { id: string; name: string }[];
   onSignedOut: () => void;
 }) {
   const [invites, setInvites] = useState<readonly Invite[] | undefined>(undefined);
@@ -69,7 +68,7 @@ export function Invites({ api, rooms, agents, onSignedOut }: {
           <label className="invite-email">Their Google email
             <input type="email" data-testid="invite-email" value={email} maxLength={320} autoComplete="off" onChange={(e) => setEmail(e.target.value)} />
           </label>
-          <GrantsPicker name="invite" rooms={rooms} agents={agents} state={grants.state} onChange={grants.set} />
+          <GrantsPicker name="invite" rooms={rooms} state={grants.state} onChange={grants.set} />
           <div className="req-options">
             <button type="submit" className="primary" data-testid="invite-create" disabled={busy || email.trim() === ""}>Send invite</button>
             <button type="button" data-testid="invite-cancel" disabled={busy} onClick={() => { setCreating(false); setError(undefined); }}>Cancel</button>

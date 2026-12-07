@@ -18,10 +18,9 @@ export function accessErrorText(e: unknown): string {
   return "That didn't work. Try again.";
 }
 
-export function AccessRequests({ api, rooms, agents, changes, onCount, onSignedOut }: {
+export function AccessRequests({ api, rooms, changes, onCount, onSignedOut }: {
   api: Api;
   rooms: readonly { id: string; title: string }[];
-  agents: readonly { id: string; name: string }[];
   /** Bumps on every `access` stream event, so the list reloads. */
   changes: number;
   /** The number waiting, for the bell. */
@@ -53,14 +52,14 @@ export function AccessRequests({ api, rooms, agents, changes, onCount, onSignedO
       {full ? <p className="admin-note" data-testid="access-full">20 people are waiting, so no one new can ask. Answer some to make room.</p> : null}
       {error ? <p className="error" role="alert" data-testid="access-error">{error}</p> : null}
       <ol className="needs-list">
-        {requests.map((r) => <AccessCard key={r.id} r={r} api={api} rooms={rooms} agents={agents} reload={load} onSignedOut={onSignedOut} />)}
+        {requests.map((r) => <AccessCard key={r.id} r={r} api={api} rooms={rooms} reload={load} onSignedOut={onSignedOut} />)}
       </ol>
     </section>
   );
 }
 
-function AccessCard({ r, api, rooms, agents, reload, onSignedOut }: {
-  r: AccessRequest; api: Api; rooms: readonly { id: string; title: string }[]; agents: readonly { id: string; name: string }[];
+function AccessCard({ r, api, rooms, reload, onSignedOut }: {
+  r: AccessRequest; api: Api; rooms: readonly { id: string; title: string }[];
   reload: () => Promise<void>; onSignedOut: () => void;
 }) {
   const [mode, setMode] = useState<"idle" | "approve" | "deny">("idle");
@@ -86,7 +85,7 @@ function AccessCard({ r, api, rooms, agents, reload, onSignedOut }: {
       <p className="req-body">Signed in with Google and is waiting. They see nothing until you approve.</p>
       {mode === "approve" ? (
         <div className="access-picker" data-testid="access-picker">
-          <GrantsPicker name={r.id} rooms={rooms} agents={agents} state={grants.state} onChange={grants.set} />
+          <GrantsPicker name={r.id} rooms={rooms} state={grants.state} onChange={grants.set} />
           <div className="req-options">
             <button type="button" className="primary" data-testid="access-approve-confirm" disabled={busy} onClick={approve}>Approve</button>
             <button type="button" data-testid="access-cancel" disabled={busy} onClick={() => setMode("idle")}>Cancel</button>
