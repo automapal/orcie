@@ -5,6 +5,7 @@
 // when this build offers the cloud. The approve address is the server's, shown as a link only when it is plain https.
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, SignedOutError, type Api, type CloudDisconnectReason, type CloudStatus } from "./api";
+import { ConnectFlow } from "./ConnectReturn";
 import { checkName, NAME_DOMAIN, NAME_MAX, NAME_MIN } from "./contract";
 
 function refusal(e: unknown): string {
@@ -86,7 +87,7 @@ function tunnelText(s: CloudStatus): string {
   return "Not reachable yet.";
 }
 
-export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000, linkOffer = false, navigate = (url) => window.location.assign(url) }: { api: Pick<Api, "cloudStatus" | "cloudRegister" | "cloudClaimName"> & Partial<Pick<Api, "cloudDisconnect" | "cloudConnect" | "publicAddress">>; onSignedOut: () => void; onNeedTwoFactor?: (() => void) | undefined; pollMs?: number; /** D84: connected, but no owner Google account is linked yet: offer the link once. */ linkOffer?: boolean; /** Leaves for the cloud's Google page (tests replace it). */ navigate?: (url: string) => void }) {
+export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000, linkOffer = false, navigate = (url) => { window.open(url, "_blank", "noopener,noreferrer"); }, onLinked }: { api: Pick<Api, "cloudStatus" | "cloudRegister" | "cloudClaimName"> & Partial<Pick<Api, "cloudDisconnect" | "cloudConnect" | "publicAddress" | "cloudConnectPending" | "cloudConnectConfirm" | "cloudConnectCancel">>; onSignedOut: () => void; onNeedTwoFactor?: (() => void) | undefined; pollMs?: number; /** D84: connected, but no owner Google account is linked yet: offer the link once. */ linkOffer?: boolean; /** Leaves for the cloud's Google page (tests replace it). */ navigate?: (url: string) => void; /** The owner's Google account was just linked: reload what depends on it. */ onLinked?: () => void }) {
   const [s, setS] = useState<CloudStatus | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string; twoFactor: boolean } | undefined>(undefined);
@@ -95,6 +96,7 @@ export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000,
   const [name, setName] = useState("");
   const [copied, setCopied] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [flow, setFlow] = useState(0); // D84: counts Connect starts, so the flow below polls for this one
   const [left, setLeft] = useState<"deleted" | "pending" | undefined>(undefined);
   const fail = useCallback((e: unknown, forName = false) => {
     if (e instanceof SignedOutError) { onSignedOut(); return; }
@@ -126,7 +128,7 @@ export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000,
     setBusy(true); setError(undefined);
     if (api.cloudConnect) {
       // One Google sign-in at the cloud, then back to Settings (ConnectReturn). A server without the route falls back to the older Connect.
-      try { navigate(await api.cloudConnect(name)); setBusy(false); return; }
+      try { navigate(await api.cloudConnect(name)); setFlow((n) => n + 1); setBusy(false); return; }
       catch (e) { if (!(e instanceof ApiError && (e.status === 404 || e.status === 501))) { fail(e, true); setBusy(false); return; } }
     }
     try { const approveUrl = await api.cloudRegister(name || undefined); setStarted(true); setS((o) => ({ ...(o ?? { offered: true, registered: false, signInReady: false }), approveUrl })); }
@@ -155,6 +157,7 @@ export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000,
   return (
     <div className="pair-section" id="cloud-section" data-testid="cloud-section">
       <h2>Automapal cloud</h2>
+      {!onPublic && api.cloudConnectPending && api.cloudConnectConfirm && api.cloudConnectCancel ? <ConnectFlow api={api as never} start={flow} onDone={() => { onLinked?.(); void load(); }} onSignedOut={onSignedOut} /> : null}
       {s.registered ? (
         <>
           <p data-testid="cloud-connected">Connected{s.instanceId ? <> as <code>{s.instanceId}</code></> : null}. {s.signInReady

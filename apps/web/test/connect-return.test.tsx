@@ -3,27 +3,33 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { CloudSection } from "../src/CloudSection";
-import { ConnectReturn, CONNECT_CODES, connectOutcomeText } from "../src/ConnectReturn";
+import { ConnectFlow, CONNECT_CODES, connectOutcomeText } from "../src/ConnectReturn";
 import { ApiError, type CloudStatus } from "../src/api";
 
 const APPROVE = "https://orcie.automapal.com/approve/r1";
 const fakeApi = (over: Record<string, unknown> = {}) => ({
-  cloudConnectPending: vi.fn(async () => ({ email: "ann@example.test" })),
+  cloudConnectPending: vi.fn(async () => ({ state: "confirm", email: "ann@example.test" })),
   cloudConnectConfirm: vi.fn(async () => undefined),
   cloudConnectCancel: vi.fn(async () => undefined),
   ...over,
 });
 
-describe("Connect return (D84)", () => {
-  it("asks the question with the server's email as plain text, and links only after Confirm", async () => {
-    const api = fakeApi({ cloudConnectPending: vi.fn(async () => ({ email: "<b>ann</b>@example.test" })) });
+const noop = () => undefined;
+const flow = (api: ReturnType<typeof fakeApi>, over: Record<string, unknown> = {}) =>
+  render(<ConnectFlow api={api as never} start={1} pollMs={0} onDone={noop} onSignedOut={noop} {...over} />);
+
+describe("Connect flow (D84, polling)", () => {
+  it("waits, then asks with the server's email as plain text, and links only after Link it", async () => {
+    const states = [{ state: "waiting" }, { state: "confirm", email: "<b>ann</b>@example.test" }];
+    const api = fakeApi({ cloudConnectPending: vi.fn(async () => states.shift() ?? { state: "confirm", email: "<b>ann</b>@example.test" }) });
     const onDone = vi.fn();
-    render(<ConnectReturn api={api} code="confirm" onDone={onDone} onSignedOut={() => undefined} />);
+    flow(api, { onDone });
+    expect(await screen.findByTestId("connect-waiting")).toBeInTheDocument();
+    expect(api.cloudConnectConfirm).not.toHaveBeenCalled();
     expect(await screen.findByTestId("connect-email")).toHaveTextContent("<b>ann</b>@example.test");
-    expect(document.querySelector("[data-testid=connect-confirm-box] b > b"), "no markup from the email").toBeNull();
+    expect(document.querySelector("[data-testid=connect-confirm-box] b > b")).toBeNull();
     expect(screen.getByTestId("connect-confirm-box")).toHaveTextContent("as the owner of this Orcie?");
     expect(api.cloudConnectConfirm).not.toHaveBeenCalled();
-    expect(screen.queryByTestId("connect-done")).toBeNull();
     fireEvent.click(screen.getByTestId("connect-confirm"));
     expect(await screen.findByTestId("connect-done")).toHaveTextContent("is now this Orcie's owner account");
     expect(api.cloudConnectConfirm).toHaveBeenCalledTimes(1);
@@ -31,35 +37,38 @@ describe("Connect return (D84)", () => {
   });
   it("Cancel binds nothing and says so", async () => {
     const api = fakeApi();
-    render(<ConnectReturn api={api} code="confirm" onDone={() => undefined} onSignedOut={() => undefined} />);
+    flow(api);
     fireEvent.click(await screen.findByTestId("connect-cancel"));
     expect(await screen.findByTestId("connect-cancelled")).toHaveTextContent("Nothing was connected or linked");
     expect(api.cloudConnectConfirm).not.toHaveBeenCalled();
     expect(api.cloudConnectCancel).toHaveBeenCalledTimes(1);
   });
-  it("a sign-in that no longer waits (another session, or timed out) is said plainly, with no email", async () => {
-    render(<ConnectReturn api={fakeApi({ cloudConnectPending: vi.fn(async () => undefined) })} code="confirm" onDone={() => undefined} onSignedOut={() => undefined} />);
+  it("a sign-in that no longer waits (404) is said plainly, with no email", async () => {
+    flow(fakeApi({ cloudConnectPending: vi.fn(async () => undefined) }));
     expect(await screen.findByTestId("connect-gone")).toHaveTextContent("no longer waiting");
     expect(screen.queryByTestId("connect-email")).toBeNull();
   });
-  it("a 409 owner_linked_elsewhere on Confirm links nothing and says why", async () => {
-    const api = fakeApi({ cloudConnectConfirm: vi.fn(async () => { throw new ApiError(409, "owner_linked_elsewhere"); }) });
-    render(<ConnectReturn api={api} code="confirm" onDone={() => undefined} onSignedOut={() => undefined} />);
+  it("a 409 owner_linked_elsewhere on Link it links nothing and says why", async () => {
+    flow(fakeApi({ cloudConnectConfirm: vi.fn(async () => { throw new ApiError(409, "owner_linked_elsewhere"); }) }));
     fireEvent.click(await screen.findByTestId("connect-confirm"));
     expect(await screen.findByTestId("connect-outcome")).toHaveTextContent("A different Google account is already this Orcie's owner");
     expect(screen.queryByTestId("connect-done")).toBeNull();
   });
-  it.each(CONNECT_CODES.filter((c) => c !== "confirm"))("the code %s is one plain sentence and never asks the server", async (code) => {
-    const api = fakeApi();
-    render(<ConnectReturn api={api} code={code} onDone={() => undefined} onSignedOut={() => undefined} />);
-    expect(screen.getByTestId("connect-outcome")).toHaveTextContent(connectOutcomeText(code));
+  it.each(CONNECT_CODES)("the failure code %s is one plain sentence", async (code) => {
+    flow(fakeApi({ cloudConnectPending: vi.fn(async () => ({ state: "failed", code })) }));
+    expect(await screen.findByTestId("connect-outcome")).toHaveTextContent(connectOutcomeText(code));
     expect(connectOutcomeText(code).length).toBeGreaterThan(10);
-    expect(api.cloudConnectPending).not.toHaveBeenCalled();
   });
-  it("an unknown code says it didn't work, and shows nothing from the address", () => {
-    render(<ConnectReturn api={fakeApi()} code={"<script>x</script>"} onDone={() => undefined} onSignedOut={() => undefined} />);
-    expect(screen.getByTestId("connect-outcome")).toHaveTextContent("That didn't work. Nothing was connected.");
+  it("an unknown failure code says it didn't work and shows nothing from the server's text", async () => {
+    flow(fakeApi({ cloudConnectPending: vi.fn(async () => ({ state: "failed", code: "<script>x</script>" })) }));
+    expect(await screen.findByTestId("connect-outcome")).toHaveTextContent("That didn't work. Nothing was connected.");
     expect(document.body.textContent).not.toContain("<script>");
+  });
+  it("on first show it looks once, so a reload mid-flow resumes; with no flow it shows nothing", async () => {
+    const api = fakeApi({ cloudConnectPending: vi.fn(async () => undefined) });
+    flow(api, { start: 0 });
+    await waitFor(() => expect(api.cloudConnectPending).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId("connect-return")).toBeNull();
   });
 });
 
@@ -71,11 +80,12 @@ describe("Connect on the page (D84)", () => {
   it("Continue with Google starts the one sign-in and leaves for the cloud's page", async () => {
     const navigate = vi.fn();
     const cloudConnect = vi.fn(async () => APPROVE);
-    section({ cloudConnect }, { navigate });
+    section({ cloudConnect, cloudConnectPending: vi.fn(async () => ({ state: "waiting" })), cloudConnectConfirm: vi.fn(), cloudConnectCancel: vi.fn() }, { navigate });
     fireEvent.change(await screen.findByTestId("cloud-connect-name"), { target: { value: "ann" } });
     expect(screen.getByTestId("cloud-connect")).toHaveTextContent("Continue with Google");
     fireEvent.click(screen.getByTestId("cloud-connect"));
     await waitFor(() => expect(navigate).toHaveBeenCalledWith(APPROVE));
+    expect(await screen.findByTestId("connect-waiting")).toBeInTheDocument();
     expect(cloudConnect).toHaveBeenCalledWith("ann");
   });
   it("a server without the new route falls back to the older Connect", async () => {
@@ -104,17 +114,5 @@ describe("Connect on the page (D84)", () => {
     section({ cloudStatus: vi.fn(async () => ({ offered: true, registered: true, signInReady: true, instanceId: "inst_1" } as CloudStatus)) });
     await screen.findByTestId("cloud-connected");
     expect(screen.queryByTestId("cloud-link-offer")).toBeNull();
-  });
-});
-
-describe("Settings reads the return once (D84)", () => {
-  it("shows the outcome for ?connect=<code> and takes the code out of the address", async () => {
-    const { SettingsPage } = await import("../src/SettingsPage");
-    window.history.pushState({}, "", "/settings?connect=token_stale");
-    const api = { authMethods: vi.fn(async () => ({ google: true })), people: vi.fn(async () => [{ id: "owner", displayName: "o", email: "", state: "approved", role: "owner", createdAt: "x", googleLinked: false }]) } as never;
-    render(<SettingsPage api={api} onSignedOut={() => undefined} linkPending={false} />);
-    expect(await screen.findByTestId("connect-outcome")).toHaveTextContent("took too long");
-    expect(window.location.search).toBe("");
-    expect(window.location.pathname).toBe("/settings");
   });
 });

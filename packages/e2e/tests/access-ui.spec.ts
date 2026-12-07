@@ -74,15 +74,14 @@ test("Invites on People at 390: lined up with the page, before Sign-ins, a full-
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });
 
-test("D84 return at 390: the confirm question shows the email as text, 44 px buttons, no sideways scroll, and the code leaves the address", async ({ page }) => {
+test("D84 at 390: a sign-in waiting for the owner shows the confirm question with the email as text, 44 px buttons, no sideways scroll", async ({ page }) => {
   await signInAsOwner(page.request);
   let confirmed = 0;
-  await page.route("**/api/cloud/connect", (r) => r.request().method() === "GET" ? r.fulfill({ json: { email: "a-long-owner-address-that-wraps@example.test" } }) : r.fulfill({ status: 404, json: { error: "not found" } }));
+  await page.route("**/api/cloud/connect", (r) => r.request().method() === "GET" ? r.fulfill({ json: { state: "confirm", email: "a-long-owner-address-that-wraps@example.test" } }) : r.fulfill({ status: 404, json: { error: "not found" } }));
   await page.route("**/api/cloud/connect/confirm", (r) => { confirmed++; return r.fulfill({ status: 204 }); });
-  await page.goto("/settings?connect=confirm");
+  await page.goto("/settings");
   await expect(page.getByTestId("connect-confirm-box")).toBeVisible();
   await expect(page.getByTestId("connect-email")).toHaveText("a-long-owner-address-that-wraps@example.test");
-  expect(new URL(page.url()).search).toBe("");
   await tall(page, "connect-confirm");
   await tall(page, "connect-cancel");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);

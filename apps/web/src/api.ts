@@ -863,11 +863,17 @@ export class Api {
     if (!url) throw new ApiError(502, "cloud_unreachable");
     return url;
   }
-  /** D84: the email a finished Google sign-in waits to link as the owner (this session only), or undefined when nothing waits (404). */
-  async cloudConnectPending(): Promise<{ email: string } | undefined> {
+  /**
+   * D84: where the one Google sign-in stands for this session: still waiting, a finished sign-in waiting for the owner's yes (with the
+   * Google email, plain text), or a failure code. Undefined when no flow exists for this session (404).
+   */
+  async cloudConnectPending(): Promise<{ state: "waiting" } | { state: "confirm"; email: string } | { state: "failed"; code: string } | undefined> {
     try {
-      const r = await this.call<{ email?: unknown }>("GET", "/api/cloud/connect");
-      return typeof r?.email === "string" && r.email.length > 0 && r.email.length <= 320 ? { email: r.email } : undefined;
+      const r = await this.call<{ state?: unknown; email?: unknown; code?: unknown }>("GET", "/api/cloud/connect");
+      if (r?.state === "waiting") return { state: "waiting" };
+      if (r?.state === "confirm" && typeof r.email === "string" && r.email.length > 0 && r.email.length <= 320) return { state: "confirm", email: r.email };
+      if (r?.state === "failed" && typeof r.code === "string") return { state: "failed", code: r.code.slice(0, 40) };
+      return undefined;
     } catch (e) { if (e instanceof ApiError && e.status === 404) return undefined; throw e; }
   }
   async cloudConnectConfirm(): Promise<void> { await this.call<unknown>("POST", "/api/cloud/connect/confirm", {}); }
