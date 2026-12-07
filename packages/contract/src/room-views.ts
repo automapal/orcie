@@ -15,7 +15,7 @@
 // every case, so nothing tells whether a room, peer or agent exists. 400 for a bad body. 409 with a RoomRouteRefusal code otherwise.
 //
 // A shared room arriving on the guest is also a Needs-you item: a platform `fyi` request (requests.ts) titled
-// "<host org> shared the room "<name>" with you", with `conversationId` set to the mirror. There is no Approve step: adding an
+// "Shared room from <host org>", with `conversationId` set to the mirror. There is no Approve step: adding an
 // agent is the guest owner's consent, and Leave is always there.
 
 /** Where a mirror stands. `ended` covers the host removing this Orcie, archiving or deleting the room, and the pairing being cut. */
@@ -31,7 +31,7 @@ export interface MirrorInfo {
   /** Set when `state` is "ended". */
   readonly ended?: MirrorEnd;
   /** The guest's own agents in this room, by id and name. Only the guest's owner sees this (the mirror is owner-only). */
-  readonly myAgents: readonly { readonly id: string; readonly name: string }[];
+  readonly agents: readonly { readonly agentId: string; readonly name: string }[];
 }
 
 /** On the host owner's view of a room it has shared. Members and viewers never get it (they see remote agents only as message senders). */
