@@ -162,6 +162,18 @@ describe("Google's key set, step 3 fixes", () => {
     expect((await b).ok).toBe(true);
     expect(n).toBe(1);
   });
+  it("within the max age, a 200 with an empty or garbage key set keeps the keys held (QA on step 1)", async () => {
+    let body = jwks(["k1", A.publicKey]);
+    const f = (async () => new Response(body, { status: 200 })) as unknown as typeof fetch;
+    let t = 0; const g = openGoogleKeys({ fetch: f, nowMs: () => t });
+    expect((await g.check(token(), c)).ok).toBe(true);
+    for (const bad of ['{"keys":[]}', '{"keys":[{"kty":"RSA","kid":"x"}]}', '{"keys":"no"}', "garbage"]) {
+      body = bad; t += JWKS_MIN_REFRESH_MS;
+      expect(await g.check(token("k9"), c), bad).toMatchObject({ ok: false, reason: "unknown_kid" });
+      expect((await g.check(token(), c)).ok, bad).toBe(true);
+    }
+    expect(g.fetches()).toBe(5);
+  });
   it("a set older than the max age is fetched again, and a key Google stopped publishing is refused", async () => {
     let set = jwks(["k1", A.publicKey], ["k2", B.publicKey]);
     const f = (async () => new Response(set, { status: 200 })) as unknown as typeof fetch;
