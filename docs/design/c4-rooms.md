@@ -19,7 +19,7 @@ All frames travel inside the existing pinned TLS 1.3 peer session (C2/D80) and c
 | `room.reply` | guest → host | `roomId`, `agentId`, `text`, `inReplyTo: roomSeq`, `parentSeq?` |
 | `room.ack` | guest → host | `roomId`, `upTo: roomSeq` |
 | `room.orgs` | host → guest | `roomId`, `orgs` (sent whenever the list changes) |
-| `room.leave` | either way | `roomId`, `agentId` (host → guest only when the host archives or deletes the room, see §5) |
+| `room.leave` | either way | `roomId`, `agentId` (host → guest: the guest accepts it and the mirror shows "ended by <host org>", see §5) |
 
 - **Who may send what:** a guest may send `room.reply` and `room.leave` only for an agent of its own that is in that room; anything else is refused and audited. The host stamps `sender` from its own records, never from a frame, so a guest can't post as anyone else.
 - **Ids:** `roomId` is the host's stable room id; it carries no name or owner detail.
@@ -44,7 +44,7 @@ All frames travel inside the existing pinned TLS 1.3 peer session (C2/D80) and c
 
 ## 5. Leaving, cutting, deleting
 - Only the agent's own owner removes it: the guest owner can Leave at any time (`room.leave`); the host posts a notice, the mirror is marked "left" and stays as the guest's record. Nothing is pulled back.
-- The host owner can't remove another org's agent from a room (owner ruling 2026-12-07). The host's remedies are its own: archive or delete the room, or cut the pairing.
+- The host owner can't remove another org's agent from a room (owner ruling 2026-12-07). The host's remedies are its own: archive or delete the room, or cut the pairing. The host offers no remove action; a host-sent `room.leave` can't be checked by the guest (the host controls delivery anyway), so the guest accepts it, marks the mirror "ended by <host org>" and audits it, and the guest owner's own Leave stays final.
 - Cutting the pairing removes that peer's agents from every room on both sides at once, with a notice in each.
 - Archiving or deleting the room on the host sends `room.leave` for every remote agent. The guest keeps its mirror.
 - Unsharing an agent (C3) removes it from every room it is in.
@@ -66,7 +66,7 @@ All frames travel inside the existing pinned TLS 1.3 peer session (C2/D80) and c
 
 ## 9. Tests
 1. Invite, approve, join notice on both sides; decline leaves nothing behind; an unanswered invite expires.
-2. Every invite needs the guest owner's Approve (no standing grants). The host has no route or UI to remove a remote agent; a host-sent `room.leave` for a room that isn't archived or deleted is refused by the guest and audited. The guest owner's Leave works at any time.
+2. Every invite needs the guest owner's Approve (no standing grants). The host has no route or UI to remove a remote agent; a host-sent `room.leave` is accepted by the guest, audited, and shows "ended by <host org>" on the mirror. The guest owner's Leave works at any time.
 3. An owner message naming the remote agent wakes it on the guest; one not naming it doesn't, and in `all` mode it still arrives as context.
 4. `mentions` mode sends only waking messages.
 5. History before the join point is never sent.
