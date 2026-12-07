@@ -50,9 +50,9 @@ describe("the router's restricted turn", () => {
       expect(x.images).toBe(0);
       expect(x.prompt.startsWith(RESTRICTED_NOTE)).toBe(true);
       expect(x.prompt).not.toContain("PINEAPPLE-NOTE");
-      // D82: a restricted turn knows only what a peer sees, the agent's name and role; no profile or org text.
-      expect(x.system).toBe('You are "echo", "Support lead".');
-      for (const m of ["DESC-MARKER", "INSTR-MARKER", "SKILL-MARKER", "MEM-MARKER", "TEAM-MARKER", "RESP-MARKER"]) expect(x.system, m).not.toContain(m);
+      // Lead: the agent's own profile is shared on purpose (the share screen says so); the owner's org text never is.
+      for (const m of ["DESC-MARKER", "INSTR-MARKER", "SKILL-MARKER", "MEM-MARKER", "Support lead"]) expect(x.system, m).toContain(m);
+      for (const m of ["TEAM-MARKER", "RESP-MARKER"]) expect(x.system, m).not.toContain(m);
     }
     expect(t[2].prompt).not.toContain("first"); // the earlier message is not carried over
     // The restricted turns saved no session: the next ordinary turn resumes the ordinary one.
@@ -61,6 +61,12 @@ describe("the router's restricted turn", () => {
     const after = (await b.turns())[3];
     expect(after.restricted).toBe(false);
     expect(after.sessionIn).toBe(first.sessionOut);
+  });
+  it("an agent with an empty profile still gets its name", async () => {
+    const b = await boot();
+    expect((await b.patch({ profile: { role: "", description: "", instructions: "", skills: "", startingMemory: "" } })).status).toBe(200);
+    await b.say("hi");
+    expect((await b.turns())[0].system).toBe('You are "echo".');
   });
   it("an ordinary conversation is untouched: no flag, and it keeps its own session", async () => {
     const b = await boot(); b.state.on = false;
