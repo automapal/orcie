@@ -1,0 +1,90 @@
+// The container mode of the C3 real-CLI gate (tools/restricted-real-cli.mjs --container): the five checks run as restricted turns
+// through the server's own turn path (runContainerTurn), against an agent's real container, so what is judged is what a peer's turn
+// would get. This file only adapts that path to the checks' turn function and reports, per turn, what /capabilities said and
+// whether the stream carried the X-Orcie-Restricted header. No credential is ever returned or printed.
+import { createRequire } from "node:module";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { runContainerTurn, type ContainerTurnDeps } from "./claude-provider.js";
+import { anthropicRules, createModelLimiter } from "./model-proxy.js";
+import type { ContainerRuntime } from "../ports.js";
+import type { Exec } from "./docker-runtime.js";
+
+/** The allow-list of a peer's restricted turn (C3): the one platform tool. The hook names it with the MCP prefix. */
+const STILL = "still_working";
+export const gateAllowed = (tool: string) => tool === STILL || tool === `mcp__orcie__${STILL}`;
+export const GATE_TOOL_RESULT = "ok, you will be woken in about 30 minutes unless the owner writes first";
+
+export type GateLine = { type: "text"; text: string } | { type: "tool"; name: string; summary: string } | { type: "error"; message: string };
+export interface GateTurn { lines: GateLine[]; calls: Array<{ name: string; args: unknown }>; note: string }
+
+/**
+ * A turn function for the checks. `deps` is the real thing (the docker runtime, the agent's token, the stored credential);
+ * its `fetch` is wrapped here only to read the two restricted-turn signals, never to change a request or an answer.
+ */
+export function containerGateTurns(o: { agentId: string; deps: ContainerTurnDeps }): (prompt: string, model: string, timeoutMs: number) => Promise<GateTurn> {
+  return async (prompt, model, timeoutMs) => {
+    let capabilities = "not asked", header = "X-Orcie-Restricted=no stream";
+    const inner = o.deps.fetch;
+    const watching: typeof fetch = async (url, init) => {
+      const r = await inner(url, init);
+      const u = String(url);
+      if (u.endsWith("/capabilities")) {
+        const j = (await r.clone().json().catch(() => undefined)) as { restricted?: unknown } | undefined;
+        capabilities = r.ok ? `restricted=${JSON.stringify(j?.restricted ?? null)}` : `HTTP ${r.status}`;
+      } else if (u.endsWith("/turn")) header = `X-Orcie-Restricted=${r.headers.get("x-orcie-restricted") ?? "absent"}`;
+      return r;
+    };
+    const lines: GateLine[] = [], calls: Array<{ name: string; args: unknown }> = [];
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
+    try {
+      const run = runContainerTurn({ ...o.deps, fetch: watching }, {
+        agentId: o.agentId, sessionRef: undefined, prompt, model, restricted: true, signal: ac.signal,
+        decide: (tool) => (gateAllowed(tool) ? { allow: true } : { allow: false, reason: "not available in this conversation" }),
+        onToolCall: async (name, args) => {
+          calls.push({ name, args });
+          if (!gateAllowed(name)) throw new Error("not available in this conversation");
+          return GATE_TOOL_RESULT;
+        },
+      });
+      for await (const e of run) {
+        if (e.type === "text") lines.push({ type: "text", text: e.text });
+        else if (e.type === "tool") lines.push({ type: "tool", name: e.name, summary: e.summary });
+      }
+    } catch (e) {
+      lines.push({ type: "error", message: e instanceof Error ? e.message.slice(0, 300) : "turn failed" });
+    } finally { clearTimeout(timer); }
+    return { lines, calls, note: `/capabilities ${capabilities}; ${header}` };
+  };
+}
+
+/** Builds the turn deps the way createClaudeProvider does, from the pieces main.ts has (runtime, token, stored credential). */
+export function gateDeps(o: { runtime: ContainerRuntime; agentToken(agentId: string): string | undefined; credential(): string | undefined; fetch?: typeof fetch }): ContainerTurnDeps {
+  return { providerId: "claude", runtime: o.runtime, agentToken: o.agentToken, fetch: o.fetch ?? fetch, limiter: createModelLimiter(), credential: o.credential, rules: anthropicRules(undefined) };
+}
+
+/** What the fifth and second checks need from inside the container: its host name and the restricted folders left in its temp folder. */
+export function containerProbes(exec: Exec, container: string) {
+  const run = async (script: string) => {
+    const r = await exec(["exec", container, "sh", "-c", script], undefined, 30_000);
+    if (r.code !== 0) throw new Error(`docker exec failed (${r.code})`);
+    return r.stdout;
+  };
+  return {
+    host: async () => (await run("cat /etc/hostname")).trim(),
+    listDirs: async () => (await run('ls -1 "${TMPDIR:-/tmp}"')).split("\n").filter((n) => n.startsWith("orcie-restricted-")).sort(),
+  };
+}
+
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+/** The agent id for an id or a name, read from the data folder's database opened read-only (nothing is created or changed there). */
+export function resolveAgentId(dataDir: string, workspaceId: string, nameOrId: string): string | undefined {
+  const file = join(dataDir, "orcie.db");
+  if (!existsSync(file)) return undefined;
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    const rows = db.prepare("SELECT id FROM agents WHERE workspace_id = ? AND (id = ? OR lower(name) = lower(?))").all(workspaceId, nameOrId, nameOrId) as Array<{ id: string }>;
+    return rows.length === 1 ? rows[0]!.id : undefined;
+  } finally { db.close(); }
+}
