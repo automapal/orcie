@@ -486,6 +486,12 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     ? ((selected as { memberIds?: readonly string[] }).memberIds ?? []).map((id) => agentsLive.find((a) => a.id === id)).filter((a): a is NonNullable<typeof a> => !!a)
         .map((a) => ({ id: a.id, name: a.name, role: a.profile?.role ?? "", status: workingHere.includes(a.id) && a.status !== "browsing" ? "working" : a.status }))
     : undefined;
+  // C4: the header counts every agent in the room. On the host, the other Orcies' agents (named with their org, no profile); on a
+  // guest's mirror, only the guest's own agents it added there (the host's agents aren't listed to the guest).
+  const mirrorAgents = (selected as { mirror?: { agents?: readonly { agentId: string; name: string }[] } } | undefined)?.mirror?.agents;
+  const headerMembers = mirrorAgents
+    ? mirrorAgents.map((a) => ({ name: a.name, status: "idle", role: "your agent" }))
+    : roomMembers && isOwner ? [...roomMembers, ...sharingOf(selected).remoteMembers.map((m) => ({ name: m.name, status: "idle", role: `from ${m.org}` }))] : roomMembers;
   // A member's view of a room: the server says who is in it and which agents answer them. Absent from an older server and for the owner.
   const sel = selected as { people?: readonly { name: string; you?: true }[]; agents?: readonly { name: string; answersYou: boolean }[] } | undefined;
   const memberRoster = !isOwner && selected?.kind === "room" && (sel?.people || sel?.agents) ? { people: sel?.people ?? [], agents: sel?.agents ?? [] } : undefined;
@@ -963,11 +969,11 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               providerOff={isOwner && openAgent && openAgent.kind !== "external" ? providerList.find((p) => p.id === (openAgent.providerId ?? "claude") && !p.signedIn)?.label : undefined}
               workingNames={workingNow.map((id) => agentsLive.find((a) => a.id === id)?.name ?? id)}
               resources={openResources ? formatResources(openResources) : undefined} onBack={goHome}
-              onStop={() => void stopWorking()} stopping={stopping} members={roomMembers}
+              onStop={() => void stopWorking()} stopping={stopping} members={headerMembers}
               onEditProfile={openAgent ? () => editProfile(openAgent.id) : undefined}
               onEditMemberProfile={editProfile}
               browserButton={browserButton}
-              roomControls={selected.kind === "room" && isOwner ? (
+              roomControls={selected.kind === "room" && isOwner && !selected.mirror ? (
                 <RoomControls title={selected.title} memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []}
                   agents={agentsLive.map((a) => ({ id: a.id, name: a.name, status: a.status, role: a.profile?.role }))}
                   replyMode={(selected as { replyMode?: "parallel" | "sequential" }).replyMode} archived={(selected as { archived?: boolean }).archived === true}
@@ -988,7 +994,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}
               newFromSeq={newFromSeq} onLoadOlder={() => loadOlder(selected.id)} onRetry={retryPending} onDiscard={discardPending}
               callsByReply={calls?.id === selected.id ? calls.byReply : undefined}
-              emptyText={selected.kind === "room" ? ((memberRoster ? !memberRoster.agents.some((a) => a.answersYou) : roomMembers && roomMembers.length === 0)
+              emptyText={selected.mirror ? "Nothing has been posted in this shared room yet." : selected.kind === "room" ? ((memberRoster ? !memberRoster.agents.some((a) => a.answersYou) : headerMembers && headerMembers.length === 0)
                 ? (!isOwner ? `No agent in #${selected.title} for you yet.` : `No agents in #${selected.title} yet. Use + Add agents at the top to bring some in; then a message that names no agent goes to all of them, and @name asks just one.`)
                 : `This is the start of #${selected.title}. A message that names no agent goes to every agent here; start with @name to ask just one.`) : `This is the start of your direct message with ${openAgent?.name ?? selected.title}. Say hello to get started.`} />
             {panel === "hire" && planHidden && selected.id === hrDmId ? (
