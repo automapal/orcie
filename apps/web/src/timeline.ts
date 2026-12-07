@@ -42,6 +42,8 @@ function joins(prev: MessageView | undefined, next: MessageView): boolean {
   if (!prev) return false;
   if (prev.senderRole === "system" || next.senderRole === "system") return false;
   if (prev.senderId !== next.senderId) return false;
+  // C4: every message from another Orcie has senderId "remote", so the id alone can't tell two senders apart.
+  if (prev.senderName !== next.senderName || prev.senderRole !== next.senderRole || prev.senderOrg !== next.senderOrg) return false;
   const a = stamp(prev.createdAt); const b = stamp(next.createdAt);
   if (!a || !b) return false;
   if (calendarDay(a) !== calendarDay(b)) return false;
