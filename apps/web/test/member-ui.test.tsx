@@ -7,6 +7,9 @@ import { ApiError, type Api } from "../src/api";
 import { PendingItem, unsentReason } from "../src/MessagePane";
 import { sendMessage } from "../src/send";
 import { Outbox } from "../src/outbox";
+import { ThreadPanel } from "../src/ThreadPanel";
+import { MessagePane } from "../src/MessagePane";
+import type { MessageView } from "../src/contract";
 
 class FakeES { onmessage = null; onerror = null; onopen = null; constructor(public url: string) {} close() { /* */ } }
 afterEach(() => { window.history.replaceState({}, "", "/"); });
@@ -84,5 +87,29 @@ describe("a member in a room", () => {
     await waitFor(() => expect(api.postMessage).toHaveBeenCalled());
     expect(await screen.findByTestId("read-only-note")).toBeInTheDocument();
     expect(screen.getByTestId("pending-reason")).toHaveTextContent("The owner hasn't let you post here.");
+  });
+});
+
+describe("threads for a member", () => {
+  const m = (seq: number, extra: Partial<MessageView> = {}): MessageView => ({
+    seq, conversationId: "room1", senderId: "a", senderName: "Ann", senderRole: "agent", text: `text ${seq}`, createdAt: "2026-12-03T10:00:00Z", attachments: [], ...extra,
+  } as MessageView);
+  it("can read a thread but has no reply box, for the owner there is one", () => {
+    const props = { parent: m(1), replies: [m(2, { parentSeq: 1 })], onReply: () => undefined, onClose: () => undefined };
+    const { unmount } = render(<ThreadPanel {...props} isOwner={false} />);
+    expect(screen.getByTestId("thread-reply")).toBeInTheDocument();
+    expect(screen.getByTestId("thread-read-only")).toBeInTheDocument();
+    expect(screen.queryByTestId("thread-composer-input")).toBeNull();
+    unmount();
+    render(<ThreadPanel {...props} isOwner />);
+    expect(screen.getByTestId("thread-composer-input")).toBeInTheDocument();
+    expect(screen.queryByTestId("thread-read-only")).toBeNull();
+  });
+  it("a member gets no 'Reply in thread' action, but still opens a thread that has replies", () => {
+    const open = vi.fn();
+    render(<MessagePane conversationId="room1" messages={[m(1, { replyCount: 2 } as never)]} isOwner={false} onOpenThread={open} />);
+    expect(screen.queryByTestId("reply-action")).toBeNull();
+    fireEvent.click(screen.getByTestId("open-thread"));
+    expect(open).toHaveBeenCalledWith(1);
   });
 });

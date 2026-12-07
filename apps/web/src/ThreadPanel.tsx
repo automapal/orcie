@@ -33,7 +33,7 @@ export function ThreadPanel({ parent, replies, isOwner, pending = [], error, onR
         ))}
         {pending.map((p) => <PendingItem key={p.clientId} p={p} onRetry={onRetry} onDiscard={onDiscard} />)}
       </ol>
-      <MessageBox onSend={onReply} onUpload={onUpload} testIdPrefix="thread-composer" mentionables={mentionables} draftKey={`${parent.conversationId}/${parent.seq}`} />
+      {isOwner ? <MessageBox onSend={onReply} onUpload={onUpload} testIdPrefix="thread-composer" mentionables={mentionables} draftKey={`${parent.conversationId}/${parent.seq}`} /> : <p className="read-only-note" data-testid="thread-read-only">Members read threads here. Posting in a thread is for the owner.</p>}
     </aside>
   );
 }

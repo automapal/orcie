@@ -959,7 +959,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
         <ThreadPanel
           parent={messages.find((x) => x.seq === thread.seq)!}
           replies={messages.filter((x) => x.parentSeq === thread.seq)}
-          isOwner
+          isOwner={isOwner}
           pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === thread.seq)}
           error={thread.error}
           onReply={(t, ids) => void send(t, thread.seq, ids)}
