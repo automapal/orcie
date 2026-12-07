@@ -114,7 +114,7 @@ rm -rf "$work/pkg/.git"
 # Every package is checked before it ships (lead's rule): no data, tokens or test files, the content scan, and no test
 # controls or fake provider by default. Uses the check from the commit being released. --force does not skip it.
 if ! "$work/src/tools/check-release-package.sh" "$work/pkg"; then echo "The package for $short failed its check; not releasing."; exit 1; fi
-( cd "$work/rel" && git rm -rq . && cp -R "$work/pkg/." . && printf '%s\n%s\n' "$ver" "$sha" > RELEASE \
+( cd "$work/rel" && git rm -rq . && cp -R "$work/pkg/." . && cp "$work/src/scripts/install.sh" install.sh && printf '%s\n%s\n' "$ver" "$sha" > RELEASE \
   && git add -A && git commit -q -s -m "orcie $ver (built from $SRC_REPO $short)" -m "CI: local CI from $local_src; Docker CI fresh run." \
   && git tag "v$ver" && git push -q origin HEAD:main "v$ver" )
 # The cask pins the release commit as well as the tag: Homebrew refuses the download if the tag was moved since.

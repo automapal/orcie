@@ -47,9 +47,9 @@ case "$cmd" in
   *) echo "orcie: unknown command '$cmd'" >&2; usage >&2; exit 2 ;;
 esac
 
-if ! command -v node >/dev/null 2>&1; then echo "orcie: Node.js 22.5 or newer is required (node not found)." >&2; exit 1; fi
-node_ok=$(node -e 'const [a,b]=process.versions.node.split(".").map(Number);console.log(a>22||(a===22&&b>=5)?"yes":"no")')
-if [ "$node_ok" != "yes" ]; then echo "orcie: Node.js 22.5 or newer is required (found $(node -v))." >&2; exit 1; fi
+if ! command -v node >/dev/null 2>&1; then echo "orcie: Node.js 22.13 or newer is required (node not found)." >&2; exit 1; fi
+node_ok=$(node -e 'const [a,b]=process.versions.node.split(".").map(Number);console.log(a>22||(a===22&&b>=13)?"yes":"no")')
+if [ "$node_ok" != "yes" ]; then echo "orcie: Node.js 22.13 or newer is required (found $(node -v))." >&2; exit 1; fi
 
 # A release package (a RELEASE file next to this script) is already built: never install or build,
 # and keep data outside the package so upgrades never touch it.
