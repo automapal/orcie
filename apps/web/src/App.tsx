@@ -9,6 +9,7 @@ import { ActivityRow } from "./ActivityRow";
 import { DetailLoader } from "./CallDetail";
 import { pageTitle, workingByStatus, workingPlaces, type StatusAgent } from "./status";
 import { MessageBox } from "./MessageBox";
+import { MirrorBar, type MirrorView } from "./MirrorBar";
 import { PeoplePage } from "./PeoplePage";
 import { OrgChart } from "./OrgChart";
 import { GetStarted, getStartedProgress } from "./GetStarted";
@@ -988,7 +989,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                 <button type="button" className="primary" data-testid="plan-open" onClick={() => setPlanHidden(false)}>Open the plan</button></div>
             ) : null}
             {workingAgents.length > 0 ? <ActivityRow working={workingAgents} /> : <TypingIndicator agentIds={typingNow} names={agentNames} />}
-            {!isOwner && (canSend === false || (canSend !== true && refusedToPost.current))
+            {(selected as { mirror?: MirrorView }).mirror ? <MirrorBar mirror={(selected as { mirror?: MirrorView }).mirror as MirrorView} myAgents={allAgents.map((a) => ({ id: a.id, name: a.name, status: a.status }))}
+              onAdd={async (id) => { await api.addMirrorAgent(selected.id, id); refreshConversations(); }} onLeave={async () => { await api.leaveMirror(selected.id); refreshConversations(); }} />
+              : !isOwner && (canSend === false || (canSend !== true && refusedToPost.current))
               ? <p className="read-only-note" role="status" data-testid="read-only-note">You can read this room. Ask the owner to let you post.{canSend !== false ? <> <button type="button" className="link" data-testid="read-only-retry" onClick={() => { refusedToPost.current = false; bump((n) => n + 1); }}>Try again</button></> : null}</p>
               : <MessageBox onSend={(t, ids) => void send(t, undefined, ids)}
               onUpload={filesOk && isOwner ? (f) => api.uploadFile(selected.id, f, f.name) : undefined} mentionables={mentionables} draftKey={selected.id} disabled={(selected as { archived?: boolean }).archived === true} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={(selected as { archived?: boolean }).archived ? "This room is archived" : `Message ${selected.kind === "room" ? "#" : ""}${selected.title}`} />}

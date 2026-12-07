@@ -1380,3 +1380,9 @@ select:disabled { opacity: .55; cursor: default; }
 .invites .invite-email { display: grid; gap: 4px; }
 .invites .invite-email input { width: 100%; box-sizing: border-box; min-height: 40px; }
 @media (max-width: 700px) { .invites .req-options button, .invites > button { min-height: 44px; } .invites .invite-email input { min-height: 44px; } }
+
+/* C4 guest mirror: the only controls on a shared room mirrored from another Orcie. */
+.mirror-bar { padding: 10px 12px; border-top: 1px solid var(--border, #ddd); display: flex; flex-direction: column; gap: 8px; }
+.mirror-bar p { margin: 0; overflow-wrap: anywhere; }
+.mirror-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.mirror-actions button { min-height: 44px; min-width: 44px; }
