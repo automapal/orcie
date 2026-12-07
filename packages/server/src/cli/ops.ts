@@ -642,7 +642,7 @@ export async function reset(d: Deps, r: ResetDeps, o: { yes?: boolean; offline?:
   await down(d).catch(() => 1);
   const pid = readPid(d);
   if ((pid !== undefined && d.alive(pid)) || (s !== undefined && (await d.get(`http://127.0.0.1:${s.port}/api/health`))?.status === 200)) {
-    d.log(`Orcie is still running${s ? ` on port ${s.port}` : ""}, so nothing was removed (the login item was turned off; `orcie autostart on` turns it back on). Stop it, then run orcie reset again.`);
+    d.log(`Orcie is still running${s ? ` on port ${s.port}` : ""}, so nothing was removed (the login item was turned off; orcie autostart on turns it back on). Stop it, then run orcie reset again.`);
     return 1;
   }
   const cloud = existsSync(d.dataDir) ? await r.deregister().catch((e: unknown) => ({ retry: String(e) })) : "none";
