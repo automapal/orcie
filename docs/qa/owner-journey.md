@@ -103,8 +103,9 @@ QA's run and never count as an owner-run `pass`.
 3. Listens only (screen): the owner sets one agent to "listens only" in the
    room's member list, then the invitee posts.
    Pass: that agent doesn't answer and the others do. Exact strings, the
-   same for owner and invitee: the roster tag reads "listens only", and its
-   tooltip (tag and roster row) reads "Listens only: reads this room;
+   same for owner and invitee: the member's roster row reads "agent, listens
+   only" (one string) and the owner's member list tag reads "listens only";
+   the tooltip (tag and roster row) reads "Listens only: reads this room;
    replies only when the owner @mentions it". The owner's switch in the
    member list reads "Listen only" / "Let it answer" and is not shown to
    members. Check at 1280 and 390.
