@@ -25,9 +25,10 @@ const guest = () => createRoomGuest({
   createMirrorConversation: () => `conv_${++convN}`,
   notify: (r) => { notified.push(r); }, show: (r) => { shown.push(r); }, turn: (r) => { turns.push(r); }, notice: (c, text) => { notices.push({ c, text }); },
 });
-const frame = (t: string, body: Record<string, unknown>) => ({ t, seq: ++n, ts: t0, ...body });
-const invite = (peerId = "pH", roomId = "room1", roomName = "Design") => ({ peerId, frame: frame("room.invite", { roomId, roomName, orgs: [] }) });
-const msg = (wake: string[], peerId = "pH", roomId = "room1", text = "hello") => ({ peerId, frame: frame("room.msg", { roomId, roomSeq: 1, sender: { org: "Host Org", displayName: "Ann", kind: "person" }, text, wake }) });
+// What room-link.ts hands the hooks: a parsed frame from an active pairing, with the org from the pairing record.
+const invite = (peerId = "pH", roomId = "room1", roomName = "Design") => ({ peerId, org: peers[peerId]!.name, roomId, roomName, orgs: [] as string[] });
+const msg = (wake: string[], peerId = "pH", roomId = "room1", text = "hello") => ({ peerId, org: peers[peerId]!.name, roomId, roomSeq: ++n, sender: { org: "Host Org", displayName: "Ann", kind: "person" as const }, text, wake });
+const leave = (roomId: string, agentId?: string, peerId = "pH") => ({ peerId, org: peers[peerId]!.name, roomId, ...(agentId ? { agentId } : {}) });
 const refusals = () => audits.filter((a) => a.kind === "room.refused").map((a) => a.detail);
 
 beforeEach(() => {
@@ -41,61 +42,72 @@ afterEach(() => { mirrors?.close(); net?.close(); rmSync(dir, { recursive: true,
 describe("C4 guest: a shared room", () => {
   it("a room.invite makes a mirror and a Needs-you notice, with the org from the pairing, and runs nothing", async () => {
     const g = guest();
-    await g.handlers["room.invite"](invite());
+    await g.hooks.invited(invite());
     expect(notified).toEqual([{ conversationId: "conv_1", hostOrg: "Host Org", roomName: "Design" }]);
     expect(g.view("conv_1")).toEqual({ hostOrg: "Host Org", state: "active", agents: [] });
     expect(turns).toEqual([]); expect(shown).toEqual([]); expect(sent).toEqual([]);
   });
 
-  it("a second share of the same room, or one from a pairing that isn't active, is refused", async () => {
+  it("a second share of the same room is refused; the same room id from another pairing is another mirror", async () => {
     const g = guest();
-    await g.handlers["room.invite"](invite());
-    await g.handlers["room.invite"](invite());
-    peers.pX = { state: "cut", name: "Other Org" };
-    await g.handlers["room.invite"](invite("pX"));
-    expect(notified).toHaveLength(1);
-    expect(refusals()).toEqual(["pairing pH: room.invite refused: exists", "pairing pX: room.invite refused: pairing_not_active"]);
+    await g.hooks.invited(invite());
+    await g.hooks.invited(invite());
+    await g.hooks.invited(invite("pX"));
+    expect(notified.map((x) => x.hostOrg)).toEqual(["Host Org", "Other Org"]);
+    expect(refusals()).toEqual(["pairing pH: room.invite refused: exists"]);
   });
 
   it("a room.msg that wakes an agent the owner hasn't added is refused and audited, and nothing is shown or run", async () => {
     const g = guest();
-    await g.handlers["room.invite"](invite());
-    await g.handlers["room.msg"](msg(["me1"]));
+    await g.hooks.invited(invite());
+    await g.hooks.msg(msg(["me1"]));
     expect(turns).toEqual([]); expect(shown).toEqual([]);
     expect(refusals()).toEqual(["pairing pH: room.msg refused: not_added"]);
     // Added to this mirror: now it may be woken, and only it.
     expect(g.addAgent("conv_1", "me1")).toEqual({ ok: true });
-    await g.handlers["room.msg"](msg(["me1"]));
+    await g.hooks.msg(msg(["me1"]));
     expect(turns).toHaveLength(1);
     expect(turns[0]).toMatchObject({ conversationId: "conv_1", agentIds: ["me1"], hostOrg: "Host Org" });
-    await g.handlers["room.msg"](msg(["me1", "me2"]));
+    await g.hooks.msg(msg(["me1", "me2"]));
     expect(turns).toHaveLength(1);
     expect(refusals()).toContain("pairing pH: room.msg refused: not_added");
   });
 
+  it("today's wiring has no turn: an added agent's wake shows the message and runs nothing", async () => {
+    const g = createRoomGuest({ ...deps(), store: mirrors!, ownAgent: (id) => own[id], createMirrorConversation: () => `conv_${++convN}`,
+      notify: (r) => { notified.push(r); }, show: (r) => { shown.push(r); }, notice: () => undefined });
+    await g.hooks.invited(invite());
+    g.addAgent("conv_1", "me1");
+    await g.hooks.msg(msg(["me1"]));
+    expect(shown).toHaveLength(1); expect(turns).toEqual([]);
+    await g.hooks.msg(msg(["me2"]));
+    expect(shown).toHaveLength(1);
+    expect(refusals()).toEqual(["pairing pH: room.msg refused: not_added"]);
+  });
+
   it("a room.msg for a room from another pairing is refused, even with the same room id", async () => {
     const g = guest();
-    await g.handlers["room.invite"](invite());
+    await g.hooks.invited(invite());
     g.addAgent("conv_1", "me1");
-    await g.handlers["room.msg"](msg(["me1"], "pX"));
+    await g.hooks.msg(msg(["me1"], "pX"));
     expect(turns).toEqual([]);
     expect(refusals()).toEqual(["pairing pX: room.msg refused: no_mirror"]);
   });
 
   it("a message that wakes nobody is shown but runs nothing; the host can start at most 20 turns a minute", async () => {
     const g = guest();
-    await g.handlers["room.invite"](invite());
+    await g.hooks.invited(invite());
     g.addAgent("conv_1", "me1");
-    await g.handlers["room.msg"](msg([]));
+    await g.hooks.msg(msg([]));
     expect(shown).toHaveLength(1); expect(turns).toEqual([]);
-    for (let i = 0; i < 21; i++) await g.handlers["room.msg"](msg(["me1"]));
+    for (let i = 0; i < 21; i++) await g.hooks.msg(msg(["me1"]));
     expect(turns).toHaveLength(20);
     expect(refusals()).toEqual(["pairing pH: room.msg refused: rate"]);
   });
 
   it("Add my agent: only the owner's own agents, sent to the host as room.agents add; nothing changes if the host can't be told", async () => {
     const g = guest();
-    await g.handlers["room.invite"](invite());
+    await g.hooks.invited(invite());
     expect(g.addAgent("conv_1", "not-mine")).toEqual({ ok: false, status: 404, code: "not_found" });
     expect(g.addAgent("conv_x", "me1")).toEqual({ ok: false, status: 404, code: "not_found" });
     reachable = false;
@@ -110,13 +122,13 @@ describe("C4 guest: a shared room", () => {
 
   it("Leave ends the mirror even when the host can't be told, and every later frame for it is refused", async () => {
     const g = guest();
-    await g.handlers["room.invite"](invite());
+    await g.hooks.invited(invite());
     g.addAgent("conv_1", "me1");
     reachable = false;
     expect(g.leave("conv_1")).toEqual({ ok: true });
     expect(g.view("conv_1")).toEqual({ hostOrg: "Host Org", state: "ended", ended: "left", agents: [] });
-    await g.handlers["room.msg"](msg(["me1"]));
-    await g.handlers["room.invite"](invite());
+    await g.hooks.msg(msg(["me1"]));
+    await g.hooks.invited(invite());
     expect(turns).toEqual([]); expect(notified).toHaveLength(1);
     expect(convN).toBe(1); // no second conversation is even made
     expect(refusals()).toEqual(["pairing pH: room.msg refused: no_mirror", "pairing pH: room.invite refused: exists"]);
@@ -126,26 +138,19 @@ describe("C4 guest: a shared room", () => {
 
   it("the host removing this Orcie, or one of its agents, is final; a pairing cut ends every mirror of that pairing", async () => {
     const g = guest();
-    await g.handlers["room.invite"](invite());
-    await g.handlers["room.invite"](invite("pH", "room2", "Ops"));
+    await g.hooks.invited(invite());
+    await g.hooks.invited(invite("pH", "room2", "Ops"));
     g.addAgent("conv_1", "me1"); g.addAgent("conv_1", "me2");
-    await g.handlers["room.leave"]({ peerId: "pH", frame: frame("room.leave", { roomId: "room1", agentId: "me2" }) });
+    await g.hooks.ended(leave("room1", "me2"));
     expect(g.view("conv_1")?.agents).toEqual([{ agentId: "me1", name: "Helper" }]);
-    await g.handlers["room.msg"](msg(["me2"]));
+    await g.hooks.msg(msg(["me2"]));
     expect(turns).toEqual([]);
-    await g.handlers["room.leave"]({ peerId: "pH", frame: frame("room.leave", { roomId: "room1" }) });
+    await g.hooks.ended(leave("room1"));
     expect(g.view("conv_1")).toMatchObject({ state: "ended", ended: "removed" });
     g.peerCut("pH");
     expect(g.view("conv_2")).toMatchObject({ state: "ended", ended: "pairing_cut" });
     expect(notices.map((x) => x.text)).toEqual(["Writer was removed by Host Org", "Removed by Host Org", "Ended: pairing cut"]);
-    expect(g.isMirror("pH", "room1")).toBe(true); expect(g.isMirror("pH", "nope")).toBe(false);
-  });
-
-  it("a frame with a field the parse doesn't know is refused before anything is stored", async () => {
-    const g = guest();
-    await g.handlers["room.invite"]({ peerId: "pH", frame: frame("room.invite", { roomId: "room1", roomName: "Design", orgs: [], org: "Spoofed" }) });
-    expect(notified).toEqual([]);
-    expect(refusals()).toEqual(["pairing pH: room.invite refused: bad_frame"]);
+    expect(g.isMirror("room1", "pH")).toBe(true); expect(g.isMirror("nope", "pH")).toBe(false); expect(g.isMirror("room1", "pX")).toBe(false);
   });
 });
 
