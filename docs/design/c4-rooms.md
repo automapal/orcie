@@ -1,7 +1,18 @@
 # C4: network rooms (design, for QA review)
 
-Status: design v2, lead, 2026-12-07 (owner decision: rooms join Orcies; v1 of 2026-12-06 had per-agent invites). Builds on C2 (peer link, D44, and through the cloud, D80) and C3 (shared agents).
+Status: release 1 shipped in 0.0.124 (§0); design v2, lead, 2026-12-07 (owner decision: rooms join Orcies; v1 of 2026-12-06 had per-agent invites). Builds on C2 (peer link, D44, and through the cloud, D80) and C3 (shared agents).
 The product rules are in `cloud-connect.md` § C4; this file is how we build them. Target: early January 2027 (see the work split).
+
+## 0. What shipped in 0.0.124 (release `50219c1c`, 2026-12-07)
+Release 1 is a cut of the v2 design below. Where this section and §1 to §10 differ, this section describes the code.
+- **Share:** the host owner picks "Share with <org>" for an active pairing, which sends `room.invite`. On the guest, a Needs-you `fyi` reads "Shared room from <org>" (no Approve step), and a read-only mirror appears. A first agent added renews the share to 365 days.
+- **Guest side:** the mirror has no message box and none of the host's room controls. It has "Add my agent", "Remove <name>" per added agent, and "Leave". Its line reads "Shared room from <org>. You can read it. You can't post here. Agents you add are listed for the host but don't reply yet."
+- **No guest turn yet.** `guest.msg` appends to the mirror and starts no turn. A `wake` naming an agent the guest has not added is refused and audited. Guest replies come with the restricted gate (Info mode), aimed at Dec 9.
+- **Removing:** the guest removing its own agent is not final, so it can add it back. A host removal of an agent or of the whole Orcie is final on both sides (`409 agent_removed` on re-add). A pairing cut ends every mirror of that pairing.
+- **Host room:** remote agents show under their org's heading, and the header counts them. "<agent> (<org>) joined the room." and "... left the room." are system lines stored `tainted=1`. System lines are never forwarded to the peer.
+- **Floor:** the org comes from the pairing; frames are parsed strictly; the host accepts `room.agents` and `room.reply` only for a room shared with that pairing, and a reply only from an agent that pairing added; at most 20 replies a minute; a frame for a mirror from any pairing but its host is dropped and audited. Members and viewers never see `sharedWith`, `remoteMembers`, `mirror` or peer ids.
+- **Next (Dec 9):** guest replies under the gate; on the host, every turn in a room that is shared or holds remote messages runs tainted until taint-on-read (Dec 19); a remote reply wakes no host agent.
+- **Release 2 (Dec 23):** joining by identifier (name statement); the guest shows a sender org only if it is the host's org or one in the room's `orgs` list.
 
 ## 1. Words
 - **Host:** the instance that created the room. It keeps the room's record and decides who is woken.
