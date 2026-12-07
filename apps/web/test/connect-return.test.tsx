@@ -19,6 +19,14 @@ const flow = (api: ReturnType<typeof fakeApi>, over: Record<string, unknown> = {
   render(<ConnectFlow api={api as never} start={1} pollMs={0} onDone={noop} onSignedOut={noop} {...over} />);
 
 describe("Connect flow (D84, polling)", () => {
+  it("Cancel while still waiting binds nothing", async () => {
+    const api = fakeApi({ cloudConnectPending: vi.fn(async () => ({ state: "waiting" })) });
+    flow(api, { pollMs: 60_000 });
+    fireEvent.click(await screen.findByTestId("connect-cancel"));
+    expect(await screen.findByTestId("connect-cancelled")).toBeInTheDocument();
+    expect(api.cloudConnectCancel).toHaveBeenCalledTimes(1);
+    expect(api.cloudConnectConfirm).not.toHaveBeenCalled();
+  });
   it("waits, then asks with the server's email as plain text, and links only after Link it", async () => {
     const states = [{ state: "waiting" }, { state: "confirm", email: "<b>ann</b>@example.test" }];
     const api = fakeApi({ cloudConnectPending: vi.fn(async () => states.shift() ?? { state: "confirm", email: "<b>ann</b>@example.test" }) });
@@ -38,7 +46,8 @@ describe("Connect flow (D84, polling)", () => {
   it("Cancel binds nothing and says so", async () => {
     const api = fakeApi();
     flow(api);
-    fireEvent.click(await screen.findByTestId("connect-cancel"));
+    await screen.findByTestId("connect-confirm-box"); // the waiting view's Cancel is replaced once the server says confirm
+    fireEvent.click(screen.getByTestId("connect-cancel"));
     expect(await screen.findByTestId("connect-cancelled")).toHaveTextContent("Nothing was connected or linked");
     expect(api.cloudConnectConfirm).not.toHaveBeenCalled();
     expect(api.cloudConnectCancel).toHaveBeenCalledTimes(1);
