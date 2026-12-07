@@ -195,6 +195,21 @@ describe("C4 receiver: room.agents, the whole Orcie leaving, and acks", () => {
     expect(refusals()).toEqual(["pairing pA: room.agents refused: not_in_room", "pairing pA: room.agents refused: not_in_room"]);
   });
 
+  it("the guest taking out its own agent is not final: the same pairing may add it back; the host's removal stays final", async () => {
+    const r = boot(); share("r1", "pA");
+    await r.handlers["room.agents"](agents("pA", "r1", { add: [add("ag1", "Scout")] }));
+    await r.handlers["room.agents"](agents("pA", "r1", { remove: ["ag1"] }));
+    expect(store!.member("r1", "pA", "ag1")).toBeUndefined();
+    await r.handlers["room.agents"](agents("pA", "r1", { add: [add("ag1", "Scout")] }));
+    expect(store!.member("r1", "pA", "ag1")).toMatchObject({ agentRef: "ag1", name: "Scout" });
+    expect(refusals()).toEqual([]);
+    // The host removes it (what DELETE …/remote-members/:peerId/:agentId does): now a re-add is refused, and the guest hears room.leave.
+    store!.leave("r1", "pA", "ag1", new Date(t0));
+    await r.handlers["room.agents"](agents("pA", "r1", { add: [add("ag1", "Scout")] }));
+    expect(store!.member("r1", "pA", "ag1")).toBeUndefined();
+    expect(refusals()).toEqual(["pairing pA: room.agents refused: left"]);
+  });
+
   it("room.leave without an agent takes the whole Orcie out of this room only, and it cannot add or reply there again (test 16)", async () => {
     const left: any[] = []; const r = boot({ hooks: { reply: (x) => { replies.push(x); }, left: (l) => left.push(l) } });
     share("r1", "pA"); share("r2", "pA"); join_("r1", "pA", "ag1"); join_("r1", "pA", "ag2"); join_("r2", "pA", "ag1");

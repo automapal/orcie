@@ -145,6 +145,10 @@ describe("C4 guest: a shared room", () => {
     expect(g.view("conv_1")?.agents).toEqual([{ agentId: "me1", name: "Helper" }]);
     await g.hooks.msg(msg(["me2"]));
     expect(turns).toEqual([]);
+    // The host's removal is final, so the owner can't add that agent back here either (both sides agree); their own remove is not.
+    expect(g.addAgent("conv_1", "me2")).toEqual({ ok: false, status: 409, code: "agent_removed" });
+    expect(g.removeAgent("conv_1", "me1")).toEqual({ ok: true });
+    expect(g.addAgent("conv_1", "me1")).toEqual({ ok: true });
     await g.hooks.ended(leave("room1"));
     expect(g.view("conv_1")).toMatchObject({ state: "ended", ended: "removed" });
     g.peerCut("pH");

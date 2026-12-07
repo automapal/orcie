@@ -34,6 +34,9 @@ export interface MirrorStore {
   addAgent(conversationId: string, agentId: string): boolean;
   removeAgent(conversationId: string, agentId: string): boolean;
   agents(conversationId: string): string[];
+  /** The host removed this agent from the room: final, so the owner can't add it back to this mirror. */
+  markHostRemoved(conversationId: string, agentId: string): void;
+  hostRemoved(conversationId: string, agentId: string): boolean;
   hasAgent(conversationId: string, agentId: string): boolean;
   count(peerId: string): number;
 }
@@ -46,6 +49,9 @@ export function openSqliteMirrors(dataDir: string, workspaceId: string): MirrorS
     host_org TEXT NOT NULL, state TEXT NOT NULL, ended TEXT, created_at TEXT NOT NULL,
     PRIMARY KEY (workspace_id, conversation_id), UNIQUE (workspace_id, peer_id, room_id));
   CREATE TABLE IF NOT EXISTS net_mirror_agents (
+    workspace_id TEXT NOT NULL, conversation_id TEXT NOT NULL, agent_id TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, conversation_id, agent_id));
+  CREATE TABLE IF NOT EXISTS net_mirror_removed (
     workspace_id TEXT NOT NULL, conversation_id TEXT NOT NULL, agent_id TEXT NOT NULL,
     PRIMARY KEY (workspace_id, conversation_id, agent_id));`);
   type Raw = { conversation_id: string; peer_id: string; room_id: string; room_name: string; host_org: string; state: string; ended: string | null; created_at: string };
@@ -71,6 +77,8 @@ export function openSqliteMirrors(dataDir: string, workspaceId: string): MirrorS
     addAgent: (id, a) => Number(db.prepare("INSERT OR IGNORE INTO net_mirror_agents (workspace_id, conversation_id, agent_id) VALUES (?, ?, ?)").run(w, id, a).changes) === 1,
     removeAgent: (id, a) => Number(db.prepare("DELETE FROM net_mirror_agents WHERE workspace_id = ? AND conversation_id = ? AND agent_id = ?").run(w, id, a).changes) === 1,
     agents: (id) => (db.prepare("SELECT agent_id FROM net_mirror_agents WHERE workspace_id = ? AND conversation_id = ? ORDER BY agent_id").all(w, id) as { agent_id: string }[]).map((r) => r.agent_id),
+    markHostRemoved: (id, a) => { db.prepare("INSERT OR IGNORE INTO net_mirror_removed (workspace_id, conversation_id, agent_id) VALUES (?, ?, ?)").run(w, id, a); },
+    hostRemoved: (id, a) => db.prepare("SELECT 1 FROM net_mirror_removed WHERE workspace_id = ? AND conversation_id = ? AND agent_id = ?").get(w, id, a) !== undefined,
     hasAgent: (id, a) => db.prepare("SELECT 1 FROM net_mirror_agents WHERE workspace_id = ? AND conversation_id = ? AND agent_id = ?").get(w, id, a) !== undefined,
     count: (peerId) => (db.prepare("SELECT COUNT(*) AS n FROM net_mirrors WHERE workspace_id = ? AND peer_id = ? AND state = 'active'").get(w, peerId) as { n: number }).n,
     close: () => db.close(),

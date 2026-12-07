@@ -23,6 +23,9 @@ export interface NetRoomStore {
   addMember(m: Omit<NetMember, "ackedUpTo">, limits: { agentsPerRoom: number; roomsPerPeer: number }): { ok: true } | { ok: false; reason: AddRefusal };
   member(roomId: string, peerId: string, agentRef: string): NetMember | undefined;
   members(roomId: string): NetMember[];
+  /** The pairing took its own agent out (its owner's choice, not final): the member row goes and nothing is recorded, so the
+   *  same pairing may add it again. A host removal or a leave uses `leave`, which is final. */
+  drop(roomId: string, peerId: string, agentRef: string): boolean;
   /** Records a leave: the member row goes and the pair can never come back without a new invite and approval. */
   leave(roomId: string, peerId: string, agentRef: string, now: Date): boolean;
   /** The whole peer leaves (or is removed from) this room: its agents and its share go, and it cannot add agents again. */
@@ -81,6 +84,9 @@ export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoo
     },
     members(roomId) {
       return (q("SELECT room_id, peer_id, agent_ref, name, delivery, joined_at, acked FROM net_members WHERE workspace_id=? AND room_id=? ORDER BY joined_at, peer_id, agent_ref").all(workspaceId, roomId) as M[]).map(view);
+    },
+    drop(roomId, peerId, agentRef) {
+      return Number(q("DELETE FROM net_members WHERE workspace_id=? AND room_id=? AND peer_id=? AND agent_ref=?").run(workspaceId, roomId, peerId, agentRef).changes) > 0;
     },
     leave(roomId, peerId, agentRef, now) {
       const had = q("DELETE FROM net_members WHERE workspace_id=? AND room_id=? AND peer_id=? AND agent_ref=?").run(workspaceId, roomId, peerId, agentRef);

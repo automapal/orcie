@@ -86,7 +86,8 @@ export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
         }
         for (const id of f.remove ?? []) {
           if (!d.store.member(f.roomId, ctx.peerId, id)) { refuse(ctx, "room.agents", "not_in_room"); continue; }
-          d.store.leave(f.roomId, ctx.peerId, id, d.now());
+          // The guest owner took out their own agent: not final, they may add it back (only the host's removal is final).
+          d.store.drop(f.roomId, ctx.peerId, id);
           d.hooks?.left?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, agentRef: id });
         }
       },

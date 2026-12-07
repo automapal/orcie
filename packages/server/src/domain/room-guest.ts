@@ -99,6 +99,8 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
         }
         const name = d.ownAgent(f.agentId)?.name;
         if (!d.store.removeAgent(m.conversationId, f.agentId)) return refuse(f.peerId, "room.leave", "not_added");
+        // The host's removal is final there, so it is final here too: both sides must agree (the guest's own remove is not).
+        d.store.markHostRemoved(m.conversationId, f.agentId);
         d.notice(m.conversationId, `${name ?? "An agent"} was removed by ${m.hostOrg}`);
       },
     },
@@ -116,6 +118,7 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
       const agent = d.ownAgent(agentId);
       if (!agent) return NOT_FOUND;
       if (d.store.hasAgent(conversationId, agentId)) return refusal("already_added");
+      if (d.store.hostRemoved(conversationId, agentId)) return refusal("agent_removed");
       if (d.store.agents(conversationId).length >= ROOM_LIMITS.remoteAgentsPerRoom) return refusal("limit");
       // Tell the host first: if it can't be told, nothing changes here either.
       if (!d.send(byId.peerId, "room.agents", { roomId: byId.roomId, add: [{ agentId, displayName: cleanPeerName(agent.name).slice(0, ROOM_LIMITS.labelMax) }] })) return refusal("peer_unreachable");

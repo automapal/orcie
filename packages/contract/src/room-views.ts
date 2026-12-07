@@ -66,6 +66,8 @@ export type RoomRouteRefusal =
   | "mirror_ended"
   /** The agent is already in that mirror. */
   | "already_added"
+  /** The host removed this agent from that room, which is final; the guest's own remove is not. */
+  | "agent_removed"
   /** The other Orcie can't be reached right now; nothing was changed on either side. */
   | "peer_unreachable";
 
