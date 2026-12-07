@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { verifyAssertion, verifyKeyList } from "../../server/src/domain/cloud-signin.js";
 import { checkIdToken, createGoogleClient } from "../src/google.js";
 import { Names, SIGN_CLAIM } from "../src/names.js";
-import { Registry, SIGN_REGISTER } from "../src/registry.js";
+import { Registry, SIGN_D84_REGISTER, SIGN_REGISTER } from "../src/registry.js";
 import { createCloudServer } from "../src/server.js";
 import { FLOW_COOKIE, instanceSub, SIGN_EXCHANGE } from "../src/web.js";
 import { makeFakeGoogle } from "./fake-google.js";
@@ -323,6 +323,62 @@ describe("C0 /approve at the cloud", () => {
     const plain = t.registry.start(rawX(generateKeyPairSync("ed25519").publicKey), "x");
     if (!plain.ok) throw new Error();
     expect(await (await approvePage(t, `/approve?request=${plain.requestId}`)).page.text()).not.toContain("with the address");
+  });
+
+  it("D84 signed register: the code and own approve link; Google gets the instance's nonce; Cancel comes first; the id_token once", async () => {
+    const t = await boot();
+    const k = generateKeyPairSync("ed25519");
+    const pk = rawX(k.publicKey), n = randomBytes(32).toString("base64url");
+    const sig = sign(null, Buffer.from(`${SIGN_D84_REGISTER}${pk}\n${"alice"}\n${n}\n${now}`), k.privateKey).toString("base64url");
+    const reg = await fetch(`${t.base}/api/v1/instances`, { method: "POST", body: JSON.stringify({ public_key: pk, name: "alice", nonce: n, iat: now, sig }) });
+    expect(reg.status).toBe(200);
+    const r = await reg.json() as Record<string, string | number>;
+    expect(r.user_code).toMatch(/^[BCDFGHJKMNPQRSTVWXZ]{4}-[BCDFGHJKMNPQRSTVWXZ]{4}$/);
+    expect(r.link_url).toBe(`${ORIGIN}/link`);
+    expect(r).toMatchObject({ expires_in: 600, interval: 5 });
+    const approve = new URL(String(r.approve_url));
+    expect(approve.origin + approve.pathname).toBe(`${ORIGIN}/approve`);
+    const tok = approve.searchParams.get("t")!;
+    expect(tok).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(String(r.approve_url)).not.toContain(String(r.request_id));
+    // The request id alone opens nothing new beyond what it did; the token opens the page, and Google is asked with the instance's nonce.
+    const start = await get(t, `/approve?t=${tok}`);
+    expect(start.status).toBe(302);
+    expect(new URL(start.headers.get("location")!).searchParams.get("nonce")).toBe(n);
+    const page = await get(t, `/auth/google/callback?${new URLSearchParams(t.g.consent(start.headers.get("location")!))}`, cookieFrom(start));
+    const html = await page.text();
+    expect(html).toContain("Only continue if you just started Connect");
+    expect(html).toContain(pk.slice(0, 8));
+    expect(html.indexOf('value="deny"')).toBeGreaterThan(-1);
+    expect(html.indexOf('value="deny"')).toBeLessThan(html.indexOf('value="approve"'));
+    const csrf = /name="csrf" value="([^"]+)"/.exec(html)![1]!;
+    const done = (key: KeyObject = k.privateKey) => fetch(`${t.base}/api/v1/instances/${r.request_id}/complete`, { method: "POST", body: JSON.stringify({ signature: sign(null, Buffer.from(SIGN_REGISTER + r.challenge), key).toString("base64url") }) });
+    expect((await done()).status).toBe(202);
+    const ok = await fetch(`${t.base}/approve`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie: `${FLOW_COOKIE}=${cookieFrom(start)}`, origin: ORIGIN }, body: new URLSearchParams({ decision: "approve", csrf }).toString() });
+    expect(ok.status).toBe(200);
+    expect((await done(generateKeyPairSync("ed25519").privateKey)).status).toBe(404);
+    const fin = await done();
+    expect(fin.status).toBe(200);
+    const body = await fin.json() as { instance_id: string; name: string; id_token: string };
+    expect(body.name).toBe("alice");
+    const claims = JSON.parse(Buffer.from(body.id_token.split(".")[1]!, "base64url").toString()) as { nonce: string; sub: string };
+    expect(claims).toMatchObject({ nonce: n, sub: "google-sub-1" });
+    expect(t.registry.instance(body.instance_id)?.publicKey).toBe(pk);
+    expect((await done()).status).toBe(404);
+  });
+
+  it("D84 signed register over HTTP: a bad signature or a stale iat is refused, and makes no request", async () => {
+    const t = await boot();
+    const k = generateKeyPairSync("ed25519");
+    const pk = rawX(k.publicKey), n = randomBytes(32).toString("base64url");
+    const sig = sign(null, Buffer.from(`${SIGN_D84_REGISTER}${pk}\nalice\n${n}\n${now}`), k.privateKey).toString("base64url");
+    const post = (b: Record<string, unknown>) => fetch(`${t.base}/api/v1/instances`, { method: "POST", body: JSON.stringify(b) });
+    const bad = await post({ public_key: pk, name: "mallory", nonce: n, iat: now, sig });
+    expect(bad.status).toBe(400);
+    expect(await bad.text()).not.toContain("request_id");
+    const stale = sign(null, Buffer.from(`${SIGN_D84_REGISTER}${pk}\nalice\n${n}\n${now - 601}`), k.privateKey).toString("base64url");
+    expect((await post({ public_key: pk, name: "alice", nonce: n, iat: now - 601, sig: stale })).status).toBe(400);
+    expect((await get(t, `/approve?t=${"A".repeat(43)}`)).status).toBe(404);
   });
 
   it("registration denied: the instance hears 403; an unknown or expired request gets no Google step", async () => {

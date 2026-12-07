@@ -135,7 +135,9 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     const mine = [...flows].filter(([, v]) => v.addr === addr);
     for (let i = 0; i <= mine.length - MAX_FLOWS_PER_ADDR; i++) flows.delete(mine[i]![0]);
     const id = rand(32), verifier = rand(48);
-    const held: Held = { ...f, addr, created: o.nowMs(), googleState: rand(24), googleNonce: rand(24), verifier };
+    // D84: a signed registration's Google step carries the instance's own nonce, so the ID token the instance gets back names it.
+    const instanceNonce = f.kind === "approve" && f.what === "register" ? o.registry.nonceOf(f.request) : undefined;
+    const held: Held = { ...f, addr, created: o.nowMs(), googleState: rand(24), googleNonce: instanceNonce ?? rand(24), verifier };
     flows.set(id, held);
     res.writeHead(302, { location: o.google.authorizeUrl({ state: held.googleState, nonce: held.googleNonce, codeChallenge: pkceChallenge(verifier), redirectUri: googleRedirect }), "content-length": 0, "cache-control": "no-store", "referrer-policy": "no-referrer", "set-cookie": setCookie(id, FLOW_TTL_MS / 1000) });
     res.end();
@@ -169,7 +171,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     if (f.what === "register") {
       const p = o.registry.pending(f.request);
       if (!p) return { ok: false, text: "This request has expired or was already answered. Start again from your Orcie." };
-      return { ok: true, html: `<p>An Orcie instance asks to be registered to your account${who ? ` (<b>${esc(who.email)}</b>)` : ""}${p.name ? ` with the address <b>https://${esc(p.name)}.${esc(o.nameDomain)}</b>` : ""}.</p><p>Its key begins with <code>${esc(p.fingerprint)}</code>; check that your Orcie shows the same.</p>` };
+      return { ok: true, html: `<p>An Orcie instance asks to be registered to your account${who ? ` (<b>${esc(who.email)}</b>)` : ""}${p.name ? ` with the address <b>https://${esc(p.name)}.${esc(o.nameDomain)}</b>` : ""}.</p><p>Its key begins with <code>${esc(p.fingerprint)}</code>; check that your Orcie shows the same.</p>${o.registry.nonceOf(f.request) ? "<p><b>Only continue if you just started Connect on your own Orcie.</b> If you didn't, press Cancel.</p>" : ""}` };
     }
     const r = o.names?.pending(f.request);
     if (!r) return { ok: false, text: "This request has expired or was already answered. Start again from your Orcie." };
@@ -198,7 +200,9 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
       }
 
       if (path === "/approve" && m === "GET") {
-        const request = q("request"), purpose = q("purpose") ?? "register";
+        // D84: the web Connect's link carries its own token (`t`), never the request id; it stands for one pending request.
+        const t = q("t");
+        const request = t !== undefined ? o.registry.byApproveToken(t) : q("request"), purpose = t !== undefined ? "register" : q("purpose") ?? "register";
         const what: "name" | "register" | undefined = purpose === "name" ? "name" : purpose === "register" ? "register" : undefined;
         if (!what || !request || !REG_REQUEST.test(request) || (what === "name" && !o.names)) { refuse(res, 404, "There is no such request."); return true; }
         const f = { kind: "approve" as const, what, request };
@@ -237,8 +241,11 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         // Signed in: the owner now answers with a form that carries this flow's CSRF token; the cookie stays for that post.
         cur.f.who = who;
         cur.f.csrf = rand(32);
+        // D84: a signed registration's page puts Cancel first (and focused), so a stray Enter refuses.
+        const d84 = f.what === "register" && !!o.registry.nonceOf(f.request);
         const form = `<form method="post" action="/approve"><input type="hidden" name="csrf" value="${cur.f.csrf}">`
-          + `<button name="decision" value="approve">Approve</button><button name="decision" value="deny">Deny</button></form>`;
+          + (d84 ? `<button name="decision" value="deny" autofocus>Cancel</button><button name="decision" value="approve">Approve</button></form>`
+            : `<button name="decision" value="approve">Approve</button><button name="decision" value="deny">Deny</button></form>`);
         page(res, 200, f.what === "name" ? "Approve this address?" : "Approve this Orcie?", d.html + form);
         return true;
       }
@@ -258,7 +265,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         const f = cur.f, owner = ownerOf(cur.f.who);
         if (f.what === "register") {
           if (decision === "deny") { o.registry.deny(f.request); page(res, 200, "Denied", "<p>The Orcie was not registered.</p>", clear); return true; }
-          const r = o.registry.approve(f.request, owner);
+          const r = o.registry.approve(f.request, owner, cur.f.who.idToken);
           if (!r.ok) { page(res, r.code === "key_registered" ? 409 : 410, "Orcie", `<p>${r.code === "key_registered" ? "This Orcie's key is already registered to another account." : "This request has expired or was already answered."}</p>`, clear); return true; }
           page(res, 200, "Approved", "<p>Your Orcie is registered. You can close this page and go back to it.</p>", clear);
           return true;
