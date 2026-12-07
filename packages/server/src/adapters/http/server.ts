@@ -1603,6 +1603,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
               audit.record({ kind: "google.owner_bound", detail: "by the configured owner email" }, clock.now());
               person = people.get(OWNER_ID)!;
             } else {
+              // D78 part (c): a verified email the owner invited is approved at once with exactly the invite's grants (they still need
+              // their own two-step on the public address, and their 14 days start now). The invite is single use and tied to this Google
+              // account. It comes before the limits below, so an invited person is never turned away as "requests full".
+              const invite = claims.emailVerified ? invites.consume(claims.email, claims.sub, clock.now()) : undefined;
+              if (invite) {
+                person = people.create({ displayName: claims.name, email: claims.email, googleSub: claims.sub }, clock.now());
+                people.setState(person.id, "approved", clock.now());
+                people.setAccess(person.id, invite);
+                audit.record({ kind: "invite.used", detail: person.id }, clock.now());
+              } else {
               // A stranger on the public address asks for access (D78 part b): a pending person with no grants, within the limits.
               // Locally the owner's own sign-in still creates the person as before.
               if (pub) {
@@ -1612,6 +1622,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
               person = people.create({ displayName: claims.name, email: claims.email, googleSub: claims.sub }, clock.now());
               audit.record({ kind: pub ? "access.requested" : "person.signed_up", detail: person.id }, clock.now());
               if (pub) { people.markRequested(person.id, clock.now()); publishAccess(); }
+              }
             }
           }
           if (person.state === "disabled") { audit.record({ kind: "google.signin_refused", detail: `${person.id} is disabled` }, clock.now()); return land("/?signin=disabled"); }
