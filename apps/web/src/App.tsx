@@ -302,6 +302,14 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           .catch((e) => { if (e instanceof SignedOutError) goSignedOut(); })
           .finally(() => { listsRefreshing.current = false; });
       }
+      // C4: a system line (an agent joined or left, a share ended) can change who is in the room, and a host ending a shared room
+      // sends the guest nothing else; refetch the list once so the header, the avatars and the mirror bar follow without a reload.
+      else if (ev.type === "message" && ev.message.senderRole === "system" && !listsRefreshing.current) {
+        listsRefreshing.current = true;
+        void api.conversations().then((l) => setConversations(l))
+          .catch((e) => { if (e instanceof SignedOutError) goSignedOut(); })
+          .finally(() => { listsRefreshing.current = false; });
+      }
       dispatch({ type: "event", ev });
     } });
     return () => stream.close();

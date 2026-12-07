@@ -1403,3 +1403,13 @@ select:disabled { opacity: .55; cursor: default; }
 
 /* D88a: the room's cap, told to the sender only, under the message box. */
 .post-notice { margin: 0 16px 10px; font-size: 13px; color: var(--muted); }
+/* Phones: the room's Add and Share become icons (44 px, named by aria-label, tooltip on desktop) so the room's name keeps its room. */
+.chat-header .hdr-icon { display: none; vertical-align: -3px; }
+@media (max-width: 640px) {
+  .chat-header [data-testid="room-agents"], .chat-header [data-testid="room-share"], .chat-header [data-testid="room-menu"] { height: 44px; min-width: 44px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; gap: 2px; }
+  .chat-header [data-testid="room-agents"] .hdr-word, .chat-header [data-testid="room-share"] .hdr-word { display: none; }
+  .chat-header [data-testid="room-agents"] .hdr-plus { font-size: 20px; line-height: 1; }
+  .chat-header [data-testid="room-share"] .hdr-icon { display: inline-block; }
+  .chat-header [data-testid="room-share"] .share-n { font-size: 12px; }
+  .chat-header .room-controls { flex-shrink: 0; }
+}

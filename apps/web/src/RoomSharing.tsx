@@ -58,8 +58,12 @@ export function RoomSharing({ loadPaired, sharedWith, remoteMembers, onShare, on
   return (
     <div className="hdr-pop" ref={pop.box}>
       <button type="button" className="hdr-btn" data-testid="room-share" title="Share this room with another Orcie you're paired with"
+        aria-label={sharedWith.length > 0 ? `Share, shared with ${sharedWith.length}` : "Share"}
         aria-expanded={pop.open} onClick={() => { setError(undefined); pop.setOpen((o) => !o); }}>
-        Share{sharedWith.length > 0 ? <span className="share-n"> ({sharedWith.length})</span> : null}
+        <svg className="hdr-icon" aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M8 2v8M5 5l3-3 3 3M3 9v4h10V9" />
+        </svg>
+        <span aria-hidden="true" className="hdr-word">Share</span>{sharedWith.length > 0 ? <span aria-hidden="true" className="share-n"> ({sharedWith.length})</span> : null}
       </button>
       {pop.open ? (
         <div className="pop room-share-pop" role="dialog" aria-label="Share this room" data-testid="room-share-menu">
