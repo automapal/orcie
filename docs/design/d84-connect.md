@@ -36,8 +36,12 @@ part of the same flow (this replaces the separate Connect-with-name plan).
 - `POST {cloud}/api/v1/instances/{request_id}/complete {signature, code}` (signature over the challenge, as today) →
   `200 {instance_id, name, id_token}`, where `id_token` is Google's ID token exactly as Google issued it. A wrong code gets the
   same `404` as a bad signature. The cloud keeps the token only until this call.
-- Owner sign-in on the public address afterwards: the `signin` exchange returns Google's `id_token` next to the assertion. The
-  owner is matched only on the instance-checked Google `sub`; members keep D40's pairwise `sub`.
+- Owner sign-in on the public address afterwards (QA): the instance already starts each sign-in with a fresh nonce bound to
+  that browser's pre-sign-in cookie (D40). The cloud now passes that same nonce to Google, and the `signin` exchange returns
+  Google's `id_token` next to the assertion. The instance runs the same token checks as Connect on it (below: algorithm, key,
+  `iss`, `aud`/`azp`, `exp`, `iat` at most 10 minutes old, `email_verified`, and the nonce of this browser's flow, spent once).
+  Only a token that passes is matched against the owner's Google `sub`; a replayed owner token, or one carrying another flow's
+  nonce, is a stranger. Members keep D40's pairwise `sub` from the assertion.
 - Older Macs (no `name`/`redirect_uri`): the old polling flow, unchanged, no token. They get the one-time link offer below.
 
 ## On the instance
@@ -51,10 +55,18 @@ part of the same flow (this replaces the separate Connect-with-name plan).
   - `iss` is `https://accounts.google.com` or `accounts.google.com`; `aud` is the pinned client id (and `azp`, if present);
   - `exp` in the future; `iat` at most 10 minutes old; `email_verified === true`;
   - `nonce` equals this flow's nonce, which is then spent.
-  On success the flow holds `{sub, email}`; nothing is bound yet. The page shows the step 3 question.
+  On success the flow holds `{sub, email}`; nothing is bound yet. The page shows the step 3 question. On any failure after
+  `complete` (`token_invalid`, `token_stale`, `email_unverified`, `owner_linked_elsewhere`) the instance sends the signed delete
+  at once, so the registration and the name are released and nothing is bound (QA).
+- Token checks, exactly (shared by Connect, the link and public sign-in): the header's `alg` must be `RS256`; anything else,
+  `none` and `HS256` included, is refused. Keys come only from Google's fixed JWKS URL
+  (`https://www.googleapis.com/oauth2/v3/certs`) over TLS, no redirects followed, cached by `kid`; an unknown `kid` refreshes the
+  set at most once a minute, otherwise the token is refused.
+- A callback with a valid `code`/`state` arriving in a session that didn't start the flow does nothing (`404`, flow untouched).
 - `POST /api/cloud/connect/confirm` (same session, CSRF): binds the owner (`people.setSub(OWNER_ID, sub, email)`), one audit line
   `owner.google_linked` (no email). `POST /api/cloud/connect/cancel`, or no confirm in 10 minutes: binds nothing and deletes the
-  registration at the cloud with the existing signed delete.
+  registration at the cloud with the existing signed delete. Confirm and cancel from another session get `404` and leave the
+  flow untouched. Unlink writes one audit line `owner.google_unlinked`. The page shows the email only as escaped plain text.
 - Already connected with no owner Google bound (connected before D84): the connected page offers "Link your Google account"
   once. It runs the same token check through the `link` purpose (the cloud returns the `id_token` from the `link` exchange too),
   local only, with a nonce, the same confirm, and only while nothing is bound.
@@ -94,6 +106,14 @@ Instance:
 - A token for another client id (`aud`), or signed by a key not in Google's set: refused.
 - A different `sub` after binding: refused, the binding unchanged.
 - The owner declines the email: nothing bound, the cloud registration deleted.
+- Each failure after `complete` (`token_invalid`, `token_stale`, `email_unverified`, `owner_linked_elsewhere`): the signed delete
+  is sent and nothing is bound (one test per code).
+- An `alg: none` token, and an `HS256` token signed with Google's public key as the secret: refused. Unknown `kid`s in a burst
+  refresh the key set at most once a minute.
+- Confirm and cancel from another session: `404`, flow untouched. A valid callback in a session that didn't start the flow:
+  nothing happens.
+- Public sign-in: a valid owner token replayed, or carrying another flow's nonce, or with `iat` over 10 minutes, is a stranger.
+- Unlink writes one audit line.
 - Confirm binds exactly the token's `sub`; one audit line without the email.
 - After binding, a Google sign-in on the public address with that account is the owner and still needs two-step; another
   account is a stranger.
