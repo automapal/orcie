@@ -147,7 +147,7 @@ page opens `approve_url` in a new tab and polls `GET /api/cloud/connect`), so th
 - `POST /api/v1/instances {public_key, name, nonce, iat, sig}` (signed as above, `redirect_uri` gone from the signed text) →
   `200 {request_id, challenge, user_code, link_url, approve_url, expires_in: 600, interval: 5}`.
   - `user_code`: 8 letters from `BCDFGHJKMNPQRSTVWXZ` (19 letters: no vowels, so no words, and no look-alikes such as 0/O or
-    1/I/L; about 34 bits), shown as `WXYZ-BCDF`, case and dash ignored on entry. Single use, bound to the request, gone after
+    1/I/L; about 34 bits), shown as `WXZB-BCDF`, case and dash ignored on entry. Single use, bound to the request, gone after
     600 s or on approve or deny.
   - The secret the instance polls with is never shown: every poll is signed by the key that started the flow, over the
     request's challenge (32 random bytes). `request_id` alone gets nothing.
@@ -184,7 +184,7 @@ page opens `approve_url` in a new tab and polls `GET /api/cloud/connect`), so th
 - **Printing.** Every value from the token or the cloud that reaches the terminal (the email, the name and the token's `name`
   claim, `user_code`, `link_url`, any outcome text) has control characters and ANSI escape sequences removed first, so a
   crafted token or answer can't rewrite the terminal line.
-- The terminal shows: `Open https://orcie.automapal.com/link on your phone and enter WXYZ-BCDF (valid 10 minutes). This
+- The terminal shows: `Open https://orcie.automapal.com/link on your phone and enter WXZB-BCDF (valid 10 minutes). This
   Orcie's key begins with abcd1234.`
 - **The owner question, interactive:** `Link you@gmail.com as the owner? [y/N]`, default No. Only a typed `y` or `yes` on a
   terminal confirms. Anything else, an empty line, a closed stdin, no terminal (stdin not a TTY), Ctrl-C or 10 minutes without

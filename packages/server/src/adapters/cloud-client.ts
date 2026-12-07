@@ -37,6 +37,13 @@ export interface CloudSignIn {
    * `finish` that proves the key by signing the challenge and stores the instance id once the owner has approved.
    */
   register(name?: string): Promise<{ ok: true; approveUrl: string; finish(): Promise<"registered" | "waiting" | "refused" | "cloud_unreachable"> } | { ok: false; reason: "cloud_unreachable" | "refused" }>;
+  /**
+   * D84: the signed register. The instance's own nonce goes to Google inside the cloud's sign-in and comes back in the
+   * id_token. Answers the user code and link for a phone (headless), the approve link for the browser that started it, and
+   * `poll`, which the caller runs every `interval` seconds (the poll itself adds 5 s on slow_down). The registration is stored
+   * when the cloud hands the id_token over; the caller checks the token and deletes the registration on any failure.
+   */
+  registerD84(name: string): Promise<D84Start | { ok: false; reason: "cloud_unreachable" | "refused" | "rate_limited" }>;
   /** C1: claims a name; the owner approves it on the cloud's /approve. */
   claimName(name: string): Promise<{ ok: true; requestId: string; approveUrl: string } | { ok: false; code: NameClaimRefusal }>;
   /** C1: how the claim went. `changed`: the instance had another name, so every session ends. */
@@ -48,17 +55,38 @@ export interface CloudSignIn {
   deregister(instanceId: string): Promise<{ result: "deleted" | "unknown" } | { result: "retry"; reason: DisconnectReason }>;
   completeName(requestId: string): Promise<{ kind: "waiting" } | { kind: "approved"; name: string; changed: boolean } | { kind: "refused"; code: string } | { kind: "cloud_unreachable" }>;
 }
+export type D84Poll =
+  | { kind: "waiting" }
+  | { kind: "registered"; instanceId: string; name: string; idToken: string }
+  | { kind: "refused" | "name_taken" | "expired" | "cloud_unreachable" };
+export interface D84Start {
+  readonly ok: true;
+  readonly requestId: string;
+  /** The instance's nonce for this flow: the id_token must carry exactly this. */
+  readonly nonce: string;
+  /** As the cloud gave it (XXXX-XXXX from the safe letters); checked, never shown unchecked. */
+  readonly userCode: string;
+  readonly linkUrl: string;
+  readonly approveUrl: string;
+  /** The first 8 characters of this instance's public key, the same the cloud's pages show. */
+  readonly keyPrefix: string;
+  readonly expiresIn: number;
+  /** Seconds between polls now: the cloud's, plus 5 after every slow_down (capped). */
+  interval(): number;
+  poll(): Promise<D84Poll>;
+}
 export type DisconnectReason = "cloud_unreachable" | "request_expired" | "cloud_not_updated" | "cloud_refused";
 export type NameClaimRefusal = "name_invalid" | "name_reserved" | "name_taken" | "name_held" | "not_registered" | "cloud_unreachable" | "refused";
 
-async function capped(r: Response): Promise<string | undefined> {
-  if (Number(r.headers.get("content-length") ?? "0") > MAX_BYTES || !r.body) { await r.body?.cancel().catch(() => undefined); return r.body ? undefined : ""; }
+/** The body as text, read at most `max` bytes: undefined (and the rest dropped) when it is larger. */
+export async function capped(r: Response, max = MAX_BYTES): Promise<string | undefined> {
+  if (Number(r.headers.get("content-length") ?? "0") > max || !r.body) { await r.body?.cancel().catch(() => undefined); return r.body ? undefined : ""; }
   const reader = r.body.getReader(); const parts: Uint8Array[] = []; let n = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     n += value.length;
-    if (n > MAX_BYTES) { await reader.cancel().catch(() => undefined); return undefined; }
+    if (n > max) { await reader.cancel().catch(() => undefined); return undefined; }
     parts.push(value);
   }
   return Buffer.concat(parts).toString("utf8");
@@ -69,7 +97,13 @@ export const SIGN_REGISTER = "orcie-c0-register\n";
 export const SIGN_EXCHANGE = "orcie-c0-exchange\n";
 export const SIGN_CLAIM = "orcie-c1-claim\n";
 export const SIGN_DELETE = "orcie-c1-delete\n";
+/** D84: the signed register (key, name, nonce, iat, one per line after the label). */
+export const SIGN_D84_REGISTER = "orcie-d84-register\n";
+/** D84: what the cloud's poll interval may grow to after repeated slow_down; a cloud can't make the instance wait longer. */
+export const D84_MAX_INTERVAL_S = 60;
 const REQUEST_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const USER_CODE = /^[BCDFGHJKMNPQRSTVWXZ]{4}-[BCDFGHJKMNPQRSTVWXZ]{4}$/;
+const NAME = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/; // 32 bytes, base64url
 
 export function createCloudSignIn(o: {
@@ -174,6 +208,55 @@ export function createCloudSignIn(o: {
           lastTry = -Infinity; // fetch the key list now
           await api.refreshKeys();
           return "registered";
+        },
+      };
+    },
+    async registerD84(name) {
+      const pk = o.instancePublic.toString("base64url"), nonce = randomBytes(32).toString("base64url"), iat = o.nowS();
+      const sig = sign(null, Buffer.from(`${SIGN_D84_REGISTER}${pk}\n${name}\n${nonce}\n${iat}`), o.instanceKey).toString("base64url");
+      const call = async (path: string, body: unknown): Promise<{ status: number; json?: Record<string, unknown> }> => {
+        try {
+          const r = await doFetch(`${base}${path}`, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(15_000), headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+          const text = await capped(r);
+          let json: unknown; try { json = text ? JSON.parse(text) : undefined; } catch { json = undefined; }
+          return { status: r.status, ...(typeof json === "object" && json !== null && !Array.isArray(json) ? { json: json as Record<string, unknown> } : {}) };
+        } catch { return { status: 0 }; }
+      };
+      const start = await call("/api/v1/instances", { public_key: pk, name, nonce, iat, sig });
+      if (start.status === 0 || start.status >= 500) return { ok: false, reason: "cloud_unreachable" };
+      if (start.status === 429) return { ok: false, reason: "rate_limited" };
+      const j = start.json ?? {};
+      const requestId = j["request_id"], challenge = j["challenge"], userCode = j["user_code"], expiresIn = j["expires_in"], every = j["interval"];
+      // Every link must be the cloud's own; the code must be the cloud's format, so nothing else reaches a terminal.
+      const own = (v: unknown, path: string): string | undefined => {
+        try { const u = typeof v === "string" ? new URL(v) : undefined; return u && u.origin === new URL(base).origin && u.pathname === path && !u.username && !u.password && !u.hash ? u.toString() : undefined; } catch { return undefined; }
+      };
+      const linkUrl = own(j["link_url"], "/link"), approveUrl = own(j["approve_url"], "/approve");
+      if (start.status !== 200 || typeof requestId !== "string" || !REQUEST_ID.test(requestId) || typeof challenge !== "string" || !CHALLENGE.test(challenge)
+        || typeof userCode !== "string" || !USER_CODE.test(userCode) || !linkUrl || !approveUrl || linkUrl.includes("?")
+        || typeof expiresIn !== "number" || !Number.isInteger(expiresIn) || expiresIn < 1 || expiresIn > 600
+        || typeof every !== "number" || !Number.isInteger(every) || every < 1 || every > D84_MAX_INTERVAL_S) return { ok: false, reason: "refused" };
+      const signature = sign(null, Buffer.from(SIGN_REGISTER + challenge), o.instanceKey).toString("base64url");
+      let interval = every;
+      let done = false;
+      return {
+        ok: true, requestId, nonce, userCode, linkUrl, approveUrl, keyPrefix: pk.slice(0, 8), expiresIn,
+        interval: () => interval,
+        async poll(): Promise<D84Poll> {
+          if (done) return { kind: "expired" };
+          const r = await call(`/api/v1/instances/${requestId}/complete`, { signature });
+          if (r.status === 0 || r.status >= 500) return { kind: "cloud_unreachable" };
+          if (r.status === 202) return { kind: "waiting" };
+          if (r.status === 429 && r.json?.["error"] === "slow_down") { interval = Math.min(interval + 5, D84_MAX_INTERVAL_S); return { kind: "waiting" }; }
+          done = true;
+          if (r.status === 409 && r.json?.["error"] === "name_taken") return { kind: "name_taken" };
+          if (r.status === 410) return { kind: "expired" };
+          const id = r.json?.["instance_id"], got = r.json?.["name"], tok = r.json?.["id_token"];
+          if (r.status !== 200 || typeof id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(id) || got !== name || typeof tok !== "string" || tok.length > 8192) return { kind: "refused" };
+          o.store.setRegistration({ instanceId: id, registeredAt: new Date(o.nowMs()).toISOString() });
+          lastTry = -Infinity;
+          await api.refreshKeys();
+          return { kind: "registered", instanceId: id, name, idToken: tok };
         },
       };
     },

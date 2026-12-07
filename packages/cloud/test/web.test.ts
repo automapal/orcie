@@ -5,6 +5,10 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { verifyAssertion, verifyKeyList } from "../../server/src/domain/cloud-signin.js";
+import { createCloudSignIn } from "../../server/src/adapters/cloud-client.js";
+import { openSqliteCloud } from "../../server/src/adapters/sqlite-cloud.js";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { checkIdToken, createGoogleClient } from "../src/google.js";
 import { Names, SIGN_CLAIM } from "../src/names.js";
 import { Registry, SIGN_D84_REGISTER, SIGN_REGISTER } from "../src/registry.js";
@@ -491,6 +495,34 @@ describe("C0 /approve at the cloud", () => {
     expect(c.status).toBe(409);
     expect(await c.json()).toEqual({ error: "name_taken" });
     expect(t.registry.instance(other.id)).toBeDefined();
+  });
+
+  it("D84 both sides: the instance's own client registers against this cloud, the owner enters the code, the id_token carries the instance's nonce", async () => {
+    const t = await boot();
+    const k = generateKeyPairSync("ed25519");
+    // The instance talks to the cloud's public origin; the test sends that to this server.
+    const toLocal = ((u: string | URL | Request, init?: RequestInit) => fetch(String(u).replace(ORIGIN, t.base), init)) as typeof fetch;
+    const store = openSqliteCloud(mkdtempSync(join(tmpdir(), "orcie-d84x-")));
+    closers.push(() => store.close());
+    const client = createCloudSignIn({ store, root: t.c.root.publicKey, instanceKey: k.privateKey, instancePublic: k.publicKey.export({ type: "spki", format: "der" }).subarray(12), nowS: () => now, nowMs: () => now * 1000, fetch: toLocal, base: ORIGIN });
+    const s = await client.registerD84("alice");
+    if (!s.ok) throw new Error(s.reason);
+    expect(s.linkUrl).toBe(`${ORIGIN}/link`);
+    expect(s.keyPrefix).toBe(rawX(k.publicKey).slice(0, 8));
+    expect(await s.poll()).toEqual({ kind: "waiting" });
+    now += s.interval();
+    const r = await enter(t, s.userCode);
+    expect(r.status).toBe(302);
+    const html = await (await get(t, `/auth/google/callback?${new URLSearchParams(t.g.consent(r.headers.get("location")!))}`, cookieFrom(r))).text();
+    expect(html).toContain(s.keyPrefix);
+    const csrf = /name="csrf" value="([^"]+)"/.exec(html)![1]!;
+    expect((await answer(t, cookieFrom(r), { decision: "approve", csrf })).status).toBe(200);
+    const done = await s.poll();
+    if (done.kind !== "registered") throw new Error(done.kind);
+    expect(done.name).toBe("alice");
+    const claims = JSON.parse(Buffer.from(done.idToken.split(".")[1]!, "base64url").toString()) as { nonce: string };
+    expect(claims.nonce).toBe(s.nonce);
+    expect(store.registration()?.instanceId).toBe(done.instanceId);
   });
 
   it("registration denied: the instance hears 403; an unknown or expired request gets no Google step", async () => {
