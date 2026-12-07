@@ -962,6 +962,27 @@ describe("taint (D30, spec 04.5)", () => {
     expect(p).not.toContain("DMTOKEN-7f3a"); expect(p).not.toContain("NOTETOKEN-9c1d"); expect(p).not.toContain("<memory>");
     rosterFor = () => [];
   });
+  // D89 (docs/ARCHITECTURE.md, bf304fc0): QA's three tests, written before the code. Whoever builds D89 makes the todo cases pass
+  // without changing what they assert. Test 1 holds today because of the f7784cdc guard; with the switch off it must keep holding.
+  it("D89 test 1, switch off (the default): the owner's DM and notes reach a shared-room turn by no path: not the prompt, not read_room, not recall", async () => {
+    const { ada, room } = world();
+    owner(ada.dmId, "D89-DMTOKEN-4e1b owner plan"); await router.idle();
+    tools({ agentId: ada.id, conversationId: ada.dmId, tainted: false })("remember", { text: "D89-NOTETOKEN-4e1b owner note" });
+    rosterFor = () => [{ id: "owner", name: "Owner", role: "owner" }, { id: "p_mia", name: "Mia", role: "member" }];
+    calls.length = 0; owner(room.id, "Ada, what's the plan?"); await router.idle();
+    const p = calls.find((c) => c.agentId === "ada")!.prompt;
+    expect(p).not.toContain("D89-DMTOKEN"); expect(p).not.toContain("D89-NOTETOKEN"); expect(p).not.toContain("<memory>");
+    const shared = tools({ agentId: ada.id, conversationId: room.id, tainted: false, sharedRoom: () => true });
+    await expect(shared("read_room", { conversationId: ada.dmId })).rejects.toThrow();
+    const r = await shared("recall", { query: "D89 owner plan note" });
+    expect(r).not.toContain("D89-DMTOKEN"); expect(r).not.toContain("D89-NOTETOKEN");
+    rosterFor = () => [];
+  });
+  it.todo("D89 test 2, switch on for this agent in this room only: the owner-DM token and the owner's note may reach this room's turn (prompt, read_room, recall); " +
+    "a token seeded in member A's DM with the agent never reaches a room member B is in; a token from another shared room never appears; " +
+    "the same agent in a second shared room with the switch off still gets none of them");
+  it.todo("D89 test 3, either setting: a vault value the agent fetched in an owner DM never appears in a shared-room prompt or tool result; " +
+    "a turn a member triggers in an opted-in room is tainted and still refuses vault_get, egress tools and remember, and each refusal is audited with the tool name only");
   it("QA, D63: a member's image (sent with no text) reaches the model only in a tainted turn: no memory block, gated tools refused", async () => {
     const { ada, room } = world();
     tools({ agentId: ada.id, conversationId: ada.dmId, tainted: false })("remember", { text: "OWNER-PRIVATE note" });
