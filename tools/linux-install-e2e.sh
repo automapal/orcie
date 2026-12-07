@@ -114,7 +114,9 @@ docker exec "$cid" bash -euo pipefail -c '
   port=$($node -e "console.log(require(process.argv[1]).port)" "$th/.local/share/automapal-orcie/default/settings.json")
   for i in $(seq 1 60); do
     if $node -e "fetch(\"http://127.0.0.1:$port/api/health\").then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"; then
-      echo "ok   after a reboot with nobody logged in, Orcie answers on $port (as $(ps -o user= -p $(pgrep -f "orcie.js watch" | head -1)))"; exit 0; fi
+      who=$(ps -o user= -p "$(pgrep -f "orcie.js watch" | head -1)" | tr -d " ")
+      [ "$who" = tester ] || { echo "FAIL the watchdog runs as \"$who\", not tester"; exit 1; }
+      echo "ok   after a reboot with nobody logged in, Orcie answers on $port (watchdog runs as $who)"; exit 0; fi
     sleep 2
   done
   echo "FAIL Orcie did not come back after the reboot"; systemctl status user@1001 --no-pager | head -5; exit 1
