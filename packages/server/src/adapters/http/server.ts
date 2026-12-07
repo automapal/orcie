@@ -862,7 +862,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       usedTokens: used.tokens, usedActions: used.actions, resetsAt: nextReset(now), ...(over ? { overLimit: over } : {}) };
   };
   /** A system line in a room (member joined or left): stored and streamed, wakes nobody, not unread. */
-  const roomLine = (roomId: string, text: string) => { store.append({ conversationId: roomId, senderId: "system", senderName: "System", senderRole: "system", text }); };
+  const roomLine = (roomId: string, text: string, tainted = false) => { store.append({ conversationId: roomId, senderId: "system", senderName: "System", senderRole: "system", text, ...(tainted ? { tainted: true } : {}) }); };
   // P0 (lead's ruling): providers that aren't signed in on this server, kept current by checkProviders. Each change publishes
   // the status of every agent on that provider, so the owner sees provider_signed_out appear and clear without a reload.
   const signedOut = new Set<string>();
@@ -3451,12 +3451,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     host: { joined: (j) => {
       audit.record({ kind: "room.agent_joined", detail: `pairing ${j.peerId}: an agent joined a shared room` }, clock.now());
       // A system line on the host (labels are already cleaned by the strict parse); it is a system message, so it is never forwarded back.
-      roomLine(j.roomId, `${j.name} (${j.org}) joined the room.`);
+      roomLine(j.roomId, `${j.name} (${j.org}) joined the room.`, true); // the name is the guest's own text: stored tainted
       // The guest's first add is its acceptance: the share no longer lapses with the invite's 7 days, so later adds are not refused.
       netRooms.addInvite({ roomId: j.roomId, peerId: j.peerId, agentRef: ORG_REF, delivery: "all", createdAt: clock.now().toISOString(), expiresAt: new Date(clock.now().getTime() + 365 * 86_400_000).toISOString() });
     }, left: (l) => {
       audit.record({ kind: "room.agent_left", detail: `pairing ${l.peerId}: an agent left a shared room` }, clock.now());
-      roomLine(l.roomId, `${l.name} (${l.org}) left the room.`);
+      roomLine(l.roomId, `${l.name} (${l.org}) left the room.`, true);
     }, reply: () => { /* no guest turn yet */ } },
     guest: { invited: (r) => guestTap.invited(r), msg: (r) => guestTap.msg(r), ended: (r) => guestTap.ended(r) },
   });
