@@ -61,13 +61,13 @@ export function Invites({ api, rooms, agents, onSignedOut }: {
 
   if (!available) return null;
   return (
-    <section className="admin invites" data-testid="invites" aria-label="Invites">
-      <h2 className="plans-h">Invites</h2>
+    <section className="invites" data-testid="invites" aria-label="Invites">
+      <h2>Invites</h2>
       <p className="admin-sub">Invite someone by email. When they sign in with Google using that address they are let in with the choices you make here, without asking. An invite works once and lasts 14 days.</p>
       {error ? <p className="error" role="alert" data-testid="invite-error">{error}</p> : null}
       {creating ? (
         <form className="access-picker" data-testid="invite-form" onSubmit={(e) => void create(e)}>
-          <label>Their Google email
+          <label className="invite-email">Their Google email
             <input type="email" data-testid="invite-email" value={email} maxLength={320} autoComplete="off" onChange={(e) => setEmail(e.target.value)} />
           </label>
           <GrantsPicker name="invite" rooms={rooms} agents={agents} state={grants.state} onChange={grants.set} />

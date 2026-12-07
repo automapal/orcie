@@ -51,3 +51,25 @@ test("access requests at 390: choices start empty, targets are 44 px, approve se
   await expect(page.getByTestId("access-requests")).toHaveCount(0);
   expect(sent.at(-1)).toEqual({ path: "/api/people/p_bob/deny", body: {} });
 });
+
+test("Invites on People at 390: lined up with the page, before Sign-ins, a full-width email field", async ({ page }) => {
+  await signInAsOwner(page.request);
+  const invites = [
+    { id: "aa11aa11aa11aa11", email: "a-very-long-address-for-a-person@example.test", status: "open", createdAt: when(-86_400_000), expiresAt: when(13 * 86_400_000) },
+    { id: "bb22bb22bb22bb22", email: "used@example.test", status: "used", createdAt: when(-5 * 86_400_000), expiresAt: when(9 * 86_400_000) },
+  ];
+  await page.route("**/api/invites", (r) => r.fulfill({ json: { invites } }));
+  await page.goto("/people");
+  await expect(page.getByTestId("invites")).toBeVisible();
+  const left = async (loc: import("@playwright/test").Locator) => (await loc.boundingBox())!.x;
+  expect(await left(page.getByRole("heading", { name: "Invites" }))).toBe(await left(page.getByRole("heading", { name: "Sign-ins" })));
+  const top = async (loc: import("@playwright/test").Locator) => (await loc.boundingBox())!.y;
+  expect(await top(page.getByTestId("invites"))).toBeLessThan(await top(page.getByRole("heading", { name: "Sign-ins" })));
+  await page.getByTestId("invite-new").click();
+  const box = (await page.getByTestId("invite-email").boundingBox())!;
+  expect(box.width).toBeGreaterThan(390 - 80);
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  await expect(page.getByTestId("invite-email")).toHaveAttribute("type", "email");
+  await expect(page.getByTestId("invite-email")).toHaveAttribute("autocomplete", "off");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+});

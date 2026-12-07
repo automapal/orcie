@@ -1356,3 +1356,8 @@ select:disabled { opacity: .55; cursor: default; }
 .access-picker label { display: flex; align-items: center; gap: 10px; min-height: 36px; }
 .access-picker input[type="checkbox"], .access-picker input[type="radio"] { width: 20px; height: 20px; flex: none; }
 @media (max-width: 700px) { .access-picker label { min-height: 44px; } .access-requests .req-options button { min-height: 44px; flex: 1 1 140px; } }
+
+.invites { margin-top: 8px; }
+.invites .invite-email { display: grid; gap: 4px; }
+.invites .invite-email input { width: 100%; box-sizing: border-box; min-height: 40px; }
+@media (max-width: 700px) { .invites .req-options button, .invites > button { min-height: 44px; } .invites .invite-email input { min-height: 44px; } }

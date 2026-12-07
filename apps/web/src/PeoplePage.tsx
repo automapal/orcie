@@ -85,6 +85,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
               </li>
             ))}
           </ul>
+          <Invites api={api} rooms={rooms ?? []} agents={agents ?? []} onSignedOut={onSignedOut} />
           <h2>Sign-ins</h2>
           <p className="admin-sub page-lead">Every browser or device that is signed in right now. End one you don't recognise: it is signed out within seconds.</p>
           <ul className="admin-list">
@@ -104,7 +105,6 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
               </li>
             ))}
           </ul>
-          <Invites api={api} rooms={rooms ?? []} agents={agents ?? []} onSignedOut={onSignedOut} />
         </>
       )}
     </section>
