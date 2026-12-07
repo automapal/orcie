@@ -297,7 +297,15 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000 }: { api: Api; 
     catch (e) { fail(e); }
   }
 
-  if (available !== true) return null;
+  if (available === undefined) return null;
+  // D85: never hide an owner section without a word. A server without the pairing routes (404, 501) or one that refuses
+  // them here says so in one line.
+  if (!available) return (
+    <section className="pair-section" data-testid="pair-section" aria-labelledby="pair-title">
+      <h2 id="pair-title">Other Orcies</h2>
+      <p className="admin-sub" data-testid="pair-unavailable">Pairing with other Orcies isn't available here. This Orcie's server may need an update.</p>
+    </section>
+  );
   const checking = panel.kind === "check" ? peers.find((p) => p.id === panel.peerId) : undefined;
   return (
     <section className="pair-section" data-testid="pair-section" aria-labelledby="pair-title">
