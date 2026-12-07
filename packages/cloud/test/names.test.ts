@@ -457,6 +457,19 @@ describe("the first name, approved with the registration (D84 fix 2, QA's four c
     expect(w.registry.start(rawX(k.publicKey), "c", 5)).toEqual({ ok: false, code: "malformed" });
   });
 
+  it("another instance claiming a name that is pending or granted for this one never gets this one's claim", () => {
+    const w = world(); const i = enrollNamed(w, "o1", "alice"), j = w.enroll("o2");
+    const mine = claim(w, i, "alice");
+    const theirs = claim(w, j, "alice");
+    expect(theirs).toEqual({ status: 409, body: { error: "name_taken" } }); // granted to i at once
+    const k = w.enroll("o3");
+    const p1 = claim(w, k, "bobby"), p2 = claim(w, j, "bobby"); // both merely pending
+    expect(rid(p2)).not.toBe(rid(p1));
+    expect(p2.body["approve_url"]).not.toBe(p1.body["approve_url"]);
+    expect(poll(w, j, rid(p1))).toEqual({ status: 404, body: { error: "not_found" } }); // not even pollable by j
+    expect(rid(mine)).toBeTruthy();
+  });
+
   it("the register approve page shows the name", async () => {
     const w = world();
     const s = w.registry.start(rawX(generateKeyPairSync("ed25519").publicKey), "c", "alice");
