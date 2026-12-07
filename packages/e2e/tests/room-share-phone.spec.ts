@@ -38,6 +38,10 @@ test("the owner shares a room with a paired Orcie, sees its agent with an org ta
   const share = page.getByTestId("room-share");
   await expect(share).toBeVisible();
   expect((await share.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  // The header's buttons are icons here, 44 px each, so the room's name keeps room to read (PM, step 5 on 0.0.124).
+  for (const id of ["room-agents", "room-menu"]) expect((await page.getByTestId(id).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  const title = (await page.locator(".chat-header .chat-title").boundingBox())!;
+  expect(title.width).toBeGreaterThanOrEqual(70);
   await share.tap();
   const offer = page.getByTestId("share-with");
   await expect(offer).toHaveText("Share with Acme");
