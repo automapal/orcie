@@ -122,7 +122,8 @@ QA's run and never count as an owner-run `pass`.
 9. Upgrade (owner's walk): after the update every agent shows `answers`.
    The owner sees a one-time notice listing rooms where a member gained
    agents they weren't granted (room titles and agent names only, no member
-   emails); it clears once seen. The release note points to the notice and
+   emails); the listed rooms match the owner's real rooms; it clears once
+   seen. The release note points to the notice and
    names no rooms. Server half (cited): the list is empty when nobody gains
    anything, and members never see it.
 
