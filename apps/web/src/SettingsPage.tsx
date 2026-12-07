@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, SignedOutError, versionText, type Api, type AppVersion } from "./api";
 import { PairingSection } from "./Pairing";
 import { CloudSection } from "./CloudSection";
+import { ConnectReturn } from "./ConnectReturn";
 import { ProvidersSection } from "./Providers";
 import { AgentsSudoSection } from "./AgentsSudoSection";
 import { VmSection } from "./VmSection";
@@ -24,6 +25,14 @@ export function SettingsPage({ api, vm = false, version, onSignedOut, onBack, li
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const finishing = useRef(false);
+  // D84: back from the one Google sign-in at Connect, the address carries /settings?connect=<code>. Read once, then removed.
+  const [connectCode, setConnectCode] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    const code = new URLSearchParams(window.location.search).get("connect");
+    if (code === null) return;
+    window.history.replaceState(window.history.state, "", "/settings");
+    setConnectCode(code.slice(0, 40));
+  }, []);
 
   const fail = useCallback((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: errorText(e) }); }, [onSignedOut]);
   const load = useCallback(async () => {
@@ -68,6 +77,7 @@ export function SettingsPage({ api, vm = false, version, onSignedOut, onBack, li
     <section className="admin" data-testid="settings-page" aria-label="Settings">
       <h1>{onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}Settings</h1>
       <p className="admin-sub page-lead">Your account, the AI providers your agents think with, and other Orcies this one works with.</p>
+      {connectCode !== undefined ? <ConnectReturn api={api} code={connectCode} onDone={() => void load()} onSignedOut={onSignedOut} /> : null}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="settings-note">{note.text}</p> : null}
       <h2>Your Google account</h2>
       {google === undefined ? <p>Loading…</p> : linked
@@ -82,7 +92,7 @@ export function SettingsPage({ api, vm = false, version, onSignedOut, onBack, li
         <p className="admin-sub">Logins your agents may use for you, and which agent gets each one. <button type="button" className="link" data-testid="settings-passwords" onClick={onOpenPasswords}>Open passwords</button></p>
       </> : null}
       {vm ? <VmSection api={api} onSignedOut={onSignedOut} onNeedTwoFactor={onNeedTwoFactor} /> : null}
-      <CloudSection api={api} onSignedOut={onSignedOut} onNeedTwoFactor={onNeedTwoFactor} />
+      <CloudSection api={api} onSignedOut={onSignedOut} onNeedTwoFactor={onNeedTwoFactor} {...(linked === false && google === true ? { linkOffer: true } : {})} />
       <PairingSection api={api} onSignedOut={onSignedOut} />
       <h2>About</h2>
       <p data-testid="settings-version">{version ? `${versionText(version)}.` : version === null ? "Version unknown." : null}</p>

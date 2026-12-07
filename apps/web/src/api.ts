@@ -853,6 +853,25 @@ export class Api {
     if (!url) throw new ApiError(502, "cloud_unreachable");
     return url;
   }
+  /**
+   * D84: start Connect with the name. The cloud does the one Google sign-in, then the browser returns to /settings?connect=<code>.
+   * Throws ApiError (404/501 on a server without this route: the caller falls back to cloudRegister).
+   */
+  async cloudConnect(name: string): Promise<string> {
+    const r = await this.call<Record<string, unknown>>("POST", "/api/cloud/connect", { name });
+    const url = cloudUrl(r?.approveUrl);
+    if (!url) throw new ApiError(502, "cloud_unreachable");
+    return url;
+  }
+  /** D84: the email a finished Google sign-in waits to link as the owner (this session only), or undefined when nothing waits (404). */
+  async cloudConnectPending(): Promise<{ email: string } | undefined> {
+    try {
+      const r = await this.call<{ email?: unknown }>("GET", "/api/cloud/connect");
+      return typeof r?.email === "string" && r.email.length > 0 && r.email.length <= 320 ? { email: r.email } : undefined;
+    } catch (e) { if (e instanceof ApiError && e.status === 404) return undefined; throw e; }
+  }
+  async cloudConnectConfirm(): Promise<void> { await this.call<unknown>("POST", "/api/cloud/connect/confirm", {}); }
+  async cloudConnectCancel(): Promise<void> { await this.call<unknown>("POST", "/api/cloud/connect/cancel", {}); }
   /** D75: the Docker VM's warnings and free disk (any owner session); `detail` only with two-step sign-in. */
   async vmStatus(): Promise<VmStatus> {
     const v = normalizeVmStatus(await this.call<unknown>("GET", "/api/system/vm"));

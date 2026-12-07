@@ -86,7 +86,7 @@ function tunnelText(s: CloudStatus): string {
   return "Not reachable yet.";
 }
 
-export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 }: { api: Pick<Api, "cloudStatus" | "cloudRegister" | "cloudClaimName"> & Partial<Pick<Api, "cloudDisconnect">>; onSignedOut: () => void; onNeedTwoFactor?: (() => void) | undefined; pollMs?: number }) {
+export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000, linkOffer = false, navigate = (url) => window.location.assign(url) }: { api: Pick<Api, "cloudStatus" | "cloudRegister" | "cloudClaimName"> & Partial<Pick<Api, "cloudDisconnect" | "cloudConnect" | "publicAddress">>; onSignedOut: () => void; onNeedTwoFactor?: (() => void) | undefined; pollMs?: number; /** D84: connected, but no owner Google account is linked yet: offer the link once. */ linkOffer?: boolean; /** Leaves for the cloud's Google page (tests replace it). */ navigate?: (url: string) => void }) {
   const [s, setS] = useState<CloudStatus | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string; twoFactor: boolean } | undefined>(undefined);
@@ -120,8 +120,15 @@ export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 
     return () => clearTimeout(t);
   }, [follow, opening, waiting, s?.nameState, s?.disconnectPending, slowAfter, pollMs, load, tick]);
 
+  // D84: Connect, the link and its confirm are for the computer itself. On the public address nothing here starts them.
+  const onPublic = api.publicAddress === true;
   async function connect() {
     setBusy(true); setError(undefined);
+    if (api.cloudConnect) {
+      // One Google sign-in at the cloud, then back to Settings (ConnectReturn). A server without the route falls back to the older Connect.
+      try { navigate(await api.cloudConnect(name)); setBusy(false); return; }
+      catch (e) { if (!(e instanceof ApiError && (e.status === 404 || e.status === 501))) { fail(e, true); setBusy(false); return; } }
+    }
     try { const approveUrl = await api.cloudRegister(name || undefined); setStarted(true); setS((o) => ({ ...(o ?? { offered: true, registered: false, signInReady: false }), approveUrl })); }
     catch (e) { fail(e); }
     finally { setBusy(false); }
@@ -153,6 +160,7 @@ export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 
           <p data-testid="cloud-connected">Connected{s.instanceId ? <> as <code>{s.instanceId}</code></> : null}. {s.signInReady
             ? "You can sign in with Google from anywhere; it still asks for your two-step code."
             : "Signing in with Google through the cloud isn't ready yet on this Orcie."}</p>
+          {linkOffer && !onPublic ? <p data-testid="cloud-link-offer">No Google account is linked as this Orcie's owner yet, so your address won't recognise you. <a className="google-signin" data-testid="cloud-link-offer-link" href="/api/auth/google/link">Link my Google account</a></p> : null}
           {s.nameState === "active" && s.name ? (
             <div data-testid="cloud-address-block">
               <p className="cloud-address">Your address: {s.address
@@ -204,9 +212,9 @@ export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 
             <p className="notice" role="status" data-testid="cloud-disconnected">Disconnected. Your address no longer works, and the name stays reserved for you for 30 days.</p>
           ) : null}
           <p>Connect this Orcie to the Automapal cloud to sign in with Google and open it from any device. Your conversations stay on this computer.</p>
-          <NameField value={name} onChange={setName} disabled={busy} testId="cloud-connect-name" />
+          {onPublic ? <p className="admin-sub" data-testid="cloud-connect-local-only">Connecting is done on the computer this Orcie runs on, not from here.</p> : <NameField value={name} onChange={setName} disabled={busy} testId="cloud-connect-name" />}
           {started ? <p className="error" role="alert" data-testid="cloud-expired">Connecting didn't finish: the approval expired or was refused. Start again.</p> : null}
-          <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={busy || !nameOk} onClick={() => void connect()}>{busy ? "Connecting…" : "Connect to the Automapal cloud"}</button></div>
+          {onPublic ? null : <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={busy || !nameOk} onClick={() => void connect()}>{busy ? "Connecting…" : "Continue with Google"}</button></div>}
         </>
       )}
       {error ? <p className="error" role="alert" data-testid="cloud-error">{error.text}{error.twoFactor && onNeedTwoFactor
