@@ -277,11 +277,12 @@ const hostCount = (raw: readonly string[]) => { let n = 0; for (let i = 0; i < r
  */
 const PUBLIC_ACCESS = new Set(["health", "public", "session", "viewer", "member", "owner"]);
 /**
- * D85: the owner has the same rights on both addresses once they have passed Google and their own two-step, so invites, the VM,
- * peer pairing and external agents are open on the public address (the owner gate above still refuses everyone else). What stays
- * on this computer: the routes that run from a CLI or the service token, test controls, the fleet, and setting up two-step.
+ * D85: the owner has the same rights on every address (an instance may run on a cloud desktop where all use is remote). What
+ * stays off the public address is only what is not owner UI: test controls, and the routes the CLI calls on the same machine with
+ * the service token (the fleet, local sign-in, `2fa reset` and `2fa setup-code`). First-time two-step setup is open there, but only
+ * with a one-time setup code that `orcie 2fa setup-code` prints at the machine.
  */
-export const PUBLIC_DENY = ["/api/2fa/enroll", "/api/2fa/confirm", "/api/2fa/reset", "/api/local-signin", "/api/fleet", "/api/test", "/api/status"];
+export const PUBLIC_DENY = ["/api/test", "/api/fleet", "/api/local-signin", "/api/2fa/reset", "/api/2fa/setup-code"];
 const publicRouteAllowed = (p: RoutePolicy) => PUBLIC_ACCESS.has(p.access) && !PUBLIC_DENY.some((d) => p.pattern === d || p.pattern.startsWith(`${d}/`));
 const MAX_PENDING_LINKS = 20;
 /** 0.0.102: for this long after a name is approved, a tunnel refused with name_unknown is retried every C1_FRESH_RETRY_MS. */
@@ -1010,6 +1011,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const clientAddress = (req: IncomingMessage) => (isPub(req) ? relayClient(req) : undefined) ?? req.socket.remoteAddress ?? "unknown";
   // 2FA refusals are the contract's TwoFactorRefusal / TooManyAttempts shapes: the code alone, no text (spec 04 section 2).
   const TWOFA_STATUS: Record<TwoFactorRefusalCode, number> = { bad_code: 400, too_many_attempts: 429, not_enrolled: 409, already_enrolled: 409, "2fa_key_unavailable": 503 };
+  // D85: the one-time code that first-time two-step setup on the public address needs. Only `orcie 2fa setup-code` (this machine, service
+  // token) makes one; it works once, for 10 minutes. Only its hash is kept, in memory: a restart voids it.
+  const SETUP_CODE_MS = 10 * 60_000, SETUP_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+  let setupCode: { hash: string; until: number } | undefined;
+  /** The session that started the public enrolment with a valid code: only it may confirm. */
+  let enrollingSession: string | undefined;
+  const setupHash = (c: string) => createHash("sha256").update(c.toUpperCase().replace(/[^A-Z0-9]/g, "")).digest("hex");
   const twofaRefuse = (res: ServerResponse, r: TwoFactorRefusalCode) => {
     if (r === "2fa_key_unavailable") console.error("owner 2FA: the server key is missing or does not match the stored secret; run `orcie 2fa-reset` on this machine");
     return send(res, TWOFA_STATUS[r], r === "too_many_attempts" ? { error: r, retryAfter: 900 } : { error: r });
@@ -1259,8 +1267,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (pub && session && session.person.role === "owner") {
         const pat = hit?.policy.pattern ?? "";
         const before2fa = pat === "/api/session" || pat === "/api/session/logout" || pat === "/api/auth/methods";
-        if (!twofa.enrolled() && !before2fa) { req.resume(); return send(res, 403, { error: "set up two-step sign-in on this computer's own Orcie page first", code: "2fa_enroll_locally" }); }
-        if (!session.passed && !before2fa && pat !== "/api/2fa" && pat !== "/api/2fa/verify") { req.resume(); return send(res, 403, { error: "2fa_required" }); }
+        // Not set up yet: only the setup routes open, and enrolment itself needs a one-time code from this machine's terminal.
+        const setupRoute = pat === "/api/2fa" || pat === "/api/2fa/enroll" || pat === "/api/2fa/confirm";
+        if (!twofa.enrolled() && !before2fa && !setupRoute) { req.resume(); return send(res, 403, { error: "set up two-step sign-in first: run `orcie 2fa setup-code` on this machine", code: "2fa_setup_required" }); }
+        if (!session.passed && !before2fa && !(setupRoute && !twofa.enrolled()) && pat !== "/api/2fa" && pat !== "/api/2fa/verify") { req.resume(); return send(res, 403, { error: "2fa_required" }); }
       }
       if (session && session.person.role === "owner" && !session.passed && twofa.required() && (!hit || hit.policy.access === "owner" || hit.policy.access === "viewer")) {
         req.resume();
@@ -1277,7 +1287,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         const allowed = access === "local" ? local || (!!session && session.person.role === "owner") : !!session;
         if (!allowed) return send(res, 401);
       }
-      if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy !== MINT_LINK && hit.policy !== FLEET_RECREATE && !TEST_CONTROLS.includes(hit.policy) && !(method === "POST" && hit.policy.pattern === "/api/2fa/reset")) {
+      if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy !== MINT_LINK && hit.policy !== FLEET_RECREATE && !TEST_CONTROLS.includes(hit.policy) && !(method === "POST" && (hit.policy.pattern === "/api/2fa/reset" || hit.policy.pattern === "/api/2fa/setup-code"))) {
         const tok = req.headers["x-csrf-token"];
         if (!session || typeof tok !== "string" || !sameToken(tok, session.csrf)) return send(res, 403, { error: "csrf" });
       }
@@ -1958,8 +1968,30 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case "GET /api/2fa": return send(res, 200, { recoveryCodesLeft: twofa.recoveryCodesLeft() });
         case "POST /api/2fa/enroll": {
           const body = await readJson(req);
-          if (!body.ok || typeof body.value !== "object" || body.value === null || Array.isArray(body.value) || Object.keys(body.value).length > 0) return twofaRefuse(res, "bad_code");
+          const obj = body.ok && typeof body.value === "object" && body.value !== null && !Array.isArray(body.value) ? (body.value as Record<string, unknown>) : undefined;
+          if (!obj) return twofaRefuse(res, "bad_code");
+          const keys = Object.keys(obj);
+          if (!pub) {
+            // On this computer's own page no code is needed, as before.
+            if (keys.length > 0) return twofaRefuse(res, "bad_code");
+          } else {
+            // On the public address: a one-time setup code printed at the machine, at most 5 wrong tries per address per 10 minutes.
+            if (twofa.enrolled()) return twofaRefuse(res, "already_enrolled");
+            const given = keys.join() === "setupCode" ? obj["setupCode"] : undefined;
+            const client = clientAddress(req);
+            if (limited(`setupcode:${client}`, 5, 10 * 60_000, false)) return send(res, 429, { error: "too_many_attempts", code: "too_many_attempts", retryAfter: 600 });
+            const now = clock.now().getTime();
+            const ok = typeof given === "string" && given.length <= 20 && !!setupCode && setupCode.until > now && sameToken(setupHash(given), setupCode.hash);
+            if (!ok) {
+              limited(`setupcode:${client}`, 5, 10 * 60_000, true);
+              audit.record({ kind: "2fa.setup_code_refused", detail: setupCode ? (setupCode.until > now ? "wrong code" : "expired") : "no code issued" }, clock.now());
+              return send(res, 403, { error: "setup_code_required", code: "setup_code_required" });
+            }
+            setupCode = undefined; // single use
+            audit.record({ kind: "2fa.setup_code_used", detail: "public address" }, clock.now());
+          }
           const r = twofa.enroll();
+          if (r.ok && pub) enrollingSession = session!.key;
           return r.ok ? send(res, 200, { secret: r.secret, otpauthUri: r.otpauthUri }) : twofaRefuse(res, r.refusal);
         }
         case "POST /api/2fa/confirm":
@@ -1970,8 +2002,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (key === "POST /api/2fa/confirm") {
             const b = value as Record<string, unknown> | undefined;
             const code = b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).join() === "code" ? b["code"] : undefined;
+            if (pub && enrollingSession !== session!.key) return send(res, 403, { error: "setup_code_required", code: "setup_code_required" });
             const r = twofa.confirm(code, scopes);
             if (!r.ok) return twofaRefuse(res, r.refusal);
+            enrollingSession = undefined;
             const kept = rotate(req, res, session!.key, true, session!.person.id);
             sessions.deleteOthers(kept, false); // enrolling signs out every other session
             return send(res, 200, { recoveryCodes: r.recoveryCodes });
@@ -1981,6 +2015,22 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const kept = rotate(req, res, session!.key, true, session!.person.id);
           sessions.deleteOthers(kept, true); // other devices that already passed stay signed in
           return send(res, 204);
+        }
+        case "POST /api/2fa/setup-code": {
+          // `orcie 2fa setup-code`: a local request with the service token, never from a browser.
+          const auth = req.headers.authorization ?? "";
+          const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+          req.resume();
+          if (!local || !given || !sameToken(given, serviceToken)) return send(res, 401);
+          if (twofa.enrolled()) return send(res, 409, { error: "already_enrolled" });
+          const bytes = randomBytes(8);
+          let raw = "";
+          for (const b of bytes) raw += SETUP_CODE_ALPHABET[b % SETUP_CODE_ALPHABET.length];
+          const until = clock.now().getTime() + SETUP_CODE_MS;
+          setupCode = { hash: setupHash(raw), until }; // a new code replaces any earlier one
+          enrollingSession = undefined;
+          audit.record({ kind: "2fa.setup_code_issued", detail: "" }, clock.now());
+          return send(res, 200, { code: `${raw.slice(0, 4)}-${raw.slice(4)}`, expiresAt: new Date(until).toISOString() });
         }
         case "POST /api/2fa/reset": {
           // `orcie 2fa-reset` (lost phone): a local request with the service token. Signs the owner out everywhere.

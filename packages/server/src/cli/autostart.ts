@@ -18,6 +18,8 @@ export interface AutostartDeps {
   readonly path: string;
   /** The user's login name (Linux: `loginctl enable-linger <user>`). */
   readonly user?: string;
+  /** Whether a person can answer a sudo password prompt; without one, sudo runs with -n and fails at once (QA). */
+  readonly tty?: boolean;
 }
 
 /** One LaunchAgent per install (its Docker namespace), so a second stack on the machine gets its own. */
@@ -55,8 +57,8 @@ ${Object.entries(env).map(([k, v]) => `    <key>${k}</key><string>${xml(v)}</str
 /** Linux (D86): a systemd user unit per install, never a system one. */
 export const unitNameFor = (d: Deps): string => `orcie-${readSettings(d)?.dockerNamespace ?? namespaceFor(d.dataDir)}.service`;
 const unitFileFor = (a: AutostartDeps, name: string) => join(a.home, ".config/systemd/user", name);
-/** A value systemd would read differently than written (quotes, escapes, specifiers, variables, line breaks). */
-const unsafeForUnit = (v: string) => /["\\$%`\n\r]/.test(v);
+/** A value systemd would read differently than written (quotes, escapes, specifiers, variables, white space, line breaks). */
+const unsafeForUnit = (v: string) => /["\\$%`\s]/.test(v);
 
 /** The user unit: `orcie watch` from boot (with linger) and again whenever it exits; only this install's settings are passed. */
 export function unit(d: Deps, a: AutostartDeps): string {
@@ -103,8 +105,8 @@ async function autostartLinux(d: Deps, a: AutostartDeps, sub: string): Promise<n
         d.log(`So it also starts after a reboot with nobody logged in, ${user} needs "linger": loginctl enable-linger ${user}`);
         let ok = (await d.run("loginctl", ["enable-linger", user])).code === 0;
         if (!ok) {
-          d.log(`That needs an administrator. Running: sudo loginctl enable-linger ${user}`);
-          ok = (await d.run("sudo", ["loginctl", "enable-linger", user])).code === 0;
+          d.log(`That needs an administrator. Running: sudo${a.tty ? "" : " -n"} loginctl enable-linger ${user}`);
+          ok = (await d.run("sudo", [...(a.tty ? [] : ["-n"]), "loginctl", "enable-linger", user])).code === 0;
         }
         d.log(ok ? "Linger is on: Orcie starts at boot." : `Linger is still off: Orcie starts when ${user} logs in. Run sudo loginctl enable-linger ${user} to start it at boot.`);
       }
