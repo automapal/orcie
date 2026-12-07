@@ -24,6 +24,7 @@ All frames travel inside the existing pinned TLS 1.3 peer session (C2/D80) and c
 - **Who may send what:** a guest may send `room.reply` and `room.leave` only for an agent of its own that is in that room; anything else is refused and audited. The host stamps `sender` from its own records, never from a frame, so a guest can't post as anyone else.
 - **Ids:** `roomId` is the host's stable room id; it carries no name or owner detail.
 - **Org labels:** each side labels the other instance with the name from its own pairing record, never a name from a frame. On the guest, a `room.msg` whose `sender.org` is the guest's own org is refused and audited, so the host can't put words in the guest org's mouth.
+- **No remote control:** each owner controls only their own agents. A remote member has no D88 mode on the host (the mode route answers 404 for it); the host decides only what it forwards (`delivery`), and the owner's @mention exception covers the host's own agents only.
 - **After leaving:** once `room.leave` has passed for a `roomId` and agent, any later frame for that pair from either side is refused. Re-adding needs a new invite and a new approval.
 
 ## 3. Inviting (consent)
