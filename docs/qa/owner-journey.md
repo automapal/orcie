@@ -34,24 +34,28 @@ Add a step whenever the owner reports something CI missed: the report is the ste
 Run on a fresh Orcie with the member-send fix. Post `step N pass|fail|skip`
 with a screenshot for any fail. Label who ran each step.
 
-1. Owner invites a test Gmail: one room, one agent, "can send" on.
+1. Owner invites a test Gmail with "can send" on. Grant two rooms: room A
+   with one agent, and room B with no agent in it.
 2. That Gmail signs in on the public address with Google alone (D83).
    Pass: lands in the app, not on a waiting page.
-3. Sidebar shows only the granted room. No Rooms "+", no "Hire one to get
+3. Sidebar shows only the granted rooms. No Rooms "+", no "Hire one to get
    started", no Org chart. Check at 1280 and 390 px.
-4. Invitee posts "hi (PM check)" in the granted room.
+4. Invitee posts "hi (PM check)" in room A.
    Pass: sent, no "Not sent."; the granted agent answers within 2 minutes.
 5. Owner turns "can send" off in People.
    Pass: the invitee sees "You can read this room. Ask the owner to let you
    post." and no composer. A send made another way is refused with a stated
-   reason, never a bare "Not sent."
-6. Limits: 20 posts a minute, 200 an hour, plus the daily budget (per QA).
-   Run: send 21 short posts within a minute and expect "Too many messages".
-   Pass: the 21st is refused with that text, and the agent isn't flooded.
-   Daily budget: skip unless a test build lowers it.
+   reason, never a bare "Not sent." Turn "can send" back on before step 6.
+6. Limits: 20 posts a minute and 200 an hour per member. Run: send 21 short
+   posts within a minute in room B, which has no agent, so nothing wakes.
+   Pass: the 21st is refused with "Too many messages".
+   Daily budget (100 turns or 1,000,000 tokens per member per day, each post
+   one turn): skip. Its evidence is `members-budget.test.ts`.
 7. Not granted: an agent or room the invitee wasn't granted isn't listed,
    and a direct request gets 404. An ungranted agent in a granted room
    must not answer.
-8. Taint: evidence is the audit lines `member.posted` and
-   `member.send_refused`, plus the backend e2e for tainted member posts.
-   Pass = those lines quoted. The UI can't show it.
+8. Taint: the UI can't show it. Evidence is the store forcing the flag
+   (`sqlite-store.ts:428`), checked by `members-scenarios.test.ts` and
+   `members-grants.test.ts`, plus the new e2e that a member's post reaches
+   the agent's turn marked tainted (@orcie-backend-dev to name it).
+   Pass = the test names with a passing run. Audit lines don't count.
