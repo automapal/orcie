@@ -24,7 +24,7 @@ import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
 import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { openServerKey } from "../server-key.js";
 import { createTwoFactor, type Refusal as TwoFactorRefusalCode } from "../../domain/twofa.js";
-import type { MemberStatus } from "@orcie/contract";
+import type { MemberStatus, ConversationView } from "@orcie/contract";
 import { openSqlitePeople, OWNER_ID, type Person } from "../sqlite-people.js";
 import { openSqliteInvites } from "../sqlite-invites.js";
 import { openFileCredentials } from "../file-credentials.js";
@@ -1114,6 +1114,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       sharesAgent: (aid) => people.grants(p.id).rooms.some((r) => { const c = store.conversation(r); return c?.kind === "room" && c.memberIds.includes(aid); }),
     };
   };
+  /** What a member sees of a room: no unread count (the owner's own read state), only the agents granted to them by id, and the people and agents by name. */
+  const memberRoomView = (me: Person, c: ConversationView): ConversationView => {
+    const base = { ...c, unread: 0 };
+    if (c.kind !== "room") return base;
+    const granted = new Set(people.grants(me.id).agents);
+    const agents = c.memberIds.map((id) => ({ id, name: store.agent(id)?.name ?? "" })).filter((a) => a.name !== "")
+      .map((a) => granted.has(a.id) ? { name: a.name, answersYou: true, id: a.id } : { name: a.name, answersYou: false });
+    const folk = rosterOf(c.id).map((e) => e.id === me.id ? { name: e.name, you: true as const } : { name: e.name });
+    return { ...base, memberIds: c.memberIds.filter((id) => granted.has(id)), people: folk, agents };
+  };
   /** The agents a member may address: granted, and in the room. */
   const addressableFor = (p: Person, cid: string): string[] => { const c = store.conversation(cid), g = new Set(people.grants(p.id).agents); return c ? c.memberIds.filter((a) => g.has(a)) : []; };
 
@@ -2067,11 +2077,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case "GET /api/conversations": {
           const me = session!.person;
           // A member gets only granted rooms, with no unread count: that is the owner's own read state.
-          return send(res, 200, { conversations: me.role === "owner" ? store.conversations() : store.conversations().filter((c) => canSee(me, c.id)).map((c) => ({ ...c, unread: 0 })) });
+          return send(res, 200, { conversations: me.role === "owner" ? store.conversations() : store.conversations().filter((c) => canSee(me, c.id)).map((c) => memberRoomView(me, c)) });
         }
         case "GET /api/conversations/:id": {
           const c = canSee(session!.person, id!) ? store.conversation(id!) : undefined;
-          return c ? send(res, 200, session!.person.role === "owner" ? c : { ...c, unread: 0 }) : notFound(res);
+          return c ? send(res, 200, session!.person.role === "owner" ? c : memberRoomView(session!.person, c)) : notFound(res);
         }
         case "GET /api/conversations/:id/messages": {
           if (!canSee(session!.person, id!)) return notFound(res); // ungranted, a DM and unknown are the same 404

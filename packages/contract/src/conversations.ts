@@ -20,6 +20,10 @@ export interface ConversationView {
   readonly replyMode?: "parallel" | "sequential";
   /** An archived room is read-only and wakes no agent. Absent means not archived. */
   readonly archived?: boolean;
+  /** A member's view of a room only: who can read it, by cleaned display name. No emails, roles, grants or ids. `you` marks the member. */
+  readonly people?: readonly { readonly name: string; readonly you?: true }[];
+  /** A member's view of a room only: every agent in it by name; `answersYou` is false for one the owner did not grant them. The id is given only when `answersYou` is true. */
+  readonly agents?: readonly { readonly name: string; readonly answersYou: boolean; readonly id?: string }[];
 }
 
 /** Longest lastPreview, in characters. */
