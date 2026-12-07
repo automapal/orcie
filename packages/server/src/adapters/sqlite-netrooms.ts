@@ -1,0 +1,99 @@
+// C4 (docs/design/c4-rooms.md): the host's record of which remote agents are in which network room, the invites waiting for an
+// answer, and the pairs that have left. All of it in the database, so "left" survives a restart (design test 16).
+// `agentRef` is the guest's opaque id for the agent (C3's `ref` once it exists); this file never interprets it.
+import { createRequire } from "node:module";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+
+export type RoomDeliveryMode = "all" | "mentions";
+export interface NetMember { roomId: string; peerId: string; agentRef: string; delivery: RoomDeliveryMode; joinedAt: string; ackedUpTo: number }
+export interface NetInvite { roomId: string; peerId: string; agentRef: string; delivery: RoomDeliveryMode; createdAt: string; expiresAt: string }
+export type AddRefusal = "left" | "already_in" | "room_full" | "peer_full";
+
+export interface NetRoomStore {
+  addInvite(i: NetInvite): void;
+  /** The pending invite for this exact room, peer and agent that has not expired. */
+  invite(roomId: string, peerId: string, agentRef: string, now: Date): NetInvite | undefined;
+  dropInvite(roomId: string, peerId: string, agentRef: string): void;
+  /** Adds an agent to a room: refused after a leave (final), twice, past 10 remote agents in the room or 50 rooms for the peer. */
+  addMember(m: Omit<NetMember, "ackedUpTo">, limits: { agentsPerRoom: number; roomsPerPeer: number }): { ok: true } | { ok: false; reason: AddRefusal };
+  member(roomId: string, peerId: string, agentRef: string): NetMember | undefined;
+  members(roomId: string): NetMember[];
+  /** Records a leave: the member row goes and the pair can never come back without a new invite and approval. */
+  leave(roomId: string, peerId: string, agentRef: string, now: Date): boolean;
+  hasLeft(roomId: string, peerId: string, agentRef: string): boolean;
+  /** Raises the acked position of a member; a lower number never lowers it. False when the member does not exist. */
+  ack(roomId: string, peerId: string, agentRef: string, upTo: number): boolean;
+  /** A cut pairing: every membership and invite of the peer goes. Left pairs stay (they only ever refuse). */
+  removePeer(peerId: string): number;
+  roomsOfPeer(peerId: string): number;
+}
+
+export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoomStore & { close(): void } {
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA busy_timeout = 5000;
+    CREATE TABLE IF NOT EXISTS net_members (workspace_id TEXT NOT NULL, room_id TEXT NOT NULL, peer_id TEXT NOT NULL, agent_ref TEXT NOT NULL,
+      delivery TEXT NOT NULL, joined_at TEXT NOT NULL, acked INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (workspace_id, room_id, peer_id, agent_ref));
+    CREATE TABLE IF NOT EXISTS net_invites (workspace_id TEXT NOT NULL, room_id TEXT NOT NULL, peer_id TEXT NOT NULL, agent_ref TEXT NOT NULL,
+      delivery TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, PRIMARY KEY (workspace_id, room_id, peer_id, agent_ref));
+    CREATE TABLE IF NOT EXISTS net_left (workspace_id TEXT NOT NULL, room_id TEXT NOT NULL, peer_id TEXT NOT NULL, agent_ref TEXT NOT NULL,
+      left_at TEXT NOT NULL, PRIMARY KEY (workspace_id, room_id, peer_id, agent_ref));
+  `);
+  const q = (sql: string) => db.prepare(sql);
+  type M = { room_id: string; peer_id: string; agent_ref: string; delivery: string; joined_at: string; acked: number };
+  const view = (r: M): NetMember => ({ roomId: r.room_id, peerId: r.peer_id, agentRef: r.agent_ref, delivery: r.delivery as RoomDeliveryMode, joinedAt: r.joined_at, ackedUpTo: r.acked });
+  const num = (v: unknown) => Number((v as { n: number }).n);
+  return {
+    addInvite(i) {
+      q("INSERT OR REPLACE INTO net_invites (workspace_id, room_id, peer_id, agent_ref, delivery, created_at, expires_at) VALUES (?,?,?,?,?,?,?)")
+        .run(workspaceId, i.roomId, i.peerId, i.agentRef, i.delivery, i.createdAt, i.expiresAt);
+    },
+    invite(roomId, peerId, agentRef, now) {
+      const r = q("SELECT room_id, peer_id, agent_ref, delivery, created_at, expires_at FROM net_invites WHERE workspace_id=? AND room_id=? AND peer_id=? AND agent_ref=? AND expires_at>?")
+        .get(workspaceId, roomId, peerId, agentRef, now.toISOString()) as { room_id: string; peer_id: string; agent_ref: string; delivery: string; created_at: string; expires_at: string } | undefined;
+      return r ? { roomId: r.room_id, peerId: r.peer_id, agentRef: r.agent_ref, delivery: r.delivery as RoomDeliveryMode, createdAt: r.created_at, expiresAt: r.expires_at } : undefined;
+    },
+    dropInvite(roomId, peerId, agentRef) { q("DELETE FROM net_invites WHERE workspace_id=? AND room_id=? AND peer_id=? AND agent_ref=?").run(workspaceId, roomId, peerId, agentRef); },
+    addMember(m, limits) {
+      if (this.hasLeft(m.roomId, m.peerId, m.agentRef)) return { ok: false, reason: "left" };
+      if (this.member(m.roomId, m.peerId, m.agentRef)) return { ok: false, reason: "already_in" };
+      if (num(q("SELECT COUNT(*) AS n FROM net_members WHERE workspace_id=? AND room_id=?").get(workspaceId, m.roomId)) >= limits.agentsPerRoom) return { ok: false, reason: "room_full" };
+      const inRoom = num(q("SELECT COUNT(*) AS n FROM net_members WHERE workspace_id=? AND room_id=? AND peer_id=?").get(workspaceId, m.roomId, m.peerId)) > 0;
+      if (!inRoom && this.roomsOfPeer(m.peerId) >= limits.roomsPerPeer) return { ok: false, reason: "peer_full" };
+      q("INSERT INTO net_members (workspace_id, room_id, peer_id, agent_ref, delivery, joined_at) VALUES (?,?,?,?,?,?)").run(workspaceId, m.roomId, m.peerId, m.agentRef, m.delivery, m.joinedAt);
+      return { ok: true };
+    },
+    member(roomId, peerId, agentRef) {
+      const r = q("SELECT room_id, peer_id, agent_ref, delivery, joined_at, acked FROM net_members WHERE workspace_id=? AND room_id=? AND peer_id=? AND agent_ref=?").get(workspaceId, roomId, peerId, agentRef) as M | undefined;
+      return r ? view(r) : undefined;
+    },
+    members(roomId) {
+      return (q("SELECT room_id, peer_id, agent_ref, delivery, joined_at, acked FROM net_members WHERE workspace_id=? AND room_id=? ORDER BY joined_at, peer_id, agent_ref").all(workspaceId, roomId) as M[]).map(view);
+    },
+    leave(roomId, peerId, agentRef, now) {
+      const had = q("DELETE FROM net_members WHERE workspace_id=? AND room_id=? AND peer_id=? AND agent_ref=?").run(workspaceId, roomId, peerId, agentRef);
+      q("DELETE FROM net_invites WHERE workspace_id=? AND room_id=? AND peer_id=? AND agent_ref=?").run(workspaceId, roomId, peerId, agentRef);
+      q("INSERT OR IGNORE INTO net_left (workspace_id, room_id, peer_id, agent_ref, left_at) VALUES (?,?,?,?,?)").run(workspaceId, roomId, peerId, agentRef, now.toISOString());
+      return Number(had.changes) > 0;
+    },
+    hasLeft(roomId, peerId, agentRef) {
+      return q("SELECT 1 AS n FROM net_left WHERE workspace_id=? AND room_id=? AND peer_id=? AND agent_ref=?").get(workspaceId, roomId, peerId, agentRef) !== undefined;
+    },
+    ack(roomId, peerId, agentRef, upTo) {
+      const r = q("UPDATE net_members SET acked=MAX(acked, ?) WHERE workspace_id=? AND room_id=? AND peer_id=? AND agent_ref=?").run(upTo, workspaceId, roomId, peerId, agentRef);
+      return Number(r.changes) > 0;
+    },
+    removePeer(peerId) {
+      const a = q("DELETE FROM net_members WHERE workspace_id=? AND peer_id=?").run(workspaceId, peerId);
+      q("DELETE FROM net_invites WHERE workspace_id=? AND peer_id=?").run(workspaceId, peerId);
+      return Number(a.changes);
+    },
+    roomsOfPeer(peerId) { return num(q("SELECT COUNT(DISTINCT room_id) AS n FROM net_members WHERE workspace_id=? AND peer_id=?").get(workspaceId, peerId)); },
+    close() { db.close(); },
+  };
+}
