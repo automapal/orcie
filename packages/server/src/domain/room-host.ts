@@ -1,0 +1,86 @@
+// C4 release 1, host side (the lead's flow, Dec 7): the owner shares one of their rooms with a paired Orcie, and can take that Orcie,
+// or any one of its agents, out again. The other Orcie adds its own agents (room-receiver.ts checks those frames). A removal is final.
+// The routes in server.ts call these after their owner, 2FA and CSRF checks; every refusal that could tell whether a room, pairing or
+// agent exists is the same 404.
+import { ROOM_LIMITS, type RemoteMemberView, type RoomRouteRefusal, type SharedWithView } from "@orcie/contract";
+import { ORG_REF, type NetRoomStore } from "../adapters/sqlite-netrooms.js";
+
+/** Long enough that a share the other owner has answered never lapses (the 7-day TTL is for one nobody answered). */
+const ACCEPTED_MS = 100 * 365 * 24 * 60 * 60_000;
+
+export interface RoomHostDeps {
+  store: NetRoomStore;
+  /** The room as the owner sees it, if it is a room of this Orcie (not a DM, agent chat or mirror). */
+  room(conversationId: string): { name: string; archived: boolean } | undefined;
+  peer(id: string): { state: string; name: string } | undefined;
+  send(peerId: string, type: string, body: Record<string, unknown>): boolean;
+  audit(kind: string, detail: string): void;
+  now(): Date;
+}
+
+export type HostResult = { ok: true } | { ok: false; status: 404 | 409; code: "not_found" | RoomRouteRefusal };
+const NOT_FOUND: HostResult = { ok: false, status: 404, code: "not_found" };
+const refusal = (code: RoomRouteRefusal): HostResult => ({ ok: false, status: 409, code });
+
+export interface RoomHost {
+  share(conversationId: string, peerId: string): HostResult;
+  removePeer(conversationId: string, peerId: string): HostResult;
+  removeAgent(conversationId: string, peerId: string, agentId: string): HostResult;
+  /** The other Orcie added its first agent: its share no longer lapses. Wire to the receiver's `joined` hook. */
+  accepted(conversationId: string, peerId: string): void;
+  /** The owner's view fields; never put them in a member's or viewer's view. */
+  view(conversationId: string): { sharedWith: SharedWithView[]; remoteMembers: RemoteMemberView[] };
+}
+
+export function createRoomHost(d: RoomHostDeps): RoomHost {
+  const activePeer = (id: string) => { const p = d.peer(id); return p && p.state === "active" ? p : undefined; };
+  return {
+    share(conversationId, peerId) {
+      const room = d.room(conversationId);
+      const p = activePeer(peerId);
+      if (!room || !p) return NOT_FOUND;
+      if (room.archived) return refusal("archived");
+      const now = d.now();
+      if (d.store.hasLeft(conversationId, peerId, ORG_REF)) return refusal("already_shared");
+      if (d.store.shares(conversationId, now).includes(peerId)) return refusal("already_shared");
+      if (d.store.shares(conversationId, now).length >= ROOM_LIMITS.orgsMax) return refusal("limit");
+      const orgs = d.store.shares(conversationId, now).map((id) => d.peer(id)?.name).filter((n): n is string => !!n).slice(0, ROOM_LIMITS.orgsMax);
+      // Tell the other Orcie first: if it can't be told, nothing is recorded.
+      if (!d.send(peerId, "room.invite", { roomId: conversationId, roomName: room.name.slice(0, ROOM_LIMITS.nameMax), orgs })) return refusal("peer_unreachable");
+      d.store.addInvite({ roomId: conversationId, peerId, agentRef: ORG_REF, delivery: "all", createdAt: now.toISOString(), expiresAt: new Date(now.getTime() + ROOM_LIMITS.inviteTtlMs).toISOString() });
+      d.audit("room.shared", `room ${conversationId} shared with pairing ${peerId}`);
+      return { ok: true };
+    },
+    removePeer(conversationId, peerId) {
+      if (!d.room(conversationId)) return NOT_FOUND;
+      const now = d.now();
+      const shared = d.store.shares(conversationId, now).includes(peerId) || d.store.members(conversationId).some((m) => m.peerId === peerId);
+      if (!shared) return NOT_FOUND;
+      // Final here at once, whether or not the other Orcie hears it now: every later frame of it for this room is refused.
+      d.store.leaveOrg(conversationId, peerId, now);
+      d.send(peerId, "room.leave", { roomId: conversationId });
+      d.audit("room.peer_removed", `room ${conversationId}: pairing ${peerId} removed`);
+      return { ok: true };
+    },
+    removeAgent(conversationId, peerId, agentId) {
+      if (!d.room(conversationId) || !d.store.member(conversationId, peerId, agentId)) return NOT_FOUND;
+      d.store.leave(conversationId, peerId, agentId, d.now());
+      d.send(peerId, "room.leave", { roomId: conversationId, agentId });
+      d.audit("room.agent_removed", `room ${conversationId}: an agent of pairing ${peerId} removed`);
+      return { ok: true };
+    },
+    accepted(conversationId, peerId) {
+      const now = d.now();
+      if (!d.store.invite(conversationId, peerId, ORG_REF, now)) return;
+      d.store.addInvite({ roomId: conversationId, peerId, agentRef: ORG_REF, delivery: "all", createdAt: now.toISOString(), expiresAt: new Date(now.getTime() + ACCEPTED_MS).toISOString() });
+    },
+    view(conversationId) {
+      const now = d.now();
+      const org = (id: string) => d.peer(id)?.name ?? "Unnamed instance";
+      return {
+        sharedWith: d.store.shares(conversationId, now).map((peerId) => ({ peerId, org: org(peerId) })),
+        remoteMembers: d.store.members(conversationId).map((m) => ({ peerId: m.peerId, agentId: m.agentRef, name: m.name, org: org(m.peerId) })),
+      };
+    },
+  };
+}

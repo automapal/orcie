@@ -33,6 +33,8 @@ export interface NetRoomStore {
   /** A cut pairing: every membership and invite of the peer goes. Left pairs stay (they only ever refuse). */
   removePeer(peerId: string): number;
   roomsOfPeer(peerId: string): number;
+  /** The pairings this room is shared with: an unexpired ORG_REF invite (C4 release 1, the host's "Shared with"). */
+  shares(roomId: string, now: Date): string[];
 }
 
 export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoomStore & { close(): void } {
@@ -103,6 +105,9 @@ export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoo
       const a = q("DELETE FROM net_members WHERE workspace_id=? AND peer_id=?").run(workspaceId, peerId);
       q("DELETE FROM net_invites WHERE workspace_id=? AND peer_id=?").run(workspaceId, peerId);
       return Number(a.changes);
+    },
+    shares(roomId, now) {
+      return (q("SELECT peer_id FROM net_invites WHERE workspace_id=? AND room_id=? AND agent_ref=? AND expires_at>? ORDER BY created_at, peer_id").all(workspaceId, roomId, ORG_REF, now.toISOString()) as { peer_id: string }[]).map((r) => r.peer_id);
     },
     roomsOfPeer(peerId) { return num(q("SELECT COUNT(DISTINCT room_id) AS n FROM net_members WHERE workspace_id=? AND peer_id=?").get(workspaceId, peerId)); },
     close() { db.close(); },

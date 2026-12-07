@@ -1,0 +1,199 @@
+// C4 release 1, guest side (QA's check 4 for the Dec 7 release): a shared room is a mirror and a notice and runs nothing; only an agent
+// the owner added can be woken; Leave, a host removal and a pairing cut end it for good. And the host side's share and removes.
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { openSqliteMirrors, type MirrorStore } from "../src/adapters/sqlite-mirrors.js";
+import { openSqliteNetRooms, type NetRoomStore } from "../src/adapters/sqlite-netrooms.js";
+import { createRoomGuest } from "../src/domain/room-guest.js";
+import { createRoomHost } from "../src/domain/room-host.js";
+
+let dir = "", mirrors: (MirrorStore & { close(): void }) | undefined, net: (NetRoomStore & { close(): void }) | undefined;
+let t0 = 0, n = 0, convN = 0, reachable = true;
+let peers: Record<string, { state: string; name: string }> = {};
+let audits: Array<{ kind: string; detail: string }> = [];
+let sent: Array<{ peerId: string; type: string; body: Record<string, unknown> }> = [];
+let shown: any[] = [], turns: any[] = [], notices: any[] = [], notified: any[] = [];
+const own: Record<string, { name: string }> = { me1: { name: "Helper" }, me2: { name: "Writer" } };
+const deps = () => ({
+  peer: (id: string) => peers[id], audit: (kind: string, detail: string) => { audits.push({ kind, detail }); }, now: () => new Date(t0),
+  send: (peerId: string, type: string, body: Record<string, unknown>) => { if (!reachable) return false; sent.push({ peerId, type, body }); return true; },
+});
+const guest = () => createRoomGuest({
+  ...deps(), store: mirrors!, ownAgent: (id) => own[id],
+  createMirrorConversation: () => `conv_${++convN}`,
+  notify: (r) => { notified.push(r); }, show: (r) => { shown.push(r); }, turn: (r) => { turns.push(r); }, notice: (c, text) => { notices.push({ c, text }); },
+});
+const frame = (t: string, body: Record<string, unknown>) => ({ t, seq: ++n, ts: t0, ...body });
+const invite = (peerId = "pH", roomId = "room1", roomName = "Design") => ({ peerId, frame: frame("room.invite", { roomId, roomName, orgs: [] }) });
+const msg = (wake: string[], peerId = "pH", roomId = "room1", text = "hello") => ({ peerId, frame: frame("room.msg", { roomId, roomSeq: 1, sender: { org: "Host Org", displayName: "Ann", kind: "person" }, text, wake }) });
+const refusals = () => audits.filter((a) => a.kind === "room.refused").map((a) => a.detail);
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "orcie-rg-")); mirrors = openSqliteMirrors(dir, "w"); net = openSqliteNetRooms(dir, "w");
+  t0 = Date.parse("2026-12-08T10:00:00Z"); n = 0; convN = 0; reachable = true;
+  peers = { pH: { state: "active", name: "Host Org" }, pX: { state: "active", name: "Other Org" } };
+  audits = []; sent = []; shown = []; turns = []; notices = []; notified = [];
+});
+afterEach(() => { mirrors?.close(); net?.close(); rmSync(dir, { recursive: true, force: true }); });
+
+describe("C4 guest: a shared room", () => {
+  it("a room.invite makes a mirror and a Needs-you notice, with the org from the pairing, and runs nothing", async () => {
+    const g = guest();
+    await g.handlers["room.invite"](invite());
+    expect(notified).toEqual([{ conversationId: "conv_1", hostOrg: "Host Org", roomName: "Design" }]);
+    expect(g.view("conv_1")).toEqual({ hostOrg: "Host Org", state: "active", agents: [] });
+    expect(turns).toEqual([]); expect(shown).toEqual([]); expect(sent).toEqual([]);
+  });
+
+  it("a second share of the same room, or one from a pairing that isn't active, is refused", async () => {
+    const g = guest();
+    await g.handlers["room.invite"](invite());
+    await g.handlers["room.invite"](invite());
+    peers.pX = { state: "cut", name: "Other Org" };
+    await g.handlers["room.invite"](invite("pX"));
+    expect(notified).toHaveLength(1);
+    expect(refusals()).toEqual(["pairing pH: room.invite refused: exists", "pairing pX: room.invite refused: pairing_not_active"]);
+  });
+
+  it("a room.msg that wakes an agent the owner hasn't added is refused and audited, and nothing is shown or run", async () => {
+    const g = guest();
+    await g.handlers["room.invite"](invite());
+    await g.handlers["room.msg"](msg(["me1"]));
+    expect(turns).toEqual([]); expect(shown).toEqual([]);
+    expect(refusals()).toEqual(["pairing pH: room.msg refused: not_added"]);
+    // Added to this mirror: now it may be woken, and only it.
+    expect(g.addAgent("conv_1", "me1")).toEqual({ ok: true });
+    await g.handlers["room.msg"](msg(["me1"]));
+    expect(turns).toHaveLength(1);
+    expect(turns[0]).toMatchObject({ conversationId: "conv_1", agentIds: ["me1"], hostOrg: "Host Org" });
+    await g.handlers["room.msg"](msg(["me1", "me2"]));
+    expect(turns).toHaveLength(1);
+    expect(refusals()).toContain("pairing pH: room.msg refused: not_added");
+  });
+
+  it("a room.msg for a room from another pairing is refused, even with the same room id", async () => {
+    const g = guest();
+    await g.handlers["room.invite"](invite());
+    g.addAgent("conv_1", "me1");
+    await g.handlers["room.msg"](msg(["me1"], "pX"));
+    expect(turns).toEqual([]);
+    expect(refusals()).toEqual(["pairing pX: room.msg refused: no_mirror"]);
+  });
+
+  it("a message that wakes nobody is shown but runs nothing; the host can start at most 20 turns a minute", async () => {
+    const g = guest();
+    await g.handlers["room.invite"](invite());
+    g.addAgent("conv_1", "me1");
+    await g.handlers["room.msg"](msg([]));
+    expect(shown).toHaveLength(1); expect(turns).toEqual([]);
+    for (let i = 0; i < 21; i++) await g.handlers["room.msg"](msg(["me1"]));
+    expect(turns).toHaveLength(20);
+    expect(refusals()).toEqual(["pairing pH: room.msg refused: rate"]);
+  });
+
+  it("Add my agent: only the owner's own agents, sent to the host as room.agents add; nothing changes if the host can't be told", async () => {
+    const g = guest();
+    await g.handlers["room.invite"](invite());
+    expect(g.addAgent("conv_1", "not-mine")).toEqual({ ok: false, status: 404, code: "not_found" });
+    expect(g.addAgent("conv_x", "me1")).toEqual({ ok: false, status: 404, code: "not_found" });
+    reachable = false;
+    expect(g.addAgent("conv_1", "me1")).toEqual({ ok: false, status: 409, code: "peer_unreachable" });
+    expect(g.view("conv_1")?.agents).toEqual([]);
+    reachable = true;
+    expect(g.addAgent("conv_1", "me1")).toEqual({ ok: true });
+    expect(g.addAgent("conv_1", "me1")).toEqual({ ok: false, status: 409, code: "already_added" });
+    expect(sent).toEqual([{ peerId: "pH", type: "room.agents", body: { roomId: "room1", add: [{ agentId: "me1", displayName: "Helper" }] } }]);
+    expect(g.view("conv_1")?.agents).toEqual([{ agentId: "me1", name: "Helper" }]);
+  });
+
+  it("Leave ends the mirror even when the host can't be told, and every later frame for it is refused", async () => {
+    const g = guest();
+    await g.handlers["room.invite"](invite());
+    g.addAgent("conv_1", "me1");
+    reachable = false;
+    expect(g.leave("conv_1")).toEqual({ ok: true });
+    expect(g.view("conv_1")).toEqual({ hostOrg: "Host Org", state: "ended", ended: "left", agents: [] });
+    await g.handlers["room.msg"](msg(["me1"]));
+    await g.handlers["room.invite"](invite());
+    expect(turns).toEqual([]); expect(notified).toHaveLength(1);
+    expect(convN).toBe(1); // no second conversation is even made
+    expect(refusals()).toEqual(["pairing pH: room.msg refused: no_mirror", "pairing pH: room.invite refused: exists"]);
+    expect(g.addAgent("conv_1", "me2")).toEqual({ ok: false, status: 409, code: "mirror_ended" });
+    expect(g.leave("conv_1")).toEqual({ ok: false, status: 404, code: "not_found" });
+  });
+
+  it("the host removing this Orcie, or one of its agents, is final; a pairing cut ends every mirror of that pairing", async () => {
+    const g = guest();
+    await g.handlers["room.invite"](invite());
+    await g.handlers["room.invite"](invite("pH", "room2", "Ops"));
+    g.addAgent("conv_1", "me1"); g.addAgent("conv_1", "me2");
+    await g.handlers["room.leave"]({ peerId: "pH", frame: frame("room.leave", { roomId: "room1", agentId: "me2" }) });
+    expect(g.view("conv_1")?.agents).toEqual([{ agentId: "me1", name: "Helper" }]);
+    await g.handlers["room.msg"](msg(["me2"]));
+    expect(turns).toEqual([]);
+    await g.handlers["room.leave"]({ peerId: "pH", frame: frame("room.leave", { roomId: "room1" }) });
+    expect(g.view("conv_1")).toMatchObject({ state: "ended", ended: "removed" });
+    g.peerCut("pH");
+    expect(g.view("conv_2")).toMatchObject({ state: "ended", ended: "pairing_cut" });
+    expect(notices.map((x) => x.text)).toEqual(["Writer was removed by Host Org", "Removed by Host Org", "Ended: pairing cut"]);
+    expect(g.isMirror("pH", "room1")).toBe(true); expect(g.isMirror("pH", "nope")).toBe(false);
+  });
+
+  it("a frame with a field the parse doesn't know is refused before anything is stored", async () => {
+    const g = guest();
+    await g.handlers["room.invite"]({ peerId: "pH", frame: frame("room.invite", { roomId: "room1", roomName: "Design", orgs: [], org: "Spoofed" }) });
+    expect(notified).toEqual([]);
+    expect(refusals()).toEqual(["pairing pH: room.invite refused: bad_frame"]);
+  });
+});
+
+describe("C4 host: share and remove", () => {
+  const rooms: Record<string, { name: string; archived: boolean }> = { r1: { name: "Design", archived: false }, old: { name: "Old", archived: true } };
+  const host = () => createRoomHost({ ...deps(), store: net!, room: (id) => rooms[id] });
+
+  it("share sends room.invite to an active pairing and records it; the owner's view lists it", () => {
+    const h = host();
+    expect(h.share("r1", "pH")).toEqual({ ok: true });
+    expect(sent).toEqual([{ peerId: "pH", type: "room.invite", body: { roomId: "r1", roomName: "Design", orgs: [] } }]);
+    expect(h.view("r1")).toEqual({ sharedWith: [{ peerId: "pH", org: "Host Org" }], remoteMembers: [] });
+    expect(h.share("r1", "pH")).toEqual({ ok: false, status: 409, code: "already_shared" });
+  });
+
+  it("an unknown room, a pairing that isn't active and an archived room are refused; an unreachable peer records nothing", () => {
+    const h = host();
+    peers.pX = { state: "cut", name: "Other Org" };
+    expect(h.share("nope", "pH")).toMatchObject({ status: 404 });
+    expect(h.share("r1", "pX")).toMatchObject({ status: 404 });
+    expect(h.share("r1", "pZ")).toMatchObject({ status: 404 });
+    expect(h.share("old", "pH")).toEqual({ ok: false, status: 409, code: "archived" });
+    reachable = false;
+    expect(h.share("r1", "pH")).toEqual({ ok: false, status: 409, code: "peer_unreachable" });
+    expect(h.view("r1").sharedWith).toEqual([]);
+  });
+
+  it("removing an agent or the whole Orcie is final and tells the other side", () => {
+    const h = host();
+    h.share("r1", "pH");
+    net!.addMember({ roomId: "r1", peerId: "pH", agentRef: "g1", name: "Guest One", delivery: "all", joinedAt: new Date(t0).toISOString() }, { agentsPerRoom: 10, roomsPerPeer: 50 });
+    expect(h.view("r1").remoteMembers).toEqual([{ peerId: "pH", agentId: "g1", name: "Guest One", org: "Host Org" }]);
+    expect(h.removeAgent("r1", "pH", "nope")).toMatchObject({ status: 404 });
+    expect(h.removeAgent("r1", "pH", "g1")).toEqual({ ok: true });
+    expect(net!.hasLeft("r1", "pH", "g1")).toBe(true);
+    expect(h.removePeer("r1", "pH")).toEqual({ ok: true });
+    expect(h.view("r1")).toEqual({ sharedWith: [], remoteMembers: [] });
+    expect(h.share("r1", "pH")).toEqual({ ok: false, status: 409, code: "already_shared" });
+    expect(sent.slice(1)).toEqual([
+      { peerId: "pH", type: "room.leave", body: { roomId: "r1", agentId: "g1" } },
+      { peerId: "pH", type: "room.leave", body: { roomId: "r1" } },
+    ]);
+  });
+
+  it("an answered share no longer lapses after the 7-day invite TTL", () => {
+    const h = host();
+    h.share("r1", "pH"); h.accepted("r1", "pH");
+    t0 += 8 * 24 * 3600_000;
+    expect(h.view("r1").sharedWith).toEqual([{ peerId: "pH", org: "Host Org" }]);
+  });
+});
