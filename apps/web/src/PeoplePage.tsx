@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import type { PersonView, SessionView } from "./contract";
-import { ago } from "./relativeTime";
+import { ago, until } from "./relativeTime";
 
 /** What the owner sees of a member's own two-step (D78). Only for people who can sign in. */
 export function twoFactorWord(p: PersonView): string | undefined {
@@ -41,7 +41,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds }: { api: Api
     finally { setBusy(undefined); }
   }
   const nameOf = (id: string) => people?.find((p) => p.id === id)?.displayName ?? "Someone";
-  const pending = (people ?? []).filter((p) => p.state === "pending");
+  const pending = (people ?? []).filter((p) => p.state === "pending" && !p.deniedUntil);
 
   return (
     <section className="admin" data-testid="people-page" aria-label="People">
@@ -56,11 +56,11 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds }: { api: Api
               <li key={p.id} className="admin-row" data-testid="person-row" data-state={p.state}>
                 <div className="admin-main">
                   <span className="admin-name">{p.displayName}{p.role === "owner" ? <span className="admin-tag">Owner</span> : null}</span>
-                  <span className="admin-sub">{p.email || "Local sign-in only"} · {STATE_WORD[p.state]}{twoFactorWord(p) ? <span data-testid="person-twofactor"> · {twoFactorWord(p)}</span> : null}{p.lastSeenAt ? ` · seen ${ago(p.lastSeenAt)}` : ""}</span>
+                  <span className="admin-sub">{p.email || "Local sign-in only"} · {p.state === "pending" && p.deniedUntil ? <span data-testid="person-denied">Denied, can ask again {until(p.deniedUntil)}</span> : STATE_WORD[p.state]}{twoFactorWord(p) ? <span data-testid="person-twofactor"> · {twoFactorWord(p)}</span> : null}{p.lastSeenAt ? ` · seen ${ago(p.lastSeenAt)}` : ""}</span>
                 </div>
                 {p.role !== "owner" ? (
                   <div className="admin-actions">
-                    {p.state === "pending" ? <button type="button" data-testid="person-answer" onClick={onOpenNeeds}>Answer on Needs you</button> : null}
+                    {p.state === "pending" && !p.deniedUntil ? <button type="button" data-testid="person-answer" onClick={onOpenNeeds}>Answer on Needs you</button> : null}
                     {p.state === "disabled" ? <button type="button" data-testid="person-approve" disabled={busy !== undefined} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"))}>Turn back on</button> : null}
                     {p.state === "approved" && p.twoFactor === true ? (confirming === `2fa:${p.id}`
                       ? <span className="admin-confirm"><span>Reset two-step for {p.displayName}? Their sign-ins end now and they set it up again.</span>

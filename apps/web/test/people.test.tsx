@@ -284,3 +284,20 @@ describe("People page and member two-step (D78)", () => {
     await waitFor(() => expect(resetPersonTwoFactor).toHaveBeenCalledWith("di"));
   });
 });
+
+describe("PeoplePage denied person (D78)", () => {
+  it("shows when a denied person can ask again, with no Answer button and not counted as waiting", async () => {
+    const until7 = new Date(Date.now() + 7 * 86_400_000).toISOString();
+    const api = {
+      people: vi.fn(async () => [person("owner", { role: "owner", email: "" }), person("dan", { state: "pending", deniedUntil: until7 } as never), person("ann", { state: "pending" })]),
+      sessions: vi.fn(async () => []),
+      setPersonState: vi.fn(),
+    } as unknown as Api;
+    render(<PeoplePage api={api} onSignedOut={() => undefined} onOpenNeeds={() => undefined} />);
+    const rows = await screen.findAllByTestId("person-row");
+    expect(within(rows[1]!).getByTestId("person-denied")).toHaveTextContent("Denied, can ask again in 7 days");
+    expect(within(rows[1]!).queryByTestId("person-answer")).toBeNull();
+    expect(within(rows[2]!).getByTestId("person-answer")).toBeInTheDocument();
+    expect(screen.getByTestId("people-pending-note")).toHaveTextContent("1 person is");
+  });
+});
