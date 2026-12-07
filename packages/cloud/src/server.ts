@@ -145,7 +145,7 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
         if (m !== "POST") return json(res, 405, { error: "method" });
         const body = await readJson(req, res);
         if (body === undefined) return;
-        const r = o.registry.start(isRec(body) ? body["public_key"] : undefined, clientAddress(req));
+        const r = o.registry.start(isRec(body) ? body["public_key"] : undefined, clientAddress(req), isRec(body) ? body["name"] : undefined);
         if (!r.ok) return r.code === "rate_limited" ? json(res, 429, { error: "rate_limited" }, { "retry-after": "60" }) : json(res, 400, { error: "malformed" });
         const origin = o.publicOrigin ?? "https://orcie.automapal.com";
         return json(res, 200, { request_id: r.requestId, challenge: r.challenge, approve_url: `${origin}/approve?request=${r.requestId}` });

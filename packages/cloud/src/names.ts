@@ -54,6 +54,7 @@ export class Names {
         state TEXT NOT NULL DEFAULT 'pending', error TEXT, changed INTEGER NOT NULL DEFAULT 0, delivered INTEGER NOT NULL DEFAULT 0
       );
       CREATE TABLE IF NOT EXISTS name_nonces (instance_id TEXT NOT NULL, nonce TEXT NOT NULL, t INTEGER NOT NULL, PRIMARY KEY (instance_id, nonce));
+      CREATE TABLE IF NOT EXISTS name_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, kind TEXT NOT NULL, instance_id TEXT NOT NULL, name TEXT NOT NULL);
     `);
   }
 
@@ -114,6 +115,13 @@ export class Names {
     if (mine >= MAX_PENDING_PER_INSTANCE || all >= MAX_PENDING_TOTAL) return reply(429, { error: "rate_limited" });
     const requestId = token(16);
     this.db.prepare("INSERT INTO name_claims (request_id, instance_id, name, created) VALUES (?, ?, ?, ?)").run(requestId, s.instanceId, name as string, now);
+    // The first claim, for exactly the name the owner saw and approved on the register page a moment ago, needs no second
+    // approval (QA's four conditions, D84 fix 2). Every refusal above still applied; approve() checks the name once more.
+    const firstOwner = this.db.prepare("SELECT 1 AS x FROM names WHERE instance_id = ?").get(s.instanceId) ? undefined : this.o.registry.instance(s.instanceId)?.owner;
+    if (this.o.registry.takeFirstName(s.instanceId, name as string) && firstOwner !== undefined) {
+      const a = this.approve(requestId, firstOwner);
+      if (a.ok) this.db.prepare("INSERT INTO name_audit (at, kind, instance_id, name) VALUES (?, 'claim.auto_approved', ?, ?)").run(now, s.instanceId, a.name);
+    }
     return reply(200, { request_id: requestId, approve_url: `${this.o.origin ?? "https://orcie.automapal.com"}/approve?request=${requestId}&purpose=name` });
   }
 
@@ -142,6 +150,11 @@ export class Names {
       default:
         return row.created + CLAIM_TTL_S < this.nowS() ? reply(410, { error: "request_expired" }) : reply(202, { status: "waiting" });
     }
+  }
+
+  /** The audit lines (claim.auto_approved), newest first. */
+  audit(limit = 100): Array<{ at: number; kind: string; instanceId: string; name: string }> {
+    return (this.db.prepare("SELECT at, kind, instance_id, name FROM name_audit ORDER BY id DESC LIMIT ?").all(limit) as Array<{ at: number; kind: string; instance_id: string; name: string }>).map((r) => ({ at: r.at, kind: r.kind, instanceId: r.instance_id, name: r.name }));
   }
 
   /** What /approve shows the owner for a name claim: the full address and the instance asking. */

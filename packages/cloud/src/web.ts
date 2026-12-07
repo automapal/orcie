@@ -169,7 +169,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     if (f.what === "register") {
       const p = o.registry.pending(f.request);
       if (!p) return { ok: false, text: "This request has expired or was already answered. Start again from your Orcie." };
-      return { ok: true, html: `<p>An Orcie instance asks to be registered to your account${who ? ` (<b>${esc(who.email)}</b>)` : ""}.</p><p>Its key begins with <code>${esc(p.fingerprint)}</code>; check that your Orcie shows the same.</p>` };
+      return { ok: true, html: `<p>An Orcie instance asks to be registered to your account${who ? ` (<b>${esc(who.email)}</b>)` : ""}${p.name ? ` with the address <b>https://${esc(p.name)}.${esc(o.nameDomain)}</b>` : ""}.</p><p>Its key begins with <code>${esc(p.fingerprint)}</code>; check that your Orcie shows the same.</p>` };
     }
     const r = o.names?.pending(f.request);
     if (!r) return { ok: false, text: "This request has expired or was already answered. Start again from your Orcie." };

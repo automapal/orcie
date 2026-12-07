@@ -379,3 +379,87 @@ describe("Disconnect: the instance's own signed delete", () => {
     expect(lookup(w, "bobby").status).toBe(404);
   });
 });
+
+describe("the first name, approved with the registration (D84 fix 2, QA's four conditions)", () => {
+  /** Registered with `name` shown on the approve page, approved now. */
+  const enrollNamed = (w: ReturnType<typeof world>, owner: string, name: string) => {
+    const k = generateKeyPairSync("ed25519");
+    const s = w.registry.start(rawX(k.publicKey), "c", name);
+    if (!s.ok) throw new Error("start");
+    expect(w.registry.pending(s.requestId)).toMatchObject({ name });
+    const a = w.registry.approve(s.requestId, owner);
+    if (!a.ok) throw new Error("approve");
+    return { id: a.instanceId, priv: k.privateKey, x: rawX(k.publicKey) };
+  };
+
+  it("the name the owner approved on the register page is active at once, with one audit line", () => {
+    const w = world(); const i = enrollNamed(w, "o1", "alice");
+    const c = claim(w, i, "alice");
+    expect(c.status).toBe(200);
+    expect(poll(w, i, rid(c))).toEqual({ status: 200, body: { name: "alice", name_changed: false } });
+    expect(w.names.audit()).toEqual([{ at: clock.s, kind: "claim.auto_approved", instanceId: i.id, name: "alice" }]);
+  });
+
+  it("1: a different name than the one on the page waits for the normal approval", () => {
+    const w = world(); const i = enrollNamed(w, "o1", "alice");
+    expect(poll(w, i, rid(claim(w, i, "bobby")))).toMatchObject({ status: 202 });
+    expect(w.names.audit()).toEqual([]);
+  });
+
+  it("1: a registration with no name on its page grants nothing", () => {
+    const w = world(); const i = w.enroll("o1");
+    expect(poll(w, i, rid(claim(w, i, "alice")))).toMatchObject({ status: 202 });
+  });
+
+  it("2: only the first claim: after a different first claim, the page's name waits too", () => {
+    const w = world(); const i = enrollNamed(w, "o1", "alice");
+    claim(w, i, "bobby");
+    expect(poll(w, i, rid(claim(w, i, "alice")))).toMatchObject({ status: 202 });
+  });
+
+  it("2: only once: a rename later, even back to the same name, waits", () => {
+    const w = world(); const i = enrollNamed(w, "o1", "alice");
+    expect(poll(w, i, rid(claim(w, i, "alice")))).toMatchObject({ status: 200 });
+    const r = claim(w, i, "bobby");
+    expect(poll(w, i, rid(r))).toMatchObject({ status: 202 });
+    expect(w.names.audit()).toHaveLength(1);
+  });
+
+  it("2: only soon: 30 minutes after the approval it waits; at exactly 30 it doesn't", () => {
+    const w = world(); const i = enrollNamed(w, "o1", "alice"), j = enrollNamed(w, "o2", "bobby");
+    clock.s += 30 * 60;
+    expect(poll(w, j, rid(claim(w, j, "bobby")))).toMatchObject({ status: 200 });
+    clock.s += 1;
+    expect(poll(w, i, rid(claim(w, i, "alice")))).toMatchObject({ status: 202 });
+  });
+
+  it("3: a taken or held name is still refused, and the pending-claim limit still applies", () => {
+    const w = world(); const other = w.enroll("o2");
+    w.names.approve(rid(claim(w, other, "alice")), "o2");
+    const i = enrollNamed(w, "o1", "alice");
+    expect(claim(w, i, "alice")).toEqual({ status: 409, body: { error: "name_taken" } });
+    expect(w.names.audit()).toEqual([]);
+    // held: released by its old instance
+    w.names.release(other.id);
+    const k = enrollNamed(w, "o3", "alice");
+    expect(claim(w, k, "alice")).toEqual({ status: 409, body: { error: "name_held" } });
+    // the limit on pending claims per instance, then the grant is never reached
+    const m = enrollNamed(w, "o4", "zelda");
+    for (const n of ["aaaa1", "aaaa2", "aaaa3"]) expect(claim(w, m, n).status).toBe(200);
+    expect(claim(w, m, "zelda").status).toBe(429);
+    expect(w.names.audit()).toEqual([]);
+  });
+
+  it("3: a reserved or invalid name can't even be put on the register page", () => {
+    const w = world(); const k = generateKeyPairSync("ed25519");
+    expect(w.registry.start(rawX(k.publicKey), "c", "admin")).toEqual({ ok: false, code: "malformed" });
+    expect(w.registry.start(rawX(k.publicKey), "c", "Bad_Name")).toEqual({ ok: false, code: "malformed" });
+    expect(w.registry.start(rawX(k.publicKey), "c", 5)).toEqual({ ok: false, code: "malformed" });
+  });
+
+  it("the register approve page shows the name", async () => {
+    const w = world();
+    const s = w.registry.start(rawX(generateKeyPairSync("ed25519").publicKey), "c", "alice");
+    expect(s.ok && w.registry.pending(s.requestId)).toEqual({ fingerprint: expect.any(String), name: "alice" });
+  });
+});
