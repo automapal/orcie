@@ -261,13 +261,11 @@ describe("Google sign-in on the public address", () => {
     };
     return { signIn };
   }
-  it("a person who isn't the owner is refused there, gets no session and is not signed up", async () => {
+  it("a person who isn't the owner becomes a pending request there: a member session with no grants (D78 part b)", async () => {
     const { signIn } = await startWithGoogle();
     const r = await signIn("member-sub-1", "ada@example.com");
     expect(r.status).toBe(302);
-    expect(r.headers["location"]).toBe("/?signin=owner_only");
-    expect([r.headers["set-cookie"]].flat().some((x) => String(x).startsWith("__Host-sid="))).toBe(false);
-    const files = ["orcie.db", "orcie.db-wal"].map((f) => { try { return readFileSync(join(dir, f)); } catch { return Buffer.alloc(0); } });
-    expect(files.some((f) => f.includes(Buffer.from("ada@example.com")))).toBe(false);
+    expect(r.headers["location"]).toBe("/");
+    expect([r.headers["set-cookie"]].flat().some((x) => String(x).startsWith("__Host-sid="))).toBe(true);
   });
 });

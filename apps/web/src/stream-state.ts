@@ -145,6 +145,9 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
       if (had && Date.parse(had.at) > Date.parse(hp.at)) return base;
       return { ...base, hirePlans: { ...(state.hirePlans ?? {}), [hp.conversationId]: hp } };
     }
+    case "access":
+      // D78: the waiting-requests count; the page refetches GET /api/people/requests (frontend wires the badge).
+      return base;
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.
       return assertNever(ev);
