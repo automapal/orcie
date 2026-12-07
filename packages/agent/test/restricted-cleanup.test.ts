@@ -1,13 +1,22 @@
 import { chmodSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createClaudeRunner } from "../src/claude.js";
 
 // C3 (QA): a restricted turn runs in a fresh empty folder; it must be removed however the turn ends.
-const dirs = () => readdirSync(tmpdir()).filter((n) => n.startsWith("orcie-restricted-"));
+// Each test gets a temp folder of its own (TMPDIR, which os.tmpdir() reads on every call): the shared one also holds other
+// processes' orcie-restricted-* folders (other packages' tests running at the same time), which made this test flaky.
+let own = "";
+const prevTmp = process.env["TMPDIR"];
+beforeEach(() => { own = mkdtempSync(join(tmpdir(), "restricted-cleanup-")); process.env["TMPDIR"] = own; });
+const dirs = () => readdirSync(own).filter((n) => n.startsWith("orcie-restricted-"));
 const made: string[] = [];
-afterEach(() => { for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true }); });
+afterEach(() => {
+  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true });
+  if (prevTmp === undefined) delete process.env["TMPDIR"]; else process.env["TMPDIR"] = prevTmp;
+  rmSync(own, { recursive: true, force: true });
+});
 const fakeBin = (script: string) => { const d = mkdtempSync(join(tmpdir(), "fake-claude-")); made.push(d); const p = join(d, "claude"); writeFileSync(p, `#!/bin/sh\n${script}\n`); chmodSync(p, 0o755); return p; };
 const drain = async (it: AsyncIterable<unknown>) => { const out: unknown[] = []; try { for await (const l of it) out.push(l); } catch (e) { out.push({ threw: String(e) }); } return out; };
 const input = { prompt: "hi", model: "claude-sonnet-4-5", restricted: true as const };
