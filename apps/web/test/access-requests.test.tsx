@@ -81,11 +81,11 @@ describe("access requests on the Needs you page (D78)", () => {
     fireEvent.click(screen.getByTestId("access-approve-confirm"));
     expect(await screen.findByTestId("access-card-error")).toHaveTextContent("already answered");
   });
-  it("a server without the routes shows nothing, not an error", async () => {
-    const accessRequests = vi.fn(async () => { throw new ApiError(404, "not_found"); });
+  it.each([403, 404, 501])("a refused or missing route (%i) is shown as an error, never hidden", async (status) => {
+    const accessRequests = vi.fn(async () => { throw new ApiError(status, "x"); });
     const { onCount } = mount({ accessRequests });
     await waitFor(() => expect(onCount).toHaveBeenCalledWith(0));
-    expect(screen.queryByTestId("access-error")).toBeNull();
+    expect(await screen.findByTestId("access-error")).toHaveTextContent("can't be listed here");
   });
   it("the access event sets the waiting count and bumps the change counter", () => {
     const a = applyEvent(initialState(), { id: 1, type: "access", waiting: 3 } as never);

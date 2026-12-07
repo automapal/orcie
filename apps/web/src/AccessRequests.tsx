@@ -39,8 +39,8 @@ export function AccessRequests({ api, rooms, agents, changes, onCount, onSignedO
       setRequests(r.requests); setFull(r.full); onCount(r.requests.length); setError(undefined);
     } catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return; }
-      // A server without these routes (older build) simply has nothing to show.
-      if (e instanceof ApiError && (e.status === 404 || e.status === 501)) { setRequests([]); onCount(0); }
+      // Never a silent hide: a refused or missing route is shown, so the owner knows requests can't be listed here.
+      if (e instanceof ApiError && (e.status === 403 || e.status === 404 || e.status === 501)) { setRequests([]); onCount(0); setError("People asking to use this Orcie can't be listed here. This Orcie's server may need an update."); }
       else setError(accessErrorText(e));
     } finally { setLoaded(true); }
   }, [api, onCount, onSignedOut]);
