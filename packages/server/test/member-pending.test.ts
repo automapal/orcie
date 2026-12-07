@@ -134,6 +134,8 @@ describe("asking for access", () => {
     expect(me.retryAfter).toBeLessThanOrEqual(7 * 86_400);
     const x = await pub("GET", "/api/conversations", [["Cookie", cookieOf(first)]]);
     expect([x.status, json(x).code]).toEqual([403, "denied"]);
+    const row = (await (await local(owner, "GET", "/api/people")).json() as any).people.find((p: any) => p.id === id);
+    expect(Date.parse(row.deniedUntil) - nowMs).toBeGreaterThan(6 * 86_400_000);
     const again = await signIn("sub-zed", "zed@example.com");
     expect((await sessionOf(cookieOf(again))).status).toBe("denied");
     expect((await requests()).requests).toHaveLength(0);

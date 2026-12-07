@@ -13,6 +13,8 @@ export type PersonView = Omit<Wire<PersonViewJson>, "state" | "role" | "lastSeen
   readonly state: PersonState; readonly role: PersonViewRole; readonly lastSeenAt?: string;
   /** D78: this person has set up their own two-step sign-in. */
   readonly twoFactor?: boolean;
+  /** D78: ISO time until which this pending person is denied (they cannot ask again before it). Absent when not denied. */
+  readonly deniedUntil?: string;
 };
 export interface PeopleListBody { readonly people: readonly PersonView[] }
 export type PersonPatch = Omit<Wire<PersonPatchJson>, "state"> & { readonly state: PersonPatchState };
