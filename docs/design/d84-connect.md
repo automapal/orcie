@@ -63,9 +63,11 @@ part of the same flow (this replaces the separate Connect-with-name plan).
   (`https://www.googleapis.com/oauth2/v3/certs`) over TLS, no redirects followed, cached by `kid`; an unknown `kid` refreshes the
   set at most once a minute, otherwise the token is refused.
 - A callback with a valid `code`/`state` arriving in a session that didn't start the flow does nothing (`404`, flow untouched).
-- `GET /api/cloud/connect` (owner, two-step passed if set up, local only, on `PUBLIC_DENY`): `200 {email}` only while a flow
-  whose token checks passed waits for confirm in this same session; `404` in every other case (public address, another
-  session, no flow, checks not passed, or after confirm, cancel or the 10-minute timeout). The page shows the email as plain text.
+- `GET /api/cloud/connect` (owner, two-step passed if set up, local only, on `PUBLIC_DENY`), polled by the page every 5 s
+  (D86 replaces the callback with polling): `200 {state:"waiting"}` while the cloud hasn't finished; `200 {state:"confirm",
+  email}` only after the token checks passed, until confirm, cancel or the 10-minute timeout; `200 {state:"failed", code}` with a
+  code from the outcome list below; `404` on the public address, from another session, or with no flow. The email appears only in
+  the `confirm` state and is shown as plain text.
 - `POST /api/cloud/connect/confirm` (same session, CSRF): binds the owner (`people.setSub(OWNER_ID, sub, email)`), one audit line
   `owner.google_linked` (no email). `POST /api/cloud/connect/cancel`, or no confirm in 10 minutes: binds nothing and deletes the
   registration at the cloud with the existing signed delete. Confirm and cancel from another session get `404` and leave the
@@ -151,7 +153,8 @@ page opens the approve page in a new tab and asks the instance until the flow fi
     request's challenge (32 random bytes). `request_id` alone gets nothing.
   - `link_url` is always `https://orcie.automapal.com/link`. There is no link with the code filled in: the owner types the
     code the terminal shows, so a link sent by someone else can't carry it. `approve_url` stays for the web Connect (the
-    browser that started the flow opens it directly; it needs no code).
+    browser that started the flow opens it directly; it needs no code). The `/approve` page shows the same name, 8-character key
+    prefix and Cancel first as the phone page.
   - At most one pending request per public key (a new one replaces it) and 10 starts per client address per hour.
 - `GET /link`: a form for the code (CSRF, the existing headers). `POST /link {code}`: at most 5 wrong codes per client address per 10
   minutes (the 6th is refused even if right), and 200 wrong codes per hour across all addresses, after which `/link` refuses
