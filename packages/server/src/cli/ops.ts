@@ -626,26 +626,28 @@ export async function reset(d: Deps, r: ResetDeps, o: { yes?: boolean; offline?:
     const typed = (await d.ask("This can't be undone. Type reset to go on; anything else stops", "")).trim();
     if (typed !== "reset") { d.log("Stopped. Nothing changed."); return 1; }
   }
+  // QA: the two checks that can stop the run come before anything is removed, so a stopped run has removed nothing and can
+  // simply be run again. Only the server is stopped first (its containers, volumes and data stay as they are).
   const done: string[] = [];
-  await r.autostartOff().catch(() => undefined);
   await down(d).catch(() => 1);
-  const ws = await d.runtime.removeWorkspace?.().catch(() => undefined);
-  await d.runtime.removeLegacy?.(d.workspaceId, d.dataDir).catch(() => undefined);
-  done.push(ws ? `server stopped; ${ws.containers} container(s), ${ws.networks} network(s), ${ws.volumes} volume(s) removed` : "server stopped");
   const pid = readPid(d);
   if ((pid !== undefined && d.alive(pid)) || (s !== undefined && (await d.get(`http://127.0.0.1:${s.port}/api/health`))?.status === 200)) {
-    d.log(`Orcie is still running${s ? ` on port ${s.port}` : ""}, so nothing else was deleted. Stop it, then run orcie reset again.`);
+    d.log(`Orcie is still running${s ? ` on port ${s.port}` : ""}, so nothing was removed. Stop it, then run orcie reset again.`);
     return 1;
   }
   const cloud = existsSync(d.dataDir) ? await r.deregister().catch((e: unknown) => ({ retry: String(e) })) : "none";
   if (typeof cloud === "object") {
     if (!o.offline) {
-      d.log(`The cloud didn't confirm the release of this Orcie's name (${cloud.retry}). Nothing else was deleted, so you can try again:`);
+      d.log(`The cloud didn't confirm the release of this Orcie's name (${cloud.retry}). The server was stopped and nothing was removed:`);
       d.log("run orcie reset again when this machine is online. Or run orcie reset --offline to delete everything anyway; the name then stays held until the cloud lets it go.");
       return 1;
     }
     done.push("cloud not reached (--offline): the name stays held");
   } else if (cloud !== "none") done.push(cloud === "deleted" ? "cloud name released" : "the cloud had no record of it");
+  await r.autostartOff().catch(() => undefined);
+  const ws = await d.runtime.removeWorkspace?.().catch(() => undefined);
+  await d.runtime.removeLegacy?.(d.workspaceId, d.dataDir).catch(() => undefined);
+  done.unshift(ws ? `server stopped; ${ws.containers} container(s), ${ws.networks} network(s), ${ws.volumes} volume(s) removed` : "server stopped");
   const ls = await d.run("docker", ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"]);
   const images = ls.code === 0 ? ls.stdout.split("\n").map((x) => x.trim()).filter((n) => /^orcie-(agent|agent-codex|browser)[^\s]*:/.test(n)) : [];
   let removed = 0;
