@@ -63,6 +63,9 @@ part of the same flow (this replaces the separate Connect-with-name plan).
   (`https://www.googleapis.com/oauth2/v3/certs`) over TLS, no redirects followed, cached by `kid`; an unknown `kid` refreshes the
   set at most once a minute, otherwise the token is refused.
 - A callback with a valid `code`/`state` arriving in a session that didn't start the flow does nothing (`404`, flow untouched).
+- `GET /api/cloud/connect` (owner, two-step passed if set up, local only, on `PUBLIC_DENY`): `200 {email}` only while a flow
+  whose token checks passed waits for confirm in this same session; `404` in every other case (public address, another
+  session, no flow, checks not passed, or after confirm, cancel or the 10-minute timeout). The page shows the email as plain text.
 - `POST /api/cloud/connect/confirm` (same session, CSRF): binds the owner (`people.setSub(OWNER_ID, sub, email)`), one audit line
   `owner.google_linked` (no email). `POST /api/cloud/connect/cancel`, or no confirm in 10 minutes: binds nothing and deletes the
   registration at the cloud with the existing signed delete. Confirm and cancel from another session get `404` and leave the
@@ -110,6 +113,8 @@ Instance:
   is sent and nothing is bound (one test per code).
 - An `alg: none` token, and an `HS256` token signed with Google's public key as the secret: refused. Unknown `kid`s in a burst
   refresh the key set at most once a minute.
+- `GET /api/cloud/connect`: `404` on the public address, from another session, before the checks pass, and after confirm, cancel
+  or timeout.
 - Confirm and cancel from another session: `404`, flow untouched. A valid callback in a session that didn't start the flow:
   nothing happens.
 - Public sign-in: a valid owner token replayed, or carrying another flow's nonce, or with `iat` over 10 minutes, is a stranger.
