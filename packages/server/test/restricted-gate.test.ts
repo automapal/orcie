@@ -1,9 +1,9 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { containerGateTurns, containerProbes, gateAllowed, gateDeps, GATE_TOOL_RESULT, resolveAgentId } from "../src/adapters/restricted-gate.js";
+import { containerGateTurns, containerProbes, dockerNamespaceOf, gateAllowed, runContainerGate, gateDeps, GATE_TOOL_RESULT, resolveAgentId } from "../src/adapters/restricted-gate.js";
 import { RESTRICTED_UNSUPPORTED } from "../src/adapters/claude-provider.js";
 import type { ContainerRuntime } from "../src/ports.js";
 
@@ -98,5 +98,67 @@ describe("container probes and agent lookup", () => {
     expect(resolveAgentId(d, "default", "bob")).toBe("bob");
     expect(resolveAgentId(d, "default", "nobody")).toBeUndefined();
     expect(resolveAgentId(d, "default", "twin")).toBeUndefined();
+  });
+});
+
+describe("the install's Docker namespace", () => {
+  it("is settings.json's dockerNamespace, else the workspace id, and never a malformed value", () => {
+    const d = mkdtempSync(join(tmpdir(), "orcie-gate-")); dirs.push(d);
+    expect(dockerNamespaceOf(d, "acceptance")).toBe("acceptance");
+    writeFileSync(join(d, "settings.json"), JSON.stringify({ dockerNamespace: "a1b2c3d4e5f6" }));
+    expect(dockerNamespaceOf(d, "acceptance")).toBe("a1b2c3d4e5f6");
+    writeFileSync(join(d, "settings.json"), JSON.stringify({ dockerNamespace: "../x" }));
+    expect(dockerNamespaceOf(d, "acceptance")).toBe("acceptance");
+    writeFileSync(join(d, "settings.json"), "not json");
+    expect(dockerNamespaceOf(d, "acceptance")).toBe("acceptance");
+  });
+});
+
+describe("runContainerGate (what the script runs)", () => {
+  const make = (o: { settings?: object; state?: "running" | "stopped" | "missing"; execFails?: boolean }) => {
+    const d = mkdtempSync(join(tmpdir(), "orcie-gate-")); dirs.push(d);
+    const db = new DatabaseSync(join(d, "orcie.db"));
+    db.exec("CREATE TABLE agents (workspace_id TEXT, id TEXT, name TEXT)"); db.exec("INSERT INTO agents VALUES ('acc','answerer','answerer')"); db.close();
+    if (o.settings) writeFileSync(join(d, "settings.json"), JSON.stringify(o.settings));
+    const secrets: Record<string, string> = { "agent/answerer": "agent-token-1234567890", "provider/claude": "sk-ant-oat01-fake" };
+    const credentials = { get: (k: "agent" | "provider", n: string) => secrets[`${k}/${n}`] };
+    const seen = { namespace: "", exec: [] as string[][], started: 0 };
+    const exec = async (argv: readonly string[]) => { seen.exec.push([...argv]); return o.execFails ? { code: 1, stdout: "", stderr: "" } : { code: 0, stderr: "", stdout: argv.join(" ").includes("hostname") ? "h1\n" : "" }; };
+    const rt = (ns: string) => { seen.namespace = ns; return { inspect: async () => (o.state === "running" ? { state: "running", hostPort: 1 } : { state: o.state ?? "missing" }), ensure: async () => { seen.started++; return { state: "running" }; } } as unknown as ContainerRuntime; };
+    const run = (extra: object = {}) => runContainerGate({ dataDir: d, workspace: "acc", container: "answerer", model: "sonnet", exec, credentials, runtimeFor: rt,
+      containerNameOf: (ns, id) => `automapal-orcie-${ns}-${id}`, runChecks: async () => [{ name: "x", ok: true, detail: "ok" }], ...extra });
+    return { run, seen };
+  };
+  it("names the container from settings.json's dockerNamespace, not the workspace", async () => {
+    const t = make({ settings: { dockerNamespace: "abc123def456" }, state: "running" });
+    const r = await t.run();
+    expect(r).toMatchObject({ exit: 0, header: "container mode: agent answerer, container automapal-orcie-abc123def456-answerer" });
+    expect(t.seen.namespace).toBe("abc123def456");
+    expect(t.seen.exec.every((c) => c[1] === "automapal-orcie-abc123def456-answerer")).toBe(true);
+  });
+  it("falls back to the workspace id only when settings.json has no namespace", async () => {
+    const t = make({ state: "running" });
+    expect(await t.run()).toMatchObject({ header: "container mode: agent answerer, container automapal-orcie-acc-answerer" });
+  });
+  it("a stopped or missing container is one FAIL result that says how to wake it, and nothing is started", async () => {
+    for (const state of ["stopped", "missing"] as const) {
+      const t = make({ state });
+      const r = await t.run();
+      expect(r).toMatchObject({ exit: 1, results: [{ ok: false }] });
+      expect((r as { results: Array<{ detail: string }> }).results[0]!.detail).toMatch(/wake the agent/);
+      expect(t.seen.started).toBe(0);
+      expect(t.seen.exec).toEqual([]);
+    }
+  });
+  it("a failing probe or checks function is a FAIL result, not a throw", async () => {
+    expect(await make({ state: "running", execFails: true }).run()).toMatchObject({ exit: 1, results: [{ ok: false, detail: expect.stringMatching(/docker exec failed/) }] });
+    expect(await make({ state: "running" }).run({ runChecks: async () => { throw new Error("boom"); } })).toMatchObject({ exit: 1, results: [{ ok: false, detail: "boom" }] });
+  });
+  it("exits 1 when any check fails and 2 for setup problems, the latter naming --workspace", async () => {
+    expect(await make({ state: "running" }).run({ runChecks: async () => [{ name: "a", ok: true, detail: "" }, { name: "b", ok: false, detail: "" }] })).toMatchObject({ exit: 1 });
+    const none = await make({ state: "running" }).run({ container: "nobody" });
+    expect(none).toMatchObject({ exit: 2 });
+    expect((none as { message: string }).message).toContain("--workspace");
+    expect(await make({ state: "running" }).run({ credentials: { get: () => undefined } })).toMatchObject({ exit: 2 });
   });
 });

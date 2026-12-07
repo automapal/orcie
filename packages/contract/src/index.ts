@@ -56,6 +56,7 @@ export * from "./autonomy.js";
 export * from "./tasks.js";
 export * from "./external.js";
 export * from "./peers.js";
+export * from "./room-frames.js";
 export * from "./browser.js";
 export * from "./providers.js";
 export * from "./names.js";

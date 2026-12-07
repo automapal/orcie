@@ -3,7 +3,7 @@
 // would get. This file only adapts that path to the checks' turn function and reports, per turn, what /capabilities said and
 // whether the stream carried the X-Orcie-Restricted header. No credential is ever returned or printed.
 import { createRequire } from "node:module";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { runContainerTurn, type ContainerTurnDeps } from "./claude-provider.js";
 import { anthropicRules, createModelLimiter } from "./model-proxy.js";
@@ -87,4 +87,51 @@ export function resolveAgentId(dataDir: string, workspaceId: string, nameOrId: s
     const rows = db.prepare("SELECT id FROM agents WHERE workspace_id = ? AND (id = ? OR lower(name) = lower(?))").all(workspaceId, nameOrId, nameOrId) as Array<{ id: string }>;
     return rows.length === 1 ? rows[0]!.id : undefined;
   } finally { db.close(); }
+}
+
+/**
+ * The name the install's Docker objects carry: `dockerNamespace` in the data folder's settings.json (written by `orcie up`, the
+ * same value the CLI and the server use), else the workspace id (a server started without ORCIE_DOCKER_NAMESPACE).
+ */
+export function dockerNamespaceOf(dataDir: string, workspaceId: string): string {
+  try {
+    const j = JSON.parse(readFileSync(join(dataDir, "settings.json"), "utf8")) as { dockerNamespace?: unknown };
+    if (typeof j.dockerNamespace === "string" && /^[a-z0-9]{1,40}$/.test(j.dockerNamespace)) return j.dockerNamespace;
+  } catch { /* none: the fallback */ }
+  return workspaceId;
+}
+
+export interface GateResult { name: string; ok: boolean; detail: string }
+/** The checks' runner (packages/agent's runChecks), handed in so the server package does not import the agent package. */
+export type RunChecks = (turns: ReturnType<typeof containerGateTurns>, o: { model: string; host: string; listDirs: () => Promise<string[]> }) => Promise<GateResult[]>;
+
+/**
+ * The whole container-mode run behind tools/restricted-real-cli.mjs. Setup problems (no such agent, no token, no credential) are
+ * `{ exit: 2, message }`; once the container is being used every problem is a FAIL result, never a thrown error. Nothing here
+ * starts, stops or changes a container: a stopped one is a FAIL that says how to wake it (the server starts agents on demand).
+ */
+export async function runContainerGate(o: {
+  dataDir: string; workspace: string; container: string; model: string; exec: Exec; fetch?: typeof fetch; runChecks: RunChecks;
+  credentials: { get(kind: "agent" | "provider", name: string): string | undefined };
+  runtimeFor: (namespace: string, exec: Exec) => ContainerRuntime; containerNameOf: (namespace: string, agentId: string) => string;
+}): Promise<{ exit: 2; message: string } | { exit: 0 | 1; header: string; results: GateResult[] }> {
+  const agentId = resolveAgentId(o.dataDir, o.workspace, o.container);
+  if (!agentId) return { exit: 2, message: `no single agent "${o.container}" in workspace "${o.workspace}" of that data folder (pass --workspace <id> if the stack's workspace is not "${o.workspace}")` };
+  if (!o.credentials.get("agent", agentId)) return { exit: 2, message: "the agent has no platform token in that data folder" };
+  if (!o.credentials.get("provider", "claude")) return { exit: 2, message: "no Claude credential in that data folder (sign in first)" };
+  const ns = dockerNamespaceOf(o.dataDir, o.workspace); // the install's Docker namespace, not the workspace id
+  const name = o.containerNameOf(ns, agentId);
+  const header = `container mode: agent ${agentId}, container ${name}`;
+  let results: GateResult[];
+  try {
+    const runtime = o.runtimeFor(ns, o.exec);
+    const info = await runtime.inspect(agentId);
+    if (info.state !== "running") throw new Error(`the agent's container is ${info.state === "missing" ? "not found" : "not running"}: wake the agent once from its chat so the server starts it, then run this again`);
+    const deps = gateDeps({ runtime, agentToken: (id) => o.credentials.get("agent", id), credential: () => o.credentials.get("provider", "claude"), ...(o.fetch ? { fetch: o.fetch } : {}) });
+    const probes = containerProbes(o.exec, name);
+    results = await o.runChecks(containerGateTurns({ agentId, deps }), { model: o.model, host: await probes.host(), listDirs: probes.listDirs });
+  } catch (e) {
+    results = [{ name: "the container is ready for the checks", ok: false, detail: e instanceof Error ? e.message.slice(0, 300) : "failed" }];
+  }
+  return { exit: results.every((r) => r.ok) ? 0 : 1, header, results };
 }

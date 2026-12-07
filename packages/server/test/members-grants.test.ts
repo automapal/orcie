@@ -219,6 +219,32 @@ describe("D78: member threads and search follow the grants", () => {
   });
 });
 
+describe("owner narrows a signed-in member's rooms (Edit access)", () => {
+  it("removing a room takes effect on the member's next request: post 404, gone from the list, messages 404, search empty; the kept room still works", async () => {
+    const w = await world();
+    const both = (rooms: string[], agents = ["echo"]) => call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "member", canSend: true, rooms, agents });
+    expect((await both([w.granted, w.hidden])).status).toBe(200);
+    const mia = (cid: string, text: string, id: string) => call(w.mia, "POST", `/api/conversations/${cid}/messages`, { text, clientMessageId: id });
+    expect((await mia(w.hidden, "narwhal note", "r1")).status).toBe(201);
+    expect((await json(await call(w.mia, "GET", "/api/conversations"))).conversations.map((c: any) => c.id).sort()).toEqual([w.granted, w.hidden].sort());
+    expect((await json(await call(w.mia, "GET", "/api/search?q=narwhal"))).results.length).toBeGreaterThan(0);
+    await srv!.idle();
+    expect((await both([w.granted])).status).toBe(200);
+    // Same session, no re-login: the removed room answers exactly like one that does not exist.
+    const gone = await mia(w.hidden, "still here?", "r2");
+    const never = await mia("nope", "still here?", "r3");
+    expect([gone.status, never.status]).toEqual([404, 404]);
+    expect(await gone.text()).toBe(await never.text());
+    expect((await json(await call(w.mia, "GET", "/api/conversations"))).conversations.map((c: any) => c.id)).toEqual([w.granted]);
+    expect((await call(w.mia, "GET", `/api/conversations/${w.hidden}/messages`)).status).toBe(404);
+    expect((await json(await call(w.mia, "GET", "/api/search?q=narwhal"))).results).toEqual([]);
+    expect((await mia(w.granted, "kept room", "r4")).status).toBe(201);
+    // Widening again restores it with no re-login.
+    expect((await both([w.granted, w.hidden])).status).toBe(200);
+    expect((await mia(w.hidden, "back again", "r5")).status).toBe(201);
+  });
+});
+
 describe("D78: without a public address nothing expires", () => {
   it("a member approved 400 days ago still reads their granted room and the list shows no enrolExpired", async () => {
     let now = Date.now();

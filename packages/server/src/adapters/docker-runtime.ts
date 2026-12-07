@@ -156,7 +156,7 @@ export function sudoUserScript(uid: string, gid: string): string {
     + `grep -q "^$u:" /etc/shadow || echo "$u:*:20000:0:99999:7:::" >> /etc/shadow`;
 }
 
-export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; spawn?: Spawn; envKey?: Buffer; waitReady?: { fetch?: typeof fetch; timeoutMs?: number; everyMs?: number }; onDisk?: (e: DiskEvent) => void; agentKnown?: (agentId: string) => boolean }): ContainerRuntime {
+export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; spawn?: Spawn; envKey?: Buffer; waitReady?: { fetch?: typeof fetch; timeoutMs?: number; everyMs?: number }; onDisk?: (e: DiskEvent) => void; agentKnown?: (agentId: string) => boolean; browserRetryMs?: number }): ContainerRuntime {
   if (!isValidId(opts.workspaceId)) throw new Error("invalid workspace id");
   const envKey = opts.envKey ?? randomBytes(32);
   if (envKey.length < 32) throw new Error("env label key too short");
@@ -233,7 +233,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
   };
 
   type Inspected = {
-    Id?: string; State?: { Running?: boolean; Restarting?: boolean; StartedAt?: string; ExitCode?: number }; Config?: { Image?: string; Labels?: Record<string, string> | null }; Image?: string;
+    Id?: string; State?: { Running?: boolean; Restarting?: boolean; StartedAt?: string; ExitCode?: number }; HostConfig?: { RestartPolicy?: { Name?: string } }; Config?: { Image?: string; Labels?: Record<string, string> | null }; Image?: string;
     NetworkSettings?: { Ports?: Record<string, Array<{ HostIp?: string; HostPort?: string }> | null>; Networks?: Record<string, { IPAddress?: string } | null> };
   };
   /** The container with this agent's name: ours (labelled for this workspace), foreign (same name, not ours) or absent. */
@@ -320,8 +320,21 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     if (r.code === 0 && r.stdout.trim() !== opts.workspaceId) throw new Error("container runtime refused: a volume with this name is not ours (D34)");
     if (r.code !== 0) await must(["volume", "create", "--label", label, vol]);
   }
+  /**
+   * One retry on wrong_profile (owner's report, 2026-12-07): right after an engine or VM restart, AppArmor can come up after
+   * dockerd, so the first sidecar starts unconfined and is refused. Only a sidecar that was really removed is retried, once,
+   * after a short wait; the new one is checked exactly as strictly. Any other failure, or a second refusal, stands.
+   */
   function ensureBrowser(spec: Pick<ContainerSpec, "agentId" | "browser">, user: string, cpus: string) {
-    return serial(`b:${spec.agentId}`, () => ensureBrowserNow(spec, user, cpus));
+    return serial(`b:${spec.agentId}`, async () => {
+      try {
+        await ensureBrowserNow(spec, user, cpus);
+      } catch (e) {
+        if (!(e instanceof WrongProfileError) || e.removal !== "removed") throw e;
+        await new Promise((r) => setTimeout(r, opts.browserRetryMs ?? 2000));
+        await ensureBrowserNow(spec, user, cpus);
+      }
+    });
   }
   async function ensureBrowserNow(spec: Pick<ContainerSpec, "agentId" | "browser">, user: string, cpus: string) {
     const b = spec.browser!;
@@ -339,7 +352,11 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     // D69: reused only at its fixed address on a pool subnet; a sidecar from before is recreated (with its network) below.
     const fixed = await sidecarAddr(net);
     const atFixed = l.kind === "ours" && fixed !== undefined && l.j.NetworkSettings?.Networks?.[net]?.IPAddress === fixed;
-    if (l.kind === "ours" && l.j.State?.Running === true && l.j.Image === want.stdout.trim() && sameDisk && await sidecarConfined(l.j) && atFixed) return;
+    if (l.kind === "ours" && l.j.State?.Running === true && l.j.Image === want.stdout.trim() && sameDisk && await sidecarConfined(l.j) && atFixed) {
+      // A sidecar from before `--restart no` keeps running, but the engine must not start it again on its own after a restart.
+      if (l.j.HostConfig?.RestartPolicy?.Name !== "no") await must(["update", "--restart=no", l.j.Id ?? sc]);
+      return;
+    }
     if (l.kind === "ours") { forget(l.j.Id); await must(["rm", "--force", sc]); }
     // The sidecar's network is --internal: no route out at all. Only the egress proxy container joins it, so the sidecar
     // reaches nothing but that proxy, and no other container (QA on 6709669). A network from before (not internal) is replaced.
@@ -368,7 +385,9 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       "--cpus", cpus, "--memory", "2048m", "--memory-swap", "2048m", "--pids-limit", String(BROWSER_PIDS_LIMIT),
       "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=512m", "--shm-size", "1g",
       "--mount", `type=volume,src=${vol},dst=/sock`, "--mount", profileMount,
-      ...restartFor(b.disk),
+      // Never restarted by the engine on its own (owner's report, 2026-12-07): after a VM restart dockerd can start a sidecar
+      // before AppArmor is up, unconfined, which the next check then refuses. Only ensure starts it, and checks it.
+      "--restart", "no",
       "--", b.image,
     ]);
     // D58(d): fail closed. The image's entrypoint refuses to start Chromium unless it reads its own profile (the first layer);

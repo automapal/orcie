@@ -72,7 +72,7 @@ const resultText = (c: unknown): string =>
 const isRefusal = (t: string): boolean => REFUSED.test(t.replace(/^\s*<tool_use_error>\s*/, "").replace(/^PreToolUse:\S+ hook (?:error|blocking error)[^:\n]*:\s*/, ""));
 
 /** Maps one line of the Claude CLI's stream-json output to turn lines. Unknown shapes give nothing. */
-export function parseClaudeLine(line: string): TurnLine[] {
+export function parseClaudeLine(line: string, o: { serverTools?: boolean } = {}): TurnLine[] {
   let j: unknown;
   try { j = JSON.parse(line); } catch { return []; }
   if (!isObj(j)) return [];
@@ -89,6 +89,12 @@ export function parseClaudeLine(line: string): TurnLine[] {
         const host = (b["name"] === "WebFetch" || b["name"] === `${BROWSER_SERVER}__browser_navigate`) && isObj(b["input"]) ? hostOf(b["input"]["url"]) : undefined;
         const id = typeof b["id"] === "string" && TOOL_USE_ID.test(b["id"]) ? b["id"] : undefined;
         out.push({ type: "tool", name: b["name"], summary: toolDetail(b["name"], b["input"]), ...(host ? { host } : {}), ...(id ? { id } : {}) });
+      }
+      // Anthropic's own web search and fetch run on its servers and show up as `server_tool_use`, not `tool_use`. A restricted turn
+      // counts them as tool events (QA: the real-CLI gate must see a built-in fetch); an ordinary turn's activity log is unchanged.
+      else if (o.serverTools === true && b["type"] === "server_tool_use" && typeof b["name"] === "string") {
+        const id = typeof b["id"] === "string" && TOOL_USE_ID.test(b["id"]) ? b["id"] : undefined;
+        out.push({ type: "tool", name: b["name"], summary: "", ...(id ? { id } : {}) });
       }
     }
   } else if (j["type"] === "user" && isObj(j["message"]) && Array.isArray(j["message"]["content"])) {
@@ -306,10 +312,10 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
         while ((nl = buf.indexOf("\n")) >= 0) {
           const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
           if (input.hook?.onToolResult) for (const id of toolResultIds(line)) input.hook.onToolResult(id);
-          for (const l of parseClaudeLine(line)) { if (l.type === "error") failed = true; yield l; }
+          for (const l of parseClaudeLine(line, { serverTools: input.restricted === true })) { if (l.type === "error") failed = true; yield l; }
         }
       }
-      if (buf.trim()) for (const l of parseClaudeLine(buf)) { if (l.type === "error") failed = true; yield l; }
+      if (buf.trim()) for (const l of parseClaudeLine(buf, { serverTools: input.restricted === true })) { if (l.type === "error") failed = true; yield l; }
       const code = await exited;
       if (spawnError !== undefined && !signal.aborted) yield { type: "error", message: `claude could not be started: ${spawnError}` };
       else if (code !== 0 && !failed && !signal.aborted) yield { type: "error", message: `claude exited with code ${code}${stderr ? `: ${stderr.trim().split("\n").pop()}` : ""}` };
