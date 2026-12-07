@@ -36,7 +36,7 @@ export interface CloudSignIn {
    * Registration, step 1: sends the instance's public key; returns where the owner approves (on the cloud, after Google) and a
    * `finish` that proves the key by signing the challenge and stores the instance id once the owner has approved.
    */
-  register(): Promise<{ ok: true; approveUrl: string; finish(): Promise<"registered" | "waiting" | "refused" | "cloud_unreachable"> } | { ok: false; reason: "cloud_unreachable" | "refused" }>;
+  register(name?: string): Promise<{ ok: true; approveUrl: string; finish(): Promise<"registered" | "waiting" | "refused" | "cloud_unreachable"> } | { ok: false; reason: "cloud_unreachable" | "refused" }>;
   /** C1: claims a name; the owner approves it on the cloud's /approve. */
   claimName(name: string): Promise<{ ok: true; requestId: string; approveUrl: string } | { ok: false; code: NameClaimRefusal }>;
   /** C1: how the claim went. `changed`: the instance had another name, so every session ends. */
@@ -144,7 +144,7 @@ export function createCloudSignIn(o: {
       pending = refresh().finally(() => { pending = undefined; });
       return pending;
     },
-    async register() {
+    async register(name) {
       const post = async (path: string, body: unknown): Promise<{ status: number; json?: Record<string, unknown> }> => {
         const r = await doFetch(`${base}${path}`, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(15_000), headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
         if (r.status !== 200) { await r.body?.cancel().catch(() => undefined); return { status: r.status }; }
@@ -153,7 +153,7 @@ export function createCloudSignIn(o: {
         return { status: 200, ...(typeof json === "object" && json !== null && !Array.isArray(json) ? { json: json as Record<string, unknown> } : {}) };
       };
       let start;
-      try { start = await post("/api/v1/instances", { public_key: o.instancePublic.toString("base64url") }); } catch { return { ok: false, reason: "cloud_unreachable" }; }
+      try { start = await post("/api/v1/instances", { public_key: o.instancePublic.toString("base64url"), ...(name ? { name } : {}) }); } catch { return { ok: false, reason: "cloud_unreachable" }; }
       if (start.status >= 500) return { ok: false, reason: "cloud_unreachable" };
       const requestId = start.json?.["request_id"], challenge = start.json?.["challenge"], approve = start.json?.["approve_url"];
       // The approval page must be the cloud's own: the owner signs in with Google there.

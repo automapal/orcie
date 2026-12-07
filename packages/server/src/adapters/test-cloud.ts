@@ -62,7 +62,7 @@ export function createInProcessCloud(nowS: () => number) {
   const names = new Map<string, { name: string; revoked: boolean }>(); // by instance id
   const nameRequests = new Map<string, { instanceId: string; name: string }>();
   const nonces = new Set<string>();
-  const state = { holdNames: false, failDelete: false, oldCloud: false };
+  const state: { holdNames: boolean; failDelete: boolean; oldCloud: boolean; lastRegister?: Record<string, unknown> } = { holdNames: false, failDelete: false, oldCloud: false };
   const base = "https://cloud.test.invalid";
   let list: string | undefined; // signed once: the same list again is accepted, a re-signed one of the same version is not
   const fetchFn = (async (url: string | URL, init?: RequestInit) => {
@@ -79,7 +79,7 @@ export function createInProcessCloud(nowS: () => number) {
     }
     // Registration: the owner's approval is taken as given; the key proof is checked as the cloud does.
     if (u.pathname === "/api/v1/instances" && init?.method === "POST") {
-      let pk: unknown; try { pk = (JSON.parse(String(init.body)) as { public_key?: unknown }).public_key; } catch { pk = undefined; }
+      let pk: unknown; try { const b = JSON.parse(String(init.body)) as { public_key?: unknown }; pk = b.public_key; state.lastRegister = b as Record<string, unknown>; } catch { pk = undefined; }
       if (typeof pk !== "string") return new Response("", { status: 400 });
       const id = randomBytes(9).toString("base64url"), challenge = randomBytes(32).toString("base64url");
       requests.set(id, { pk, challenge });
@@ -167,6 +167,10 @@ export function createInProcessCloud(nowS: () => number) {
         return undefined;
       },
       revoke(name: string) { for (const v of names.values()) if (v.name === name) v.revoked = true; },
+      /** Another instance already holds `name`, so a claim for it is refused as taken. */
+      take(name: string) { names.set("inst_other", { name, revoked: false }); },
+      /** The body of the last register request (what the instance sent the cloud). */
+      lastRegister(): Record<string, unknown> | undefined { return state.lastRegister; },
     },
     authorize(p: Parameters<TestCloud["assertion"]>[0]): string {
       const code = randomBytes(18).toString("base64url");
