@@ -10,7 +10,7 @@ const TIMEOUT_MS = 90_000;
 
 export type GuestCallResult =
   | { readonly ok: true; readonly text: string; readonly stopReason: string }
-  | { readonly ok: false; readonly status: number; readonly reason: string };
+  | { readonly ok: false; readonly status: number; readonly reason: string; /** The provider's error.type and Retry-After / request-id headers, as returned (never the credential). */ readonly errorType?: string; readonly retryAfter?: string; readonly requestId?: string };
 export type GuestCall = (input: { agentId: string; model: string; system: string; text: string; signal?: AbortSignal }) => Promise<GuestCallResult>;
 
 export interface GuestCallDeps {
@@ -48,7 +48,11 @@ export function createGuestCall(d: GuestCallDeps): GuestCall {
       const raw2 = await up.text();
       if (raw2.length > RESPONSE_MAX) return fail(502, "the answer was too large");
       let j: any; try { j = JSON.parse(raw2); } catch { return fail(502, "the provider's answer was not JSON"); }
-      if (!up.ok) return fail(up.status, String(j?.error?.message ?? "the provider refused the call").slice(0, 300));
+      if (!up.ok) {
+        const r = fail(up.status, String(j?.error?.message ?? "the provider refused the call").slice(0, 300)) as GuestCallResult & { ok: false };
+        const et = j?.error?.type, ra = up.headers.get("retry-after"), rid = up.headers.get("request-id");
+        return { ...r, ...(typeof et === "string" ? { errorType: et.slice(0, 60) } : {}), ...(ra ? { retryAfter: ra.slice(0, 40) } : {}), ...(rid ? { requestId: rid.slice(0, 80) } : {}) };
+      }
       const blocks: unknown[] = Array.isArray(j?.content) ? j.content : [];
       const out = blocks.flatMap((b) => (typeof b === "object" && b !== null && (b as any).type === "text" && typeof (b as any).text === "string" ? [(b as any).text as string] : [])).join("");
       d.audit?.(agentId, `guest call 200 stop=${String(j?.stop_reason)}`);
