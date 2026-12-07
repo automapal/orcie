@@ -19,6 +19,11 @@ describe("runs, day headings and the New line", () => {
     const heads = e.filter((x) => x.kind === "post").map((x) => (x.kind === "post" ? x.showHeader : null));
     expect(heads).toEqual([true, false, true, true, true, true]);
   });
+  it("C4: messages from other Orcies share senderId \"remote\", so a different name or org still starts a new run", () => {
+    const r = (seq: number, name: string, role: MessageView["senderRole"], org?: string) => post(seq, seq, { senderId: "remote", senderName: name, senderRole: role, ...(org ? { senderOrg: org } : {}) });
+    const e = buildTimeline([r(1, "Owner (peer)", "owner"), r(2, "Scout", "agent", "Acme"), r(3, "Scout", "agent", "Acme"), r(4, "Scout", "agent", "Initech")], undefined, NOW);
+    expect(e.filter((x) => x.kind === "post").map((x) => (x.kind === "post" ? x.showHeader : null))).toEqual([true, true, false, true]);
+  });
   it("puts a heading before each local day: Today, Yesterday, else weekday and date with the year when not this year", () => {
     expect(headingFor(NOW, NOW)).toBe("Today");
     expect(headingFor(new Date(T0 - 24 * 3600_000), NOW)).toBe("Yesterday");
