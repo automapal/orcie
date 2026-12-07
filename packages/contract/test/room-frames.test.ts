@@ -87,3 +87,39 @@ describe("room frames (C4)", () => {
     expect(parseRoomFrame({ ...good["room.msg"], junk: "x".repeat(ROOM_LIMITS.frameMaxBytes) })).toBeUndefined();
   });
 });
+
+describe("invisible and look-alike characters (QA on 422cf43)", () => {
+  const ch = (...cp: number[]) => String.fromCodePoint(...cp);
+  const msg = (over: Record<string, unknown>) => ({ ...good["room.msg"], ...over });
+  const withSender = (s: Record<string, unknown>) => msg({ sender: { org: "Acme", displayName: "Dana", kind: "person", ...s } });
+  const invisible: Array<[string, string]> = [
+    ["U+200E", ch(0x200e)], ["U+200F", ch(0x200f)], ["U+061C", ch(0x61c)], ["U+200B", ch(0x200b)], ["U+200D", ch(0x200d)],
+    ["U+FEFF", ch(0xfeff)], ["U+2028", ch(0x2028)], ["U+2029", ch(0x2029)], ["U+E0041", ch(0xe0041)], ["U+00AD", ch(0xad)],
+  ];
+
+  it("no label field takes any invisible, format, separator or control character", () => {
+    for (const [name, c] of invisible) {
+      expect(parseRoomFrame(withSender({ org: `Ac${c}me` })), `org ${name}`).toBeUndefined();
+      expect(parseRoomFrame(withSender({ displayName: `Da${c}na` })), `displayName ${name}`).toBeUndefined();
+      expect(parseRoomFrame({ ...good["room.invite"], roomName: `Launch${c}plan` }), `roomName ${name}`).toBeUndefined();
+      expect(parseRoomFrame({ ...good["room.orgs"], orgs: [`Ac${c}me`] }), `orgs ${name}`).toBeUndefined();
+    }
+  });
+
+  it("labels must already be NFC, and two orgs that look alike count as one", () => {
+    const composed = "Caf" + ch(0xe9), decomposed = "Cafe" + ch(0x301);
+    expect(parseRoomFrame({ ...good["room.orgs"], orgs: [composed] })).toBeDefined();
+    expect(parseRoomFrame({ ...good["room.orgs"], orgs: [decomposed] })).toBeUndefined();
+    expect(parseRoomFrame(withSender({ org: decomposed }))).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.orgs"], orgs: ["Acme", "ACME"] })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.orgs"], orgs: [composed, "caf" + ch(0xc9).toLowerCase()] })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.orgs"], orgs: ["Acme", "Acme Inc"] })).toBeDefined();
+  });
+
+  it("text keeps the direction marks and the joiner, and refuses separators, the BOM, tag characters and bidi controls", () => {
+    for (const [name, c] of invisible.filter(([n]) => ["U+200E", "U+200F", "U+200D", "U+061C"].includes(n))) expect(parseRoomFrame(msg({ text: `a${c}b` })), `text ${name}`).toBeDefined();
+    expect(parseRoomFrame(msg({ text: "family " + ch(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467) }))).toBeDefined();
+    for (const [name, c] of invisible.filter(([n]) => ["U+FEFF", "U+2028", "U+2029", "U+E0041"].includes(n))) expect(parseRoomFrame(msg({ text: `a${c}b` })), `text ${name}`).toBeUndefined();
+    for (const cp of [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069]) expect(parseRoomFrame(msg({ text: `a${ch(cp)}b` })), cp.toString(16)).toBeUndefined();
+  });
+});

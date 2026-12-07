@@ -41,16 +41,23 @@ export const ROOM_FRAME_TYPES: readonly RoomFrameType[] = ["room.invite", "room.
 export const isRoomFrameType = (t: unknown): t is RoomFrameType => typeof t === "string" && (ROOM_FRAME_TYPES as readonly string[]).includes(t);
 
 const ID = /^[A-Za-z0-9_-]+$/;
-// No control characters (newline and tab are allowed in message text only) and no bidi overrides in anything shown as a name.
-const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
-const BIDI = /[\u202a-\u202e\u2066-\u2069]/;
+// Names are what a person reads to decide who is talking, so they take no invisible or format characters at all: no control
+// characters, no \p{Cf} (zero-width, direction marks, bidi controls, BOM, tag characters), no line or paragraph separators, and
+// only NFC text, so two labels that look alike are the same string. Message text is freer: it keeps the direction marks and the
+// joiner that Hebrew, Arabic and emoji need, but takes no line or paragraph separator, BOM, tag character, or bidi embedding,
+// override or isolate.
+const NAME_BAD = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+const TEXT_CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
+const TEXT_BAD = /[\u2028\u2029\ufeff\u202a-\u202e\u2066-\u2069\u{e0000}-\u{e007f}]/u;
+/** What two labels are compared by: NFC, case-folded. */
+export const labelKey = (s: string): string => s.normalize("NFC").toLowerCase();
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const id = (v: unknown): v is string => typeof v === "string" && v.length >= 1 && v.length <= ROOM_LIMITS.idMax && ID.test(v);
-const label = (v: unknown, max: number): v is string => typeof v === "string" && v.trim() === v && v.length >= 1 && v.length <= max && !CONTROL.test(v) && !/[\n\t]/.test(v) && !BIDI.test(v);
-const text = (v: unknown): v is string => typeof v === "string" && v.length >= 1 && v.length <= ROOM_LIMITS.textMax && !CONTROL.test(v.replace(/[\n\t]/g, "")) && !BIDI.test(v);
+const label = (v: unknown, max: number): v is string => typeof v === "string" && v.trim() === v && v.length >= 1 && v.length <= max && v.normalize("NFC") === v && !NAME_BAD.test(v);
+const text = (v: unknown): v is string => typeof v === "string" && v.length >= 1 && v.length <= ROOM_LIMITS.textMax && !TEXT_CONTROL.test(v.replace(/[\n\t]/g, "")) && !TEXT_BAD.test(v);
 const nat = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 1;
-const orgs = (v: unknown): v is string[] => Array.isArray(v) && v.length <= ROOM_LIMITS.orgsMax && v.every((o) => label(o, ROOM_LIMITS.labelMax)) && new Set(v).size === v.length;
+const orgs = (v: unknown): v is string[] => Array.isArray(v) && v.length <= ROOM_LIMITS.orgsMax && v.every((o) => label(o, ROOM_LIMITS.labelMax)) && new Set(v.map(labelKey)).size === v.length;
 const exactly = (o: Record<string, unknown>, keys: readonly string[], optional: readonly string[] = []) =>
   Object.keys(o).every((k) => keys.includes(k) || optional.includes(k)) && keys.every((k) => k in o);
 
