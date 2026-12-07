@@ -34,3 +34,20 @@ test("the owner can open Edit access for a person on a phone, change it, and see
   await expect(row.getByTestId("person-saved")).toBeVisible();
   expect(saved).toMatchObject({ role: "member", canSend: true, rooms: [room!.id] });
 });
+
+test("the header subtitle is cut with an ellipsis on its own text, and the status line around it is not clipped", async ({ page }) => {
+  await signInAsOwner(page.request);
+  const list = (await (await page.request.get("/api/conversations")).json()) as { conversations: { id: string; kind: string }[] };
+  const room = list.conversations.find((c) => c.kind === "room");
+  test.skip(!room, "this server has no room");
+  await page.goto(`/c/${room!.id}`);
+  const status = page.locator(".chat-header .chat-status").first();
+  await expect(status).toBeVisible();
+  const line = status.locator(".subtitle-line");
+  await expect(line).toHaveCount(1);
+  const css = async (l: typeof status, prop: string) => l.evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), prop);
+  expect(await css(status, "overflow")).not.toBe("hidden");
+  expect(await css(status, "white-space")).not.toBe("nowrap");
+  expect(await css(line, "text-overflow")).toBe("ellipsis");
+  expect(await css(line, "overflow")).toBe("hidden");
+});

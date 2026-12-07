@@ -28,7 +28,8 @@ function EditAccess({ p, api, rooms, agents, onDone, onCancel, onError }: { p: P
     setSaving(true);
     try {
       const b = grants.body();
-      await api.setAccess(p.id, { role: b.role === "member" ? "member" : "viewer", canSend: b.canSend === true, rooms: b.rooms ?? [], agents: b.agents ?? [] });
+      // A member who can read but not post stays a member when the owner leaves them read only.
+      await api.setAccess(p.id, { role: b.role === "member" || p.role === "member" ? "member" : "viewer", canSend: b.canSend === true, rooms: b.rooms ?? [], agents: b.agents ?? [] });
       onDone();
     } catch (e) { onError(e); } finally { setSaving(false); }
   }

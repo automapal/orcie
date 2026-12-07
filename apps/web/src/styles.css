@@ -136,7 +136,7 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .chat-heading { min-width: 0; flex: 1; }
 .chat-header .chat-title { border: 0; padding: 0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-status { margin: 2px 0 0; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; min-height: 16px; }
-.chat-status { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.chat-status .subtitle-line { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .chat-status .agent-resources { margin-left: 0; white-space: nowrap; }
 .back { display: none; border: 0; background: none; color: inherit; font-size: 26px; line-height: 1; padding: 0 6px 0 0; cursor: pointer; }
 

@@ -5,7 +5,7 @@ import { PeoplePage } from "../src/PeoplePage";
 import type { PersonView } from "../src/contract";
 
 const person = (id: string, over: Partial<PersonView> = {}): PersonView => ({ id, displayName: id, email: `${id}@example.com`, state: "approved", role: "member", createdAt: "2026-12-04T10:00:00Z", googleLinked: true, ...over } as PersonView);
-const rooms = [{ id: "r1", title: "#General", agentIds: ["a1", "a2"] }, { id: "r2", title: "#Design", agentIds: ["a3"] }];
+const rooms = [{ id: "r1", title: "#General", agentIds: ["a1", "a2"] }, { id: "r2", title: "#Design", agentIds: ["a3"] }, { id: "r3", title: "#Empty", agentIds: [] }];
 const agents = [{ id: "a1", name: "Ann" }, { id: "a2", name: "Bob" }, { id: "a3", name: "Cy" }];
 
 function mount(people: PersonView[], setAccess = vi.fn(async () => undefined)) {
@@ -32,7 +32,7 @@ describe("People: scope line and Edit access", () => {
     const { setAccess } = mount([person("mia", { canSend: false, grants: { rooms: ["r1"], agents: ["a1"] } })]);
     fireEvent.click(await screen.findByTestId("person-edit-access"));
     const boxes = screen.getAllByTestId("access-room") as HTMLInputElement[];
-    expect(boxes.map((b) => b.checked)).toEqual([true, false]);
+    expect(boxes.map((b) => b.checked)).toEqual([true, false, false]);
     expect(screen.getByTestId("access-role-viewer")).toBeChecked();
     fireEvent.click(screen.getByTestId("access-role-member"));
     fireEvent.click(screen.getAllByTestId("access-room")[1]!);
@@ -57,5 +57,21 @@ describe("People: scope line and Edit access", () => {
     fireEvent.click(screen.getByTestId("edit-access-save"));
     expect(await screen.findByTestId("people-error")).toBeInTheDocument();
     expect(screen.getByTestId("edit-access-form")).toBeInTheDocument();
+  });
+  it("a room with no agents gets no won't-answer line, and neither a row note", async () => {
+    mount([person("mia", { canSend: true, grants: { rooms: ["r3"], agents: [] } })]);
+    fireEvent.click(await screen.findByTestId("person-edit-access"));
+    expect(screen.queryByTestId("person-silent-room")).toBeNull();
+    expect(screen.queryByTestId("access-silent-room"), "already ticked").toBeNull();
+    fireEvent.click(screen.getAllByTestId("access-room")[2]!);
+    expect(screen.queryByTestId("access-silent-room")).toBeNull();
+    fireEvent.click(screen.getAllByTestId("access-room")[2]!);
+    expect(screen.queryByTestId("access-silent-room")).toBeNull();
+  });
+  it("leaving a member who cannot post read only keeps them a member", async () => {
+    const { setAccess } = mount([person("mia", { role: "member", canSend: false, grants: { rooms: ["r1"], agents: ["a1"] } })]);
+    fireEvent.click(await screen.findByTestId("person-edit-access"));
+    fireEvent.click(screen.getByTestId("edit-access-save"));
+    await waitFor(() => expect(setAccess).toHaveBeenCalledWith("mia", { role: "member", canSend: false, rooms: ["r1"], agents: ["a1"] }));
   });
 });

@@ -31,7 +31,7 @@ export function GrantsPicker({ name, rooms, agents, state, onChange }: {
     onChange({ ...state, rooms: toggle(state.rooms, c.id), agents: on ? new Set([...state.agents, ...(c.agentIds ?? [])]) : state.agents });
   };
   // A ticked room whose agents are all unticked wakes nobody for them: say so.
-  const silent = rooms.filter((c) => state.rooms.has(c.id) && (c.agentIds ?? []).every((a) => !state.agents.has(a)));
+  const silent = rooms.filter((c) => state.rooms.has(c.id) && (c.agentIds ?? []).length > 0 && (c.agentIds ?? []).every((a) => !state.agents.has(a)));
   return (
     <>
       <fieldset>
