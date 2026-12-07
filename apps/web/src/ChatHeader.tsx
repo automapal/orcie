@@ -10,10 +10,12 @@ import type { AgentStatus, ConversationView } from "./contract";
 export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string; readonly profile?: { readonly role: string }; readonly web?: boolean }
 
 // Conversation header (design §3): title, then a status line that says what the agents are doing.
-export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onEditMemberProfile, roomControls, agentMenu, onOpenSettings, browserButton, isOwner = false, providerOff, pairNames }: {
+export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onEditMemberProfile, roomControls, agentMenu, onOpenSettings, browserButton, isOwner = false, roster, providerOff, pairNames }: {
   conversation: ConversationView; agent?: HeaderAgent | undefined; working: boolean; workingNames?: readonly string[];
   /** Only the owner sees why a browser is off (it describes the host's set-up, and only the owner can act on it); members see the Browser tag. */
   isOwner?: boolean;
+  /** A member's view of a room: who is in it (by name only) and which agents answer them. The server filters; this only shows it. */
+  roster?: { people: readonly { name: string; you?: true }[]; agents: readonly { name: string; answersYou: boolean }[] };
   resources?: string | undefined; onBack?: () => void; onStop?: () => void; stopping?: boolean;
   members?: readonly { id?: string; name: string; status: AgentStatus | string; role?: string }[];
   /** Owner only: opens a room member's profile editor. */
@@ -41,15 +43,18 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   let line: string;
   let dot = uiStatus(agent?.status);
   let signedOut = false;
+  const rosterCount = roster ? roster.people.length + roster.agents.length : 0;
   const isPair = conversation.kind === "agent-pair";
   const pair = isPair ? (pairNames && pairNames.length >= 2 ? pairNames : conversation.title.split(" & ")) : [];
   let noDot = false;
   if (isRoom || !agent) {
     const n = members?.length ?? 0;
     line = working && workingNames.length > 0 ? `${workingNames.join(", ")} working` : working ? "Working…"
+      : isRoom && roster ? (roster.agents.some((a) => a.answersYou) ? `${rosterCount} ${rosterCount === 1 ? "member" : "members"}` : "No agent in this room for you")
       : isRoom ? (n === 0 ? (isOwner ? "No agents yet" : "No agent in this room for you") : `${n} ${n === 1 ? "member" : "members"}`)
       : isPair && pair.length >= 2 ? `Private chat between ${pair.slice(0, -1).join(", ")} and ${pair[pair.length - 1]}` : "";
     dot = working ? "working" : "idle";
+    // (a member's roster has no dot: they are told who answers them, not how each one is doing)
     // No dot for an empty room: green would say "all fine" when nobody is there to answer.
     if (isRoom && n === 0 && !working) noDot = true;
   } else if (dot === "browsing") {
@@ -91,7 +96,29 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
         </p>
         {!isRoom && browserNote ? <p className="chat-status browser-note" role="status" data-testid="browser-status-note">{browserNote}</p> : null}
       </div>
-      {isRoom && members && members.length > 0 ? (
+      {isRoom && roster && rosterCount > 0 ? (
+        <details className="members" data-testid="member-menu">
+          <summary className="member-stack" data-testid="member-stack" aria-label={`${rosterCount} members`}>
+            <span className="member-count">{rosterCount} {rosterCount === 1 ? "member" : "members"}</span>
+          </summary>
+          <ul className="member-list" data-testid="roster">
+            {roster.people.map((p, i) => (
+              <li key={`p${i}`} data-testid="roster-person">
+                <Avatar name={p.name} size="sm" />
+                <span className="member-name">{p.name}</span>
+                {p.you ? <span className="member-role">you</span> : null}
+              </li>
+            ))}
+            {roster.agents.map((a, i) => (
+              <li key={`a${i}`} data-testid="roster-agent" data-answers={a.answersYou ? "yes" : "no"}>
+                <Avatar name={a.name} size="sm" />
+                <span className="member-name">{a.name}</span>
+                <span className="member-role">{a.answersYou ? "agent" : "agent, doesn't answer you"}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : isRoom && !roster && members && members.length > 0 ? (
         <details className="members" data-testid="member-menu">
           <summary className="member-stack" data-testid="member-stack" title={members.map((m) => m.name).join(", ")} aria-label={`${members.length} members`}>
             {members.slice(0, 4).map((m, i) => <Avatar key={i} name={m.name} size="sm" status={uiStatus(m.status)} />)}
