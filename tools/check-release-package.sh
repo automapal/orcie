@@ -46,9 +46,12 @@ if [ -f "$main" ] && command -v node >/dev/null; then
   data=$(mktemp -d); port=$(node -e 's=require("net").createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
   # A HOME of its own, apart from the data folder: the server refuses a 2FA key file inside the data folder.
   mkdir -p "$data/userhome" "$data/data"
-  ( cd "$pkg" && env -i PATH="$PATH" HOME="$data/userhome" XDG_CONFIG_HOME="$data/userhome/.config" ORCIE_PORT="$port" ORCIE_HOST=127.0.0.1 ORCIE_DATA_DIR="$data/data" ORCIE_WORKSPACE=pkgcheck \
+  # exec: $! is then node itself, so the kill below stops the server (without it the subshell died and node lived on: 147
+  # orphaned servers from earlier releases).
+  ( cd "$pkg" && exec env -i PATH="$PATH" HOME="$data/userhome" XDG_CONFIG_HOME="$data/userhome/.config" ORCIE_PORT="$port" ORCIE_HOST=127.0.0.1 ORCIE_DATA_DIR="$data/data" ORCIE_WORKSPACE=pkgcheck \
       ORCIE_WEB_DIR="$pkg/apps/web/dist" ORCIE_HR=1 node --no-warnings packages/server/dist/main.js >"$data/log" 2>&1 ) &
   srv=$!
+  trap 'kill "$srv" "${tst:-}" 2>/dev/null' EXIT
   for _ in $(seq 1 50); do curl -fs "http://127.0.0.1:$port/api/health" >/dev/null 2>&1 && break; sleep 0.2; done
   if ! curl -fs "http://127.0.0.1:$port/api/health" >/dev/null 2>&1; then bad "the packaged server did not start: $(grep -m1 -E 'Error|refus' "$data/log" || tail -3 "$data/log")"
   else
@@ -63,6 +66,12 @@ if [ -f "$main" ] && command -v node >/dev/null; then
     done <<<"$routes"
   fi
   kill "$srv" 2>/dev/null; wait "$srv" 2>/dev/null
+  # Nothing this check started may outlive it: the port must stop answering.
+  for _ in $(seq 1 25); do curl -fs "http://127.0.0.1:$port/api/health" >/dev/null 2>&1 || break; sleep 0.2; done
+  if curl -fs "http://127.0.0.1:$port/api/health" >/dev/null 2>&1; then
+    bad "the packaged server outlived the check (still answering on port $port)"
+    for p in $(lsof -ti "tcp:$port" -sTCP:LISTEN 2>/dev/null); do kill "$p" 2>/dev/null; done
+  fi
   # A release refuses to start with any ORCIE_TEST_* set, however it is started.
   ( cd "$pkg" && exec env -i PATH="$PATH" HOME="$data/userhome" ORCIE_PORT="$port" ORCIE_HOST=127.0.0.1 ORCIE_DATA_DIR="$data/data" ORCIE_TEST_LOGIN=1 \
       node --no-warnings packages/server/dist/main.js >"$data/test-log" 2>&1 ) &
@@ -70,6 +79,7 @@ if [ -f "$main" ] && command -v node >/dev/null; then
   for _ in $(seq 1 50); do kill -0 "$tst" 2>/dev/null || break; sleep 0.2; done
   if kill -0 "$tst" 2>/dev/null; then bad "the packaged server started with ORCIE_TEST_LOGIN=1"; kill "$tst" 2>/dev/null; fi
   wait "$tst" 2>/dev/null
+  trap - EXIT
   grep -q "ORCIE_TEST_LOGIN is a test-only setting" "$data/test-log" || bad "the packaged server did not name ORCIE_TEST_LOGIN when refusing: $(head -c 300 "$data/test-log")"
   rm -rf "$data"
 fi
