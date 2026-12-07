@@ -162,7 +162,10 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 
 .post { position: relative; display: grid; grid-template-columns: 44px 1fr; gap: 0 10px; padding: 2px 20px; overflow-wrap: anywhere; }
 .post-lead { margin-top: 8px; padding-top: 4px; }
-.post:hover, .post:focus-within, .post-actions-open { background: color-mix(in srgb, var(--fg) 4%, transparent); }
+.post-actions-open { background: color-mix(in srgb, var(--fg) 4%, transparent); }
+/* Hover and focus show a message's actions only where there is a real pointer. On a phone a tap leaves :hover stuck on
+   whatever lands under the finger (the first message after opening a room), so there they open on a long-press only. */
+@media (hover: hover) { .post:hover, .post:focus-within { background: color-mix(in srgb, var(--fg) 4%, transparent); } }
 .post-focused { background: color-mix(in srgb, #f2c744 22%, transparent); }
 .post-gutter { display: flex; justify-content: center; }
 .post-hover-time { visibility: hidden; font-size: 11px; color: var(--muted); line-height: 22px; }
@@ -204,7 +207,8 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .post-thread-link { margin-top: 2px; padding: 2px 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 .post-thread-when { font-weight: 400; color: var(--muted); }
 .post-tools { position: absolute; top: -10px; right: 20px; display: flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); box-shadow: 0 2px 8px rgba(0,0,0,.12); opacity: 0; pointer-events: none; }
-.post:hover .post-tools, .post:focus-within .post-tools, .post-actions-open .post-tools { opacity: 1; pointer-events: auto; }
+.post-actions-open .post-tools, .post-tools:focus-within { opacity: 1; pointer-events: auto; }
+@media (hover: hover) { .post:hover .post-tools, .post:focus-within .post-tools { opacity: 1; pointer-events: auto; } }
 .post-tools button { padding: 4px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
 .post-tools button:hover, .post-tools button:focus-visible { background: color-mix(in srgb, var(--fg) 8%, transparent); }
 .post-outgoing { opacity: .75; }

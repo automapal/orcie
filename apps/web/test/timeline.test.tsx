@@ -101,6 +101,26 @@ describe("MessagePane scrolling", () => {
     expect(writeText).toHaveBeenNthCalledWith(2, `${window.location.origin}/c/c1/m/7`);
     expect(screen.getByTestId("open-thread")).toHaveTextContent("Reply in thread");
   });
+  it("a long-press opens a message's actions; a scroll or a touch elsewhere closes them", () => {
+    vi.useFakeTimers();
+    try {
+      render(<MessagePane conversationId="c1" messages={[post(1, 0), post(2, 1)]} isOwner />);
+      const [a, b] = screen.getAllByTestId("message");
+      fireEvent.touchStart(a!); fireEvent.touchEnd(a!);
+      act(() => { vi.advanceTimersByTime(2000); });
+      expect(a).not.toHaveClass("post-actions-open"); // a plain tap opens nothing
+      fireEvent.touchStart(a!); act(() => { vi.advanceTimersByTime(2000); }); fireEvent.touchEnd(a!);
+      expect(a).toHaveClass("post-actions-open");
+      fireEvent.scroll(screen.getByTestId("message-list"));
+      expect(a).not.toHaveClass("post-actions-open");
+      fireEvent.touchStart(a!); act(() => { vi.advanceTimersByTime(2000); }); fireEvent.touchEnd(a!);
+      expect(a).toHaveClass("post-actions-open");
+      fireEvent.touchStart(a!.querySelector(".post-tools")!); // touching its own actions keeps them open
+      expect(a).toHaveClass("post-actions-open");
+      fireEvent.touchStart(b!);
+      expect(a).not.toHaveClass("post-actions-open");
+    } finally { vi.useRealTimers(); }
+  });
 });
 
 describe("MessageBox", () => {

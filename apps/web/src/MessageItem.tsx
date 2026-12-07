@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Avatar, hueOf } from "./Avatar";
 import { MessageText } from "./MessageText";
 import { systemText } from "./notices";
@@ -56,10 +56,21 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
   }
   const startPress = () => { press.current = setTimeout(() => setTouchOpen(true), LONG_PRESS_MS); };
   const endPress = () => { if (press.current) clearTimeout(press.current); };
+  const row = useRef<HTMLLIElement>(null);
+  // A long-pressed message's actions close when the list scrolls or the user touches anywhere else.
+  useEffect(() => {
+    if (!touchOpen) return;
+    const close = () => setTouchOpen(false);
+    const outside = (e: Event) => { if (!(e.target instanceof Node && row.current?.contains(e.target))) close(); };
+    window.addEventListener("scroll", close, true);
+    document.addEventListener("touchstart", outside, true);
+    return () => { window.removeEventListener("scroll", close, true); document.removeEventListener("touchstart", outside, true); };
+  }, [touchOpen]);
+  useEffect(() => () => { if (press.current) clearTimeout(press.current); }, []);
 
   const classes = ["post", showHeader ? "post-lead" : "post-follow", `from-${m.senderRole}`, focused ? "post-focused" : "", touchOpen ? "post-actions-open" : ""].filter(Boolean).join(" ");
   return (
-    <li className={classes} data-testid="message" data-seq={m.seq} tabIndex={-1} {...(focused ? { "data-highlighted": "true" } : {})}
+    <li ref={row} className={classes} data-testid="message" data-seq={m.seq} tabIndex={-1} {...(focused ? { "data-highlighted": "true" } : {})}
       onTouchStart={startPress} onTouchEnd={endPress} onTouchMove={endPress} onBlur={() => setTouchOpen(false)}>
       <div className="post-gutter">
         {showHeader && !system ? <Avatar name={m.senderName} /> : <time className="post-hover-time" dateTime={m.createdAt}>{system ? "" : time}</time>}
