@@ -179,4 +179,25 @@ describe("members sign in with Google alone (D83)", () => {
       expect([r.method, r.pattern, res.status]).toEqual([r.method, r.pattern, 404]);
     }
   });
+
+  it("on this computer too a member gets 404 on every two-step route, and the owner's store is untouched", async () => {
+    const w = await world();
+    // The owner enrols here, then a member (signed in locally) tries every route.
+    const enr = await (await local(w.owner, "POST", "/api/2fa/enroll", {})).json() as any;
+    const key = base32Decode(enr.secret);
+    const step = Math.floor(Date.now() / 30_000);
+    const conf = await local(w.owner, "POST", "/api/2fa/confirm", { code: codeAt(key, step) });
+    expect(conf.status).toBe(200);
+    const ownerNow = { cookie: (conf.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0] || w.owner.cookie, csrf: w.owner.csrf };
+    const miaCookie = await w.g.signInLocal("sub-mia", "mia@example.com");
+    const miaCsrf = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie: miaCookie } })).json()) as any).csrfToken as string;
+    const mia = { cookie: miaCookie, csrf: miaCsrf };
+    const before = await (await local(ownerNow, "GET", "/api/2fa")).json() as any;
+    for (const [m, p, b] of [["GET", "/api/2fa"], ["POST", "/api/2fa/enroll", {}], ["POST", "/api/2fa/confirm", { code: "000000" }], ["POST", "/api/2fa/verify", { code: "000000" }]] as const) {
+      expect([m, p, (await local(mia, m, p, b)).status]).toEqual([m, p, 404]);
+    }
+    expect(await (await local(ownerNow, "GET", "/api/2fa")).json()).toEqual(before);
+    const me = await (await fetch(`${srv!.url}/api/session`, { headers: { cookie: ownerNow.cookie } })).json() as any;
+    expect(me.secondFactorEnrolled).toBe(true);
+  });
 });

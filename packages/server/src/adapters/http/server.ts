@@ -1284,6 +1284,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const id = hit.params["id"];
       if (id !== undefined && !isValidId(id)) return notFound(res);
 
+      // D83: the two-step handlers act on the owner's store only. Besides the member gate above, they refuse anyone else themselves.
+      if (hit.policy.pattern.startsWith("/api/2fa") && session && session.person.role !== "owner") { req.resume(); return notFound(res); }
+
       switch (key) {
         case "GET /api/health": return send(res, 200, { ok: true });
         case "GET /api/status":
