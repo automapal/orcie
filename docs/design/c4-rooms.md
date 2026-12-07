@@ -102,7 +102,7 @@ All frames travel inside the pinned TLS 1.3 peer session (C2/D80) and carry the 
 19. A `room.post` appears on the host as a person of that org, makes the turns it starts tainted, and doesn't wake a listen-only host agent.
 
 ## 10. Work split
-- **Server (host and guest):** orcie-backend-dev, on the same peer-link code, about 14 working days after the wiring commit (Dec 12), behind the D88 server commit and taint-on-read: done in the first week of January. Order: frames and receiver, host delivery and guest turns over today's pairing, then `room.agents`, then the identifier invite once the name statement is on main. C4 no longer depends on C3.
-- **Cloud name statement and the instance check:** automapal-backend-dev, to QA by Dec 16. The statement uses its own `SIGN_*` prefix so it can't be replayed as any other signed value.
+- **Server (host and guest):** orcie-backend-dev, on the same peer-link code, about 14 working days after the wiring commit (Dec 12), behind the D88 server commit and taint-on-read: done in the first week of January. Order: frames and receiver, host delivery and guest turns over today's pairing, then `room.agents`, then the identifier invite once the name statement is on main (to QA Dec 16, on main about Dec 17–18 after QA and the cloud deploy). C4 no longer depends on C3.
+- **Cloud name statement and the instance check:** automapal-backend-dev, to QA by Dec 16; on main after QA and the commander's cloud deploy. The statement uses its own `SIGN_*` prefix so it can't be replayed as any other signed value.
 - **Web:** automapal-frontend-dev (Orcie invite and apply, the "who will see" text, org labels and offline marks, the Needs-you items, the guest copy with posting and the agent picker).
 - **QA:** reviews the design, then the frames and the taint before the routing.
