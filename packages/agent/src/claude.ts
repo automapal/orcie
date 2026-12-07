@@ -304,12 +304,13 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
     const emptyDir = input.restricted === true ? mkdtempSync(join(tmpdir(), "orcie-restricted-")) : undefined;
     const spawnArgs = [...claudeArgs(input), ...(opts.extraArgs ?? [])];
     const child = spawn(opts.bin ?? "claude", spawnArgs, { cwd: emptyDir ?? opts.cwd, env: claudeEnv(opts.env ?? process.env, input.hook, input.modelAccess), stdio: ["pipe", "pipe", "pipe"] });
-    if (input.restricted === true) yield { type: "argv", sha256: argvDigest(spawnArgs) };
     if (child.pid !== undefined) input.hook?.onPid?.(child.pid);
     const kill = () => child.kill("SIGTERM");
     signal.addEventListener("abort", kill, { once: true });
     child.stdin.end(input.restricted === true ? input.prompt : input.prompt + imagesNote(input.images));
     if (emptyDir) child.on("close", () => { try { rmSync(emptyDir, { recursive: true, force: true }); } catch { /* best effort */ } });
+    // After the abort listener and the folder cleanup are in place: a consumer that aborts on this first line must still stop the CLI.
+    if (input.restricted === true) yield { type: "argv", sha256: argvDigest(spawnArgs) };
     let stderr = "";
     child.stderr.on("data", (d: Buffer) => { stderr = (stderr + d.toString()).slice(-2000); });
     // The program may not start at all (missing binary): that is an "error" event and no "close", so it ends the turn here
