@@ -128,3 +128,54 @@ describe("peer frame registry", () => {
     expect((await peersOf(b))[0].state).toBe("active");
   });
 });
+
+describe("peer frame registry: failures and order (QA on 40a9ff2)", () => {
+  it("a peer whose frames keep making a handler fail loses the connection, like one that sends unknown types", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    b.srv.peers.register("room.boom", () => { throw new Error("no"); });
+    const { aToB } = await pair(a, b);
+    for (let i = 0; i < 10; i++) a.srv.peers.sendFrame(aToB, "room.boom", { i });
+    await until(async () => (await peersOf(b))[0].connected === false);
+    expect((await b.audit("peer.handler_error")).length).toBeLessThanOrEqual(10);
+  });
+
+  it("frames from one peer are handled one at a time in arrival order, even when the first handler is slow", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    const log: string[] = [];
+    let running = 0, overlap = false;
+    b.srv.peers.register("room.slow", async (c) => {
+      running++; if (running > 1) overlap = true;
+      const n = Number(c.frame["n"]);
+      log.push(`start ${n}`);
+      await new Promise((r) => setTimeout(r, n === 1 ? 300 : 10));
+      log.push(`end ${n}`);
+      running--;
+    });
+    const { aToB } = await pair(a, b);
+    for (const n of [1, 2, 3]) a.srv.peers.sendFrame(aToB, "room.slow", { n });
+    await until(() => log.length === 6);
+    expect(log).toEqual(["start 1", "end 1", "start 2", "end 2", "start 3", "end 3"]);
+    expect(overlap).toBe(false);
+  });
+
+  it("a failing frame does not stop the ones behind it", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    const seen: number[] = [];
+    b.srv.peers.register("room.mixed", async (c) => { const n = Number(c.frame["n"]); if (n === 1) throw new Error("first fails"); seen.push(n); });
+    const { aToB } = await pair(a, b);
+    for (const n of [1, 2, 3]) a.srv.peers.sendFrame(aToB, "room.mixed", { n });
+    await until(() => seen.length === 2);
+    expect(seen).toEqual([2, 3]);
+  });
+
+  it("a flood of frames behind a stuck handler closes the connection instead of queueing without end", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    let release!: () => void;
+    b.srv.peers.register("room.stuck", () => new Promise<void>((r) => { release = r; }));
+    const { aToB } = await pair(a, b);
+    for (let i = 0; i < 80; i++) a.srv.peers.sendFrame(aToB, "room.stuck", { i });
+    await until(async () => (await b.audit("peer.refused")).some((d) => d.includes("waiting behind a slow handler")));
+    await until(async () => (await peersOf(b))[0].connected === false);
+    release?.();
+  });
+});

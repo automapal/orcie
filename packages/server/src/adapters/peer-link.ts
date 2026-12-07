@@ -37,7 +37,10 @@ export type PeerFrameHandler = (ctx: PeerFrameContext) => void | Promise<void>;
 const FRAME_TYPE = /^[a-z][a-z0-9_-]*(\.[a-z0-9_-]+)+$/;
 /** What is shown of a peer's text in the audit: control characters out, at most `n` characters. */
 const shown = (raw: unknown, n: number) => String(raw).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g, " ").slice(0, n);
-const MAX_UNKNOWN_FRAMES = 10;
+/** Frames of a connection that were refused (unknown type) or made their handler fail: at this many it is closed. */
+const MAX_BAD_FRAMES = 10;
+/** Frames queued behind a slow handler on one connection; past it the connection is closed. */
+const MAX_QUEUED_FRAMES = 64;
 export type PeerResult<T> = { ok: true; value: T } | { ok: false; status: number; code: string; error: string };
 
 const fail = (status: number, code: string, error: string) => ({ ok: false as const, status, code, error });
@@ -138,7 +141,8 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
   let gateOpenForTest = false;
   const relaySockets = new WeakSet<TLSSocket>(); // D80: sessions that run through the relay (either direction)
   const handlers = new Map<string, PeerFrameHandler>(); // C3, C4: the frame registry
-  const unknownFrames = new WeakMap<Conn, number>();
+  const badFrames = new WeakMap<Conn, number>();
+  const queues = new WeakMap<Conn, { tail: Promise<void>; pending: number }>();
   const addressAcks = new Map<Conn, () => void>(); // D80 point 4: sessions told a new address, waiting for their address_ok
 
   const fingerprint = async (p: PeerRow) => {
@@ -242,20 +246,29 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
     const type = (f as { t: string }).t;
     const handler = FRAME_TYPE.test(type) && type.length <= 40 ? handlers.get(type) : undefined;
     if (!handler || p.state !== "active") {
-      const n = (unknownFrames.get(c) ?? 0) + 1; unknownFrames.set(c, n);
+      const n = (badFrames.get(c) ?? 0) + 1; badFrames.set(c, n);
       audit("peer.refused", `pairing ${p.id}: ${handler ? "an application frame before the pairing is active" : `a frame of an unknown type "${shown(type, 40)}"`}`);
       send(c, { t: "rejected", of: FRAME_TYPE.test(type) && type.length <= 40 ? type : "invalid", reason: "unknown" });
-      if (n >= MAX_UNKNOWN_FRAMES) c.socket.destroy();
+      if (n >= MAX_BAD_FRAMES) c.socket.destroy();
       return;
     }
     const failed = (e: unknown) => {
       audit("peer.handler_error", `pairing ${p.id}: the handler for "${type}" failed: ${shown(e instanceof Error ? e.message : e, 200)}`);
       send(c, { t: "rejected", of: type, reason: "failed" });
+      // A peer that keeps making handlers fail is cut off like one that sends unknown types, so it can't fill the audit log.
+      const n = (badFrames.get(c) ?? 0) + 1; badFrames.set(c, n);
+      if (n >= MAX_BAD_FRAMES) c.socket.destroy();
     };
-    try {
-      const r = handler({ peerId: p.id, frame: f as unknown as Record<string, unknown> });
-      if (r && typeof (r as Promise<void>).then === "function") (r as Promise<void>).then(undefined, failed);
-    } catch (e) { failed(e); }
+    // One frame at a time per connection, in the order they arrived: the next handler starts when the previous one has settled.
+    let q = queues.get(c);
+    if (!q) { q = { tail: Promise.resolve(), pending: 0 }; queues.set(c, q); }
+    if (q.pending >= MAX_QUEUED_FRAMES) { audit("peer.refused", `pairing ${p.id}: too many frames waiting behind a slow handler`); c.socket.destroy(); return; }
+    q.pending++;
+    const queue = q;
+    queue.tail = queue.tail.then(async () => {
+      if (c.socket.destroyed || stopped) return;
+      try { await handler({ peerId: p.id, frame: f as unknown as Record<string, unknown> }); } catch (e) { failed(e); }
+    }).finally(() => { queue.pending--; });
   }
   function activate(id: string) {
     const p = d.store.peer(id);
