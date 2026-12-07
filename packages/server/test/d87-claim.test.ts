@@ -60,4 +60,26 @@ describe("D87 one message, one reply", () => {
       expect((w.store.messages(a.dmId, {}) ?? []).filter((m) => m.senderRole === "agent")).toHaveLength(2);
     } finally { other.close(); }
   });
+  it("a turn that failed claims nothing: the next turn handles the same message and posts exactly one reply", async () => {
+    const a = w.store.createAgent({ name: "Shopper", providerId: "fake", model: "m" });
+    w.fake.script([{ fail: "transient" }, "second try answers"]);
+    say(w, a.dmId, "please help"); await w.router.idle();
+    expect((w.store.messages(a.dmId, {}) ?? []).filter((m) => m.senderRole === "agent")).toHaveLength(0); // the failed turn posted no reply
+    say(w, a.dmId, "hello again"); await w.router.idle();
+    const replies = (w.store.messages(a.dmId, {}) ?? []).filter((m) => m.senderRole === "agent");
+    expect(replies).toHaveLength(1);
+    expect(replies[0]!.text).toContain("second try");
+    expect(w.audit.recent(20).filter((e) => e.kind === "turn.duplicate_dropped")).toHaveLength(0);
+    expect(w.fake.turns.at(-1)!.prompt).toContain("please help"); // the unanswered message was still unseen
+  });
+  it("a message in a thread and one in the main chat each get exactly one reply", async () => {
+    const a = w.store.createAgent({ name: "Shopper", providerId: "fake", model: "m" });
+    say(w, a.dmId, "main message"); await w.router.idle();
+    const root = (w.store.messages(a.dmId, {}) ?? []).find((m) => m.text === "main message")!.seq;
+    say(w, a.dmId, "thread message", "owner", root); await w.router.idle();
+    say(w, a.dmId, "another main message"); await w.router.idle();
+    const replies = (w.store.messages(a.dmId, {}) ?? []).filter((m) => m.senderRole === "agent");
+    expect(replies).toHaveLength(3);
+    expect(w.audit.recent(20).filter((e) => e.kind === "turn.duplicate_dropped")).toHaveLength(0);
+  });
 });
