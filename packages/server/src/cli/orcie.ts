@@ -10,7 +10,12 @@ import { Writable } from "node:stream";
 import { createClaudeProvider } from "../adapters/claude-provider.js";
 import { createDockerRuntime } from "../adapters/docker-runtime.js";
 import { openFileCredentials } from "../adapters/file-credentials.js";
-import { down, imagesCommand, logFile, namespaceFor, printStatus, providerCommand, publicCommand, setup, uninstall, up, validPort, type Deps } from "./ops.js";
+import { down, imagesCommand, logFile, namespaceFor, printStatus, providerCommand, publicCommand, reset, setup, uninstall, up, validPort, type Deps } from "./ops.js";
+import { createPrivateKey } from "node:crypto";
+import { openSqliteCloud } from "../adapters/sqlite-cloud.js";
+import { loadPeerIdentity } from "../adapters/peer-identity.js";
+import { createCloudSignIn, pinnedCloudRoot } from "../adapters/cloud-client.js";
+import { COLIMA_PROFILE, findCommand } from "./engine.js";
 import { defaultKeyPath } from "../adapters/server-key.js";
 import { vaultLeaks } from "./vault-leaks.js";
 import { doctor, logs, recreate, restart } from "./fleet.js";
@@ -75,7 +80,7 @@ function buildIdOf(dir: string): string | undefined {
 
 const deps: Deps = {
   buildId: buildIdOf(root),
-  root, prebuilt: existsSync(join(root, "RELEASE")), dataDir, workspaceId, credentials, runtime,
+  root, prebuilt: existsSync(join(root, "RELEASE")), testBuild: existsSync(join(root, "TEST-BUILD")), dataDir, workspaceId, credentials, runtime,
   log: (l) => console.log(l),
   interactive: process.stdin.isTTY === true && process.stdout.isTTY === true,
   ask: async (q, fallback) => { const rl = createInterface({ input: process.stdin, output: process.stdout }); try { return (await rl.question(`${q} [${fallback}]: `)).trim() || fallback; } finally { rl.close(); } },
@@ -198,9 +203,43 @@ const run = async (): Promise<number> => {
     case "public": return publicCommand(deps, rest);
     case "images": return imagesCommand(deps, rest);
     // ORCIE_SERVER_KEY given: there is no key file of ours to offer.
+    case "reset": {
+      const binDirs = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin", dirname(process.execPath)];
+      return reset(deps, {
+        // The cloud release, signed with this Orcie's own key, as Disconnect does (C1). Only reads what is there: never makes a
+        // database or a key.
+        deregister: async () => {
+          if (!existsSync(join(dataDir, "orcie.db")) || !existsSync(join(dataDir, "peer-key.pem"))) return "none";
+          const store = openSqliteCloud(dataDir);
+          try {
+            const id = store.registration()?.instanceId ?? store.pendingDelete();
+            if (!id) return "none";
+            const me = loadPeerIdentity(dataDir);
+            const c = createCloudSignIn({ store, root: pinnedCloudRoot(), instanceKey: createPrivateKey(me.keyPem), instancePublic: me.publicKey,
+              nowS: () => Math.floor(Date.now() / 1000), nowMs: () => Date.now() });
+            const r = await c.deregister(id);
+            return r.result === "retry" ? { retry: r.reason } : r.result;
+          } finally { store.close(); }
+        },
+        autostartOff: async () => {
+          if (process.platform !== "darwin" || !existsSync(join(dataDir, "settings.json"))) return;
+          await autostart(deps, { platform: process.platform, home: homedir(), uid: userInfo().uid, launcher: launcherFrom(process.env, root),
+            path: [...new Set(binDirs)].join(":") }, ["off"]);
+        },
+        // Only the VM setup made (profile "orcie"); a default profile or Docker Desktop is never touched.
+        deleteVm: async () => {
+          const colima = deps.engineEnv ? findCommand(deps.engineEnv, "colima") : undefined;
+          if (!colima) return "none";
+          const l = await deps.run(colima, ["list", "--json"]);
+          if (!l.stdout.split("\n").some((x) => { try { return (JSON.parse(x) as { name?: unknown }).name === COLIMA_PROFILE; } catch { return false; } })) return "none";
+          return (await deps.run(colima, ["delete", COLIMA_PROFILE, "--force"])).code === 0 ? "deleted" : "failed";
+        },
+        ...(process.env["ORCIE_SERVER_KEY"] ? {} : { keyPath: defaultKeyPath() }),
+      }, { yes: flag("--yes"), offline: flag("--offline") });
+    }
     case "uninstall": return uninstall(deps, process.env["ORCIE_SERVER_KEY"] ? {} : { keyPath: defaultKeyPath() });
     default:
-      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | down | restart [--now] [--wait=SECONDS] | status | logs [-n N] [-f] | doctor | recreate <agent>|--all [--now] | public on <name> [--port=N]|off|status|link | autostart on|off|status | watch | provider list|signin claude [--paste]|signin openai [--browser]|remove claude|openai | images [list|prune] | uninstall");
+      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | down | restart [--now] [--wait=SECONDS] | status | logs [-n N] [-f] | doctor | recreate <agent>|--all [--now] | public on <name> [--port=N]|off|status|link | autostart on|off|status | watch | provider list|signin claude [--paste]|signin openai [--browser]|remove claude|openai | images [list|prune] | uninstall | reset [--offline]");
       return cmd === undefined || cmd === "help" ? 0 : 1;
   }
 };
