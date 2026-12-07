@@ -444,6 +444,8 @@ export interface JournalMessage {
   readonly senderName: string;
   readonly text: string;
   readonly createdAt: string;
+  /** `others()` only: the agent itself wrote this message (its own words rank higher in automatic recall). */
+  readonly mine?: boolean;
 }
 
 /** Long-term memory (spec 03.2). The journal is derived from the stored messages, never copied, so it cannot drift. */
@@ -503,6 +505,8 @@ export interface DeliveryStore {
   unhandledMember(agentId: string, conversationId: string): boolean;
   /** Messages after `after`, oldest first, at most `limit` (read_room for external agents). */
   messagesAfter(conversationId: string, after: number, limit: number): DeliveredMessage[];
+  /** D87: the newest `limit` messages of this conversation with a number below `beforeSeq` (oldest first, system notices left out), and how many older ones there are. */
+  recentBefore?(conversationId: string, beforeSeq: number, limit: number): { messages: DeliveredMessage[]; older: number };
 }
 
 export interface AuditEvent {

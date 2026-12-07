@@ -92,6 +92,12 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
       return (q("SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq FROM messages WHERE workspace_id=? AND conversation_id=? AND seq>? ORDER BY seq LIMIT ?")
         .all(workspaceId, c, Math.max(0, after), Math.max(1, limit)) as M[]).map(view);
     },
+    recentBefore(c, beforeSeq, limit) {
+      const rows = (q("SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq FROM messages WHERE workspace_id=? AND conversation_id=? AND seq<? AND sender_role != 'system' ORDER BY seq DESC LIMIT ?")
+        .all(workspaceId, c, beforeSeq, Math.max(1, limit)) as M[]).map(view).reverse();
+      const total = (q("SELECT COUNT(*) AS n FROM messages WHERE workspace_id=? AND conversation_id=? AND seq<? AND sender_role != 'system'").get(workspaceId, c, beforeSeq) as { n: number }).n;
+      return { messages: rows, older: Math.max(0, total - rows.length) };
+    },
     close: () => db.close(),
   };
 }

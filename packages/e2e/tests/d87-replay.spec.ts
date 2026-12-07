@@ -23,8 +23,6 @@ const control = (method: string, route: string, body?: unknown) => raw(method, r
 const turns = async (): Promise<Turn[]> => (JSON.parse((await control("GET", "/api/test/turns")).body) as { turns: Turn[] }).turns;
 const script = async (replies: unknown[]) => expect((await control("POST", "/api/test/script", { replies })).status).toBe(200);
 const letters = () => Array.from({ length: 8 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
-/** Until backend's D87 lands: on main a fresh session (after a tainted turn or a reset) gets only the newest message. Remove in the D87 PR. */
-const PENDING = "D87 (history for a fresh session) not on main yet";
 const LOST = /don'?t have the earlier|no earlier messages|can'?t see (the )?(earlier|previous)|don'?t have (any )?(context|history)|no (prior|previous) (context|messages)/i;
 
 let csrf = "";
@@ -84,7 +82,6 @@ async function sees(t: Turn, expected: string[], label: string, hidden: string[]
 }
 
 test("D87 replay: after a web (tainted) turn, try again / what did I just say / summary / thread follow-up all see the history, one reply each", async ({ request }) => {
-  test.fail(true, PENDING);
   const a = await shopper(request);
   const c = { h1: `KEYBOARD${letters()}`, h2: `BUDGET${letters()}`, h3: `DESK${letters()}`, web: `MONITOR${letters()}`, r1: `FOUNDIT${letters()}` };
   await script([`Noted ${c.h1}.`, `Noted ${c.h2}.`, `Noted ${c.h3}.`,
@@ -116,7 +113,6 @@ test("D87 replay: after a web (tainted) turn, try again / what did I just say / 
 });
 
 test("D87 replay: a reset session (profile edit) still sees the history, and answers once", async ({ request }) => {
-  test.fail(true, PENDING);
   const a = await shopper(request);
   const c = { h1: `SHOES${letters()}`, h2: `SIZE${letters()}`, h3: `COLOR${letters()}`, h4: `STORE${letters()}` };
   await script(["ok 1", "ok 2", "ok 3", "ok 4", "You said the store."]);
