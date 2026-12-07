@@ -837,6 +837,17 @@ describe("taint (D30, spec 04.5)", () => {
     expect(refused.length).toBeGreaterThan(0);
     expect(JSON.stringify(refused)).not.toContain("DM-ONLY-TEXT");
   });
+  it("D87: in a room others can read, recall finds only this room: neither the owner's DM nor a note; an owner-only room finds both", async () => {
+    const { ada, room } = world();
+    owner(ada.dmId, "DMTOKEN-zebra private plan"); await router.idle();
+    owner(room.id, "ROOMTOKEN-zebra shared plan"); await router.idle();
+    tools({ agentId: ada.id, conversationId: ada.dmId, tainted: false })("remember", { text: "NOTETOKEN-zebra secret note" });
+    const mk = (shared: boolean) => tools({ agentId: ada.id, conversationId: room.id, tainted: false, sharedRoom: () => shared });
+    const open = await mk(false)("recall", { query: "zebra" });
+    expect(open).toContain("DMTOKEN"); expect(open).toContain("NOTETOKEN"); expect(open).toContain("ROOMTOKEN");
+    const shared = await mk(true)("recall", { query: "zebra" });
+    expect(shared).not.toContain("DMTOKEN"); expect(shared).not.toContain("NOTETOKEN"); expect(shared).toContain("ROOMTOKEN");
+  });
   it("D87: whether the room is shared is read on every call, not once at the start of the turn", async () => {
     const { ada, room } = world();
     owner(ada.dmId, "DM-ONLY-TEXT-zebra"); await router.idle();

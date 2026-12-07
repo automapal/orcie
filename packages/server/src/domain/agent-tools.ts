@@ -102,7 +102,12 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
       }
       case "recall": {
         const a = obj(args, ["query", "limit"]);
-        const r = memory.recall(ctx.agentId, text(a["query"], "query", 200), count(a["limit"], 5, 20));
+        const want = count(a["limit"], 5, 20);
+        // D87: where someone besides the owner can read this conversation, recall finds only this conversation's messages: no notes
+        // and nothing from the agent's other conversations (the memory block follows the same rule). Read fresh on each call.
+        const shared = ctx.sharedRoom?.() === true;
+        const found = memory.recall(ctx.agentId, text(a["query"], "query", 200), shared ? 100 : want);
+        const r = shared ? { notes: [] as string[], messages: found.messages.filter((m) => m.conversationId === ctx.conversationId).slice(0, want) } : found;
         const out = [...r.notes.map((n) => `note: ${neutralize(flatten(n))}`), ...r.messages.map(line)];
         return out.length ? `${QUOTED_DATA_HEADER}\n${out.join("\n")}` : "nothing found";
       }
