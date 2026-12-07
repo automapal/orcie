@@ -1,0 +1,36 @@
+import { expect, test } from "@playwright/test";
+import { signInAsOwner } from "./helpers";
+
+// The owner's People page at phone size, with one approved member answered by the page's own route mock. The server side of
+// PUT /api/people/:id/access has its own tests; this checks the page: the scope line, a tappable Edit access, Save, and no sideways scroll.
+test.use({ viewport: { width: 390, height: 844 } });
+
+test("the owner can open Edit access for a person on a phone, change it, and see Saved", async ({ page }) => {
+  await signInAsOwner(page.request);
+  const list = (await (await page.request.get("/api/conversations")).json()) as { conversations: { id: string; kind: string; title: string }[] };
+  const room = list.conversations.find((c) => c.kind === "room");
+  test.skip(!room, "this server has no room");
+  let saved: unknown;
+  const mia = { id: "p-mia-0000000000000001", displayName: "Mia", email: "mia@example.com", state: "approved", role: "member", createdAt: "2026-12-04T10:00:00Z", googleLinked: true, canSend: false, grants: { rooms: [room!.id], agents: [] } };
+  await page.route("**/api/people", async (r) => {
+    if (r.request().method() !== "GET") return r.fallback();
+    const res = await r.fetch();
+    const body = await res.json() as { people: unknown[] };
+    await r.fulfill({ response: res, json: { people: [...body.people, mia] } });
+  });
+  await page.route(`**/api/people/${mia.id}/access`, async (r) => { saved = r.request().postDataJSON(); await r.fulfill({ json: { id: mia.id } }); });
+  await page.goto("/people");
+  const row = page.getByTestId("person-row").filter({ hasText: "Mia" });
+  await expect(row.getByTestId("person-scope")).toContainText(room!.title);
+  await expect(row.getByTestId("person-scope")).toContainText("read only");
+  const edit = row.getByTestId("person-edit-access");
+  expect((await edit.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await edit.click();
+  await row.getByTestId("access-role-member").check();
+  const save = row.getByTestId("edit-access-save");
+  expect((await save.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+  await save.click();
+  await expect(row.getByTestId("person-saved")).toBeVisible();
+  expect(saved).toMatchObject({ role: "member", canSend: true, rooms: [room!.id] });
+});

@@ -16,6 +16,9 @@ export type PersonView = Omit<Wire<PersonViewJson>, "state" | "role" | "lastSeen
   readonly deniedUntil?: string;
   /** Removed by D83 (members have no two-step); never sent. Kept only until the web drops its last reference. */
   readonly twoFactor?: boolean;
+  /** Owner-only list: for a non-owner, whether they may post, and the room and agent ids they were granted. Absent for the owner. */
+  readonly canSend?: boolean;
+  readonly grants?: { readonly rooms: readonly string[]; readonly agents: readonly string[] };
 };
 export interface PeopleListBody { readonly people: readonly PersonView[] }
 export type PersonPatch = Omit<Wire<PersonPatchJson>, "state"> & { readonly state: PersonPatchState };
