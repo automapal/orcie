@@ -25,6 +25,7 @@ Usage: ./orcie <command>
   autostart on | off | status                   start Orcie at login and keep it up (macOS); off leaves it running
   watch                                         the watchdog autostart runs: starts Orcie, restarts it after 3 failed checks
   signin                                        print a fresh one-time sign-in link
+  2fa setup-code                                print a one-time code (10 minutes) that lets the owner set up two-step sign-in from the public address
   2fa-reset                                     lost phone: remove the owner's 2FA and sign out everywhere
   provider list | signin claude [--paste] | signin openai [--browser] | remove claude|openai
   public on <name> [--port=N] | off | status | link   a public address through a tunnel (owner two-step required)
@@ -44,7 +45,7 @@ case "$cmd" in
     if [ -f RELEASE ]; then v=$(sed -n 1p RELEASE); c=$(sed -n 2p RELEASE); echo "orcie $v${c:+ (built from ${c:0:7})}"
     else echo "orcie dev ($(git rev-parse --short HEAD 2>/dev/null || echo unknown))"; fi
     exit 0 ;;
-  setup|up|down|restart|status|logs|doctor|recreate|autostart|watch|signin|2fa-reset|provider|public|images|uninstall|reset) ;;
+  setup|up|down|restart|status|logs|doctor|recreate|autostart|watch|signin|2fa-reset|2fa|provider|public|images|uninstall|reset) ;;
   *) echo "orcie: unknown command '$cmd'" >&2; usage >&2; exit 2 ;;
 esac
 
@@ -83,6 +84,12 @@ fi
 
 if [ "$cmd" = "signin" ]; then
   exec node --no-warnings packages/server/dist/cli/signin.js
+fi
+if [ "$cmd" = "2fa" ]; then
+  case "${2:-}" in
+    setup-code) exec node --no-warnings packages/server/dist/cli/twofa-setup-code.js ;;
+    *) echo "orcie 2fa: use 'orcie 2fa setup-code' (or 'orcie 2fa-reset')" >&2; exit 2 ;;
+  esac
 fi
 if [ "$cmd" = "2fa-reset" ]; then
   exec node --no-warnings packages/server/dist/cli/twofa-reset.js

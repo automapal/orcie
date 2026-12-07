@@ -1,7 +1,7 @@
 // Autostart at login and the watchdog (docs/GAPS.md, Setup rows; the old Orcie's scripts/watchdog.sh, which had to be started
 // by hand in tmux). `orcie watch` keeps this install's server up; `orcie autostart on` has macOS run it at login, and again if
 // it ever exits (launchd KeepAlive). Side effects go through `Deps` and `AutostartDeps`, so the flows are tested with fakes.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { down, namespaceFor, readSettings, stoppedMark, up, type Deps } from "./ops.js";
 
@@ -16,6 +16,10 @@ export interface AutostartDeps {
   readonly launcher: string;
   /** PATH for the LaunchAgent: launchd's own has neither Node nor Docker. */
   readonly path: string;
+  /** The user's login name (Linux: `loginctl enable-linger <user>`). */
+  readonly user?: string;
+  /** Whether a person can answer a sudo password prompt; without one, sudo runs with -n and fails at once (QA). */
+  readonly tty?: boolean;
 }
 
 /** One LaunchAgent per install (its Docker namespace), so a second stack on the machine gets its own. */
@@ -50,13 +54,92 @@ ${Object.entries(env).map(([k, v]) => `    <key>${k}</key><string>${xml(v)}</str
 `;
 }
 
-/** `orcie autostart on | off | status`. macOS only for now. */
+/** Linux (D86): a systemd user unit per install, never a system one. */
+export const unitNameFor = (d: Deps): string => `orcie-${readSettings(d)?.dockerNamespace ?? namespaceFor(d.dataDir)}.service`;
+const unitFileFor = (a: AutostartDeps, name: string) => join(a.home, ".config/systemd/user", name);
+/** A value systemd would read differently than written (quotes, escapes, specifiers, variables, white space, line breaks). */
+const unsafeForUnit = (v: string) => /["\\$%`\s]/.test(v);
+
+/** The user unit: `orcie watch` from boot (with linger) and again whenever it exits; only this install's settings are passed. */
+export function unit(d: Deps, a: AutostartDeps): string {
+  const env: Record<string, string> = { ORCIE_DATA_DIR: d.dataDir, ORCIE_WORKSPACE: d.workspaceId, PATH: a.path, HOME: a.home };
+  return `[Unit]
+Description=Orcie (${d.dataDir})
+After=network-online.target
+
+[Service]
+ExecStart="${a.launcher}" watch
+${Object.entries(env).map(([k, v]) => `Environment="${k}=${v}"`).join("\n")}
+Restart=always
+RestartSec=30
+UMask=0077
+StandardOutput=append:${watchLog(d)}
+StandardError=append:${watchLog(d)}
+
+[Install]
+WantedBy=default.target
+`;
+}
+
+async function autostartLinux(d: Deps, a: AutostartDeps, sub: string): Promise<number> {
+  const name = unitNameFor(d), file = unitFileFor(a, name);
+  const sc = (...args: string[]) => d.run("systemctl", ["--user", ...args]);
+  switch (sub) {
+    case "on": {
+      const bad = [d.dataDir, d.workspaceId, a.path, a.home, a.launcher, watchLog(d)].find(unsafeForUnit);
+      if (bad !== undefined) { d.log(`Not turning autostart on: a path has a character a systemd unit can't hold safely (${JSON.stringify(bad)}). Nothing changed.`); return 1; }
+      // Only this user can read the data (service token, keys, the vault): the folder 0700, the token 0600 (lead).
+      chmodSync(d.dataDir, 0o700);
+      if (existsSync(join(d.dataDir, "service-token"))) chmodSync(join(d.dataDir, "service-token"), 0o600);
+      mkdirSync(join(a.home, ".config/systemd/user"), { recursive: true });
+      writeFileSync(file, unit(d, a), { mode: 0o644 });
+      await sc("daemon-reload");
+      const r = await sc("enable", "--now", name);
+      if (r.code !== 0) { rmSync(file, { force: true }); await sc("daemon-reload"); d.log(`systemd refused the user service (${r.stderr.trim() || `systemctl exit ${r.code}`}). Nothing else changed.`); return 1; }
+      d.log(`Autostart is on: the watchdog runs as your user (${name}) and restarts Orcie if it stops answering. Its log: ${watchLog(d)}`);
+      // A user service starts at boot only for a lingering user; otherwise a headless box that reboots stays down until someone
+      // logs in (QA). Linger is asked for without sudo first; sudo only after saying so and printing the command.
+      const user = a.user ?? "";
+      const linger = user ? (await d.run("loginctl", ["show-user", user, "--property=Linger"])).stdout.trim() : "";
+      if (user && linger !== "Linger=yes") {
+        d.log(`So it also starts after a reboot with nobody logged in, ${user} needs "linger": loginctl enable-linger ${user}`);
+        let ok = (await d.run("loginctl", ["enable-linger", user])).code === 0;
+        if (!ok) {
+          d.log(`That needs an administrator. Running: sudo${a.tty ? "" : " -n"} loginctl enable-linger ${user}`);
+          ok = (await d.run("sudo", [...(a.tty ? [] : ["-n"]), "loginctl", "enable-linger", user])).code === 0;
+        }
+        d.log(ok ? "Linger is on: Orcie starts at boot." : `Linger is still off: Orcie starts when ${user} logs in. Run sudo loginctl enable-linger ${user} to start it at boot.`);
+      }
+      d.log("Turn it off with `orcie autostart off` (Orcie keeps running).");
+      return 0;
+    }
+    case "off": {
+      const had = existsSync(file);
+      if (had) await sc("disable", "--now", name);
+      rmSync(file, { force: true });
+      if (had) await sc("daemon-reload");
+      d.log(had ? "Autostart is off. Orcie keeps running until `orcie down`. (Linger, if on, is left as it was.)" : "Autostart was not on.");
+      return 0;
+    }
+    case "status": {
+      const on = existsSync(file), live = on && (await sc("is-active", "--quiet", name)).code === 0;
+      d.log(on ? `Autostart: on${live ? ", watchdog running" : ", watchdog not running (run `orcie autostart on`)"}.` : "Autostart: off. Run `orcie autostart on` to start Orcie at boot and keep it running.");
+      return 0;
+    }
+    default:
+      d.log("Usage: orcie autostart on | off | status");
+      return 1;
+  }
+}
+
+/** `orcie autostart on | off | status`: a LaunchAgent on macOS, a systemd user service on Linux. */
 export async function autostart(d: Deps, a: AutostartDeps, args: readonly string[]): Promise<number> {
   const sub = args[0] ?? "status";
-  if (a.platform !== "darwin") {
-    d.log("Autostart is macOS only for now. On Linux, a systemd user service that runs `orcie watch` does the same.");
-    return 1;
+  if (a.platform === "linux") {
+    if (!readSettings(d)) { d.log("Not set up yet. Run `orcie setup` first."); return 1; }
+    return autostartLinux(d, a, sub);
   }
+  if (a.platform !== "darwin") { d.log("Autostart works on macOS and Linux."); return 1; }
   if (!readSettings(d)) { d.log("Not set up yet. Run `orcie setup` first."); return 1; }
   const label = labelFor(d), file = plistFor(a, label), domain = `gui/${a.uid}`;
   const loaded = async () => (await d.run("launchctl", ["print", `${domain}/${label}`])).code === 0;
