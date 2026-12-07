@@ -476,7 +476,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         .map((a) => ({ id: a.id, name: a.name, role: a.profile?.role ?? "", status: workingHere.includes(a.id) && a.status !== "browsing" ? "working" : a.status }))
     : undefined;
   // A member's view of a room: the server says who is in it and which agents answer them. Absent from an older server and for the owner.
-  const sel = selected as { people?: readonly { name: string; you?: true }[]; agents?: readonly { name: string; answersYou: boolean }[] } | undefined;
+  const sel = selected as { people?: readonly { name: string; you?: true }[]; agents?: readonly { name: string; id?: string; mode?: "answers" | "listens" }[] } | undefined;
   const memberRoster = !isOwner && selected?.kind === "room" && (sel?.people || sel?.agents) ? { people: sel?.people ?? [], agents: sel?.agents ?? [] } : undefined;
   const hrDmId = allAgents.find((a) => agentRole(a) === "hr")?.dmId;
   const openAgent = selected?.kind === "owner-dm" ? agentsLive.find((a) => a.dmId === selected.id) : undefined;
@@ -912,7 +912,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {panel === "none" && location.kind === "reminders" && isOwner ? <RemindersPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} agentId={location.agentId}
           onPickAgent={(id) => { const loc = { kind: "reminders" as const, agentId: id }; window.history.replaceState({}, "", formatLocation(loc)); setLocation(loc); }} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {panel === "none" && tasksOpen && isOwner ? <TasksPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} onSignedOut={goSignedOut} onBack={goHome} /> : null}
-        {panel === "none" && needsOpen && isOwner && requestsOk ? <NeedsPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} changes={state.needs?.changes ?? 0} rooms={conversations.filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title, agentIds: ((c as { memberIds?: readonly string[] }).memberIds ?? []).filter((m) => allAgents.some((a) => a.id === m)) }))} accessChanges={state.access?.changes ?? 0} onAccessCount={setAccessCount}
+        {panel === "none" && needsOpen && isOwner && requestsOk ? <NeedsPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} changes={state.needs?.changes ?? 0} rooms={conversations.filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title }))} accessChanges={state.access?.changes ?? 0} onAccessCount={setAccessCount}
           onOpenConversation={openById} onSignedOut={goSignedOut} onBack={goHome} onCount={setNeedsCount} /> : null}
         {panel === "none" && needsOpen && isOwner && ready && !requestsOk ? <section className="admin needs-page" aria-label="Needs you">
           <h1 className="org-title"><button type="button" className="back" data-testid="back" onClick={goHome} aria-label="Back to conversations">‹</button>Needs you</h1>
@@ -924,7 +924,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             onOpenConversation={openById} onSignedOut={goSignedOut} />} /> : null}
         {panel === "none" && orgOpen ? <OrgChart agents={agentsLive} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined}
           menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }), kind: (a as { kind?: "container" | "external" }).kind, providerId: (a as { providerId?: string }).providerId }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar, (a as { kind?: string }).kind)} compact /> : undefined} /> : null}
-        {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} onBack={goHome} onOpenNeeds={openNeeds} rooms={conversations.filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title, agentIds: ((c as { memberIds?: readonly string[] }).memberIds ?? []).filter((m) => allAgents.some((a) => a.id === m)) }))} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} /> : null}
+        {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} onBack={goHome} onOpenNeeds={openNeeds} rooms={conversations.filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title }))} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} /> : null}
         {panel === "none" && page === "settings" && isOwner ? <SettingsPage api={api} vm={vmOk} version={version} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed}
           onNeedTwoFactor={claudeNeedsTwoFactor} onProvidersChanged={reloadClaude} claudeOpen={claudeOpen} onClaudeOpened={() => setClaudeOpen(false)} onOpenPasswords={openPasswords} /> : null}
         {panel === "none" && passwordsOpen && isOwner ? <PasswordsPage api={api} agentsUse={vaultOn} onSignedOut={goSignedOut} onBack={() => openPage("settings")} onNeedTwoFactor={vaultNeedsTwoFactor}
@@ -946,6 +946,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {(panel === "none" || panel === "hire") && selected ? (
           <>
             <ChatHeader conversation={selected} agent={openAgent} working={workingNow.length > 0} isOwner={isOwner} roster={memberRoster}
+              agentModes={isOwner && selected.kind === "room" ? Object.fromEntries((sel?.agents ?? []).filter((a) => a.id).map((a) => [a.id!, a.mode ?? "answers"])) : undefined}
+              onSetMode={isOwner && selected.kind === "room" ? async (agentId, mode) => { await api.setAgentMode(selected.id, agentId, mode); await refreshConversations(); } : undefined}
               pairNames={selected.kind === "agent-pair" ? (selected as { memberIds?: readonly string[] }).memberIds?.map((id) => allAgents.find((a) => a.id === id)?.name).filter((n): n is string => !!n) : undefined}
               providerOff={isOwner && openAgent && openAgent.kind !== "external" ? providerList.find((p) => p.id === (openAgent.providerId ?? "claude") && !p.signedIn)?.label : undefined}
               workingNames={workingNow.map((id) => agentsLive.find((a) => a.id === id)?.name ?? id)}
@@ -971,7 +973,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}
               newFromSeq={newFromSeq} onLoadOlder={() => loadOlder(selected.id)} onRetry={retryPending} onDiscard={discardPending}
               callsByReply={calls?.id === selected.id ? calls.byReply : undefined}
-              emptyText={selected.kind === "room" ? ((memberRoster ? !memberRoster.agents.some((a) => a.answersYou) : roomMembers && roomMembers.length === 0)
+              emptyText={selected.kind === "room" ? ((memberRoster ? !memberRoster.agents.some((a) => a.mode !== "listens") : roomMembers && roomMembers.length === 0)
                 ? (!isOwner ? `No agent in #${selected.title} for you yet.` : `No agents in #${selected.title} yet. Use + Add agents at the top to bring some in; then a message that names no agent goes to all of them, and @name asks just one.`)
                 : `This is the start of #${selected.title}. A message that names no agent goes to every agent here; start with @name to ask just one.`) : `This is the start of your direct message with ${openAgent?.name ?? selected.title}. Say hello to get started.`} />
             {panel === "hire" && planHidden && selected.id === hrDmId ? (

@@ -19,19 +19,12 @@ const toggle = (set: ReadonlySet<string>, id: string): ReadonlySet<string> => { 
 
 export function GrantsPicker({ name, rooms, agents, state, onChange }: {
   name: string;
-  /** `agentIds`: the agents in the room, ticked along with it (the owner can untick them). */
-  rooms: readonly { id: string; title: string; agentIds?: readonly string[] }[];
+  rooms: readonly { id: string; title: string }[];
   agents: readonly { id: string; name: string }[];
   state: GrantsState;
   onChange: (s: GrantsState) => void;
 }) {
   const nothing = state.rooms.size === 0 && state.agents.size === 0;
-  const tickRoom = (c: { id: string; agentIds?: readonly string[] }) => {
-    const on = !state.rooms.has(c.id);
-    onChange({ ...state, rooms: toggle(state.rooms, c.id), agents: on ? new Set([...state.agents, ...(c.agentIds ?? [])]) : state.agents });
-  };
-  // A ticked room whose agents are all unticked wakes nobody for them: say so.
-  const silent = rooms.filter((c) => state.rooms.has(c.id) && (c.agentIds ?? []).length > 0 && (c.agentIds ?? []).every((a) => !state.agents.has(a)));
   return (
     <>
       <fieldset>
@@ -42,16 +35,15 @@ export function GrantsPicker({ name, rooms, agents, state, onChange }: {
       <fieldset>
         <legend>Rooms they can see</legend>
         {rooms.length === 0 ? <p className="admin-sub">No rooms yet.</p> : rooms.map((c) => (
-          <label key={c.id}><input type="checkbox" data-testid="access-room" checked={state.rooms.has(c.id)} onChange={() => tickRoom(c)} /> {c.title}</label>
+          <label key={c.id}><input type="checkbox" data-testid="access-room" checked={state.rooms.has(c.id)} onChange={() => onChange({ ...state, rooms: toggle(state.rooms, c.id) })} /> {c.title}</label>
         ))}
       </fieldset>
       <fieldset>
-        <legend>Agents they can talk to</legend>
+        <legend>Agents they can DM</legend>
         {agents.length === 0 ? <p className="admin-sub">No agents yet.</p> : agents.map((a) => (
           <label key={a.id}><input type="checkbox" data-testid="access-agent" checked={state.agents.has(a.id)} onChange={() => onChange({ ...state, agents: toggle(state.agents, a.id) })} /> {a.name}</label>
         ))}
       </fieldset>
-      {silent.map((c) => <p key={c.id} className="req-meta" data-testid="access-silent-room">Agents in {c.title} won't answer them unless you tick them.</p>)}
       {nothing ? <p className="req-meta" data-testid="access-nothing">Nothing is ticked, so they can sign in but see nothing.</p> : null}
     </>
   );

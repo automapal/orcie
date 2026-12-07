@@ -767,6 +767,12 @@ export class Api {
     return normalizeConversation(await this.call<ConversationView>("PATCH", `/api/rooms/${Api.id(roomId)}`, body));
   }
 
+  /** Owner only (D88, 2FA and CSRF): how one agent behaves in one room. "listens" reads the room and never replies there. */
+  async setAgentMode(roomId: string, agentId: string, mode: "answers" | "listens"): Promise<void> {
+    if (mode !== "answers" && mode !== "listens") throw new Error("invalid agent mode");
+    await this.call<unknown>("PUT", `/api/conversations/${Api.id(roomId)}/agents/${Api.id(agentId)}/mode`, { mode });
+  }
+
   async addRoomMember(roomId: string, agentId: string): Promise<void> {
     return this.call("POST", `/api/rooms/${Api.id(roomId)}/members`, { agentId: Api.id(agentId) });
   }

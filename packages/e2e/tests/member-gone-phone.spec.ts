@@ -49,7 +49,7 @@ test("a member can find and open the room roster on a phone: a counted button of
     const res = await r.fetch();
     const body = await res.json() as { conversations: { id: string }[] };
     const conversations = body.conversations.map((c) => c.id === room!.id
-      ? { ...c, people: [{ name: "Owner" }, { name: "Mei Lin", you: true }], agents: [{ name: "Answerer", answersYou: true }, { name: "Quizzer", answersYou: false }] } : c);
+      ? { ...c, people: [{ name: "Owner" }, { name: "Mei Lin", you: true }], agents: [{ name: "Answerer", mode: "answers" }, { name: "Quizzer", mode: "listens" }] } : c);
     await r.fulfill({ response: res, json: { ...body, conversations } });
   });
   await page.goto(`/c/${room!.id}`);
@@ -63,6 +63,6 @@ test("a member can find and open the room roster on a phone: a counted button of
   await btn.click();
   await expect(page.getByTestId("roster")).toBeVisible();
   await expect(page.getByTestId("roster-person")).toHaveCount(2);
-  await expect(page.getByTestId("roster-agent").nth(1)).toContainText("doesn't answer you");
+  await expect(page.getByTestId("roster-agent").nth(1)).toContainText("listens only");
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
 });

@@ -1,6 +1,6 @@
 import { browserProblem } from "./browser-status";
 import type { AgentBrowserStatus } from "./contract";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Avatar, StatusDot } from "./Avatar";
 import { Icon } from "./Icons";
 import { externalPresence, uiStatus } from "./status";
@@ -11,20 +11,27 @@ export interface HeaderAgent { readonly name: string; readonly status: AgentStat
 
 // Conversation header (design §3): title, then a status line that says what the agents are doing.
 /** The one thing a member needs from the subtitle: who answers them. */
-function answerLine(agents: readonly { name: string; answersYou: boolean }[]): string {
-  const a = agents.filter((x) => x.answersYou).map((x) => x.name);
+export type AgentMode = "answers" | "listens";
+/** D88: an agent answers everyone in its room unless the owner set it to listen only. A missing mode means answers. */
+const answers = (x: { mode?: AgentMode }) => x.mode !== "listens";
+export const LISTENS_HINT = "Listens only: reads this room, never replies here";
+function answerLine(agents: readonly { name: string; mode?: AgentMode }[]): string {
+  const a = agents.filter(answers).map((x) => x.name);
   if (a.length === 0) return "No agent here answers you";
   if (a.length === 1) return `${a[0]} answers you`;
   if (a.length === 2) return `${a[0]} and ${a[1]} answer you`;
   return `${a.length} agents answer you`;
 }
 
-export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onEditMemberProfile, roomControls, agentMenu, onOpenSettings, browserButton, isOwner = false, roster, providerOff, pairNames }: {
+export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onEditMemberProfile, roomControls, agentMenu, onOpenSettings, browserButton, isOwner = false, roster, providerOff, pairNames, agentModes, onSetMode }: {
   conversation: ConversationView; agent?: HeaderAgent | undefined; working: boolean; workingNames?: readonly string[];
   /** Only the owner sees why a browser is off (it describes the host's set-up, and only the owner can act on it); members see the Browser tag. */
   isOwner?: boolean;
   /** A member's view of a room: who is in it (by name only) and which agents answer them. The server filters; this only shows it. */
-  roster?: { people: readonly { name: string; you?: true }[]; agents: readonly { name: string; answersYou: boolean }[] };
+  roster?: { people: readonly { name: string; you?: true }[]; agents: readonly { name: string; mode?: AgentMode }[] };
+  /** Owner only: each room agent's mode by id, and the switch. */
+  agentModes?: Readonly<Record<string, AgentMode>> | undefined;
+  onSetMode?: ((agentId: string, mode: AgentMode) => Promise<void>) | undefined;
   resources?: string | undefined; onBack?: () => void; onStop?: () => void; stopping?: boolean;
   members?: readonly { id?: string; name: string; status: AgentStatus | string; role?: string }[];
   /** Owner only: opens a room member's profile editor. */
@@ -45,6 +52,8 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   /** Owner only: the agent menu for a DM (U4): Restart and Lay off. */
   agentMenu?: ReactNode;
 }) {
+  const [modeBusy, setModeBusy] = useState<string | undefined>(undefined);
+  const [modeError, setModeError] = useState(false);
   const role = !isRoomKind(conversation) ? agent?.profile?.role ?? "" : "";
   const isRoom = conversation.kind === "room";
   const browserStatus = (agent as { browserStatus?: AgentBrowserStatus } | undefined)?.browserStatus;
@@ -121,10 +130,10 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
               </li>
             ))}
             {roster.agents.map((a, i) => (
-              <li key={`a${i}`} data-testid="roster-agent" data-answers={a.answersYou ? "yes" : "no"}>
+              <li key={`a${i}`} data-testid="roster-agent" data-mode={answers(a) ? "answers" : "listens"} title={answers(a) ? undefined : LISTENS_HINT}>
                 <Avatar name={a.name} size="sm" />
                 <span className="member-name">{a.name}</span>
-                <span className="member-role">{a.answersYou ? "agent" : "agent, doesn't answer you"}</span>
+                <span className="member-role">{answers(a) ? "agent" : "agent, listens only"}</span>
               </li>
             ))}
           </ul>
@@ -141,12 +150,22 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
                 <Avatar name={m.name} size="sm" status={uiStatus(m.status)} />
                 <span className="member-name">{m.name}</span>
                 {m.role ? <span className="member-role">{m.role}</span> : null}
+                {onSetMode && m.id ? (() => {
+                  const id = m.id!; const mode = agentModes?.[id] ?? "answers";
+                  return (<>
+                    {mode === "listens" ? <span className="member-role" data-testid="agent-mode" title={LISTENS_HINT}>listens only</span> : null}
+                    <button type="button" data-testid="agent-mode-toggle" disabled={modeBusy === id} title={mode === "listens" ? "It will answer in this room again" : LISTENS_HINT}
+                      onClick={() => { setModeBusy(id); setModeError(false); onSetMode(id, mode === "listens" ? "answers" : "listens").catch(() => setModeError(true)).finally(() => setModeBusy(undefined)); }}>
+                      {mode === "listens" ? "Let it answer" : "Listen only"}</button>
+                  </>);
+                })() : null}
                 {onEditMemberProfile && m.id ? (
                   <button type="button" data-testid="member-profile" onClick={(e) => { (e.currentTarget.closest("details") as HTMLDetailsElement | null)?.removeAttribute("open"); onEditMemberProfile(m.id!); }}>Profile</button>
                 ) : null}
               </li>
             ))}
           </ul>
+          {modeError ? <p className="error" role="alert" data-testid="agent-mode-error">That didn't save. Try again.</p> : null}
         </details>
       ) : null}
       {browserButton ?? null}
