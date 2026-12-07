@@ -179,3 +179,24 @@ describe("peer frame registry: failures and order (QA on 40a9ff2)", () => {
     release?.();
   });
 });
+
+describe("peer frame registry: a cut stops queued frames (QA on 1269833)", () => {
+  it("a frame waiting behind a slow handler never runs once the owner has cut the pairing", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    const ran: number[] = [];
+    let release!: () => void;
+    b.srv.peers.register("room.cutq", (c) => {
+      const n = Number(c.frame["n"]); ran.push(n);
+      if (n === 1) return new Promise<void>((r) => { release = r; });
+    });
+    const { aToB, bToA } = await pair(a, b);
+    a.srv.peers.sendFrame(aToB, "room.cutq", { n: 1 });
+    await until(() => ran.length === 1);
+    a.srv.peers.sendFrame(aToB, "room.cutq", { n: 2 });
+    await new Promise((r) => setTimeout(r, 100));
+    expect((await b.call("DELETE", `/api/peers/${bToA}`)).status).toBe(204);
+    release();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(ran).toEqual([1]);
+  });
+});
