@@ -141,4 +141,3 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
     </li>
   );
 }
-
