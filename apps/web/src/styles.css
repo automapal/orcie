@@ -1348,3 +1348,11 @@ select:disabled { opacity: .55; cursor: default; }
 @media (max-width: 700px) { .cloud-disconnect, .cloud-disconnect-confirm button { min-height: 44px; } }
 .cloud-disconnect-confirm .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .cloud-disconnect-confirm button.danger { background: var(--bad, #c0392b); border-color: var(--bad, #c0392b); color: #fff; }
+
+/* D78: the access-request picker. Each choice is a full-width row with a 44 px target on a phone. */
+.access-picker { display: grid; gap: 10px; margin: 8px 0; }
+.access-picker fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin: 0; display: grid; gap: 2px; }
+.access-picker legend { font-weight: 600; padding: 0 4px; }
+.access-picker label { display: flex; align-items: center; gap: 10px; min-height: 36px; }
+.access-picker input[type="checkbox"], .access-picker input[type="radio"] { width: 20px; height: 20px; flex: none; }
+@media (max-width: 700px) { .access-picker label { min-height: 44px; } .access-requests .req-options button { min-height: 44px; flex: 1 1 140px; } }

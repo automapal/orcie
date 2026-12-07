@@ -184,6 +184,15 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   }, [api, isOwner, ownerPages]);
   // U6: the Needs you bell. Read at load (owner); the `request` event keeps it current; the page reports what it read.
   const [needsCount, setNeedsCount] = useState(0);
+  // D78: people waiting to be let in. They count on the same bell. The Needs you page reads and reports the list.
+  const [accessCount, setAccessCount] = useState(0);
+  useEffect(() => { if (state.access) setAccessCount(state.access.waiting); }, [state.access]);
+  useEffect(() => {
+    if (!isOwner || !ownerPages) return;
+    let live = true;
+    Promise.resolve().then(() => api.accessRequests()).then((r) => { if (live) setAccessCount(r.requests.length); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [api, isOwner, ownerPages, state.needsResync]);
   useEffect(() => { if (state.needs) setNeedsCount(state.needs.openCount); }, [state.needs]);
   // X: an external agent's presence comes from `lastSeenAt`; refresh the agents every 30 s while one exists so it stays current.
   const hasExternal = allAgents.some((a) => a.kind === "external");
@@ -833,7 +842,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
     <MentionNames.Provider value={mentionAll}>
     <div className={`app${selected || page !== undefined || panel !== "none" || (homeOnPhone && location.kind === "home") || location.kind === "twofa" || passwordsOpen || orgOpen || auditOpen || remindersOpen || tasksOpen || needsOpen ? " has-selection" : ""}`}>
       <Sidebar agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={onSetUpTwoFactor} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} onNewAgent={hrDmId ? hire : undefined} onNewRoom={() => void showRoomForm()} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen}
-        onOpenNeeds={isOwner && ownerPages && requestsOk ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount}
+        onOpenNeeds={isOwner && ownerPages && requestsOk ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount + accessCount}
         onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
         onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
         pauseControl={isOwner && ownerPages ? <PauseButton paused={pause.paused} onPause={pauseAll} /> : undefined}
@@ -869,7 +878,7 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
         {panel === "none" && location.kind === "reminders" && isOwner ? <RemindersPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} agentId={location.agentId}
           onPickAgent={(id) => { const loc = { kind: "reminders" as const, agentId: id }; window.history.replaceState({}, "", formatLocation(loc)); setLocation(loc); }} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {panel === "none" && tasksOpen && isOwner ? <TasksPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} onSignedOut={goSignedOut} onBack={goHome} /> : null}
-        {panel === "none" && needsOpen && isOwner && requestsOk ? <NeedsPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} changes={state.needs?.changes ?? 0}
+        {panel === "none" && needsOpen && isOwner && requestsOk ? <NeedsPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} changes={state.needs?.changes ?? 0} rooms={conversations.filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title }))} accessChanges={state.access?.changes ?? 0} onAccessCount={setAccessCount}
           onOpenConversation={openById} onSignedOut={goSignedOut} onBack={goHome} onCount={setNeedsCount} /> : null}
         {panel === "none" && needsOpen && isOwner && ready && !requestsOk ? <section className="admin needs-page" aria-label="Needs you">
           <h1 className="org-title"><button type="button" className="back" data-testid="back" onClick={goHome} aria-label="Back to conversations">‹</button>Needs you</h1>

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Api } from "../src/api";
 import { PeoplePage } from "../src/PeoplePage";
@@ -245,5 +245,39 @@ describe("Root with member statuses (D78)", () => {
   it("a member body with no status waits even when personState says approved", async () => {
     render(<Root api={apiFor({ personState: "approved", secondFactorRequired: false, secondFactorPassed: true })} EventSourceImpl={ES as never} pollMs={0} />);
     expect(await screen.findByTestId("waiting-lead")).toBeInTheDocument();
+  });
+});
+
+describe("People page and member two-step (D78)", () => {
+  it("a turned-off person gets Turn back on, and approved members show their two-step state", async () => {
+    const setPersonState = vi.fn(async () => person("cy"));
+    const api = {
+      people: vi.fn(async () => [person("owner", { role: "owner", email: "" }), person("cy", { state: "disabled" }), person("di", { state: "approved", twoFactor: true }), person("ed", { state: "approved", twoFactor: false })]),
+      sessions: vi.fn(async () => []), setPersonState,
+    } as unknown as Api;
+    render(<PeoplePage api={api} onSignedOut={() => undefined} />);
+    const rows = await screen.findAllByTestId("person-row");
+    const byState = (s: string) => rows.filter((r) => r.getAttribute("data-state") === s);
+    const off = byState("disabled")[0]!;
+    expect(off).toHaveTextContent("Turn back on");
+    expect(off).not.toHaveTextContent("Approve");
+    const two = screen.getAllByTestId("person-twofactor").map((e) => e.textContent);
+    expect(two).toEqual([" · Two-step: set up", " · Two-step: not set up yet"]);
+    fireEvent.click(within(off).getByTestId("person-approve"));
+    await waitFor(() => expect(setPersonState).toHaveBeenCalledWith("cy", "approved"));
+  });
+  it("Reset two-step asks first, and only for a member who has set it up", async () => {
+    const resetPersonTwoFactor = vi.fn(async () => undefined);
+    const api = {
+      people: vi.fn(async () => [person("di", { state: "approved", twoFactor: true }), person("ed", { state: "approved", twoFactor: false })]),
+      sessions: vi.fn(async () => []), resetPersonTwoFactor,
+    } as unknown as Api;
+    render(<PeoplePage api={api} onSignedOut={() => undefined} />);
+    expect(await screen.findAllByTestId("person-reset-2fa")).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("person-reset-2fa"));
+    expect(resetPersonTwoFactor).not.toHaveBeenCalled();
+    expect(screen.getByText(/sign-ins end now and they set it up again/)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("person-reset-2fa-confirm"));
+    await waitFor(() => expect(resetPersonTwoFactor).toHaveBeenCalledWith("di"));
   });
 });
