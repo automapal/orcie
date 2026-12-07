@@ -45,7 +45,7 @@ All frames travel inside the existing pinned TLS 1.3 peer session (C2/D80) and c
 ## 5. Leaving, cutting, deleting
 - Only the agent's own owner removes it: the guest owner can Leave at any time (`room.leave`); the host posts a notice, the mirror is marked "left" and stays as the guest's record. Nothing is pulled back.
 - The host owner can't remove another org's agent from a room (owner ruling 2026-12-07). The host's remedies are its own: archive or delete the room, or cut the pairing. The host offers no remove action; a host-sent `room.leave` can't be checked by the guest (the host controls delivery anyway), so the guest accepts it, marks the mirror "ended by <host org>" and audits it, and the guest owner's own Leave stays final.
-- Cutting the pairing removes that peer's agents from every room on both sides at once, with a notice in each.
+- Cutting the pairing removes that peer's agents from every room on both sides at once, with a notice in each. It is driven by the cut itself, not a frame, so it works with the link down: the host removes the members, the guest marks every mirror for that peer "ended: pairing cut", whichever side cut.
 - Archiving or deleting the room on the host sends `room.leave` for every remote agent. The guest keeps its mirror.
 - Unsharing an agent (C3) removes it from every room it is in.
 
@@ -75,7 +75,7 @@ All frames travel inside the existing pinned TLS 1.3 peer session (C2/D80) and c
 8. A guest frame for an agent or room that isn't its own is refused and audited; a frame claiming another sender is ignored (the host stamps the sender).
 9. Offline peer: frames queue, resend on reconnect in order, duplicates dropped; after 24 hours the room says "not delivered".
 10. The chain limit counts remote replies.
-11. Cutting the pairing removes the peer's agents from every room on both sides.
+11. Cutting the pairing (from either side, also with the link already down): the host's members are removed, the guest's mirrors read "ended: pairing cut", and a later frame from that peer is refused.
 12. A frame over 32 KiB and the 61st reply in a minute are refused.
 13. Works the same over a direct link and through the relay (D80), using one test that runs both transports.
 14. A `room.orgs` that adds an org after the join gives the guest a mirror notice and a Needs-you item with Leave.
