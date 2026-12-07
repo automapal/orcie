@@ -656,7 +656,7 @@ describe("reset (owner: remove everything to start over)", () => {
   it("typed: login item off, containers gone, the name released while the data is still there, then images, data, key and Orcie's VM", async () => {
     const { w, r, keyPath, order } = rw({ typed: "reset", prebuilt: true });
     expect(await reset(w.deps, r)).toBe(0);
-    expect(order).toEqual(["cloud:true", "autostart", "workspace", "legacy", "image", "image", "vm"]);
+    expect(order).toEqual(["autostart", "cloud:true", "workspace", "legacy", "image", "image", "vm"]);
     expect(w.ran.filter((x) => x.startsWith("docker image rm"))).toEqual(["docker image rm orcie-agent:0.0.41-29662b5", "docker image rm orcie-browser:1"]);
     expect(existsSync(dataDir)).toBe(false); expect(existsSync(keyPath)).toBe(false);
     expect(w.logs.join("\n")).toContain("cloud name released");
@@ -670,7 +670,7 @@ describe("reset (owner: remove everything to start over)", () => {
   it("the cloud not answering stops before anything it needs is deleted; --offline goes on", async () => {
     const { w, r, keyPath, order } = rw({ typed: "reset", cloud: { retry: "cloud_unreachable" } });
     expect(await reset(w.deps, r)).toBe(1);
-    expect(order).toEqual(["cloud:true"]); // no login item, containers, volumes or legacy containers touched
+    expect(order).toEqual(["autostart", "cloud:true"]); // the login item unloaded; no containers, volumes or legacy containers touched
     expect(existsSync(dataDir)).toBe(true); expect(existsSync(keyPath)).toBe(true);
     expect(w.ran.some((x) => x.startsWith("docker image rm"))).toBe(false);
     expect(w.logs.join("\n")).toContain("--offline");
@@ -684,7 +684,7 @@ describe("reset (owner: remove everything to start over)", () => {
     // Something still answers on Orcie's port whatever the stop does.
     const deps: Deps = { ...w.deps, signal: () => undefined, get: async (u) => (u.endsWith("/api/health") ? { status: 200, body: { ok: true } } : undefined) };
     expect(await reset(deps, r)).toBe(1);
-    expect(order).toEqual([]);
+    expect(order).toEqual(["autostart"]);
     expect(existsSync(dataDir)).toBe(true); expect(existsSync(keyPath)).toBe(true);
     expect(w.logs.join("\n")).toContain("nothing was removed");
   });

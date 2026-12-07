@@ -627,8 +627,11 @@ export async function reset(d: Deps, r: ResetDeps, o: { yes?: boolean; offline?:
     if (typed !== "reset") { d.log("Stopped. Nothing changed."); return 1; }
   }
   // QA: the two checks that can stop the run come before anything is removed, so a stopped run has removed nothing and can
-  // simply be run again. Only the server is stopped first (its containers, volumes and data stay as they are).
+  // simply be run again. Only the login item is unloaded and the server stopped first (containers, volumes and data stay).
   const done: string[] = [];
+  // The login item first (it only unloads it; nothing is removed): its watchdog (launchd KeepAlive) can then never start the
+  // server again between the stop and the checks below (QA).
+  await r.autostartOff().catch(() => undefined);
   await down(d).catch(() => 1);
   const pid = readPid(d);
   if ((pid !== undefined && d.alive(pid)) || (s !== undefined && (await d.get(`http://127.0.0.1:${s.port}/api/health`))?.status === 200)) {
@@ -638,13 +641,12 @@ export async function reset(d: Deps, r: ResetDeps, o: { yes?: boolean; offline?:
   const cloud = existsSync(d.dataDir) ? await r.deregister().catch((e: unknown) => ({ retry: String(e) })) : "none";
   if (typeof cloud === "object") {
     if (!o.offline) {
-      d.log(`The cloud didn't confirm the release of this Orcie's name (${cloud.retry}). The server was stopped and nothing was removed:`);
+      d.log(`The cloud didn't confirm the release of this Orcie's name (${cloud.retry}). The server was stopped (and the login item turned off) and nothing was removed:`);
       d.log("run orcie reset again when this machine is online. Or run orcie reset --offline to delete everything anyway; the name then stays held until the cloud lets it go.");
       return 1;
     }
     done.push("cloud not reached (--offline): the name stays held");
   } else if (cloud !== "none") done.push(cloud === "deleted" ? "cloud name released" : "the cloud had no record of it");
-  await r.autostartOff().catch(() => undefined);
   const ws = await d.runtime.removeWorkspace?.().catch(() => undefined);
   await d.runtime.removeLegacy?.(d.workspaceId, d.dataDir).catch(() => undefined);
   done.unshift(ws ? `server stopped; ${ws.containers} container(s), ${ws.networks} network(s), ${ws.volumes} volume(s) removed` : "server stopped");
