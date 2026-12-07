@@ -174,15 +174,16 @@ page opens the approve page in a new tab and asks the instance until the flow fi
 - The server polls `complete` itself and runs the same token checks on the `id_token` (pinned client id, RS256, `iat` at most 10
   minutes old, `email_verified`, this flow's nonce spent once). Every failure after `complete` sends the signed delete, as above.
 - The terminal shows: `Open https://orcie.automapal.com/link on your phone and enter WXYZ-BCDF (valid 10 minutes). This
-  Orcie's key begins with abcd1234.` Then `Link you@gmail.com as the owner? [y/N]`, default No. The email is printed with
-  control characters and ANSI escape sequences removed, so a crafted token can't rewrite the terminal line. Only `y` or `yes` confirms; anything else, an empty line, a closed
-  stdin, Ctrl-C or 10 minutes without an answer cancels and deletes the registration. Without a terminal (scripts), `--owner <email>` is required instead of
-  the prompt and must equal the token's email exactly; there is no `--yes` for this step
-  (a general `--yes` never confirms the owner).
+  Orcie's key begins with abcd1234.` Then `Link you@gmail.com as the owner? [y/N]`, default No. Every value from the token or
+  the cloud that the terminal prints (email, name) has control characters and ANSI escape sequences removed, so a crafted
+  token can't rewrite the terminal line. Only a typed `y` or `yes` on a terminal confirms; anything else, an
+  empty line, a closed stdin, no terminal (stdin not a TTY), Ctrl-C or 10 minutes without an answer cancels and deletes the registration. There is no flag that answers it: `--yes` skips
+  only the engine and install prompts. Scripts and tests drive a pseudo-terminal.
 - After confirm, two-step is set up in the terminal, before anything is reachable: the authenticator's QR code as text plus
   the `otpauth://` link, one code to check it, then the recovery codes, printed once. Only then is the name claimed, the tunnel
   started and autostart installed, and the address printed. If enrolment is skipped (`--skip-2fa`) or the run stops, the tunnel
-  stays down; `orcie setup` run again resumes at enrolment.
+  stays down, across restarts, until the owner runs `orcie 2fa enroll` (or `orcie setup` again) in a terminal. There is no
+  public setup-code path for a headless box (lead's ruling).
 
 ### The two risks QA named
 
@@ -203,9 +204,10 @@ page opens the approve page in a new tab and asks the instance until the flow fi
   `expired_token`; the
   `id_token` is handed over once and is gone 10 minutes after approval; one pending request per key.
 - Instance: the device routes refuse a browser session and the public address; `--owner` with a different email binds nothing
-  and deletes the registration; anything but `y`/`yes` at the prompt, and a closed stdin, bind nothing and delete the registration; an email containing
-  `\x1b[` is printed without the escape sequence; a phished flow's token (another flow's
-  nonce) is a stranger at public sign-in; a run interrupted after the link leaves the public address answering nothing; a
+  and deletes the registration; anything but `y`/`yes` at the prompt, and a closed stdin, bind nothing and delete the registration; `--yes` with a valid
+  token, and no TTY, bind nothing; an email or name containing `\x1b[` is printed without the escape sequence; a phished flow's token (another flow's
+  nonce) is a stranger at public sign-in; a run interrupted after the link leaves the public address answering nothing, and so do
+  `--skip-2fa` and a restart after it; a
   finished run's first public request already needs two-step.
 - e2e (commander): headless setup in a clean Linux container against the test cloud, with the code entered by a script; a
   second `orcie setup` with another Google account is refused with `owner_linked_elsewhere`.
