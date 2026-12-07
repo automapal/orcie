@@ -274,7 +274,12 @@ const hostCount = (raw: readonly string[]) => { let n = 0; for (let i = 0; i < r
  * external agents, which are set up from the owner's own computer.
  */
 const PUBLIC_ACCESS = new Set(["health", "public", "session", "viewer", "member", "owner"]);
-const PUBLIC_DENY = ["/api/invites", "/api/system/vm", "/api/peers", "/api/external", "/api/2fa/enroll", "/api/2fa/confirm", "/api/2fa/reset", "/api/local-signin", "/api/fleet", "/api/test", "/api/status"];
+/**
+ * D85: the owner has the same rights on both addresses once they have passed Google and their own two-step, so invites, the VM,
+ * peer pairing and external agents are open on the public address (the owner gate above still refuses everyone else). What stays
+ * on this computer: the routes that run from a CLI or the service token, test controls, the fleet, and setting up two-step.
+ */
+export const PUBLIC_DENY = ["/api/2fa/enroll", "/api/2fa/confirm", "/api/2fa/reset", "/api/local-signin", "/api/fleet", "/api/test", "/api/status"];
 const publicRouteAllowed = (p: RoutePolicy) => PUBLIC_ACCESS.has(p.access) && !PUBLIC_DENY.some((d) => p.pattern === d || p.pattern.startsWith(`${d}/`));
 const MAX_PENDING_LINKS = 20;
 /** 0.0.102: for this long after a name is approved, a tunnel refused with name_unknown is retried every C1_FRESH_RETRY_MS. */
