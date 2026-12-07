@@ -1,6 +1,6 @@
-import { chmodSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createClaudeRunner } from "../src/claude.js";
 
@@ -38,6 +38,21 @@ describe("the restricted turn's folder is removed however the turn ends", () => 
     await drain({ [Symbol.asyncIterator]: () => it });
     await settle();
     expect(dirs().filter((d) => !before.includes(d))).toEqual([]);
+  });
+  it("when the consumer aborts on the argv line, the CLI process itself is stopped", async () => {
+    const pidFile = join(mkdtempSync(join(tmpdir(), "fake-pid-")), "pid"); made.push(dirname(pidFile));
+    const ac = new AbortController();
+    const it = createClaudeRunner({ bin: fakeBin(`echo $$ > ${pidFile}; exec sleep 30`) })(input, ac.signal)[Symbol.asyncIterator]();
+    const first = await it.next();
+    expect(first.value).toMatchObject({ type: "argv" });
+    ac.abort();
+    await drain({ [Symbol.asyncIterator]: () => it });
+    let pid = NaN;
+    for (let i = 0; i < 20 && Number.isNaN(pid); i++) { try { pid = Number(readFileSync(pidFile, "utf8").trim()); } catch { await new Promise((r) => setTimeout(r, 50)); } }
+    expect(pid).toBeGreaterThan(0);
+    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    for (let i = 0; i < 20 && alive(); i++) await new Promise((r) => setTimeout(r, 50));
+    expect(alive()).toBe(false);
   });
   it("when the CLI finishes normally", async () => {
     const before = dirs();
