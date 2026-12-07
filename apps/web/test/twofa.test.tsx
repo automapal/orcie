@@ -142,14 +142,28 @@ describe("EnrollScreen on the public address (D85)", () => {
   it("says each refusal in words: wrong code, too many tries", async () => {
     const enroll = vi.fn()
       .mockRejectedValueOnce(new ApiError(403, "setup_code_required"))
-      .mockRejectedValueOnce(new ApiError(429, "too_many_attempts"));
+      .mockRejectedValueOnce(new ApiError(429, "too_many_attempts", undefined, 180));
     render(<EnrollScreen api={{ publicAddress: true, twoFactorEnroll: enroll } as unknown as Api} required onDone={() => undefined} onSignedOut={() => undefined} />);
     fireEvent.change(screen.getByTestId("twofa-setup-code"), { target: { value: "WRONG123" } });
     fireEvent.click(screen.getByTestId("twofa-start"));
     expect(await screen.findByTestId("twofa-error")).toHaveTextContent("works once and only for 10 minutes");
     fireEvent.change(screen.getByTestId("twofa-setup-code"), { target: { value: "WRONG124" } });
     fireEvent.click(screen.getByTestId("twofa-start"));
-    await waitFor(() => expect(screen.getByTestId("twofa-error")).toHaveTextContent("Try again in 10 minutes"));
+    await waitFor(() => expect(screen.getByTestId("twofa-error")).toHaveTextContent("Try again in 3 minutes"));
+    expect(screen.getByTestId("twofa-setup-code")).toHaveValue(""); // cleared after every try, 429 included
+  });
+  it("the request carries setupCode only on the public address, and nothing else", async () => {
+    const calls: { path: string; body: unknown }[] = [];
+    const mk = (pub: boolean) => {
+      const f = async (path: unknown, init?: RequestInit) => { calls.push({ path: String(path), body: JSON.parse(String(init?.body ?? "null")) }); return new Response(JSON.stringify({ secret: "X", otpauthUri: "otpauth://x" }), { status: 200 }); };
+      const api = new Api({ fetch: f as unknown as typeof fetch });
+      api.publicAddress = pub;
+      (api as unknown as { csrf: string }).csrf = "t";
+      return api;
+    };
+    await mk(true).twoFactorEnroll("abcd1234");
+    await mk(false).twoFactorEnroll("abcd1234");
+    expect(calls.map((c) => c.body)).toEqual([{ setupCode: "abcd1234" }, {}]);
   });
   it("on this computer there is no setup code field", () => {
     render(<EnrollScreen api={{ publicAddress: false } as unknown as Api} required onDone={() => undefined} onSignedOut={() => undefined} />);

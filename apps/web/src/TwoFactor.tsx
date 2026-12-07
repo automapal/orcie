@@ -19,6 +19,12 @@ export function twoFactorErrorText(e: unknown): string {
   return "Something went wrong. Try again.";
 }
 
+/** The server's own wait, in whole minutes (at least 1); 10 when it sent none. */
+export function tooManySetupCodes(retryAfter?: number): string {
+  const m = retryAfter !== undefined ? Math.max(1, Math.ceil(retryAfter / 60)) : 10;
+  return `Too many wrong setup codes. Try again in ${m} minute${m === 1 ? "" : "s"}, or get a new code on the computer running Orcie.`;
+}
+
 const digitsOnly = (s: string) => s.replace(/[^0-9]/g, "").slice(0, 6);
 
 function CodeInput({ value, onChange, testId = "twofa-code", autoFocus = true }: { value: string; onChange: (v: string) => void; testId?: string; autoFocus?: boolean }) {
@@ -116,7 +122,7 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
   async function start() {
     if (needsSetupCode && setupCode.trim().length === 0) return;
     const s = await run(() => api.twoFactorEnroll(setupCode), (err) =>
-      err instanceof ApiError && err.status === 429 ? "Too many wrong setup codes. Try again in 10 minutes, or get a new code on the computer running Orcie." : twoFactorErrorText(err));
+      err instanceof ApiError && err.status === 429 ? tooManySetupCodes(err.retryAfter) : twoFactorErrorText(err));
     setSetupCode("");
     if (s) { setSecret({ secret: s.secret, otpauthUri: s.otpauthUri }); setStep("scan"); }
   }
