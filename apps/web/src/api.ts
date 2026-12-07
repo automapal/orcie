@@ -439,7 +439,7 @@ export class Api {
       const r = await refusal(res);
       // Only the global gate means the session itself needs 2FA (or approval): re-read it. A route's own 2fa_required
       // (browser, vault and provider writes for an owner without 2FA) is shown inline where it happened.
-      if (res.status === 403 && r.gate && (r.code === "2fa_required" || r.code === "pending" || r.code === "denied" || r.code === "needs_enrol")) for (const cb of [...this.secondFactorListeners]) cb();
+      if (res.status === 403 && r.gate && (r.code === "2fa_required" || r.code === "pending" || r.code === "denied")) for (const cb of [...this.secondFactorListeners]) cb();
       throw new ApiError(res.status, r.code, r.field);
     }
     if (res.status === 204) return undefined as T;
@@ -506,14 +506,6 @@ export class Api {
   async setPersonState(personId: string, state: "approved" | "disabled"): Promise<PersonView> {
     if (state !== "approved" && state !== "disabled") throw new Error("invalid state");
     return this.call<PersonView>("PATCH", `/api/people/${Api.id(personId)}`, { state });
-  }
-  /** D78: the owner clears a member's two-step (their secret and recovery codes) and ends their sign-ins. */
-  async resetPersonTwoFactor(personId: string): Promise<void> {
-    await this.call<unknown>("POST", `/api/people/${Api.id(personId)}/2fa/reset`, {});
-  }
-  /** D78: the owner lets a member whose two-step deadline passed set it up on the public address again. Grants stay as they are. */
-  async reopenEnrolment(personId: string): Promise<void> {
-    await this.call<unknown>("POST", `/api/people/${Api.id(personId)}/reopen-enrolment`, {});
   }
   /** D78: invites (owner, two-step). Rows with a bad id, email, status or time are dropped. */
   async invites(): Promise<readonly Invite[]> {

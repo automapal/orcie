@@ -5,18 +5,11 @@ import { ago, until } from "./relativeTime";
 import { Invites } from "./Invites";
 
 /** What the owner sees of a member's own two-step (D78). Only for people who can sign in. */
-export function twoFactorWord(p: PersonView): string | undefined {
-  if (p.role === "owner" || p.state !== "approved" || p.twoFactor === undefined) return undefined;
-  if (p.enrolExpired === true && !p.twoFactor) return "Two-step not set up in time";
-  return p.twoFactor ? "Two-step: set up" : "Two-step: not set up yet";
-}
-
 const STATE_WORD: Readonly<Record<PersonView["state"], string>> = { pending: "Waiting for approval", approved: "Approved", disabled: "Turned off" };
 
 function refusalText(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "owner_record") return "The owner's own account can't be changed here.";
-    if (e.code === "not_expired") return "Already sorted, nothing to reopen.";
     if (e.code === "not_found" || e.status === 404) return "That person or sign-in no longer exists.";
     if (e.status === 403) return "You are not allowed to do that.";
   }
@@ -40,7 +33,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
   async function act(key: string, f: () => Promise<unknown>) {
     setBusy(key); setError(undefined); setConfirming(undefined);
     try { await f(); await load(); }
-    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else { setError(refusalText(e)); if (e instanceof ApiError && e.code === "not_expired") await load(); } }
+    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else { setError(refusalText(e)); } }
     finally { setBusy(undefined); }
   }
   const nameOf = (id: string) => people?.find((p) => p.id === id)?.displayName ?? "Someone";
@@ -59,22 +52,12 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
               <li key={p.id} className="admin-row" data-testid="person-row" data-state={p.state}>
                 <div className="admin-main">
                   <span className="admin-name">{p.displayName}{p.role === "owner" ? <span className="admin-tag">Owner</span> : null}</span>
-                  <span className="admin-sub">{p.email || "Local sign-in only"} · {p.state === "pending" && p.deniedUntil ? <span data-testid="person-denied">Denied, can ask again {until(p.deniedUntil)}</span> : STATE_WORD[p.state]}{twoFactorWord(p) ? <span data-testid="person-twofactor"> · {twoFactorWord(p)}</span> : null}{p.lastSeenAt ? ` · seen ${ago(p.lastSeenAt)}` : ""}</span>
+                  <span className="admin-sub">{p.email || "Local sign-in only"} · {p.state === "pending" && p.deniedUntil ? <span data-testid="person-denied">Denied, can ask again {until(p.deniedUntil)}</span> : STATE_WORD[p.state]}{p.lastSeenAt ? ` · seen ${ago(p.lastSeenAt)}` : ""}</span>
                 </div>
                 {p.role !== "owner" ? (
                   <div className="admin-actions">
                     {p.state === "pending" && !p.deniedUntil ? <button type="button" data-testid="person-answer" onClick={onOpenNeeds}>Answer on Needs you</button> : null}
                     {p.state === "disabled" ? <button type="button" data-testid="person-approve" disabled={busy !== undefined} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"))}>Turn back on</button> : null}
-                    {p.state === "approved" && p.enrolExpired === true ? (confirming === `reopen:${p.id}`
-                      ? <span className="admin-confirm" data-testid="person-reopen-box"><span>Only do this if you've checked with them. Anyone signed in as {p.email} can then set up two-step.</span>
-                          <button type="button" className="primary" data-testid="person-reopen-confirm" disabled={busy !== undefined} onClick={() => void act(p.id, () => api.reopenEnrolment(p.id))}>Let them set it up again</button>
-                          <button type="button" onClick={() => setConfirming(undefined)}>Cancel</button></span>
-                      : <button type="button" data-testid="person-reopen" disabled={busy !== undefined} onClick={() => setConfirming(`reopen:${p.id}`)}>Let them set it up again</button>) : null}
-                    {p.state === "approved" && p.twoFactor === true ? (confirming === `2fa:${p.id}`
-                      ? <span className="admin-confirm"><span>Reset two-step for {p.displayName}? Their sign-ins end now and they set it up again.</span>
-                          <button type="button" className="danger" data-testid="person-reset-2fa-confirm" onClick={() => void act(p.id, () => api.resetPersonTwoFactor(p.id))}>Reset</button>
-                          <button type="button" onClick={() => setConfirming(undefined)}>Cancel</button></span>
-                      : <button type="button" data-testid="person-reset-2fa" disabled={busy !== undefined} onClick={() => setConfirming(`2fa:${p.id}`)}>Reset two-step</button>) : null}
                     {p.state !== "disabled" ? (confirming === p.id
                       ? <span className="admin-confirm"><span>Turn off {p.displayName}? Their sign-ins end now.</span>
                           <button type="button" className="danger" data-testid="person-disable-confirm" onClick={() => void act(p.id, () => api.setPersonState(p.id, "disabled"))}>Turn off</button>

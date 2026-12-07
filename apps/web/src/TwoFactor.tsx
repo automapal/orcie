@@ -76,14 +76,13 @@ export function VerifyScreen({ api, onPassed, onSignedOut }: { api: Api; onPasse
 }
 
 /** Enrolment: start, scan the QR code (or type the secret), confirm with a first code, then save the recovery codes. */
-export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onCodes, embedded = false, deadline }: {
+export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onCodes, embedded = false }: {
   api: Api; required: boolean; onDone: () => void; onCancel?: () => void; onSignedOut: () => void;
   /** Told when the recovery codes come on screen, so the app keeps this screen mounted until Continue. */
   onCodes?: (() => void) | undefined;
   /** A page inside the app (the owner chose it from the sidebar): Back in the header, no full-screen frame. */
   embedded?: boolean;
   /** A member who was approved must set this up by this time (ISO), or the approval lapses (D78). */
-  deadline?: string | undefined;
 }) {
   const [step, setStep] = useState<"start" | "scan" | "codes">("start");
   const [secret, setSecret] = useState<{ secret: string; otpauthUri: string } | undefined>(undefined);
@@ -145,7 +144,6 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
         </ol>
         {step === "start" ? (
           <>
-            {deadline && !Number.isNaN(Date.parse(deadline)) ? <p data-testid="twofa-deadline">You're approved. Set up two-step by {new Date(deadline).toLocaleDateString(undefined, { day: "numeric", month: "long" })}, or your approval ends and you'll need to ask again.</p> : null}
             <p>{required ? "This Orcie needs a second step at sign-in. " : ""}With two-factor, signing in also needs a 6-digit code from your phone. Someone who gets hold of a sign-in link still can't get in without it.</p>
             <p>You need an authenticator app on your phone, such as Google Authenticator, 1Password or Authy. It takes about a minute.</p>
             {error ? <p className="error" role="alert" data-testid="twofa-error">{error}</p> : null}
