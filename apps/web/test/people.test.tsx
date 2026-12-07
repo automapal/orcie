@@ -301,3 +301,31 @@ describe("PeoplePage denied person (D78)", () => {
     expect(screen.getByTestId("people-pending-note")).toHaveTextContent("1 person is");
   });
 });
+
+describe("PeoplePage expired two-step (D78)", () => {
+  it("offers one button behind a confirm, shows the email as text, and calls reopen only after the confirm", async () => {
+    const api = {
+      people: vi.fn(async () => [person("owner", { role: "owner", email: "" }), person("eve", { email: "<b>eve@example.test</b>", enrolExpired: true, twoFactor: false } as never)]),
+      sessions: vi.fn(async () => []),
+      reopenEnrolment: vi.fn(async () => undefined),
+      setPersonState: vi.fn(),
+    } as unknown as Api;
+    render(<PeoplePage api={api} onSignedOut={() => undefined} />);
+    const row = (await screen.findAllByTestId("person-row"))[1]!;
+    expect(within(row).getByTestId("person-twofactor")).toHaveTextContent("Two-step not set up in time");
+    expect(within(row).queryByTestId("person-approve")).toBeNull();
+    fireEvent.click(within(row).getByTestId("person-reopen"));
+    expect(api.reopenEnrolment).not.toHaveBeenCalled();
+    expect(within(row).getByTestId("person-reopen-box")).toHaveTextContent("Only do this if you've checked with them. Anyone signed in as <b>eve@example.test</b> can then set up two-step.");
+    expect(row.querySelector("b"), "the email is text, not markup").toBeNull();
+    fireEvent.click(within(row).getByTestId("person-reopen-confirm"));
+    await waitFor(() => expect(api.reopenEnrolment).toHaveBeenCalledWith("eve"));
+    expect(api.setPersonState).not.toHaveBeenCalled();
+  });
+  it("shows nothing extra for an enrolled member or one inside their 14 days", async () => {
+    const api = { people: vi.fn(async () => [person("owner", { role: "owner", email: "" }), person("ann", { twoFactor: true }), person("bo", { twoFactor: false })]), sessions: vi.fn(async () => []) } as unknown as Api;
+    render(<PeoplePage api={api} onSignedOut={() => undefined} />);
+    await screen.findAllByTestId("person-row");
+    expect(screen.queryByTestId("person-reopen")).toBeNull();
+  });
+});
