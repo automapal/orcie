@@ -12,9 +12,9 @@ import { verify, type KeyObject } from "node:crypto";
 
 /**
  * Automapal's Google OAuth client id: the `aud` of every token the instance accepts. Public (it is in every sign-in URL), not
- * a secret; the secret stays on the cloud. Pinned in the release like CLOUD_ROOT_PUBLIC. Set before D84's routes ship.
+ * a secret; the secret stays on the cloud. Pinned in the release like CLOUD_ROOT_PUBLIC; it equals the cloud's ORCIE_CLOUD_GOOGLE_CLIENT_ID.
  */
-export const GOOGLE_CLIENT_ID = "";
+export const GOOGLE_CLIENT_ID = "504378860279-n2suloh25ueqf8i4riha8kgg43vmr4ij.apps.googleusercontent.com";
 export const GOOGLE_ISSUERS = ["https://accounts.google.com", "accounts.google.com"] as const;
 /** D84: a token older than this is refused even while Google's `exp` (an hour) still holds. */
 export const ID_TOKEN_MAX_AGE_S = 10 * 60;

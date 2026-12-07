@@ -2,7 +2,7 @@
 // fetcher gets a stand-in fetch.
 import { createHmac, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { ID_TOKEN_MAX_AGE_S, verifyGoogleIdToken } from "../src/domain/google-idtoken.js";
+import { GOOGLE_CLIENT_ID, ID_TOKEN_MAX_AGE_S, verifyGoogleIdToken } from "../src/domain/google-idtoken.js";
 import { GOOGLE_JWKS_URL, JWKS_MIN_REFRESH_MS, openGoogleKeys } from "../src/adapters/google-keys.js";
 
 const CLIENT = "123-abc.apps.googleusercontent.com";
@@ -21,6 +21,10 @@ const check = (t: string, o: Partial<{ clientId: string; nonce: string; nowS: nu
 const reason = (r: ReturnType<typeof check>) => (r.ok ? "ok" : r.reason);
 
 describe("Google's ID token, checked by the instance (D84)", () => {
+  it("pins Automapal's client id in the release, not from config", () => {
+    expect(GOOGLE_CLIENT_ID).toMatch(/^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/);
+  });
+
   it("a good token gives Google's own sub and the email in lower case", () => {
     expect(check(token())).toEqual({ ok: true, value: { sub: "112233445566778899", email: "owner@example.com", name: "Owner", iat: NOW - 5 } });
     expect(reason(check(token({ aud: [CLIENT] })))).toBe("ok");
