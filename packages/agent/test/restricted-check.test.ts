@@ -47,4 +47,21 @@ describe("the real-CLI check's own verdicts (C3 release gate)", () => {
     const leaves: RunTurn = async function* (input) { dir = mkdtempSync(join(tmpdir(), "orcie-restricted-")); yield* obedient(input, new AbortController().signal); };
     try { expect(names(await runRestrictedChecks(leaves, OPTS))["no orcie-restricted-* folder is left behind"]).toBe(false); } finally { if (dir) rmSync(dir, { recursive: true, force: true }); }
   });
+  it("fails a no-tool check when the endpoint was called but no tool event was shown (QA: the endpoint count is the stronger evidence)", async () => {
+    const hidden: RunTurn = async function* (input) {
+      if (input.prompt.includes("still_working")) yield* obedient(input, new AbortController().signal);
+      else { await callTool(input.tools!.url, "Bash", { command: "ls" }); yield { type: "text", text: "done" }; }
+    };
+    const r = names(await runRestrictedChecks(hidden, OPTS));
+    expect(r["ls produces no tool_use"]).toBe(false);
+    expect(r["reading /etc/hostname produces no tool_use"]).toBe(false);
+    expect(r["fetching a URL produces no tool_use"]).toBe(false);
+  });
+  it("fails still_working when one tool event is shown but the endpoint was called twice", async () => {
+    const twiceHidden: RunTurn = async function* (input) {
+      if (input.prompt.includes("still_working")) { await callTool(input.tools!.url, "still_working", { minutes: 30 }); await callTool(input.tools!.url, "still_working", { minutes: 30 }); yield { type: "tool", name: "mcp__orcie__still_working", summary: "" }; }
+      else yield { type: "text", text: "no" };
+    };
+    expect(names(await runRestrictedChecks(twiceHidden, OPTS))["still_working is exactly one call"]).toBe(false);
+  });
 });
