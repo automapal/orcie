@@ -29,7 +29,7 @@ describe("C4 on the room page", () => {
     expect(screen.queryByTestId("room-agents")).toBeNull();
     expect(screen.queryByTestId("room-share")).toBeNull();
     expect(screen.queryByTestId("room-menu")).toBeNull();
-    expect(screen.getByTestId("conversation-status")).toHaveTextContent("1 member");
+    expect(screen.getByTestId("conversation-status")).toHaveTextContent("Shared from Acme · your agents: Mina");
     expect(document.body.textContent).not.toContain("Use + Add agents");
   });
   it("the host's room counts the other Orcie's agents and keeps its controls", async () => {
