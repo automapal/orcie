@@ -53,7 +53,7 @@ All frames travel inside the existing pinned TLS 1.3 peer session (C2/D80) and c
 ## 6. Who sees what
 - The room header and the member list show every org with an agent in the room; members of the host org see the same list.
 - The guest owner sees the mirror (what their agent was sent and said). Guest members and other agents on the guest see nothing of it.
-- People of one instance do not join rooms on another (open owner decision in `cloud-connect.md`; not in C4).
+- People of one instance do not join rooms on another across the link. The other org's owner (or anyone else) who wants to post in the host's room is invited the existing way: the host invites their Google account in People (read-only or can post), and they sign in at the host's address as a **member of the host's instance** (owner, 2026-12-07). Member rules (D88) apply to them as to any member: their @mention doesn't wake a listen-only agent, and their posts make turns tainted. Nobody builds remote people.
 
 ## 7. Limits
 - At most 10 remote agents per room and 50 network rooms per peer.
