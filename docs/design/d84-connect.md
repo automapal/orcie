@@ -128,3 +128,71 @@ Cloud:
 - A register request with a changed name, `redirect_uri` or nonce fails its signature; a non-loopback `redirect_uri` is `400`.
 - A taken name is refused before an approve page exists; of two pending requests for one name only the first approved gets it.
 - The code works once, only for its request; the `id_token` handed over is Google's, with the instance's nonce.
+
+## Headless (D86)
+
+For an Orcie on a cloud desktop or server reached over SSH, with no browser on the box: `orcie setup --name <name>` (and
+`orcie connect --name <name>` on an Orcie that's already set up) does the same Connect from the terminal. The trust is the same
+as above: the binding rests on Google's signature over a token that carries the instance's nonce, and the owner confirms the
+email before anything is bound. Only how the browser step reaches the owner changes.
+
+**One cloud flow for both.** The cloud's register flow already polls (`complete` answers `202 waiting` until approved). D86
+keeps that and drops the loopback redirect: no `redirect_uri`, no `code`. The web Connect uses the same polling (the Settings
+page opens the approve page in a new tab and asks the instance until the flow finishes), so the cloud has one flow, not two.
+
+### Cloud
+
+- `POST /api/v1/instances {public_key, name, nonce, iat, sig}` (signed as above, `redirect_uri` gone from the signed text) →
+  `200 {request_id, challenge, user_code, link_url, approve_url, expires_in: 600, interval: 5}`.
+  - `user_code`: 8 letters from `BCDFGHJKLMNPQRSTVWXZ` (20 letters, no vowels, so no words; about 34 bits), shown as
+    `WXYZ-BCDF`, case and dash ignored on entry. Single use, bound to the request, gone after 600 s or on approve or deny.
+  - `link_url` is always `https://orcie.automapal.com/link`. There is no link with the code filled in: the owner types the
+    code the terminal shows, so a link sent by someone else can't carry it. `approve_url` stays for the web Connect (the
+    browser that started the flow opens it directly; it needs no code).
+  - At most one pending request per public key (a new one replaces it) and 10 starts per client address per hour.
+- `GET /link`: a form for the code (CSRF, the existing headers). `POST /link {code}`: a wrong code counts against the browser's
+  pre-sign-in cookie and its address: 5 wrong codes lock that browser for 15 minutes, 30 per address per hour. A right code
+  leads to the same Google sign-in (with the instance's nonce) and the same approve page as `/approve`, plus one line above the
+  buttons: "Only approve if you started this yourself, in your own terminal, in the last 10 minutes. Started N minutes ago."
+  Cancel comes first.
+- `POST /api/v1/instances/{request_id}/complete {signature}` (over the challenge, as today) answers `202 waiting`,
+  `429 slow_down` (polled faster than `interval`; the instance adds 5 s), `403 refused`, `410 request_expired`, `409
+  name_taken`, or `200 {instance_id, name, id_token}`. The `id_token` is handed over once; the cloud deletes it then, or 10
+  minutes after approval if nobody asked. Only the holder of the instance key can poll, so only that instance gets the token.
+
+### Instance and CLI
+
+- The instance key never leaves the server process. The CLI talks to its own server with the service token, like `orcie
+  fleet`: `POST /api/cloud/device/start {name}` → `{userCode, linkUrl, expiresIn}`; `GET /api/cloud/device` → `waiting` /
+  `confirm {email}` / an outcome code; `POST /api/cloud/device/confirm` and `/cancel`. These four are service-token only (never
+  a browser session) and stay on `PUBLIC_DENY`.
+- The server polls `complete` itself and runs the same token checks on the `id_token` (pinned client id, RS256, `iat` at most 10
+  minutes old, `email_verified`, this flow's nonce spent once). Every failure after `complete` sends the signed delete, as above.
+- The terminal shows: `Open https://orcie.automapal.com/link on your phone and enter WXYZ-BCDF (valid 10 minutes).` Then
+  `Link you@gmail.com as the owner of this Orcie? [y/N]`. Only `y` or `yes` confirms; anything else, Ctrl-C or 10 minutes
+  without an answer cancels and deletes the registration. Without a terminal (scripts), `--owner <email>` is required instead of
+  the prompt and must equal the token's email exactly; there is no `--yes`.
+- After confirm: the name is claimed, the tunnel starts, autostart is installed, and the terminal prints the address and the
+  first-enrolment setup code from D85 (`orcie 2fa setup-code`, single use, 10 minutes; run it again for a new one).
+
+### The two risks QA named
+
+- **Between linking and two-step.** Linking grants nothing on the public address until the owner has set up two-step (rule 6
+  above), and the first enrolment there needs the terminal's setup code (D85). Someone who signs in as the owner's Google
+  account in that window can't enrol their own authenticator and gets no owner screen.
+- **Phishing the code.** Someone starts a flow on their own box and gets the owner to type that code. The owner's Google token
+  then carries the attacker's nonce, so it is a stranger's token at the owner's real Orcie (nonce and `iat` checks), and the
+  attacker's Orcie gains nothing but the owner's email. The page's warning line, the 10-minute life and the absence of filled-in
+  links make it harder. The reverse (someone approves the owner's code with their own Google account) ends at the terminal
+  question with the stranger's email, which the owner declines.
+
+### Tests
+
+- Cloud: `user_code` alphabet and length; wrong codes lock after 5 per browser and 30 per address; a code works once, not
+  after 600 s, not after deny; polling faster than `interval` gets `429 slow_down`; only the instance key can poll; the
+  `id_token` is handed over once and is gone 10 minutes after approval; one pending request per key.
+- Instance: the device routes refuse a browser session and the public address; `--owner` with a different email binds nothing
+  and deletes the registration; anything but `y`/`yes` at the prompt binds nothing; a phished flow's token (another flow's
+  nonce) is a stranger at public sign-in; after headless setup, the owner's Google on the public address gets no owner screen
+  until enrolment with a valid setup code.
+- e2e (commander): headless setup in a clean Linux container against the test cloud, with the code entered by a script.
