@@ -72,3 +72,19 @@ export function openSqliteTwoFactor(dataDir: string, workspaceId: string): TwoFa
     close() { db.close(); },
   };
 }
+
+/**
+ * D83: members no longer have a two-step of their own. Deletes the rows an earlier version kept for them (one per member, keyed
+ * `<workspace>:member:<id>`), with their recovery codes and attempt counters. The owner's row is never matched.
+ */
+export function dropMemberTwoFactor(dataDir: string, workspaceId: string): void {
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  try {
+    db.exec("PRAGMA busy_timeout = 5000;");
+    const like = `${workspaceId.replace(/[\\%_]/g, "\\$&")}:member:%`;
+    for (const t of ["twofa", "twofa_recovery", "twofa_attempts"]) {
+      try { db.prepare(`DELETE FROM ${t} WHERE workspace_id LIKE ? ESCAPE '\\'`).run(like); } catch { /* table not created yet */ }
+    }
+  } finally { db.close(); }
+}

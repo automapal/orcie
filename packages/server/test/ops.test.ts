@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, sym
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { checkPrerequisites, down, imagesCommand, imagesFor, imageTag, namespaceFor, providerCommand, readSettings, setup, status, uninstall, dataFolderRefusal, up, validPort, type Deps } from "../src/cli/ops.js";
+import { checkPrerequisites, down, imagesCommand, imagesFor, imageTag, namespaceFor, providerCommand, readSettings, setup, status, uninstall, reset, dataFolderRefusal, type ResetDeps, up, validPort, type Deps } from "../src/cli/ops.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 
@@ -62,6 +62,17 @@ describe("setup", () => {
     expect(w.spawned[0]!["ORCIE_HR"]).toBe("1"); // the platform starts with its HR agent (D33)
     expect(w.logs.join("\n")).toContain("http://127.0.0.1:8088");
     expect(w.logs.join("\n")).toContain("one-time link");
+  });
+  it("a release install refuses fake mode and starts nothing; a test-build package allows it (D86, QA)", async () => {
+    const rel = world({ prebuilt: true, buildId: "0.0.38+abc1234" });
+    expect(await setup(rel.deps, { fake: true })).toBe(1);
+    expect(rel.spawned).toEqual([]);
+    expect(rel.ran).toEqual([]);
+    expect(readSettings(rel.deps)).toBeUndefined();
+    expect(rel.logs.join("\n")).toContain("isn't available");
+    const test = world({ prebuilt: true, testBuild: true, buildId: "0.0.38+abc1234" });
+    expect(await setup(test.deps, { fake: true })).toBe(0);
+    expect(test.spawned.length).toBe(1);
   });
   it("an installed release package is already built: setup runs no npm, and still builds the agent image", async () => {
     const w = world({ prebuilt: true, buildId: "0.0.38+abc1234" });
@@ -621,5 +632,78 @@ describe("uninstall (owner's request)", () => {
     const { w, keyPath } = uw();
     await uninstall({ ...w.deps, prebuilt: true }, { keyPath });
     expect(w.logs.at(-1)).toBe("To remove the orcie command itself: brew uninstall --cask automapal/tap/orcie");
+  });
+});
+
+describe("reset (owner: remove everything to start over)", () => {
+  const IMAGES = "orcie-agent:0.0.41-29662b5\norcie-browser:1\nnode:22\n";
+  function rw(o: { typed?: string; interactive?: boolean; cloud?: Awaited<ReturnType<ResetDeps["deregister"]>>; prebuilt?: boolean } = {}) {
+    const order: string[] = [];
+    const w = world({
+      interactive: o.interactive ?? true, home: join(root, "fakehome"), prebuilt: o.prebuilt ?? false,
+      ask: async () => o.typed ?? "",
+      run: async (cmd, args) => { w.ran.push([cmd, ...args].join(" ")); if (args[1] === "rm") order.push("image"); return { code: 0, stdout: args[1] === "ls" ? IMAGES : "", stderr: "" }; },
+    });
+    mkdirSync(dataDir, { recursive: true }); writeFileSync(join(dataDir, "orcie.db"), "x");
+    const keyPath = join(root, "cfg2", "server.key"); mkdirSync(join(root, "cfg2"), { recursive: true }); writeFileSync(keyPath, "k");
+    w.runtime.removeWorkspace = async () => { order.push("workspace"); return { containers: 1, networks: 1, volumes: 1 }; };
+    (w.runtime as unknown as { removeLegacy: () => Promise<{ left: never[] }> }).removeLegacy = async () => { order.push("legacy"); return { left: [] }; };
+    const r: ResetDeps = {
+      deregister: async () => { order.push(`cloud:${existsSync(dataDir)}`); return o.cloud ?? "deleted"; },
+      autostartOff: async () => { order.push("autostart"); },
+      deleteVm: async () => { order.push("vm"); return "deleted"; },
+      keyPath,
+    };
+    return { w, r, keyPath, order };
+  }
+  it("needs `reset` typed in a terminal; anything else, or no terminal, changes nothing", async () => {
+    for (const c of [{ typed: "yes" }, { typed: "reset", interactive: false }]) {
+      const { w, r, keyPath, order } = rw(c);
+      expect(await reset(w.deps, r)).toBe(1);
+      expect(existsSync(dataDir)).toBe(true); expect(existsSync(keyPath)).toBe(true); expect(order).toEqual([]);
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+  it("typed: login item off, containers gone, the name released while the data is still there, then images, data, key and Orcie's VM", async () => {
+    const { w, r, keyPath, order } = rw({ typed: "reset", prebuilt: true });
+    expect(await reset(w.deps, r)).toBe(0);
+    expect(order).toEqual(["autostart", "cloud:true", "workspace", "legacy", "image", "image", "vm"]);
+    expect(w.ran.filter((x) => x.startsWith("docker image rm"))).toEqual(["docker image rm orcie-agent:0.0.41-29662b5", "docker image rm orcie-browser:1"]);
+    expect(existsSync(dataDir)).toBe(false); expect(existsSync(keyPath)).toBe(false);
+    expect(w.logs.join("\n")).toContain("cloud name released");
+    expect(w.logs.at(-1)).toBe("To start again: orcie setup");
+  });
+  it("a clone never deletes a Docker VM", async () => {
+    const { w, r, order } = rw({ typed: "reset" });
+    expect(await reset(w.deps, r)).toBe(0);
+    expect(order).not.toContain("vm");
+  });
+  it("the cloud not answering stops before anything it needs is deleted; --offline goes on", async () => {
+    const { w, r, keyPath, order } = rw({ typed: "reset", cloud: { retry: "cloud_unreachable" } });
+    expect(await reset(w.deps, r)).toBe(1);
+    expect(order).toEqual(["autostart", "cloud:true"]); // the login item unloaded; no containers, volumes or legacy containers touched
+    expect(existsSync(dataDir)).toBe(true); expect(existsSync(keyPath)).toBe(true);
+    expect(w.ran.some((x) => x.startsWith("docker image rm"))).toBe(false);
+    expect(w.logs.join("\n")).toContain("--offline");
+    expect(await reset(w.deps, r, { offline: true })).toBe(0);
+    expect(existsSync(dataDir)).toBe(false);
+    expect(w.logs.join("\n")).toContain("the name stays held");
+  });
+  it("a server that still answers after the stop: nothing at all is removed", async () => {
+    const { w, r, keyPath, order } = rw({ typed: "reset" });
+    writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ version: 1, mode: "fake", port: 8088, image: "", model: "" }));
+    // Something still answers on Orcie's port whatever the stop does.
+    const deps: Deps = { ...w.deps, signal: () => undefined, get: async (u) => (u.endsWith("/api/health") ? { status: 200, body: { ok: true } } : undefined) };
+    expect(await reset(deps, r)).toBe(1);
+    expect(order).toEqual(["autostart"]);
+    expect(existsSync(dataDir)).toBe(true); expect(existsSync(keyPath)).toBe(true);
+    expect(w.logs.join("\n")).toContain("nothing was removed");
+  });
+  it("never deletes a data folder it refuses (the home folder itself)", async () => {
+    const { w, r } = rw({ typed: "reset" });
+    const deps: Deps = { ...w.deps, dataDir: join(root, "fakehome"), home: join(root, "fakehome") };
+    mkdirSync(join(root, "fakehome"), { recursive: true });
+    expect(await reset(deps, r)).toBe(1);
+    expect(existsSync(join(root, "fakehome"))).toBe(true);
   });
 });

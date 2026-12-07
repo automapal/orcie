@@ -56,10 +56,6 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "PATCH", pattern: "/api/people/:id", access: "owner" },
   /** L2.3: role (member or viewer), can-send, and the rooms and agents a member is granted. The owner's record is never changed. */
   { method: "PUT", pattern: "/api/people/:id/access", access: "owner" },
-  /** D78: a member lost their phone. Deletes their secret and recovery codes, ends their sessions. The owner's own is `orcie 2fa-reset`. */
-  { method: "POST", pattern: "/api/people/:id/2fa/reset", access: "owner" },
-  /** D78: an approved member did not set up two-step in 14 days and lost the public address; this gives them 14 more days. Grants stay. */
-  { method: "POST", pattern: "/api/people/:id/reopen-enrolment", access: "owner" },
   /** D78 part (b): people waiting for approval; approve (grants default to nothing) or deny (blocks the account for 7 days). */
   { method: "GET", pattern: "/api/people/requests", access: "owner" },
   { method: "POST", pattern: "/api/people/:id/approve", access: "owner" },

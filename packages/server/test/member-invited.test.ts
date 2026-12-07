@@ -8,7 +8,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { createFakeIdp, type IdentityProvider } from "../src/adapters/google-idp.js";
 import { openSqlitePeople } from "../src/adapters/sqlite-people.js";
-import { base32Decode, codeAt } from "../src/domain/totp.js";
 import { openSqliteInvites } from "../src/adapters/sqlite-invites.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 
@@ -93,15 +92,15 @@ const invite = (email: string, grants: Partial<{ role: "member" | "viewer"; canS
 const status = async (cookie: string) => (await sessionOf(cookie));
 
 describe("an invited email (D78 part c)", () => {
-  it("is approved at once with exactly the invite's grants; it still needs two-step and is not a pending request", async () => {
+  it("is approved at once with exactly the invite's grants, signs in with Google alone and is not a pending request", async () => {
     const w = await world();
     const room = (await (await local(w.owner, "POST", "/api/rooms", { title: "Open", agentIds: ["echo"] })).json() as any).id as string;
     invite("Ivy@Example.com", { role: "member", canSend: true, rooms: [room], agents: ["echo"] });
     const r = await w.signIn("sub-ivy", "ivy@example.com");
     expect(r.headers["location"]).toBe("/");
     const me = await status(cookieOf(r));
-    expect(me.status).toBe("needs_enrol");
-    expect(Date.parse(me.approvedUntil) - nowMs).toBe(14 * DAY);
+    expect(me.status).toBe("approved");
+    expect([me.secondFactorRequired, me.secondFactorPassed]).toEqual([false, true]);
     const row = (await w.people()).find((p) => p.email === "ivy@example.com");
     expect([row.state, row.role, row.canSend, row.grants]).toEqual(["approved", "member", true, { rooms: [room], agents: ["echo"] }]);
     expect((await w.requests()).requests).toHaveLength(0);
@@ -147,7 +146,7 @@ describe("an invited email (D78 part c)", () => {
     invite("vip@example.com", { role: "member", canSend: false });
     const r = await w.signIn("sub-vip", "vip@example.com", "203.0.113.5");
     expect(r.headers["location"]).toBe("/");
-    expect((await status(cookieOf(r))).status).toBe("needs_enrol");
+    expect((await status(cookieOf(r))).status).toBe("approved");
     expect((await w.requests()).requests).toHaveLength(20);
   });
 

@@ -15,10 +15,6 @@ export type SessionBody = Omit<Wire<SessionBodyJson>, "role" | "personState"> & 
   readonly status?: MemberStatus;
   /** D78: seconds until a denied person may ask again (status denied). */
   readonly retryAfter?: number;
-  /** D78: ISO time by which an approved member must have set up two-step (status needs_enrol). */
-  readonly approvedUntil?: string;
-  /** D78: true when this approved member lost the public address for not setting up two-step in time (gate code needs_owner). */
-  readonly enrolExpired?: boolean;
 };
 
 /** Every locked 2FA attempt, whichever limit tripped: 429 with this body (spec 04 section 2). */

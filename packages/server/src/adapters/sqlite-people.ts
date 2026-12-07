@@ -27,8 +27,6 @@ export interface PeopleStore {
   create(p: { displayName: string; email: string; googleSub: string | null }, at: Date): Person;
   /** Approving also records `approvedAt` and clears `requested_at`, so a person approved through the public flow is never swept as a request. */
   setState(id: string, state: PersonState, at: Date): void;
-  /** Restarts the 14 days of an approved member without touching their grants. */
-  restartApproval(id: string, at: Date): void;
   /** Binds (or with null, removes) the Google account of a person. */
   setSub(id: string, sub: string | null, email?: string): void;
   seen(id: string, at: Date): void;
@@ -106,7 +104,6 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
       if (state === "approved") q("UPDATE people SET state='approved', approved_at=?, requested_at=NULL WHERE workspace_id=? AND id=? AND role<>'owner'").run(at.toISOString(), workspaceId, id);
       else q("UPDATE people SET state=? WHERE workspace_id=? AND id=? AND role<>'owner'").run(state, workspaceId, id);
     },
-    restartApproval(id, at) { q("UPDATE people SET approved_at=? WHERE workspace_id=? AND id=? AND state='approved' AND role<>'owner'").run(at.toISOString(), workspaceId, id); },
     setSub(id, sub, email) {
       q("UPDATE people SET google_sub=? WHERE workspace_id=? AND id=?").run(sub, workspaceId, id);
       if (email !== undefined) q("UPDATE people SET email=? WHERE workspace_id=? AND id=?").run(email, workspaceId, id);

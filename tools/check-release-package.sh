@@ -13,7 +13,7 @@ while IFS= read -r p; do bad "must not contain $p"; done < <(cd "$pkg" && find .
   -name .data -o -name 'service-token' -o -name 'server.key' -o -name '*.key.*' -o -name 'credentials*' -o -name '*.db' -o -name '*.db-wal' -o -name '*.db-shm' \
   -o -name '.env*' -o -name '*.pem' -o -name '*.key' -o -name 'id_rsa*' -o -name '.git' -o -name '.npmrc' \
   -o -name '*.map' -o -name '*.test.*' -o -name '*.spec.*' -o -name test -o -name tests -o -name e2e -o -name 'playwright*' \
-  -o -name '*.log' -o -name '*.pid' -o -name 'settings.json' \) -print | sed 's|^\./||')
+  -o -name '*.log' -o -name '*.pid' -o -name 'settings.json' -o -name TEST-BUILD \) -print | sed 's|^\./||')
 # Secret-shaped strings anywhere (tokens, private keys).
 if grep -rIlE 'gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----' "$pkg" >/dev/null 2>&1; then
   bad "contains a token or private key: $(grep -rIlE 'gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----' "$pkg" | head -3 | tr '\n' ' ')"
