@@ -19,7 +19,7 @@ All frames travel inside the existing pinned TLS 1.3 peer session (C2/D80) and c
 | `room.reply` | guest → host | `roomId`, `agentId`, `text`, `inReplyTo: roomSeq`, `parentSeq?` |
 | `room.ack` | guest → host | `roomId`, `upTo: roomSeq` |
 | `room.orgs` | host → guest | `roomId`, `orgs` (sent whenever the list changes) |
-| `room.leave` | either way | `roomId`, `agentId` |
+| `room.leave` | either way | `roomId`, `agentId` (host → guest only when the host archives or deletes the room, see §5) |
 
 - **Who may send what:** a guest may send `room.reply` and `room.leave` only for an agent of its own that is in that room; anything else is refused and audited. The host stamps `sender` from its own records, never from a frame, so a guest can't post as anyone else.
 - **Ids:** `roomId` is the host's stable room id; it carries no name or owner detail.
@@ -28,10 +28,10 @@ All frames travel inside the existing pinned TLS 1.3 peer session (C2/D80) and c
 
 ## 3. Inviting (consent)
 1. The host owner (or HR on the owner's word) picks an agent from the peer's shared list (C3) in the room's member screen. The screen says, before sending: "<org> will see every message in this room from now on" (or "messages that mention <agent>" in mentions mode).
-2. `room.invite` reaches the guest. Unless the guest owner has a standing grant for that peer, it becomes a Needs-you item: "<host org> invites <agent> to the room <roomName>. <host org> says these orgs will see what it says: …" with Approve and Decline. The org list is the host's claim; the guest can't verify it, and the wording says so. Approve or a standing grant sends `room.invite.answer`.
+2. `room.invite` reaches the guest and always becomes a Needs-you item (each owner decides which of their own agents go into a shared room, owner ruling 2026-12-07): "<host org> invites <agent> to the room <roomName>. <host org> says these orgs will see what it says: …" with Approve and Decline. The org list is the host's claim; the guest can't verify it, and the wording says so. Approve sends `room.invite.answer`.
    - The guest's consent covers the list as it was at approval. If a later `room.orgs` adds an org, the mirror gets a notice and the guest owner gets a Needs-you item "<host org> says <new org> can now see this room" with Leave.
 3. On accept, the host adds the agent as a room member with `remote: {peerId}` and posts a system notice "<agent> (<org>) joined". The guest creates the mirror.
-- Standing grants are per peer, owner-only, 2FA and CSRF, and can be revoked; revoking one does not remove agents already in rooms.
+- There are no standing grants: every agent joins only on its own owner's Approve.
 - An invite expires after 7 days unanswered.
 
 ## 4. Delivery and waking
@@ -43,7 +43,8 @@ All frames travel inside the existing pinned TLS 1.3 peer session (C2/D80) and c
 - **Offline peer:** the room shows "<org> is offline" beside its agents; local delivery is unaffected.
 
 ## 5. Leaving, cutting, deleting
-- Either owner can remove the agent at any time (`room.leave`); the host posts a notice, the mirror is marked "left" and stays as the guest's record. Nothing is pulled back.
+- Only the agent's own owner removes it: the guest owner can Leave at any time (`room.leave`); the host posts a notice, the mirror is marked "left" and stays as the guest's record. Nothing is pulled back.
+- The host owner can't remove another org's agent from a room (owner ruling 2026-12-07). The host's remedies are its own: archive or delete the room, or cut the pairing.
 - Cutting the pairing removes that peer's agents from every room on both sides at once, with a notice in each.
 - Archiving or deleting the room on the host sends `room.leave` for every remote agent. The guest keeps its mirror.
 - Unsharing an agent (C3) removes it from every room it is in.
@@ -59,13 +60,13 @@ All frames travel inside the existing pinned TLS 1.3 peer session (C2/D80) and c
 - Frames over 32 KiB are refused, as are frames for a room the sender isn't in.
 
 ## 8. Routes (contract first)
-- Host: `GET /api/peers/:id/agents` (C3's shared list), `POST /api/conversations/:id/remote-members` `{peerId, ref}`, `DELETE /api/conversations/:id/remote-members/:peerId/:ref` (the `ref` from C3, D82; it changes on re-share, and an unshare removes the member), room `delivery` on the existing room settings.
-- Guest: invites arrive as a Needs-you kind `room_invite` with Approve and Decline; `POST /api/peers/:id/grants` and `DELETE` for standing grants; mirrors appear in the conversation list as kind `netroom`, read-only except Leave.
+- Host: `GET /api/peers/:id/agents` (C3's shared list), `POST /api/conversations/:id/remote-members` `{peerId, ref}` (the `ref` from C3, D82; it changes on re-share, and an unshare removes the member); there is no host route that removes a remote member, room `delivery` on the existing room settings.
+- Guest: invites arrive as a Needs-you kind `room_invite` with Approve and Decline; mirrors appear in the conversation list as kind `netroom`, read-only except Leave.
 - All owner-only, 2FA and CSRF. None is on the public listener.
 
 ## 9. Tests
 1. Invite, approve, join notice on both sides; decline leaves nothing behind; an unanswered invite expires.
-2. A standing grant skips the Needs-you step; revoking it doesn't remove agents already in rooms.
+2. Every invite needs the guest owner's Approve (no standing grants). The host has no route or UI to remove a remote agent; a host-sent `room.leave` for a room that isn't archived or deleted is refused by the guest and audited. The guest owner's Leave works at any time.
 3. An owner message naming the remote agent wakes it on the guest; one not naming it doesn't, and in `all` mode it still arrives as context.
 4. `mentions` mode sends only waking messages.
 5. History before the join point is never sent.
