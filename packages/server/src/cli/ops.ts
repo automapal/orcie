@@ -590,6 +590,83 @@ export async function uninstall(d: Deps, o: { keyPath?: string } = {}): Promise<
   return 0;
 }
 
+// ---------------------------------------------------------------- reset
+
+/** What `orcie reset` reaches outside this module (wired in orcie.ts; fakes in tests). */
+export interface ResetDeps {
+  /** The signed delete to the cloud with this Orcie's own key: "none" when it never registered. */
+  deregister(): Promise<"deleted" | "unknown" | "none" | { retry: string }>;
+  /** Turns the login item off (macOS); nothing when there is none. */
+  autostartOff(): Promise<void>;
+  /** Deletes the Colima VM setup made for Orcie (profile "orcie"), never another profile; false when there is none. */
+  deleteVm(): Promise<"deleted" | "none" | "failed">;
+  keyPath?: string;
+}
+
+/**
+ * `orcie reset` (owner, 2026-12-06: "nuke the whole local Orcie: every agent, the passwords, deregister, 2FA, everything, so the
+ * user can install again"). One question, answered by typing `reset`, then all of it, in an order that never strands the
+ * cloud name: stop and remove the containers, release the name with this Orcie's own key, then the images, the login item,
+ * the data folder (conversations, agents' files, vault, AI sign-ins, two-step, sign-ins), the server key and Orcie's VM.
+ * If the cloud can't be told, it stops before deleting anything it would need to try again (`--offline` goes on anyway).
+ * The orcie command itself stays, so `orcie setup` starts again.
+ */
+export async function reset(d: Deps, r: ResetDeps, o: { yes?: boolean; offline?: boolean } = {}): Promise<number> {
+  const s = readSettings(d);
+  d.log("orcie reset removes this Orcie from this machine completely, so you can install it again from the start:");
+  d.log("  - every agent, with its container, files and memory, and every conversation");
+  d.log("  - the vault (passwords), your AI sign-ins, two-step sign-in and every browser sign-in");
+  d.log("  - its cloud name and registration (the name is released), and the login item");
+  d.log(`  - Orcie's images, the server key${d.prebuilt ? ", and Orcie's Docker VM (Colima profile \"orcie\")" : ""}`);
+  d.log(`  data folder: ${d.dataDir}${s ? ` (port ${s.port})` : ""}`);
+  const refusal = existsSync(d.dataDir) ? dataFolderRefusal(d.dataDir, { home: d.home ?? homedir(), root: d.root }) : undefined;
+  if (refusal) { d.log(`Not resetting: ${d.dataDir} won't be deleted, because ${refusal}. Nothing changed.`); return 1; }
+  if (!o.yes) {
+    if (!d.interactive) { d.log("orcie reset asks you to type `reset` first, so it only runs in a terminal (or with --yes). Nothing changed."); return 1; }
+    const typed = (await d.ask("This can't be undone. Type reset to go on; anything else stops", "")).trim();
+    if (typed !== "reset") { d.log("Stopped. Nothing changed."); return 1; }
+  }
+  const done: string[] = [];
+  await r.autostartOff().catch(() => undefined);
+  await down(d).catch(() => 1);
+  const ws = await d.runtime.removeWorkspace?.().catch(() => undefined);
+  await d.runtime.removeLegacy?.(d.workspaceId, d.dataDir).catch(() => undefined);
+  done.push(ws ? `server stopped; ${ws.containers} container(s), ${ws.networks} network(s), ${ws.volumes} volume(s) removed` : "server stopped");
+  const pid = readPid(d);
+  if ((pid !== undefined && d.alive(pid)) || (s !== undefined && (await d.get(`http://127.0.0.1:${s.port}/api/health`))?.status === 200)) {
+    d.log(`Orcie is still running${s ? ` on port ${s.port}` : ""}, so nothing else was deleted. Stop it, then run orcie reset again.`);
+    return 1;
+  }
+  const cloud = existsSync(d.dataDir) ? await r.deregister().catch((e: unknown) => ({ retry: String(e) })) : "none";
+  if (typeof cloud === "object") {
+    if (!o.offline) {
+      d.log(`The cloud didn't confirm the release of this Orcie's name (${cloud.retry}). Nothing else was deleted, so you can try again:`);
+      d.log("run orcie reset again when this machine is online. Or run orcie reset --offline to delete everything anyway; the name then stays held until the cloud lets it go.");
+      return 1;
+    }
+    done.push("cloud not reached (--offline): the name stays held");
+  } else if (cloud !== "none") done.push(cloud === "deleted" ? "cloud name released" : "the cloud had no record of it");
+  const ls = await d.run("docker", ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"]);
+  const images = ls.code === 0 ? ls.stdout.split("\n").map((x) => x.trim()).filter((n) => /^orcie-(agent|agent-codex|browser)[^\s]*:/.test(n)) : [];
+  let removed = 0;
+  for (const n of images) if ((await d.run("docker", ["image", "rm", n])).code === 0) removed++;
+  if (images.length) done.push(`${removed} of ${images.length} image(s) removed`);
+  if (existsSync(d.dataDir)) {
+    const target = real(d.dataDir); const link = lstatSync(d.dataDir).isSymbolicLink();
+    rmSync(target, { recursive: true, force: true }); if (link) rmSync(d.dataDir, { force: true });
+    done.push("data folder deleted (agents, conversations, vault, sign-ins, two-step)");
+  }
+  if (r.keyPath && existsSync(r.keyPath)) { rmSync(r.keyPath, { force: true }); done.push("server key deleted"); }
+  if (d.prebuilt) {
+    const vm = await r.deleteVm().catch(() => "failed" as const);
+    if (vm === "deleted") done.push("Orcie's Docker VM deleted"); else if (vm === "failed") done.push("Orcie's Docker VM could not be deleted (run: colima delete orcie)");
+  }
+  d.log("");
+  d.log(`Reset: ${done.join("; ")}.`);
+  d.log("To start again: orcie setup");
+  return 0;
+}
+
 // ---------------------------------------------------------------- providers
 
 export async function providerCommand(d: Deps, args: readonly string[]): Promise<number> {
