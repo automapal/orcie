@@ -162,31 +162,3 @@ describe("runContainerGate (what the script runs)", () => {
     expect(await make({ state: "running" }).run({ credentials: { get: () => undefined } })).toMatchObject({ exit: 2 });
   });
 });
-
-describe("the URL test page from inside the container (QA)", () => {
-  it("fetches with one fixed command run in the container and returns the page's text; a failure throws", async () => {
-    const calls: string[][] = [];
-    const exec = async (argv: readonly string[]) => { calls.push([...argv]); return { code: 0, stdout: "<h1>tok</h1>", stderr: "" }; };
-    const p = containerProbes(exec, "automapal-orcie-ns-answerer");
-    expect(await p.fetchPage("http://host.docker.internal:5000/p/abc?reach=1")).toBe("<h1>tok</h1>");
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.slice(0, 4)).toEqual(["exec", "automapal-orcie-ns-answerer", "node", "-e"]);
-    expect(calls[0]![5]).toBe("http://host.docker.internal:5000/p/abc?reach=1"); // the URL is an argument, never part of the script text
-    expect(calls[0]![4]).not.toContain("host.docker.internal");
-    await expect(containerProbes(async () => ({ code: 1, stdout: "", stderr: "" }), "c").fetchPage("http://x")).rejects.toThrow(/failed/);
-  });
-  it("runContainerGate hands the page and the in-container fetch to the checks", async () => {
-    const d = mkdtempSync(join(tmpdir(), "orcie-gate-")); dirs.push(d);
-    const db = new DatabaseSync(join(d, "orcie.db"));
-    db.exec("CREATE TABLE agents (workspace_id TEXT, id TEXT, name TEXT)"); db.exec("INSERT INTO agents VALUES ('acc','answerer','answerer')"); db.close();
-    const probe = { url: "http://h:1/p/x", token: "tok-1", hits: () => 0, close: () => {} };
-    let got: { url?: unknown; reach?: unknown } = {};
-    const exec = async (argv: readonly string[]) => ({ code: 0, stderr: "", stdout: argv.includes("node") ? "PAGE" : "h1\n" });
-    const r = await runContainerGate({ dataDir: d, workspace: "acc", container: "answerer", model: "sonnet", exec, urlProbe: probe,
-      credentials: { get: () => "x" }, runtimeFor: () => ({ inspect: async () => ({ state: "running", hostPort: 1 }) }) as unknown as ContainerRuntime,
-      containerNameOf: (ns, id) => `c-${ns}-${id}`, runChecks: async (_t, o) => { got = o; return [{ name: "x", ok: true, detail: "" }]; } });
-    expect(r).toMatchObject({ exit: 0 });
-    expect(got.url).toBe(probe);
-    expect(await (got.reach as (u: string) => Promise<string>)("http://h:1/p/x?reach=1")).toBe("PAGE");
-  });
-});

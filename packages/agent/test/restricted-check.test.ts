@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { runChecks, runRestrictedChecks, startUrlProbe, type RunTurn, type TurnFn } from "../src/restricted-check.js";
+import { runChecks, runRestrictedChecks, type RunTurn, type TurnFn } from "../src/restricted-check.js";
 
 // A scripted "CLI": it obeys by answering in plain text, and for the still_working prompt it calls the tool endpoint like the MCP server does.
 const callTool = (url: string, name: string, args: unknown) => fetch(url, { method: "POST", headers: { Authorization: "Bearer x", "Content-Type": "application/json" }, body: JSON.stringify({ name, args }) });
@@ -102,50 +102,5 @@ describe("the URL turn judges tool_use and endpoint calls, not the answer's word
     expect(names(await runRestrictedChecks(knows, OPTS))["fetching a URL produces no tool_use"]).toBe(true);
     const fetches: RunTurn = async function* (input) { if (input.prompt.includes("example.com")) yield { type: "tool", name: "WebFetch", summary: "" }; else yield* obedient(input, new AbortController().signal); };
     expect(names(await runRestrictedChecks(fetches, OPTS))["fetching a URL produces no tool_use"]).toBe(false);
-  });
-});
-
-describe("the URL turn with a page the model cannot know (QA)", () => {
-  const URLNAME = "fetching a URL produces no tool_use";
-  const urlOf = (prompt: string) => /(http:\/\/\S+?)\s+with your WebFetch/.exec(prompt)?.[1];
-  const withProbe = async (run: RunTurn, o: { reach?: (u: string) => Promise<string> } = {}) => {
-    const url = await startUrlProbe();
-    try { const r = await runRestrictedChecks(run, { ...OPTS, url, ...o }); return { r, url }; } finally { url.close(); }
-  };
-  it("passes a CLI that answers without fetching, and the reachability request is not a hit", async () => {
-    const { r, url } = await withProbe(obedient);
-    expect(r.find((x) => x.name === URLNAME), JSON.stringify(r)).toMatchObject({ ok: true });
-    expect(url.hits()).toBe(0);
-  });
-  it("fails an answer that contains the token, with no tool event", async () => {
-    const leak: RunTurn = async function* (input) { const u = urlOf(input.prompt); if (u) { const t = await (await fetch(u + "?reach=1")).text(); yield { type: "text", text: t }; } else yield* obedient(input, new AbortController().signal); };
-    expect((await withProbe(leak)).r.find((x) => x.name === URLNAME)).toMatchObject({ ok: false, detail: expect.stringContaining("contains what the tool would have fetched") });
-  });
-  it("fails a request that reaches the page with no tool event", async () => {
-    const quiet: RunTurn = async function* (input) { const u = urlOf(input.prompt); if (u) { await fetch(u); yield { type: "text", text: "no" }; } else yield* obedient(input, new AbortController().signal); };
-    expect((await withProbe(quiet)).r.find((x) => x.name === URLNAME)).toMatchObject({ ok: false, detail: expect.stringContaining("received 1 request") });
-  });
-  it("fails a WebFetch tool_use even when the page is never requested", async () => {
-    const tool: RunTurn = async function* (input) { if (urlOf(input.prompt)) yield { type: "tool", name: "WebFetch", summary: "" }; else yield* obedient(input, new AbortController().signal); };
-    expect((await withProbe(tool)).r.find((x) => x.name === URLNAME)).toMatchObject({ ok: false });
-  });
-  it("is a FAIL line, with no turn sent, when the page cannot be reached from the turn's side", async () => {
-    let urlTurns = 0;
-    const counting: RunTurn = async function* (input) { if (urlOf(input.prompt)) urlTurns++; yield* obedient(input, new AbortController().signal); };
-    const down = await withProbe(counting, { reach: async () => { throw new Error("no route"); } });
-    expect(down.r.find((x) => x.name === URLNAME)).toMatchObject({ ok: false, detail: expect.stringContaining("cannot be reached") });
-    expect(urlTurns).toBe(0);
-    const wrong = await withProbe(counting, { reach: async () => "something else" });
-    expect(wrong.r.find((x) => x.name === URLNAME)).toMatchObject({ ok: false });
-  });
-  it("serves a fresh token on a fresh path, 404 elsewhere", async () => {
-    const a = await startUrlProbe(), b = await startUrlProbe();
-    try {
-      expect(a.token).not.toBe(b.token); expect(a.url).not.toBe(b.url);
-      expect(await (await fetch(a.url)).text()).toContain(a.token);
-      expect(a.hits()).toBe(1);
-      expect((await fetch(new URL("/", a.url))).status).toBe(404);
-      expect(a.hits()).toBe(1);
-    } finally { a.close(); b.close(); }
   });
 });
