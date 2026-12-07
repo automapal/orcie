@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { normalizeAudit, type Api } from "../src/api";
-import { AUDIT_AREAS, AuditPage, auditWords, isWarning } from "../src/AuditPage";
+import { AUDIT_AREAS, AuditPage, auditWords, detailWords, isWarning } from "../src/AuditPage";
 import { formatLocation, parseLocation } from "../src/routes";
 import type { AuditEntry } from "../src/contract";
 
@@ -51,6 +51,13 @@ describe("audit data", () => {
     // Areas with only a few, rare rows (disk, member, provider, ...) show under Everything.
     expect([...byArea].filter(([a, n]) => n >= 5 && !filtered.has(a)).map(([a]) => a).sort()).toEqual([]);
   });
+  it("says task details in words, without the task id", () => {
+    expect(detailWords("task.created", "t-f3a511c01c30 source user")).toBe("Added by you");
+    expect(detailWords("task.created", "t-abc source agent held")).toBe("Added by the agent, waiting for your approval");
+    expect(detailWords("task.started", "t-abc attempt 2")).toBe("Attempt 2");
+    expect(detailWords("task.cancel", "t-abc")).toBe("");
+    expect(detailWords("task.refused", "task_add: autonomy off")).toBe("task_add: autonomy off");
+  });
   it("routes /audit", () => {
     expect(parseLocation("/audit")).toEqual({ kind: "audit" });
     expect(formatLocation({ kind: "audit" })).toBe("/audit");
@@ -76,7 +83,7 @@ describe("audit page", () => {
     await waitFor(() => expect(screen.getAllByTestId("audit-row")).toHaveLength(101));
     expect(audit).toHaveBeenLastCalledWith({ limit: 100, before: 101 });
 
-    fireEvent.click(screen.getAllByTestId("audit-filter").find((b) => b.dataset.area === "room.")!);
+    fireEvent.change(screen.getByTestId("audit-filter"), { target: { value: "room." } });
     await waitFor(() => expect(screen.getAllByTestId("audit-row")).toHaveLength(1));
     expect(audit).toHaveBeenLastCalledWith({ limit: 100, kind: "room." });
     expect(screen.queryByTestId("audit-more")).toBeNull();

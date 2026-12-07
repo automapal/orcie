@@ -13,7 +13,7 @@ test("the audit log shows a restart under Agents with the agent's name", async (
   await page.getByTestId("open-audit").click();
   await expect(page).toHaveURL(/\/audit$/);
   await expect(page.getByTestId("audit-page")).toBeVisible();
-  await page.locator('[data-testid="audit-filter"][data-area="agent."]').click();
+  await page.getByTestId("audit-filter").selectOption("agent.");
   const row = page.locator('[data-testid="audit-row"][data-kind="agent.restarted"]').first();
   await expect(row).toContainText("Agent restarted");
   await expect(row).toContainText(a.name);

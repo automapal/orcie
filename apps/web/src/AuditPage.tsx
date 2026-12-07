@@ -206,11 +206,13 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
       ) : null}
       {tab === "calls" && toolCalls ? toolCalls : <>
       <p className="admin-sub page-lead">Everything that changed who can do what: hiring, lay-offs, rooms, sign-ins, two-factor, passwords, tasks, requests, and tool calls the platform refused. Newest first.</p>
-      <div className="audit-filters" role="group" aria-label="Show">
-        {AUDIT_AREAS.map((a) => (
-          <button key={a.id || "all"} type="button" className="chip" data-testid="audit-filter" data-area={a.id} aria-pressed={area === a.id} onClick={() => setArea(a.id)}>{a.label}</button>
-        ))}
-      </div>
+      {/* One drop-down, not a chip per area: 17 chips took five rows on a phone before the first entry (UI review 2). */}
+      <label className="audit-filters">
+        <span>Show</span>
+        <select data-testid="audit-filter" value={area} onChange={(e) => setArea(e.target.value)}>
+          {AUDIT_AREAS.map((a) => <option key={a.id || "all"} value={a.id}>{a.label}</option>)}
+        </select>
+      </label>
       {error ? <p className="error" role="alert" data-testid="audit-error">{error}</p> : null}
       {!loading && !error && entries.length === 0 ? <p className="admin-note" data-testid="audit-empty">Nothing recorded here yet.</p> : null}
       <ol className="audit-list">
@@ -224,7 +226,7 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
                 <b>{auditWords(e.kind)}</b>
                 {agent ? <span className="audit-agent"> · {agent}</span> : null}
                 {e.conversationId && conv ? <> · <button type="button" className="gs-link" data-testid="audit-conversation" onClick={() => onOpenConversation(e.conversationId!)}>{conv}</button></> : null}
-                {e.detail ? <small>{detailWords(e.kind, e.detail)}</small> : null}
+                {e.detail && detailWords(e.kind, e.detail) ? <small>{detailWords(e.kind, e.detail)}</small> : null}
               </span>
             </li>
           );
@@ -247,7 +249,18 @@ const FIELD_WORDS: Readonly<Record<string, string>> = {
   "org.team": "team", "org.manager": "manager", "org.responsibilities": "responsibilities",
   "web=true": "web access on", "web=false": "web access off", "browser=true": "browser on", "browser=false": "browser off",
 };
+// Task rows carry the task id first ("t-… source user", "t-… attempt 2"); the id means nothing on this page.
+const TASK_ID = /^t-[A-Za-z0-9_-]+\s*/;
 export function detailWords(kind: string, detail: string): string {
+  if (kind.startsWith("task.") && TASK_ID.test(detail)) {
+    const rest = detail.replace(TASK_ID, "");
+    if (kind === "task.created") {
+      const by = /\bsource user\b/.test(rest) ? "Added by you" : /\bsource agent\b/.test(rest) ? "Added by the agent" : "";
+      return [by, /\bheld\b/.test(rest) ? "waiting for your approval" : ""].filter(Boolean).join(", ");
+    }
+    const attempt = /^attempt (\d+)$/.exec(rest);
+    return attempt ? `Attempt ${attempt[1]}` : rest;
+  }
   if (kind !== "agent.profile_changed" || !detail.startsWith("fields: ")) return detail;
   const names = detail.slice("fields: ".length).split(",").map((f) => f.trim()).filter((f) => f && f !== "none");
   return names.length === 0 ? "Nothing changed" : `Changed: ${names.map((f) => FIELD_WORDS[f] ?? f).join(", ")}`;
