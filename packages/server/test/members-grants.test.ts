@@ -124,6 +124,17 @@ describe("L2.3 member posting (S11, taint)", () => {
     expect(nothing).toEqual([]);
   });
 
+  it("a member's session says whether they may post (canSend), never on the owner's", async () => {
+    const w = await world();
+    const mine = async () => (await json(await call(w.mia, "GET", "/api/session"))).canSend;
+    expect(await mine()).toBe(true);
+    await call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "member", canSend: false, rooms: [w.granted], agents: ["echo"] });
+    expect(await mine()).toBe(false);
+    await call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "viewer", canSend: true, rooms: [w.granted], agents: ["echo"] });
+    expect(await mine()).toBe(false);
+    expect((await json(await call(w.owner, "GET", "/api/session"))).canSend).toBeUndefined();
+  });
+
   it("a member's message wakes only the agents granted to them", async () => {
     const w = await world({ agents: [] });
     const r = await post(w, w.granted, { text: "anyone there?", clientMessageId: "e1" });

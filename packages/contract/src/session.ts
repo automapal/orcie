@@ -15,6 +15,8 @@ export type SessionBody = Omit<Wire<SessionBodyJson>, "role" | "personState"> & 
   readonly status?: MemberStatus;
   /** D78: seconds until a denied person may ask again (status denied). */
   readonly retryAfter?: number;
+  /** On an approved member's session only (never the owner's): whether they may post. false for a viewer. Lets the page show the read-only note before a first refused post. */
+  readonly canSend?: boolean;
 };
 
 /** Every locked 2FA attempt, whichever limit tripped: 429 with this body (spec 04 section 2). */
