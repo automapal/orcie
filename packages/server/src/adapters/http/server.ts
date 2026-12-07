@@ -631,6 +631,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const REQUEST_CAP = 20, REQUEST_TTL_MS = 14 * 86_400_000, DENY_MS = 7 * 86_400_000, SIGNUPS_PER_HOUR = 5;
   const publishAccess = () => store.publishEvent({ type: "access", waiting: people.pendingOpen(clock.now()).length });
   /** Deletes requests nobody answered in 14 days and denials that ended; ends their sessions. */
+  const APPROVAL_TTL_MS = 14 * 86_400_000;
+  /**
+   * D78 (lead's ruling): an approved member on a public address who has not set up their own two-step within 14 days of approval
+   * loses only the public address (403 needs_owner there, no enrolment); local use is unchanged and nothing ever expires there.
+   * Worked out on each request from `approved_at`, never from a state a sweep sets.
+   */
+  const enrolExpired = (p: Person) => !!publicHost && p.role !== "owner" && p.state === "approved" && p.approvedAt !== null
+    && Date.parse(p.approvedAt) + APPROVAL_TTL_MS <= clock.now().getTime() && !twofaOf(p).enrolled();
   const sweepAccessRequests = () => {
     const gone = people.sweepRequests(clock.now(), REQUEST_TTL_MS);
     for (const id of gone) { cutStreams(sessions.deletePerson(id)); memberTwofa.delete(id); memberTwofaStores.get(id)?.close(); memberTwofaStores.delete(id); }
@@ -1261,6 +1269,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (pub) {
             const mine = twofaOf(session.person);
             if (!mine.enrolled()) {
+              if (enrolExpired(session.person)) { req.resume(); return send(res, 403, { error: "needs_owner", code: "needs_owner" }); }
               if (!(method === "POST" && (pat === "/api/2fa/enroll" || pat === "/api/2fa/confirm")) && !(method === "GET" && pat === "/api/2fa")) { req.resume(); return send(res, 403, { error: "needs_enrol", code: "needs_enrol" }); }
             } else if (!session.passed) {
               if (!(method === "POST" && pat === "/api/2fa/verify") && !(method === "GET" && pat === "/api/2fa")) { req.resume(); return send(res, 403, { error: "2fa_required", code: "2fa_required" }); }
@@ -1268,7 +1277,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           }
           const memberRoute = !!pat && !pat.startsWith("/api/2fa");
           // L2.3: an approved member reaches only the event stream and the conversation routes; each of those filters by grant itself.
-          const memberOk = !!hit && ((method === "GET" && (pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages"))
+          const memberOk = !!hit && ((method === "GET" && (pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages" || pat === "/api/conversations/:id/threads/:seq" || pat === "/api/search"))
             || (method === "POST" && pat === "/api/conversations/:id/messages"));
           const twofaOpen = pub && !!pat && pat.startsWith("/api/2fa");
           if (!(twofaOpen || (memberRoute && memberOk))) { req.resume(); return send(res, 404, { error: "not_found" }); }
@@ -1650,6 +1659,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             id: p.id, displayName: p.displayName, email: p.email, state: p.state, role: p.role, createdAt: p.createdAt,
             ...(p.lastSeenAt ? { lastSeenAt: p.lastSeenAt } : {}), googleLinked: p.googleSub !== null,
             twoFactor: twofaOf(p).enrolled(),
+            ...(enrolExpired(p) ? { enrolExpired: true } : {}),
             ...(p.state === "pending" && people.denial(p.id, clock.now()) ? { deniedUntil: new Date(people.denial(p.id, clock.now())!).toISOString() } : {}),
             ...(p.role === "owner" ? {} : { canSend: p.canSend, grants: people.grants(p.id) }),
           }));
@@ -1672,7 +1682,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (person.state !== "pending") return send(res, 409, { error: "not_pending", code: "not_pending" });
           if (!rooms.every((r) => store.conversation(r)?.kind === "room") || !agentIds.every((a) => store.agents().some((x) => x.id === a))) return send(res, 400, { error: "bad_request", code: "bad_grants" });
           people.clearDenial(person.id);
-          people.setState(person.id, "approved");
+          people.setState(person.id, "approved", clock.now());
           people.setAccess(person.id, { role: role as "member" | "viewer", canSend: b["canSend"] === true && role === "member", rooms, agents: agentIds });
           audit.record({ kind: "access.approved", detail: `${person.id}: role ${role}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
           publishAccess();
@@ -1741,6 +1751,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const p = people.get(person.id)!;
           return send(res, 200, { id: p.id, role: p.role, canSend: p.canSend, grants: people.grants(p.id) });
         }
+        case "POST /api/people/:id/reopen-enrolment": {
+          // The member did not set up two-step in 14 days: lets them try again on the public address. Grants are not touched.
+          req.resume();
+          const person = people.get(id!);
+          if (!person) return send(res, 404, { error: "not_found", code: "not_found" });
+          if (person.role === "owner" || person.state !== "approved" || !enrolExpired(person)) return send(res, 409, { error: "not_expired", code: "not_expired" });
+          people.restartApproval(person.id, clock.now());
+          audit.record({ kind: "person.enrolment_reopened", detail: person.id }, clock.now());
+          return send(res, 200, { reopened: true, approvedUntil: new Date(clock.now().getTime() + APPROVAL_TTL_MS).toISOString() });
+        }
         case "POST /api/people/:id/2fa/reset": {
           // D78: a member lost their phone. Deletes that person's secret and recovery codes and ends all their sessions; the owner's own
           // two-step is reset only on this computer (`orcie 2fa-reset`).
@@ -1760,7 +1780,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const person = people.get(id!);
           if (!person) return send(res, 404, { error: "not_found" });
           if (person.role === "owner") return send(res, 409, { error: "owner_record" });
-          people.setState(person.id, b["state"]);
+          people.setState(person.id, b["state"], clock.now());
           audit.record({ kind: "person.state", detail: `${person.id}: ${person.state} -> ${b["state"]}` }, clock.now());
           if (b["state"] === "disabled") cutStreams(sessions.deletePerson(person.id));
           const p = people.get(person.id)!;
@@ -1952,19 +1972,22 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           } finally { if (!started) vmClaimed = false; }
         }
         case "GET /api/session": {
-          const me = session!.person;
+          if (session!.person.role !== "owner") sweepAccessRequests();
+          const me = people.get(session!.person.id) ?? session!.person;
           const isOwner = me.role === "owner";
           // 2FA: the owner's always once enrolled (spec 04 section 2); a member's on the public address (D78), with their own secret.
           const mine = twofaOf(me);
           const memberTwoStep = !isOwner && isPub(req) && me.state === "approved";
           const required = isOwner ? twofa.required() : memberTwoStep;
           const deniedUntil = !isOwner && me.state === "pending" ? people.denial(me.id, clock.now()) : undefined;
-          const status: MemberStatus | undefined = isOwner ? undefined : deniedUntil ? "denied" : me.state !== "approved" ? "pending" : memberTwoStep && !mine.enrolled() ? "needs_enrol" : "approved";
+          const status: MemberStatus | undefined = isOwner ? undefined : deniedUntil ? "denied" : me.state !== "approved" ? "pending" : memberTwoStep && !mine.enrolled() && !enrolExpired(me) ? "needs_enrol" : "approved";
           const body: SessionBody = {
             personId: me.id, displayName: me.displayName, role: me.role, csrfToken: session!.csrf,
             secondFactorPassed: session!.passed || !required, secondFactorRequired: required, secondFactorEnrolled: isOwner ? twofa.enrolled() : memberTwoStep && mine.enrolled(),
             personState: me.state,
             ...(status ? { status } : {}),
+            ...(!isOwner && memberTwoStep && enrolExpired(me) ? { enrolExpired: true } : {}),
+            ...(status === "needs_enrol" && me.approvedAt ? { approvedUntil: new Date(Date.parse(me.approvedAt) + APPROVAL_TTL_MS).toISOString() } : {}),
             ...(deniedUntil ? { retryAfter: Math.max(1, Math.ceil((deniedUntil - clock.now().getTime()) / 1000)) } : {}),
             // Route groups served here. The page calls one only when its flag is on (no 501s at start-up).
             features: { requests: true, files: true, browser: browserAvailable && !!opts.containers, vault: VAULT_ENABLED, vm: isOwner && await vmRuntime() === "colima" }, // the same pair the browser routes check
@@ -2084,6 +2107,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           return p ? send(res, 200, p) : notFound(res);
         }
         case "GET /api/conversations/:id/threads/:seq": {
+          if (!canSee(session!.person, id!)) return notFound(res); // ungranted, a DM and unknown are the same 404
           const seq = Number(hit.params["seq"]);
           if (!isValidSeq(seq)) return notFound(res);
           const t = store.thread(id!, seq);
