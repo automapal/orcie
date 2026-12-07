@@ -20,8 +20,12 @@ export const GATEWAY_COMMENT = "orcie-host-gateway";
 export const vmStateFile = (dataDir: string) => join(dataDir, "vm-hardening.json");
 
 export interface VmHardening {
-  /** False when the engine isn't Orcie's own Colima profile: nothing was changed. */
+  /** False when the engine isn't Orcie's own Colima profile. */
   readonly own: boolean;
+  /** A Colima VM Orcie didn't create (`default` or another profile): only the browser profile goes in, after the owner's yes. */
+  readonly shared?: string;
+  /** For a shared VM: the owner's saved answer for that VM (undefined: not asked yet). */
+  readonly consent?: boolean;
   readonly profile?: "loaded" | "refused" | "failed" | "missing";
   readonly gateway?: "on" | "failed";
 }
@@ -51,35 +55,99 @@ export const profileScript = (b64: string) =>
 export const manualProfileCommand = (root: string, colimaProfile?: string) =>
   `colima ssh${colimaProfile ? ` -p ${colimaProfile}` : ""} -- sudo sh -c 'cat > /etc/apparmor.d/orcie-browser && apparmor_parser -r /etc/apparmor.d/orcie-browser' < "${join(root, BROWSER_PROFILE_FILE)}"`;
 
-/** Is Docker, as Orcie uses it now, Orcie's own Colima profile? Its context is `colima-orcie` and the profile exists. */
-export async function ownVm(io: EngineIo): Promise<string | undefined> {
-  if (io.env.platform !== "darwin") return undefined;
+export type CurrentVm =
+  | { readonly kind: "own"; readonly colima: string; readonly profile: string }
+  | { readonly kind: "shared"; readonly colima: string; readonly profile: string }
+  | { readonly kind: "other" };
+
+/** Which VM Docker points at now: Orcie's own Colima profile, another Colima profile (`colima` is `default`), or anything else. */
+export async function currentVm(io: EngineIo): Promise<CurrentVm> {
+  if (io.env.platform !== "darwin") return { kind: "other" };
   const colima = findCommand(io.env, "colima");
-  if (!colima) return undefined;
+  if (!colima) return { kind: "other" };
   const ctx = await io.run("docker", ["context", "show"], { timeoutMs: 10_000 }).catch(() => ({ code: 1, stdout: "", stderr: "" }));
-  return ctx.code === 0 && ctx.stdout.trim() === DOCKER_CONTEXT ? colima : undefined;
+  const name = ctx.code === 0 ? ctx.stdout.trim() : "";
+  if (name === DOCKER_CONTEXT) return { kind: "own", colima, profile: COLIMA_PROFILE };
+  const m = /^colima(?:-([A-Za-z0-9._-]{1,64}))?$/.exec(name);
+  return m ? { kind: "shared", colima, profile: m[1] ?? "default" } : { kind: "other" };
 }
 
-/** Load the profile and set the gateway rule in Orcie's own VM; nothing anywhere else. Never throws, never stops `up`. */
-export async function hardenVm(io: EngineIo, root: string, dataDir: string): Promise<VmHardening> {
-  const colima = await ownVm(io);
-  if (!colima) { save(dataDir, { own: false }); return { own: false }; }
-  const ssh = (script: string) => io.run(colima, ["ssh", "-p", COLIMA_PROFILE, "--", "sudo", "sh", "-c", script], { timeoutMs: 60_000 })
-    .catch(() => ({ code: 1, stdout: "", stderr: "" }));
+/** Is Docker, as Orcie uses it now, Orcie's own Colima profile? Its context is `colima-orcie`. */
+export async function ownVm(io: EngineIo): Promise<string | undefined> {
+  const vm = await currentVm(io);
+  return vm.kind === "own" ? vm.colima : undefined;
+}
 
-  let profile: VmHardening["profile"];
+/** QA: the owner's yes for a shared VM is saved per Colima profile; another VM is asked again. */
+export const consentFile = (dataDir: string) => join(dataDir, "vm-consent.json");
+export function readConsent(dataDir: string): Record<string, boolean> {
+  try {
+    const j = JSON.parse(readFileSync(consentFile(dataDir), "utf8")) as Record<string, unknown>;
+    return Object.fromEntries(Object.entries(j).filter((e): e is [string, boolean] => typeof e[1] === "boolean"));
+  } catch { return {}; }
+}
+export function writeConsent(dataDir: string, profile: string, allowed: boolean) {
+  writeFileSync(consentFile(dataDir), JSON.stringify({ ...readConsent(dataDir), [profile]: allowed }), { mode: 0o600 });
+}
+export const consentQuestion = (profile: string) =>
+  `Let Orcie load its browser's security profile (AppArmor) into your Colima VM "${profile}"? Without it, agents work with their browser off. It changes nothing else in that VM.`;
+
+/** Root in a Colima VM, one fixed script. */
+const sshIn = (io: EngineIo, colima: string, profile: string, script: string) =>
+  io.run(colima, ["ssh", "-p", profile, "--", "sudo", "sh", "-c", script], { timeoutMs: 60_000 }).catch(() => ({ code: 1, stdout: "", stderr: "" }));
+
+/** The verified profile bytes, or why not: never loads a file that differs from the one shipped. */
+function verifiedProfile(io: EngineIo, root: string): { b64: string } | "missing" | "refused" {
   const file = join(root, BROWSER_PROFILE_FILE);
-  if (!existsSync(file)) profile = "missing";
-  else {
-    const bytes = readFileSync(file);
-    if (createHash("sha256").update(bytes).digest("hex") !== BROWSER_PROFILE_SHA256) {
-      profile = "refused";
-      io.log(`The browser's security profile in this install differs from the one Orcie shipped, so it was not loaded and the browser stays off. Reinstall Orcie (brew reinstall --cask automapal/tap/orcie) to restore it.`);
-    } else profile = (await ssh(profileScript(bytes.toString("base64")))).code === 0 ? "loaded" : "failed";
+  if (!existsSync(file)) return "missing";
+  const bytes = readFileSync(file);
+  if (createHash("sha256").update(bytes).digest("hex") !== BROWSER_PROFILE_SHA256) {
+    io.log(`The browser's security profile in this install differs from the one Orcie shipped, so it was not loaded and the browser stays off. Reinstall Orcie (brew reinstall --cask automapal/tap/orcie) to restore it.`);
+    return "refused";
   }
-  if (profile === "failed") io.log("Orcie couldn't load the browser's security profile in its VM, so agents answer with their browser off. `orcie doctor` shows the command.");
+  return { b64: bytes.toString("base64") };
+}
 
-  const g = await ssh(GATEWAY_SCRIPT);
+/** Removes Orcie's profile from a shared VM (uninstall, with a yes on record). Only that name; nothing else in the VM. */
+export const UNLOAD_SCRIPT = "set -e\nif [ -f /etc/apparmor.d/orcie-browser ]; then apparmor_parser -R /etc/apparmor.d/orcie-browser || true; rm -f /etc/apparmor.d/orcie-browser; fi";
+export async function unloadShared(io: EngineIo, dataDir: string): Promise<"unloaded" | "skipped" | "failed"> {
+  const vm = await currentVm(io);
+  if (vm.kind !== "shared" || readConsent(dataDir)[vm.profile] !== true) return "skipped";
+  // Another Orcie install on the same VM may still use it: leave it while any Orcie browser container exists there.
+  const others = await io.run("docker", ["ps", "-aq", "--filter", "label=com.automapal.orcie.browser"], { timeoutMs: 15_000 }).catch(() => ({ code: 1, stdout: "x", stderr: "" }));
+  if (others.code !== 0 || others.stdout.trim() !== "") return "skipped";
+  return (await sshIn(io, vm.colima, vm.profile, UNLOAD_SCRIPT)).code === 0 ? "unloaded" : "failed";
+}
+
+/**
+ * Orcie's own VM: load the profile and set the gateway rule. A shared Colima VM: load the profile only, and only with the owner's
+ * yes for that VM (asked when `ask` and a person or --yes can answer; no answer is saved without one). Never throws, never stops `up`.
+ */
+export async function hardenVm(io: EngineIo, root: string, dataDir: string, o: { ask?: boolean } = {}): Promise<VmHardening> {
+  const vm = await currentVm(io);
+  if (vm.kind === "other") { save(dataDir, { own: false }); return { own: false }; }
+  const load = async (): Promise<VmHardening["profile"]> => {
+    const v = verifiedProfile(io, root);
+    if (typeof v === "string") return v;
+    const ok = (await sshIn(io, vm.colima, vm.profile, profileScript(v.b64))).code === 0;
+    if (!ok) io.log("Orcie couldn't load the browser's security profile in its VM, so agents answer with their browser off. `orcie doctor` shows the command.");
+    return ok ? "loaded" : "failed";
+  };
+
+  if (vm.kind === "shared") {
+    let consent: boolean | undefined = readConsent(dataDir)[vm.profile];
+    if (consent === undefined && o.ask && (io.yes || io.interactive)) {
+      consent = io.yes ? true : await io.confirm(consentQuestion(vm.profile), false);
+      writeConsent(dataDir, vm.profile, consent);
+    }
+    // QA: never the gateway rule in a VM shared with other containers; the browser is kept off the host by its own network and proxy.
+    const r: VmHardening = { own: false, shared: vm.profile, ...(consent === undefined ? {} : { consent }), ...(consent ? { profile: await load() } : {}) };
+    save(dataDir, r);
+    return r;
+  }
+
+  const profile = await load();
+  const g = await sshIn(io, vm.colima, vm.profile, GATEWAY_SCRIPT);
   const gateway: VmHardening["gateway"] = g.code === 0 && g.stdout.trim().split("\n").at(-1) === "1" ? "on" : "failed";
   if (gateway === "failed") io.log("Warning: Orcie couldn't block its agents from this computer's localhost (the VM firewall rule). Orcie runs anyway; its own pages still need your sign-in. `orcie doctor` shows more.");
   const r: VmHardening = { own: true, profile, gateway };

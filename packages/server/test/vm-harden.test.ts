@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { EngineIo } from "../src/cli/engine.js";
 import {
-  BROWSER_PROFILE_FILE, BROWSER_PROFILE_SHA256, GATEWAY_COMMENT, GATEWAY_SCRIPT, hardenVm, manualProfileCommand, readVmHardening, vmStateFile,
+  BROWSER_PROFILE_FILE, BROWSER_PROFILE_SHA256, GATEWAY_COMMENT, GATEWAY_SCRIPT, hardenVm, manualProfileCommand, readConsent, readVmHardening,
+  UNLOAD_SCRIPT, unloadShared, vmStateFile, writeConsent,
 } from "../src/cli/vm-harden.js";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -19,20 +20,23 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 /** An engine view: docker's context and colima's answers per test; every command is recorded. */
-function io(o: { context?: string; profileCode?: number; gateway?: { code: number; stdout: string }; platform?: string } = {}) {
+function io(o: { context?: string; profileCode?: number; gateway?: { code: number; stdout: string }; platform?: string; yes?: boolean; interactive?: boolean; answer?: boolean; others?: string } = {}) {
+  const asked: string[] = [];
   const ran: string[][] = []; const out: string[] = [];
   const e: EngineIo = {
     env: { platform: o.platform ?? "darwin", host: { cpus: 4, memGiB: 16 }, home: root, path: "/opt/homebrew/bin", exists: (p) => p === "/opt/homebrew/bin/colima" },
-    cask: true, interactive: false, yes: false, log: (l) => out.push(l), confirm: async (_q, f) => f, sleep: async () => {}, now: () => 0,
+    cask: true, interactive: o.interactive ?? false, yes: o.yes ?? false, log: (l) => out.push(l), sleep: async () => {}, now: () => 0,
+    confirm: async (q, f) => { asked.push(q); return o.answer ?? f; },
     run: async (cmd, args) => {
       ran.push([cmd, ...args]);
+      if (cmd === "docker" && args[0] === "ps") return { code: 0, stdout: o.others ?? "", stderr: "" };
       if (cmd === "docker") return { code: 0, stdout: `${o.context ?? "colima-orcie"}\n`, stderr: "" };
       const script = args.at(-1) ?? "";
       if (script.includes("apparmor_parser")) return { code: o.profileCode ?? 0, stdout: "", stderr: "" };
       return { code: o.gateway?.code ?? 0, stdout: o.gateway?.stdout ?? "1\n", stderr: "" };
     },
   };
-  return { e, ran, out, ssh: () => ran.filter((r) => r[0] === "/opt/homebrew/bin/colima") };
+  return { e, ran, out, asked, ssh: () => ran.filter((r) => r[0] === "/opt/homebrew/bin/colima") };
 }
 
 describe("Orcie's own VM: browser profile and host-gateway block (docs/design/vm-hardening.md)", () => {
@@ -61,12 +65,70 @@ describe("Orcie's own VM: browser profile and host-gateway block (docs/design/vm
     expect(w.out.join("\n")).toContain("differs from the one Orcie shipped");
   });
 
-  it("on an engine Orcie didn't create (another context, or not macOS) nothing runs in any VM", async () => {
-    for (const w of [io({ context: "colima" }), io({ context: "desktop-linux" }), io({ context: "orbstack" }), io({ platform: "linux" })]) {
-      expect(await hardenVm(w.e, root, dataDir)).toEqual({ own: false });
+  it("Docker Desktop, OrbStack, Linux: nothing runs in any VM", async () => {
+    for (const w of [io({ context: "desktop-linux" }), io({ context: "orbstack" }), io({ platform: "linux" })]) {
+      expect(await hardenVm(w.e, root, dataDir, { ask: true, })).toEqual({ own: false });
       expect(w.ssh()).toEqual([]);
     }
     expect(readVmHardening(dataDir)).toMatchObject({ own: false });
+  });
+
+  it("a shared Colima VM with no yes on record: nothing runs, and no answer is saved without someone to give it", async () => {
+    const w = io({ context: "colima" });
+    expect(await hardenVm(w.e, root, dataDir, { ask: true })).toEqual({ own: false, shared: "default" });
+    expect(w.ssh()).toEqual([]); expect(w.asked).toEqual([]); expect(readConsent(dataDir)).toEqual({});
+  });
+
+  it("colima-default with a yes runs only the profile script, never the gateway rule (QA)", async () => {
+    const w = io({ context: "colima", yes: true });
+    expect(await hardenVm(w.e, root, dataDir, { ask: true })).toEqual({ own: false, shared: "default", consent: true, profile: "loaded" });
+    const ssh = w.ssh();
+    expect(ssh).toHaveLength(1);
+    expect(ssh[0]!.slice(1, 4)).toEqual(["ssh", "-p", "default"]);
+    expect(ssh[0]!.at(-1)).toContain("apparmor_parser -r /etc/apparmor.d/orcie-browser");
+    expect(ssh.some((c) => c.at(-1) === GATEWAY_SCRIPT || (c.at(-1) ?? "").includes("iptables"))).toBe(false);
+    expect(readConsent(dataDir)).toEqual({ default: true });
+  });
+
+  it("the question defaults to no; a no is saved for that VM and nothing runs; another VM is asked again", async () => {
+    const no = io({ context: "colima", interactive: true });
+    expect(await hardenVm(no.e, root, dataDir, { ask: true })).toEqual({ own: false, shared: "default", consent: false });
+    expect(no.asked).toHaveLength(1); expect(no.ssh()).toEqual([]);
+    expect(readConsent(dataDir)).toEqual({ default: false });
+    const again = io({ context: "colima", interactive: true, answer: true });
+    await hardenVm(again.e, root, dataDir, { ask: true });
+    expect(again.asked).toEqual([]); expect(again.ssh()).toEqual([]); // the saved no stands until `orcie browser-profile on`
+    const other = io({ context: "colima-work", interactive: true, answer: true });
+    expect((await hardenVm(other.e, root, dataDir, { ask: true })).profile).toBe("loaded");
+    expect(other.asked).toHaveLength(1); expect(other.ssh()[0]!.slice(1, 4)).toEqual(["ssh", "-p", "work"]);
+    expect(readConsent(dataDir)).toEqual({ default: false, work: true });
+  });
+
+  it("a shared VM with a yes still refuses a profile file that differs from the shipped one", async () => {
+    writeConsent(dataDir, "default", true);
+    writeFileSync(join(root, BROWSER_PROFILE_FILE), "profile orcie-browser flags=(complain) {}\n");
+    const w = io({ context: "colima" });
+    expect((await hardenVm(w.e, root, dataDir)).profile).toBe("refused");
+    expect(w.ssh()).toEqual([]);
+  });
+
+  it("uninstall unloads only Orcie's profile, only with a yes on record, and not while another Orcie's browser is on that VM", async () => {
+    expect(await unloadShared(io({ context: "colima" }).e, dataDir)).toBe("skipped");
+    writeConsent(dataDir, "default", true);
+    const busy = io({ context: "colima", others: "abc123\n" });
+    expect(await unloadShared(busy.e, dataDir)).toBe("skipped"); expect(busy.ssh()).toEqual([]);
+    const w = io({ context: "colima" });
+    expect(await unloadShared(w.e, dataDir)).toBe("unloaded");
+    expect(w.ssh()).toEqual([["/opt/homebrew/bin/colima", "ssh", "-p", "default", "--", "sudo", "sh", "-c", UNLOAD_SCRIPT]]);
+    expect(UNLOAD_SCRIPT).toContain("apparmor_parser -R /etc/apparmor.d/orcie-browser");
+    expect(await unloadShared(io({ context: "colima-orcie" }).e, dataDir)).toBe("skipped");
+  });
+
+  it("no owner-facing text sends the owner to setup notes (lead): server and web sources", () => {
+    const { readdirSync } = require("node:fs") as typeof import("node:fs");
+    const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(join(d, e.name)) : /\.tsx?$/.test(e.name) ? [join(d, e.name)] : []);
+    const hits = [...walk(join(repo, "packages/server/src")), ...walk(join(repo, "apps/web/src"))].filter((f) => /setup notes/i.test(readFileSync(f, "utf8")));
+    expect(hits).toEqual([]);
   });
 
   it("a failed load or rule warns and never throws; a second rule (count 2) counts as failed", async () => {

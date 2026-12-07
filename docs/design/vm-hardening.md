@@ -15,6 +15,16 @@ When Orcie runs on an engine it didn't create (Docker Desktop, OrbStack, a Colim
 - **Browser:** `orcie doctor` prints the exact one-time command, with the install's real profile path, and setup asks once ("Load the browser's security profile into <engine> now? This runs: …"; no terminal or no answer means no).
 - **Gateway:** `orcie doctor` warns "agents can reach this computer's localhost"; there is no rule.
 
+## A Colima VM Orcie didn't create (lead and QA, 2026-12-07)
+
+When Docker is another Colima profile (`default` included), Orcie may load **only the browser's profile** there, never the gateway rule:
+- **The owner's yes, per VM:** setup (and `orcie up` at a terminal) asks once, "Let Orcie load its browser's security profile …", defaulting to no without `--yes`. The answer is saved by Colima profile name in `vm-consent.json`; another VM is asked again. Without a person or `--yes` nothing is asked or saved.
+- **Withdrawing:** `orcie browser-profile off` stops future loads (a loaded profile stays until the VM restarts); `on` asks and loads; `status` and doctor show the answer.
+- **Same hash check** as in Orcie's own VM.
+- **Uninstall and reset** unload `orcie-browser` from that VM, only with a yes on record and only while no other Orcie browser container is on it.
+- **Why no rule:** the browser is already kept off the host inside Orcie (its `--internal` network's only peer is the egress proxy, which refuses private, loopback and link-local addresses: `packages/browser/src/egress.mjs`). Agents on the default bridge can reach the host's localhost there, as before; moving them to an Orcie-owned bridge with an `-i` rule is orcie-backend-dev's, after C4.
+- **Docker Desktop and OrbStack:** the browser stays off; doctor says it needs Colima.
+
 ## What runs
 
 Both steps run in `orcie setup` and in every `orcie up` (the VM can be recreated or restarted), after the engine answers and before any agent or sidecar starts. Each is one fixed command with no input from settings, agents or the network, and each is safe to run any number of times.

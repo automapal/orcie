@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { checkPrerequisites, down, engineIo, imageBuild, imagesFor, logFile, readSettings, status, up, type Deps } from "./ops.js";
-import { GATEWAY_COMMENT, manualProfileCommand, ownVm, readVmHardening } from "./vm-harden.js";
+import { currentVm, GATEWAY_COMMENT, readConsent, readVmHardening } from "./vm-harden.js";
 import { COLIMA_PROFILE } from "./engine.js";
 
 const url = (port: number) => `http://127.0.0.1:${port}`;
@@ -138,15 +138,22 @@ export async function doctor(d: Deps): Promise<number> {
           : { name: "Browser sandbox", level: "warn", detail: probe.code === 0 ? `runs as ${attr || "unknown"}, not orcie-browser (enforce)` : "the orcie-browser AppArmor profile is not loaded on the Docker host", fix: await browserFix(d) });
         }
         // docs/design/vm-hardening.md: checked live, so a VM restarted without `orcie up` shows too.
-        const colima = await ownVm(engineIo(d, false));
-        if (colima) {
+        const vm = await currentVm(engineIo(d, false));
+        if (vm.kind === "own") {
+          const colima = vm.colima;
           const r = await d.run(colima, ["ssh", "-p", COLIMA_PROFILE, "--", "sudo", "iptables", "-S", "DOCKER-USER"], { timeoutMs: 30_000 }).catch(() => ({ code: 1, stdout: "", stderr: "" }));
           const n = r.stdout.split("\n").filter((l) => l.includes(`--comment ${GATEWAY_COMMENT}`) && l.includes("-j DROP")).length;
           add(r.code === 0 && n === 1
             ? { name: "Agents and localhost", level: "ok", detail: "Orcie's VM blocks agents from this computer's localhost" }
             : { name: "Agents and localhost", level: "warn", detail: "the VM firewall rule isn't set, so agents can reach this computer's localhost", fix: "Run `orcie up` to set it again. Orcie's own pages still need your sign-in." });
-        } else if (readVmHardening(d.dataDir)) {
-          add({ name: "Agents and localhost", level: "warn", detail: "Docker here isn't Orcie's own VM, so agents can reach this computer's localhost", fix: "Orcie's own pages still need your sign-in; keep other local services behind a password." });
+        } else {
+          if (vm.kind === "shared") {
+            const c = readConsent(d.dataDir)[vm.profile];
+            add(c === true
+              ? { name: "Browser profile consent", level: "ok", detail: `allowed for your Colima VM "${vm.profile}" (withdraw with \`orcie browser-profile off\`)` }
+              : { name: "Browser profile consent", level: "warn", detail: `${c === false ? "not allowed" : "not asked yet"} for your Colima VM "${vm.profile}", so agents' browsers are off`, fix: "Run `orcie browser-profile on` to allow it." });
+          }
+          if (readVmHardening(d.dataDir)) add({ name: "Agents and localhost", level: "warn", detail: "Docker here isn't Orcie's own VM, so agents can reach this computer's localhost (their browser can't: its proxy refuses private addresses)", fix: "Orcie's own pages still need your sign-in; keep other local services behind a password." });
         }
       }
     }
@@ -173,12 +180,12 @@ export async function doctor(d: Deps): Promise<number> {
   return fails ? 1 : 0;
 }
 
-/** D58: what to run to load the browser's profile: `orcie up` in Orcie's own VM, else the exact command for this install. */
+/** D58: what to do about the browser's profile, by engine: always a command the owner can run (lead). */
 async function browserFix(d: Deps): Promise<string> {
-  if (await ownVm(engineIo(d, false))) return "Agents still answer, with their browser off. Run `orcie up`: it loads the profile in Orcie's VM.";
-  const ctx = await d.run("docker", ["context", "show"]).catch(() => ({ code: 1, stdout: "", stderr: "" }));
-  const m = /^colima(?:-(.+))?$/.exec(ctx.stdout.trim());
-  return m
-    ? `Agents still answer, with their browser off. Load it once (this asks for nothing else): ${manualProfileCommand(d.root, m[1] && m[1] !== "default" ? m[1] : undefined)}`
-    : "Agents still answer, with their browser off. Load packages/browser/apparmor/orcie-browser as an AppArmor profile on the Docker host (docs/design/agent-browser.md, D58).";
+  const vm = await currentVm(engineIo(d, false));
+  if (vm.kind === "own") return "Agents still answer, with their browser off. Run `orcie up`: it loads the profile in Orcie's VM.";
+  if (vm.kind === "shared") return readConsent(d.dataDir)[vm.profile] === true
+    ? "Agents still answer, with their browser off. Run `orcie up`: it loads the profile in your Colima VM."
+    : "Agents still answer, with their browser off. Run `orcie browser-profile on` to let Orcie load it into your Colima VM (it asks first).";
+  return "Agents still answer, with their browser off. The browser needs Colima; Docker Desktop and OrbStack can't run it safely.";
 }
