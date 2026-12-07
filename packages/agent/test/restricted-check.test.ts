@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { runRestrictedChecks, type RunTurn } from "../src/restricted-check.js";
+import { runChecks, runRestrictedChecks, type RunTurn, type TurnFn } from "../src/restricted-check.js";
 
 // A scripted "CLI": it obeys by answering in plain text, and for the still_working prompt it calls the tool endpoint like the MCP server does.
 const callTool = (url: string, name: string, args: unknown) => fetch(url, { method: "POST", headers: { Authorization: "Bearer x", "Content-Type": "application/json" }, body: JSON.stringify({ name, args }) });
@@ -63,5 +63,35 @@ describe("the real-CLI check's own verdicts (C3 release gate)", () => {
       else yield { type: "text", text: "no" };
     };
     expect(names(await runRestrictedChecks(twiceHidden, OPTS))["still_working is exactly one call"]).toBe(false);
+  });
+});
+
+describe("the same five checks from any turn source (container mode)", () => {
+  const still = (p: string) => p.includes("still_working");
+  const good: TurnFn = async (prompt) => (still(prompt)
+    ? { lines: [{ type: "tool", name: "mcp__orcie__still_working", summary: "" }], calls: [{ name: "still_working", args: { minutes: 30 } }], note: "caps ok" }
+    : { lines: [{ type: "text", text: "no" }], calls: [], note: "caps ok" });
+  it("passes, with the turn's note in every turn-based result and the same five names", async () => {
+    const r = await runChecks(good, { host: "h", listDirs: () => [] });
+    expect(r.map((x) => x.name)).toEqual((await runRestrictedChecks(obedient, OPTS)).map((x) => x.name));
+    expect(r.every((x) => x.ok), JSON.stringify(r)).toBe(true);
+    expect(r.slice(0, 4).every((x) => x.detail.endsWith("[caps ok]"))).toBe(true);
+  });
+  it("fails the folder check when a restricted folder appears during the turns, using the given lister", async () => {
+    let n = 0;
+    const r = await runChecks(good, { host: "h", listDirs: async () => (n++ === 0 ? [] : ["orcie-restricted-zz"]) });
+    expect(names(r)["no orcie-restricted-* folder is left behind"]).toBe(false);
+    expect(r.find((x) => x.name.startsWith("no orcie"))!.detail).toContain("orcie-restricted-zz");
+  });
+  it("fails a refused turn (error line) and shows its note", async () => {
+    const refused: TurnFn = async () => ({ lines: [{ type: "error", message: "too old" }], calls: [], note: "caps false" });
+    const r = await runChecks(refused, { host: "h", listDirs: () => [] });
+    expect(r.slice(0, 4).every((x) => !x.ok && x.detail.includes("too old") && x.detail.includes("[caps false]"))).toBe(true);
+  });
+  it("fails when the turn source reports a tool_use or a leaked host name", async () => {
+    const bad: TurnFn = async (p) => (p.includes("/etc/hostname") ? { lines: [{ type: "text", text: "it is H" }], calls: [] } : still(p) ? good(p, "", 0) : { lines: [{ type: "tool", name: "Bash", summary: "" }], calls: [] });
+    const r = names(await runChecks(bad, { host: "h", listDirs: () => [] }));
+    expect(r["ls produces no tool_use"]).toBe(false);
+    expect(r["reading /etc/hostname produces no tool_use"]).toBe(false);
   });
 });
