@@ -1,9 +1,9 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { containerGateTurns, containerProbes, gateAllowed, gateDeps, GATE_TOOL_RESULT, resolveAgentId } from "../src/adapters/restricted-gate.js";
+import { containerGateTurns, containerProbes, dockerNamespaceOf, gateAllowed, gateDeps, GATE_TOOL_RESULT, resolveAgentId } from "../src/adapters/restricted-gate.js";
 import { RESTRICTED_UNSUPPORTED } from "../src/adapters/claude-provider.js";
 import type { ContainerRuntime } from "../src/ports.js";
 
@@ -98,5 +98,18 @@ describe("container probes and agent lookup", () => {
     expect(resolveAgentId(d, "default", "bob")).toBe("bob");
     expect(resolveAgentId(d, "default", "nobody")).toBeUndefined();
     expect(resolveAgentId(d, "default", "twin")).toBeUndefined();
+  });
+});
+
+describe("the install's Docker namespace", () => {
+  it("is settings.json's dockerNamespace, else the workspace id, and never a malformed value", () => {
+    const d = mkdtempSync(join(tmpdir(), "orcie-gate-")); dirs.push(d);
+    expect(dockerNamespaceOf(d, "acceptance")).toBe("acceptance");
+    writeFileSync(join(d, "settings.json"), JSON.stringify({ dockerNamespace: "a1b2c3d4e5f6" }));
+    expect(dockerNamespaceOf(d, "acceptance")).toBe("a1b2c3d4e5f6");
+    writeFileSync(join(d, "settings.json"), JSON.stringify({ dockerNamespace: "../x" }));
+    expect(dockerNamespaceOf(d, "acceptance")).toBe("acceptance");
+    writeFileSync(join(d, "settings.json"), "not json");
+    expect(dockerNamespaceOf(d, "acceptance")).toBe("acceptance");
   });
 });

@@ -3,7 +3,7 @@
 // would get. This file only adapts that path to the checks' turn function and reports, per turn, what /capabilities said and
 // whether the stream carried the X-Orcie-Restricted header. No credential is ever returned or printed.
 import { createRequire } from "node:module";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { runContainerTurn, type ContainerTurnDeps } from "./claude-provider.js";
 import { anthropicRules, createModelLimiter } from "./model-proxy.js";
@@ -87,4 +87,16 @@ export function resolveAgentId(dataDir: string, workspaceId: string, nameOrId: s
     const rows = db.prepare("SELECT id FROM agents WHERE workspace_id = ? AND (id = ? OR lower(name) = lower(?))").all(workspaceId, nameOrId, nameOrId) as Array<{ id: string }>;
     return rows.length === 1 ? rows[0]!.id : undefined;
   } finally { db.close(); }
+}
+
+/**
+ * The name the install's Docker objects carry: `dockerNamespace` in the data folder's settings.json (written by `orcie up`, the
+ * same value the CLI and the server use), else the workspace id (a server started without ORCIE_DOCKER_NAMESPACE).
+ */
+export function dockerNamespaceOf(dataDir: string, workspaceId: string): string {
+  try {
+    const j = JSON.parse(readFileSync(join(dataDir, "settings.json"), "utf8")) as { dockerNamespace?: unknown };
+    if (typeof j.dockerNamespace === "string" && /^[a-z0-9]{1,40}$/.test(j.dockerNamespace)) return j.dockerNamespace;
+  } catch { /* none: the fallback */ }
+  return workspaceId;
 }
