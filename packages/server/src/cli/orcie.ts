@@ -191,7 +191,7 @@ const run = async (): Promise<number> => {
     case "autostart": {
       const binDirs = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin", dirname(process.execPath)];
       return autostart(deps, {
-        platform: process.platform, home: homedir(), uid: userInfo().uid, launcher: launcherFrom(process.env, root),
+        platform: process.platform, home: homedir(), uid: userInfo().uid, user: userInfo().username, tty: process.stdin.isTTY === true, launcher: launcherFrom(process.env, root),
         path: [...new Set(binDirs)].join(":"),
       }, rest);
     }
@@ -222,8 +222,8 @@ const run = async (): Promise<number> => {
           } finally { store.close(); }
         },
         autostartOff: async () => {
-          if (process.platform !== "darwin" || !existsSync(join(dataDir, "settings.json"))) return;
-          await autostart(deps, { platform: process.platform, home: homedir(), uid: userInfo().uid, launcher: launcherFrom(process.env, root),
+          if ((process.platform !== "darwin" && process.platform !== "linux") || !existsSync(join(dataDir, "settings.json"))) return;
+          await autostart(deps, { platform: process.platform, home: homedir(), uid: userInfo().uid, user: userInfo().username, tty: process.stdin.isTTY === true, launcher: launcherFrom(process.env, root),
             path: [...new Set(binDirs)].join(":") }, ["off"]);
         },
         // Only the VM setup made (profile "orcie"); a default profile or Docker Desktop is never touched.
