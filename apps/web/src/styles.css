@@ -1420,3 +1420,6 @@ select:disabled { opacity: .55; cursor: default; }
   .chat-header .chat-title-name { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; line-height: 1.2; }
   .chat-header .member-stack .avatar:not(:first-child) { display: none; }
 }
+/* Below 480 px the owner's avatar stack goes (lead): "n members" under the title says it. A member's roster button stays, it is
+   their only way to see who answers them. */
+@media (max-width: 480px) { .chat-header details.members > summary.member-stack:not(.roster-btn) { display: none; } .chat-header details.members:has(> summary.member-stack:not(.roster-btn)) { display: none; } }

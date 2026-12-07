@@ -105,10 +105,15 @@ const HIRE_PROMPT = "Please hire an agent named ";
 
 const MEMBER_GONE = "The owner no longer shares this room with you.";
 
-/** The message box's hint names the conversation; a long name is cut, so it stays on one line at 390 (commander, 28e9f036). */
-export function composerPlaceholder(kind: string, title: string): string {
+/** The message box's hint names the conversation; on a phone it is just "Message" (lead, after commander's check on 28e9f036),
+ *  and a long name is cut elsewhere so it stays on one line. */
+export function composerPlaceholder(kind: string, title: string, phone = narrowScreen()): string {
+  if (phone) return "Message";
   const name = [...title].length > 24 ? `${[...title].slice(0, 23).join("")}…` : title;
   return `Message ${kind === "room" ? "#" : ""}${name}`;
+}
+function narrowScreen(): boolean {
+  try { return window.matchMedia?.("(max-width: 640px)").matches === true; } catch { return false; }
 }
 
 export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPollMs = 60_000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor: setUpOutside, onTwoFactorDone, isOwner = true, canSend, signinOutcome }: AppProps) {

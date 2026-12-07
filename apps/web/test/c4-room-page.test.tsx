@@ -58,9 +58,10 @@ describe("C4 on the room page", () => {
 });
 
 describe("the message box's hint", () => {
-  it("names the room, and cuts a long name so it fits one line at 390", () => {
-    expect(composerPlaceholder("room", "General")).toBe("Message #General");
-    expect(composerPlaceholder("room", "Quarterly planning with Acme and Globex longname")).toBe("Message #Quarterly planning with…");
-    expect(composerPlaceholder("dm", "echo")).toBe("Message echo");
+  it("names the room, cuts a long name, and is just Message on a phone", () => {
+    expect(composerPlaceholder("room", "General", false)).toBe("Message #General");
+    expect(composerPlaceholder("room", "Quarterly planning with Acme and Globex longname", false)).toBe("Message #Quarterly planning with…");
+    expect(composerPlaceholder("dm", "echo", false)).toBe("Message echo");
+    expect(composerPlaceholder("room", "Quarterly planning with Acme and Globex longname", true)).toBe("Message");
   });
 });

@@ -58,7 +58,8 @@ test("the owner shares a room with a paired Orcie, sees its agent with an org ta
   const box = await name.evaluate((n) => ({ h: n.clientHeight, lh: parseFloat(getComputedStyle(n).lineHeight), more: n.scrollHeight > n.clientHeight }));
   expect(box.h, "two lines of the name").toBeGreaterThanOrEqual(2 * box.lh - 1);
   expect(box.more).toBe(true);
-  expect(await page.getByTestId("composer-input").getAttribute("placeholder")).toBe("Message #quarterly-planning-with…");
+  expect(await page.getByTestId("composer-input").getAttribute("placeholder")).toBe("Message");
+  await expect(page.getByTestId("member-stack")).toBeHidden();
   await page.getByTestId("room-share").tap();
   const panel = (await page.getByTestId("room-share-menu").boundingBox())!;
   expect(panel.x).toBeGreaterThanOrEqual(0);
