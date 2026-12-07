@@ -112,3 +112,13 @@ describe("until", () => {
     expect(until("2026-12-07T15:00:00Z", now)).toBe("in 3 h");
   });
 });
+
+describe("Needs you empty state with people waiting", () => {
+  it("does not say nothing needs you while access requests are listed", async () => {
+    const { NeedsPage } = await import("../src/NeedsPage");
+    const api = { promises: async () => [], requests: async () => ({ requests: [], openCount: 0 }), accessRequests: async () => ({ requests: [reqRow()], full: false }) };
+    render(<NeedsPage api={api as unknown as Api} agents={[]} rooms={[]} changes={0} onOpenConversation={() => undefined} onSignedOut={() => undefined} onCount={() => undefined} onAccessCount={() => undefined} />);
+    expect(await screen.findByTestId("access-card")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("needs-empty")).toHaveTextContent("Nothing else from your agents."));
+  });
+});
