@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { basename, join, relative, isAbsolute, resolve } from "node:path";
 import type { ContainerRuntime, CredentialStore } from "../ports.js";
 import { ensureEngine, findCommand, offer, type EngineEnv, type EngineIo } from "./engine.js";
+import { hardenVm, readVmHardening } from "./vm-harden.js";
 
 export interface Settings {
   readonly version: 1;
@@ -245,6 +246,9 @@ export async function printStatus(d: Deps): Promise<number> {
   d.log(`Mode:      ${st.mode === "fake" ? "fake provider (no Docker, no AI account)" : "real agents in containers"}`);
   if (st.version) d.log(`Release:   ${st.version}${st.build ? ` (${st.build})` : ""}`);
   d.log(`Providers: ${st.providers.length ? st.providers.join(", ") : "none signed in"}`);
+  const vm = readVmHardening(d.dataDir);
+  if (vm?.own && vm.gateway !== "on") d.log("Warning:   agents can reach this computer's localhost (Orcie's VM firewall rule isn't set). Run `orcie doctor`.");
+  if (vm?.own && vm.profile !== "loaded") d.log("Warning:   the agents' browser is off (its security profile isn't loaded in Orcie's VM). Run `orcie doctor`.");
   return st.running ? 0 : 1;
 }
 
@@ -275,6 +279,8 @@ export async function up(d: Deps): Promise<number> {
   if (s0.mode === "docker") {
     const e = await ensureEngine(engineIo(d, false), "up");
     if (!e.ok) { d.log(e.fix); return 1; }
+    // docs/design/vm-hardening.md: in Orcie's own VM only, before any agent or sidecar starts. Warns, never stops `up`.
+    await hardenVm(engineIo(d, false), d.root, d.dataDir);
   }
   if (!(await d.portFree(s0.port))) { d.log(`Port ${s0.port} is in use by something else. Run \`./orcie setup\` to choose another port.`); return 1; }
   if (!existsSync(join(d.root, "packages/server/dist/main.js"))) { d.log("The server is not built. Run `./orcie setup`."); return 1; }
@@ -372,6 +378,7 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   if (mode === "docker") {
     const e = await ensureEngine(engineIo(d, flags.yes === true), "setup");
     if (!e.ok) { d.log(""); d.log(e.fix); return 1; }
+    await hardenVm(engineIo(d, flags.yes === true), d.root, d.dataDir);
   }
 
   // Port: a default is offered, a busy port is refused. Always loopback; there is no way to pick another address.

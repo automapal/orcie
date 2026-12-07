@@ -2,7 +2,9 @@
 // Like ops.ts, every side effect goes through `Deps`, so the flows are tested with fakes.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { checkPrerequisites, down, imageBuild, imagesFor, logFile, readSettings, status, up, type Deps } from "./ops.js";
+import { checkPrerequisites, down, engineIo, imageBuild, imagesFor, logFile, readSettings, status, up, type Deps } from "./ops.js";
+import { GATEWAY_COMMENT, manualProfileCommand, ownVm, readVmHardening } from "./vm-harden.js";
+import { COLIMA_PROFILE } from "./engine.js";
 
 const url = (port: number) => `http://127.0.0.1:${port}`;
 const serviceToken = (d: Deps): string => { try { return readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { return ""; } };
@@ -133,7 +135,18 @@ export async function doctor(d: Deps): Promise<number> {
         const attr = probe.stdout.trim();
         add(probe.code === 0 && attr === "orcie-browser (enforce)"
           ? { name: "Browser sandbox", level: "ok", detail: "orcie-browser AppArmor profile in enforce" }
-          : { name: "Browser sandbox", level: "warn", detail: probe.code === 0 ? `runs as ${attr || "unknown"}, not orcie-browser (enforce)` : "the orcie-browser AppArmor profile is not loaded on the Docker host", fix: "Agents still answer, with their browser off. Load packages/browser/apparmor/orcie-browser on the Docker host (docs/design/agent-browser.md, D58)." });
+          : { name: "Browser sandbox", level: "warn", detail: probe.code === 0 ? `runs as ${attr || "unknown"}, not orcie-browser (enforce)` : "the orcie-browser AppArmor profile is not loaded on the Docker host", fix: await browserFix(d) });
+        }
+        // docs/design/vm-hardening.md: checked live, so a VM restarted without `orcie up` shows too.
+        const colima = await ownVm(engineIo(d, false));
+        if (colima) {
+          const r = await d.run(colima, ["ssh", "-p", COLIMA_PROFILE, "--", "sudo", "iptables", "-S", "DOCKER-USER"], { timeoutMs: 30_000 }).catch(() => ({ code: 1, stdout: "", stderr: "" }));
+          const n = r.stdout.split("\n").filter((l) => l.includes(`--comment ${GATEWAY_COMMENT}`) && l.includes("-j DROP")).length;
+          add(r.code === 0 && n === 1
+            ? { name: "Agents and localhost", level: "ok", detail: "Orcie's VM blocks agents from this computer's localhost" }
+            : { name: "Agents and localhost", level: "warn", detail: "the VM firewall rule isn't set, so agents can reach this computer's localhost", fix: "Run `orcie up` to set it again. Orcie's own pages still need your sign-in." });
+        } else if (readVmHardening(d.dataDir)) {
+          add({ name: "Agents and localhost", level: "warn", detail: "Docker here isn't Orcie's own VM, so agents can reach this computer's localhost", fix: "Orcie's own pages still need your sign-in; keep other local services behind a password." });
         }
       }
     }
@@ -158,4 +171,14 @@ export async function doctor(d: Deps): Promise<number> {
   const fails = out.filter((c) => c.level === "fail").length, warns = out.filter((c) => c.level === "warn").length;
   d.log(fails ? `${fails} problem${fails === 1 ? "" : "s"} to fix${warns ? `, ${warns} warning${warns === 1 ? "" : "s"}` : ""}.` : warns ? `No problems; ${warns} warning${warns === 1 ? "" : "s"}.` : "Everything looks fine.");
   return fails ? 1 : 0;
+}
+
+/** D58: what to run to load the browser's profile: `orcie up` in Orcie's own VM, else the exact command for this install. */
+async function browserFix(d: Deps): Promise<string> {
+  if (await ownVm(engineIo(d, false))) return "Agents still answer, with their browser off. Run `orcie up`: it loads the profile in Orcie's VM.";
+  const ctx = await d.run("docker", ["context", "show"]).catch(() => ({ code: 1, stdout: "", stderr: "" }));
+  const m = /^colima(?:-(.+))?$/.exec(ctx.stdout.trim());
+  return m
+    ? `Agents still answer, with their browser off. Load it once (this asks for nothing else): ${manualProfileCommand(d.root, m[1] && m[1] !== "default" ? m[1] : undefined)}`
+    : "Agents still answer, with their browser off. Load packages/browser/apparmor/orcie-browser as an AppArmor profile on the Docker host (docs/design/agent-browser.md, D58).";
 }
