@@ -2205,7 +2205,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             audit.record({ kind: "member.room_limit", detail: `${me.id} in ${id}: ${turns} turn(s) refused` }, clock.now());
             return false;
           };
-          if (r.status === "created") router.onMessage(id!, { senderId: r.message.senderId, senderRole: isOwner ? "owner" : "member", text: parsed.value.text, ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), ...(isOwner ? {} : { addressable: addressableFor(me, id!), gate }) });
+          if (r.status === "created") router.onMessage(id!, { senderId: r.message.senderId, senderRole: isOwner ? "owner" : "member", text: parsed.value.text, ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), ...(isOwner ? {} : { addressable: addressableFor(me, id!) }), ...(gate ? { gate } : {}) });
           if (r.status === "created" && !isOwner) people.addUsage(me.id, utcDay(clock.now()), 1, 0);
           if (r.status === "created" && !isOwner) audit.record({ kind: "member.posted", detail: `${me.id} in ${id}` }, clock.now());
           return send(res, r.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), r.message), ...(r.thread ? { thread: r.thread } : {}), ...(capped ? { notice: ROOM_LIMIT_NOTICE } : {}) });

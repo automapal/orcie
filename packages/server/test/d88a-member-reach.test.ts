@@ -129,6 +129,19 @@ describe("D88a: the member's room limit", () => {
   });
 });
 
+describe("D88a: the owner is never capped", () => {
+  it("the owner's messages start more than 30 turns in one room within the hour, with no notice", async () => {
+    const w = await world();
+    for (let i = 0; i < 16; i++) { // 16 messages x 2 agents = 32 turns
+      const r = await json(await call(w.owner, "POST", `/api/conversations/${w.two}/messages`, { text: `round ${i}`, clientMessageId: `own${i}` }));
+      expect(r.notice, `message ${i}`).toBeUndefined();
+      await srv!.idle();
+    }
+    const replies = await agentReplies(w, w.two);
+    expect(replies.filter((m) => m.senderId === "echo" && m.text.includes("round 15")).length).toBeGreaterThan(0);
+  });
+});
+
 describe("D88a: access without the agent list", () => {
   it("Edit access without `agents` saves and keeps the stored agent grants; unknown keys are still refused", async () => {
     const w = await world();
