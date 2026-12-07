@@ -314,6 +314,17 @@ describe("C0 /approve at the cloud", () => {
     expect((await answer(t, p.cookie, { decision: "approve", csrf: p.csrf! })).status).toBe(400);
   });
 
+  it("registration with a name: the approve page shows the full address, escaped (D84 fix 2, condition 1)", async () => {
+    const t = await boot();
+    const s = t.registry.start(rawX(generateKeyPairSync("ed25519").publicKey), "x", "alice");
+    if (!s.ok) throw new Error();
+    const html = await (await approvePage(t, `/approve?request=${s.requestId}`)).page.text();
+    expect(html).toContain("with the address <b>https://alice.");
+    const plain = t.registry.start(rawX(generateKeyPairSync("ed25519").publicKey), "x");
+    if (!plain.ok) throw new Error();
+    expect(await (await approvePage(t, `/approve?request=${plain.requestId}`)).page.text()).not.toContain("with the address");
+  });
+
   it("registration denied: the instance hears 403; an unknown or expired request gets no Google step", async () => {
     const t = await boot();
     const k = generateKeyPairSync("ed25519");

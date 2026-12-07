@@ -208,7 +208,7 @@ export interface RunningServer {
   /** Test login only: the in-process cloud's C1 names (hold claims, look a name up as the relay does, revoke). */
   /** Test login only: drive the peer link directly. */
   readonly peersForTest?: { reconnectNow(): Promise<void>; dropSessions(): Promise<void>; openGate(): Promise<void> };
-  readonly testCloudNames?: { hold(on: boolean): void; failDelete(on: boolean): void; oldCloud(on: boolean): void; lookup(name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined; revoke(name: string): void };
+  readonly testCloudNames?: { hold(on: boolean): void; failDelete(on: boolean): void; oldCloud(on: boolean): void; lookup(name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined; revoke(name: string): void; take(name: string): void; lastRegister(): Record<string, unknown> | undefined };
   readonly store: Store;
   /** Test seam: link tokens that are still pending. */
   pendingSignInLinks(): number;
@@ -578,6 +578,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   /** C1's part of GET /api/cloud, and its shutdown; both set once the listeners are up. */
   let c1View: () => Record<string, unknown> = () => ({ nameState: "none", tunnel: "off" });
   let c1Stop = () => {};
+  /** C1: claims `name` at the cloud and follows its approval (the name route, and right after Connect). Set once the listeners are up. */
+  let c1ClaimName: (name: string) => ReturnType<CloudSignIn["claimName"]> = async () => ({ ok: false, code: "cloud_unreachable" });
   // C0 registration in progress: the approval page the owner opens, and a poll of the completion until approved (10 minutes).
   let cloudPending: { approveUrl: string; until: number } | undefined;
   const cloudRefresh = setInterval(() => { if (cloud?.instanceId()) void cloud.refreshKeys().catch(() => undefined); }, 5 * 60_000);
@@ -1826,26 +1828,33 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (staticPublic) return send(res, 409, { error: "this Orcie has a fixed public address", code: "public_fixed" });
           if (!cloud?.instanceId()) return send(res, 409, { error: "connect to the cloud first", code: "not_registered" });
           if (cloudStore.nameState().active === name) return send(res, 409, { error: "that is already this Orcie's name", code: "same_name" });
-          const r = await cloud.claimName(name);
-          if (!r.ok) {
-            audit.record({ kind: "cloud.name_refused", detail: `${name}: ${r.code}` }, clock.now());
-            return send(res, r.code === "cloud_unreachable" ? 502 : r.code === "name_taken" || r.code === "name_held" ? 409 : 400, { error: NAME_TEXT[r.code] ?? "the cloud refused the name", code: r.code });
-          }
-          const prev = cloudStore.nameState();
-          cloudStore.setNameState({ ...(prev.active ? { active: prev.active } : {}), pending: { name, requestId: r.requestId, approveUrl: r.approveUrl, until: clock.now().getTime() + 15 * 60_000 } });
-          audit.record({ kind: "cloud.name_claimed", detail: name }, clock.now());
-          void c1Poll();
+          // The same name already on its way for this Orcie (e.g. claimed right after Connect while the page still showed the
+          // picker): the claim in flight, not a second one. Only this instance's own pending claim; the cloud is not asked.
+          const pend = cloudStore.nameState().pending;
+          if (pend && pend.name === name && pend.until > clock.now().getTime()) return send(res, 200, { approveUrl: pend.approveUrl });
+          const r = await c1ClaimName(name);
+          if (!r.ok) return send(res, r.code === "cloud_unreachable" ? 502 : r.code === "name_taken" || r.code === "name_held" ? 409 : 400, { error: NAME_TEXT[r.code] ?? "the cloud refused the name", code: r.code });
           return send(res, 200, { approveUrl: r.approveUrl });
         }
         case "POST /api/cloud/register": {
-          req.resume();
+          // The name typed on the Connect screen comes along and is claimed as soon as the owner has approved (it used to be dropped,
+          // so Settings asked for it a second time). Optional: no body, or {}, registers without a name, as before.
+          const body = req.headers["content-type"] === undefined && (req.headers["content-length"] ?? "0") === "0" && !req.headers["transfer-encoding"] ? (req.resume(), { ok: true as const, value: {} as unknown }) : await readJson(req);
           // Binds this instance to a cloud account: the owner, with two-step sign-in set up and passed (as provider sign-in).
           if (!browserTwoFactorOk(session)) return send(res, 403, { error: "turn on two-step sign-in in Settings before connecting to the cloud", code: "2fa_required" });
           if (!cloud) return send(res, 409, { error: "this Orcie can't connect to the Automapal cloud yet", code: "cloud_unavailable" });
           if (cloud.instanceId()) return send(res, 409, { error: "already connected to the cloud", code: "already_registered" });
           // A disconnect the cloud hasn't confirmed yet: a late retry could delete the new registration, so finish it first.
           if (cloudStore.pendingDelete() && await c1Deregister() === "pending") return send(res, 409, { error: "still telling the cloud about the last disconnect; try again in a minute", code: "disconnect_pending" });
-          const r = await cloud.register();
+          const rb = body.ok ? body.value as Record<string, unknown> | null : undefined;
+          if (!rb || typeof rb !== "object" || Array.isArray(rb) || Object.keys(rb).some((k) => k !== "name") || (rb["name"] !== undefined && typeof rb["name"] !== "string")) return send(res, 400, { error: "bad request", code: "bad_request" });
+          const wantName = typeof rb["name"] === "string" && rb["name"] !== "" ? rb["name"] : undefined;
+          if (wantName !== undefined) {
+            const check = checkName(wantName);
+            if (check !== "ok") return send(res, 400, { error: check === "name_reserved" ? "that name is reserved" : "3 to 32 characters: a-z, 0-9 and inner -", code: check });
+            if (staticPublic) return send(res, 409, { error: "this Orcie has a fixed public address", code: "public_fixed" });
+          }
+          const r = await cloud.register(wantName);
           if (!r.ok) { audit.record({ kind: "cloud.register_failed", detail: r.reason }, clock.now()); return send(res, r.reason === "cloud_unreachable" ? 502 : 409, { error: r.reason === "cloud_unreachable" ? "the cloud can't be reached; try again" : "the cloud refused the request", code: r.reason }); }
           const until = clock.now().getTime() + 10 * 60_000;
           cloudPending = { approveUrl: r.approveUrl, until };
@@ -1853,7 +1862,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const poll = async () => {
             if (cloudPending?.approveUrl !== r.approveUrl || clock.now().getTime() > until) return;
             const out = await r.finish().catch(() => "cloud_unreachable" as const);
-            if (out === "registered") { cloudPending = undefined; audit.record({ kind: "cloud.registered", detail: cloud.instanceId() ?? "" }, clock.now()); return; }
+            if (out === "registered") {
+              cloudPending = undefined;
+              audit.record({ kind: "cloud.registered", detail: cloud.instanceId() ?? "" }, clock.now());
+              // Once, with the name from Connect. A refusal lands in the name state, so Settings shows why and asks for another; it is
+              // never retried by itself.
+              if (wantName !== undefined) { const c = await c1ClaimName(wantName).catch(() => ({ ok: false as const, code: "cloud_unreachable" })); if (!c.ok) { const prev = cloudStore.nameState(); cloudStore.setNameState({ ...(prev.active ? { active: prev.active } : {}), error: c.code }); } }
+              return;
+            }
             if (out === "refused") { cloudPending = undefined; audit.record({ kind: "cloud.register_failed", detail: "refused" }, clock.now()); return; }
             setTimeout(() => { void poll(); }, 3000).unref();
           };
@@ -3292,6 +3308,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         await new Promise((ok) => setTimeout(ok, 3000).unref());
       }
     } finally { c1Polling = false; }
+  };
+  c1ClaimName = async (name) => {
+    const r = await cloud!.claimName(name);
+    if (!r.ok) { audit.record({ kind: "cloud.name_refused", detail: `${name}: ${r.code}` }, clock.now()); return r; }
+    const prev = cloudStore.nameState();
+    cloudStore.setNameState({ ...(prev.active ? { active: prev.active } : {}), pending: { name, requestId: r.requestId, approveUrl: r.approveUrl, until: clock.now().getTime() + 15 * 60_000 } });
+    audit.record({ kind: "cloud.name_claimed", detail: name }, clock.now());
+    void c1Poll();
+    return r;
   };
   c1View = () => {
     const st = cloudStore.nameState();
