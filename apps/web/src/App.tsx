@@ -9,6 +9,7 @@ import { ActivityRow } from "./ActivityRow";
 import { DetailLoader } from "./CallDetail";
 import { pageTitle, workingByStatus, workingPlaces, type StatusAgent } from "./status";
 import { MessageBox } from "./MessageBox";
+import { MirrorBar, type MirrorView } from "./MirrorBar";
 import { PeoplePage } from "./PeoplePage";
 import { OrgChart } from "./OrgChart";
 import { GetStarted, getStartedProgress } from "./GetStarted";
@@ -32,6 +33,7 @@ import { SettingsPage } from "./SettingsPage";
 import { PasswordsPage } from "./PasswordsPage";
 import { EnrollScreen } from "./TwoFactor";
 import { noteSignedIn, noteSignedOutByHand, SignedOut, type SigninOutcomeCode } from "./SignedOut";
+import { RoomSharing, sharingOf } from "./RoomSharing";
 import { RoomControls } from "./RoomControls";
 import { QuickSwitcher, type SwitchItem } from "./QuickSwitcher";
 import { EditProfileForm, type AgentChange } from "./EditProfileForm";
@@ -663,6 +665,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       if (note) setFlash(note);
     } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
+  // C4: the Share panel lists active pairings, fetched each time it opens.
+  const loadPaired = useCallback(async () => (await api.peers()).peers.filter((p) => p.state === "active").map((p) => ({ id: p.id, name: p.name, connected: p.connected })), [api]);
   async function refreshConversations() {
     try { setConversations(await api.conversations()); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); else throw e; }
   }
@@ -969,7 +973,11 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                   replyMode={(selected as { replyMode?: "parallel" | "sequential" }).replyMode} archived={(selected as { archived?: boolean }).archived === true}
                   onAdd={async (id) => { await api.addRoomMember(selected.id, id); await refreshConversations(); }}
                   onRemove={async (id) => { await api.removeRoomMember(selected.id, id); await refreshConversations(); }}
-                  onUpdate={async (c) => { await api.updateRoom(selected.id, c); await refreshConversations(); }} />
+                  onUpdate={async (c) => { await api.updateRoom(selected.id, c); await refreshConversations(); }}
+                  sharing={<RoomSharing {...sharingOf(selected)} loadPaired={loadPaired}
+                    onShare={async (peerId) => { await api.shareRoom(selected.id, peerId); await refreshConversations(); }}
+                    onUnshare={async (peerId) => { await api.unshareRoom(selected.id, peerId); await refreshConversations(); }}
+                    onRemoveAgent={async (peerId, agentId) => { await api.removeRemoteAgent(selected.id, peerId, agentId); await refreshConversations(); }} />} />
               ) : undefined}
               onOpenSettings={isOwner && ownerPages ? () => openPage("settings") : undefined}
               agentMenu={openAgent && isOwner ? <AgentMenu key={openAgent.id} agent={{ id: openAgent.id, name: openAgent.name, role: agentRole(openAgent), autonomy: openAgent.autonomy, size: sizeOf(openAgent), kind: openAgent.kind, providerId: openAgent.providerId }} actions={menuActions} onLaidOff={(a) => laidOff(openAgent.name, a, openAgent.kind)} showRestart /> : undefined} />
@@ -988,7 +996,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                 <button type="button" className="primary" data-testid="plan-open" onClick={() => setPlanHidden(false)}>Open the plan</button></div>
             ) : null}
             {workingAgents.length > 0 ? <ActivityRow working={workingAgents} /> : <TypingIndicator agentIds={typingNow} names={agentNames} />}
-            {!isOwner && (canSend === false || (canSend !== true && refusedToPost.current))
+            {selected.mirror ? <MirrorBar mirror={selected.mirror as MirrorView} myAgents={allAgents.map((a) => ({ id: a.id, name: a.name, status: a.status }))}
+              onAdd={async (id) => { await api.addMirrorAgent(selected.id, id); refreshConversations(); }} onRemove={async (id) => { await api.removeMirrorAgent(selected.id, id); refreshConversations(); }} onLeave={async () => { await api.leaveMirror(selected.id); refreshConversations(); }} />
+              : !isOwner && (canSend === false || (canSend !== true && refusedToPost.current))
               ? <p className="read-only-note" role="status" data-testid="read-only-note">You can read this room. Ask the owner to let you post.{canSend !== false ? <> <button type="button" className="link" data-testid="read-only-retry" onClick={() => { refusedToPost.current = false; bump((n) => n + 1); }}>Try again</button></> : null}</p>
               : <MessageBox onSend={(t, ids) => void send(t, undefined, ids)}
               onUpload={filesOk && isOwner ? (f) => api.uploadFile(selected.id, f, f.name) : undefined} mentionables={mentionables} draftKey={selected.id} disabled={(selected as { archived?: boolean }).archived === true} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={(selected as { archived?: boolean }).archived ? "This room is archived" : `Message ${selected.kind === "room" ? "#" : ""}${selected.title}`} />}
