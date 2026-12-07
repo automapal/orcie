@@ -23,13 +23,13 @@ describe("the roster in a member's room header", () => {
     expect(rows[1]).toHaveTextContent("you");
     expect(rows[3]).toHaveAttribute("data-mode", "answers");
     expect(rows[4]).toHaveAttribute("data-mode", "listens");
-    expect(rows[4]).toHaveTextContent("listens only");
-    expect(document.body.textContent).not.toContain("@");
+    expect(rows[4]).toHaveTextContent("Listens only: replies only to the owner's @mention");
+    expect(document.body.textContent).not.toMatch(/\w@\w/);
   });
   it("says 'No agent here answers you' when no agent answers them, even if the room has agents", () => {
     render(<ChatHeader conversation={{ ...base } as never} members={[]} working={false} roster={{ people, agents: [{ name: "HR", mode: "listens" as const }] }} />);
     expect(screen.getByText("No agent here answers you")).toBeInTheDocument();
-    expect(screen.getByTestId("roster")).toHaveTextContent("listens only");
+    expect(screen.getByTestId("roster")).toHaveTextContent("Listens only: replies only to the owner's @mention");
   });
   it("with an agent that answers them the line names it, and the button counts everyone", () => {
     render(<ChatHeader conversation={{ ...base } as never} members={[]} working={false} roster={{ people: [{ name: "Mia", you: true }], agents: [{ name: "open1", mode: "answers" as const }] }} />);

@@ -14,7 +14,9 @@ export interface HeaderAgent { readonly name: string; readonly status: AgentStat
 export type AgentMode = "answers" | "listens";
 /** D88: an agent answers everyone in its room unless the owner set it to listen only. A missing mode means answers. */
 const answers = (x: { mode?: AgentMode }) => x.mode !== "listens";
-export const LISTENS_HINT = "Listens only: reads this room; replies only when the owner @mentions it";
+/** The ruled texts (D88): members read the first, the owner's switch carries the second ("you" is the owner). */
+export const LISTENS_MEMBER = "Listens only: replies only to the owner's @mention";
+export const LISTENS_OWNER = "Listens only: reads this room, replies only when you @mention it";
 function answerLine(agents: readonly { name: string; mode?: AgentMode }[]): string {
   const a = agents.filter(answers).map((x) => x.name);
   if (a.length === 0) return "No agent here answers you";
@@ -130,10 +132,10 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
               </li>
             ))}
             {roster.agents.map((a, i) => (
-              <li key={`a${i}`} data-testid="roster-agent" data-mode={answers(a) ? "answers" : "listens"} title={answers(a) ? undefined : LISTENS_HINT}>
+              <li key={`a${i}`} data-testid="roster-agent" data-mode={answers(a) ? "answers" : "listens"}>
                 <Avatar name={a.name} size="sm" />
                 <span className="member-name">{a.name}</span>
-                <span className="member-role">{answers(a) ? "agent" : "agent, listens only"}</span>
+                <span className={answers(a) ? "member-role" : "member-role mode-note"}>{answers(a) ? "agent" : LISTENS_MEMBER}</span>
               </li>
             ))}
           </ul>
@@ -153,8 +155,8 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
                 {onSetMode && m.id ? (() => {
                   const id = m.id!; const mode = agentModes?.[id] ?? "answers";
                   return (<>
-                    {mode === "listens" ? <span className="member-role" data-testid="agent-mode" title={LISTENS_HINT}>listens only</span> : null}
-                    <button type="button" data-testid="agent-mode-toggle" disabled={modeBusy === id} title={mode === "listens" ? "It will answer in this room again" : LISTENS_HINT}
+                    {mode === "listens" ? <span className="member-role mode-note" data-testid="agent-mode">{LISTENS_OWNER}</span> : null}
+                    <button type="button" data-testid="agent-mode-toggle" disabled={modeBusy === id} title={mode === "listens" ? "It will answer in this room again" : LISTENS_OWNER}
                       onClick={() => { setModeBusy(id); setModeError(false); onSetMode(id, mode === "listens" ? "answers" : "listens").catch(() => setModeError(true)).finally(() => setModeBusy(undefined)); }}>
                       {mode === "listens" ? "Let it answer" : "Listen only"}</button>
                   </>);
