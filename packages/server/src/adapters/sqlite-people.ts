@@ -38,6 +38,19 @@ export interface PeopleStore {
   dayUsage(id: string, day: string): { turns: number; tokens: number };
   addUsage(id: string, day: string, turns: number, tokens: number): void;
   takePost(id: string, at: Date, limits: ReadonlyArray<{ max: number; windowMs: number }>): number | undefined;
+  /** D78 part (b): the pending requests. A denial blocks the same person until `until`; the row stays so the waiting page can say so. */
+  denial(id: string, now: Date): number | undefined;
+  deny(id: string, until: Date): void;
+  clearDenial(id: string): void;
+  /** Pending people who are not denied: the ones holding one of the owner's request slots. */
+  pendingOpen(now: Date): Person[];
+  /**
+   * Deletes pending people older than `pendingMaxMs`, and denied ones whose denial ended, with their grants. Returns their ids so the
+   * caller can end their sessions and close their two-step store. Never touches approved people or the owner.
+   */
+  sweepRequests(now: Date, pendingMaxMs: number): string[];
+  /** Durable limit on first sign-ins that create a person, per client address: true when this one is allowed and recorded. */
+  takeSignup(client: string, at: Date, max: number, windowMs: number): boolean;
   close(): void;
 }
 
@@ -58,6 +71,9 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
       PRIMARY KEY (workspace_id, person_id, kind, target_id));
     CREATE TABLE IF NOT EXISTS member_posts (workspace_id TEXT NOT NULL, person_id TEXT NOT NULL, at_ms INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS member_usage (workspace_id TEXT NOT NULL, person_id TEXT NOT NULL, day TEXT NOT NULL, turns INTEGER NOT NULL DEFAULT 0, tokens INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (workspace_id, person_id, day));
+    CREATE TABLE IF NOT EXISTS people_denials (workspace_id TEXT NOT NULL, person_id TEXT NOT NULL, until_ms INTEGER NOT NULL, PRIMARY KEY (workspace_id, person_id));
+    CREATE TABLE IF NOT EXISTS signups (workspace_id TEXT NOT NULL, client TEXT NOT NULL, at_ms INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS signups_by_client ON signups (workspace_id, client, at_ms);
     CREATE INDEX IF NOT EXISTS member_posts_by_person ON member_posts (workspace_id, person_id, at_ms);
   `);
   try { db.exec("ALTER TABLE people ADD COLUMN can_send INTEGER NOT NULL DEFAULT 0"); } catch { /* already there */ }
@@ -114,6 +130,46 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
         for (const r of a.rooms) ins.run(workspaceId, id, "room", r);
         for (const g of a.agents) ins.run(workspaceId, id, "agent", g);
         db.exec("COMMIT"); return true;
+      } catch (e) { db.exec("ROLLBACK"); throw e; }
+    },
+    denial(id, now) {
+      const r = q("SELECT until_ms FROM people_denials WHERE workspace_id=? AND person_id=?").get(workspaceId, id) as { until_ms: number } | undefined;
+      return r && r.until_ms > now.getTime() ? r.until_ms : undefined;
+    },
+    deny(id, until) { q("INSERT OR REPLACE INTO people_denials (workspace_id, person_id, until_ms) VALUES (?,?,?)").run(workspaceId, id, until.getTime()); },
+    clearDenial(id) { q("DELETE FROM people_denials WHERE workspace_id=? AND person_id=?").run(workspaceId, id); },
+    pendingOpen(now) {
+      return (q("SELECT * FROM people WHERE workspace_id=? AND state='pending' AND role<>'owner' AND id NOT IN (SELECT person_id FROM people_denials WHERE workspace_id=? AND until_ms>?) ORDER BY created_at, id")
+        .all(workspaceId, workspaceId, now.getTime()) as any[]).map(row);
+    },
+    sweepRequests(now, pendingMaxMs) {
+      const t = now.getTime();
+      const old = (q("SELECT id FROM people WHERE workspace_id=? AND state='pending' AND role<>'owner' AND created_at<=? AND id NOT IN (SELECT person_id FROM people_denials WHERE workspace_id=? AND until_ms>?)")
+        .all(workspaceId, new Date(t - pendingMaxMs).toISOString(), workspaceId, t) as Array<{ id: string }>).map((r) => r.id);
+      const lapsed = (q("SELECT d.person_id AS id FROM people_denials d JOIN people p ON p.workspace_id=d.workspace_id AND p.id=d.person_id WHERE d.workspace_id=? AND d.until_ms<=? AND p.state='pending'")
+        .all(workspaceId, t) as Array<{ id: string }>).map((r) => r.id);
+      const ids = [...new Set([...old, ...lapsed])];
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        for (const id of ids) {
+          q("DELETE FROM people_grants WHERE workspace_id=? AND person_id=?").run(workspaceId, id);
+          q("DELETE FROM people_denials WHERE workspace_id=? AND person_id=?").run(workspaceId, id);
+          q("DELETE FROM people WHERE workspace_id=? AND id=? AND state='pending' AND role<>'owner'").run(workspaceId, id);
+        }
+        db.exec("COMMIT");
+      } catch (e) { db.exec("ROLLBACK"); throw e; }
+      return ids;
+    },
+    takeSignup(client, at, max, windowMs) {
+      const now = at.getTime();
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        q("DELETE FROM signups WHERE workspace_id=? AND at_ms<=?").run(workspaceId, now - windowMs);
+        const n = Number((q("SELECT COUNT(*) AS n FROM signups WHERE workspace_id=? AND client=? AND at_ms>?").get(workspaceId, client, now - windowMs) as { n: number }).n);
+        if (n >= max) { db.exec("ROLLBACK"); return false; }
+        q("INSERT INTO signups (workspace_id, client, at_ms) VALUES (?,?,?)").run(workspaceId, client, now);
+        db.exec("COMMIT");
+        return true;
       } catch (e) { db.exec("ROLLBACK"); throw e; }
     },
     close() { db.close(); },

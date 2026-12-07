@@ -142,6 +142,8 @@ export type StreamEvent =
   | (Base & { readonly type: "browser"; readonly agentId: string; readonly state: BrowserState })
   /** HR proposed a plan in its DM (propose_plan); the onboarding window fills its fields from it. Owner only. */
   | (Base & { readonly type: "hire_plan"; readonly plan: HirePlanView })
+  /** D78: someone asked for access, or a request was approved, denied or expired. `waiting` = requests the owner has not answered. Owner only. */
+  | (Base & { readonly type: "access"; readonly waiting: number })
   /** The session was revoked or the person disabled; the server closes the stream next. */
   | (Base & { readonly type: "session-revoked" })
   /** Last-Event-ID is older than the replay window: refetch lists and message tails. */
@@ -178,7 +180,7 @@ export interface ActivityUpdate {
 }
 
 /** Events only the owner's stream carries; a member's stream must drop them. */
-export const OWNER_ONLY_EVENT_TYPES: readonly StreamEventType[] = ["activity", "pause", "request", "browser", "hire_plan"];
+export const OWNER_ONLY_EVENT_TYPES: readonly StreamEventType[] = ["activity", "pause", "request", "browser", "hire_plan", "access"];
 
 /**
  * `provider_signed_out` (P0, lead's ruling): the agent's AI provider isn't signed in on this server, so it can't answer. Set when
