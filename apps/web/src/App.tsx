@@ -976,7 +976,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                   sharing={<RoomSharing {...sharingOf(selected)} loadPaired={loadPaired}
                     onShare={async (peerId) => { await api.shareRoom(selected.id, peerId); await refreshConversations(); }}
                     onUnshare={async (peerId) => { await api.unshareRoom(selected.id, peerId); await refreshConversations(); }}
-                    onRemoveAgent={async (peerId, ref) => { await api.removeRemoteAgent(selected.id, peerId, ref); await refreshConversations(); }} />} />
+                    onRemoveAgent={async (peerId, agentId) => { await api.removeRemoteAgent(selected.id, peerId, agentId); await refreshConversations(); }} />} />
               ) : undefined}
               onOpenSettings={isOwner && ownerPages ? () => openPage("settings") : undefined}
               agentMenu={openAgent && isOwner ? <AgentMenu key={openAgent.id} agent={{ id: openAgent.id, name: openAgent.name, role: agentRole(openAgent), autonomy: openAgent.autonomy, size: sizeOf(openAgent), kind: openAgent.kind, providerId: openAgent.providerId }} actions={menuActions} onLaidOff={(a) => laidOff(openAgent.name, a, openAgent.kind)} showRestart /> : undefined} />

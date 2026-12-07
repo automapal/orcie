@@ -1,0 +1,57 @@
+import { expect, test } from "@playwright/test";
+import { signInAsOwner } from "./helpers";
+
+// C4 release 1, host side, at phone size. The page is a real one on the e2e server; the C4 routes aren't built yet, so /api/peers,
+// the room's sharing fields and the share/remove calls are answered here. The server half has its own tests.
+test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+const PEER = { id: "peeracme01", instanceId: "0".repeat(32), name: "Acme", fingerprint: "aaaa bbbb cccc dddd eeee ffff", state: "active",
+  confirmedByMe: true, confirmedByPeer: true, connected: true, via: "direct", address: "", createdAt: "2026-12-07T00:00:00Z" };
+
+test("the owner shares a room with a paired Orcie, sees its agent with an org tag, and removes it, with 44px targets", async ({ page }) => {
+  await signInAsOwner(page.request);
+  const list = (await (await page.request.get("/api/conversations")).json()) as { conversations: { id: string; kind: string }[] };
+  const room = list.conversations.find((c) => c.kind === "room");
+  test.skip(!room, "this server has no room");
+  let shared = false;
+  let agentIn = false;
+  const calls: string[] = [];
+  await page.route("**/api/peers", async (r) => { await r.fulfill({ json: { peers: [PEER], codes: [] } }); });
+  await page.route(`**/api/conversations/${room!.id}/peers`, async (r) => {
+    calls.push(`${r.request().method()} ${JSON.stringify(r.request().postDataJSON())}`);
+    shared = true; agentIn = true;
+    await r.fulfill({ status: 204, body: "" });
+  });
+  await page.route(`**/api/conversations/${room!.id}/remote-members/${PEER.id}/scout1`, async (r) => {
+    calls.push(`${r.request().method()} remote-member`);
+    agentIn = false;
+    await r.fulfill({ status: 204, body: "" });
+  });
+  await page.route("**/api/conversations", async (r) => {
+    const res = await r.fetch();
+    const body = await res.json() as { conversations: { id: string }[] };
+    const conversations = body.conversations.map((c) => c.id === room!.id && shared
+      ? { ...c, sharedWith: [{ peerId: PEER.id, org: "Acme" }], remoteMembers: agentIn ? [{ peerId: PEER.id, agentId: "scout1", name: "Scout", org: "Acme" }] : [] } : c);
+    await r.fulfill({ response: res, json: { ...body, conversations } });
+  });
+  await page.goto(`/c/${room!.id}`);
+  const share = page.getByTestId("room-share");
+  await expect(share).toBeVisible();
+  expect((await share.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await share.tap();
+  const offer = page.getByTestId("share-with");
+  await expect(offer).toHaveText("Share with Acme");
+  expect((await offer.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await offer.tap();
+  await expect(page.getByTestId("share-agent")).toContainText("Scout");
+  expect(calls[0]).toBe(`POST {"peerId":"${PEER.id}"}`);
+  const panel = (await page.getByTestId("room-share-menu").boundingBox())!;
+  expect(panel.x).toBeGreaterThanOrEqual(0);
+  expect(panel.x + panel.width).toBeLessThanOrEqual(390);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+  const remove = page.getByTestId("share-remove-agent");
+  expect((await remove.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await remove.tap();
+  await expect(page.getByTestId("share-no-agents")).toBeVisible();
+  expect(calls).toContain("DELETE remote-member");
+});

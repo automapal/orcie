@@ -1,9 +1,20 @@
 import { useEffect, useState } from "react";
+import { ApiError } from "./api";
 import { roomErrorText, usePopover } from "./RoomControls";
+
+/** The contract's 409 codes (room-views.ts), in words; anything else falls back to the room wording. */
+const SHARE_REFUSAL: Readonly<Record<string, string>> = {
+  already_shared: "This room is already shared with that Orcie.",
+  limit: "That's over the limit for shared rooms.",
+  archived: "This room is archived, so it can't be shared.",
+  peer_unreachable: "That Orcie can't be reached right now. Nothing was changed.",
+};
+const shareErrorText = (e: unknown) => (e instanceof ApiError && e.code === "2fa_required" ? "Set up two-factor sign-in first, then try again."
+  : e instanceof ApiError && e.status === 409 && e.code && SHARE_REFUSAL[e.code]) || roomErrorText(e);
 
 /** An Orcie this room is shared with, and its agents in the room (C4, owner view only). */
 export interface SharedOrg { readonly peerId: string; readonly org: string }
-export interface RemoteMember { readonly peerId: string; readonly ref: string; readonly name: string; readonly org: string }
+export interface RemoteMember { readonly peerId: string; readonly agentId: string; readonly name: string; readonly org: string }
 export interface PairedOrcie { readonly id: string; readonly name: string; readonly connected: boolean }
 
 /** Reads the owner-only C4 fields of a room view; anything malformed is dropped. */
@@ -13,7 +24,7 @@ export function sharingOf(c: unknown): { sharedWith: SharedOrg[]; remoteMembers:
   const sharedWith = (Array.isArray(o.sharedWith) ? o.sharedWith : []).filter((s): s is SharedOrg =>
     !!s && typeof s === "object" && str((s as SharedOrg).peerId) && str((s as SharedOrg).org));
   const remoteMembers = (Array.isArray(o.remoteMembers) ? o.remoteMembers : []).filter((m): m is RemoteMember =>
-    !!m && typeof m === "object" && str((m as RemoteMember).peerId) && str((m as RemoteMember).ref) && str((m as RemoteMember).name) && str((m as RemoteMember).org));
+    !!m && typeof m === "object" && str((m as RemoteMember).peerId) && str((m as RemoteMember).agentId) && str((m as RemoteMember).name) && str((m as RemoteMember).org));
   return { sharedWith, remoteMembers };
 }
 
@@ -25,7 +36,7 @@ export function RoomSharing({ loadPaired, sharedWith, remoteMembers, onShare, on
   /** The active pairings, fetched each time the panel opens. */
   loadPaired: () => Promise<readonly PairedOrcie[]>; sharedWith: readonly SharedOrg[]; remoteMembers: readonly RemoteMember[];
   onShare: (peerId: string) => Promise<void>; onUnshare: (peerId: string) => Promise<void>;
-  onRemoveAgent: (peerId: string, ref: string) => Promise<void>;
+  onRemoveAgent: (peerId: string, agentId: string) => Promise<void>;
 }) {
   const pop = usePopover();
   const [busy, setBusy] = useState<string | undefined>(undefined);
@@ -42,7 +53,7 @@ export function RoomSharing({ loadPaired, sharedWith, remoteMembers, onShare, on
   const notYet = (paired ?? []).filter((p) => !shared.has(p.id));
   async function run(key: string, f: () => Promise<void>) {
     setBusy(key); setError(undefined);
-    try { await f(); } catch (e) { setError(roomErrorText(e)); } finally { setBusy(undefined); }
+    try { await f(); } catch (e) { setError(shareErrorText(e)); } finally { setBusy(undefined); }
   }
   return (
     <div className="hdr-pop" ref={pop.box}>
@@ -66,11 +77,11 @@ export function RoomSharing({ loadPaired, sharedWith, remoteMembers, onShare, on
                 {agents.length === 0 ? <p className="pop-hint" data-testid="share-no-agents">No agents from {s.org} yet. Its owner adds them.</p> : (
                   <ul className="share-agents">
                     {agents.map((m) => (
-                      <li key={m.ref} className="share-row" data-testid="share-agent">
+                      <li key={m.agentId} className="share-row" data-testid="share-agent">
                         <span className="share-name">{m.name} <span className="org-tag">{m.org}</span></span>
                         <button type="button" className="link danger" data-testid="share-remove-agent" disabled={busy !== undefined}
                           aria-label={`Remove ${m.name} (${m.org}) from this room`}
-                          onClick={() => void run(`agent:${m.peerId}:${m.ref}`, () => onRemoveAgent(m.peerId, m.ref))}>{busy === `agent:${m.peerId}:${m.ref}` ? "Removing…" : "Remove"}</button>
+                          onClick={() => void run(`agent:${m.peerId}:${m.agentId}`, () => onRemoveAgent(m.peerId, m.agentId))}>{busy === `agent:${m.peerId}:${m.agentId}` ? "Removing…" : "Remove"}</button>
                       </li>
                     ))}
                   </ul>

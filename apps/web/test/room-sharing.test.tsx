@@ -24,7 +24,7 @@ describe("C4: sharing a room with another Orcie (host owner)", () => {
     const onUnshare = vi.fn(async () => undefined);
     const onRemoveAgent = vi.fn(async () => undefined);
     render(<RoomSharing loadPaired={async () => paired} sharedWith={[{ peerId: "p-acme", org: "Acme" }]}
-      remoteMembers={[{ peerId: "p-acme", ref: "r1", name: "Scout", org: "Acme" }, { peerId: "p-other", ref: "r2", name: "Elsewhere", org: "Other" }]}
+      remoteMembers={[{ peerId: "p-acme", agentId: "r1", name: "Scout", org: "Acme" }, { peerId: "p-other", agentId: "r2", name: "Elsewhere", org: "Other" }]}
       onShare={vi.fn()} onUnshare={onUnshare} onRemoveAgent={onRemoveAgent} />);
     fireEvent.click(screen.getByTestId("room-share"));
     const rows = await screen.findAllByTestId("share-agent");
@@ -48,9 +48,17 @@ describe("C4: sharing a room with another Orcie (host owner)", () => {
     expect((await screen.findByTestId("room-share-error")).textContent).toBe("You are not allowed to do that.");
   });
 
+  it("says why the server refused, by its 409 code", async () => {
+    render(<RoomSharing loadPaired={async () => paired.slice(0, 1)} sharedWith={[]} remoteMembers={[]}
+      onShare={async () => { throw new ApiError(409, "peer_unreachable"); }} onUnshare={vi.fn()} onRemoveAgent={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("room-share"));
+    fireEvent.click(await screen.findByTestId("share-with"));
+    expect((await screen.findByTestId("room-share-error")).textContent).toBe("That Orcie can't be reached right now. Nothing was changed.");
+  });
+
   it("reads only well-formed sharing fields from a room view", () => {
-    expect(sharingOf({ sharedWith: [{ peerId: "p", org: "Acme" }, { peerId: 3 }], remoteMembers: [{ peerId: "p", ref: "r", name: "S", org: "Acme" }, { name: "x" }] }))
-      .toEqual({ sharedWith: [{ peerId: "p", org: "Acme" }], remoteMembers: [{ peerId: "p", ref: "r", name: "S", org: "Acme" }] });
+    expect(sharingOf({ sharedWith: [{ peerId: "p", org: "Acme" }, { peerId: 3 }], remoteMembers: [{ peerId: "p", agentId: "r", name: "S", org: "Acme" }, { name: "x" }] }))
+      .toEqual({ sharedWith: [{ peerId: "p", org: "Acme" }], remoteMembers: [{ peerId: "p", agentId: "r", name: "S", org: "Acme" }] });
     expect(sharingOf({})).toEqual({ sharedWith: [], remoteMembers: [] });
   });
 });
