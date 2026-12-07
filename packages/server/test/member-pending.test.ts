@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { createFakeIdp, type IdentityProvider } from "../src/adapters/google-idp.js";
 import { openSqlitePeople } from "../src/adapters/sqlite-people.js";
+import { base32Decode, codeAt } from "../src/domain/totp.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 
 const HOST = "app.example.com";
@@ -244,5 +245,74 @@ describe("the sweep of access requests", () => {
     await requests();
     const left = (await people()).map((p) => p.email).sort();
     expect(left).toEqual(["", "local@example.com", "ok@example.com"]);
+  });
+});
+
+const mutate = (w: { cookie: string; csrf: string }) => [["Cookie", w.cookie], ["Origin", ORIGIN], ["x-csrf-token", w.csrf], ["content-type", "application/json"]] as Array<[string, string]>;
+
+describe("the 14-day approval expiry", () => {
+  const approvedMember = async () => {
+    const w = await world();
+    const r = await w.signIn("sub-m", "m@example.com");
+    const cookie = cookieOf(r);
+    const id = (await w.requests()).requests[0].id as string;
+    expect((await local(w.owner, "POST", `/api/people/${id}/approve`, { role: "member", canSend: true })).status).toBe(200);
+    const csrf = (await sessionOf(cookie)).csrfToken as string;
+    return { ...w, id, cookie, csrf, approvedAt: nowMs };
+  };
+
+  it("an approved member who has not set up two-step goes back to pending at 14 days, keeps their grants, and their session ends", async () => {
+    const m = await approvedMember();
+    nowMs = m.approvedAt + 14 * DAY - 1;
+    const near = await sessionOf(m.cookie);
+    expect(near.status).toBe("needs_enrol");
+    expect(Date.parse(near.approvedUntil)).toBe(m.approvedAt + 14 * DAY);
+    nowMs = m.approvedAt + 14 * DAY;
+    expect((await pub("GET", "/api/session", [["Cookie", m.cookie]])).status).toBe(200); // the call that notices it
+    expect((await pub("GET", "/api/session", [["Cookie", m.cookie]])).status).toBe(401); // the session was ended
+    const again = await sessionOf(cookieOf(await m.signIn("sub-m", "m@example.com")));
+    expect(again.status).toBe("pending");
+    const row = (await m.people()).find((p) => p.id === m.id);
+    expect([row.state, row.canSend]).toEqual(["pending", true]);
+  });
+
+  it("a member who expired to pending is not deleted by the request sweep, however long they wait", async () => {
+    const m = await approvedMember();
+    nowMs = m.approvedAt + 14 * DAY;
+    await m.requests();
+    nowMs = m.approvedAt + 60 * DAY;
+    await m.requests();
+    expect((await m.people()).find((p) => p.id === m.id)?.state).toBe("pending");
+  });
+
+  it("approving again after the expiry starts a new 14 days", async () => {
+    const m = await approvedMember();
+    nowMs = m.approvedAt + 15 * DAY;
+    await m.requests();
+    expect((await local(m.owner, "POST", `/api/people/${m.id}/approve`, {})).status).toBe(200);
+    nowMs += 14 * DAY - 1;
+    await m.requests();
+    expect((await m.people()).find((p) => p.id === m.id)?.state).toBe("approved");
+  });
+
+  it("a member who has set up two-step does not expire", async () => {
+    const m = await approvedMember();
+    const e = json(await pub("POST", "/api/2fa/enroll", mutate(m), "{}"));
+    const key = base32Decode(e.secret);
+    const c = await pub("POST", "/api/2fa/confirm", mutate(m), JSON.stringify({ code: codeAt(key, Math.floor(nowMs / 30_000)) }));
+    expect(c.status).toBe(200);
+    nowMs = m.approvedAt + 30 * DAY;
+    await m.requests();
+    expect((await m.people()).find((p) => p.id === m.id)?.state).toBe("approved");
+  });
+
+  it("a person created on this computer and denied is still there after 7 days", async () => {
+    const { signInLocal, owner, people } = await world();
+    await signInLocal("sub-loc", "loc@example.com");
+    const id = (await people()).find((p) => p.email === "loc@example.com").id as string;
+    expect((await local(owner, "POST", `/api/people/${id}/deny`)).status).toBe(200);
+    nowMs += 8 * DAY;
+    await local(owner, "GET", "/api/people/requests");
+    expect((await people()).some((p) => p.id === id)).toBe(true);
   });
 });

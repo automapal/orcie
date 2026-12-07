@@ -13,6 +13,10 @@ export type SessionBody = Omit<Wire<SessionBodyJson>, "role" | "personState"> & 
   readonly role: PersonRole; readonly personState: SessionBodyPersonState;
   /** D78: on every member session (never on the owner's). `approved` with `secondFactorPassed: false` means: ask for the code. */
   readonly status?: MemberStatus;
+  /** D78: seconds until a denied person may ask again (status denied). */
+  readonly retryAfter?: number;
+  /** D78: ISO time by which an approved member must have set up two-step (status needs_enrol). */
+  readonly approvedUntil?: string;
 };
 
 /** Every locked 2FA attempt, whichever limit tripped: 429 with this body (spec 04 section 2). */

@@ -629,7 +629,21 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const REQUEST_CAP = 20, REQUEST_TTL_MS = 14 * 86_400_000, DENY_MS = 7 * 86_400_000, SIGNUPS_PER_HOUR = 5;
   const publishAccess = () => store.publishEvent({ type: "access", waiting: people.pendingOpen(clock.now()).length });
   /** Deletes requests nobody answered in 14 days and denials that ended; ends their sessions. */
+  const APPROVAL_TTL_MS = 14 * 86_400_000;
   const sweepAccessRequests = () => {
+    // An approved member on a public address who has not set up their own two-step within 14 days goes back to pending (the owner
+    // approves again). Their grants stay; they are never deleted. Not in effect without a public address.
+    if (publicHost) {
+      let back = 0;
+      for (const p of people.approvedBefore(clock.now(), APPROVAL_TTL_MS)) {
+        if (twofaOf(p).enrolled()) continue;
+        people.setState(p.id, "pending", clock.now());
+        cutStreams(sessions.deletePerson(p.id));
+        audit.record({ kind: "access.expired", detail: p.id }, clock.now());
+        back++;
+      }
+      if (back) publishAccess();
+    }
     const gone = people.sweepRequests(clock.now(), REQUEST_TTL_MS);
     for (const id of gone) { cutStreams(sessions.deletePerson(id)); memberTwofa.delete(id); memberTwofaStores.get(id)?.close(); memberTwofaStores.delete(id); }
     if (gone.length) publishAccess();
@@ -1266,7 +1280,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           }
           const memberRoute = !!pat && !pat.startsWith("/api/2fa");
           // L2.3: an approved member reaches only the event stream and the conversation routes; each of those filters by grant itself.
-          const memberOk = !!hit && ((method === "GET" && (pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages"))
+          const memberOk = !!hit && ((method === "GET" && (pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages" || pat === "/api/conversations/:id/threads/:seq" || pat === "/api/search"))
             || (method === "POST" && pat === "/api/conversations/:id/messages"));
           const twofaOpen = pub && !!pat && pat.startsWith("/api/2fa");
           if (!(twofaOpen || (memberRoute && memberOk))) { req.resume(); return send(res, 404, { error: "not_found" }); }
@@ -1670,7 +1684,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (person.state !== "pending") return send(res, 409, { error: "not_pending", code: "not_pending" });
           if (!rooms.every((r) => store.conversation(r)?.kind === "room") || !agentIds.every((a) => store.agents().some((x) => x.id === a))) return send(res, 400, { error: "bad_request", code: "bad_grants" });
           people.clearDenial(person.id);
-          people.setState(person.id, "approved");
+          people.setState(person.id, "approved", clock.now());
           people.setAccess(person.id, { role: role as "member" | "viewer", canSend: b["canSend"] === true && role === "member", rooms, agents: agentIds });
           audit.record({ kind: "access.approved", detail: `${person.id}: role ${role}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
           publishAccess();
@@ -1727,7 +1741,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const person = people.get(id!);
           if (!person) return send(res, 404, { error: "not_found" });
           if (person.role === "owner") return send(res, 409, { error: "owner_record" });
-          people.setState(person.id, b["state"]);
+          people.setState(person.id, b["state"], clock.now());
           audit.record({ kind: "person.state", detail: `${person.id}: ${person.state} -> ${b["state"]}` }, clock.now());
           if (b["state"] === "disabled") cutStreams(sessions.deletePerson(person.id));
           const p = people.get(person.id)!;
@@ -1919,7 +1933,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           } finally { if (!started) vmClaimed = false; }
         }
         case "GET /api/session": {
-          const me = session!.person;
+          if (session!.person.role !== "owner") sweepAccessRequests();
+          const me = people.get(session!.person.id) ?? session!.person;
           const isOwner = me.role === "owner";
           // 2FA: the owner's always once enrolled (spec 04 section 2); a member's on the public address (D78), with their own secret.
           const mine = twofaOf(me);
@@ -1932,6 +1947,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             secondFactorPassed: session!.passed || !required, secondFactorRequired: required, secondFactorEnrolled: isOwner ? twofa.enrolled() : memberTwoStep && mine.enrolled(),
             personState: me.state,
             ...(status ? { status } : {}),
+            ...(status === "needs_enrol" && me.approvedAt ? { approvedUntil: new Date(Date.parse(me.approvedAt) + APPROVAL_TTL_MS).toISOString() } : {}),
             ...(deniedUntil ? { retryAfter: Math.max(1, Math.ceil((deniedUntil - clock.now().getTime()) / 1000)) } : {}),
             // Route groups served here. The page calls one only when its flag is on (no 501s at start-up).
             features: { requests: true, files: true, browser: browserAvailable && !!opts.containers, vault: VAULT_ENABLED, vm: isOwner && await vmRuntime() === "colima" }, // the same pair the browser routes check
@@ -2051,6 +2067,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           return p ? send(res, 200, p) : notFound(res);
         }
         case "GET /api/conversations/:id/threads/:seq": {
+          if (!canSee(session!.person, id!)) return notFound(res); // ungranted, a DM and unknown are the same 404
           const seq = Number(hit.params["seq"]);
           if (!isValidSeq(seq)) return notFound(res);
           const t = store.thread(id!, seq);
