@@ -142,6 +142,23 @@ describe("asking for access", () => {
     expect((await requests()).requests).toHaveLength(0);
   });
 
+  it("deniedUntil is on the people list only while a denial is in effect", async () => {
+    const { signIn, owner, requests, people } = await world();
+    await signIn("sub-n", "n@example.com", "198.51.100.1");
+    await signIn("sub-e", "e@example.com", "198.51.100.2");
+    const rs = (await requests()).requests as any[];
+    const never = rs.find((r) => r.email === "n@example.com").id as string, ended = rs.find((r) => r.email === "e@example.com").id as string;
+    const t0 = nowMs;
+    await local(owner, "POST", `/api/people/${ended}/deny`);
+    expect((await people()).find((p) => p.id === never).deniedUntil).toBeUndefined();
+    expect(Date.parse((await people()).find((p) => p.id === ended).deniedUntil)).toBe(t0 + 7 * DAY);
+    nowMs = t0 + 7 * DAY - 1;
+    expect((await people()).find((p) => p.id === ended).deniedUntil).toBeDefined();
+    nowMs = t0 + 7 * DAY; // the denial ended; the row is still there until a sweep
+    const row = (await people()).find((p) => p.id === ended);
+    expect([row.state, row.deniedUntil]).toEqual(["pending", undefined]);
+  });
+
   it("the 21st waiting request is sent to /?signin=requests_full with no session", async () => {
     const { signIn, requests } = await world();
     for (let i = 0; i < 20; i++) expect((await signIn(`sub-${i}`, `p${i}@example.com`, `198.51.100.${i + 1}`)).status).toBe(302);
