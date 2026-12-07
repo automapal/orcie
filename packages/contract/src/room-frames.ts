@@ -46,7 +46,8 @@ const ID = /^[A-Za-z0-9_-]+$/;
 // only NFC text, so two labels that look alike are the same string. Message text is freer: it keeps the direction marks and the
 // joiner that Hebrew, Arabic and emoji need, but takes no line or paragraph separator, BOM, tag character, or bidi embedding,
 // override or isolate.
-const NAME_BAD = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+// The Hangul fillers are letters (\p{Lo}) that render blank, so they are refused by name; a label may not start with a combining mark.
+const NAME_BAD = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115f\u1160\u3164\uffa0]|^\p{M}/u;
 const TEXT_CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
 const TEXT_BAD = /[\u2028\u2029\ufeff\u202a-\u202e\u2066-\u2069\u{e0000}-\u{e007f}]/u;
 /** What two labels are compared by: NFC, case-folded. */

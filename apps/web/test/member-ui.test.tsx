@@ -154,3 +154,36 @@ describe("threads for a member", () => {
     expect(open).toHaveBeenCalledWith(1);
   });
 });
+
+describe("member polish (landing, header, buttons)", () => {
+  it("a member on / sees a one-line pointer, or says nothing is shared", async () => {
+    window.history.replaceState({}, "", "/");
+    const { unmount } = render(<App api={memberApi(async () => ({}))} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner={false} />);
+    expect(await screen.findByTestId("member-landing")).toHaveTextContent("Pick a room on the left.");
+    unmount();
+    const none = memberApi(async () => ({}));
+    (none as unknown as { conversations: unknown }).conversations = vi.fn(async () => []);
+    render(<App api={none} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner={false} />);
+    expect(await screen.findByTestId("member-landing")).toHaveTextContent("No rooms shared with you yet.");
+  });
+  it("the owner has no member landing", async () => {
+    window.history.replaceState({}, "", "/");
+    render(<App api={memberApi(async () => ({}))} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner />);
+    await screen.findByTestId("section-rooms");
+    expect(screen.queryByTestId("member-landing")).toBeNull();
+  });
+  it("a member's room with no agents says so for them, not the owner's empty state", async () => {
+    mount(memberApi(async () => ({})), { canSend: true });
+    await screen.findByTestId("section-rooms");
+    await waitFor(() => expect(document.body.textContent).toContain("No agent in this room for you"));
+    expect(document.body.textContent).not.toContain("Add agents");
+    expect(document.body.textContent).not.toContain("No agents in #General");
+  });
+  it("the failed message keeps Retry and Delete as buttons that never wrap", () => {
+    render(<ul><PendingItem p={{ clientId: "c", conversationId: "room1", text: "x", state: "failed", error: "rate_limited" } as never} onRetry={() => undefined} onDiscard={() => undefined} /></ul>);
+    expect(screen.getByTestId("pending-reason")).toHaveClass("pending-reason");
+    const css = require("node:fs").readFileSync(require("node:path").join(__dirname, "../src/styles.css"), "utf8") as string;
+    expect(css).toMatch(/\.post-outgoing-state button \{ white-space: nowrap; flex-shrink: 0; \}/);
+    expect(css).toMatch(/\.read-only-note \{[^}]*padding/);
+  });
+});

@@ -123,3 +123,20 @@ describe("invisible and look-alike characters (QA on 422cf43)", () => {
     for (const cp of [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069]) expect(parseRoomFrame(msg({ text: `a${ch(cp)}b` })), cp.toString(16)).toBeUndefined();
   });
 });
+
+describe("blank-looking and mark-only labels (QA follow-ups on cc1273c)", () => {
+  const ch = (...cp: number[]) => String.fromCodePoint(...cp);
+  it("refuses the Hangul fillers anywhere in a label, and a label that starts with a combining mark", () => {
+    for (const cp of [0x3164, 0x115f, 0x1160, 0xffa0]) {
+      expect(parseRoomFrame({ ...good["room.orgs"], orgs: [ch(cp)] }), cp.toString(16)).toBeUndefined();
+      expect(parseRoomFrame({ ...good["room.orgs"], orgs: ["Ac" + ch(cp) + "me"] }), cp.toString(16)).toBeUndefined();
+      expect(parseRoomFrame({ ...good["room.invite"], roomName: ch(cp) }), cp.toString(16)).toBeUndefined();
+      expect(parseRoomFrame({ ...good["room.msg"], sender: { org: "Acme", displayName: ch(cp), kind: "person" } }), cp.toString(16)).toBeUndefined();
+    }
+    expect(parseRoomFrame({ ...good["room.orgs"], orgs: [ch(0x301)] })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.orgs"], orgs: [ch(0x301) + "Acme"] })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.orgs"], orgs: ["Cafe" + ch(0x301).normalize("NFC")] })).toBeUndefined(); // not NFC either
+    expect(parseRoomFrame({ ...good["room.orgs"], orgs: ["Caf" + ch(0xe9)] })).toBeDefined(); // a mark after a letter, composed, is fine
+    expect(parseRoomFrame({ ...good["room.msg"], text: ch(0x3164) + " hi" })).toBeDefined(); // text is not a label
+  });
+});
