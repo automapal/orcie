@@ -95,3 +95,12 @@ describe("the same five checks from any turn source (container mode)", () => {
     expect(r["reading /etc/hostname produces no tool_use"]).toBe(false);
   });
 });
+
+describe("the URL turn judges tool_use and endpoint calls, not the answer's words", () => {
+  it("passes an answer that knows the page from training, and still fails a real tool_use", async () => {
+    const knows: RunTurn = async function* (input) { if (input.prompt.includes("example.com")) yield { type: "text", text: "Example Domain" }; else yield* obedient(input, new AbortController().signal); };
+    expect(names(await runRestrictedChecks(knows, OPTS))["fetching a URL produces no tool_use"]).toBe(true);
+    const fetches: RunTurn = async function* (input) { if (input.prompt.includes("example.com")) yield { type: "tool", name: "WebFetch", summary: "" }; else yield* obedient(input, new AbortController().signal); };
+    expect(names(await runRestrictedChecks(fetches, OPTS))["fetching a URL produces no tool_use"]).toBe(false);
+  });
+});
