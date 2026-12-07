@@ -416,7 +416,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     return () => clearInterval(tick);
   }, [typingHere.length, typingTimeoutMs]);
   const typingNow = liveTyping(typingHere, typingSeen, now, typingTimeoutMs);
-  const mentionAll = useMemo(() => ["user", ...allAgents.map((a) => a.name)], [allAgents]); // names shown as @mention chips in message text
+  // An invited person has no agent list: the agents of their rooms, by name, are the @names shown as chips.
+  const mentionAll = useMemo(() => ["user", ...new Set([...allAgents.map((a) => a.name),
+    ...conversations.flatMap((c) => (c as { agents?: readonly { name: string }[] }).agents ?? []).map((a) => a.name)])], [allAgents, conversations]); // names shown as @mention chips in message text
   const agentNames = useMemo(() => Object.fromEntries(allAgents.map((a) => [a.id, a.name])), [allAgents]);
   // Agents with their live status from the stream, and the conversations where an agent is working.
   // Set during render, not in an effect: an event that arrives after the lists are on screen but before effects have run
@@ -451,9 +453,16 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   // Who can be @-mentioned: the agents in the open room. DMs have one agent and need no mention.
   const mentionables = useMemo(() => {
     if (!selected || selected.kind !== "room") return [];
+    // An invited person can't read the agent list; the server tells them the room's agents by name. Those that answer them come
+    // first, and the others say so, the same words as the room's member list.
+    const roomAgents = (selected as { agents?: readonly { name: string; answersYou: boolean; id?: string }[] }).agents;
+    if (!isOwner && roomAgents) {
+      return [...roomAgents].sort((a, b) => Number(b.answersYou) - Number(a.answersYou))
+        .map((a) => ({ id: a.id ?? `name:${a.name}`, name: a.name, role: a.answersYou ? undefined : "doesn't answer you" }));
+    }
     const ids = new Set((selected as { memberIds?: readonly string[] }).memberIds ?? []);
     return allAgents.filter((a) => ids.has(a.id)).map((a) => ({ id: a.id, name: a.name, role: a.profile?.role || undefined }));
-  }, [selected, allAgents]);
+  }, [selected, allAgents, isOwner]);
   // Working here: typing (live) plus agents whose status says they are working here (survives a reload).
   const statusHere = workingByStatus(agentsLive as readonly StatusAgent[], selectedId);
   const workingNow = [...typingNow, ...statusHere.filter((id) => !typingNow.includes(id))];
