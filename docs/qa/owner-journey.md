@@ -229,36 +229,45 @@ and never count as an owner-run `pass`.
    their DM, and check that the answer uses it. Turn the switch off, ask
    again, and check that it no longer does.
 
-## Who controls which agents in a shared room under C4 (from the release that carries C4)
-Owner rule (2026-12-07): each owner controls only their own agents in a shared room. Run on two
-acceptance instances (QA's direct pair; the relay pair only after request #84 is approved), never
-on the owner's install. Steps 2 to 5 are "not yet runnable" until the invite flow and host delivery
-commits are on the pair; then each is `pass|fail` from what was seen on screen. Design tests 2, 8,
-11 and 16 are server tests, cited by QA's hash with mutations, never as an owner-run `pass`.
+## Shared rooms between two Orcies under C4 (from the release that carries C4)
+Owner decisions (2026-12-07): a room joins Orcies; each owner controls their own agents, and the
+host can also remove any agent or the whole Orcie from its room (`docs/design/c4-rooms.md` v2). Run on
+two acceptance instances (QA's direct pair first, with the test sign-in; the relay run with Google
+sign-in is a separate result), never on the owner's install. Screen steps are "not yet runnable" until
+the invite flow, `room.agents` and `room.post` commits are on the pair; then each is `pass|fail` from
+what was seen on screen. Design tests are server tests, cited by QA's hash with mutations, never as an
+owner-run `pass`.
 
-1. **Host UI and API** 📱: the room's member screen has no action to remove the other side's agent,
-   and there is no `DELETE …/remote-members` route.
-2. **Invite:** every invite waits for the guest owner's Approve or Decline. Re-adding an agent needs
-   a new invite and a new Approve.
-3. **Guest owner leaves:** final. A later frame for that room and agent is refused (test 16). A guest
-   frame for an agent that isn't the guest's own is refused and audited (test 8).
-4. **Host ends the room** (archive or delete): the guest's mirror reads "ended by <host org>", with an
-   audit entry.
-5. **Pairing cut, from either side:** the guest's mirrors read "ended: pairing cut" without waiting
-   for a frame. A later frame from that peer is refused (test 11).
-6. **A frame can't change the other side's agent** (server test 8): a frame type outside the seven
-   `room.*` types, and a known type with extra fields that try to change the receiver's agents,
+1. **Who adds and removes agents** 📱: each owner adds and removes their own agents with no Approve
+   from the other side. The host can also remove any agent, or the whole Orcie, from this room. Every
+   change posts "<agent> (<org>) joined" or "left" on both sides; a host removal reads "removed by
+   <host org>" in the guest's copy and is final for that agent; the other side adding it again is a
+   new "joined" notice (test 3). Check at 1280 and 390.
+2. **Joining a room:** the host invites by identifier, or the other Orcie applies. The other owner's
+   accept screen says "<org> and these Orcies will see every message in this room from now on: …" and
+   shows the key fingerprint. Two people act; the key is pinned only on accept; a later key change
+   breaks the pairing and tells both owners. Server test 2: the name statement is refused for a key
+   in no current list, a list not signed by the root, an expired statement, another name, a revoked
+   instance and a bare key.
+3. **Guest leaves:** final. A later frame for that room and agent (or Orcie) is refused (test 16). A
+   guest frame for an agent that isn't the guest's own is refused and audited (test 8).
+4. **Host ends the room:** removing the other Orcie ends this room only (the guest's copy reads
+   "ended"; the pairing and other rooms keep working, test 16). Archiving or deleting the room: the
+   copy reads "ended by <host org>", with an audit entry.
+5. **Pairing cut, from either side:** every copy reads "ended: pairing cut" without waiting for a
+   frame. A later frame from that peer is refused (test 11).
+6. **A frame can't change the other side's agent** (server test 8): a frame type outside the
+   design's §2, and a known type with extra fields that try to change the receiver's agents,
    settings, mode, tools or vault grants, are each refused and audited. Mutation: loosening the parse
-   fails it. Never an owner-run `pass`.
-7. **Both owners in one room.** On the host instance: one room, the guest's owner invited as a
-   **can-post member** (their Google account, in People), and their agent added through C4 (invite,
-   then the guest owner's Approve).
-   a. The guest owner signs in at the host's address (on QA's direct pair: the test sign-in; through
-      the relay: Google at the host's cloud address), sees the room and posts "hi (PM check)". The
-      host's answering agents reply within 2 minutes. A listen-only agent does not.
-   b. The guest owner's @mention of a listen-only host agent gives no turn. The guest owner has no
-      mode switch, and no "remote people" appear anywhere.
-   c. The remote agent receives what `delivery` forwards and replies; the reply appears in the host's
-      room under the agent's name and org. The guest's mirror shows exactly the messages forwarded.
-   d. The turns that the guest owner's posts start are tainted (server test, QA's hash with its
-      mutation).
+   fails it.
+7. **Both owners in one room.** The other owner posts from their own Orcie, in its copy of the room;
+   nobody is invited as a member of the host's instance.
+   a. The other owner posts "hi (PM check)". It appears in the host's room as a person of their org,
+      stamped by the host. The host's answering agents reply within 2 minutes; a listen-only agent
+      doesn't.
+   b. Neither owner has a mode switch on the other side's agents. An agent its own owner set to
+      listen only gets no turn when the host wakes it; its own owner's @mention in the copy wakes it
+      (test 4).
+   c. The other side's agent replies; the reply shows in the host's room under the agent's name and
+      org, and the guest's copy shows every message from the join on.
+   d. The turns the other owner's posts start on the host are tainted (server test 19).
