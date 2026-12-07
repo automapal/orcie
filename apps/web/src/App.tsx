@@ -105,6 +105,17 @@ const HIRE_PROMPT = "Please hire an agent named ";
 
 const MEMBER_GONE = "The owner no longer shares this room with you.";
 
+/** The message box's hint names the conversation; on a phone it is just "Message" (lead, after commander's check on 28e9f036),
+ *  and a long name is cut elsewhere so it stays on one line. */
+export function composerPlaceholder(kind: string, title: string, phone = narrowScreen()): string {
+  if (phone) return "Message";
+  const name = [...title].length > 24 ? `${[...title].slice(0, 23).join("")}…` : title;
+  return `Message ${kind === "room" ? "#" : ""}${name}`;
+}
+function narrowScreen(): boolean {
+  try { return window.matchMedia?.("(max-width: 640px)").matches === true; } catch { return false; }
+}
+
 export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPollMs = 60_000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor: setUpOutside, onTwoFactorDone, isOwner = true, canSend, signinOutcome }: AppProps) {
   const [signedOut, setSignedOut] = useState(false);
   const [ready, setReady] = useState(false);
@@ -299,6 +310,14 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         triedIds.current.add(unknownId);
         listsRefreshing.current = true;
         void Promise.all([loadAgentsRef.current(), api.conversations().then((l) => setConversations(l))])
+          .catch((e) => { if (e instanceof SignedOutError) goSignedOut(); })
+          .finally(() => { listsRefreshing.current = false; });
+      }
+      // C4: a system line (an agent joined or left, a share ended) can change who is in the room, and a host ending a shared room
+      // sends the guest nothing else; refetch the list once so the header, the avatars and the mirror bar follow without a reload.
+      else if (ev.type === "message" && ev.message.senderRole === "system" && !listsRefreshing.current) {
+        listsRefreshing.current = true;
+        void api.conversations().then((l) => setConversations(l))
           .catch((e) => { if (e instanceof SignedOutError) goSignedOut(); })
           .finally(() => { listsRefreshing.current = false; });
       }
@@ -700,12 +719,15 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   }
   /** After a refused post: ask the server again whether this member may post, so the page follows the owner's change. */
   function recheckSession() { api.session().then((s) => { onSessionRef.current?.(s); }).catch(() => undefined); }
-  function retryPending(clientId: string) { void resend(api, outbox.current, clientId).then((why) => { if (why === "cannot_send") { refusedToPost.current = true; recheckSession(); } bump((n) => n + 1); }); }
+  function retryPending(clientId: string) { const room = selectedId; void resend(api, outbox.current, clientId, (n) => setPostNotice(n && room ? { roomId: room, text: n } : undefined)).then((why) => { if (why === "cannot_send") { refusedToPost.current = true; recheckSession(); } bump((n) => n + 1); }); }
   function discardPending(clientId: string) { outbox.current.discard(clientId); bump((n) => n + 1); }
+  // D88a: the server's notice on the sender's own post (the room's cap); never stored or streamed, so it lives here only.
+  const [postNotice, setPostNotice] = useState<{ roomId: string; text: string } | undefined>(undefined);
   async function send(text: string, parentSeq?: number, attachmentIds?: readonly string[]) {
     if (!selectedId) return;
     if (parentSeq === undefined) setPrefill(undefined);
-    const why = await sendMessage(api, outbox.current, selectedId, text, parentSeq, attachmentIds);
+    const room = selectedId;
+    const why = await sendMessage(api, outbox.current, selectedId, text, parentSeq, attachmentIds, (n) => setPostNotice(n ? { roomId: room, text: n } : undefined));
     if (why === "cannot_send") { refusedToPost.current = true; recheckSession(); } // this send only: an older failed message does not count
     bump((n) => n + 1);
     if (outbox.current.isFrozen()) goSignedOut();
@@ -941,7 +963,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             onOpenConversation={openById} onSignedOut={goSignedOut} />} /> : null}
         {panel === "none" && orgOpen ? <OrgChart agents={agentsLive} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined}
           menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }), kind: (a as { kind?: "container" | "external" }).kind, providerId: (a as { providerId?: string }).providerId }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar, (a as { kind?: string }).kind)} compact /> : undefined} /> : null}
-        {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} onBack={goHome} onOpenNeeds={openNeeds} rooms={conversations.filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title, agentIds: ((c as { memberIds?: readonly string[] }).memberIds ?? []).filter((m) => allAgents.some((a) => a.id === m)) }))} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} /> : null}
+        {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} onBack={goHome} onOpenNeeds={openNeeds} rooms={conversations.filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title }))} /> : null}
         {panel === "none" && page === "settings" && isOwner ? <SettingsPage api={api} vm={vmOk} version={version} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed}
           onNeedTwoFactor={claudeNeedsTwoFactor} onProvidersChanged={reloadClaude} claudeOpen={claudeOpen} onClaudeOpened={() => setClaudeOpen(false)} onOpenPasswords={openPasswords} /> : null}
         {panel === "none" && passwordsOpen && isOwner ? <PasswordsPage api={api} agentsUse={vaultOn} onSignedOut={goSignedOut} onBack={() => openPage("settings")} onNeedTwoFactor={vaultNeedsTwoFactor}
@@ -1005,7 +1027,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               : !isOwner && (canSend === false || (canSend !== true && refusedToPost.current))
               ? <p className="read-only-note" role="status" data-testid="read-only-note">You can read this room. Ask the owner to let you post.{canSend !== false ? <> <button type="button" className="link" data-testid="read-only-retry" onClick={() => { refusedToPost.current = false; bump((n) => n + 1); }}>Try again</button></> : null}</p>
               : <MessageBox onSend={(t, ids) => void send(t, undefined, ids)}
-              onUpload={filesOk && isOwner ? (f) => api.uploadFile(selected.id, f, f.name) : undefined} mentionables={mentionables} draftKey={selected.id} disabled={(selected as { archived?: boolean }).archived === true} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={(selected as { archived?: boolean }).archived ? "This room is archived" : `Message ${selected.kind === "room" ? "#" : ""}${selected.title}`} />}
+              onUpload={filesOk && isOwner ? (f) => api.uploadFile(selected.id, f, f.name) : undefined} mentionables={mentionables} draftKey={selected.id} disabled={(selected as { archived?: boolean }).archived === true} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={(selected as { archived?: boolean }).archived ? "This room is archived" : composerPlaceholder(selected.kind, selected.title)} />}
+            {postNotice && postNotice.roomId === selected.id && !selected.mirror ? <p className="post-notice" role="status" data-testid="post-notice">{postNotice.text}</p> : null}
           </>
         ) : null}
       </main>

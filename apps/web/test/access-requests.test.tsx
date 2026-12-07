@@ -7,10 +7,9 @@ import { applyEvent, initialState } from "../src/stream-state";
 const when = (ms: number) => new Date(Date.now() + ms).toISOString();
 const reqRow = (over: Record<string, unknown> = {}) => ({ id: "p_ann", displayName: "Ann Lee", email: "ann@example.test", requestedAt: when(-3_600_000), expiresAt: when(13 * 86_400_000), ...over });
 const rooms = [{ id: "room1", title: "Team" }, { id: "room2", title: "Ops" }];
-const agents = [{ id: "ada", name: "Ada" }, { id: "bo", name: "Bo" }];
 
 function mount(api: Record<string, unknown>, onCount = vi.fn()) {
-  const view = render(<AccessRequests api={api as unknown as Api} rooms={rooms} agents={agents} changes={0} onCount={onCount} onSignedOut={() => undefined} />);
+  const view = render(<AccessRequests api={api as unknown as Api} rooms={rooms} changes={0} onCount={onCount} onSignedOut={() => undefined} />);
   return { onCount, ...view };
 }
 
@@ -29,17 +28,17 @@ describe("access requests on the Needs you page (D78)", () => {
     await waitFor(() => expect(accessRequests).toHaveBeenCalled());
     expect(screen.queryByTestId("access-requests")).toBeNull();
   });
-  it("approving starts with nothing ticked: read only, no rooms, no agents", async () => {
+  it("approving starts with nothing ticked: read only, no rooms, and no agent list", async () => {
     const approveAccess = vi.fn(async () => ({}));
     const accessRequests = vi.fn(async () => ({ requests: [reqRow()], full: false }));
     mount({ accessRequests, approveAccess });
     fireEvent.click(await screen.findByTestId("access-approve"));
     expect(screen.getByTestId("access-role-viewer")).toBeChecked();
     expect(screen.getAllByTestId("access-room").every((b) => !(b as HTMLInputElement).checked)).toBe(true);
-    expect(screen.getAllByTestId("access-agent").every((b) => !(b as HTMLInputElement).checked)).toBe(true);
+    expect(screen.queryAllByTestId("access-agent")).toHaveLength(0);
     expect(screen.getByTestId("access-nothing")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("access-approve-confirm"));
-    await waitFor(() => expect(approveAccess).toHaveBeenCalledWith("p_ann", { role: "viewer", rooms: [], agents: [] }));
+    await waitFor(() => expect(approveAccess).toHaveBeenCalledWith("p_ann", { role: "viewer", rooms: [] }));
   });
   it("sends exactly what the owner ticked, and canSend only with the send choice", async () => {
     const approveAccess = vi.fn(async () => ({}));
@@ -48,10 +47,9 @@ describe("access requests on the Needs you page (D78)", () => {
     fireEvent.click(await screen.findByTestId("access-approve"));
     fireEvent.click(screen.getByTestId("access-role-member"));
     fireEvent.click(screen.getAllByTestId("access-room")[1]!);
-    fireEvent.click(screen.getAllByTestId("access-agent")[0]!);
     expect(screen.queryByTestId("access-nothing")).toBeNull();
     fireEvent.click(screen.getByTestId("access-approve-confirm"));
-    await waitFor(() => expect(approveAccess).toHaveBeenCalledWith("p_ann", { role: "member", canSend: true, rooms: ["room2"], agents: ["ada"] }));
+    await waitFor(() => expect(approveAccess).toHaveBeenCalledWith("p_ann", { role: "member", canSend: true, rooms: ["room2"] }));
   });
   it("deny asks first and says what it costs", async () => {
     const denyAccess = vi.fn(async () => undefined);

@@ -35,7 +35,7 @@ test("access requests at 390: choices start empty, targets are 44 px, approve se
   await page.getByTestId("access-approve").first().click();
   await expect(page.getByTestId("access-picker")).toBeVisible();
   await expect(page.getByTestId("access-role-viewer")).toBeChecked();
-  for (const box of await page.getByTestId("access-agent").all()) await expect(box).not.toBeChecked();
+  await expect(page.getByTestId("access-agent")).toHaveCount(0);
   await expect(page.getByTestId("access-nothing")).toBeVisible();
   for (const label of await page.locator(".access-picker label").all()) expect((await label.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
@@ -43,7 +43,7 @@ test("access requests at 390: choices start empty, targets are 44 px, approve se
 
   await page.getByTestId("access-approve-confirm").click();
   await expect(page.getByTestId("access-card")).toHaveCount(1);
-  expect(sent).toEqual([{ path: "/api/people/p_ann/approve", body: { role: "viewer", rooms: [], agents: [] } }]);
+  expect(sent).toEqual([{ path: "/api/people/p_ann/approve", body: { role: "viewer", rooms: [] } }]);
 
   await page.getByTestId("access-deny").click();
   await expect(page.getByTestId("access-deny-box")).toContainText("7 days");

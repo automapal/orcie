@@ -239,3 +239,31 @@ describe("two-factor set-up is the owner's", () => {
     expect(await screen.findByTestId("twofa-setup")).toBeInTheDocument();
   });
 });
+
+describe("the room's cap (D88a)", () => {
+  const CAP = "You've reached this room's limit for now. Try again later.";
+  const ok = (extra: Record<string, unknown> = {}) => ({ message: { conversationId: "room1", seq: 1, senderId: "m", senderName: "Mia", senderRole: "member", text: "hi", createdAt: "2026-12-08T10:00:00Z", attachments: [], lastReplyAt: null }, ...extra });
+  const post = async (text: string) => {
+    fireEvent.change(await screen.findByTestId("composer-input"), { target: { value: text } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+  };
+  it("shows the server's notice under the message box, word for word, and clears it on the next post without one", async () => {
+    let n = 0;
+    const api = memberApi(async () => (n++ === 0 ? ok({ notice: CAP }) : ok()));
+    mount(api);
+    expect(screen.queryByTestId("post-notice")).toBeNull();
+    await post("hi");
+    expect(await screen.findByTestId("post-notice")).toHaveTextContent(CAP);
+    expect(screen.getByTestId("post-notice").textContent).toBe(CAP);
+    await post("again");
+    await waitFor(() => expect(api.postMessage).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByTestId("post-notice")).toBeNull());
+  });
+  it("shows nothing for a notice it doesn't know", async () => {
+    const api = memberApi(async () => ok({ notice: "<b>anything else</b>" }));
+    mount(api);
+    await post("hi");
+    await waitFor(() => expect(api.postMessage).toHaveBeenCalled());
+    expect(screen.queryByTestId("post-notice")).toBeNull();
+  });
+});

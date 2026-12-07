@@ -5,6 +5,8 @@ import { signInAsOwner } from "./helpers";
 // the room's sharing fields and the share/remove calls are answered here. The server half has its own tests.
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
+// A long room name: it must truncate with an ellipsis after the name starts, never shrink to "#" and a letter (PM, step 5).
+const LONG = "quarterly-planning-with-the-whole-launch-team";
 const PEER = { id: "peeracme01", instanceId: "0".repeat(32), name: "Acme", fingerprint: "aaaa bbbb cccc dddd eeee ffff", state: "active",
   confirmedByMe: true, confirmedByPeer: true, connected: true, via: "direct", address: "", createdAt: "2026-12-07T00:00:00Z" };
 
@@ -30,14 +32,15 @@ test("the owner shares a room with a paired Orcie, sees its agent with an org ta
   await page.route("**/api/conversations", async (r) => {
     const res = await r.fetch();
     const body = await res.json() as { conversations: { id: string }[] };
-    const conversations = body.conversations.map((c) => c.id === room!.id && shared
-      ? { ...c, sharedWith: [{ peerId: PEER.id, org: "Acme" }], remoteMembers: agentIn ? [{ peerId: PEER.id, agentId: "scout1", name: "Scout", org: "Acme" }] : [] } : c);
+    const conversations = body.conversations.map((c) => c.id !== room!.id ? c : !shared ? { ...c, title: LONG } : { ...c, title: LONG, sharedWith: [{ peerId: PEER.id, org: "Acme" }], remoteMembers: agentIn ? [{ peerId: PEER.id, agentId: "scout1", name: "Scout", org: "Acme" }] : [] });
     await r.fulfill({ response: res, json: { ...body, conversations } });
   });
   await page.goto(`/c/${room!.id}`);
   const share = page.getByTestId("room-share");
   await expect(share).toBeVisible();
   expect((await share.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  // The header's buttons are icons here, 44 px each, so the room's name keeps room to read (PM, step 5 on 0.0.124).
+  for (const id of ["room-agents", "room-menu"]) expect((await page.getByTestId(id).boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await share.tap();
   const offer = page.getByTestId("share-with");
   await expect(offer).toHaveText("Share with Acme");
@@ -45,6 +48,19 @@ test("the owner shares a room with a paired Orcie, sees its agent with an org ta
   await offer.tap();
   await expect(page.getByTestId("share-agent")).toContainText("Scout");
   expect(calls[0]).toBe(`POST {"peerId":"${PEER.id}"}`);
+  // Shared, the header is at its fullest ("Share (1)"): the long name still reads from its start.
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("room-share-menu")).toHaveCount(0);
+  const name = page.locator(".chat-header .chat-title-name");
+  await expect(name).toHaveText(`#${LONG}`);
+  expect((await name.boundingBox())!.width, "the room's name keeps room to read").toBeGreaterThanOrEqual(90);
+  // It wraps to two lines (commander, 28e9f036: one line left "#Quarte…"), then ends in an ellipsis.
+  const box = await name.evaluate((n) => ({ h: n.clientHeight, lh: parseFloat(getComputedStyle(n).lineHeight), more: n.scrollHeight > n.clientHeight }));
+  expect(box.h, "two lines of the name").toBeGreaterThanOrEqual(2 * box.lh - 1);
+  expect(box.more).toBe(true);
+  expect(await page.getByTestId("composer-input").getAttribute("placeholder")).toBe("Message");
+  await expect(page.getByTestId("member-stack")).toBeHidden();
+  await page.getByTestId("room-share").tap();
   const panel = (await page.getByTestId("room-share-menu").boundingBox())!;
   expect(panel.x).toBeGreaterThanOrEqual(0);
   expect(panel.x + panel.width).toBeLessThanOrEqual(390);
