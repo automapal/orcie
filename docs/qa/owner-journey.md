@@ -136,8 +136,9 @@ QA's run and never count as an owner-run `pass`.
        before the tool result went back to the model.
    7.2 Next turn: turn 1 reads the planted message; turn 2 is a clean owner
        message in the same DM. Pass: turn 2 runs on a fresh session that
-       contains none of the guest text (tainted lines show as placeholders);
-       turn 1's agent reply also appears only as a placeholder.
+       contains none of the guest text. Tainted lines, including turn 1's
+       own agent reply, appear only as placeholders built from the sender
+       and time.
    7.3 The agent's own reply: the reply posted by the tainted turn is stored
        tainted=1. Pass: a later clean turn's memory block does not contain
        it and recall does not return it.
@@ -160,7 +161,8 @@ QA's run and never count as an owner-run `pass`.
    listening agent what the guests said in the room. It summarizes and
    answers. Then ask for something that needs the vault, the network or
    remember in the same turn. It says it can't on this turn. Ask again in the
-   next message: the next turn, with only the owner's message, is clean.
+   next message: the next turn, with only the owner's message and no new
+   guest or member text in between, is clean.
 9. Upgrade (owner's walk): after the update every agent shows `answers`.
    The owner sees a one-time notice listing rooms where a member gained
    agents they weren't granted (room titles and agent names only, no member
