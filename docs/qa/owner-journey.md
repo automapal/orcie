@@ -187,8 +187,11 @@ and never count as an owner-run `pass`.
    context in shared rooms" switch is off in every room that has members,
    including rooms that existed before the update.
 2. Switch text (screen): the switch is in the room's member list next to the
-   mode switch and says plainly that members may read what the agent knows
-   from the owner. Check at 1280 and 390.
+   mode switch, labelled "Use my private context in this room", with this
+   warning always shown under it, on or off: "Everyone in this room may read
+   what this agent knows from your DMs and your rooms without members. It
+   never uses other members' DMs, other shared rooms or your vault."
+   Check at 1280 and 390.
 3. Owner-only route (server test): PUT /api/conversations/:id/agents/:agentId/
    owner-context {enabled}. A member or viewer gets 404, so do an agent not in
    the room and a DM or agent-pair id. A bad body gets 400. A call without
