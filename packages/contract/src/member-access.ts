@@ -5,7 +5,11 @@
 // not-yet-enrolled session is a member session with no grants: same Host, Origin and CSRF rules as any member, never an owner
 // cookie, and no body names the owner (no name, email or instance details).
 
-/** What the waiting page branches on. `approved` = signed in, two-step passed, grants apply. */
+/**
+ * What the waiting page branches on. `approved` = signed in, grants apply. D83 (owner decision): members and invitees sign in with
+ * Google alone, so the server never answers `needs_enrol` or `needs_owner` any more; they stay in the types only until the web drops
+ * its two-step screens (then these, `approvedUntil` and `enrolExpired` are deleted).
+ */
 export type MemberStatus = "pending" | "denied" | "needs_enrol" | "approved";
 
 /**
