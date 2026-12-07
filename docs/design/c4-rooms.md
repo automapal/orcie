@@ -72,7 +72,7 @@ All frames travel inside the existing pinned TLS 1.3 peer session (C2/D80) and c
 5. History before the join point is never sent.
 6. The guest's turn is tainted and read-blind: a vault call, a memory write, a hire, `recall`, `read_room`, reading a workspace file and a shell command are all refused in it; `still_working` works.
 7. A `room.reply` is posted with the org label, wakes only whom it addresses, and is tainted for local agents.
-8. A guest frame for an agent or room that isn't its own is refused and audited; a frame claiming another sender is ignored (the host stamps the sender).
+8. A guest frame for an agent or room that isn't its own is refused and audited; a frame claiming another sender is ignored (the host stamps the sender). A frame of any type not in §2 (for example one that tries to change the receiver's agents, their settings, tools or vault grants) is refused and audited on either side.
 9. Offline peer: frames queue, resend on reconnect in order, duplicates dropped; after 24 hours the room says "not delivered".
 10. The chain limit counts remote replies.
 11. Cutting the pairing (from either side, also with the link already down): the host's members are removed, the guest's mirrors read "ended: pairing cut", and a later frame from that peer is refused.

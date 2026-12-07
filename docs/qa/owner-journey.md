@@ -224,3 +224,21 @@ and never count as an owner-run `pass`.
    one agent, ask that agent in the room about something the owner told it in
    their DM, and check that the answer uses it. Turn the switch off, ask
    again, and check that it no longer does.
+
+## Who controls which agents in a shared room under C4 (from the release that carries C4)
+Owner rule (2026-12-07): each owner controls only their own agents in a shared room. Run on two
+acceptance instances (QA's direct pair; the relay pair only after request #84 is approved), never
+on the owner's install. Steps 2 to 5 are "not yet runnable" until the invite flow and host delivery
+commits are on the pair; then each is `pass|fail` from what was seen on screen. Design tests 2, 8,
+11 and 16 are server tests, cited by QA's hash with mutations, never as an owner-run `pass`.
+
+1. **Host UI and API** 📱: the room's member screen has no action to remove the other side's agent,
+   and there is no `DELETE …/remote-members` route.
+2. **Invite:** every invite waits for the guest owner's Approve or Decline. Re-adding an agent needs
+   a new invite and a new Approve.
+3. **Guest owner leaves:** final. A later frame for that room and agent is refused (test 16). A guest
+   frame for an agent that isn't the guest's own is refused and audited (test 8).
+4. **Host ends the room** (archive or delete): the guest's mirror reads "ended by <host org>", with an
+   audit entry.
+5. **Pairing cut, from either side:** the guest's mirrors read "ended: pairing cut" without waiting
+   for a frame. A later frame from that peer is refused (test 11).
