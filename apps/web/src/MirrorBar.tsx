@@ -1,8 +1,11 @@
 import { useState } from "react";
 import { AgentPicker, type PickableAgent } from "./AgentPicker";
 import type { MirrorEnd, MirrorInfo } from "./contract";
+import { ApiError } from "./api";
 
 export type MirrorView = MirrorInfo;
+
+const REMOVED_LINE = "This agent was removed from this room and can't be added back yet.";
 
 const ENDED: Readonly<Record<MirrorEnd, string>> = {
   left: "You left this shared room.", removed: "The host removed your Orcie from this shared room.",
@@ -24,7 +27,7 @@ export function MirrorBar({ mirror, myAgents, onAdd, onRemove, onLeave }: {
   const ended = mirror.state === "ended";
   const run = async (f: () => Promise<void>, fail: string) => {
     setBusy(true); setErr(undefined);
-    try { await f(); setOpen(false); } catch { setErr(fail); } finally { setBusy(false); }
+    try { await f(); setOpen(false); } catch (e) { setErr(e instanceof ApiError && e.status === 409 && e.code === "agent_removed" ? REMOVED_LINE : fail); } finally { setBusy(false); }
   };
   return (
     <div className="mirror-bar" data-testid="mirror-bar" role="status">
