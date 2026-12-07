@@ -250,3 +250,15 @@ commits are on the pair; then each is `pass|fail` from what was seen on screen. 
    `room.*` types, and a known type with extra fields that try to change the receiver's agents,
    settings, mode, tools or vault grants, are each refused and audited. Mutation: loosening the parse
    fails it. Never an owner-run `pass`.
+7. **Both owners in one room.** On the host instance: one room, the guest's owner invited as a
+   **can-post member** (their Google account, in People), and their agent added through C4 (invite,
+   then the guest owner's Approve).
+   a. The guest owner signs in at the host's address (on QA's direct pair: the test sign-in; through
+      the relay: Google at the host's cloud address), sees the room and posts "hi (PM check)". The
+      host's answering agents reply within 2 minutes. A listen-only agent does not.
+   b. The guest owner's @mention of a listen-only host agent gives no turn. The guest owner has no
+      mode switch, and no "remote people" appear anywhere.
+   c. The remote agent receives what `delivery` forwards and replies; the reply appears in the host's
+      room under the agent's name and org. The guest's mirror shows exactly the messages forwarded.
+   d. The turns that the guest owner's posts start are tainted (server test, QA's hash with its
+      mutation).
