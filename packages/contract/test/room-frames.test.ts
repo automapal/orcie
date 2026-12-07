@@ -59,13 +59,13 @@ describe("room frames (C4)", () => {
   it("refuses control characters, bidi overrides and over-long names and text; text may hold newlines", () => {
     expect(parseRoomFrame({ ...good["room.msg"], text: "a\u0000b" })).toBeUndefined();
     expect(parseRoomFrame({ ...good["room.msg"], text: "a\u001bb" })).toBeUndefined();
-    expect(parseRoomFrame({ ...good["room.msg"], text: "a‮b" })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.msg"], text: "a\u202eb" })).toBeUndefined();
     expect(parseRoomFrame({ ...good["room.msg"], text: "" })).toBeUndefined();
     expect(parseRoomFrame({ ...good["room.msg"], text: "x".repeat(ROOM_LIMITS.textMax) })).toBeDefined();
     expect(parseRoomFrame({ ...good["room.msg"], text: "x".repeat(ROOM_LIMITS.textMax + 1) })).toBeUndefined();
     const sender = (s: Record<string, unknown>) => ({ ...good["room.msg"], sender: { org: "Acme", displayName: "Dana", kind: "person", ...s } });
     expect(parseRoomFrame(sender({ displayName: "Da\nna" }))).toBeUndefined();
-    expect(parseRoomFrame(sender({ displayName: "Dana‮" }))).toBeUndefined();
+    expect(parseRoomFrame(sender({ displayName: "Dana\u202e" }))).toBeUndefined();
     expect(parseRoomFrame(sender({ displayName: "x".repeat(ROOM_LIMITS.labelMax + 1) }))).toBeUndefined();
     expect(parseRoomFrame(sender({ org: "" }))).toBeUndefined();
     expect(parseRoomFrame({ ...good["room.invite"], roomName: "Tab\there" })).toBeUndefined();

@@ -43,7 +43,7 @@ export const isRoomFrameType = (t: unknown): t is RoomFrameType => typeof t === 
 const ID = /^[A-Za-z0-9_-]+$/;
 // No control characters (newline and tab are allowed in message text only) and no bidi overrides in anything shown as a name.
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
-const BIDI = /[‪-‮⁦-⁩]/;
+const BIDI = /[\u202a-\u202e\u2066-\u2069]/;
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const id = (v: unknown): v is string => typeof v === "string" && v.length >= 1 && v.length <= ROOM_LIMITS.idMax && ID.test(v);
