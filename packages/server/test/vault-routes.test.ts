@@ -173,6 +173,68 @@ describe("vault owner routes (V 1b)", () => {
   });
 });
 
+// ARCHITECTURE §6 (vault switch-on list, QA on #68 and #69): a refused vault write leaves one vault.refused row holding only the
+// route and the reason: never the request body, the entry id from the path, or any secret. A test per reason.
+describe("vault.refused audit rows", () => {
+  const refusedRows = async (s: S) => (await audit(s)).filter((e) => e.kind === "vault.refused");
+  const ID = "v_Zq7pathid00";
+
+  it("2FA missing: one row per refused write, route and reason only; reading the list writes none", async () => {
+    const plain = await login(false);
+    for (const [m, p, b] of [
+      ["POST", "/api/vault", { service: "GitHub", account: "qa@example.com", secret: CANARY }],
+      ["PATCH", `/api/vault/${ID}`, { secret: CANARY }],
+      ["DELETE", `/api/vault/${ID}`, undefined],
+      ["PUT", `/api/vault/${ID}/grants`, { agentIds: ["echo"] }],
+    ] as Array<[string, string, unknown]>) expect((await call(plain, m, p, b)).status).toBe(403);
+    expect((await call(plain, "GET", "/api/vault")).status).toBe(200);
+    const s = await login();
+    const rows = await refusedRows(s);
+    expect(rows.map((r) => r.detail)).toEqual([
+      "PUT /api/vault/:id/grants 2fa_required", "DELETE /api/vault/:id 2fa_required", "PATCH /api/vault/:id 2fa_required", "POST /api/vault 2fa_required",
+    ]); // newest first
+    const text = JSON.stringify(rows);
+    for (const leak of [CANARY, ID, "GitHub", "qa@example.com", "echo"]) expect(text, leak).not.toContain(leak);
+  });
+
+  it("unknown id (well-formed or not), bad body, duplicate and short secret: a row each, never the id or body", async () => {
+    const s = await login();
+    expect((await create(s, { service: "svc", account: "a", secret: CANARY })).status).toBe(201);
+    const short = await create(s, { service: "pin", account: "a", secret: "1234567" });
+    expect((await call(s, "PATCH", `/api/vault/${ID}`, { account: "b" })).status).toBe(404); // well-formed, no such entry
+    expect((await call(s, "DELETE", "/api/vault/not-a-vault-id")).status).toBe(404); // malformed
+    expect((await call(s, "POST", "/api/vault", { service: "x", account: "a", secret: CANARY, extra: 1 })).status).toBe(400);
+    expect((await call(s, "POST", "/api/vault", "{not json")).status).toBe(400);
+    expect((await create(s, { service: "SVC", account: "a", secret: `${CANARY}-2` })).status).toBe(409);
+    expect((await call(s, "PUT", `/api/vault/${short.body.id}/grants`, { agentIds: ["echo"] })).status).toBe(400);
+    const rows = await refusedRows(s);
+    expect(rows.map((r) => r.detail).reverse()).toEqual([
+      "PATCH /api/vault/:id not_found", "DELETE /api/vault/:id not_found", "POST /api/vault bad_request", "POST /api/vault bad_request",
+      "POST /api/vault duplicate_service", "PUT /api/vault/:id/grants secret_too_short",
+    ]);
+    const text = JSON.stringify(rows);
+    for (const leak of [CANARY, ID, short.body.id, "not-a-vault-id", "SVC", "echo"]) expect(text, leak).not.toContain(leak);
+    // Writes that went through leave no vault.refused row.
+    expect((await call(s, "PUT", `/api/vault/${short.body.id}/grants`, { agentIds: [] })).status).toBe(200);
+    expect((await refusedRows(s)).length).toBe(rows.length);
+  });
+
+  it("vault unavailable: a refused write leaves a row; the refused list read does not", async () => {
+    const s = await login();
+    expect((await create(s, { service: "svc", account: "a", secret: CANARY })).status).toBe(201);
+    await srv.stop();
+    rmSync(keyDir, { recursive: true, force: true }); keyDir = mkdtempSync(join(tmpdir(), "orcie-vr-key-"));
+    srv = await start();
+    expect((await call(s, "GET", "/api/vault")).status).toBe(503);
+    expect((await call(s, "POST", "/api/vault", { service: "new", account: "a", secret: `${CANARY}-3` })).status).toBe(503);
+    expect((await call(s, "DELETE", `/api/vault/${ID}`)).status).toBe(503);
+    const rows = await refusedRows(s);
+    expect(rows.map((r) => r.detail)).toEqual(["DELETE /api/vault/:id vault_unavailable", "POST /api/vault vault_unavailable"]);
+    const text = JSON.stringify(rows);
+    for (const leak of [CANARY, ID, "new"]) expect(text, leak).not.toContain(leak);
+  });
+});
+
 describe("vault login URLs", () => {
   it("accepts https hosts with port and path; refuses user-info, other schemes, spaces and bare hosts", () => {
     for (const u of ["https://login.example", "https://login.example/", "https://login.example:8443/a?b=c#d"]) expect(vaultUrlOk(u), u).toBe(true);

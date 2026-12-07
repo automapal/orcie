@@ -2972,25 +2972,32 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         }
         case "GET /api/vault": case "POST /api/vault": case "PATCH /api/vault/:id": case "DELETE /api/vault/:id": case "PUT /api/vault/:id/grants": {
           // Owner only (the route table); no route ever returns a secret or its length. Refusals are {error: code}.
-          if (!vault) { req.resume(); return send(res, 503, { error: "vault_unavailable", message: vaultDown ?? "the vault is closed" }); }
+          // A refused write leaves one vault.refused row (ARCHITECTURE §6, QA on #68 and #69): the route pattern and a fixed
+          // reason code only, never the body, the entry id from the path or any secret. Reading the list is not a write.
+          const refuseWrite = (status: number, reason: string, body: unknown) => {
+            if (key !== "GET /api/vault") audit.record({ kind: "vault.refused", detail: `${key} ${reason}` }, clock.now());
+            return send(res, status, body);
+          };
+          if (!vault) { req.resume(); return refuseWrite(503, "vault_unavailable", { error: "vault_unavailable", message: vaultDown ?? "the vault is closed" }); }
           // D56: adding, changing, removing or sharing a password needs the owner's two-step sign-in (enrolled and passed this
           // session), the same rule as browser control. Reading the list stays open: it never holds a secret.
-          if (key !== "GET /api/vault" && !browserTwoFactorOk(session)) { req.resume(); return send(res, 403, VAULT_2FA); }
+          if (key !== "GET /api/vault" && !browserTwoFactorOk(session)) { req.resume(); return refuseWrite(403, "2fa_required", VAULT_2FA); }
           const v = vault;
           const vid = hit.params["id"] ?? "";
-          if (key !== "GET /api/vault" && key !== "POST /api/vault" && !/^v_[A-Za-z0-9_-]{8,32}$/.test(vid)) { req.resume(); return send(res, 404, { error: "not_found" }); }
+          if (key !== "GET /api/vault" && key !== "POST /api/vault" && !/^v_[A-Za-z0-9_-]{8,32}$/.test(vid)) { req.resume(); return refuseWrite(404, "not_found", { error: "not_found" }); }
           const refused = (e: unknown) => {
-            if (e instanceof VaultRefused) return send(res, e.code === "not_found" ? 404 : e.code === "duplicate_service" ? 409 : 400, { error: e.code });
-            if (e instanceof VaultUnavailable) { console.error(`vault unavailable: ${e.message}`); return send(res, 503, { error: "vault_unavailable", message: e.message }); }
+            if (e instanceof VaultRefused) return refuseWrite(e.code === "not_found" ? 404 : e.code === "duplicate_service" ? 409 : 400, e.code, { error: e.code });
+            if (e instanceof VaultUnavailable) { console.error(`vault unavailable: ${e.message}`); return refuseWrite(503, "vault_unavailable", { error: "vault_unavailable", message: e.message }); }
             throw e;
           };
-          const bad = (code?: "site_required") => send(res, 400, { error: code ?? "bad_request" });
+          const bad = (code?: "site_required") => refuseWrite(400, code ?? "bad_request", { error: code ?? "bad_request" });
+          const unreadable = (status: number) => refuseWrite(status, "bad_request", { error: "bad_request" });
           try {
             switch (key) {
               case "GET /api/vault": return send(res, 200, { entries: v.list() });
               case "POST /api/vault": {
                 const body = await readJson(req);
-                if (!body.ok) return send(res, body.status, { error: "bad_request" });
+                if (!body.ok) return unreadable(body.status);
                 const p = parseVaultCreate(body.value);
                 if (!p.ok) return bad(p.code);
                 const e = v.create(p.value);
@@ -2999,7 +3006,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
               }
               case "PATCH /api/vault/:id": {
                 const body = await readJson(req);
-                if (!body.ok) return send(res, body.status, { error: "bad_request" });
+                if (!body.ok) return unreadable(body.status);
                 const p = parseVaultUpdate(body.value);
                 if (!p.ok) return bad(p.code);
                 const e = v.update(vid, p.value);
@@ -3015,7 +3022,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
               }
               case "PUT /api/vault/:id/grants": {
                 const body = await readJson(req);
-                if (!body.ok) return send(res, body.status, { error: "bad_request" });
+                if (!body.ok) return unreadable(body.status);
                 const p = parseVaultGrants(body.value);
                 if (!p.ok) return bad();
                 const ids = p.value.agentIds;
@@ -3023,18 +3030,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
                 const active = new Map(store.agents().map((a) => [a.id, a]));
                 if (ids.some((a) => !active.has(a))) return bad();
                 // An external agent runs off this machine, outside every egress rule (D37): it never gets a vault entry.
-                if (ids.some((a) => active.get(a)!.providerId === EXTERNAL_PROVIDER)) return send(res, 400, { error: "bad_request", code: "grant_not_container" });
+                if (ids.some((a) => active.get(a)!.providerId === EXTERNAL_PROVIDER)) return refuseWrite(400, "grant_not_container", { error: "bad_request", code: "grant_not_container" });
                 // D71: an agent with sudo could read a password out of any process in its container. A grant it already has may stay
                 // (it stops working: vault_get is refused); a new one is refused. Code-host tokens are the exception (owner, #59): an
                 // agent with sudo gets them, as legacy Orcie agents do, so a code-host grant to it goes through.
                 const had = new Set(v.get(vid)?.grantedTo ?? []);
                 const sudoNew = v.get(vid)?.kind === "code_host" ? [] : ids.filter((a) => active.get(a)!.sudo && !had.has(a));
-                if (sudoNew.length > 0) return send(res, 400, { error: `Not available to agents with sudo: ${sudoNew.map((a) => active.get(a)!.name).join(", ")} can run anything as root in its container, so it could read the password. Turn its sudo off in Settings → Agents first.`, code: "grant_sudo" });
+                if (sudoNew.length > 0) return refuseWrite(400, "grant_sudo", { error: `Not available to agents with sudo: ${sudoNew.map((a) => active.get(a)!.name).join(", ")} can run anything as root in its container, so it could read the password. Turn its sudo off in Settings → Agents first.`, code: "grant_sudo" });
                 // D66: a code-host token never goes to the HR agent or an agent outside an agent container (checked again at every use).
-                if (v.get(vid)?.kind === "code_host" && ids.some((a) => !had.has(a) && !codeHost.eligible(active.get(a)!).ok)) return send(res, 400, { error: "bad_request", code: "grant_not_eligible" });
+                if (v.get(vid)?.kind === "code_host" && ids.some((a) => !had.has(a) && !codeHost.eligible(active.get(a)!).ok)) return refuseWrite(400, "grant_not_eligible", { error: "bad_request", code: "grant_not_eligible" });
                 // D73: a new code-host grant to an agent with sudo needs a token limited to chosen repositories (github_pat_); checked
                 // again at every use, so a token edited later or sudo turned on later is refused there too.
-                if (v.get(vid)?.kind === "code_host" && ids.some((a) => !had.has(a) && active.get(a)!.sudo) && !codeHostSudoScopeOk(v.get(vid)!.host ?? "", v.secretFor(vid))) return send(res, 400, { error: "bad_request", code: "token_scope" });
+                if (v.get(vid)?.kind === "code_host" && ids.some((a) => !had.has(a) && active.get(a)!.sudo) && !codeHostSudoScopeOk(v.get(vid)!.host ?? "", v.secretFor(vid))) return refuseWrite(400, "token_scope", { error: "bad_request", code: "token_scope" });
                 const e = v.setGrants(vid, ids, { grantPrefixes: p.value.grantPrefixes, excludePrefixes: p.value.excludePrefixes });
                 audit.record({ kind: "vault.grants", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}${e.kind === "code_host" ? ` prefixes ${e.grantPrefixes.length} excluded ${e.excludePrefixes.length}` : ""}` }, clock.now());
                 return send(res, 200, e);
