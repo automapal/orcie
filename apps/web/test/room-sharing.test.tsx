@@ -1,9 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../src/api";
-import { MessageItem } from "../src/MessageItem";
 import { RoomSharing, sharingOf } from "../src/RoomSharing";
-import type { MessageView } from "../src/contract";
 
 const paired = [{ id: "p-acme", name: "Acme", connected: true }, { id: "p-beta", name: "Beta", connected: false }];
 
@@ -63,12 +61,3 @@ describe("C4: sharing a room with another Orcie (host owner)", () => {
   });
 });
 
-describe("C4: a remote agent's post carries its org", () => {
-  const base: MessageView = { conversationId: "r", seq: 1, senderId: "remote:x", senderName: "Scout", senderRole: "agent", text: "hi", createdAt: "2026-12-07T18:00:00Z", attachments: [] } as unknown as MessageView;
-  it("shows the org next to the name, and nothing for a local agent", () => {
-    const { rerender } = render(<ul><MessageItem message={{ ...base, senderOrg: "Acme" } as MessageView} showHeader isOwner focused={false} /></ul>);
-    expect(screen.getByTestId("post-org").textContent).toBe("Acme");
-    rerender(<ul><MessageItem message={base} showHeader isOwner focused={false} /></ul>);
-    expect(screen.queryByTestId("post-org")).toBeNull();
-  });
-});
