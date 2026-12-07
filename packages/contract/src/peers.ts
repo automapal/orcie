@@ -255,5 +255,8 @@ export type PeerFrame =
   | { readonly t: "address"; readonly seq: number; readonly ts: number; readonly address: string; readonly at: number; readonly sig: string }
   /** The answer to `address` (whether or not it was taken), so the sender knows the frame arrived before its tunnel closes. */
   | { readonly t: "address_ok"; readonly seq: number; readonly ts: number }
+  /** The answer to a frame that was not taken, never carrying text from the failure: `of` is the type it answers (at most 40
+   * characters of [a-z0-9._-]); `unknown`: no handler for that type; `failed`: its handler failed (the cause stays in the local audit). */
+  | { readonly t: "rejected"; readonly seq: number; readonly ts: number; readonly of: string; readonly reason: "unknown" | "failed" }
   | { readonly t: "ping"; readonly seq: number; readonly ts: number }
   | { readonly t: "pong"; readonly seq: number; readonly ts: number };
