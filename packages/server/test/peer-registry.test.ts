@@ -199,4 +199,23 @@ describe("peer frame registry: a cut stops queued frames (QA on 1269833)", () =>
     await new Promise((r) => setTimeout(r, 300));
     expect(ran).toEqual([1]);
   });
+
+  it("the state check alone stops a queued frame: pairing marked cut in the store, sessions untouched", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    const ran: number[] = [];
+    let release!: () => void;
+    b.srv.peers.register("room.cutstore", (c) => {
+      const n = Number(c.frame["n"]); ran.push(n);
+      if (n === 1) return new Promise<void>((r) => { release = r; });
+    });
+    const { aToB, bToA } = await pair(a, b);
+    a.srv.peers.sendFrame(aToB, "room.cutstore", { n: 1 });
+    await until(() => ran.length === 1);
+    a.srv.peers.sendFrame(aToB, "room.cutstore", { n: 2 });
+    await new Promise((r) => setTimeout(r, 100));
+    b.srv.peersForTest!.markCutInStore(bToA);
+    release();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(ran).toEqual([1]);
+  });
 });
