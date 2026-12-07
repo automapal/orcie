@@ -339,7 +339,7 @@ export function createRouter(d: RouterDeps): Router {
       let usedTools = false;
       let refusedRestricted = false;
       const ownerOnly = kind === "owner-dm" && !tainted && unseen.length > 0 && unseen.every((m) => m.senderRole === "owner" && !m.tainted);
-      const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly, turnKey };
+      const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly, turnKey, sharedRoom: sharedWithOthers };
       /** D37 rule 1: the server's decision for one call; a refusal is audited with the tool name only, never the input. */
       const decide = (tool: string, input: unknown) => {
         if (!allowed(tool)) return { allow: false, reason: "not available in this conversation" };

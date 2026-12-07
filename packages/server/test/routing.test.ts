@@ -804,6 +804,26 @@ describe("taint (D30, spec 04.5)", () => {
     const read = await t("read_room", { conversationId: room.id });
     expect(read).toContain("clean text"); expect(read).not.toContain("zebra plan"); expect(read).not.toContain("tainted agent");
   });
+  it("D87: in a room others can read, read_room reads only that room; with only the owner it still reads the agent's other conversations", async () => {
+    const { ada, room } = world();
+    owner(ada.dmId, "DM-ONLY-TEXT-zebra"); await router.idle();
+    owner(room.id, "ROOM-TEXT-zebra"); await router.idle();
+    const mk = (conversationId: string, sharedRoom: boolean) => tools({ agentId: ada.id, conversationId, tainted: false, sharedRoom });
+    // Owner-only: unchanged.
+    expect(await mk(room.id, false)("read_room", { conversationId: ada.dmId })).toContain("DM-ONLY-TEXT-zebra");
+    // Shared with a member: only this room; the DM answers like a conversation that isn't the agent's.
+    await expect(mk(room.id, true)("read_room", { conversationId: ada.dmId })).rejects.toThrow("not a conversation you are part of");
+    expect(await mk(room.id, true)("read_room", { conversationId: room.id })).toContain("ROOM-TEXT-zebra");
+    // The router sets it from the roster, not the agent.
+    const seen: Array<boolean | undefined> = [];
+    const orig = tools; tools = ((ctx: Parameters<typeof orig>[0]) => { seen.push(ctx.sharedRoom); return orig(ctx); }) as typeof orig;
+    script = () => "ok";
+    owner(room.id, "alone"); await router.idle();
+    rosterFor = () => [{ id: "owner", name: "Owner", role: "owner" }, { id: "p_mia", name: "Mia", role: "member" }];
+    owner(room.id, "with Mia"); await router.idle();
+    expect(seen).toContain(false); expect(seen).toContain(true);
+    rosterFor = () => []; tools = orig; // the other tests start with no member in any room
+  });
   it("a turn handling a member's message gets no memory block, and its gated tools are refused and audited", async () => {
     const { ada, room } = world();
     owner(ada.dmId, "remember nothing yet"); await router.idle();
