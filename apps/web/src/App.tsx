@@ -700,12 +700,15 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   }
   /** After a refused post: ask the server again whether this member may post, so the page follows the owner's change. */
   function recheckSession() { api.session().then((s) => { onSessionRef.current?.(s); }).catch(() => undefined); }
-  function retryPending(clientId: string) { void resend(api, outbox.current, clientId).then((why) => { if (why === "cannot_send") { refusedToPost.current = true; recheckSession(); } bump((n) => n + 1); }); }
+  function retryPending(clientId: string) { const room = selectedId; void resend(api, outbox.current, clientId, (n) => setPostNotice(n && room ? { roomId: room, text: n } : undefined)).then((why) => { if (why === "cannot_send") { refusedToPost.current = true; recheckSession(); } bump((n) => n + 1); }); }
   function discardPending(clientId: string) { outbox.current.discard(clientId); bump((n) => n + 1); }
+  // D88a: the server's notice on the sender's own post (the room's cap); never stored or streamed, so it lives here only.
+  const [postNotice, setPostNotice] = useState<{ roomId: string; text: string } | undefined>(undefined);
   async function send(text: string, parentSeq?: number, attachmentIds?: readonly string[]) {
     if (!selectedId) return;
     if (parentSeq === undefined) setPrefill(undefined);
-    const why = await sendMessage(api, outbox.current, selectedId, text, parentSeq, attachmentIds);
+    const room = selectedId;
+    const why = await sendMessage(api, outbox.current, selectedId, text, parentSeq, attachmentIds, (n) => setPostNotice(n ? { roomId: room, text: n } : undefined));
     if (why === "cannot_send") { refusedToPost.current = true; recheckSession(); } // this send only: an older failed message does not count
     bump((n) => n + 1);
     if (outbox.current.isFrozen()) goSignedOut();
@@ -1006,6 +1009,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               ? <p className="read-only-note" role="status" data-testid="read-only-note">You can read this room. Ask the owner to let you post.{canSend !== false ? <> <button type="button" className="link" data-testid="read-only-retry" onClick={() => { refusedToPost.current = false; bump((n) => n + 1); }}>Try again</button></> : null}</p>
               : <MessageBox onSend={(t, ids) => void send(t, undefined, ids)}
               onUpload={filesOk && isOwner ? (f) => api.uploadFile(selected.id, f, f.name) : undefined} mentionables={mentionables} draftKey={selected.id} disabled={(selected as { archived?: boolean }).archived === true} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={(selected as { archived?: boolean }).archived ? "This room is archived" : `Message ${selected.kind === "room" ? "#" : ""}${selected.title}`} />}
+            {postNotice && postNotice.roomId === selected.id && !selected.mirror ? <p className="post-notice" role="status" data-testid="post-notice">{postNotice.text}</p> : null}
           </>
         ) : null}
       </main>

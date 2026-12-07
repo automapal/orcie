@@ -406,7 +406,10 @@ export interface ProviderModels { readonly id: string; readonly name: string; re
 const MODEL_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 const modelList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((m): m is string => typeof m === "string" && MODEL_NAME.test(m)) : []);
 export interface ThreadView { readonly parent: MessageView; readonly replies: readonly MessageView[] }
-export interface PostResult { readonly message: MessageView; readonly thread?: ThreadSummary }
+/** The notices a post may carry, word for word (D88a's cap). Any other text from the server is not shown, like the refusal reasons. */
+export const POST_NOTICES: ReadonlySet<string> = new Set(["You've reached this room's limit for now. Try again later."]);
+/** `notice` (D88a): set only when a member's message reached the room's cap; it was stored, but no agent turn started. Shown to the sender only. */
+export interface PostResult { readonly message: MessageView; readonly thread?: ThreadSummary; readonly notice?: string }
 
 export class Api {
   private readonly doFetch: typeof fetch;
@@ -616,7 +619,8 @@ export class Api {
       closed["attachmentIds"] = [...body.attachmentIds];
     }
     const r = await this.call<PostResult>("POST", `/api/conversations/${Api.id(conversationId)}/messages`, closed);
-    return { message: normalizeMessage(r.message), ...(r.thread ? { thread: normalizeThread(r.thread) } : {}) };
+    const notice = typeof r.notice === "string" && POST_NOTICES.has(r.notice) ? r.notice : undefined;
+    return { message: normalizeMessage(r.message), ...(r.thread ? { thread: normalizeThread(r.thread) } : {}), ...(notice ? { notice } : {}) };
   }
 
   /** Providers the server has registered, and whether each has a working login. */
