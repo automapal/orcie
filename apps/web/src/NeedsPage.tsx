@@ -89,7 +89,7 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
           <button key={t.id} type="button" role="tab" className="chip" data-testid="needs-tab" data-tab={t.id} aria-selected={tab === t.id} aria-pressed={tab === t.id} onClick={() => setTab(t.id)}>{t.label}</button>
         ))}
       </div>
-      {tab === "open" && onAccessCount ? <AccessRequests api={api} rooms={rooms} agents={agents} changes={accessChanges} onCount={(n) => { setWaiting(n); onAccessCount(n); }} onSignedOut={onSignedOut} /> : null}
+      {tab === "open" && onAccessCount ? <AccessRequests api={api} rooms={rooms} changes={accessChanges} onCount={(n) => { setWaiting(n); onAccessCount(n); }} onSignedOut={onSignedOut} /> : null}
       {error ? <p className="error" role="alert" data-testid="needs-error">{error}</p> : null}
       {!loading && !error && list.length === 0 ? <p className="admin-note" data-testid="needs-empty">{tab === "open" ? (waiting > 0 ? "Nothing else from your agents." : "Nothing needs you right now.") : "Nothing here."}</p> : null}
       <ol className="needs-list">
