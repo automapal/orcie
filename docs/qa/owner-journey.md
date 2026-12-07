@@ -111,7 +111,7 @@ QA's run and never count as an owner-run `pass`.
    member list reads "Listen only" / "Let it answer" and is not shown to
    members. Check at 1280 and 390.
 3a. Remote agents (from the release that carries C4): a remote member's row in
-   the host's member list has no "Listen only" / "Let it answer" switch.
+   the host's member list at 1280 and 390 has no "Listen only" / "Let it answer" switch.
    Server half: the mode route answers 404 for a remote member (D88 test).
    The screen check is `skip` until two real instances run D88 and C4.
 4. No turn at all (server test): one line each for a member's @mention,
