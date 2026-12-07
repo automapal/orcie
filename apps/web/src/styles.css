@@ -1119,6 +1119,7 @@ input.switch:disabled { opacity: .55; cursor: default; }
 .notice.claude-banner span { flex: 1 1 240px; }
 .phone-notice { display: none; }
 .phone-notice .notice.claude-banner { margin: 0 0 8px; color: var(--side-title, #fff); background: color-mix(in srgb, var(--warn, #e0a800) 18%, transparent); flex-wrap: nowrap; }
+.phone-notice .notice:not(.claude-banner) { margin: 0 0 8px; padding: 8px 10px; border-radius: 6px; line-height: 1.35; color: var(--side-title, #fff); background: color-mix(in srgb, var(--warn, #e0a800) 18%, transparent); }
 .phone-notice .notice.claude-banner span { flex: 1 1 auto; line-height: 1.35; }
 .phone-notice .notice.claude-banner .gs-action { flex: none; width: auto; min-height: 44px; padding: 6px 14px; display: inline-flex; align-items: center; justify-content: center; }
 @media (max-width: 640px) { .phone-notice { display: block; } }

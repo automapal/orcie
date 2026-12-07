@@ -164,7 +164,7 @@ describe("member polish (landing, header, buttons)", () => {
     const none = memberApi(async () => ({}));
     (none as unknown as { conversations: unknown }).conversations = vi.fn(async () => []);
     render(<App api={none} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner={false} />);
-    expect(await screen.findByTestId("member-landing")).toHaveTextContent("No rooms shared with you yet.");
+    expect(await screen.findByTestId("member-landing")).toHaveTextContent("No rooms shared with you.");
   });
   it("the owner has no member landing", async () => {
     window.history.replaceState({}, "", "/");
@@ -185,5 +185,57 @@ describe("member polish (landing, header, buttons)", () => {
     const css = require("node:fs").readFileSync(require("node:path").join(__dirname, "../src/styles.css"), "utf8") as string;
     expect(css).toMatch(/\.post-outgoing-state button \{ white-space: nowrap; flex-shrink: 0; \}/);
     expect(css).toMatch(/\.read-only-note \{[^}]*padding/);
+  });
+});
+
+describe("member wording after a room is taken away", () => {
+  const goneMount = (api: Api, isOwner = false, extra: Record<string, unknown> = {}) => {
+    window.history.replaceState({}, "", "/c/gone");
+    return render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner={isOwner} {...extra} />);
+  };
+  it("says the owner no longer shares it, offers the first room they still have, and never mentions Home", async () => {
+    goneMount(memberApi(async () => ({})));
+    expect(await screen.findByTestId("unknown-conversation")).toHaveTextContent("The owner no longer shares this room with you.");
+    expect(screen.queryByTestId("unknown-home")).toBeNull();
+    fireEvent.click(screen.getByTestId("unknown-first-room"));
+    await waitFor(() => expect(window.location.pathname).toBe("/c/room1"));
+  });
+  it("with no room left it offers nothing to open", async () => {
+    const api = memberApi(async () => ({}));
+    (api as unknown as { conversations: unknown }).conversations = vi.fn(async () => []);
+    goneMount(api);
+    expect(await screen.findByTestId("unknown-conversation")).toHaveTextContent("The owner no longer shares this room with you.");
+    expect(screen.queryByTestId("unknown-first-room")).toBeNull();
+    expect(screen.queryByTestId("unknown-home")).toBeNull();
+  });
+  it("the owner still sees the plain not-found words and Go to Home", async () => {
+    goneMount(memberApi(async () => ({})), true);
+    expect(await screen.findByTestId("unknown-conversation")).toHaveTextContent("That conversation could not be found.");
+    expect(screen.getByTestId("unknown-home")).toBeInTheDocument();
+  });
+  it("the notice is also in the sidebar, where a phone lands, and Dismiss clears it", async () => {
+    goneMount(memberApi(async () => ({})));
+    const n = await screen.findByTestId("member-notice");
+    expect(n).toHaveTextContent("The owner no longer shares this room with you.");
+    fireEvent.click(screen.getByTestId("member-notice-dismiss"));
+    expect(screen.queryByTestId("member-notice")).toBeNull();
+  });
+  it("no notice for a room that is open, or for the owner", async () => {
+    mount(memberApi(async () => ({})), { canSend: true });
+    await screen.findByTestId("section-rooms");
+    expect(screen.queryByTestId("member-notice")).toBeNull();
+  });
+});
+
+describe("two-factor set-up is the owner's", () => {
+  const props = { onSetUpTwoFactor: () => undefined, onTwoFactorDone: () => undefined, twoFactor: { enrolled: false } };
+  it("a member's sidebar has no 'Set up two-factor', the owner's does", async () => {
+    const m = mount(memberApi(async () => ({})), props);
+    await screen.findByTestId("section-rooms");
+    expect(screen.queryByTestId("twofa-setup")).toBeNull();
+    m.unmount();
+    window.history.replaceState({}, "", "/c/room1");
+    render(<App api={memberApi(async () => ({}))} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner {...props} />);
+    expect(await screen.findByTestId("twofa-setup")).toBeInTheDocument();
   });
 });
