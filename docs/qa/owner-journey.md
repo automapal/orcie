@@ -242,10 +242,12 @@ owner-run `pass`.
    from the other side. The host can also remove any agent, or the whole Orcie, from this room. Every
    change posts "<agent> (<org>) joined" or "left" on both sides; a host removal reads "removed by
    <host org>" in the guest's copy and is final for that agent; the other side adding it again is a
-   new "joined" notice (test 3). Check at 1280 and 390.
+   new "joined" notice (test 3). While any Orcie is in the room, the host's members see a standing
+   line "Shared with <org>" (test 22). Check at 1280 and 390.
 2. **Joining a room:** the host invites by identifier, or the other Orcie applies. The other owner's
    accept screen says "<org> and these Orcies will see every message in this room from now on: …" and
-   shows the key fingerprint. Two people act; the key is pinned only on accept; a later key change
+   shows the key fingerprint and, when the two aren't paired yet, "This also pairs your Orcie with
+   <org>." Two people act; the key is pinned only on accept; a later key change
    breaks the pairing and tells both owners. Server test 2: the name statement is refused for a key
    in no current list, a list not signed by the root, an expired statement, another name, a revoked
    instance and a bare key.
