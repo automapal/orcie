@@ -8,8 +8,9 @@ type Named = { id: string; title?: string; name?: string };
 
 export interface GrantsState { choice: GrantChoice; rooms: ReadonlySet<string>; agents: ReadonlySet<string> }
 
-export function useGrants(): { state: GrantsState; set: (s: GrantsState) => void; body: () => ApproveBody } {
-  const [state, set] = useState<GrantsState>({ choice: "viewer", rooms: new Set(), agents: new Set() });
+/** `initial` is what is ticked first: read only for an approval, "read and send" for an invite (the owner invites someone to talk). Rooms and agents always start empty. */
+export function useGrants(initial: GrantChoice = "viewer"): { state: GrantsState; set: (s: GrantsState) => void; body: () => ApproveBody } {
+  const [state, set] = useState<GrantsState>({ choice: initial, rooms: new Set(), agents: new Set() });
   const body = (): ApproveBody => ({ role: state.choice, ...(state.choice === "member" ? { canSend: true } : {}), rooms: [...state.rooms], agents: [...state.agents] });
   return { state, set, body };
 }
