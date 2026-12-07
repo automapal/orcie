@@ -458,11 +458,12 @@ export class Api {
     return { requests: f?.requests === true, files: f?.files === true, browser: f?.browser === true, vault: f?.vault === true, vm: f?.vm === true };
   }
   /**
-   * Which Orcie this is (owner's request: the UI shows the version). GET /api/status, which an owner session may read.
+   * Which Orcie this is (owner's request: the UI shows the version). GET /api/version: owner-only, and unlike /api/status it
+   * answers on the public address too (it said "Version unknown" there).
    * Only a version and a short build id that look right come back; anything else reads as unknown.
    */
   async version(): Promise<AppVersion | undefined> {
-    const s = await this.call<{ version?: unknown; build?: unknown }>("GET", "/api/status");
+    const s = await this.call<{ version?: unknown; build?: unknown }>("GET", "/api/version");
     return parseVersion(s);
   }
   /** The last GET /api/session came in on the public address: the live browser view asks for a lighter stream. */

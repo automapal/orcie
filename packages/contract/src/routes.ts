@@ -18,6 +18,8 @@ import type { RoutePolicy } from "./index.js";
 export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/health", access: "health" },
   { method: "GET", pattern: "/api/status", access: "local" },
+  /** The running version for the owner's page, on either address (/api/status is this computer only). */
+  { method: "GET", pattern: "/api/version", access: "owner" },
   { method: "GET", pattern: "/api/session", access: "session" },
   { method: "POST", pattern: "/api/session/logout", access: "session" },
   /** Owner 2FA (spec 04 section 2): open to an owner session before the second factor; see twofa.ts. */

@@ -121,6 +121,15 @@ describe("the public listener (scenario 18 on the public address)", () => {
     expect((await pub("GET", "/api/status", auth)).status).not.toBe(200);
     expect((await pub("POST", "/api/2fa/reset", auth, "{}")).status).not.toBe(200);
   });
+  it("the owner's page reads the version on the public address too; a signed-out visitor does not", async () => {
+    await start();
+    const key = await enrolLocally(srv!);
+    const s = await publicSession(srv!, key);
+    const r = await pub("GET", "/api/version", [["Cookie", s.cookie]]);
+    expect(r.status).toBe(200);
+    expect(Object.keys(JSON.parse(r.body ?? "{}") as object).sort()).toEqual(["build", "version"]);
+    expect((await pub("GET", "/api/version")).status).not.toBe(200);
+  });
   it("a state-changing request needs the https public Origin", async () => {
     await start();
     const key = await enrolLocally(srv!);
