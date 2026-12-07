@@ -6,7 +6,8 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { M1_ROUTES } from "@orcie/contract";
+import { PUBLIC_DENY, startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { createFakeIdp, type IdentityProvider } from "../src/adapters/google-idp.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { base32Decode, codeAt } from "../src/domain/totp.js";
@@ -166,14 +167,20 @@ describe("websocket upgrades on the public listener", () => {
 });
 
 describe("signing in on the public address", () => {
-  it("before 2FA is enrolled, a public session gets only 'enrol on this computer first', and cannot enrol there", async () => {
+  it("before 2FA is enrolled, a public session gets only the setup routes, and enrolling there needs the machine's one-time code", async () => {
     await start();
     const s = await publicSession(srv!);
     const j = await pub("GET", "/api/conversations", [["Cookie", s.cookie]]);
     expect(j.status).toBe(403);
-    expect(JSON.parse(j.body).code).toBe("2fa_enroll_locally");
-    expect((await pub("POST", "/api/2fa/enroll", [["Cookie", s.cookie], ["Origin", ORIGIN], ["x-csrf-token", s.csrf], ["content-type", "application/json"]], "{}")).status).toBe(404);
+    expect(JSON.parse(j.body).code).toBe("2fa_setup_required");
+    const h: Array<[string, string]> = [["Cookie", s.cookie], ["Origin", ORIGIN], ["x-csrf-token", s.csrf], ["content-type", "application/json"]];
     expect((await pub("GET", "/api/session", [["Cookie", s.cookie]])).status).toBe(200);
+    for (const body of ["{}", JSON.stringify({ setupCode: "AAAA-AAAA" })]) {
+      const e = await pub("POST", "/api/2fa/enroll", h, body);
+      expect([e.status, JSON.parse(e.body).code]).toEqual([403, "setup_code_required"]);
+    }
+    // No pending secret was made: confirming has nothing to confirm.
+    expect((await pub("POST", "/api/2fa/confirm", h, JSON.stringify({ code: "000000" }))).status).toBe(403);
   });
   it("after enrolling locally: the public link alone gets nothing until the code; then the owner's routes work", async () => {
     await start();
@@ -187,13 +194,33 @@ describe("signing in on the public address", () => {
     expect((await pub("POST", "/api/conversations/general/messages", [["Cookie", half.cookie], ["Origin", ORIGIN], ["x-csrf-token", half.csrf], ["content-type", "application/json"]], JSON.stringify({ text: "x", clientMessageId: "h1" }))).status).toBe(403);
     const full = await publicSession(srv!, key);
     expect((await pub("GET", "/api/conversations", [["Cookie", full.cookie]])).status).toBe(200);
-    // Peer pairing and external agents are set up from the owner's own computer only.
-    expect((await pub("GET", "/api/peers", [["Cookie", full.cookie]])).status).toBe(404);
-    expect((await pub("GET", "/api/external", [["Cookie", full.cookie]])).status).toBe(404);
-    // D79: the VM is read and resized from the owner's own computer only (QA: a resize restarts every agent).
-    expect((await pub("GET", "/api/system/vm", [["Cookie", full.cookie]])).status).toBe(404);
-    expect((await pub("PUT", "/api/system/vm", [["Cookie", full.cookie], ["Origin", ORIGIN], ["x-csrf-token", full.csrf], ["content-type", "application/json"]], JSON.stringify({ cpus: 2, memGiB: 4, diskGiB: 60, confirm: true }))).status).toBe(404);
-    for (const [m, p] of [["GET", "/api/invites"], ["POST", "/api/invites"], ["DELETE", "/api/invites/x"]] as const) expect((await pub(m, p, [["Cookie", full.cookie], ["Origin", ORIGIN], ["x-csrf-token", full.csrf], ["content-type", "application/json"]], m === "POST" ? JSON.stringify({ email: "a@x.org" }) : undefined)).status, `${m} ${p}`).toBe(404);
+    // D85: the owner who passed two-step has the same rights here as on this computer.
+    const owner = (m: string, p: string, body?: string) => pub(m, p, [["Cookie", full.cookie], ["Origin", ORIGIN], ["x-csrf-token", full.csrf], ["content-type", "application/json"]], body);
+    for (const p of ["/api/peers", "/api/external", "/api/system/vm", "/api/invites"]) expect((await owner("GET", p)).status, p).toBe(200);
+    const made = await owner("POST", "/api/invites", JSON.stringify({ email: "guest@example.com" }));
+    expect(made.status).toBe(201);
+    expect((await owner("DELETE", `/api/invites/${JSON.parse(made.body).id as string}`)).status).toBe(204);
+  });
+  it("D85: the public deny list is exactly this; any change shows up in review", () => {
+    expect(PUBLIC_DENY).toEqual(["/api/test", "/api/fleet", "/api/local-signin", "/api/2fa/reset", "/api/2fa/setup-code"]);
+  });
+  it("D85: every route taken off the deny list: a half-signed-in owner is refused and the owner who passed two-step gets through (members: member-google-only)", async () => {
+    await start();
+    const key = await enrolLocally(srv!);
+    const full = await publicSession(srv!, key);
+    const half = await publicSession(srv!); // after the full one: passing the code ends other unpassed sessions
+    const h = (w: { cookie: string; csrf: string }): Array<[string, string]> => [["Cookie", w.cookie], ["Origin", ORIGIN], ["x-csrf-token", w.csrf], ["content-type", "application/json"]];
+    const opened = M1_ROUTES.filter((r) => ["/api/invites", "/api/system/vm", "/api/peers", "/api/external"].some((d) => r.pattern === d || r.pattern.startsWith(`${d}/`)));
+    expect(opened.length).toBeGreaterThan(5);
+    const gets = opened.filter((r) => r.method === "GET" && !r.pattern.includes(":"));
+    expect(gets.length).toBeGreaterThanOrEqual(4);
+    for (const r of opened) {
+      const path = r.pattern.replace(/:[A-Za-z]+/g, "x");
+      const body = r.method === "GET" ? undefined : "{}";
+      const a = await pub(r.method, path, h(half), body);
+      expect([r.method, r.pattern, a.status, JSON.parse(a.body || "{}").error]).toEqual([r.method, r.pattern, 403, "2fa_required"]);
+    }
+    for (const r of gets) expect((await pub(r.method, r.pattern, h(full))).status, r.pattern).toBe(200);
   });
   it("publicAddress comes from the listener the request came in on; a local request can't claim it with Host or X-Forwarded-*", async () => {
     await start();
@@ -277,5 +304,91 @@ describe("Google sign-in on the public address", () => {
     expect(r.status).toBe(302);
     expect(r.headers["location"]).toBe("/");
     expect([r.headers["set-cookie"]].flat().some((x) => String(x).startsWith("__Host-sid="))).toBe(true);
+  });
+});
+
+describe("D85: first-time two-step setup on the public address", () => {
+  const issue = async (s: RunningServer) => {
+    const r = await fetch(`${s.url}/api/2fa/setup-code`, { method: "POST", headers: { authorization: `Bearer ${token()}` } });
+    return { status: r.status, body: (await r.json()) as { code?: string; expiresAt?: string } };
+  };
+  const hdr = (s: { cookie: string; csrf: string }): Array<[string, string]> => [["Cookie", s.cookie], ["Origin", ORIGIN], ["x-csrf-token", s.csrf], ["content-type", "application/json"]];
+  const enrolPublic = (s: { cookie: string; csrf: string }, setupCode: string) => pub("POST", "/api/2fa/enroll", hdr(s), JSON.stringify({ setupCode }));
+
+  it("a valid code starts enrolment once; the same session confirms and gets recovery codes; another session or a second use is refused", async () => {
+    await start();
+    const a = await publicSession(srv!), other = await publicSession(srv!);
+    const { status, body } = await issue(srv!);
+    expect(status).toBe(200);
+    expect(body.code).toMatch(/^[A-HJ-KM-NP-Z2-9]{4}-[A-HJ-KM-NP-Z2-9]{4}$/);
+    const e = await enrolPublic(a, body.code!.toLowerCase()); // case does not matter
+    expect(e.status).toBe(200);
+    const secret = base32Decode(JSON.parse(e.body).secret as string);
+    expect((await enrolPublic(other, body.code!)).status).toBe(403); // used once
+    expect((await pub("POST", "/api/2fa/confirm", hdr(other), JSON.stringify({ code: codeAt(secret, Math.floor(Date.now() / 30_000)) }))).status).toBe(403); // not the session that started it
+    const c = await pub("POST", "/api/2fa/confirm", hdr(a), JSON.stringify({ code: codeAt(secret, Math.floor(Date.now() / 30_000)) }));
+    expect(c.status).toBe(200);
+    expect(JSON.parse(c.body).recoveryCodes).toHaveLength(10);
+    // From then on the public address needs the code, and nothing can enrol again.
+    expect((await issue(srv!)).status).toBe(409);
+    const fresh = await publicSession(srv!);
+    expect((await pub("GET", "/api/conversations", [["Cookie", fresh.cookie]])).status).toBe(403);
+    expect((await enrolPublic(fresh, "AAAA-AAAA")).status).not.toBe(200);
+  });
+
+  it("recovery codes pass on the public address once each, and the codes are not readable again", async () => {
+    await start();
+    const a = await publicSession(srv!);
+    const { body } = await issue(srv!);
+    const secret = base32Decode(JSON.parse((await enrolPublic(a, body.code!)).body).secret as string);
+    const c = await pub("POST", "/api/2fa/confirm", hdr(a), JSON.stringify({ code: codeAt(secret, Math.floor(Date.now() / 30_000)) }));
+    const codes = JSON.parse(c.body).recoveryCodes as string[];
+    const s1 = await publicSession(srv!);
+    expect((await pub("POST", "/api/2fa/verify", hdr(s1), JSON.stringify({ recoveryCode: codes[0] }))).status).toBe(204);
+    const s2 = await publicSession(srv!);
+    const again = await pub("POST", "/api/2fa/verify", hdr(s2), JSON.stringify({ recoveryCode: codes[0] }));
+    expect(again.status).not.toBe(204);
+    const v2 = await pub("POST", "/api/2fa/verify", hdr(s2), JSON.stringify({ recoveryCode: codes[1] }));
+    expect(v2.status).toBe(204);
+    const left = JSON.parse((await pub("GET", "/api/2fa", [["Cookie", cookieOf(v2) || s2.cookie]])).body);
+    expect(left).toEqual({ recoveryCodesLeft: 8 });
+  });
+
+  it("the sixth wrong code from one address is refused, even a correct one after that", async () => {
+    await start();
+    const a = await publicSession(srv!);
+    const { body } = await issue(srv!);
+    for (let i = 0; i < 5; i++) expect((await enrolPublic(a, "ZZZZ-ZZZ" + i)).status).toBe(403);
+    const sixth = await enrolPublic(a, body.code!);
+    expect(sixth.status).toBe(429);
+  });
+
+  it("the code stops working after 10 minutes, and a new code replaces the old one", async () => {
+    let now = Date.now();
+    srv = await startServer({ port: 0, dataDir: dir, serverKeyPath: join(keyDir, "automapal-orcie", "server.key"), publicHost: HOST, publicPort: 0, clock: { now: () => new Date(now) } });
+    const a = await publicSession(srv!);
+    const old = (await issue(srv!)).body.code!;
+    now += 10 * 60_000 - 1;
+    const stillOk = await issue(srv!); // a second code replaces the first
+    expect((await enrolPublic(a, old)).status).toBe(403);
+    now += 10 * 60_000; // past the second code's end
+    const b = await publicSession(srv!);
+    expect((await enrolPublic(b, stillOk.body.code!)).status).toBe(403);
+  });
+
+  it("only the machine can ask for a code: not from the public address, not without the service token", async () => {
+    await start();
+    const viaTunnel = await pub("POST", "/api/2fa/setup-code", [["Authorization", `Bearer ${token()}`], ["Origin", ORIGIN]]);
+    expect(viaTunnel.status).toBe(404);
+    const none = await fetch(`${srv!.url}/api/2fa/setup-code`, { method: "POST" });
+    expect(none.status).toBe(401);
+    const s = await publicSession(srv!);
+    expect((await pub("POST", "/api/2fa/setup-code", hdr(s))).status).toBe(404);
+  });
+
+  it("on this computer's own page enrolment still needs no code", async () => {
+    await start();
+    const key = await enrolLocally(srv!);
+    expect(key.length).toBeGreaterThan(8);
   });
 });

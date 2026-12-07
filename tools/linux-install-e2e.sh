@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# D86: install Orcie on a clean Linux box with scripts/install.sh, then a headless `orcie setup`, with no browser and no
+# network: the release package is built from this checkout and Node comes from a local mirror (cached after one download).
+#   tools/linux-install-e2e.sh [image]      (default ubuntu:24.04; needs Docker on this machine)
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+image="${1:-ubuntu:24.04}"
+NODE_VERSION="${ORCIE_NODE_VERSION:-26.14.0}"
+cache="${ORCIE_E2E_CACHE:-$HOME/.cache/orcie-e2e}"; mkdir -p "$cache"
+work="$(mktemp -d "$cache/run.XXXXXX")"; trap 'rm -rf "$work"' EXIT
+mkdir -p "$cache/node/v$NODE_VERSION" # (the Docker VM shares the home folder, not the system temp folder)
+
+# The Node build the box will ask for (Linux, this machine's CPU), checked against nodejs.org's sums once, then kept.
+case "$(docker info --format '{{.Architecture}}')" in x86_64|amd64) narch=x64 ;; aarch64|arm64) narch=arm64 ;; *) echo "unknown Docker CPU"; exit 1 ;; esac
+name="node-v$NODE_VERSION-linux-$narch.tar.gz"; m="$cache/node/v$NODE_VERSION"
+[ -f "$m/SHASUMS256.txt" ] || curl -fsSL "https://nodejs.org/dist/v$NODE_VERSION/SHASUMS256.txt" -o "$m/SHASUMS256.txt"
+[ -f "$m/$name" ] || curl -fsSL "https://nodejs.org/dist/v$NODE_VERSION/$name" -o "$m/$name"
+
+# Release hosts laid out like GitHub releases (latest/download/LATEST, download/vX.Y.Z/orcie-X.Y.Z.tar.gz and .sha256):
+#   rel  the release package from this checkout, as release-brew.sh makes it
+#   tst  the same package marked TEST-BUILD (the only kind that may run fake mode), as 9.9.8
+#   bad  a package that doesn't match its sha256;  nosum  a package with no sha256
+host() { # host <dir> <version> <package-dir>
+  mkdir -p "$1/latest/download" "$1/download/v$2"; echo "$2" > "$1/latest/download/LATEST"
+  (cd "$(dirname "$3")" && COPYFILE_DISABLE=1 tar --no-xattrs -czf "$1/download/v$2/orcie-$2.tar.gz" "$(basename "$3")" 2>/dev/null || tar -czf "$1/download/v$2/orcie-$2.tar.gz" "$(basename "$3")")
+  (cd "$1/download/v$2" && { sha256sum "orcie-$2.tar.gz" 2>/dev/null || shasum -a 256 "orcie-$2.tar.gz"; } > "orcie-$2.tar.gz.sha256")
+}
+scripts/package-release.sh 9.9.9 "$work/orcie-9.9.9" >/dev/null
+printf '%s\n%s\n' 9.9.9 "$(git rev-parse HEAD)" > "$work/orcie-9.9.9/RELEASE"
+tools/check-release-package.sh "$work/orcie-9.9.9" >/dev/null || { echo "the package failed its release check"; exit 1; }
+cp -R "$work/orcie-9.9.9" "$work/orcie-9.9.8"; printf '%s\n%s\n' 9.9.8 "$(git rev-parse HEAD)" > "$work/orcie-9.9.8/RELEASE"; touch "$work/orcie-9.9.8/TEST-BUILD"
+if tools/check-release-package.sh "$work/orcie-9.9.8" >/dev/null 2>&1; then echo "a TEST-BUILD package passed the release check"; exit 1; fi
+host "$work/rel" 9.9.9 "$work/orcie-9.9.9"; host "$work/tst" 9.9.8 "$work/orcie-9.9.8"
+host "$work/bad" 9.9.9 "$work/orcie-9.9.9"; echo "$(printf '0%.0s' $(seq 64))  orcie-9.9.9.tar.gz" > "$work/bad/download/v9.9.9/orcie-9.9.9.tar.gz.sha256"
+host "$work/nosum" 9.9.9 "$work/orcie-9.9.9"; rm "$work/nosum/download/v9.9.9/orcie-9.9.9.tar.gz.sha256"
+cp scripts/install.sh "$work/install.sh"
+# The script cut off at every tenth of its length, as a dropped `curl | sh` would leave it.
+n=$(wc -c < scripts/install.sh); for t in 1 2 3 4 5 6 7 8 9; do head -c "$(( n * t / 10 ))" scripts/install.sh > "$work/install-cut-$t.sh"; done
+
+# A clean Ubuntu with only libatomic1 added (Node's Linux build needs it; server images carry it, the minimal image doesn't).
+base="orcie-e2e-linux:$(echo "$image" | tr ':/' '--')"
+docker image inspect "$base" >/dev/null 2>&1 || printf 'FROM %s\nRUN apt-get update && apt-get install -y --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/*\n' "$image" | docker build -q -t "$base" - >/dev/null
+
+cat > "$work/inbox.sh" <<'INBOX'
+set -eu
+cd ~
+export ORCIE_NODE_MIRROR=/node-mirror ORCIE_NODE_VERSION="$NODE_VERSION" PATH="$HOME/.local/bin:$PATH"
+nothing_installed() { [ ! -e "$HOME/.local/bin" ] && [ ! -e "$HOME/.local/share/automapal-orcie" ]; }
+refused() { # refused <label> <expected text> <command...>
+  label="$1" want="$2"; shift 2
+  if "$@" < /dev/null > out.log 2>&1; then echo "FAIL $label: it succeeded"; cat out.log; exit 1; fi
+  [ -z "$want" ] || grep -q "$want" out.log || { echo "FAIL $label: no '$want'"; cat out.log; exit 1; }
+  nothing_installed || { echo "FAIL $label: something was installed"; exit 1; }
+  echo "ok   $label"
+}
+for t in 1 2 3 4 5 6 7 8 9; do refused "a script cut off at $t/10 runs nothing" "" env ORCIE_RELEASES=/e2e/rel sh -c "cat /e2e/install-cut-$t.sh | sh"; done
+refused "a package that fails its sha256" "didn.t match its checksum" env ORCIE_RELEASES=/e2e/bad sh /e2e/install.sh
+refused "a package with no sha256" "couldn.t get the checksum" env ORCIE_RELEASES=/e2e/nosum sh /e2e/install.sh
+refused "an install folder the launcher can't hold" "can.t hold safely" env ORCIE_RELEASES=/e2e/rel sh /e2e/install.sh --dir "$HOME/a\$b"
+
+ORCIE_RELEASES=/e2e/rel sh /e2e/install.sh < /dev/null > install.log 2>&1 || { cat install.log; exit 1; }
+[ "$(orcie version)" = "orcie 9.9.9 (built from $(echo "$SRC" | cut -c1-7))" ] || { echo "FAIL version: $(orcie version)"; exit 1; }
+echo "ok   installed: $(orcie version)"
+if orcie setup --yes --fake < /dev/null > fake.log 2>&1; then echo "FAIL a release ran fake mode"; exit 1; fi
+grep -q "isn't available" fake.log || { cat fake.log; exit 1; }
+! orcie status 2>/dev/null | grep -qi "running" || { echo "FAIL something started"; exit 1; }
+echo "ok   a release refuses --fake and starts nothing"
+
+ORCIE_RELEASES=/e2e/tst sh /e2e/install.sh --version 9.9.8 < /dev/null > install2.log 2>&1 || { cat install2.log; exit 1; }
+orcie setup --yes --fake < /dev/null > setup.log 2>&1 || { tail -30 setup.log; exit 1; }
+ok=""; for i in $(seq 1 30); do if orcie status 2>/dev/null | grep -qi running; then ok=1; break; fi; sleep 1; done
+[ -n "$ok" ] || { echo "FAIL not running"; tail -30 setup.log; exit 1; }
+echo "ok   headless setup on a test build: $(orcie status 2>&1 | grep -i stack | tr -s ' ')"
+orcie down > /dev/null 2>&1 || true
+echo E2E-OK
+INBOX
+
+docker run --rm --network none -e ORCIE_SKIP_DOCKER=1 -e NODE_VERSION="$NODE_VERSION" -e SRC="$(git rev-parse HEAD)" \
+  -v "$work:/e2e:ro" -v "$cache/node:/node-mirror:ro" "$base" bash -euo pipefail -c '
+    useradd -m tester
+    su tester -c "env NODE_VERSION=$NODE_VERSION SRC=$SRC ORCIE_SKIP_DOCKER=1 sh /e2e/inbox.sh"
+  '
+
+# D86, QA's gate: a reboot with nobody logged in. Ubuntu with systemd as PID 1 (privileged; libpam-systemd so a user manager
+# can run). The owner logs in once (as over SSH), installs, sets up and turns autostart on (linger through sudo -n, allowed for
+# exactly that command); then the box restarts, and with no session at all Orcie must answer.
+sysimg="orcie-e2e-systemd:$(echo "$image" | tr ':/' '--')"
+docker image inspect "$sysimg" >/dev/null 2>&1 || printf 'FROM %s\nRUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv dbus dbus-user-session libpam-systemd libatomic1 sudo && rm -rf /var/lib/apt/lists/*\nCMD ["/sbin/init"]\n' "$image" | docker build -q -t "$sysimg" - >/dev/null
+cid="$(docker run -d --privileged --cgroupns=host --network none -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /run/lock \
+  -v "$work:/e2e:ro" -v "$cache/node:/node-mirror:ro" "$sysimg")"
+trap 'docker rm -f "$cid" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+booted() { for i in $(seq 1 40); do s="$(docker exec "$cid" systemctl is-system-running 2>/dev/null || true)"; case "$s" in running|degraded) return 0 ;; esac; sleep 1; done; return 1; }
+booted || { echo "FAIL systemd didn't boot"; exit 1; }
+docker exec "$cid" bash -euo pipefail -c '
+  useradd -m -s /bin/bash tester
+  echo "tester ALL=(root) NOPASSWD: /usr/bin/loginctl enable-linger tester" > /etc/sudoers.d/orcie-linger; chmod 440 /etc/sudoers.d/orcie-linger
+  su - tester -c "set -e
+    export ORCIE_NODE_MIRROR=/node-mirror ORCIE_NODE_VERSION='"$NODE_VERSION"' ORCIE_SKIP_DOCKER=1 PATH=\$HOME/.local/bin:\$PATH
+    ORCIE_RELEASES=/e2e/tst sh /e2e/install.sh --version 9.9.8 < /dev/null > install.log 2>&1 || { cat install.log; exit 1; }
+    orcie setup --yes --fake < /dev/null > setup.log 2>&1 || { tail -20 setup.log; exit 1; }
+    orcie autostart on < /dev/null > autostart.log 2>&1 || { cat autostart.log; exit 1; }
+    grep -q \"Linger is on\" autostart.log || { cat autostart.log; exit 1; }
+    grep -q \"sudo -n loginctl enable-linger tester\" autostart.log || { cat autostart.log; exit 1; }
+    [ \"\$(stat -c %a \$HOME/.local/share/automapal-orcie/default)\" = 700 ] || { echo FAIL data folder mode; exit 1; }
+  " < /dev/null
+'
+echo "ok   autostart on: a user service, linger through sudo -n, data folder 0700"
+docker restart "$cid" >/dev/null
+booted || { echo "FAIL systemd didn't boot after the restart"; exit 1; }
+docker exec "$cid" bash -euo pipefail -c '
+  [ "$(loginctl list-sessions --no-legend | wc -l)" = 0 ] || { echo "FAIL someone is logged in"; exit 1; }
+  th=$(getent passwd tester | cut -d: -f6)
+  node=$th/.local/share/automapal-orcie/install/node/bin/node
+  port=$($node -e "console.log(require(process.argv[1]).port)" "$th/.local/share/automapal-orcie/default/settings.json")
+  for i in $(seq 1 60); do
+    if $node -e "fetch(\"http://127.0.0.1:$port/api/health\").then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"; then
+      who=$(ps -o user= -p "$(pgrep -f "orcie.js watch" | head -1)" | tr -d " ")
+      [ "$who" = tester ] || { echo "FAIL the watchdog runs as \"$who\", not tester"; exit 1; }
+      echo "ok   after a reboot with nobody logged in, Orcie answers on $port (watchdog runs as $who)"; exit 0; fi
+    sleep 2
+  done
+  echo "FAIL Orcie did not come back after the reboot"; systemctl status user@1001 --no-pager | head -5; exit 1
+'
+echo REBOOT-E2E-OK

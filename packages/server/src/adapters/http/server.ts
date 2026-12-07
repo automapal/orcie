@@ -21,7 +21,7 @@ import { FakeProvider, type ScriptedReply } from "../fake-provider.js";
 import { openSqliteSessions } from "../sqlite-sessions.js";
 import { openSqliteTurns } from "../sqlite-turns.js";
 import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
-import { openSqliteTwoFactor } from "../sqlite-twofa.js";
+import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { openServerKey } from "../server-key.js";
 import { createTwoFactor, type Refusal as TwoFactorRefusalCode } from "../../domain/twofa.js";
 import type { MemberStatus } from "@orcie/contract";
@@ -274,7 +274,13 @@ const hostCount = (raw: readonly string[]) => { let n = 0; for (let i = 0; i < r
  * external agents, which are set up from the owner's own computer.
  */
 const PUBLIC_ACCESS = new Set(["health", "public", "session", "viewer", "member", "owner"]);
-const PUBLIC_DENY = ["/api/invites", "/api/system/vm", "/api/peers", "/api/external", "/api/2fa/enroll", "/api/2fa/confirm", "/api/2fa/reset", "/api/local-signin", "/api/fleet", "/api/test", "/api/status"];
+/**
+ * D85: the owner has the same rights on every address (an instance may run on a cloud desktop where all use is remote). What
+ * stays off the public address is only what is not owner UI: test controls, and the routes the CLI calls on the same machine with
+ * the service token (the fleet, local sign-in, `2fa reset` and `2fa setup-code`). First-time two-step setup is open there, but only
+ * with a one-time setup code that `orcie 2fa setup-code` prints at the machine.
+ */
+export const PUBLIC_DENY = ["/api/test", "/api/fleet", "/api/local-signin", "/api/2fa/reset", "/api/2fa/setup-code"];
 const publicRouteAllowed = (p: RoutePolicy) => PUBLIC_ACCESS.has(p.access) && !PUBLIC_DENY.some((d) => p.pattern === d || p.pattern.startsWith(`${d}/`));
 const MAX_PENDING_LINKS = 20;
 /** 0.0.102: for this long after a name is approved, a tunnel refused with name_unknown is retried every C1_FRESH_RETRY_MS. */
@@ -526,6 +532,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   }));
   const activity = openSqliteActivity(opts.dataDir, workspaceId);
   const turns = openSqliteTurns(opts.dataDir, workspaceId);
+  dropMemberTwoFactor(opts.dataDir, workspaceId); // D83: an earlier version kept a two-step row per member; none is used now
   const twofaStore = openSqliteTwoFactor(opts.dataDir, workspaceId);
   // One server key for 2FA and the vault; each derives its own key from it (D36).
   const serverKey = openServerKey({ dataDir: opts.dataDir, ...(opts.serverKeyPath ? { path: opts.serverKeyPath } : {}), ...(opts.serverKey ? { envKey: opts.serverKey } : {}), ...(opts.repoDir ? { repoDir: opts.repoDir } : {}) });
@@ -611,37 +618,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     store: twofaStore, clock, audit, alwaysRequired: opts.require2fa === true, // public mode will also require it; it is refused at start until L2.5
     key: serverKey,
   });
-  // D78: two-step is per person. The owner's is `twofa`; each member has their own secret, recovery codes and attempt counters
-  // (a separate row), so one person's wrong codes never lock out another and the owner's secret never accepts a member's code.
-  const memberTwofaStores = new Map<string, ReturnType<typeof openSqliteTwoFactor>>();
-  const memberTwofa = new Map<string, ReturnType<typeof createTwoFactor>>();
-  const twofaOf = (p: Person) => {
-    if (p.role === "owner") return twofa;
-    let t = memberTwofa.get(p.id);
-    if (!t) {
-      const st = openSqliteTwoFactor(opts.dataDir, `${workspaceId}:member:${p.id}`);
-      memberTwofaStores.set(p.id, st);
-      const memberAudit: typeof audit = { ...audit, record: (e, at) => audit.record({ ...e, detail: `${p.id}${e.detail ? ` ${e.detail}` : ""}` }, at) };
-      t = createTwoFactor({ store: st, clock, audit: memberAudit, alwaysRequired: true, key: serverKey, label: "member" });
-      memberTwofa.set(p.id, t);
-    }
-    return t;
-  };
+  // D83 (owner decision): only the owner uses an authenticator. Members and invitees sign in with Google alone; no member has a secret,
+  // an enrolment step or a code, and the /api/2fa routes are the owner's only.
   // D78 part (b): who may ask, how many wait, how long a request or a denial lasts.
   const REQUEST_CAP = 20, REQUEST_TTL_MS = 14 * 86_400_000, DENY_MS = 7 * 86_400_000, SIGNUPS_PER_HOUR = 5;
   const publishAccess = () => store.publishEvent({ type: "access", waiting: people.pendingOpen(clock.now()).length });
   /** Deletes requests nobody answered in 14 days and denials that ended; ends their sessions. */
-  const APPROVAL_TTL_MS = 14 * 86_400_000;
-  /**
-   * D78 (lead's ruling): an approved member on a public address who has not set up their own two-step within 14 days of approval
-   * loses only the public address (403 needs_owner there, no enrolment); local use is unchanged and nothing ever expires there.
-   * Worked out on each request from `approved_at`, never from a state a sweep sets.
-   */
-  const enrolExpired = (p: Person) => !!publicHost && p.role !== "owner" && p.state === "approved" && p.approvedAt !== null
-    && Date.parse(p.approvedAt) + APPROVAL_TTL_MS <= clock.now().getTime() && !twofaOf(p).enrolled();
   const sweepAccessRequests = () => {
     const gone = people.sweepRequests(clock.now(), REQUEST_TTL_MS);
-    for (const id of gone) { cutStreams(sessions.deletePerson(id)); memberTwofa.delete(id); memberTwofaStores.get(id)?.close(); memberTwofaStores.delete(id); }
+    for (const id of gone) cutStreams(sessions.deletePerson(id));
     if (gone.length) publishAccess();
   };
   /** P0: a provider the owner has signed in to on this server (fails closed: unknown or not signed in is false). */
@@ -1024,6 +1009,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const clientAddress = (req: IncomingMessage) => (isPub(req) ? relayClient(req) : undefined) ?? req.socket.remoteAddress ?? "unknown";
   // 2FA refusals are the contract's TwoFactorRefusal / TooManyAttempts shapes: the code alone, no text (spec 04 section 2).
   const TWOFA_STATUS: Record<TwoFactorRefusalCode, number> = { bad_code: 400, too_many_attempts: 429, not_enrolled: 409, already_enrolled: 409, "2fa_key_unavailable": 503 };
+  // D85: the one-time code that first-time two-step setup on the public address needs. Only `orcie 2fa setup-code` (this machine, service
+  // token) makes one; it works once, for 10 minutes. Only its hash is kept, in memory: a restart voids it.
+  const SETUP_CODE_MS = 10 * 60_000, SETUP_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+  let setupCode: { hash: string; until: number } | undefined;
+  /** The session that started the public enrolment with a valid code: only it may confirm. */
+  let enrollingSession: string | undefined;
+  const setupHash = (c: string) => createHash("sha256").update(c.toUpperCase().replace(/[^A-Z0-9]/g, "")).digest("hex");
   const twofaRefuse = (res: ServerResponse, r: TwoFactorRefusalCode) => {
     if (r === "2fa_key_unavailable") console.error("owner 2FA: the server key is missing or does not match the stored secret; run `orcie 2fa-reset` on this machine");
     return send(res, TWOFA_STATUS[r], r === "too_many_attempts" ? { error: r, retryAfter: 900 } : { error: r });
@@ -1243,9 +1235,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const hit = registry.lookup(method, path);
       const session = sessionOf(req);
       // The public listener serves a browser user only: an allow-list of routes; the rest looks like it does not exist.
-      // D78: a member's enrolment is the one exception; the owner still enrols only on this computer's own page.
-      const memberEnrol = !!session && session.person.role !== "owner" && method === "POST" && (hit?.policy.pattern === "/api/2fa/enroll" || hit?.policy.pattern === "/api/2fa/confirm");
-      if (pub && hit && !publicRouteAllowed(hit.policy) && !memberEnrol) { req.resume(); return notFound(res); }
+      if (pub && hit && !publicRouteAllowed(hit.policy)) { req.resume(); return notFound(res); }
       // Who reads a response: `tainted` and other owner-only fields are dropped for anyone else (spec 04 section 5).
       const reqViewer = (): Viewer => viewerFor(session?.person);
       // The 2FA gate (spec 04 section 2): a session that must pass the second factor and has not gets only the refusal, on
@@ -1264,31 +1254,21 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             const code = people.denial(session.person.id, clock.now()) ? "denied" : "pending";
             return send(res, 403, { error: code, code });
           }
-          // D78: on the public address an approved member must have their own two-step first: until they have enrolled the only routes
-          // open are enrolment, and until they have passed it only verification.
-          if (pub) {
-            const mine = twofaOf(session.person);
-            if (!mine.enrolled()) {
-              if (enrolExpired(session.person)) { req.resume(); return send(res, 403, { error: "needs_owner", code: "needs_owner" }); }
-              if (!(method === "POST" && (pat === "/api/2fa/enroll" || pat === "/api/2fa/confirm")) && !(method === "GET" && pat === "/api/2fa")) { req.resume(); return send(res, 403, { error: "needs_enrol", code: "needs_enrol" }); }
-            } else if (!session.passed) {
-              if (!(method === "POST" && pat === "/api/2fa/verify") && !(method === "GET" && pat === "/api/2fa")) { req.resume(); return send(res, 403, { error: "2fa_required", code: "2fa_required" }); }
-            } else if (pat?.startsWith("/api/2fa") && !(pat === "/api/2fa" && method === "GET")) { req.resume(); return send(res, 404, { error: "not_found" }); }
-          }
           const memberRoute = !!pat && !pat.startsWith("/api/2fa");
           // L2.3: an approved member reaches only the event stream and the conversation routes; each of those filters by grant itself.
           const memberOk = !!hit && ((method === "GET" && (pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages" || pat === "/api/conversations/:id/threads/:seq" || pat === "/api/search"))
             || (method === "POST" && pat === "/api/conversations/:id/messages"));
-          const twofaOpen = pub && !!pat && pat.startsWith("/api/2fa");
-          if (!(twofaOpen || (memberRoute && memberOk))) { req.resume(); return send(res, 404, { error: "not_found" }); }
+          if (!(memberRoute && memberOk)) { req.resume(); return send(res, 404, { error: "not_found" }); }
         }
       }
       // Public listener: two-step sign-in is required, and enrolling happens only on this computer's own page.
       if (pub && session && session.person.role === "owner") {
         const pat = hit?.policy.pattern ?? "";
         const before2fa = pat === "/api/session" || pat === "/api/session/logout" || pat === "/api/auth/methods";
-        if (!twofa.enrolled() && !before2fa) { req.resume(); return send(res, 403, { error: "set up two-step sign-in on this computer's own Orcie page first", code: "2fa_enroll_locally" }); }
-        if (!session.passed && !before2fa && pat !== "/api/2fa" && pat !== "/api/2fa/verify") { req.resume(); return send(res, 403, { error: "2fa_required" }); }
+        // Not set up yet: only the setup routes open, and enrolment itself needs a one-time code from this machine's terminal.
+        const setupRoute = pat === "/api/2fa" || pat === "/api/2fa/enroll" || pat === "/api/2fa/confirm";
+        if (!twofa.enrolled() && !before2fa && !setupRoute) { req.resume(); return send(res, 403, { error: "set up two-step sign-in first: run `orcie 2fa setup-code` on this machine", code: "2fa_setup_required" }); }
+        if (!session.passed && !before2fa && !(setupRoute && !twofa.enrolled()) && pat !== "/api/2fa" && pat !== "/api/2fa/verify") { req.resume(); return send(res, 403, { error: "2fa_required" }); }
       }
       if (session && session.person.role === "owner" && !session.passed && twofa.required() && (!hit || hit.policy.access === "owner" || hit.policy.access === "viewer")) {
         req.resume();
@@ -1305,7 +1285,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         const allowed = access === "local" ? local || (!!session && session.person.role === "owner") : !!session;
         if (!allowed) return send(res, 401);
       }
-      if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy !== MINT_LINK && hit.policy !== FLEET_RECREATE && !TEST_CONTROLS.includes(hit.policy) && !(method === "POST" && hit.policy.pattern === "/api/2fa/reset")) {
+      if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy !== MINT_LINK && hit.policy !== FLEET_RECREATE && !TEST_CONTROLS.includes(hit.policy) && !(method === "POST" && (hit.policy.pattern === "/api/2fa/reset" || hit.policy.pattern === "/api/2fa/setup-code"))) {
         const tok = req.headers["x-csrf-token"];
         if (!session || typeof tok !== "string" || !sameToken(tok, session.csrf)) return send(res, 403, { error: "csrf" });
       }
@@ -1313,6 +1293,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const key = `${method} ${hit.policy.pattern}`;
       const id = hit.params["id"];
       if (id !== undefined && !isValidId(id)) return notFound(res);
+
+      // D83: the two-step handlers act on the owner's store only. Besides the member gate above, they refuse anyone else themselves.
+      if (hit.policy.pattern.startsWith("/api/2fa") && session && session.person.role !== "owner") { req.resume(); return notFound(res); }
 
       switch (key) {
         case "GET /api/health": return send(res, 200, { ok: true });
@@ -1670,8 +1653,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const list = people.list().map((p) => ({
             id: p.id, displayName: p.displayName, email: p.email, state: p.state, role: p.role, createdAt: p.createdAt,
             ...(p.lastSeenAt ? { lastSeenAt: p.lastSeenAt } : {}), googleLinked: p.googleSub !== null,
-            twoFactor: twofaOf(p).enrolled(),
-            ...(enrolExpired(p) ? { enrolExpired: true } : {}),
             ...(p.state === "pending" && people.denial(p.id, clock.now()) ? { deniedUntil: new Date(people.denial(p.id, clock.now())!).toISOString() } : {}),
             ...(p.role === "owner" ? {} : { canSend: p.canSend, grants: people.grants(p.id) }),
           }));
@@ -1762,28 +1743,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           audit.record({ kind: "person.access", detail: `${person.id}: role ${role}, canSend ${can}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
           const p = people.get(person.id)!;
           return send(res, 200, { id: p.id, role: p.role, canSend: p.canSend, grants: people.grants(p.id) });
-        }
-        case "POST /api/people/:id/reopen-enrolment": {
-          // The member did not set up two-step in 14 days: lets them try again on the public address. Grants are not touched.
-          req.resume();
-          const person = people.get(id!);
-          if (!person) return send(res, 404, { error: "not_found", code: "not_found" });
-          if (person.role === "owner" || person.state !== "approved" || !enrolExpired(person)) return send(res, 409, { error: "not_expired", code: "not_expired" });
-          people.restartApproval(person.id, clock.now());
-          audit.record({ kind: "person.enrolment_reopened", detail: person.id }, clock.now());
-          return send(res, 200, { reopened: true, approvedUntil: new Date(clock.now().getTime() + APPROVAL_TTL_MS).toISOString() });
-        }
-        case "POST /api/people/:id/2fa/reset": {
-          // D78: a member lost their phone. Deletes that person's secret and recovery codes and ends all their sessions; the owner's own
-          // two-step is reset only on this computer (`orcie 2fa-reset`).
-          req.resume();
-          const person = people.get(id!);
-          if (!person) return send(res, 404, { error: "not_found" });
-          if (person.role === "owner") return send(res, 409, { error: "owner_record" });
-          twofaOf(person).reset();
-          cutStreams(sessions.deletePerson(person.id));
-          audit.record({ kind: "person.2fa_reset", detail: person.id }, clock.now());
-          return send(res, 200, { reset: true });
         }
         case "PATCH /api/people/:id": {
           const body = await readJson(req);
@@ -1987,19 +1946,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (session!.person.role !== "owner") sweepAccessRequests();
           const me = people.get(session!.person.id) ?? session!.person;
           const isOwner = me.role === "owner";
-          // 2FA: the owner's always once enrolled (spec 04 section 2); a member's on the public address (D78), with their own secret.
-          const mine = twofaOf(me);
-          const memberTwoStep = !isOwner && isPub(req) && me.state === "approved";
-          const required = isOwner ? twofa.required() : memberTwoStep;
+          // 2FA: the owner's always once enrolled (spec 04 section 2). Members sign in with Google alone (D83).
+          const required = isOwner ? twofa.required() : false;
           const deniedUntil = !isOwner && me.state === "pending" ? people.denial(me.id, clock.now()) : undefined;
-          const status: MemberStatus | undefined = isOwner ? undefined : deniedUntil ? "denied" : me.state !== "approved" ? "pending" : memberTwoStep && !mine.enrolled() && !enrolExpired(me) ? "needs_enrol" : "approved";
+          const status: MemberStatus | undefined = isOwner ? undefined : deniedUntil ? "denied" : me.state !== "approved" ? "pending" : "approved";
           const body: SessionBody = {
             personId: me.id, displayName: me.displayName, role: me.role, csrfToken: session!.csrf,
-            secondFactorPassed: session!.passed || !required, secondFactorRequired: required, secondFactorEnrolled: isOwner ? twofa.enrolled() : memberTwoStep && mine.enrolled(),
+            secondFactorPassed: session!.passed || !required, secondFactorRequired: required, secondFactorEnrolled: isOwner ? twofa.enrolled() : false,
             personState: me.state,
             ...(status ? { status } : {}),
-            ...(!isOwner && memberTwoStep && enrolExpired(me) ? { enrolExpired: true } : {}),
-            ...(status === "needs_enrol" && me.approvedAt ? { approvedUntil: new Date(Date.parse(me.approvedAt) + APPROVAL_TTL_MS).toISOString() } : {}),
             ...(deniedUntil ? { retryAfter: Math.max(1, Math.ceil((deniedUntil - clock.now().getTime()) / 1000)) } : {}),
             // Route groups served here. The page calls one only when its flag is on (no 501s at start-up).
             features: { requests: true, files: true, browser: browserAvailable && !!opts.containers, vault: VAULT_ENABLED, vm: isOwner && await vmRuntime() === "colima" }, // the same pair the browser routes check
@@ -2008,11 +1963,33 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           };
           return send(res, 200, body);
         }
-        case "GET /api/2fa": return send(res, 200, { recoveryCodesLeft: twofaOf(session!.person).recoveryCodesLeft() });
+        case "GET /api/2fa": return send(res, 200, { recoveryCodesLeft: twofa.recoveryCodesLeft() });
         case "POST /api/2fa/enroll": {
           const body = await readJson(req);
-          if (!body.ok || typeof body.value !== "object" || body.value === null || Array.isArray(body.value) || Object.keys(body.value).length > 0) return twofaRefuse(res, "bad_code");
-          const r = twofaOf(session!.person).enroll();
+          const obj = body.ok && typeof body.value === "object" && body.value !== null && !Array.isArray(body.value) ? (body.value as Record<string, unknown>) : undefined;
+          if (!obj) return twofaRefuse(res, "bad_code");
+          const keys = Object.keys(obj);
+          if (!pub) {
+            // On this computer's own page no code is needed, as before.
+            if (keys.length > 0) return twofaRefuse(res, "bad_code");
+          } else {
+            // On the public address: a one-time setup code printed at the machine, at most 5 wrong tries per address per 10 minutes.
+            if (twofa.enrolled()) return twofaRefuse(res, "already_enrolled");
+            const given = keys.join() === "setupCode" ? obj["setupCode"] : undefined;
+            const client = clientAddress(req);
+            if (limited(`setupcode:${client}`, 5, 10 * 60_000, false)) return send(res, 429, { error: "too_many_attempts", code: "too_many_attempts", retryAfter: 600 });
+            const now = clock.now().getTime();
+            const ok = typeof given === "string" && given.length <= 20 && !!setupCode && setupCode.until > now && sameToken(setupHash(given), setupCode.hash);
+            if (!ok) {
+              limited(`setupcode:${client}`, 5, 10 * 60_000, true);
+              audit.record({ kind: "2fa.setup_code_refused", detail: setupCode ? (setupCode.until > now ? "wrong code" : "expired") : "no code issued" }, clock.now());
+              return send(res, 403, { error: "setup_code_required", code: "setup_code_required" });
+            }
+            setupCode = undefined; // single use
+            audit.record({ kind: "2fa.setup_code_used", detail: "public address" }, clock.now());
+          }
+          const r = twofa.enroll();
+          if (r.ok && pub) enrollingSession = session!.key;
           return r.ok ? send(res, 200, { secret: r.secret, otpauthUri: r.otpauthUri }) : twofaRefuse(res, r.refusal);
         }
         case "POST /api/2fa/confirm":
@@ -2023,17 +2000,35 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (key === "POST /api/2fa/confirm") {
             const b = value as Record<string, unknown> | undefined;
             const code = b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).join() === "code" ? b["code"] : undefined;
-            const r = twofaOf(session!.person).confirm(code, scopes);
+            if (pub && enrollingSession !== session!.key) return send(res, 403, { error: "setup_code_required", code: "setup_code_required" });
+            const r = twofa.confirm(code, scopes);
             if (!r.ok) return twofaRefuse(res, r.refusal);
+            enrollingSession = undefined;
             const kept = rotate(req, res, session!.key, true, session!.person.id);
-            if (session!.person.role === "owner") sessions.deleteOthers(kept, false); else sessions.deleteOthersOf(session!.person.id, kept, false); // enrolling signs out every other session of that person
+            sessions.deleteOthers(kept, false); // enrolling signs out every other session
             return send(res, 200, { recoveryCodes: r.recoveryCodes });
           }
-          const r = twofaOf(session!.person).verify(value, scopes);
+          const r = twofa.verify(value, scopes);
           if (!r.ok) return twofaRefuse(res, r.refusal);
           const kept = rotate(req, res, session!.key, true, session!.person.id);
-          if (session!.person.role === "owner") sessions.deleteOthers(kept, true); else sessions.deleteOthersOf(session!.person.id, kept, true); // other devices that already passed stay signed in
+          sessions.deleteOthers(kept, true); // other devices that already passed stay signed in
           return send(res, 204);
+        }
+        case "POST /api/2fa/setup-code": {
+          // `orcie 2fa setup-code`: a local request with the service token, never from a browser.
+          const auth = req.headers.authorization ?? "";
+          const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+          req.resume();
+          if (!local || !given || !sameToken(given, serviceToken)) return send(res, 401);
+          if (twofa.enrolled()) return send(res, 409, { error: "already_enrolled" });
+          const bytes = randomBytes(8);
+          let raw = "";
+          for (const b of bytes) raw += SETUP_CODE_ALPHABET[b % SETUP_CODE_ALPHABET.length];
+          const until = clock.now().getTime() + SETUP_CODE_MS;
+          setupCode = { hash: setupHash(raw), until }; // a new code replaces any earlier one
+          enrollingSession = undefined;
+          audit.record({ kind: "2fa.setup_code_issued", detail: "" }, clock.now());
+          return send(res, 200, { code: `${raw.slice(0, 4)}-${raw.slice(4)}`, expiresAt: new Date(until).toISOString() });
         }
         case "POST /api/2fa/reset": {
           // `orcie 2fa-reset` (lost phone): a local request with the service token. Signs the owner out everywhere.
@@ -3352,7 +3347,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       sessionStore.close();
       sessions.close();
       twofaStore.close();
-      for (const st of memberTwofaStores.values()) st.close();
       vault?.close();
       external.close();
       people.close();
