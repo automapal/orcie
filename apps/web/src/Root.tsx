@@ -1,7 +1,7 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import type { AppProps } from "./App";
-import type { MemberSessionState, MemberStatus } from "./contract";
+import type { MemberSessionState, MemberStatus, SessionBody } from "./contract";
 import { EnrollScreen, VerifyScreen } from "./TwoFactor";
 import { SignedOut, takeSigninOutcome, WaitingScreen } from "./SignedOut";
 
@@ -72,6 +72,9 @@ export function Root(props: AppProps) {
   // A member session may say whether the owner let them post; absent means the server decides when they try.
   const [memberCanSend, setMemberCanSend] = useState<boolean | undefined>(undefined);
 
+  const canSendOf = (s: SessionBody) => (s.role !== "owner" && typeof (s as unknown as { canSend?: unknown }).canSend === "boolean" ? (s as unknown as { canSend: boolean }).canSend : undefined);
+  const followSession = useCallback((s: SessionBody) => { if (s.role !== "owner") setMemberCanSend(canSendOf(s)); }, []);
+
   const check = useCallback(async () => {
     try {
       const s = await api.session();
@@ -79,7 +82,7 @@ export function Root(props: AppProps) {
       const member = memberState(s);
       if (member && (member.status === "pending" || member.status === "denied")) { setScreen({ kind: "waiting", state: member }); return; }
       setOwner(s.role === "owner");
-      setMemberCanSend(s.role !== "owner" && typeof (s as unknown as { canSend?: unknown }).canSend === "boolean" ? (s as unknown as { canSend: boolean }).canSend : undefined);
+      setMemberCanSend(canSendOf(s));
       if (s.secondFactorRequired && !s.secondFactorPassed) {
         setScreen(s.secondFactorEnrolled ? { kind: "verify" } : { kind: "enroll", required: true });
         return;
@@ -109,7 +112,7 @@ export function Root(props: AppProps) {
     case "verify": return <VerifyScreen api={api} onPassed={restart} onSignedOut={toSignedOut} />;
     case "enroll": return <EnrollScreen api={api} required={screen.required} onDone={restart} onCancel={() => void check()} onSignedOut={toSignedOut} />;
     case "app":
-      return <LoadGuard><Suspense fallback={loading}><App key={generation} {...props} isOwner={owner} {...(memberCanSend !== undefined ? { canSend: memberCanSend } : {})} signinOutcome={outcome} twoFactor={{ enrolled: screen.enrolled, recoveryCodesLeft: screen.recoveryCodesLeft }}
+      return <LoadGuard><Suspense fallback={loading}><App key={generation} {...props} onSession={followSession} isOwner={owner} {...(memberCanSend !== undefined ? { canSend: memberCanSend } : {})} signinOutcome={outcome} twoFactor={{ enrolled: screen.enrolled, recoveryCodesLeft: screen.recoveryCodesLeft }}
         onSetUpTwoFactor={screen.enrolled || !screen.canEnroll ? undefined : () => setScreen({ kind: "enroll", required: false })} onTwoFactorDone={restart} /></Suspense></LoadGuard>;
   }
 }
