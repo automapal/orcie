@@ -43,6 +43,14 @@ export interface RoomLink {
   peerCut(peerId: string): void;
 }
 
+/** A label the strict parse accepts: NFC, no control, format or separator characters, at most 60 characters. Never empty. */
+export const roomLabel = (raw: string, fallback = "Someone"): string => {
+  const s = raw.normalize("NFC").replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115f\u1160\u3164\uffa0]/gu, "").replace(/\s+/g, " ").trim().replace(/^\p{M}+/u, "").slice(0, 60).trim();
+  return s || fallback;
+};
+/** Message text the strict parse accepts: control characters (but not newline or tab), line and paragraph separators, BOM, tag characters and bidi embeddings or overrides removed; at most 8000 characters. */
+export const roomText = (raw: string): string => raw.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\ufeff\u202a-\u202e\u2066-\u2069\u{e0000}-\u{e007f}]/gu, "").slice(0, 8000);
+
 export function createRoomLink(d: RoomLinkDeps): RoomLink {
   const receiver = createRoomReceiver({ store: d.store, peer: d.peer, audit: d.audit, now: d.now, hooks: d.host });
   const refuse = (ctx: PeerFrameContext, type: string, reason: string) => d.audit("room.refused", `pairing ${ctx.peerId}: ${type} refused: ${reason}`);
@@ -88,7 +96,7 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
     sendAgents: (peerId, roomId, r) => send(peerId, "room.agents", { roomId, ...(r.add ? { add: [...r.add] } : {}), ...(r.remove ? { remove: [...r.remove] } : {}) }),
     sendLeave: (peerId, roomId, agentId) => send(peerId, "room.leave", { roomId, ...(agentId !== undefined ? { agentId } : {}) }),
     sendReply: (peerId, r) => send(peerId, "room.reply", { ...r }),
-    sendMsg: (peerId, r) => send(peerId, "room.msg", { roomId: r.roomId, roomSeq: r.roomSeq, sender: { ...r.sender }, text: r.text, wake: [...r.wake], ...(r.parentSeq !== undefined ? { parentSeq: r.parentSeq } : {}) }),
+    sendMsg: (peerId, r) => send(peerId, "room.msg", { roomId: r.roomId, roomSeq: r.roomSeq, sender: { org: roomLabel(r.sender.org, "Orcie"), displayName: roomLabel(r.sender.displayName), kind: r.sender.kind }, text: roomText(r.text) || "(empty)", wake: [...r.wake], ...(r.parentSeq !== undefined ? { parentSeq: r.parentSeq } : {}) }),
     peerCut: (peerId) => receiver.peerCut(peerId),
   };
 }
