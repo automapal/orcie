@@ -477,8 +477,11 @@ export class Api {
   async twoFactorStatus(): Promise<TwoFactorStatus> {
     return this.call<TwoFactorStatus>("GET", "/api/2fa");
   }
-  async twoFactorEnroll(): Promise<TwoFactorEnrollBody> {
-    return this.call<TwoFactorEnrollBody>("POST", "/api/2fa/enroll", {});
+  /** D85: on the public address first-time setup needs the one-time code printed by `orcie 2fa setup-code`; on this computer it needs none. */
+  async twoFactorEnroll(setupCode?: string): Promise<TwoFactorEnrollBody> {
+    const code = setupCode?.replace(/\s+/g, "");
+    if (this.publicAddress && !code) throw new ApiError(403, "setup_code_required");
+    return this.call<TwoFactorEnrollBody>("POST", "/api/2fa/enroll", this.publicAddress && code ? { setupCode: code.slice(0, 20) } : {});
   }
   /** First code from the new authenticator. The session rotates: the CSRF token is read again before returning. */
   async twoFactorConfirm(code: string): Promise<TwoFactorConfirmBody> {

@@ -128,6 +128,36 @@ describe("VerifyScreen", () => {
   });
 });
 
+describe("EnrollScreen on the public address (D85)", () => {
+  const secret = { secret: "JBSWY3DPEHPK3PXP", otpauthUri: "otpauth://totp/Orcie:owner?secret=JBSWY3DPEHPK3PXP&issuer=Orcie" };
+  it("asks for the setup code first, sends it, and clears it", async () => {
+    const api = { publicAddress: true, twoFactorEnroll: vi.fn(async () => secret) } as unknown as Api;
+    render(<EnrollScreen api={api} required onDone={() => undefined} onSignedOut={() => undefined} />);
+    expect(screen.getByTestId("twofa-start")).toBeDisabled();
+    fireEvent.change(screen.getByTestId("twofa-setup-code"), { target: { value: "ab cd 1234" } });
+    fireEvent.click(screen.getByTestId("twofa-start"));
+    expect(await screen.findByTestId("qr-code")).toBeInTheDocument();
+    expect(api.twoFactorEnroll).toHaveBeenCalledWith("abcd1234");
+  });
+  it("says each refusal in words: wrong code, too many tries", async () => {
+    const enroll = vi.fn()
+      .mockRejectedValueOnce(new ApiError(403, "setup_code_required"))
+      .mockRejectedValueOnce(new ApiError(429, "too_many_attempts"));
+    render(<EnrollScreen api={{ publicAddress: true, twoFactorEnroll: enroll } as unknown as Api} required onDone={() => undefined} onSignedOut={() => undefined} />);
+    fireEvent.change(screen.getByTestId("twofa-setup-code"), { target: { value: "WRONG123" } });
+    fireEvent.click(screen.getByTestId("twofa-start"));
+    expect(await screen.findByTestId("twofa-error")).toHaveTextContent("works once and only for 10 minutes");
+    fireEvent.change(screen.getByTestId("twofa-setup-code"), { target: { value: "WRONG124" } });
+    fireEvent.click(screen.getByTestId("twofa-start"));
+    await waitFor(() => expect(screen.getByTestId("twofa-error")).toHaveTextContent("Try again in 10 minutes"));
+  });
+  it("on this computer there is no setup code field", () => {
+    render(<EnrollScreen api={{ publicAddress: false } as unknown as Api} required onDone={() => undefined} onSignedOut={() => undefined} />);
+    expect(screen.queryByTestId("twofa-setup-code")).toBeNull();
+    expect(screen.getByTestId("twofa-start")).toBeEnabled();
+  });
+});
+
 describe("EnrollScreen", () => {
   it("starts, shows the QR and the key, confirms, then shows the recovery codes once and needs 'saved' to continue", async () => {
     const api = {
