@@ -59,10 +59,10 @@ describe("Invites (D78)", () => {
     fireEvent.click(screen.getByTestId("invite-revoke-confirm"));
     await waitFor(() => expect(deleteInvite).toHaveBeenCalledWith("aa11aa11aa11aa11"));
   });
-  it("a server without invites shows nothing", async () => {
-    const invites = vi.fn(async () => { throw apiErr(404, "not_found"); });
+  it.each([403, 404, 501])("a refused or missing route (%i) is shown as an error, never hidden", async (status) => {
+    const invites = vi.fn(async () => { throw apiErr(status, "x"); });
     mount({ invites });
-    await waitFor(() => expect(invites).toHaveBeenCalled());
-    expect(screen.queryByTestId("invites")).toBeNull();
+    expect(await screen.findByTestId("invite-error")).toHaveTextContent("Invites aren't available here");
+    expect(screen.getByTestId("invites")).toBeInTheDocument();
   });
 });

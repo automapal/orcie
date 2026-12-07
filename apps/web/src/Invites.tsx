@@ -7,8 +7,10 @@ import type { Invite } from "./contract";
 import { GrantsPicker, useGrants } from "./GrantsPicker";
 import { until } from "./relativeTime";
 
-export function inviteErrorText(e: unknown): string {
+export function inviteErrorText(e: unknown, when: "load" | "act" = "act"): string {
   if (e instanceof ApiError) {
+    // Never a silent hide: the owner is told when this address or server can't do invites.
+    if (when === "load" && (e.status === 403 || e.status === 404 || e.status === 501)) return "Invites aren't available here. This Orcie's server may need an update.";
     if (e.code === "invite_exists") return "There's already an open invite for that email.";
     if (e.code === "bad_email") return "That email address isn't one we can invite.";
     if (e.code === "bad_grants") return "Those choices weren't accepted. Check them and try again.";
@@ -28,7 +30,6 @@ export function Invites({ api, rooms, agents, onSignedOut }: {
   onSignedOut: () => void;
 }) {
   const [invites, setInvites] = useState<readonly Invite[] | undefined>(undefined);
-  const [available, setAvailable] = useState(true);
   const [error, setError] = useState<string | undefined>(undefined);
   const [email, setEmail] = useState("");
   const [creating, setCreating] = useState(false);
@@ -40,8 +41,7 @@ export function Invites({ api, rooms, agents, onSignedOut }: {
     try { setInvites(await api.invites()); }
     catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return; }
-      if (e instanceof ApiError && (e.status === 404 || e.status === 501)) setAvailable(false); // an older server has no invites
-      else setError(inviteErrorText(e));
+      setError(inviteErrorText(e, "load"));
     }
   }, [api, onSignedOut]);
   useEffect(() => { void load(); }, [load]);
@@ -59,7 +59,6 @@ export function Invites({ api, rooms, agents, onSignedOut }: {
     if (await run(() => api.createInvite({ email: addr, ...grants.body() }))) { setEmail(""); setCreating(false); }
   }
 
-  if (!available) return null;
   return (
     <section className="invites" data-testid="invites" aria-label="Invites">
       <h2>Invites</h2>
