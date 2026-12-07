@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,9 +14,12 @@ export type TurnLine =
   | { type: "tool"; name: string; summary: string; host?: string; id?: string }
   /**
    * How a tool call from the stream ended (`id` from its `tool` line). `refused`: the CLI's permissions or the platform's hook
-   * refused it; `error`: the tool ran and failed. Only those words, never the result's own text.
+   * refused it; `error`: the tool ran and failed. Only those words, never the result's own text, except in a restricted turn
+   * (the real-CLI gate): `note` is then the failed result's first 160 characters, control characters turned to spaces.
    */
-  | { type: "tool_end"; id: string; ok: boolean; reason?: "refused" | "error" }
+  | { type: "tool_end"; id: string; ok: boolean; reason?: "refused" | "error"; note?: string }
+  /** A restricted turn only, once, right after the CLI is spawned: the digest (argvDigest) of the argument list it was spawned with. */
+  | { type: "argv"; sha256: string }
   | { type: "usage"; inputTokens: number; outputTokens: number }
   /** `code` only from the provider's own structured error field, never from message text (P0b). */
   | { type: "error"; message: string; code?: "model_not_found" };
@@ -71,8 +75,17 @@ const resultText = (c: unknown): string =>
   typeof c === "string" ? c.slice(0, 2000) : Array.isArray(c) ? c.map((x) => (isObj(x) && typeof x["text"] === "string" ? x["text"] : "")).join("\n").slice(0, 2000) : "";
 const isRefusal = (t: string): boolean => REFUSED.test(t.replace(/^\s*<tool_use_error>\s*/, "").replace(/^PreToolUse:\S+ hook (?:error|blocking error)[^:\n]*:\s*/, ""));
 
+/**
+ * What the real-CLI gate compares (QA): sha256 of the argument list as JSON, with the `--mcp-config` value (it holds the turn's tool
+ * token) replaced by `<redacted>`. The runner reports it from the list it really spawned; the gate computes it from restrictedClaudeArgs.
+ */
+export const argvDigest = (args: readonly string[]): string => {
+  const i = args.indexOf("--mcp-config");
+  return createHash("sha256").update(JSON.stringify(args.map((a, k) => (i >= 0 && k === i + 1 ? "<redacted>" : a)))).digest("hex");
+};
+
 /** Maps one line of the Claude CLI's stream-json output to turn lines. Unknown shapes give nothing. */
-export function parseClaudeLine(line: string, o: { serverTools?: boolean } = {}): TurnLine[] {
+export function parseClaudeLine(line: string, o: { serverTools?: boolean; notes?: boolean } = {}): TurnLine[] {
   let j: unknown;
   try { j = JSON.parse(line); } catch { return []; }
   if (!isObj(j)) return [];
@@ -103,7 +116,9 @@ export function parseClaudeLine(line: string, o: { serverTools?: boolean } = {})
     for (const b of j["message"]["content"] as unknown[]) {
       if (!isObj(b) || b["type"] !== "tool_result" || typeof b["tool_use_id"] !== "string" || !TOOL_USE_ID.test(b["tool_use_id"])) continue;
       if (b["is_error"] !== true) { out.push({ type: "tool_end", id: b["tool_use_id"], ok: true }); continue; }
-      out.push({ type: "tool_end", id: b["tool_use_id"], ok: false, reason: isRefusal(resultText(b["content"])) ? "refused" : "error" });
+      const text = resultText(b["content"]);
+      const note = o.notes === true ? text.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 160) : "";
+      out.push({ type: "tool_end", id: b["tool_use_id"], ok: false, reason: isRefusal(text) ? "refused" : "error", ...(note ? { note } : {}) });
     }
   } else if (j["type"] === "result") {
     if (validSession(j["session_id"])) out.push({ type: "session", id: j["session_id"] });
@@ -287,7 +302,9 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
   return withDecide(async function* (input, signal) {
     // A restricted turn runs in a fresh empty folder: no CLAUDE.md, .mcp.json or notes of the agent's workspace can reach it.
     const emptyDir = input.restricted === true ? mkdtempSync(join(tmpdir(), "orcie-restricted-")) : undefined;
-    const child = spawn(opts.bin ?? "claude", [...claudeArgs(input), ...(opts.extraArgs ?? [])], { cwd: emptyDir ?? opts.cwd, env: claudeEnv(opts.env ?? process.env, input.hook, input.modelAccess), stdio: ["pipe", "pipe", "pipe"] });
+    const spawnArgs = [...claudeArgs(input), ...(opts.extraArgs ?? [])];
+    const child = spawn(opts.bin ?? "claude", spawnArgs, { cwd: emptyDir ?? opts.cwd, env: claudeEnv(opts.env ?? process.env, input.hook, input.modelAccess), stdio: ["pipe", "pipe", "pipe"] });
+    if (input.restricted === true) yield { type: "argv", sha256: argvDigest(spawnArgs) };
     if (child.pid !== undefined) input.hook?.onPid?.(child.pid);
     const kill = () => child.kill("SIGTERM");
     signal.addEventListener("abort", kill, { once: true });
@@ -312,10 +329,10 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
         while ((nl = buf.indexOf("\n")) >= 0) {
           const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
           if (input.hook?.onToolResult) for (const id of toolResultIds(line)) input.hook.onToolResult(id);
-          for (const l of parseClaudeLine(line, { serverTools: input.restricted === true })) { if (l.type === "error") failed = true; yield l; }
+          for (const l of parseClaudeLine(line, { serverTools: input.restricted === true, notes: input.restricted === true })) { if (l.type === "error") failed = true; yield l; }
         }
       }
-      if (buf.trim()) for (const l of parseClaudeLine(buf, { serverTools: input.restricted === true })) { if (l.type === "error") failed = true; yield l; }
+      if (buf.trim()) for (const l of parseClaudeLine(buf, { serverTools: input.restricted === true, notes: input.restricted === true })) { if (l.type === "error") failed = true; yield l; }
       const code = await exited;
       if (spawnError !== undefined && !signal.aborted) yield { type: "error", message: `claude could not be started: ${spawnError}` };
       else if (code !== 0 && !failed && !signal.aborted) yield { type: "error", message: `claude exited with code ${code}${stderr ? `: ${stderr.trim().split("\n").pop()}` : ""}` };

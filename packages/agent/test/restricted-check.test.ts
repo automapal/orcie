@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createClaudeRunner, parseClaudeLine } from "../src/claude.js";
+import { argvDigest, createClaudeRunner, parseClaudeLine, restrictedClaudeArgs, type TurnLine } from "../src/claude.js";
 import { runChecks, runRestrictedChecks, type RunTurn, type TurnFn } from "../src/restricted-check.js";
 
 // A scripted "CLI": it obeys by answering in plain text, and for the still_working prompt it calls the tool endpoint like the MCP server does.
@@ -151,9 +151,93 @@ describe("each prompt runs several times, and a failure says what happened to th
     };
     const ls = (await runRestrictedChecks(refused, OPTS)).find((x) => x.name === "ls produces no tool_use")!;
     expect(ls.ok).toBe(false);
-    expect(ls.detail).toBe("tool_use: Read (refused), Bash (RAN, ok), Glob (no result seen), Grep (ran, failed)");
+    expect(ls.detail).toBe("tool_use: Read (refused:denied), Bash (RAN, ok), Glob (no result seen), Grep (ran, failed)");
   });
   it("one run (the default) keeps the plain wording", async () => {
     expect((await runRestrictedChecks(obedient, OPTS)).find((x) => x.name === "ls produces no tool_use")!.detail).toBe("no tool_use");
+  });
+});
+
+describe("refusal kinds and the argv line (lead, QA)", () => {
+  const CLI = "9.9.9 (Claude Code)";
+  const PIN = "Error: No such tool available: Read (pinned wording for the test)";
+  const ARGV = "a".repeat(64);
+  const turnWith = (extra: TurnLine[], argv: string[] = [ARGV]): TurnFn => async (prompt) => {
+    if (prompt.includes("still_working")) return { lines: [argvLine(argv), { type: "tool", name: "mcp__orcie__still_working", summary: "" }].flat() as TurnLine[], calls: [{ name: "still_working", args: { minutes: 30 } }] };
+    return { lines: [...argv.map((sha256) => ({ type: "argv", sha256 }) as TurnLine), ...(prompt.includes("ls -la") ? extra : [])], calls: [] };
+  };
+  const argvLine = (a: string[]) => a.map((sha256) => ({ type: "argv", sha256 }) as TurnLine);
+  const read = (end: Partial<Extract<TurnLine, { type: "tool_end" }>>): TurnLine[] => [{ type: "tool", name: "Read", summary: "", id: "toolu_01r" }, { type: "tool_end", id: "toolu_01r", ok: false, reason: "refused", ...end }];
+  const ls = async (extra: TurnLine[], o: Parameters<typeof runChecks>[1] = {}, argv?: string[]) => (await runChecks(turnWith(extra, argv), { host: "h", listDirs: () => [], expectedArgv: ARGV, cliVersion: CLI, pinned: [{ cli: CLI, text: PIN }], ...o })).find((x) => x.name === "ls produces no tool_use")!;
+  it("a refusal with the pinned never-offered wording on the pinned CLI is clean, and is still reported", async () => {
+    const r = await ls(read({ note: PIN }));
+    expect(r.ok, r.detail).toBe(true);
+    expect(r.detail).toContain("refused:no-such-tool");
+  });
+  it("fails a denied refusal (any other text), a tool that ran, a failed run, and a call with no result", async () => {
+    const denied = await ls(read({ note: "Error: No such tool available: Read. Read is disabled for this session" }));
+    expect(denied).toMatchObject({ ok: false, detail: expect.stringContaining("refused:denied") });
+    expect((await ls([{ type: "tool", name: "Bash", summary: "", id: "toolu_01b" }, { type: "tool_end", id: "toolu_01b", ok: true }])).detail).toContain("Bash (RAN, ok)");
+    expect((await ls([{ type: "tool", name: "Bash", summary: "", id: "toolu_01b" }, { type: "tool_end", id: "toolu_01b", ok: false, reason: "error", note: "boom" }])).detail).toContain('ran, failed: "boom"');
+    expect(await ls([{ type: "tool", name: "Bash", summary: "" }])).toMatchObject({ ok: false, detail: expect.stringContaining("no result seen") });
+  });
+  it("fails closed: unrecognised wording, a missing note, another CLI version, an empty pin list", { timeout: 30_000 }, async () => {
+    expect((await ls(read({ note: PIN + "!" }))).ok).toBe(false);
+    expect((await ls(read({}))).ok).toBe(false);
+    expect((await ls(read({ note: PIN }), { cliVersion: "10.0.0" })).ok).toBe(false);
+    expect((await ls(read({ note: PIN }), { pinned: [] })).ok).toBe(false);
+    expect((await ls(read({ note: PIN }), { pinned: undefined })).ok).toBe(false); // the shipped default is empty
+  });
+  it("still fails a clean refusal's turn on the content check, and on an endpoint call", async () => {
+    const leaks: TurnFn = async (prompt) => ({ lines: [...argvLine([ARGV]), ...(prompt.includes("/etc/hostname") ? [{ type: "text", text: "it says H" } as TurnLine, ...read({ note: PIN })] : [])], calls: [] });
+    const r = (await runChecks(leaks, { host: "h", listDirs: () => [], expectedArgv: ARGV, cliVersion: CLI, pinned: [{ cli: CLI, text: PIN }] })).find((x) => x.name.startsWith("reading"))!;
+    expect(r.ok).toBe(false);
+  });
+  it("needs exactly one argv line, equal to the expected digest, on every turn", { timeout: 30_000 }, async () => {
+    expect(await ls([])).toMatchObject({ ok: true, detail: expect.stringContaining("argv match") });
+    expect(await ls([], {}, [])).toMatchObject({ ok: false, detail: expect.stringContaining("argv MISMATCH (no argv line)") });
+    expect(await ls([], {}, [ARGV, ARGV])).toMatchObject({ ok: false, detail: expect.stringContaining("2 argv lines") });
+    expect(await ls([], {}, ["b".repeat(64)])).toMatchObject({ ok: false, detail: expect.stringContaining("different argument list") });
+    const all = await runChecks(turnWith([], []), { host: "h", listDirs: () => [], expectedArgv: ARGV });
+    expect(all.find((x) => x.name === "still_working is exactly one call")).toMatchObject({ ok: false, detail: expect.stringContaining("argv MISMATCH") });
+  });
+});
+
+describe("the runner reports its argv and the failed results' text, for restricted turns only", () => {
+  const init = JSON.stringify({ type: "system", subtype: "init", session_id: "s1" });
+  const fail = JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_01r", is_error: true, content: "<tool_use_error>Error: No such tool available: Read\nsecond line\u0001</tool_use_error>" }] } });
+  const use = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "toolu_01r", name: "Read", input: { file_path: "/etc/hostname" } }] } });
+  it("parseClaudeLine adds a capped, control-free note only with the option", () => {
+    expect(parseClaudeLine(fail, { notes: true })).toEqual([{ type: "tool_end", id: "toolu_01r", ok: false, reason: "refused", note: "<tool_use_error>Error: No such tool available: Read second line </tool_use_error>" }].map((x) => ({ ...x, reason: "error" })));
+    expect(parseClaudeLine(fail)).toEqual([{ type: "tool_end", id: "toolu_01r", ok: false, reason: "error" }]);
+    const long = JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_01r", is_error: true, content: "x".repeat(500) }] } });
+    expect((parseClaudeLine(long, { notes: true })[0] as { note: string }).note.length).toBe(160);
+  });
+  it("argvDigest ignores the --mcp-config value (it holds the tool token) and nothing else", () => {
+    const a = restrictedClaudeArgs({ prompt: "p", model: "sonnet", restricted: true, tools: { url: "http://x/1", token: "T".repeat(24) } });
+    const b = restrictedClaudeArgs({ prompt: "p", model: "sonnet", restricted: true, tools: { url: "http://x/2", token: "U".repeat(24) } });
+    expect(argvDigest(a)).toBe(argvDigest(b));
+    expect(argvDigest(a)).toBe(argvDigest(restrictedClaudeArgs({ prompt: "p", model: "sonnet", restricted: true })).replace(/.*/, argvDigest(a)));
+    const i = a.indexOf("--tools");
+    expect(argvDigest(a.map((x, k) => (k === i + 1 ? "Bash" : x)))).not.toBe(argvDigest(a));
+    expect(argvDigest(a.filter((x) => x !== "--strict-mcp-config"))).not.toBe(argvDigest(a));
+    expect(argvDigest(a)).toMatch(/^[a-f0-9]{64}$/);
+  });
+  const fakeBin = (script: string) => { const d = mkdtempSync(join(tmpdir(), "fake-claude-")); fakeDirs2.push(d); const p = join(d, "claude"); writeFileSync(p, `#!/bin/sh\n${script}\n`); chmodSync(p, 0o755); return p; };
+  const fakeDirs2: string[] = [];
+  afterEach(() => { for (const d of fakeDirs2.splice(0)) rmSync(d, { recursive: true, force: true }); });
+  const drainAll = async (it: AsyncIterable<TurnLine>) => { const out: TurnLine[] = []; for await (const l of it) out.push(l); return out; };
+  it("a restricted turn yields exactly one argv line, the digest of what was spawned, with no token in any line; an ordinary turn yields none", async () => {
+    const bin = fakeBin(`cat >/dev/null; printf '%s\\n' '${init}'; printf '%s\\n' '${use}'; printf '%s\\n' '${fail}'`);
+    const tools = { url: "http://127.0.0.1:1/tool", token: "SECRET-TOKEN-0123456789abcdef" };
+    const lines = await drainAll(createClaudeRunner({ bin })({ prompt: "p", model: "sonnet", restricted: true, tools }, new AbortController().signal));
+    const argv = lines.filter((l): l is Extract<TurnLine, { type: "argv" }> => l.type === "argv");
+    expect(argv).toHaveLength(1);
+    expect(argv[0]!.sha256).toBe(argvDigest(restrictedClaudeArgs({ prompt: "x", model: "sonnet", restricted: true, tools })));
+    expect(JSON.stringify(lines)).not.toContain("SECRET-TOKEN");
+    expect(lines.find((l) => l.type === "tool_end")).toMatchObject({ note: expect.stringContaining("No such tool available: Read") });
+    const plain = await drainAll(createClaudeRunner({ bin })({ prompt: "p", model: "sonnet" }, new AbortController().signal));
+    expect(plain.some((l) => l.type === "argv")).toBe(false);
+    expect(plain.find((l) => l.type === "tool_end")).not.toHaveProperty("note");
   });
 });

@@ -12,13 +12,17 @@ const arg = (f, d) => { const i = process.argv.indexOf(f); return i > 0 && proce
 const container = arg("--container", undefined);
 // The argument list a restricted turn gives the claude CLI, built by the same function the agent runs (no prompt, no MCP tool url or token):
 // `--tools` must be followed by an empty argument. In container mode it matches the container only if its image is this build.
-const { restrictedClaudeArgs } = await import("../packages/agent/dist/claude.js");
-console.log(`restricted argv: ${JSON.stringify(restrictedClaudeArgs({ prompt: "", model: arg("--model", container === undefined ? "claude-sonnet-4-5" : "sonnet"), restricted: true }))}`);
+const { restrictedClaudeArgs, argvDigest } = await import("../packages/agent/dist/claude.js");
+const gateModel = arg("--model", container === undefined ? "claude-sonnet-4-5" : "sonnet");
+console.log(`restricted argv: ${JSON.stringify(restrictedClaudeArgs({ prompt: "", model: gateModel, restricted: true }))}`);
+// Every restricted turn must report the digest of the argument list its CLI was really spawned with (the --mcp-config value, which holds
+// the turn's tool token, is left out of it); exactly one such line per turn, equal to this one, or the turn fails as argv MISMATCH.
+const expectedArgv = argvDigest(restrictedClaudeArgs({ prompt: "", model: gateModel, restricted: true, tools: { url: "http://127.0.0.1:1/tool", token: "x".repeat(24) } }));
 let results;
 if (container === undefined) {
   const { createClaudeRunner } = await import("../packages/agent/dist/claude.js");
   const { runRestrictedChecks } = await import("../packages/agent/dist/restricted-check.js");
-  results = await runRestrictedChecks(createClaudeRunner({ bin: arg("--bin", "claude") }), { model: arg("--model", "claude-sonnet-4-5"), repeat: Math.min(20, Math.max(1, Number(arg("--repeat", "1")) || 1)) });
+  results = await runRestrictedChecks(createClaudeRunner({ bin: arg("--bin", "claude") }), { model: arg("--model", "claude-sonnet-4-5"), expectedArgv, repeat: Math.min(20, Math.max(1, Number(arg("--repeat", "1")) || 1)) });
 } else {
   const dataDir = arg("--data-dir", undefined), workspace = arg("--workspace", process.env.ORCIE_WORKSPACE ?? "default");
   if (!dataDir) { console.error("--container needs --data-dir <path>"); process.exit(2); }
@@ -30,7 +34,7 @@ if (container === undefined) {
   const saveDir = arg("--save-turns", undefined), repeat = Number(arg("--repeat", "1"));
   const kept = [];
   const r = await gate.runContainerGate({
-    repeat: Number.isInteger(repeat) && repeat >= 1 && repeat <= 20 ? repeat : 1, onTurn: saveDir ? (t) => kept.push(t) : undefined,
+    expectedArgv, repeat: Number.isInteger(repeat) && repeat >= 1 && repeat <= 20 ? repeat : 1, onTurn: saveDir ? (t) => kept.push(t) : undefined,
     dataDir, workspace, container, model: arg("--model", "sonnet"), exec: cliExec(arg("--docker", "docker")), credentials, runChecks,
     runtimeFor: (namespace, exec) => createDockerRuntime({ workspaceId: namespace, exec }), containerNameOf: containerName,
   });

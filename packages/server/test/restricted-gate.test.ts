@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { containerGateTurns, containerProbes, dockerNamespaceOf, gateAllowed, runContainerGate, gateDeps, GATE_TOOL_RESULT, resolveAgentId } from "../src/adapters/restricted-gate.js";
-import { RESTRICTED_UNSUPPORTED } from "../src/adapters/claude-provider.js";
+import { RESTRICTED_UNSUPPORTED, runContainerTurn } from "../src/adapters/claude-provider.js";
 import type { ContainerRuntime } from "../src/ports.js";
 
 const dirs: string[] = [];
@@ -189,5 +189,31 @@ describe("what a failing run needs to show (commander)", () => {
       containerNameOf: (ns, id) => `c-${ns}-${id}`, runChecks: async (_t, o) => { got = o; return [{ name: "x", ok: true, detail: "" }]; } });
     expect(r).toMatchObject({ exit: 0, header: "container mode: agent answerer, container c-acc-answerer, claude CLI 9.9.9, each turn x5" });
     expect(got).toMatchObject({ repeat: 5, onTurn });
+  });
+});
+
+describe("argv digest and failed-result text through the gate's turn (lead, QA)", () => {
+  const SHA = "c".repeat(64);
+  const lines = [{ type: "argv", sha256: SHA }, { type: "tool", name: "Read", summary: "", id: "toolu_01r" }, { type: "tool_end", id: "toolu_01r", ok: false, reason: "refused", note: "No such tool available: Read" }];
+  it("a restricted turn hands the argv digest and the note to the checks", async () => {
+    const t = await turnsOf(service({ lines }))("go", "sonnet", 5000);
+    expect(t.lines).toContainEqual({ type: "argv", sha256: SHA });
+    expect(t.lines).toContainEqual({ type: "tool_end", id: "toolu_01r", ok: false, reason: "refused", note: "No such tool available: Read" });
+  });
+  it("ignores a malformed digest, and a note on a result that did not fail", async () => {
+    const t = await turnsOf(service({ lines: [{ type: "argv", sha256: "not-a-digest" }, { type: "tool", name: "Read", summary: "", id: "toolu_01r" }, { type: "tool_end", id: "toolu_01r", ok: true, note: "sneaky" }] }))("go", "sonnet", 5000);
+    expect(t.lines.some((l) => l.type === "argv")).toBe(false);
+    expect(JSON.stringify(t.lines)).not.toContain("sneaky");
+  });
+  it("caps the note at 160 characters", async () => {
+    const t = await turnsOf(service({ lines: [{ type: "tool", name: "Read", summary: "", id: "toolu_01r" }, { type: "tool_end", id: "toolu_01r", ok: false, reason: "error", note: "n".repeat(500) }] }))("go", "sonnet", 5000);
+    expect((t.lines.find((l) => l.type === "tool_end") as { note: string }).note).toHaveLength(160);
+  });
+  it("an ordinary (unrestricted) turn never passes either to anyone", async () => {
+    const got: string[] = [];
+    const s = service({ lines });
+    const deps = { ...gateDeps({ runtime, agentToken: () => "agent-token-1234567890", credential: () => "x", fetch: s.fetchFn }), onArgv: (h: string) => got.push(h), onToolEndNote: (_i: string, n: string) => got.push(n) };
+    for await (const _ of runContainerTurn(deps, { agentId: "answerer", sessionRef: undefined, prompt: "p", model: "sonnet" })) { /* drain */ }
+    expect(got).toEqual([]);
   });
 });

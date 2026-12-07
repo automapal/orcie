@@ -102,6 +102,9 @@ export interface ContainerTurnDeps {
   modelAudit?(agentId: string, detail: string): void;
   /** D61: how long the /turn stream may go without a byte (tests shorten it). */
   idleMs?: number;
+  /** The real-CLI gate only, restricted turns only: the failed tool result's capped text, and the digest of the argv the CLI was spawned with. */
+  onToolEndNote?(id: string, note: string): void;
+  onArgv?(sha256: string): void;
 }
 
 /**
@@ -221,8 +224,10 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
         }
         else if (l.type === "tool_end" && typeof l["id"] === "string" && TOOL_USE_ID.test(l["id"]) && typeof l["ok"] === "boolean") {
           const reason = l["reason"] === "refused" || l["reason"] === "error" ? l["reason"] : undefined;
+          if (input.restricted === true && !l["ok"] && typeof l["note"] === "string") t.onToolEndNote?.(l["id"], l["note"].slice(0, 160));
           yield { type: "tool_end", id: l["id"], ok: l["ok"], ...(!l["ok"] && reason ? { reason } : {}) };
         }
+        else if (l.type === "argv" && input.restricted === true && typeof l["sha256"] === "string" && /^[a-f0-9]{64}$/.test(l["sha256"])) t.onArgv?.(l["sha256"]);
         else if (l.type === "usage") yield { type: "usage", inputTokens: Number(l["inputTokens"]) || 0, outputTokens: Number(l["outputTokens"]) || 0 };
         else if (l.type === "model_request" && typeof l["id"] === "string" && typeof l["path"] === "string" && typeof l["method"] === "string") runModel(l);
         else if (l.type === "model_cancel" && typeof l["id"] === "string") modelCalls.get(l["id"])?.abort();
