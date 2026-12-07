@@ -111,7 +111,7 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         const id = a["conversationId"];
         // D87: where someone besides the owner can read this conversation, the agent reads only this conversation, so the owner's DM text
         // cannot be pulled into a room others see. Same answer as for a conversation that isn't the agent's.
-        if (ctx.sharedRoom === true && id !== ctx.conversationId) throw new Error("not a conversation you are part of");
+        if (ctx.sharedRoom?.() === true && id !== ctx.conversationId) throw new Error("not a conversation you are part of");
         const msgs = isValidId(id) ? memory.readRoom(ctx.agentId, id, count(a["limit"], 20, 50)) : undefined;
         if (!msgs) throw new Error("not a conversation you are part of"); // same answer for unknown and for not yours
         return msgs.length ? `${QUOTED_DATA_HEADER}\n${msgs.map(line).join("\n")}` : "no messages";

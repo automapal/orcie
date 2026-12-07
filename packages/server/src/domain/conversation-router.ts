@@ -339,10 +339,17 @@ export function createRouter(d: RouterDeps): Router {
       let usedTools = false;
       let refusedRestricted = false;
       const ownerOnly = kind === "owner-dm" && !tainted && unseen.length > 0 && unseen.every((m) => m.senderRole === "owner" && !m.tainted);
-      const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly, turnKey, sharedRoom: sharedWithOthers };
+      const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly, turnKey, sharedRoom: () => sharedNow() };
       /** D37 rule 1: the server's decision for one call; a refusal is audited with the tool name only, never the input. */
+      // D87: read fresh on every call, so a member added mid-turn is counted from their first call on.
+      const sharedNow = () => (d.roster?.(conversationId) ?? []).some((e) => e.role !== "owner");
       const decide = (tool: string, input: unknown) => {
         if (!allowed(tool)) return { allow: false, reason: "not available in this conversation" };
+        // D87: in a room others can read, read_room reads only this room; the refusal is audited (tool name and reason only).
+        if (tool === "read_room" && sharedNow() && (input as { conversationId?: unknown } | null)?.conversationId !== conversationId) {
+          d.audit.record({ kind: "tool.refused", agentId, conversationId, detail: "read_room: scope" }, d.clock.now());
+          return { allow: false, reason: "scope" };
+        }
         const r = d.egress?.decide(agentId, tool, input) ?? { allow: true };
         if (!r.allow) d.audit.record({ kind: "vault.egress_refused", agentId, conversationId, detail: toolLabel(tool) }, d.clock.now());
         return r;

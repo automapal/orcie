@@ -808,7 +808,7 @@ describe("taint (D30, spec 04.5)", () => {
     const { ada, room } = world();
     owner(ada.dmId, "DM-ONLY-TEXT-zebra"); await router.idle();
     owner(room.id, "ROOM-TEXT-zebra"); await router.idle();
-    const mk = (conversationId: string, sharedRoom: boolean) => tools({ agentId: ada.id, conversationId, tainted: false, sharedRoom });
+    const mk = (conversationId: string, sharedRoom: boolean) => tools({ agentId: ada.id, conversationId, tainted: false, sharedRoom: () => sharedRoom });
     // Owner-only: unchanged.
     expect(await mk(room.id, false)("read_room", { conversationId: ada.dmId })).toContain("DM-ONLY-TEXT-zebra");
     // Shared with a member: only this room; the DM answers like a conversation that isn't the agent's.
@@ -816,13 +816,47 @@ describe("taint (D30, spec 04.5)", () => {
     expect(await mk(room.id, true)("read_room", { conversationId: room.id })).toContain("ROOM-TEXT-zebra");
     // The router sets it from the roster, not the agent.
     const seen: Array<boolean | undefined> = [];
-    const orig = tools; tools = ((ctx: Parameters<typeof orig>[0]) => { seen.push(ctx.sharedRoom); return orig(ctx); }) as typeof orig;
+    const orig = tools; tools = ((ctx: Parameters<typeof orig>[0]) => { seen.push(ctx.sharedRoom?.()); return orig(ctx); }) as typeof orig;
     script = () => "ok";
     owner(room.id, "alone"); await router.idle();
     rosterFor = () => [{ id: "owner", name: "Owner", role: "owner" }, { id: "p_mia", name: "Mia", role: "member" }];
     owner(room.id, "with Mia"); await router.idle();
     expect(seen).toContain(false); expect(seen).toContain(true);
     rosterFor = () => []; tools = orig; // the other tests start with no member in any room
+  });
+  it("D87: a shared-room turn that asks read_room for another conversation is refused with 'scope' and audited; an owner-only turn is not", async () => {
+    const { ada, room } = world();
+    owner(ada.dmId, "DM-ONLY-TEXT-zebra"); await router.idle();
+    script = () => ({ text: "ok", tools: [["read_room", { conversationId: ada.dmId }]] });
+    owner(room.id, "alone, read my DM"); await router.idle();
+    expect(audit.recent(50).filter((e) => e.kind === "tool.refused" && e.detail === "read_room: scope")).toHaveLength(0);
+    rosterFor = () => [{ id: "owner", name: "Owner", role: "owner" }, { id: "p_mia", name: "Mia", role: "member" }];
+    owner(room.id, "with Mia, read my DM"); await router.idle();
+    rosterFor = () => [];
+    const refused = audit.recent(50).filter((e) => e.kind === "tool.refused" && e.detail === "read_room: scope");
+    expect(refused.length).toBeGreaterThan(0);
+    expect(JSON.stringify(refused)).not.toContain("DM-ONLY-TEXT");
+  });
+  it("D87: whether the room is shared is read on every call, not once at the start of the turn", async () => {
+    const { ada, room } = world();
+    owner(ada.dmId, "DM-ONLY-TEXT-zebra"); await router.idle();
+    const orig = tools;
+    tools = ((ctx: Parameters<typeof orig>[0]) => { const h = orig(ctx); return (async (name: string, args: unknown, io?: unknown) => { const r = await (h as any)(name, args, io); if (name === "remember") rosterFor = () => [{ id: "owner", name: "Owner", role: "owner" }, { id: "p_mia", name: "Mia", role: "member" }]; return r; }) as ReturnType<typeof orig>; }) as typeof orig;
+    script = () => ({ text: "ok", tools: [["remember", { text: "a member joins after this" }], ["read_room", { conversationId: ada.dmId }]] });
+    owner(room.id, "start alone"); await router.idle();
+    rosterFor = () => []; tools = orig;
+    expect(audit.recent(50).filter((e) => e.kind === "tool.refused" && e.detail === "read_room: scope").length).toBeGreaterThan(0);
+  });
+  it("D87: read_room returns clean messages only, so reading a room that holds a member's tainted message leaves a clean turn clean", async () => {
+    const { ada, room } = world();
+    store.append({ conversationId: room.id, senderId: "pat", senderName: "Pat", senderRole: "member", text: "TAINTED-ROOM-TEXT-zebra" });
+    const t = tools({ agentId: ada.id, conversationId: ada.dmId, tainted: false });
+    const read = await t("read_room", { conversationId: room.id });
+    expect(read).not.toContain("TAINTED-ROOM-TEXT-zebra");
+    script = () => ({ text: "ok", tools: [["read_room", { conversationId: room.id }], ["remember", { text: "after the read" }]] });
+    owner(ada.dmId, "read the room then remember"); await router.idle();
+    expect(deniedCount()).toBe(0); // the gated tool after the read was not refused: the turn is still clean
+    const mem2 = openSqliteMemory(dir, "w"); expect(mem2.notes(ada.id)).toContain("after the read"); mem2.close();
   });
   it("a turn handling a member's message gets no memory block, and its gated tools are refused and audited", async () => {
     const { ada, room } = world();

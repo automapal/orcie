@@ -240,7 +240,7 @@ export interface ToolContext {
    */
   ownerOnly?: boolean;
   /** D87: the conversation can be read by someone other than the owner (a room with members). read_room then reads only this conversation. */
-  sharedRoom?: boolean;
+  sharedRoom?: () => boolean;
   /** The running turn's own key (set by the router): a vault get holds its secret against this turn (D37). */
   turnKey?: string;
   /** D63: taints the rest of the turn (set by the router), as a web call does: fetch_file of a file the owner didn't upload. */
