@@ -29,3 +29,61 @@ CI with the fake provider does not replace it. A failed step blocks the release.
 | 17 | Member (if members are on): approve a test member, grant one room | They see only that room; their message gets an answer; the owner's DM stays invisible to them. |
 
 Add a step whenever the owner reports something CI missed: the report is the step.
+
+## Invitee posts in a room and an agent answers
+Run on a fresh Orcie with the member-send fix. Post `step N pass|fail|skip`
+with a screenshot for any fail. Label who ran each step.
+
+1. Owner invites a test Gmail with "can send" on. Grant two rooms: room A
+   with one agent, and room B with no agent in it.
+2. That Gmail signs in on the public address with Google alone (D83).
+   Pass: lands in the app, not on a waiting page.
+3. Sidebar shows only the granted rooms. No Rooms "+", no "Hire one to get
+   started", no Org chart. Check at 1280 and 390 px.
+4. Invitee posts "hi (PM check)" in room A.
+   Pass: sent, no "Not sent."; the granted agent answers within 2 minutes.
+5. Owner turns "can send" off in People.
+   Pass: the invitee sees "You can read this room. Ask the owner to let you
+   post." and no composer. A send made another way is refused with a stated
+   reason, never a bare "Not sent." Turn "can send" back on before step 6.
+6. Limits: 20 posts a minute and 200 an hour per member. Run: send 21 short
+   posts within a minute in room B, which has no agent, so nothing wakes.
+   Pass: the 21st is refused with "Too many messages".
+   Daily budget (100 turns or 1,000,000 tokens per member per day, each post
+   one turn): skip. Its evidence is `members-budget.test.ts`.
+7. Not granted: an agent or room the invitee wasn't granted isn't listed,
+   and a direct request gets 404. An ungranted agent in a granted room
+   must not answer.
+8. Taint: the UI can't show it. Evidence is the store forcing the flag
+   (`sqlite-store.ts:428`), checked by `members-scenarios.test.ts` and
+   `members-grants.test.ts`, plus the new e2e that a member's post reaches
+   the agent's turn marked tainted (@orcie-backend-dev to name it).
+   Pass = the test names with a passing run. Audit lines don't count.
+
+## Owner narrows and widens a guest's access
+Run on a fresh Orcie with the Edit access fix. Post `step N pass|fail|skip`
+with a screenshot for any fail. Label who ran each step.
+Setup: a guest (invitee or approved member) who is signed in and has the
+app open. Grants: rooms A and B, one agent, "can post" on.
+
+1. People lists the guest with a one-line scope, e.g. "#A, #B · 1 agent ·
+   can post". It matches the real grants.
+2. Owner opens Edit access. The picker is prefilled with the current rooms,
+   agents, "Can post" and Member/Viewer. Check at 1280 and 390 px.
+3. Narrow: owner removes room B and saves. The page says "Saved" and the
+   scope line updates. Pass: with no re-login, room B leaves the guest's
+   sidebar on their next event, and a post there is refused at once (404,
+   the same as a room that doesn't exist).
+4. Revoke is complete for room B: the guest can't open it and search finds
+   nothing from it. (Files: members get 404 on /api/files/:id everywhere
+   today. See the open question on granted-room files.)
+5. Widen: owner adds room B back, plus a second agent, and saves. Pass: the
+   room and agent appear for the guest with no re-login. The new agent
+   answers a "(PM check)" post within 2 minutes.
+6. Role: owner switches "Can post" off, then to Viewer. Pass: the guest's
+   composer becomes "You can read this room. Ask the owner to let you
+   post." Turning it on restores the composer.
+7. An unused invite can be revoked and reissued with new grants. A used
+   invite shows no Edit.
+8. Limits: Edit access isn't offered on the owner's row. A guest calling
+   PUT /api/people/:id/access gets 404.
