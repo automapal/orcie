@@ -6,7 +6,7 @@ import { ProviderTurnError } from "../ports.js";
 import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, FileIO, MemoryStore, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
 import type { AgentContainers } from "./agent-containers.js";
 import { namedWithAt, wakeTargets } from "./addressing.js";
-import { buildMemoryBlock } from "./memory-block.js";
+import { buildHistoryBlock, buildMemoryBlock, HISTORY_MAX_MESSAGES } from "./memory-block.js";
 import { createToolGate, type ToolLimits } from "./tool-gate.js";
 import { BROWSER_NOTE, frameHash, neutralise, profileFrame, restrictedFrame } from "./profile.js";
 import { activitySummary, builtinSummary, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
@@ -324,11 +324,16 @@ export function createRouter(d: RouterDeps): Router {
       // the block (its notes, promises and what happened in owner-only conversations), so the block is left out, tainted or not.
       const sharedWithOthers = (d.roster?.(conversationId) ?? []).some((e) => e.role !== "owner");
       const block = rt !== undefined || tainted || sharedWithOthers ? "" : buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew: prior === undefined, ...(d.reminders ? { promises: d.reminders.promises({ agentId }, d.clock.now()) } : {}) });
+      // D87: a session that is not resumed starts blank, so it is given this conversation's own recent history (never another's).
+      // A tainted message is only a placeholder unless this turn is already tainted (its own new messages carry the taint).
+      const history = rt === undefined && prior === undefined && d.delivery.recentBefore
+        ? buildHistoryBlock(d.delivery.recentBefore(conversationId, unseen[0]!.seq, HISTORY_MAX_MESSAGES), { agentId, showTainted: tainted })
+        : "";
       // The key is a full UUID and the look-back is scoped to this agent and conversation (QA on #63): no other turn's calls.
       const earlier = retry ? (d.activity?.calls(turnKey, agentId, conversationId) ?? []) : [];
       // A turn woken by a reply in a thread answers in that thread: the thread of the last message that isn't a notice.
       const threadSeq = [...unseen].reverse().find((m) => m.senderRole !== "system")?.parentSeq;
-      const prompt = rt !== undefined ? buildTurnPrompt({ note: RESTRICTED_NOTE, memoryBlock: "", messages: unseen }) : buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, ...(threadSeq !== undefined ? { thread: threadSeq } : {}), ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, messages: unseen, roster: rosterBlock(d.roster?.(conversationId) ?? []) });
+      const prompt = rt !== undefined ? buildTurnPrompt({ note: RESTRICTED_NOTE, memoryBlock: "", messages: unseen }) : buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, ...(threadSeq !== undefined ? { thread: threadSeq } : {}), ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, history, messages: unseen, roster: rosterBlock(d.roster?.(conversationId) ?? []) });
       let usedTools = false;
       let refusedRestricted = false;
       const ownerOnly = kind === "owner-dm" && !tainted && unseen.length > 0 && unseen.every((m) => m.senderRole === "owner" && !m.tainted);

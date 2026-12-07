@@ -31,6 +31,16 @@ export interface PeerLinkDeps {
    */
   relay?: { name(): string | undefined; open(name: string, auth: string): Promise<Duplex | undefined> };
 }
+/** What a registered handler gets: the peer pairing the frame came through and the whole frame (untrusted: parse it). */
+export interface PeerFrameContext { readonly peerId: string; readonly frame: Readonly<Record<string, unknown>> }
+export type PeerFrameHandler = (ctx: PeerFrameContext) => void | Promise<void>;
+const FRAME_TYPE = /^[a-z][a-z0-9_-]*(\.[a-z0-9_-]+)+$/;
+/** What is shown of a peer's text in the audit: control characters out, at most `n` characters. */
+const shown = (raw: unknown, n: number) => String(raw).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g, " ").slice(0, n);
+/** Frames of a connection that were refused (unknown type) or made their handler fail: at this many it is closed. */
+const MAX_BAD_FRAMES = 10;
+/** Frames queued behind a slow handler on one connection; past it the connection is closed. */
+const MAX_QUEUED_FRAMES = 64;
 export type PeerResult<T> = { ok: true; value: T } | { ok: false; status: number; code: string; error: string };
 
 const fail = (status: number, code: string, error: string) => ({ ok: false as const, status, code, error });
@@ -98,6 +108,15 @@ export interface PeerLink {
    * resolves once the frames are written (at most 2 s), so the caller can then close the old tunnel.
    */
   announceAddress(address: string): Promise<void>;
+  /**
+   * The frame registry (C3, C4): one handler per frame type, for the application frames of an `active` pairing. A type must be
+   * namespaced (`room.msg`, `agent.share`: lower case, with a dot) so it can never shadow a built-in frame, and a second handler
+   * for a type throws. Frames of a type nobody registered are refused and audited, never passed through; a handler that throws
+   * (or rejects) costs the peer a bare `rejected` frame, and the cause goes only to the local audit.
+   */
+  register(type: string, handler: PeerFrameHandler): void;
+  /** Sends a registered-namespace frame to a connected, active pairing. False when it can't go (no session, not active, bad type). */
+  sendFrame(peerId: string, type: string, body: Record<string, unknown>): boolean;
   /** Ends every open session (tests: a redial then has to go through again). */
   dropSessions(): void;
   /** Tests only (test login): the relay gate lets every well-formed header through, to drive the inner key pin. */
@@ -121,6 +140,9 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
   const relayNext = new Map<string, { at: number; wait: number }>(); // D80: redial backoff for peers behind the relay
   let gateOpenForTest = false;
   const relaySockets = new WeakSet<TLSSocket>(); // D80: sessions that run through the relay (either direction)
+  const handlers = new Map<string, PeerFrameHandler>(); // C3, C4: the frame registry
+  const badFrames = new WeakMap<Conn, number>();
+  const queues = new WeakMap<Conn, { tail: Promise<void>; pending: number }>();
   const addressAcks = new Map<Conn, () => void>(); // D80 point 4: sessions told a new address, waiting for their address_ok
 
   const fingerprint = async (p: PeerRow) => {
@@ -213,7 +235,41 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
       });
       return;
     }
-    c.socket.destroy(); // anything else is not allowed on an established session
+    if (f.t === "rejected") {
+      // Exactly {t, seq, ts, of, reason}: a refusal carries no text, so an extra field is itself refused and audited.
+      const extra = Object.keys(f).filter((k) => !["t", "seq", "ts", "of", "reason"].includes(k));
+      if (extra.length > 0 || !FRAME_TYPE.test(String((f as { of?: unknown }).of)) && (f as { of?: unknown }).of !== "invalid") { audit("peer.refused", `pairing ${p.id}: a malformed "rejected" frame`); return; }
+      audit("peer.rejected", `pairing ${p.id}: the other instance did not take a "${shown((f as { of?: unknown }).of, 40)}" frame`);
+      return;
+    }
+    // The registry: only an active pairing carries application frames, and only a registered type reaches a handler.
+    const type = (f as { t: string }).t;
+    const handler = FRAME_TYPE.test(type) && type.length <= 40 ? handlers.get(type) : undefined;
+    if (!handler || p.state !== "active") {
+      const n = (badFrames.get(c) ?? 0) + 1; badFrames.set(c, n);
+      audit("peer.refused", `pairing ${p.id}: ${handler ? "an application frame before the pairing is active" : `a frame of an unknown type "${shown(type, 40)}"`}`);
+      send(c, { t: "rejected", of: FRAME_TYPE.test(type) && type.length <= 40 ? type : "invalid", reason: "unknown" });
+      if (n >= MAX_BAD_FRAMES) c.socket.destroy();
+      return;
+    }
+    const failed = (e: unknown) => {
+      audit("peer.handler_error", `pairing ${p.id}: the handler for "${type}" failed: ${shown(e instanceof Error ? e.message : e, 200)}`);
+      send(c, { t: "rejected", of: type, reason: "failed" });
+      // A peer that keeps making handlers fail is cut off like one that sends unknown types, so it can't fill the audit log.
+      const n = (badFrames.get(c) ?? 0) + 1; badFrames.set(c, n);
+      if (n >= MAX_BAD_FRAMES) c.socket.destroy();
+    };
+    // One frame at a time per connection, in the order they arrived: the next handler starts when the previous one has settled.
+    let q = queues.get(c);
+    if (!q) { q = { tail: Promise.resolve(), pending: 0 }; queues.set(c, q); }
+    if (q.pending >= MAX_QUEUED_FRAMES) { audit("peer.refused", `pairing ${p.id}: too many frames waiting behind a slow handler`); c.socket.destroy(); return; }
+    q.pending++;
+    const queue = q;
+    queue.tail = queue.tail.then(async () => {
+      // Read the pairing again: a frame that waited behind a slow handler must not run once the owner has cut it (the socket is destroyed only 500 ms after a cut).
+      if (c.socket.destroyed || stopped || d.store.peer(p.id)?.state !== "active" || sessions.get(p.id) !== c) return;
+      try { await handler({ peerId: p.id, frame: f as unknown as Record<string, unknown> }); } catch (e) { failed(e); }
+    }).finally(() => { queue.pending--; });
   }
   function activate(id: string) {
     const p = d.store.peer(id);
@@ -599,6 +655,18 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
         new Promise<void>((ok) => setTimeout(ok, 2000).unref()),
       ]);
       audit("peer.address_announced", `${[...sessions.values()].filter((c) => relaySockets.has(c.socket)).length} paired instance(s) told the new address ${address}`);
+    },
+    register(type, handler) {
+      if (!FRAME_TYPE.test(type) || type.length > 40) throw new Error(`a peer frame type is namespaced, like "room.msg": ${shown(type, 40)}`);
+      if (handlers.has(type)) throw new Error(`a handler for the peer frame "${type}" is already registered`);
+      handlers.set(type, handler);
+    },
+    sendFrame(peerId, type, body) {
+      const c = sessions.get(peerId);
+      if (!c || c.socket.destroyed || !FRAME_TYPE.test(type) || type.length > 40 || d.store.peer(peerId)?.state !== "active") return false;
+      const { t: _t, seq: _s, ts: _ts, ...rest } = body;
+      send(c, { ...rest, t: type });
+      return true;
     },
     dropSessions() { for (const c of sessions.values()) c.socket.destroy(); sessions.clear(); relayNext.clear(); },
     async stop() {

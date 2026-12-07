@@ -94,7 +94,9 @@ describe("G4: retrying a turn after a restart", () => {
     expect(t).toHaveLength(1);
     expect(t[0].prompt).not.toMatch(/retry/i);
     expect(t[0].prompt).toContain("new one");
-    expect(t[0].prompt).not.toContain("keep failing");
+    // D87: the abandoned message is the owner's own earlier message, so a fresh session sees it as history, never as a new message.
+    expect(t[0].prompt.indexOf("keep failing")).toBeGreaterThan(-1);
+    expect(t[0].prompt.indexOf("keep failing")).toBeLessThan(t[0].prompt.indexOf("New messages:"));
     expect(held.length).toBe(3);
   });
 
