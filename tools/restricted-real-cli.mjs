@@ -22,27 +22,14 @@ if (container === undefined) {
   const gate = await import("../packages/server/dist/adapters/restricted-gate.js");
   const { openFileCredentials } = await import("../packages/server/dist/adapters/file-credentials.js");
   const { createDockerRuntime, cliExec, containerName } = await import("../packages/server/dist/adapters/docker-runtime.js");
-  const agentId = gate.resolveAgentId(dataDir, workspace, container);
-  if (!agentId) { console.error(`no single agent "${container}" in workspace "${workspace}" of that data folder (pass --workspace <id> if the stack's workspace is not "${workspace}")`); process.exit(2); }
   const credentials = openFileCredentials(dataDir, workspace);
-  if (!credentials.get("agent", agentId)) { console.error("the agent has no platform token in that data folder"); process.exit(2); }
-  if (!credentials.get("provider", "claude")) { console.error("no Claude credential in that data folder (sign in first)"); process.exit(2); }
-  // The containers are named from the install's Docker namespace (settings.json), not the workspace id.
-  const ns = gate.dockerNamespaceOf(dataDir, workspace);
-  const name = containerName(ns, agentId);
-  const exec = cliExec(arg("--docker", "docker"));
-  const runtime = createDockerRuntime({ workspaceId: ns, exec });
-  console.log(`container mode: agent ${agentId}, container ${name}`);
-  try {
-    // Nothing here starts a container (that is the server's job, on demand): one that is not running is a failed gate, said plainly.
-    const info = await runtime.inspect(agentId);
-    if (info.state !== "running") throw new Error(`the agent's container is ${info.state === "missing" ? "not found" : "not running"}: wake the agent once from its chat so the server starts it, then run this again`);
-    const deps = gate.gateDeps({ runtime, agentToken: (id) => credentials.get("agent", id), credential: () => credentials.get("provider", "claude") });
-    const probes = gate.containerProbes(exec, name);
-    results = await runChecks(gate.containerGateTurns({ agentId, deps }), { model: arg("--model", "sonnet"), host: await probes.host(), listDirs: probes.listDirs });
-  } catch (e) {
-    results = [{ name: "the container is ready for the checks", ok: false, detail: e instanceof Error ? e.message.slice(0, 300) : "failed" }];
-  }
+  const r = await gate.runContainerGate({
+    dataDir, workspace, container, model: arg("--model", "sonnet"), exec: cliExec(arg("--docker", "docker")), credentials, runChecks,
+    runtimeFor: (namespace, exec) => createDockerRuntime({ workspaceId: namespace, exec }), containerNameOf: containerName,
+  });
+  if (r.exit === 2) { console.error(r.message); process.exit(2); }
+  console.log(r.header);
+  results = r.results;
 }
 for (const r of results) console.log(`${r.ok ? "PASS" : "FAIL"}  ${r.name}: ${r.detail}`);
 const bad = results.filter((r) => !r.ok).length;
