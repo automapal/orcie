@@ -52,6 +52,8 @@ import { openTunnel } from "@orcie/relay";
 import { openSqliteCloud } from "../sqlite-cloud.js";
 import { createInProcessCloud } from "../test-cloud.js";
 import { createPeerLink, type PeerLink } from "../peer-link.js";
+import { openSqliteNetRooms, ORG_REF } from "../sqlite-netrooms.js";
+import { createRoomLink, roomLabel, type RoomLink } from "../../domain/room-link.js";
 import { allowedExternalHost, startExternalApi, type ExternalApi } from "./external-api.js";
 import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
 import { codeHostSudoScopeOk } from "@orcie/contract";
@@ -93,7 +95,6 @@ import type { AgentContainers } from "../../domain/agent-containers.js";
 import type { VmEngine } from "../colima-vm.js";
 import type { AgentRow, AiProvider, Clock, CredentialStore, ProviderRegistry, Store } from "../../ports.js";
 import { openSqliteMirrors } from "../sqlite-mirrors.js";
-import { openSqliteNetRooms } from "../sqlite-netrooms.js";
 import { cleanPeerName } from "../peer-link.js";
 import { createRoomGuest } from "../../domain/room-guest.js";
 import { createRoomHost } from "../../domain/room-host.js";
@@ -213,6 +214,8 @@ export interface RunningServer {
   readonly publicListenUrl?: string | undefined;
   /** Test login only: the in-process cloud's C1 names (hold claims, look a name up as the relay does, revoke). */
   /** Test login only: drive the peer link directly. */
+  /** Tests only: share a room with a pairing as the owner's route will, read what a pairing has in a room, reach the room link and set the guest side. */
+  readonly roomsForTest?: { share(roomId: string, peerId: string, ttlMs?: number): void; shareExpiry(roomId: string, peerId: string): string | undefined; members(roomId: string): Array<{ peerId: string; agentRef: string; name: string }>; link(): RoomLink; guest: { isMirror(roomId: string, peerId: string): boolean; invited(r: any): void | Promise<void>; msg(r: any): void | Promise<void>; ended(r: any): void | Promise<void> } };
   readonly peersForTest?: { reconnectNow(): Promise<void>; dropSessions(): Promise<void>; openGate(): Promise<void>; markCutInStore(id: string): void };
   readonly testCloudNames?: { hold(on: boolean): void; failDelete(on: boolean): void; oldCloud(on: boolean): void; lookup(name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined; revoke(name: string): void; take(name: string): void; lastRegister(): Record<string, unknown> | undefined };
   readonly store: Store;
@@ -548,6 +551,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const h = roomHost.view(c.id);
     return h.sharedWith.length || h.remoteMembers.length ? { ...c, sharedWith: h.sharedWith, remoteMembers: h.remoteMembers } : c;
   };
+  let roomLink: RoomLink | undefined; // C4: set right after the peer link is built; a cut can only come after that
   let externalApi: ExternalApi | undefined;
   let uiPort = 0;
   let externalSync: Promise<void> = Promise.resolve();
@@ -3433,13 +3437,49 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   peers = createPeerLink({ identity: loadPeerIdentity(opts.dataDir), name: (opts.instanceName ?? "Orcie").slice(0, PEER_LIMITS.nameMax), store: peerStore, audit, clock,
     ...(opts.peer ? { listen: opts.peer } : {}), uiPort, ...(opts.peerTimers === false ? { timers: false } : {}),
-    ...(opts.relay ? { relay: { name: () => (c1Tunnel_state === "ready" ? cloudStore.nameState().active : undefined), open: (name: string, auth: string) => openPeerRelay(opts.relay!, name, auth) } } : {}) });
+    ...(opts.relay ? { relay: { name: () => (c1Tunnel_state === "ready" ? cloudStore.nameState().active : undefined), open: (name: string, auth: string) => openPeerRelay(opts.relay!, name, auth) } } : {}),
+    onCut: (id) => { roomLink?.peerCut(id); roomGuest.peerCut(id); } });
+  // C4: the room frames. The host's own rooms are shared with a pairing by the owner (routes); every message of a shared room goes to that
+  // pairing as a room.msg. Guest hooks and the mirror lookup belong to the guest routes; until they are set no room here is a mirror.
+  const selfOrg = roomLabel((opts.instanceName ?? "Orcie"), "Orcie");
+  // Tests may swap a hook on this object (roomsForTest.guest); the link always calls through it.
+  const guestTap = { isMirror: roomGuest.isMirror, ...roomGuest.hooks };
+  roomLink = createRoomLink({
+    peers: peers, store: netRooms, peer: (id) => { const p = peerStore.peer(id); return p ? { state: p.state, name: p.name } : undefined; },
+    audit: (kind, detail) => audit.record({ kind, detail }, clock.now()), now: () => clock.now(), selfOrg: () => selfOrg,
+    isMirror: (roomId, peerId) => guestTap.isMirror(roomId, peerId),
+    host: { joined: (j) => {
+      audit.record({ kind: "room.agent_joined", detail: `pairing ${j.peerId}: an agent joined a shared room` }, clock.now());
+      // The guest's first add is its acceptance: the share no longer lapses with the invite's 7 days, so later adds are not refused.
+      netRooms.addInvite({ roomId: j.roomId, peerId: j.peerId, agentRef: ORG_REF, delivery: "all", createdAt: clock.now().toISOString(), expiresAt: new Date(clock.now().getTime() + 365 * 86_400_000).toISOString() });
+    }, left: (l) => audit.record({ kind: "room.agent_left", detail: `pairing ${l.peerId}: an agent left a shared room` }, clock.now()), reply: () => { /* no guest turn yet */ } },
+    guest: { invited: (r) => guestTap.invited(r), msg: (r) => guestTap.msg(r), ended: (r) => guestTap.ended(r) },
+  });
+  const offRoomEvents = store.onEvent((_id, json) => {
+    // A message in a room shared with other Orcies goes to each of them. System notices stay here; a message sent from a tainted turn goes as it is
+    // (the other side treats every host text as untrusted).
+    let ev: { type?: string; message?: { conversationId: string; seq: number; senderName: string; senderRole: string; text: string; parentSeq?: number } };
+    try { ev = JSON.parse(json); } catch { return; }
+    const m = ev.type === "message" ? ev.message : undefined;
+    if (!m || m.senderRole === "system") return;
+    const c = store.conversation(m.conversationId);
+    if (!c || c.kind !== "room") return;
+    for (const peerId of netRooms.sharedWith(m.conversationId, clock.now())) {
+      const wake = netRooms.members(m.conversationId).filter((x) => x.peerId === peerId).map((x) => x.agentRef);
+      roomLink!.sendMsg(peerId, { roomId: m.conversationId, roomSeq: m.seq, sender: { org: selfOrg, displayName: m.senderName, kind: m.senderRole === "agent" ? "agent" : "person" }, text: m.text, wake, ...(m.parentSeq !== undefined ? { parentSeq: m.parentSeq } : {}) });
+    }
+  });
   try { await syncExternal(); } catch (e) { server.closeAllConnections(); await new Promise<void>((ok) => server.close(() => ok())); throw e; }
   return {
     url: `http://${urlHost}:${addr.port}`,
     get externalUrl() { return externalUrlOf(); },
     get publicListenUrl() { return publicPortBound !== undefined ? `http://${publicServer === undefined || staticPublic ? urlHost : "127.0.0.1"}:${publicPortBound}` : undefined; },
     ...(testCloud ? { testCloudNames: testCloud.names } : {}),
+    ...(opts.testLogin ? { roomsForTest: {
+      share: (roomId: string, peerId: string, ttlMs = 365 * 86_400_000) => netRooms.addInvite({ roomId, peerId, agentRef: ORG_REF, delivery: "all", createdAt: clock.now().toISOString(), expiresAt: new Date(clock.now().getTime() + ttlMs).toISOString() }),
+      shareExpiry: (roomId: string, peerId: string) => netRooms.invite(roomId, peerId, ORG_REF, clock.now())?.expiresAt,
+      members: (roomId: string) => netRooms.members(roomId).map((m) => ({ peerId: m.peerId, agentRef: m.agentRef, name: m.name })),
+      link: () => roomLink!, guest: guestTap } } : {}),
     ...(opts.testLogin ? { peersForTest: { reconnectNow: () => peers!.reconnectNow(), dropSessions: async () => peers!.dropSessions(), openGate: async () => peers!.openGateForTest(), markCutInStore: (id: string) => { peerStore.update(id, { state: "cut" }); } } } : {}),
     get peers() { return peers!; },
     store,
@@ -3453,6 +3493,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(providerPoll); clearInterval(cloudRefresh); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
       clearInterval(reminderTimer); clearInterval(fileSweep);
       await peers?.stop();
+      offRoomEvents(); netRooms.close(); mirrors.close();
       peerStore.close();
       await externalSync.catch(() => undefined);
       await externalApi?.stop();

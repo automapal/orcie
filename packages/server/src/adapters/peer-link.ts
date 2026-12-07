@@ -30,6 +30,8 @@ export interface PeerLinkDeps {
    * open an upgraded stream to another name through the relay with the given `orcie-peer-auth` value (undefined: refused).
    */
   relay?: { name(): string | undefined; open(name: string, auth: string): Promise<Duplex | undefined> };
+  /** C4: a pairing was cut, by this owner, by the other instance, or because its key changed. Whatever hangs off the pairing goes now. */
+  onCut?: (peerId: string) => void;
 }
 /** What a registered handler gets: the peer pairing the frame came through and the whole frame (untrusted: parse it). */
 export interface PeerFrameContext { readonly peerId: string; readonly frame: Readonly<Record<string, unknown>> }
@@ -217,7 +219,7 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
     if (f.t === "address_ok") { addressAcks.get(c)?.(); addressAcks.delete(c); return; }
     if (f.t === "pong") return;
     if (f.t === "cut") {
-      d.store.update(p.id, { state: "cut" });
+      d.store.update(p.id, { state: "cut" }); d.onCut?.(p.id);
       audit("peer.cut", `the other instance cut pairing ${p.id}`);
       c.socket.destroy(); void syncListener(); return;
     }
@@ -503,7 +505,7 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
     send(c, { t: "hello", instanceId: d.identity.instanceId });
     const f = await first; // either nothing yet (accepted; frames follow) or a refusal
     if (f?.t === "refused") {
-      if (f.reason === "cut") { d.store.update(cur.id, { state: "cut" }); audit("peer.cut", `the other instance had cut pairing ${cur.id}`); void syncListener(); }
+      if (f.reason === "cut") { d.store.update(cur.id, { state: "cut" }); d.onCut?.(cur.id); audit("peer.cut", `the other instance had cut pairing ${cur.id}`); void syncListener(); }
       c.socket.destroy(); return;
     }
     if (c.socket.destroyed) return;
@@ -620,7 +622,7 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
       const p = d.store.peer(id);
       if (!p) return false;
       if (p.state !== "cut") {
-        d.store.update(id, { state: "cut" });
+        d.store.update(id, { state: "cut" }); d.onCut?.(id);
         const c = sessions.get(id);
         if (c) { send(c, { t: "cut" }); c.socket.end(); setTimeout(() => c.socket.destroy(), 500).unref(); sessions.delete(id); }
         audit("peer.cut", `the owner cut pairing ${id}`);

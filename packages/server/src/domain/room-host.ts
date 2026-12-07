@@ -42,9 +42,9 @@ export function createRoomHost(d: RoomHostDeps): RoomHost {
       if (room.archived) return refusal("archived");
       const now = d.now();
       if (d.store.hasLeft(conversationId, peerId, ORG_REF)) return refusal("already_shared");
-      if (d.store.shares(conversationId, now).includes(peerId)) return refusal("already_shared");
-      if (d.store.shares(conversationId, now).length >= ROOM_LIMITS.orgsMax) return refusal("limit");
-      const orgs = d.store.shares(conversationId, now).map((id) => d.peer(id)?.name).filter((n): n is string => !!n).slice(0, ROOM_LIMITS.orgsMax);
+      if (d.store.sharedWith(conversationId, now).includes(peerId)) return refusal("already_shared");
+      if (d.store.sharedWith(conversationId, now).length >= ROOM_LIMITS.orgsMax) return refusal("limit");
+      const orgs = d.store.sharedWith(conversationId, now).map((id) => d.peer(id)?.name).filter((n): n is string => !!n).slice(0, ROOM_LIMITS.orgsMax);
       // Tell the other Orcie first: if it can't be told, nothing is recorded.
       if (!d.send(peerId, "room.invite", { roomId: conversationId, roomName: room.name.slice(0, ROOM_LIMITS.nameMax), orgs })) return refusal("peer_unreachable");
       d.store.addInvite({ roomId: conversationId, peerId, agentRef: ORG_REF, delivery: "all", createdAt: now.toISOString(), expiresAt: new Date(now.getTime() + ROOM_LIMITS.inviteTtlMs).toISOString() });
@@ -54,7 +54,7 @@ export function createRoomHost(d: RoomHostDeps): RoomHost {
     removePeer(conversationId, peerId) {
       if (!d.room(conversationId)) return NOT_FOUND;
       const now = d.now();
-      const shared = d.store.shares(conversationId, now).includes(peerId) || d.store.members(conversationId).some((m) => m.peerId === peerId);
+      const shared = d.store.sharedWith(conversationId, now).includes(peerId) || d.store.members(conversationId).some((m) => m.peerId === peerId);
       if (!shared) return NOT_FOUND;
       // Final here at once, whether or not the other Orcie hears it now: every later frame of it for this room is refused.
       d.store.leaveOrg(conversationId, peerId, now);
@@ -78,7 +78,7 @@ export function createRoomHost(d: RoomHostDeps): RoomHost {
       const now = d.now();
       const org = (id: string) => d.peer(id)?.name ?? "Unnamed instance";
       return {
-        sharedWith: d.store.shares(conversationId, now).map((peerId) => ({ peerId, org: org(peerId) })),
+        sharedWith: d.store.sharedWith(conversationId, now).map((peerId) => ({ peerId, org: org(peerId) })),
         remoteMembers: d.store.members(conversationId).map((m) => ({ peerId: m.peerId, agentId: m.agentRef, name: m.name, org: org(m.peerId) })),
       };
     },

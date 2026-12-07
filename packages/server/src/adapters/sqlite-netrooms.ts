@@ -27,14 +27,14 @@ export interface NetRoomStore {
   leave(roomId: string, peerId: string, agentRef: string, now: Date): boolean;
   /** The whole peer leaves (or is removed from) this room: its agents and its share go, and it cannot add agents again. */
   leaveOrg(roomId: string, peerId: string, now: Date): number;
+  /** The peers this room is shared with (the host's own act, not yet left, not expired). */
+  sharedWith(roomId: string, now: Date): string[];
   hasLeft(roomId: string, peerId: string, agentRef: string): boolean;
   /** Raises the acked position of a member; a lower number never lowers it. False when the member does not exist. */
   ack(roomId: string, peerId: string, agentRef: string, upTo: number): boolean;
   /** A cut pairing: every membership and invite of the peer goes. Left pairs stay (they only ever refuse). */
   removePeer(peerId: string): number;
   roomsOfPeer(peerId: string): number;
-  /** The pairings this room is shared with: an unexpired ORG_REF invite (C4 release 1, the host's "Shared with"). */
-  shares(roomId: string, now: Date): string[];
 }
 
 export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoomStore & { close(): void } {
@@ -88,6 +88,9 @@ export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoo
       q("INSERT OR IGNORE INTO net_left (workspace_id, room_id, peer_id, agent_ref, left_at) VALUES (?,?,?,?,?)").run(workspaceId, roomId, peerId, agentRef, now.toISOString());
       return Number(had.changes) > 0;
     },
+    sharedWith(roomId, now) {
+      return (q("SELECT peer_id FROM net_invites WHERE workspace_id=? AND room_id=? AND agent_ref=? AND expires_at>? ORDER BY peer_id").all(workspaceId, roomId, ORG_REF, now.toISOString()) as { peer_id: string }[]).map((r) => r.peer_id);
+    },
     leaveOrg(roomId, peerId, now) {
       const had = q("DELETE FROM net_members WHERE workspace_id=? AND room_id=? AND peer_id=?").run(workspaceId, roomId, peerId);
       q("DELETE FROM net_invites WHERE workspace_id=? AND room_id=? AND peer_id=?").run(workspaceId, roomId, peerId);
@@ -105,9 +108,6 @@ export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoo
       const a = q("DELETE FROM net_members WHERE workspace_id=? AND peer_id=?").run(workspaceId, peerId);
       q("DELETE FROM net_invites WHERE workspace_id=? AND peer_id=?").run(workspaceId, peerId);
       return Number(a.changes);
-    },
-    shares(roomId, now) {
-      return (q("SELECT peer_id FROM net_invites WHERE workspace_id=? AND room_id=? AND agent_ref=? AND expires_at>? ORDER BY created_at, peer_id").all(workspaceId, roomId, ORG_REF, now.toISOString()) as { peer_id: string }[]).map((r) => r.peer_id);
     },
     roomsOfPeer(peerId) { return num(q("SELECT COUNT(DISTINCT room_id) AS n FROM net_members WHERE workspace_id=? AND peer_id=?").get(workspaceId, peerId)); },
     close() { db.close(); },

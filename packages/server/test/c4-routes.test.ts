@@ -43,15 +43,17 @@ async function room(x: I, title = "Design") {
 describe("C4 routes", () => {
   it("share sends room.invite over the pairing; the owner's view lists the share; a second share is 409", async () => {
     const a = await instance("Alpha"), b = await instance("Beta");
-    const got: any[] = [];
-    if (!(b.srv as any).c4Wired) b.srv.peers.register("room.invite", (c) => { got.push(c.frame); });
     const { aToB } = await pair(a, b);
     const rid = await room(a);
     const r = await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: aToB });
     expect(r.status).toBe(200);
     expect((await j(r)).sharedWith).toEqual([{ peerId: aToB, org: "Beta" }]);
-    await until(() => got.length === 1);
-    expect(got[0]).toMatchObject({ t: "room.invite", roomId: rid, roomName: "Design", orgs: [] });
+    // B got the room.invite: a read-only mirror of "Design" from Alpha, with no agents yet.
+    const mirrorOf = async () => ((await b.get("/api/conversations")).conversations as any[]).find((c) => c.mirror);
+    await until(async () => !!(await mirrorOf()));
+    const mb = await mirrorOf();
+    expect(mb.title).toBe("Design");
+    expect(mb.mirror).toMatchObject({ hostOrg: "Alpha", state: "active", agents: [] });
     expect((await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: aToB })).status).toBe(409);
     expect((await a.get(`/api/conversations/${rid}`)).sharedWith).toEqual([{ peerId: aToB, org: "Beta" }]);
     // Stop sharing: final, and the view drops it.
@@ -104,7 +106,6 @@ describe("C4 routes", () => {
 
   it("a member gets 404 on every C4 route, and a member's view never carries sharedWith", async () => {
     const a = await instance("Alpha"), b = await instance("Beta");
-    if (!(b.srv as any).c4Wired) b.srv.peers.register("room.invite", () => undefined);
     const { aToB } = await pair(a, b);
     const rid = await room(a);
     expect((await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: aToB })).status).toBe(200);
