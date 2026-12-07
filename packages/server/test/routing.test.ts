@@ -837,6 +837,24 @@ describe("taint (D30, spec 04.5)", () => {
     expect(p).toContain("[roster:"); expect(p).toContain("p_mia: Mia (member)");
     rosterFor = () => [];
   });
+  it("QA on a00a3743 (control): with no member in the room, a new session's block carries the owner DM's messages and notes", async () => {
+    const { ada, room } = world();
+    owner(ada.dmId, "DMTOKEN-7f3a private plan"); await router.idle();
+    tools({ agentId: ada.id, conversationId: ada.dmId, tainted: false })("remember", { text: "NOTETOKEN-9c1d" });
+    calls.length = 0; owner(room.id, "Ada, status?"); await router.idle();
+    const p = calls.find((c) => c.agentId === "ada")!.prompt;
+    expect(p).toContain("DMTOKEN-7f3a"); expect(p).toContain("NOTETOKEN-9c1d");
+  });
+  it("QA on a00a3743: an owner DM's messages and notes never reach the first turn in a room that has members, not even for an owner message", async () => {
+    const { ada, room } = world();
+    owner(ada.dmId, "DMTOKEN-7f3a private plan"); await router.idle();
+    tools({ agentId: ada.id, conversationId: ada.dmId, tainted: false })("remember", { text: "NOTETOKEN-9c1d" });
+    rosterFor = () => [{ id: "owner", name: "Owner", role: "owner" }, { id: "p_mia", name: "Mia", role: "member" }];
+    calls.length = 0; owner(room.id, "Ada, status?"); await router.idle();
+    const p = calls.find((c) => c.agentId === "ada")!.prompt;
+    expect(p).not.toContain("DMTOKEN-7f3a"); expect(p).not.toContain("NOTETOKEN-9c1d"); expect(p).not.toContain("<memory>");
+    rosterFor = () => [];
+  });
   it("QA, D63: a member's image (sent with no text) reaches the model only in a tainted turn: no memory block, gated tools refused", async () => {
     const { ada, room } = world();
     tools({ agentId: ada.id, conversationId: ada.dmId, tainted: false })("remember", { text: "OWNER-PRIVATE note" });
