@@ -692,7 +692,7 @@ describe("send_message tool", () => {
     if (other === "no-agent") throw new Error("room");
     script = ({ agentId, prompt }) => agentId === "ada" && prompt.includes("send Bo a ping")
       ? { text: "NO_REPLY", tools: [["send_message", { conversationId: room.id, text: "@Bo ping from a tool" }], ["send_message", { conversationId: other.id, text: "leak" }]] }
-      : prompt.includes("ping from a tool") ? "pong" : "NO_REPLY";
+      : agentId === "bo" && prompt.includes("ping from a tool") ? "pong" : "NO_REPLY"; // Ada's own new session now sees the ping in its history (D87), so only Bo answers it
     owner(ada.dmId, "send Bo a ping"); await router.idle();
     expect(texts(room.id)).toEqual(["Ada: @Bo ping from a tool", "Bo: pong"]);
     expect(texts(other.id)).toEqual([]);
@@ -932,6 +932,42 @@ describe("session taint (spec 04.5, D30; P0)", () => {
     expect(deniedCount()).toBe(0);
     cleanAgent(room.id); await router.idle();     // and it stays clean afterwards
     expect(deniedCount()).toBe(0);
+  });
+  it("D87: after a web turn, the owner's next turn is clean, keeps its memory block, and its fresh session sees the earlier owner message and a placeholder, never the web reply", async () => {
+    const { ada } = world();
+    tools({ agentId: ada.id, conversationId: ada.dmId, tainted: false })("remember", { text: "owner note" });
+    script = () => ({ text: "WEBREPLY-zebra found it", tools: [], web: [["WebFetch", "example.org"]] });
+    owner(ada.dmId, "find me a monitor"); await router.idle();
+    script = () => "ok";
+    calls.length = 0;
+    owner(ada.dmId, "try again"); await router.idle();
+    const p = calls.find((c) => c.agentId === "ada")!.prompt;
+    expect(p).toContain("<history>");
+    expect(p).toContain("find me a monitor");
+    expect(p).toContain("used web content and isn't shown");
+    expect(p).not.toContain("WEBREPLY-zebra");
+    expect(p).toContain("<memory>");            // clean turn: the memory block stays
+    expect(p).toContain("owner note");
+    expect(p.indexOf("<history>")).toBeLessThan(p.indexOf("New messages:"));
+  });
+  it("D87: a turn that is already tainted (a member's message) is given tainted history in full, and still no memory block", async () => {
+    const { ada, room } = world();
+    store.append({ conversationId: room.id, senderId: "x", senderName: "Eve", senderRole: "agent", text: "TAINTEDHIST-zebra", tainted: true });
+    script = () => "ok";
+    calls.length = 0;
+    member(room.id, "Ada, hello"); await router.idle();
+    const p = calls.find((c) => c.agentId === "ada")!.prompt;
+    expect(p).toContain("TAINTEDHIST-zebra");
+    expect(p).not.toContain("<memory>");
+  });
+  it("D87: history is this conversation's only: another conversation's text never reaches it", async () => {
+    const { ada, room } = world();
+    owner(ada.dmId, "DMONLY-private-text"); await router.idle();
+    script = () => "ok";
+    calls.length = 0;
+    owner(room.id, "Ada, status?"); await router.idle();
+    const p = calls.find((c) => c.agentId === "ada" && c.prompt.includes("Ada, status?"))!.prompt;
+    expect(p).not.toMatch(/<history>[\s\S]*DMONLY-private-text[\s\S]*<\/history>/);
   });
   it("after the upgrade from 0.0.41 (sessions saved untainted), the owner's next turn starts a new session, not the old one", async () => {
     const { ada, room } = world();
