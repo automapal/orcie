@@ -480,6 +480,11 @@ export interface DeliveryStore {
   position(agentId: string, conversationId: string): number;
   /** Moves the position forward, never back. */
   advance(agentId: string, conversationId: string, seq: number): void;
+  /**
+   * D87, one message one reply: moves the position from exactly `from` to `to`, in one statement. False if it is no longer at
+   * `from` (another turn, maybe in another process or session, already handled these messages), so the caller posts nothing.
+   */
+  claim?(agentId: string, conversationId: string, from: number, to: number): boolean;
   /** Messages after the agent's position from others (not its own, not system notices except a due reminder), oldest first. */
   unseen(agentId: string, conversationId: string, limit: number): DeliveredMessage[];
   /** A thread's root (its text, whoever wrote it, a system notice too) and who replied (ids only, no system notices): room thread routing. */
