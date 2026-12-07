@@ -63,6 +63,6 @@ test("a member can find and open the room roster on a phone: a counted button of
   await btn.click();
   await expect(page.getByTestId("roster")).toBeVisible();
   await expect(page.getByTestId("roster-person")).toHaveCount(2);
-  await expect(page.getByTestId("roster-agent").nth(1)).toContainText("replies only to the owner's @mention");
+  await expect(page.getByTestId("roster-agent").nth(1)).toContainText("listens only");
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
 });

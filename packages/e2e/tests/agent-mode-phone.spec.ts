@@ -27,7 +27,7 @@ test("the owner can switch a room agent to listen only on a phone", async ({ pag
   await expect(toggle).toHaveText("Listen only");
   expect((await toggle.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await toggle.click();
-  await expect(page.getByTestId("agent-mode").first()).toContainText("replies only when you @mention it", { timeout: 15_000 });
+  await expect(page.getByTestId("agent-mode").first()).toHaveText("listens only", { timeout: 15_000 });
   expect(asked).toEqual({ mode: "listens" });
   await expect(page.getByTestId("agent-mode-toggle").first()).toHaveText("Let it answer");
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
