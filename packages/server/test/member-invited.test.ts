@@ -110,6 +110,22 @@ describe("an invited email (D78 part c)", () => {
     expect(JSON.stringify(kinds)).not.toContain("ivy");
   });
 
+  it("an invitee with can-send posts in the granted room on the public address (201); a viewer gets 403, another room 404", async () => {
+    const w = await world();
+    const room = (await (await local(w.owner, "POST", "/api/rooms", { title: "Open", agentIds: ["echo"] })).json() as any).id as string;
+    const other = (await (await local(w.owner, "POST", "/api/rooms", { title: "Closed", agentIds: ["echo"] })).json() as any).id as string;
+    invite("ivy@example.com", { role: "member", canSend: true, rooms: [room], agents: ["echo"] });
+    invite("vic@example.com", { role: "viewer", rooms: [room], agents: ["echo"] });
+    const send = async (email: string, sub: string, where: string, id: string) => {
+      const cookie = cookieOf(await w.signIn(sub, email));
+      const csrf = (await sessionOf(cookie)).csrfToken as string;
+      return pub("POST", `/api/conversations/${where}/messages`, [["Cookie", cookie], ["Origin", ORIGIN], ["x-csrf-token", csrf], ["content-type", "application/json"]], JSON.stringify({ text: "hi", clientMessageId: id }));
+    };
+    expect((await send("ivy@example.com", "sub-ivy", room, "m1")).status).toBe(201);
+    expect((await send("ivy@example.com", "sub-ivy", other, "m2")).status).toBe(404);
+    expect((await send("vic@example.com", "sub-vic", room, "m3")).status).toBe(403);
+  });
+
   it("an unverified email gets nothing and leaves the invite open", async () => {
     const w = await world();
     invite("una@example.com", { role: "member", canSend: true });
