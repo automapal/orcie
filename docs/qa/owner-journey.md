@@ -59,3 +59,32 @@ with a screenshot for any fail. Label who ran each step.
    `members-grants.test.ts`, plus the new e2e that a member's post reaches
    the agent's turn marked tainted (@orcie-backend-dev to name it).
    Pass = the test names with a passing run. Audit lines don't count.
+
+## Owner narrows and widens a guest's access
+Run on a fresh Orcie with the Edit access fix. Post `step N pass|fail|skip`
+with a screenshot for any fail. Label who ran each step.
+Setup: a guest (invitee or approved member) who is signed in and has the
+app open. Grants: rooms A and B, one agent, "can post" on.
+
+1. People lists the guest with a one-line scope, e.g. "#A, #B · 1 agent ·
+   can post". It matches the real grants.
+2. Owner opens Edit access. The picker is prefilled with the current rooms,
+   agents, "Can post" and Member/Viewer. Check at 1280 and 390 px.
+3. Narrow: owner removes room B and saves. The page says "Saved" and the
+   scope line updates. Pass: with no re-login, room B leaves the guest's
+   sidebar on their next event, and a post there is refused at once (404,
+   the same as a room that doesn't exist).
+4. Revoke is complete for room B: the guest can't open it, search finds
+   nothing from it, and its files can't be fetched (404).
+5. Widen: owner adds room B back, plus a second agent, and saves. Pass: the
+   room and agent appear for the guest with no re-login. The new agent
+   answers a "(PM check)" post within 2 minutes.
+6. Role: owner switches "Can post" off, then to Viewer. Pass: the guest's
+   composer becomes "You can read this room. Ask the owner to let you
+   post." Turning it on restores the composer.
+7. An unused invite can be revoked and reissued with new grants. A used
+   invite shows no Edit.
+8. Limits: Edit access isn't offered on the owner's row. A guest calling
+   the route gets 404.
+```
+
