@@ -25,7 +25,7 @@ const post = (s: S, room: string) => call(s, "POST", `/api/conversations/${room}
 describe("L2.4 member budget", () => {
   it("the 4th post of a 3-turn budget is refused with member_budget and audited; the owner and another member are unaffected", async () => {
     const dir = mkdtempSync(join(tmpdir(), "orcie-b-")); dirs.push(dir);
-    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, memberSending: true, memberBudget: { turns: 3, tokens: 1_000_000 } });
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, memberBudget: { turns: 3, tokens: 1_000_000 } });
     const owner = await login(dir, { as: "owner" });
     const room = (await json(await call(owner, "POST", "/api/rooms", { title: "Open", agentIds: ["echo"] }))).id as string;
     const mk = async (email: string) => { const p = await login(dir, { as: "person", email }); await call(owner, "PATCH", `/api/people/${p.id}`, { state: "approved" }); await call(owner, "PUT", `/api/people/${p.id}/access`, { role: "member", canSend: true, rooms: [room], agents: ["echo"] }); return p; };

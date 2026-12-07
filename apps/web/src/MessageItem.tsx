@@ -120,7 +120,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
       </div>
       {!system ? (
         <div className="post-tools" role="group" aria-label="Message actions">
-          {onOpenThread ? (
+          {onOpenThread && isOwner ? (
             <button type="button" {...(replies > 0 ? { "data-testid": "reply-action" } : { "data-testid": "open-thread" })} onClick={() => onOpenThread(m.seq)}>Reply in thread</button>
           ) : null}
           <button type="button" data-testid="copy-text" onClick={() => void copy("text")}>{copied === "text" ? "Copied" : "Copy text"}</button>

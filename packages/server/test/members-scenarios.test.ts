@@ -28,7 +28,7 @@ const turns = async () => (await json(await ctl("GET", "/api/test/turns"))).turn
 /** The owner, member Mia granted room "Open" (with echo) and agent echo, and room "Secret" not granted. */
 async function world() {
   dir = mkdtempSync(join(tmpdir(), "orcie-ms-"));
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, memberSending: true });
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true });
   const owner = await login({ as: "owner" });
   const open = (await json(await call(owner, "POST", "/api/rooms", { title: "Open", agentIds: ["echo"] }))).id as string;
   const secret = (await json(await call(owner, "POST", "/api/rooms", { title: "Secret", agentIds: ["echo"] }))).id as string;

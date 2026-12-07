@@ -1,0 +1,156 @@
+// What a member sees (owner decision, Dec 7): no owner-only controls, a read-only note instead of a composer that fails, and a reason
+// for every refused post. The backend enforces all of it; this is only what the page shows.
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { App } from "../src/App";
+import { ApiError, type Api } from "../src/api";
+import { PendingItem, unsentReason } from "../src/MessagePane";
+import { sendMessage } from "../src/send";
+import { Outbox } from "../src/outbox";
+import { ThreadPanel } from "../src/ThreadPanel";
+import { MessagePane } from "../src/MessagePane";
+import type { MessageView } from "../src/contract";
+
+class FakeES { onmessage = null; onerror = null; onopen = null; constructor(public url: string) {} close() { /* */ } }
+afterEach(() => { window.history.replaceState({}, "", "/"); });
+
+const room = { id: "room1", kind: "room", title: "General", unread: 0, lastSeq: 0, lastMessageAt: null, memberIds: [] };
+function memberApi(post: () => Promise<unknown>) {
+  return {
+    session: vi.fn(async () => ({ personId: "m", displayName: "Mia", role: "member", secondFactorPassed: true, csrfToken: "t" })),
+    conversations: vi.fn(async () => [room]),
+    messages: vi.fn(async () => []),
+    agents: vi.fn(async () => []),
+    people: vi.fn(async () => []),
+    authMethods: vi.fn(async () => ({ google: false })),
+    peers: vi.fn(async () => []),
+    providers: vi.fn(async () => []),
+    version: vi.fn(async () => ({ version: "dev" })),
+    postMessage: vi.fn(post),
+    csrfToken: () => "t",
+  } as unknown as Api & { postMessage: ReturnType<typeof vi.fn> };
+}
+const mount = (api: Api, extra: Record<string, unknown> = {}) => {
+  window.history.replaceState({}, "", "/c/room1");
+  return render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner={false} {...extra} />);
+};
+
+describe("unsentReason", () => {
+  it.each([
+    ["cannot_send", "hasn't let you post"], ["rate_limited", "Too many messages"], ["http_429", "Too many messages"],
+    ["member_budget", "Daily limit reached"], ["archived", "archived"], ["http_403", "can't post"],
+  ])("%s says why", (code, text) => { expect(unsentReason(code)).toContain(text); });
+  it("an unknown or missing reason says nothing extra, and never shows server text", () => {
+    expect(unsentReason(undefined)).toBe("");
+    expect(unsentReason("<b>x</b> from the server")).toBe("");
+  });
+});
+
+describe("a refused post", () => {
+  it("keeps the server's code in the outbox, and the failed message shows the reason", async () => {
+    const outbox = new Outbox();
+    const api = { postMessage: vi.fn(async () => { throw new ApiError(403, "cannot_send"); }) } as unknown as Api;
+    await sendMessage(api, outbox, "room1", "hi");
+    const p = outbox.pending("room1")[0]!;
+    expect([p.state, p.error]).toEqual(["failed", "cannot_send"]);
+    render(<ul><PendingItem p={p} onRetry={() => undefined} onDiscard={() => undefined} /></ul>);
+    expect(screen.getByTestId("pending-reason")).toHaveTextContent("Not sent. The owner hasn't let you post here.");
+  });
+  it("a refusal with no known reason still just says Not sent.", () => {
+    render(<ul><PendingItem p={{ clientId: "l", clientMessageId: "m", conversationId: "r", text: "hi", state: "failed", error: "weird" }} /></ul>);
+    expect(screen.getByTestId("pending-reason")).toHaveTextContent(/^Not sent\.$/);
+  });
+});
+
+describe("a member in a room", () => {
+  it("sees no Hire, no create-room, no Org chart, and no hiring words in the empty list", async () => {
+    mount(memberApi(async () => ({})));
+    await screen.findByTestId("section-rooms");
+    expect(screen.queryByTestId("hire-top")).toBeNull();
+    expect(screen.queryByTestId("new-room")).toBeNull();
+    expect(screen.queryByTestId("new-agent")).toBeNull();
+    expect(screen.queryByTestId("open-org")).toBeNull();
+    expect(document.body.textContent).not.toContain("Hire one to get started");
+  });
+  it("sees the read-only note, not a composer, when the session says they can't post", async () => {
+    mount(memberApi(async () => ({})), { canSend: false });
+    expect(await screen.findByTestId("read-only-note")).toHaveTextContent("You can read this room. Ask the owner to let you post.");
+    expect(screen.queryByTestId("composer-input")).toBeNull();
+  });
+  it("sees a composer when they may post, and the note appears once the server refuses a post", async () => {
+    const api = memberApi(async () => { throw new ApiError(403, "cannot_send"); });
+    mount(api);
+    const input = await screen.findByTestId("composer-input");
+    expect(screen.queryByTestId("read-only-note")).toBeNull();
+    fireEvent.change(input, { target: { value: "hi" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(api.postMessage).toHaveBeenCalled());
+    expect(await screen.findByTestId("read-only-note")).toBeInTheDocument();
+    expect(screen.getByTestId("pending-reason")).toHaveTextContent("The owner hasn't let you post here.");
+  });
+});
+
+describe("the read-only note is not permanent", () => {
+  it("refused, then Try again brings the composer back, and the server decides again on the next post", async () => {
+    const api = memberApi(async () => { throw new ApiError(403, "cannot_send"); });
+    mount(api);
+    fireEvent.change(await screen.findByTestId("composer-input"), { target: { value: "hi" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    fireEvent.click(await screen.findByTestId("read-only-retry"));
+    expect(await screen.findByTestId("composer-input")).toBeInTheDocument();
+    expect(screen.queryByTestId("read-only-note")).toBeNull();
+    api.postMessage.mockImplementation(async () => ({}));
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "again" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(api.postMessage).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId("read-only-note")).toBeNull();
+  });
+  it("a session re-read that says canSend:true brings the composer back without Try again", async () => {
+    const api = memberApi(async () => { throw new ApiError(403, "cannot_send"); });
+    window.history.replaceState({}, "", "/c/room1");
+    const el = (extra: Record<string, unknown>) => <App api={api} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner={false} {...extra} />;
+    const { rerender } = render(el({}));
+    fireEvent.change(await screen.findByTestId("composer-input"), { target: { value: "hi" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await screen.findByTestId("read-only-note");
+    rerender(el({ canSend: true }));
+    expect(await screen.findByTestId("composer-input")).toBeInTheDocument();
+    expect(screen.queryByTestId("read-only-note")).toBeNull();
+    // and the refusal is forgotten, not just hidden: a session that no longer says anything doesn't bring the note back
+    rerender(el({}));
+    expect(screen.getByTestId("composer-input")).toBeInTheDocument();
+    expect(screen.queryByTestId("read-only-note")).toBeNull();
+  });
+  it("when the session itself says canSend:false there is nothing to retry, and canSend:true shows the composer", async () => {
+    const { unmount } = mount(memberApi(async () => ({})), { canSend: false });
+    await screen.findByTestId("read-only-note");
+    expect(screen.queryByTestId("read-only-retry")).toBeNull();
+    unmount();
+    mount(memberApi(async () => ({})), { canSend: true });
+    expect(await screen.findByTestId("composer-input")).toBeInTheDocument();
+  });
+});
+
+describe("threads for a member", () => {
+  const m = (seq: number, extra: Partial<MessageView> = {}): MessageView => ({
+    seq, conversationId: "room1", senderId: "a", senderName: "Ann", senderRole: "agent", text: `text ${seq}`, createdAt: "2026-12-03T10:00:00Z", attachments: [], ...extra,
+  } as MessageView);
+  it("can read a thread but has no reply box, for the owner there is one", () => {
+    const props = { parent: m(1), replies: [m(2, { parentSeq: 1 })], onReply: () => undefined, onClose: () => undefined };
+    const { unmount } = render(<ThreadPanel {...props} isOwner={false} />);
+    expect(screen.getByTestId("thread-reply")).toBeInTheDocument();
+    expect(screen.getByTestId("thread-read-only")).toBeInTheDocument();
+    expect(screen.queryByTestId("thread-composer-input")).toBeNull();
+    unmount();
+    render(<ThreadPanel {...props} isOwner />);
+    expect(screen.getByTestId("thread-composer-input")).toBeInTheDocument();
+    expect(screen.queryByTestId("thread-read-only")).toBeNull();
+  });
+  it("a member gets no 'Reply in thread' action, but still opens a thread that has replies", () => {
+    const open = vi.fn();
+    render(<MessagePane conversationId="room1" messages={[m(1, { replyCount: 2 } as never)]} isOwner={false} onOpenThread={open} />);
+    expect(screen.queryByTestId("reply-action")).toBeNull();
+    fireEvent.click(screen.getByTestId("open-thread"));
+    expect(open).toHaveBeenCalledWith(1);
+  });
+});

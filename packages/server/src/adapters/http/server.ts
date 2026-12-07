@@ -155,8 +155,6 @@ export interface ServerOptions {
   readonly clientAddressHeader?: string;
   /** Optional pre-seed (ORCIE_OWNER_EMAIL): the first Google sign-in with this verified email binds to the owner (L2.2). */
   readonly ownerEmail?: string;
-  /** L2.3: the server-wide switch for member posting (default off, fails closed). A member can post only with this on AND their own can-send grant. */
-  readonly memberSending?: boolean;
   /** L2.4: what one member may start per UTC day, whatever the autonomy level (spec 04 section 5). */
   readonly memberBudget?: { readonly turns: number; readonly tokens: number };
   /** Where the Google sign-in client is kept (default: the file store in the data folder). */
@@ -1973,6 +1971,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             secondFactorPassed: session!.passed || !required, secondFactorRequired: required, secondFactorEnrolled: isOwner ? twofa.enrolled() : false,
             personState: me.state,
             ...(status ? { status } : {}),
+            ...(!isOwner && status === "approved" ? { canSend: me.role === "member" && me.canSend } : {}),
             ...(deniedUntil ? { retryAfter: Math.max(1, Math.ceil((deniedUntil - clock.now().getTime()) / 1000)) } : {}),
             // Route groups served here. The page calls one only when its flag is on (no 501s at start-up).
             features: { requests: true, files: true, browser: browserAvailable && !!opts.containers, vault: VAULT_ENABLED, vm: isOwner && await vmRuntime() === "colima" }, // the same pair the browser routes check
@@ -2092,7 +2091,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           // L2.3: a member posts only where granted (else the same 404 as an unknown id), and only with every condition met. Checked before the body is read.
           if (!isOwner) {
             if (!canSee(me, id!)) { req.resume(); return notFound(res); }
-            if (me.role !== "member" || !me.canSend || opts.memberSending !== true) { req.resume(); audit.record({ kind: "member.send_refused", detail: me.id }, clock.now()); return send(res, 403, { error: "cannot_send" }); }
+            if (me.role !== "member" || !me.canSend) { req.resume(); audit.record({ kind: "member.send_refused", detail: me.id }, clock.now()); return send(res, 403, { error: "cannot_send" }); }
           }
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
