@@ -58,6 +58,7 @@ describe("stream events", () => {
         case "request": return `request ${ev.request.id}`;
         case "browser": return `${ev.agentId} ${ev.state.holder}`;
         case "hire_plan": return `plan ${ev.plan.conversationId}`;
+        case "access": return `waiting ${ev.waiting}`;
         default: return assertNever(ev);
       }
     };

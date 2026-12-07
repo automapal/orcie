@@ -6,6 +6,7 @@ import { ApiError, SignedOutError, type Api } from "./api";
 import { Avatar } from "./Avatar";
 import { REQUEST_LIMITS, type PromiseView, type RequestView } from "./contract";
 import { ago } from "./relativeTime";
+import { AccessRequests } from "./AccessRequests";
 
 export type NeedsTab = "open" | "snoozed" | "fyi" | "history";
 const TABS: readonly { id: NeedsTab; label: string }[] = [
@@ -33,9 +34,14 @@ export function answerWords(r: RequestView): string {
   return o ? `You chose: ${o}` : "Answered";
 }
 
-export function NeedsPage({ api, agents, changes, onOpenConversation, onSignedOut, onBack, onCount }: {
+export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0, onAccessCount, onOpenConversation, onSignedOut, onBack, onCount }: {
   api: Api;
   agents: readonly { id: string; name: string }[];
+  /** For the grants picker on an access request (D78). */
+  rooms?: readonly { id: string; title: string }[];
+  /** Bumps on every `access` stream event. */
+  accessChanges?: number;
+  onAccessCount?: ((waiting: number) => void) | undefined;
   /** Bumps on every `request` stream event, so the list reloads. */
   changes: number;
   onOpenConversation: (id: string) => void;
@@ -82,6 +88,7 @@ export function NeedsPage({ api, agents, changes, onOpenConversation, onSignedOu
           <button key={t.id} type="button" role="tab" className="chip" data-testid="needs-tab" data-tab={t.id} aria-selected={tab === t.id} aria-pressed={tab === t.id} onClick={() => setTab(t.id)}>{t.label}</button>
         ))}
       </div>
+      {tab === "open" && onAccessCount ? <AccessRequests api={api} rooms={rooms} agents={agents} changes={accessChanges} onCount={onAccessCount} onSignedOut={onSignedOut} /> : null}
       {error ? <p className="error" role="alert" data-testid="needs-error">{error}</p> : null}
       {!loading && !error && list.length === 0 ? <p className="admin-note" data-testid="needs-empty">{tab === "open" ? "Nothing needs you right now." : "Nothing here."}</p> : null}
       <ol className="needs-list">

@@ -12,7 +12,7 @@ import { checkName, NAME_DOMAIN } from "./contract";
 import {
   AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView, type TaskView, TASK_LIMITS,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
-  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
+  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
 import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
 import { normalizePauseEvent } from "./pause-state";
@@ -505,6 +505,26 @@ export class Api {
   async setPersonState(personId: string, state: "approved" | "disabled"): Promise<PersonView> {
     if (state !== "approved" && state !== "disabled") throw new Error("invalid state");
     return this.call<PersonView>("PATCH", `/api/people/${Api.id(personId)}`, { state });
+  }
+  /** D78: the owner clears a member's two-step (their secret and recovery codes) and ends their sign-ins. */
+  async resetPersonTwoFactor(personId: string): Promise<void> {
+    await this.call<unknown>("POST", `/api/people/${Api.id(personId)}/2fa/reset`, {});
+  }
+  /** D78: people waiting to be let in (owner, two-step). Items with a malformed id, name or time are dropped. */
+  async accessRequests(): Promise<AccessRequestsBody> {
+    const r = await this.call<{ requests?: unknown; full?: unknown }>("GET", "/api/people/requests");
+    const ok = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 320;
+    const requests = (Array.isArray(r?.requests) ? r.requests : []).filter((q): q is AccessRequest =>
+      typeof q === "object" && q !== null && isValidId((q as AccessRequest).id) && ok((q as AccessRequest).displayName) && typeof (q as AccessRequest).email === "string"
+      && ok((q as AccessRequest).requestedAt) && ok((q as AccessRequest).expiresAt));
+    return { requests, full: r?.full === true };
+  }
+  /** Approve with grants. Empty by default: the owner ticks each room and agent. */
+  async approveAccess(personId: string, grants: ApproveBody): Promise<PersonView> {
+    return this.call<PersonView>("POST", `/api/people/${Api.id(personId)}/approve`, grants);
+  }
+  async denyAccess(personId: string): Promise<void> {
+    await this.call<unknown>("POST", `/api/people/${Api.id(personId)}/deny`, {});
   }
   async sessions(): Promise<readonly SessionView[]> {
     return (await this.call<{ sessions: SessionView[] }>("GET", "/api/sessions")).sessions.filter((s) => /^[A-Za-z0-9_-]{16,64}$/.test(s.id));

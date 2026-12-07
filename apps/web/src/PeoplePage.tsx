@@ -3,6 +3,12 @@ import { ApiError, SignedOutError, type Api } from "./api";
 import type { PersonView, SessionView } from "./contract";
 import { ago } from "./relativeTime";
 
+/** What the owner sees of a member's own two-step (D78). Only for people who can sign in. */
+export function twoFactorWord(p: PersonView): string | undefined {
+  if (p.role === "owner" || p.state !== "approved" || p.twoFactor === undefined) return undefined;
+  return p.twoFactor ? "Two-step: set up" : "Two-step: not set up yet";
+}
+
 const STATE_WORD: Readonly<Record<PersonView["state"], string>> = { pending: "Waiting for approval", approved: "Approved", disabled: "Turned off" };
 
 function refusalText(e: unknown): string {
@@ -15,7 +21,7 @@ function refusalText(e: unknown): string {
 }
 
 /** Owner only (spec 04 section 1): approve or turn off people, and see and end sign-ins. */
-export function PeoplePage({ api, onSignedOut, onBack }: { api: Api; onSignedOut: () => void; onBack?: (() => void) | undefined }) {
+export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds }: { api: Api; onSignedOut: () => void; onBack?: (() => void) | undefined; onOpenNeeds?: (() => void) | undefined }) {
   const [people, setPeople] = useState<readonly PersonView[] | undefined>(undefined);
   const [sessions, setSessions] = useState<readonly SessionView[]>([]);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -50,11 +56,17 @@ export function PeoplePage({ api, onSignedOut, onBack }: { api: Api; onSignedOut
               <li key={p.id} className="admin-row" data-testid="person-row" data-state={p.state}>
                 <div className="admin-main">
                   <span className="admin-name">{p.displayName}{p.role === "owner" ? <span className="admin-tag">Owner</span> : null}</span>
-                  <span className="admin-sub">{p.email || "Local sign-in only"} · {STATE_WORD[p.state]}{p.lastSeenAt ? ` · seen ${ago(p.lastSeenAt)}` : ""}</span>
+                  <span className="admin-sub">{p.email || "Local sign-in only"} · {STATE_WORD[p.state]}{twoFactorWord(p) ? <span data-testid="person-twofactor"> · {twoFactorWord(p)}</span> : null}{p.lastSeenAt ? ` · seen ${ago(p.lastSeenAt)}` : ""}</span>
                 </div>
                 {p.role !== "owner" ? (
                   <div className="admin-actions">
-                    {p.state !== "approved" ? <button type="button" data-testid="person-approve" disabled={busy !== undefined} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"))}>Approve</button> : null}
+                    {p.state === "pending" ? <button type="button" data-testid="person-answer" onClick={onOpenNeeds}>Answer on Needs you</button> : null}
+                    {p.state === "disabled" ? <button type="button" data-testid="person-approve" disabled={busy !== undefined} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"))}>Turn back on</button> : null}
+                    {p.state === "approved" && p.twoFactor === true ? (confirming === `2fa:${p.id}`
+                      ? <span className="admin-confirm"><span>Reset two-step for {p.displayName}? Their sign-ins end now and they set it up again.</span>
+                          <button type="button" className="danger" data-testid="person-reset-2fa-confirm" onClick={() => void act(p.id, () => api.resetPersonTwoFactor(p.id))}>Reset</button>
+                          <button type="button" onClick={() => setConfirming(undefined)}>Cancel</button></span>
+                      : <button type="button" data-testid="person-reset-2fa" disabled={busy !== undefined} onClick={() => setConfirming(`2fa:${p.id}`)}>Reset two-step</button>) : null}
                     {p.state !== "disabled" ? (confirming === p.id
                       ? <span className="admin-confirm"><span>Turn off {p.displayName}? Their sign-ins end now.</span>
                           <button type="button" className="danger" data-testid="person-disable-confirm" onClick={() => void act(p.id, () => api.setPersonState(p.id, "disabled"))}>Turn off</button>

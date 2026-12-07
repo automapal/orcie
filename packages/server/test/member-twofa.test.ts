@@ -246,7 +246,7 @@ describe("a member's own two-step on the public address", () => {
     expect((await pub("POST", `/api/people/${mia.id}/2fa/reset`, [["Cookie", m.cookie], ["Origin", ORIGIN], ["content-type", "application/json"]], "{}")).status).toBe(404);
   });
 
-  it("a pending person on the public address gets status pending and 403 pending everywhere; a stranger still gets no session", async () => {
+  it("a pending person on the public address gets status pending and 403 pending everywhere; a stranger becomes a pending request", async () => {
     const { g, owner } = await world();
     await g.signInLocal("sub-pat", "pat@example.com"); // pending, never approved
     const r = await g.signInPublic("sub-pat", "pat@example.com");
@@ -259,7 +259,8 @@ describe("a member's own two-step on the public address", () => {
     }
     expect(JSON.stringify(json(await pub("GET", "/api/session", [["Cookie", c]]))).toLowerCase()).not.toContain("owner@");
     const stranger = await g.signInPublic("sub-nobody", "nobody@example.com");
-    expect(stranger.headers["location"]).toBe("/?signin=owner_only");
+    expect(stranger.headers["location"]).toBe("/");
+    expect(json(await pub("GET", "/api/session", [["Cookie", cookieOf(stranger)]])).status).toBe("pending");
     expect(owner.id).toBe("owner");
   });
 
