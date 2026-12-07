@@ -106,9 +106,18 @@ QA's run and never count as an owner-run `pass`.
    "listens only" to the owner and the invitee, at 1280 and 390.
 4. No turn at all (server test): one line each for a member's @mention,
    thread and chain. No turn row is written and no tool runs.
-4a. Owner's @mention (screen): the owner posts in the room without a mention.
-   Pass: the listening agent doesn't reply. Then the owner @mentions it.
-   Pass: it replies once, visible to the members.
+4a. Owner's @mention (screen): the owner posts without a mention: the
+   listening agent doesn't answer. The owner @mentions it: it answers like
+   any agent there, and members see the reply. A member @mentions it: no
+   answer. A thread reply or another agent's chain doesn't wake it.
+4b. Owner's @mention (server test, backend's five tests): the owner's
+   @mention is the only path that writes a turn row for a listening agent;
+   the owner's plain post, a member's @mention, a thread and a chain write
+   none and run no tool. "Owner" is the data-directory owner; a member who
+   holds the owner role doesn't count. The turn is room-scoped (`read_room`
+   and `recall` stay in this room, no memory block) and is tainted if
+   members posted since the agent last spoke, so its gated tools are
+   refused. Not a `pass` from the screen alone.
 5. Owner-only route (server test): a member or viewer gets 404; so do an
    agent not in that room and a DM or agent-pair id (no audit row). A bad
    `mode` gets 400. A change writes one audit row (conversation id, agent
