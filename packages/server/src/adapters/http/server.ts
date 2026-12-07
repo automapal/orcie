@@ -26,6 +26,7 @@ import { openServerKey } from "../server-key.js";
 import { createTwoFactor, type Refusal as TwoFactorRefusalCode } from "../../domain/twofa.js";
 import type { MemberStatus } from "@orcie/contract";
 import { openSqlitePeople, OWNER_ID, type Person } from "../sqlite-people.js";
+import { openSqliteInvites } from "../sqlite-invites.js";
 import { openFileCredentials } from "../file-credentials.js";
 import { createFakeIdp, createGoogleIdp, pkceChallenge, verifyIdToken, type IdentityProvider } from "../google-idp.js";
 import { preSigninCookie, preSigninCookieName, readCookie, sessionCookieAttrs, sessionCookieName } from "./cookies.js";
@@ -273,7 +274,7 @@ const hostCount = (raw: readonly string[]) => { let n = 0; for (let i = 0; i < r
  * external agents, which are set up from the owner's own computer.
  */
 const PUBLIC_ACCESS = new Set(["health", "public", "session", "viewer", "member", "owner"]);
-const PUBLIC_DENY = ["/api/system/vm", "/api/peers", "/api/external", "/api/2fa/enroll", "/api/2fa/confirm", "/api/2fa/reset", "/api/local-signin", "/api/fleet", "/api/test", "/api/status"];
+const PUBLIC_DENY = ["/api/invites", "/api/system/vm", "/api/peers", "/api/external", "/api/2fa/enroll", "/api/2fa/confirm", "/api/2fa/reset", "/api/local-signin", "/api/fleet", "/api/test", "/api/status"];
 const publicRouteAllowed = (p: RoutePolicy) => PUBLIC_ACCESS.has(p.access) && !PUBLIC_DENY.some((d) => p.pattern === d || p.pattern.startsWith(`${d}/`));
 const MAX_PENDING_LINKS = 20;
 /** 0.0.102: for this long after a name is approved, a tunnel refused with name_unknown is retried every C1_FRESH_RETRY_MS. */
@@ -538,6 +539,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     console.error(`vault unavailable: ${e.message}`);
   }
   const people = openSqlitePeople(opts.dataDir, workspaceId, clock.now());
+  const invites = openSqliteInvites(opts.dataDir, workspaceId);
   const credentials = opts.credentials ?? openFileCredentials(opts.dataDir, workspaceId);
   // Google sign-in (spec 04 section 1). With test login on, and only then, the fake issuer stands in for Google.
   const fakeIdp = opts.testLogin ? createFakeIdp(clock) : undefined;
@@ -1686,6 +1688,33 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           audit.record({ kind: "access.denied", detail: person.id }, clock.now());
           publishAccess();
           return send(res, 200, { denied: true, retryAfter: Math.floor(DENY_MS / 1000) });
+        }
+        // D78 part (c): invites. The owner names a Google email and its grants ahead of time; the first sign-in of a verified matching
+        // email becomes approved with exactly those grants (consume is wired into the Google callback separately).
+        case "GET /api/invites": return send(res, 200, { invites: invites.list(clock.now()).map(({ grants: _g, ...i }) => i) });
+        case "POST /api/invites": {
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !["email", "role", "canSend", "rooms", "agents"].includes(k))) return send(res, 400, { error: "bad_request", code: "bad_grants" });
+          const email = typeof b["email"] === "string" ? b["email"].trim() : "";
+          if (email.length > 254 || !/^[^\s@<>"',;:()\[\]\\]+@[^\s@<>"',;:()\[\]\\]+\.[^\s@<>"',;:()\[\]\\]+$/.test(email)) return send(res, 400, { error: "bad_request", code: "bad_email" });
+          const strs = (v: unknown): string[] | undefined => v === undefined ? [] : (Array.isArray(v) && v.length <= 500 && v.every((x) => typeof x === "string" && x.length > 0 && x.length <= 100) ? [...new Set(v as string[])] : undefined);
+          const role = b["role"] ?? "viewer", rooms = strs(b["rooms"]), agentIds = strs(b["agents"]);
+          if ((role !== "member" && role !== "viewer") || (b["canSend"] !== undefined && typeof b["canSend"] !== "boolean") || !rooms || !agentIds) return send(res, 400, { error: "bad_request", code: "bad_grants" });
+          if (!rooms.every((r) => store.conversation(r)?.kind === "room") || !agentIds.every((a) => store.agents().some((x) => x.id === a))) return send(res, 400, { error: "bad_request", code: "bad_grants" });
+          const owner = people.get(OWNER_ID);
+          if (owner && owner.email.toLowerCase() === email.toLowerCase()) return send(res, 400, { error: "bad_request", code: "bad_email" });
+          const made = invites.create(email, { role: role as "member" | "viewer", canSend: b["canSend"] === true && role === "member", rooms, agents: agentIds }, clock.now());
+          if (!made) return send(res, 409, { error: "invite_exists", code: "invite_exists" });
+          audit.record({ kind: "invite.created", detail: `${made.id}: role ${role}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
+          const { grants: _g, ...pub } = made;
+          return send(res, 201, pub);
+        }
+        case "DELETE /api/invites/:id": {
+          req.resume();
+          if (!invites.delete(id!)) return send(res, 404, { error: "not_found", code: "not_found" });
+          audit.record({ kind: "invite.deleted", detail: id! }, clock.now());
+          return send(res, 204);
         }
         case "PUT /api/people/:id/access": {
           const body = await readJson(req);
@@ -3287,6 +3316,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       vault?.close();
       external.close();
       people.close();
+      invites.close();
       memory.close();
       delivery.close();
       audit.close();

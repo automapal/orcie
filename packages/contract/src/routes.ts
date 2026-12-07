@@ -60,6 +60,10 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/people/requests", access: "owner" },
   { method: "POST", pattern: "/api/people/:id/approve", access: "owner" },
   { method: "POST", pattern: "/api/people/:id/deny", access: "owner" },
+  /** D78 part (c): invites (owner, two-step, CSRF). Never on the public listener. */
+  { method: "GET", pattern: "/api/invites", access: "owner" },
+  { method: "POST", pattern: "/api/invites", access: "owner" },
+  { method: "DELETE", pattern: "/api/invites/:id", access: "owner" },
   { method: "GET", pattern: "/api/sessions", access: "owner" },
   { method: "POST", pattern: "/api/sessions/:id/revoke", access: "owner" },
   /** Lost phone: `orcie 2fa-reset` on the machine (local request and the service token). The only way to remove 2FA. */
