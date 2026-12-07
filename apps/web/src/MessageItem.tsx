@@ -79,6 +79,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
         {showHeader && !system ? (
           <div className="post-head">
             <span className={`post-author name-hue-${hueOf(m.senderName)}`}>{m.senderName}</span>
+            {m.senderOrg ? <span className="post-org" data-testid="post-org"> · {m.senderOrg}</span> : null}
             {ROLE_WORD[m.senderRole] ? <span className="post-role">{ROLE_WORD[m.senderRole]}</span> : null}
             <time dateTime={m.createdAt}>{time}</time>
             {isOwner && m.tainted ? <span className="post-tainted" data-testid="post-tainted" title={TAINTED_TITLE}>read outside content</span> : null}

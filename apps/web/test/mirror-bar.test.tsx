@@ -7,7 +7,7 @@ const mine = [{ id: "a1", name: "Scout", status: "idle" }, { id: "a2", name: "Mi
 
 describe("MirrorBar", () => {
   it("is read-only: only Add my agent and Leave, no message box", () => {
-    render(<MirrorBar mirror={{ hostOrg: "Acme", state: "active" }} myAgents={mine} onAdd={vi.fn()} onLeave={vi.fn()} />);
+    render(<MirrorBar mirror={{ hostOrg: "Acme", state: "active", agents: [] }} myAgents={mine} onAdd={vi.fn()} onLeave={vi.fn()} />);
     expect(screen.getByTestId("mirror-line").textContent).toContain("Acme");
     expect(screen.getByTestId("mirror-add")).toBeTruthy();
     expect(screen.getByTestId("mirror-leave")).toBeTruthy();
@@ -23,12 +23,12 @@ describe("MirrorBar", () => {
   });
   it("leaves, and shows an error when it fails", async () => {
     const onLeave = vi.fn().mockRejectedValue(new Error("x"));
-    render(<MirrorBar mirror={{ hostOrg: "Acme", state: "active" }} myAgents={mine} onAdd={vi.fn()} onLeave={onLeave} />);
+    render(<MirrorBar mirror={{ hostOrg: "Acme", state: "active", agents: [] }} myAgents={mine} onAdd={vi.fn()} onLeave={onLeave} />);
     fireEvent.click(screen.getByTestId("mirror-leave"));
     await waitFor(() => expect(screen.getByTestId("mirror-error")).toBeTruthy());
   });
   it("an ended room has no controls", () => {
-    render(<MirrorBar mirror={{ hostOrg: "Acme", state: "ended" }} myAgents={mine} onAdd={vi.fn()} onLeave={vi.fn()} />);
+    render(<MirrorBar mirror={{ hostOrg: "Acme", state: "ended", agents: [] }} myAgents={mine} onAdd={vi.fn()} onLeave={vi.fn()} />);
     expect(screen.queryByTestId("mirror-add")).toBeNull();
     expect(screen.queryByTestId("mirror-leave")).toBeNull();
     expect(screen.getByTestId("mirror-line").textContent).toContain("ended");
