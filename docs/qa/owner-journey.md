@@ -29,3 +29,29 @@ CI with the fake provider does not replace it. A failed step blocks the release.
 | 17 | Member (if members are on): approve a test member, grant one room | They see only that room; their message gets an answer; the owner's DM stays invisible to them. |
 
 Add a step whenever the owner reports something CI missed: the report is the step.
+
+## Invitee posts in a room and an agent answers
+Run on a fresh Orcie with the member-send fix. Post `step N pass|fail|skip`
+with a screenshot for any fail. Label who ran each step.
+
+1. Owner invites a test Gmail: one room, one agent, "can send" on.
+2. That Gmail signs in on the public address with Google alone (D83).
+   Pass: lands in the app, not on a waiting page.
+3. Sidebar shows only the granted room. No Rooms "+", no "Hire one to get
+   started", no Org chart. Check at 1280 and 390 px.
+4. Invitee posts "hi (PM check)" in the granted room.
+   Pass: sent, no "Not sent."; the granted agent answers within 2 minutes.
+5. Owner turns "can send" off in People.
+   Pass: the invitee sees "You can read this room. Ask the owner to let you
+   post." and no composer. A send made another way is refused with a stated
+   reason, never a bare "Not sent."
+6. Limits: 20 posts a minute, 200 an hour, plus the daily budget (per QA).
+   Run: send 21 short posts within a minute and expect "Too many messages".
+   Pass: the 21st is refused with that text, and the agent isn't flooded.
+   Daily budget: skip unless a test build lowers it.
+7. Not granted: an agent or room the invitee wasn't granted isn't listed,
+   and a direct request gets 404. An ungranted agent in a granted room
+   must not answer.
+8. Taint: evidence is the audit lines `member.posted` and
+   `member.send_refused`, plus the backend e2e for tainted member posts.
+   Pass = those lines quoted. The UI can't show it.
