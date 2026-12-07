@@ -124,4 +124,33 @@ describe("C4 routes", () => {
     expect(v.id).toBe(rid);
     expect(v.sharedWith).toBeUndefined(); expect(v.remoteMembers).toBeUndefined(); expect(JSON.stringify(v)).not.toContain(aToB);
   });
+  it("a member granted another Orcie's mirror still can't list, read, post in or search it (QA)", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    const { aToB } = await pair(a, b);
+    const rid = await room(a);
+    expect((await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: aToB })).status).toBe(200);
+    expect((await a.call("POST", `/api/conversations/${rid}/messages`, { text: "zebraquartz from the host", clientMessageId: "q1" })).status).toBeLessThan(300);
+    const mirrorOf = async () => ((await b.get("/api/conversations")).conversations as any[]).find((c) => c.mirror);
+    await until(async () => !!(await mirrorOf()));
+    const mid = (await mirrorOf()).id as string;
+    await until(async () => JSON.stringify(await b.get(`/api/conversations/${mid}/messages`)).includes("zebraquartz"));
+    const token = readFileSync(join(b.dir, "service-token"), "utf8").trim();
+    const l = await fetch(`${b.srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ as: "person", email: "mia@example.com" }) });
+    const cookie = (l.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
+    const me = await j(await fetch(`${b.srv.url}/api/session`, { headers: { cookie } }));
+    const csrf = me.csrfToken as string;
+    expect((await b.call("PATCH", `/api/people/${me.personId}`, { state: "approved" })).status).toBe(200);
+    // The owner grants the mirror's id (by mistake, or because the access route accepts any room id): the grant must not open it.
+    const g = await b.call("PUT", `/api/people/${me.personId}/access`, { role: "member", canSend: true, rooms: [mid], agents: [] });
+    expect([200, 400, 404]).toContain(g.status);
+    const m = (method: string, path: string, body?: unknown) => fetch(`${b.srv.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+    const list = await j(await m("GET", "/api/conversations"));
+    expect(JSON.stringify(list)).not.toContain(mid);
+    expect((await m("GET", `/api/conversations/${mid}`)).status).toBe(404);
+    expect((await m("GET", `/api/conversations/${mid}/messages`)).status).toBe(404);
+    expect((await m("POST", `/api/conversations/${mid}/messages`, { text: "hi", clientMessageId: "q2" })).status).toBe(404);
+    const found = await m("GET", `/api/search?q=zebraquartz`);
+    expect(JSON.stringify(await found.json().catch(() => ({})))).not.toContain("zebraquartz");
+  });
 });
+
