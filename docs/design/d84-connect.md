@@ -1,87 +1,105 @@
 # D84: one Google sign-in connects to the cloud and makes you the owner
 
-Status: design for review (automapal-backend-dev). Replaces the separate Connect-with-name plan: the name is part of the same flow.
+Status: design for review (automapal-backend-dev), per the lead's ruling: the instance checks Google's own ID token and binds
+the owner by Google's `sub`. The cloud passes the token through and never vouches for who owns an instance. The name is
+part of the same flow (this replaces the separate Connect-with-name plan).
 
 ## What the owner does
 
-1. Settings → Connect to Automapal cloud (local address only; owner session with two-step passed, as today).
-2. Types the name they want (`<name>.user.orcie.automapal.com`) and presses Continue.
-3. The browser goes to the cloud, which runs Google once and shows: "Register this Orcie as **name**.user.orcie.automapal.com and
-   make **you@gmail.com** its owner? Its key begins with `abcd1234…`." Cancel comes first.
-4. Back on the Orcie: "Connected as **name**, owner **you@gmail.com**. [Confirm]". One click.
+1. Settings → Automapal cloud, on the local address (owner session, two-step passed if set up): types the name
+   (`<name>.user.orcie.automapal.com`) and presses **Continue with Google**.
+2. One Google sign-in, run by the cloud with Automapal's OAuth client. The cloud page then asks: "Register this Orcie as
+   **name**.user.orcie.automapal.com? Its key begins with `abcd1234…`." Cancel comes first.
+3. The browser returns to the Orcie's local Settings (loopback callback): "Link **you@gmail.com** as the owner of this Orcie?"
+   [Cancel] [Confirm].
+4. Confirm: the Orcie is registered under that name and the account is its owner. Nothing else asks for Google again.
 
-That is the only Google sign-in. Afterwards the public address recognises that account as the owner (owner two-step still
-applies, D83). Settings → Link Google disappears as a separate step: Settings shows the linked account and Unlink only.
+## Trust
 
-## Answer to the key question
+- The instance holds no OAuth client and no secret (D40). It pins, in the release like the cloud root key, Automapal's Google
+  OAuth client id (public, not a secret).
+- The owner binding rests on Google's signature only. A broken or compromised cloud can't sign a Google token. It could still
+  run its own Google sign-in with someone else's account and the instance's nonce, which it sees; the local confirmation (step
+  3) and the 10-minute `iat` limit close that: a stranger's email is declined by the owner.
+- The cloud stays the trust root for registration and names (as today), not for ownership.
 
-Yes: the cloud's Google step at registration hands the instance a signed statement, with no second OAuth round. The approve
-page already signs the owner in with Google (`Registry.approve(request_id, google:<sub>)`). The registration's `complete`
-call, which only the key holder can make, now also returns an assertion in the existing C0 format (EdDSA, root-verified key
-list, `jti` replay store), with a new purpose `owner` so a `signin` or `link` assertion can never stand in for it:
+## Protocol
 
-`{iss, aud: <instance id>, purpose: "owner", sub: <pairwise sub for this instance id>, email, nonce, iat, exp ≤ 120 s, jti}`
-
-The instance's own link flow is not run first: it needs a registered instance to exist (the pairwise `sub` is derived from the
-instance id), so it could only come after registration, as a second Google round.
-
-## Protocol changes
-
-- `POST /api/v1/instances` (Connect-with-name folded in) takes `{public_key, name, redirect_uri, state, nonce, iat, sig}`. `sig` is
-  the instance key over a labelled text (`orcie-d84-register\n` + the fields), so the name, the return address and the nonce
-  can't be swapped in transit. `redirect_uri` must be `http://127.0.0.1:<port>/api/auth/cloud/callback` (loopback only: before
-  registration there is no public name). The cloud checks the name first and refuses a taken, held, reserved or invalid name
-  with `409`/`400` before any approve page exists. Two pending requests for one name: only the first approved gets it; the
-  second approval answers `409 name_taken` and approves nothing.
-- `/approve` runs Google, shows the page in step 3 (CSRF form, Cancel first, the existing headers), and on Approve records the
-  owner, makes the name active and redirects to `redirect_uri?code=&state=` (`code`: 32 random bytes, SHA-256 kept 60 s, bound
-  to the request and the nonce).
-- `POST /api/v1/instances/{request_id}/complete {signature, code, nonce}` → `200 {instance_id, name, assertion}`. The code is
-  single use and bound to this request; a wrong code or nonce gets the same `404` as a bad signature.
-- Older Macs (no `name`/`redirect_uri` in the request): the old polling flow, unchanged, with no assertion. They are offered the
-  one-time link below.
+- `POST {cloud}/api/v1/instances {public_key, name, redirect_uri, nonce, iat, sig}`. `sig` is the instance key over a labelled
+  text (`orcie-d84-register\n` + the fields). `redirect_uri` must be `http://127.0.0.1:<port>/api/auth/cloud/callback`.
+  `nonce` is the instance's: 32 random bytes, single use, tied to the local owner session. The cloud refuses a taken, held,
+  reserved or invalid name (`409`/`400`) before an approve page exists. Answer: `{request_id, challenge, approve_url}`.
+- `/approve` runs Google with `nonce` set to the instance's nonce (Google puts it into the ID token unchanged), shows the
+  step 2 page (CSRF form, Cancel first, existing headers), and on Approve records the registration and the name, then
+  redirects to `redirect_uri?code=&state=<request_id>` (`code`: 32 random bytes, SHA-256 kept 60 s, single use, bound to the
+  request). Two pending requests for one name: only the first approved gets it; the second gets `409 name_taken`.
+- `POST {cloud}/api/v1/instances/{request_id}/complete {signature, code}` (signature over the challenge, as today) →
+  `200 {instance_id, name, id_token}`, where `id_token` is Google's ID token exactly as Google issued it. A wrong code gets the
+  same `404` as a bad signature. The cloud keeps the token only until this call.
+- Owner sign-in on the public address afterwards: the `signin` exchange returns Google's `id_token` next to the assertion. The
+  owner is matched only on the instance-checked Google `sub`; members keep D40's pairwise `sub`.
+- Older Macs (no `name`/`redirect_uri`): the old polling flow, unchanged, no token. They get the one-time link offer below.
 
 ## On the instance
 
-- `POST /api/cloud/connect {name}`: owner, two-step passed, CSRF, local address only (`PUBLIC_DENY`). Creates a flow of kind
-  `connect` bound to this session (`newFlow`, as the link flow), with its `state` and `nonce`, and answers `{approveUrl}`.
-- Callback (`/api/auth/cloud/callback` with a `connect` flow): only in the session that started it. Calls `complete` with the
-  challenge signature, the code and the flow's nonce; fetches and root-verifies the key list; verifies the assertion
-  (`purpose: "owner"`, `aud` = the instance id returned by this same call, the flow's nonce, expiry, `jti` once). On success the
-  flow holds `{instanceId, name, sub, email}`; nothing is stored yet.
-- `POST /api/cloud/connect/complete` (same session, CSRF, the page's Confirm): in one transaction stores the registration and
-  the active name and sets the owner's `sub` and email (`people.setSub(OWNER_ID, …)`), with audit `cloud.connected` (no email).
-  Refused, and nothing stored, if that `sub` already belongs to another person (as the link route does today).
-- No Confirm within 10 minutes, or "That's not me": the instance deletes the registration at the cloud with the existing
-  signed delete, so there is never a cloud registration without a linked owner.
-- Already connected with no owner Google linked (Orcies connected before D84): the connected page shows "Link your Google
-  account so you're recognised on your address" once, which runs today's link flow (one Google round). Dismissed, it stays in
-  Settings.
+- `POST /api/cloud/connect {name}`: owner, two-step passed if set up, CSRF; on `PUBLIC_DENY` (local only). Creates a `connect` flow bound to this session (`newFlow`, as the link flow),
+  with the nonce, and answers `{approveUrl}`.
+- Callback (`/api/auth/cloud/callback?code=&state=` for a `connect` flow): only in the session that started it; calls
+  `complete`; stores the registration and name (the cloud has them; D84's "no registration without an owner" is kept by the
+  undo below). Then checks the `id_token`:
+  - RS256 with a current Google key (fetched from Google's published key set, cached by `kid`, refreshed on an unknown `kid`);
+  - `iss` is `https://accounts.google.com` or `accounts.google.com`; `aud` is the pinned client id (and `azp`, if present);
+  - `exp` in the future; `iat` at most 10 minutes old; `email_verified === true`;
+  - `nonce` equals this flow's nonce, which is then spent.
+  On success the flow holds `{sub, email}`; nothing is bound yet. The page shows the step 3 question.
+- `POST /api/cloud/connect/confirm` (same session, CSRF): binds the owner (`people.setSub(OWNER_ID, sub, email)`), one audit line
+  `owner.google_linked` (no email). `POST /api/cloud/connect/cancel`, or no confirm in 10 minutes: binds nothing and deletes the
+  registration at the cloud with the existing signed delete.
+- Already connected with no owner Google bound (connected before D84): the connected page offers "Link your Google account"
+  once. It runs the same token check through the `link` purpose (the cloud returns the `id_token` from the `link` exchange too),
+  local only, with a nonce, the same confirm, and only while nothing is bound.
 
-## Why the binding is exactly the Google account that did Connect
+## Binding rules (QA's points)
 
-- The `sub` comes only from an `owner` assertion, which only the cloud's signing key can make, for the account that approved
-  that request id on the cloud's page.
-- Only the holder of the instance key can fetch it (`complete` is signed), and `aud` must equal the instance id from the same call.
-- The flow is bound to the owner's local session (two-step passed), and the `nonce` in the assertion must be that flow's.
-- A forged callback (someone who saw the approve URL approves with their own Google and sends the owner's browser the
-  callback) still needs the owner's Confirm, which shows the email. The email shown is the assertion's, not a query parameter.
+1. Connect, the link and confirm are local only (`PUBLIC_DENY`), owner session with two-step passed if set up.
+2. Bound by Google `sub`, never by email, only from a token carrying the nonce this session started, `email_verified: true`,
+   `aud` the pinned client id, fresh `iat` and `exp`.
+4. Binding happens once: if an owner Google is already bound and a different `sub` arrives, it's refused
+   (`owner_linked_elsewhere`) and nothing is stored. Changing it is Unlink first: local only, two-step, and it ends every
+   session on the public address. The same `sub` again is a no-op.
+5. The one-time offer follows the same rules.
+6. Owner two-step still applies on the public address after binding; binding grants nothing there until the owner has set
+   up two-step (`2fa_enroll_locally`, unchanged). One audit line per binding.
 
-## Note: re-registering changes every `sub`
+## Outcome codes (for the page)
 
-D40's pairwise `sub` is derived from the instance id. Disconnect and Connect again gives a new id, so every person's `sub`
-changes. With D84 the owner is relinked by the new Connect itself. Members come back as pending requests (D40 already says
-so); invites and People show "previously approved as …" as today.
+On the callback redirect to `/settings?connect=<code>`: `confirm` (show the question), `cancelled` (Cancel at Google or the
+cloud page), `email_unverified`, `token_invalid` (signature, issuer, audience, expiry or nonce), `token_stale` (`iat` over 10
+minutes), `owner_linked_elsewhere`, `name_taken`, `cloud_unreachable`. From confirm: `204`, or `409 owner_linked_elsewhere`,
+`404` (no finished flow for this session). The page reads `googleLinked` on the owner's row in `GET /api/people` and shows an
+email as the owner only after confirm succeeded.
+
+## Note: re-registering
+
+Disconnect and Connect again gives a new instance id. The owner's binding is Google's own `sub`, so it survives; the Connect
+token must carry the same `sub` (rule 4). Members' pairwise `sub`s change, so they come back as pending requests (D40).
 
 ## Tests (before code)
 
-Cloud: a register request with a changed name, `redirect_uri` or nonce fails the signature; a non-loopback `redirect_uri` is
-`400`; a taken name is refused before an approve page exists; two pending requests for one name, only the first approved gets
-it; the code works once, only for its request and nonce; the assertion's `purpose`, `aud`, `nonce` and `sub` are right, and a
-`signin` assertion is refused where an `owner` one is expected (and the other way round).
+Instance:
+- Connect, the link and confirm on the public address get `404` and start nothing.
+- A nonce already used, a nonce from another session, an expired token, a token with `iat` older than 10 minutes: refused,
+  nothing bound.
+- `email_verified: false`: refused.
+- A token for another client id (`aud`), or signed by a key not in Google's set: refused.
+- A different `sub` after binding: refused, the binding unchanged.
+- The owner declines the email: nothing bound, the cloud registration deleted.
+- Confirm binds exactly the token's `sub`; one audit line without the email.
+- After binding, a Google sign-in on the public address with that account is the owner and still needs two-step; another
+  account is a stranger.
+- An older Mac's polling flow still registers and then offers the link once.
 
-Instance: connect is refused without two-step, without CSRF and on the public address; the callback in another session does
-nothing; a wrong `aud`, `nonce`, `purpose`, an expired or replayed assertion links nobody and stores no registration; Confirm
-stores registration, name and owner `sub` together; no Confirm in 10 minutes deletes the cloud registration; a `sub` that
-belongs to a member is refused; after Confirm a Google sign-in on the public address with that account is the owner and
-still needs two-step; an older Mac's polling flow still registers and then offers the link once.
+Cloud:
+- A register request with a changed name, `redirect_uri` or nonce fails its signature; a non-loopback `redirect_uri` is `400`.
+- A taken name is refused before an approve page exists; of two pending requests for one name only the first approved gets it.
+- The code works once, only for its request; the `id_token` handed over is Google's, with the instance's nonce.
