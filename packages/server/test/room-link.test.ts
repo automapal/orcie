@@ -73,7 +73,7 @@ describe("C4 link: registration and roles", () => {
     store!.addInvite({ roomId: "h1", peerId: "pA", agentRef: ORG_REF, delivery: "all", createdAt: new Date(t0).toISOString(), expiresAt: new Date(t0 + 1e9).toISOString() });
     store!.addMember({ roomId: "h1", peerId: "pA", agentRef: "ag1", name: "Scout", delivery: "all", joinedAt: new Date(t0).toISOString() }, { agentsPerRoom: 10, roomsPerPeer: 50 });
     await call("room.leave", "pA", fr("room.leave", { roomId: "h1", agentId: "ag1" }));
-    expect(store!.member("h1", "pA", "ag1")).toBeUndefined(); expect(hostEv).toEqual([["left", { peerId: "pA", org: "Alpha Org", roomId: "h1", agentRef: "ag1" }]]);
+    expect(store!.member("h1", "pA", "ag1")).toBeUndefined(); expect(hostEv).toEqual([["left", { peerId: "pA", org: "Alpha Org", roomId: "h1", agentRef: "ag1", name: "Scout" }]]);
     expect(guest).toHaveLength(2);
   });
 });

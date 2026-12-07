@@ -3450,9 +3450,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     isMirror: (roomId, peerId) => guestTap.isMirror(roomId, peerId),
     host: { joined: (j) => {
       audit.record({ kind: "room.agent_joined", detail: `pairing ${j.peerId}: an agent joined a shared room` }, clock.now());
+      // A system line on the host (labels are already cleaned by the strict parse); it is a system message, so it is never forwarded back.
+      roomLine(j.roomId, `${j.name} (${j.org}) joined the room.`);
       // The guest's first add is its acceptance: the share no longer lapses with the invite's 7 days, so later adds are not refused.
       netRooms.addInvite({ roomId: j.roomId, peerId: j.peerId, agentRef: ORG_REF, delivery: "all", createdAt: clock.now().toISOString(), expiresAt: new Date(clock.now().getTime() + 365 * 86_400_000).toISOString() });
-    }, left: (l) => audit.record({ kind: "room.agent_left", detail: `pairing ${l.peerId}: an agent left a shared room` }, clock.now()), reply: () => { /* no guest turn yet */ } },
+    }, left: (l) => {
+      audit.record({ kind: "room.agent_left", detail: `pairing ${l.peerId}: an agent left a shared room` }, clock.now());
+      roomLine(l.roomId, `${l.name} (${l.org}) left the room.`);
+    }, reply: () => { /* no guest turn yet */ } },
     guest: { invited: (r) => guestTap.invited(r), msg: (r) => guestTap.msg(r), ended: (r) => guestTap.ended(r) },
   });
   const offRoomEvents = store.onEvent((_id, json) => {

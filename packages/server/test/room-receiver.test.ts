@@ -191,7 +191,7 @@ describe("C4 receiver: room.agents, the whole Orcie leaving, and acks", () => {
     share("r1", "pA"); join_("r1", "pA", "ag1"); join_("r1", "pB", "bg1");
     await r.handlers["room.agents"](agents("pA", "r1", { remove: ["bg1", "nope", "ag1"] }));
     expect(store!.member("r1", "pB", "bg1")).toBeDefined(); expect(store!.member("r1", "pA", "ag1")).toBeUndefined();
-    expect(left).toEqual([{ peerId: "pA", org: "Alpha Org", roomId: "r1", agentRef: "ag1" }]);
+    expect(left).toEqual([{ peerId: "pA", org: "Alpha Org", roomId: "r1", agentRef: "ag1", name: "Agent ag1" }]);
     expect(refusals()).toEqual(["pairing pA: room.agents refused: not_in_room", "pairing pA: room.agents refused: not_in_room"]);
   });
 
