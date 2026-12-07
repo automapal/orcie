@@ -152,6 +152,18 @@ describe("EnrollScreen on the public address (D85)", () => {
     await waitFor(() => expect(screen.getByTestId("twofa-error")).toHaveTextContent("Try again in 3 minutes"));
     expect(screen.getByTestId("twofa-setup-code")).toHaveValue(""); // cleared after every try, 429 included
   });
+  it("a confirm refused because setup began in another session says so, and does not ask for a new code", async () => {
+    const api = { publicAddress: true, twoFactorEnroll: vi.fn(async () => secret), twoFactorConfirm: vi.fn(async () => { throw new ApiError(403, "setup_code_required"); }) } as unknown as Api;
+    render(<EnrollScreen api={api} required onDone={() => undefined} onSignedOut={() => undefined} />);
+    fireEvent.change(screen.getByTestId("twofa-setup-code"), { target: { value: "ABCD1234" } });
+    fireEvent.click(screen.getByTestId("twofa-start"));
+    await screen.findByTestId("qr-code");
+    fireEvent.change(screen.getByTestId("twofa-code"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByTestId("twofa-confirm"));
+    const err = await screen.findByTestId("twofa-error");
+    expect(err).toHaveTextContent("started in another tab or window");
+    expect(err).not.toHaveTextContent("setup code");
+  });
   it("the request carries setupCode only on the public address, and nothing else", async () => {
     const calls: { path: string; body: unknown }[] = [];
     const mk = (pub: boolean) => {
