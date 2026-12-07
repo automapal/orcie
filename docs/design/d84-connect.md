@@ -164,7 +164,9 @@ page opens `approve_url` in a new tab and polls `GET /api/cloud/connect`), so th
 - **Global lockout (a known, accepted limit).** After 200 wrong codes in an hour across all addresses, `/link` refuses every
   code, right ones included, for the rest of that hour, and says "Too many attempts right now, try again in N minutes". Someone
   can use this to block headless Connect for everyone for up to an hour; it can't bind anything. The owner restarts the
-  terminal flow for a fresh code once the hour is over. The web Connect (`approve_url`) isn't affected.
+  terminal flow for a fresh code once the hour is over. The web Connect (`approve_url`) isn't affected. Each time the
+  lockout starts, the cloud writes one log line (start time, count). GAPS has the fix: a right code for a flow that hasn't
+  expired always works.
 - `POST /api/v1/instances/{request_id}/complete {signature}` (over the challenge, as today) answers `202 waiting`,
   `429 slow_down` (polled faster than `interval`; the instance adds 5 s), `403 refused`, `409 name_taken`, `410 expired_token`
   (the instance stops), or `200 {instance_id, name, id_token}`. The `id_token` is handed over once; the cloud deletes it then,
@@ -187,9 +189,9 @@ page opens `approve_url` in a new tab and polls `GET /api/cloud/connect`), so th
 - **The owner question, interactive:** `Link you@gmail.com as the owner? [y/N]`, default No. Only a typed `y` or `yes` on a
   terminal confirms. Anything else, an empty line, a closed stdin, no terminal (stdin not a TTY), Ctrl-C or 10 minutes without
   an answer binds nothing and deletes the registration. `--yes` skips only the engine and install prompts, never this one.
-- **The owner question, scripted (QA's ruling):** `--owner <email>` replaces the prompt; with it there is no prompt. It confirms
-  only if the token passed every check (including `email_verified` and the nonce) and its email equals `<email>` exactly after
-  lowercasing both. On a mismatch nothing is bound, the registration is deleted and the command exits non-zero.
+- No flag confirms the owner (lead's ruling). `--owner <email>` was found safe under QA's conditions (exact match after
+  lowercasing on a fully checked token, no prompt with it, a mismatch deletes and exits non-zero) and comes back on those terms
+  only if a need appears, such as provisioning without a person. Scripts and tests answer through a pseudo-terminal.
 - **Two-step before anything is reachable.** After confirm, if the owner has no two-step yet (`orcie setup`, and `orcie connect`
   on an Orcie without it), two-step is set up in the terminal: the authenticator's QR code as text plus the `otpauth://` link,
   one code to check it, then the recovery codes, printed once. Only then is the name claimed, the tunnel started and autostart
@@ -206,19 +208,18 @@ page opens `approve_url` in a new tab and polls `GET /api/cloud/connect`), so th
   attacker's own box. The owner's existing Orcie isn't affected: its nonce and key don't match, so that token is a stranger's
   there. The typed code (never in a link), the key prefix on both screens, the warning line and the 10-minute life make it
   harder. The reverse (someone approves the owner's code with their own Google account) ends at the terminal question with the
-  stranger's email, which the owner declines, or at an `--owner` mismatch.
+  stranger's email, which the owner declines.
 
 ### Tests
 
 - Cloud: `user_code` alphabet and length; the 6th wrong entry from one address in 10 minutes is refused; after 200 wrong
-  entries in an hour a right code is refused with the "try again in N minutes" page; a code entered for a flow started by
+  entries in an hour a right code is refused with the "try again in N minutes" page and one log line is written; a code entered for a flow started by
   another key never hands a token to this instance; a code works once, not after 600 s, not after deny; `approve_url`'s value is
   32 random bytes, works once, and the `request_id` alone opens nothing; polling faster than `interval` gets `429 slow_down`; a
   poll signed by another key, or after the hand-over, is `404`; expiry gives `expired_token`; the `id_token` is handed over once
   and is gone 10 minutes after approval; one pending request per key.
 - Instance: the device routes refuse a browser session and the public address; anything but a typed `y`/`yes`, a closed stdin,
-  no TTY, and `--yes` with a valid token bind nothing and delete the registration; `--owner` with the token's email in other
-  letter case binds; `--owner` with a different email binds nothing, deletes the registration and exits non-zero; an email and
+  no TTY, and `--yes` with a valid token bind nothing and delete the registration; `--owner` is refused as an unknown flag; an email and
   a name containing `\x1b[` are printed without the escape sequence; a phished flow's token (another flow's nonce) is a stranger
   at public sign-in; a run interrupted after the link leaves the public address answering nothing; `--skip-2fa` then a restart
   leaves it answering nothing and autostart not installed; `orcie connect` on an Orcie without two-step keeps the address dark
