@@ -50,7 +50,7 @@ function via(name: string, method: string, path: string, o: { cookie?: string; b
 const cookieOf = (h: Record<string, string | string[] | undefined>, name: string) => ([] as string[]).concat(h["set-cookie"] ?? []).find((c) => c.startsWith(`${name}=`))?.split(";")[0] ?? "";
 
 /** The owner locally, two-step set up and passed; registered with the (in-process) cloud. */
-async function owner() {
+async function owner(register = true) {
   const l = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token()}` }, body: JSON.stringify({ as: "owner" }) });
   let cookie = (l.headers.get("set-cookie") ?? "").split(";")[0]!;
   let csrf = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
@@ -60,7 +60,7 @@ async function owner() {
   expect(conf.status).toBe(200);
   cookie = (conf.headers.get("set-cookie") ?? "").split(";")[0] ?? cookie;
   csrf = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
-  expect((await fetch(`${srv!.url}/api/test/cloud/register`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).status).toBe(200);
+  if (register) expect((await fetch(`${srv!.url}/api/test/cloud/register`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).status).toBe(200);
   return { cookie, csrf, secret: e.secret, h };
 }
 const cloudState = async (cookie: string) => (await (await fetch(`${srv!.url}/api/cloud`, { headers: { cookie } })).json()) as Record<string, unknown>;
@@ -349,3 +349,55 @@ describe("Disconnect (DELETE /api/cloud)", () => {
     expect((await fetch(`${srv!.url}/api/session`, { headers: { cookie: o.cookie } })).status).toBe(200);
   });
 });
+
+describe("Connect with a name (the name is typed once)", () => {
+  const connect = (o: Awaited<ReturnType<typeof owner>>, body: unknown) =>
+    fetch(`${srv!.url}/api/cloud/register`, { method: "POST", headers: o.h(), body: JSON.stringify(body) });
+  const audit = () => { const a = openSqliteAudit(dir, "default"); try { return a.recent(200).map((e) => `${e.kind} ${e.detail}`); } finally { a.close(); } };
+
+  it("the name from Connect goes to the cloud and is claimed once the owner approved; no second name screen", async () => {
+    await boot();
+    const o = await owner(false);
+    const r = await connect(o, { name: "ann" });
+    expect(r.status).toBe(200);
+    expect(srv!.testCloudNames!.lastRegister()).toMatchObject({ name: "ann" });
+    await until(async () => (await cloudState(o.cookie))["tunnel"] === "ready");
+    expect(await cloudState(o.cookie)).toMatchObject({ registered: true, name: "ann", nameState: "active" });
+    expect(audit().filter((l) => l.startsWith("cloud.name_claimed"))).toEqual(["cloud.name_claimed ann"]);
+  });
+
+  it("a taken name: Settings shows why and asks for another; nothing claims it again by itself", async () => {
+    await boot();
+    srv!.testCloudNames!.take("ann");
+    const o = await owner(false);
+    expect((await connect(o, { name: "ann" })).status).toBe(200);
+    await until(async () => (await cloudState(o.cookie))["nameState"] === "refused");
+    expect(await cloudState(o.cookie)).toMatchObject({ registered: true, nameState: "refused", nameError: "name_taken" });
+    await new Promise((ok) => setTimeout(ok, 400));
+    expect(audit().filter((l) => l.startsWith("cloud.name_refused"))).toEqual(["cloud.name_refused ann: name_taken"]);
+    expect(audit().some((l) => l.startsWith("cloud.name_claimed"))).toBe(false);
+    expect((await cloudState(o.cookie))["nameState"]).toBe("refused");
+  });
+
+  it("no name registers as before, and claims nothing", async () => {
+    await boot();
+    const o = await owner(false);
+    expect((await connect(o, {})).status).toBe(200);
+    expect(srv!.testCloudNames!.lastRegister()).not.toHaveProperty("name");
+    await until(async () => (await cloudState(o.cookie))["registered"] === true);
+    await new Promise((ok) => setTimeout(ok, 200));
+    expect(await cloudState(o.cookie)).toMatchObject({ nameState: "none" });
+    expect(audit().some((l) => l.startsWith("cloud.name_claimed"))).toBe(false);
+  });
+
+  it("a bad or reserved name, or another field, is refused before anything reaches the cloud", async () => {
+    await boot();
+    const o = await owner(false);
+    for (const [body, code] of [[{ name: "A" }, "name_invalid"], [{ name: "www" }, "name_reserved"], [{ name: "ann", x: 1 }, "bad_request"], [{ name: 5 }, "bad_request"]] as const) {
+      const r = await connect(o, body);
+      expect([r.status, ((await r.json()) as { code: string }).code]).toEqual([400, code]);
+    }
+    expect(srv!.testCloudNames!.lastRegister()).toBeUndefined();
+  });
+});
+
