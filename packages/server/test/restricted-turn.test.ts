@@ -30,13 +30,14 @@ async function boot() {
 describe("the router's restricted turn", () => {
   it("runs fresh and bare: the fixed note, restricted, no web, no resumed session, no notes, and it never saves a session", async () => {
     const b = await boot();
-    expect((await b.patch({ web: true })).status).toBe(200);
+    expect((await b.patch({ web: true, profile: { role: "Support lead", description: "DESC-MARKER", instructions: "INSTR-MARKER", skills: "SKILL-MARKER", startingMemory: "MEM-MARKER" }, org: { team: "TEAM-MARKER", responsibilities: "RESP-MARKER" } })).status).toBe(200);
     // An ordinary turn first: it makes a session, saves a note and has web on.
     b.state.on = false;
     await b.ctl("POST", "/api/test/script", { replies: [{ text: "noted", tools: [{ name: "remember", args: { text: "PINEAPPLE-NOTE" } }] }] });
     await b.say("ordinary");
     const first = (await b.turns())[0];
     expect(first.web).toBe(true);
+    for (const m of ["DESC-MARKER", "INSTR-MARKER", "SKILL-MARKER", "MEM-MARKER", "TEAM-MARKER", "RESP-MARKER"]) expect(first.system, m).toContain(m); // a normal turn has them
     // Now the same conversation, restricted: nothing of that carries over.
     b.state.on = true;
     await b.say("first"); await b.say("second");
@@ -49,6 +50,9 @@ describe("the router's restricted turn", () => {
       expect(x.images).toBe(0);
       expect(x.prompt.startsWith(RESTRICTED_NOTE)).toBe(true);
       expect(x.prompt).not.toContain("PINEAPPLE-NOTE");
+      // D82: a restricted turn knows only what a peer sees, the agent's name and role; no profile or org text.
+      expect(x.system).toBe('You are "echo", "Support lead".');
+      for (const m of ["DESC-MARKER", "INSTR-MARKER", "SKILL-MARKER", "MEM-MARKER", "TEAM-MARKER", "RESP-MARKER"]) expect(x.system, m).not.toContain(m);
     }
     expect(t[2].prompt).not.toContain("first"); // the earlier message is not carried over
     // The restricted turns saved no session: the next ordinary turn resumes the ordinary one.

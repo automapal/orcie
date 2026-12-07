@@ -8,7 +8,7 @@ import type { AgentContainers } from "./agent-containers.js";
 import { namedWithAt, wakeTargets } from "./addressing.js";
 import { buildMemoryBlock } from "./memory-block.js";
 import { createToolGate, type ToolLimits } from "./tool-gate.js";
-import { BROWSER_NOTE, frameHash, neutralise, profileFrame } from "./profile.js";
+import { BROWSER_NOTE, frameHash, neutralise, profileFrame, restrictedFrame } from "./profile.js";
 import { activitySummary, builtinSummary, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
 import { buildTurnPrompt, RESTRICTED_NOTE, RESTRICTED_UNSUPPORTED, replyToPost, rosterBlock, TURN_IMAGE_BYTES, turnImages, wakeNote, type RosterEntry } from "./turns.js";
@@ -315,7 +315,7 @@ export function createRouter(d: RouterDeps): Router {
       // the sidecar), but the tools come only with a running sidecar.
       let browserNow = browserOn;
       if (browserOn && d.browserLease) { const l = await d.browserLease(agentId); browserRelease = l.release; browserNow = l.ok; }
-      const system = [profileFrame(agent.name, agent.profile, agent.org), browserOn ? BROWSER_NOTE : ""].filter(Boolean).join("\n\n");
+      const system = rt !== undefined ? restrictedFrame(agent.name, agent.profile) : [profileFrame(agent.name, agent.profile, agent.org), browserOn ? BROWSER_NOTE : ""].filter(Boolean).join("\n\n");
       const hash = system ? frameHash(system) : "";
       const saved = d.sessions.get(agentId, conversationId);
       // Not resumed: a session made under another profile, or one that held tainted text when the owner's batch ends the taint.
