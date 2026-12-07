@@ -10,6 +10,10 @@
 //   node tools/restricted-real-cli.mjs --container answerer --data-dir <path> --model sonnet [--workspace default] [--docker docker]
 const arg = (f, d) => { const i = process.argv.indexOf(f); return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : d; };
 const container = arg("--container", undefined);
+// The argument list a restricted turn gives the claude CLI, built by the same function the agent runs (no prompt, no MCP tool url or token):
+// `--tools` must be followed by an empty argument. In container mode it matches the container only if its image is this build.
+const { restrictedClaudeArgs } = await import("../packages/agent/dist/claude.js");
+console.log(`restricted argv: ${JSON.stringify(restrictedClaudeArgs({ prompt: "", model: arg("--model", container === undefined ? "claude-sonnet-4-5" : "sonnet"), restricted: true }))}`);
 let results;
 if (container === undefined) {
   const { createClaudeRunner } = await import("../packages/agent/dist/claude.js");
