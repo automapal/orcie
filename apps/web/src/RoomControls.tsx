@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { AgentPicker } from "./AgentPicker";
 import { ApiError } from "./api";
 import { ROOM_TITLE_MAX, type AgentStatus } from "./contract";
@@ -9,7 +9,7 @@ export type ReplyMode = "parallel" | "sequential";
  * already sequential still shows the choice, so the owner can move it back to parallel. */
 export const SEQUENTIAL_ROOMS = false;
 
-function roomErrorText(e: unknown): string {
+export function roomErrorText(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.status === 501) return "This server can't do that yet.";
     if (e.status === 404) return "That agent or room no longer exists.";
@@ -20,7 +20,7 @@ function roomErrorText(e: unknown): string {
 }
 
 /** A small popover that closes on outside click or Escape. */
-function usePopover() {
+export function usePopover() {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -37,7 +37,9 @@ function usePopover() {
  * Owner controls in a room header (U2), adapted under D38 from the earlier Orcie room header: "Agents (N)" opens a checklist
  * of all agents (tick adds, untick removes, at once), and the room menu renames, sets how replies work, and archives.
  */
-export function RoomControls({ title, memberIds, agents, replyMode = "parallel", archived = false, onAdd, onRemove, onUpdate }: {
+export function RoomControls({ title, memberIds, agents, replyMode = "parallel", archived = false, onAdd, onRemove, onUpdate, sharing }: {
+  /** C4: the Share control, shown next to Add (owner only). */
+  sharing?: ReactNode;
   title: string; memberIds: readonly string[]; agents: readonly RoomAgent[]; replyMode?: ReplyMode; archived?: boolean;
   onAdd: (agentId: string) => Promise<void>; onRemove: (agentId: string) => Promise<void>;
   onUpdate: (change: { title?: string; replyMode?: ReplyMode; archived?: boolean }) => Promise<void>;
@@ -91,6 +93,7 @@ export function RoomControls({ title, memberIds, agents, replyMode = "parallel",
           </div>
         ) : null}
       </div>
+      {!archived && sharing ? sharing : null}
       <div className="hdr-pop" ref={menu.box}>
         <button type="button" className="hdr-btn" data-testid="room-menu" aria-label="Room settings" title="Room settings: rename, archive" aria-expanded={menu.open} onClick={() => { setError(undefined); menu.setOpen((o) => !o); }}>⋯</button>
         {menu.open ? (

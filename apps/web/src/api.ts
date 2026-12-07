@@ -757,6 +757,18 @@ export class Api {
   async removeRoomMember(roomId: string, agentId: string): Promise<void> {
     await this.call("DELETE", `/api/rooms/${Api.id(roomId)}/members/${Api.id(agentId)}`);
   }
+  /** C4, owner only: share a room with a paired Orcie (sends it a room.invite). */
+  async shareRoom(roomId: string, peerId: string): Promise<void> {
+    await this.call("POST", `/api/rooms/${Api.id(roomId)}/peers`, { peerId });
+  }
+  /** C4, owner only: stop sharing a room with that Orcie; its agents leave the room. */
+  async unshareRoom(roomId: string, peerId: string): Promise<void> {
+    await this.call("DELETE", `/api/rooms/${Api.id(roomId)}/peers/${Api.id(peerId)}`);
+  }
+  /** C4, owner only: take one of the other Orcie's agents out of a room. */
+  async removeRemoteAgent(roomId: string, peerId: string, ref: string): Promise<void> {
+    await this.call("DELETE", `/api/rooms/${Api.id(roomId)}/peers/${Api.id(peerId)}/agents/${encodeURIComponent(ref)}`);
+  }
   /** Owner only: rename, change the reply mode, archive or unarchive. Closed body, at least one field. */
   async updateRoom(roomId: string, change: { title?: string; replyMode?: "parallel" | "sequential"; archived?: boolean }): Promise<ConversationView> {
     const body: Record<string, unknown> = {};

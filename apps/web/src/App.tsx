@@ -32,6 +32,7 @@ import { SettingsPage } from "./SettingsPage";
 import { PasswordsPage } from "./PasswordsPage";
 import { EnrollScreen } from "./TwoFactor";
 import { noteSignedIn, noteSignedOutByHand, SignedOut, type SigninOutcomeCode } from "./SignedOut";
+import { RoomSharing, sharingOf } from "./RoomSharing";
 import { RoomControls } from "./RoomControls";
 import { QuickSwitcher, type SwitchItem } from "./QuickSwitcher";
 import { EditProfileForm, type AgentChange } from "./EditProfileForm";
@@ -663,6 +664,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       if (note) setFlash(note);
     } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
+  // C4: the Share panel lists active pairings, fetched each time it opens.
+  const loadPaired = useCallback(async () => (await api.peers()).peers.filter((p) => p.state === "active").map((p) => ({ id: p.id, name: p.name, connected: p.connected })), [api]);
   async function refreshConversations() {
     try { setConversations(await api.conversations()); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); else throw e; }
   }
@@ -969,7 +972,11 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                   replyMode={(selected as { replyMode?: "parallel" | "sequential" }).replyMode} archived={(selected as { archived?: boolean }).archived === true}
                   onAdd={async (id) => { await api.addRoomMember(selected.id, id); await refreshConversations(); }}
                   onRemove={async (id) => { await api.removeRoomMember(selected.id, id); await refreshConversations(); }}
-                  onUpdate={async (c) => { await api.updateRoom(selected.id, c); await refreshConversations(); }} />
+                  onUpdate={async (c) => { await api.updateRoom(selected.id, c); await refreshConversations(); }}
+                  sharing={<RoomSharing {...sharingOf(selected)} loadPaired={loadPaired}
+                    onShare={async (peerId) => { await api.shareRoom(selected.id, peerId); await refreshConversations(); }}
+                    onUnshare={async (peerId) => { await api.unshareRoom(selected.id, peerId); await refreshConversations(); }}
+                    onRemoveAgent={async (peerId, ref) => { await api.removeRemoteAgent(selected.id, peerId, ref); await refreshConversations(); }} />} />
               ) : undefined}
               onOpenSettings={isOwner && ownerPages ? () => openPage("settings") : undefined}
               agentMenu={openAgent && isOwner ? <AgentMenu key={openAgent.id} agent={{ id: openAgent.id, name: openAgent.name, role: agentRole(openAgent), autonomy: openAgent.autonomy, size: sizeOf(openAgent), kind: openAgent.kind, providerId: openAgent.providerId }} actions={menuActions} onLaidOff={(a) => laidOff(openAgent.name, a, openAgent.kind)} showRestart /> : undefined} />
