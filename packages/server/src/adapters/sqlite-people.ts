@@ -41,6 +41,8 @@ export interface PeopleStore {
   /** D78 part (b): the pending requests. A denial blocks the same person until `until`; the row stays so the waiting page can say so. */
   denial(id: string, now: Date): number | undefined;
   deny(id: string, until: Date): void;
+  /** Marks a person as created by a public access request. Only such rows are ever swept. */
+  markRequested(id: string, at: Date): void;
   clearDenial(id: string): void;
   /** Pending people who are not denied: the ones holding one of the owner's request slots. */
   pendingOpen(now: Date): Person[];
@@ -76,6 +78,7 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
     CREATE INDEX IF NOT EXISTS signups_by_client ON signups (workspace_id, client, at_ms);
     CREATE INDEX IF NOT EXISTS member_posts_by_person ON member_posts (workspace_id, person_id, at_ms);
   `);
+  try { db.exec("ALTER TABLE people ADD COLUMN requested_at TEXT"); } catch { /* already there */ }
   try { db.exec("ALTER TABLE people ADD COLUMN can_send INTEGER NOT NULL DEFAULT 0"); } catch { /* already there */ }
   const q = (sql: string) => db.prepare(sql);
   // The owner always exists, approved; its record is never changed through the API.
@@ -136,6 +139,7 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
       const r = q("SELECT until_ms FROM people_denials WHERE workspace_id=? AND person_id=?").get(workspaceId, id) as { until_ms: number } | undefined;
       return r && r.until_ms > now.getTime() ? r.until_ms : undefined;
     },
+    markRequested(id, at) { q("UPDATE people SET requested_at=? WHERE workspace_id=? AND id=? AND role<>'owner'").run(at.toISOString(), workspaceId, id); },
     deny(id, until) { q("INSERT OR REPLACE INTO people_denials (workspace_id, person_id, until_ms) VALUES (?,?,?)").run(workspaceId, id, until.getTime()); },
     clearDenial(id) { q("DELETE FROM people_denials WHERE workspace_id=? AND person_id=?").run(workspaceId, id); },
     pendingOpen(now) {
@@ -144,9 +148,9 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
     },
     sweepRequests(now, pendingMaxMs) {
       const t = now.getTime();
-      const old = (q("SELECT id FROM people WHERE workspace_id=? AND state='pending' AND role<>'owner' AND created_at<=? AND id NOT IN (SELECT person_id FROM people_denials WHERE workspace_id=? AND until_ms>?)")
+      const old = (q("SELECT id FROM people WHERE workspace_id=? AND state='pending' AND role<>'owner' AND requested_at IS NOT NULL AND requested_at<=? AND id NOT IN (SELECT person_id FROM people_denials WHERE workspace_id=? AND until_ms>?)")
         .all(workspaceId, new Date(t - pendingMaxMs).toISOString(), workspaceId, t) as Array<{ id: string }>).map((r) => r.id);
-      const lapsed = (q("SELECT d.person_id AS id FROM people_denials d JOIN people p ON p.workspace_id=d.workspace_id AND p.id=d.person_id WHERE d.workspace_id=? AND d.until_ms<=? AND p.state='pending'")
+      const lapsed = (q("SELECT d.person_id AS id FROM people_denials d JOIN people p ON p.workspace_id=d.workspace_id AND p.id=d.person_id WHERE d.workspace_id=? AND d.until_ms<=? AND p.state='pending' AND p.requested_at IS NOT NULL")
         .all(workspaceId, t) as Array<{ id: string }>).map((r) => r.id);
       const ids = [...new Set([...old, ...lapsed])];
       db.exec("BEGIN IMMEDIATE");

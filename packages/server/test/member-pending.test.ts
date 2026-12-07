@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { createFakeIdp, type IdentityProvider } from "../src/adapters/google-idp.js";
+import { openSqlitePeople } from "../src/adapters/sqlite-people.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 
 const HOST = "app.example.com";
@@ -47,13 +48,16 @@ const local = (who: Who, method: string, path: string, body?: unknown) => fetch(
   method, headers: { cookie: who.cookie, "x-csrf-token": who.csrf, ...(body !== undefined ? { "content-type": "application/json" } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
 });
 
+let nowMs = Date.now();
+const DAY = 86_400_000;
 async function world() {
-  const fake = createFakeIdp({ now: () => new Date() });
+  nowMs = Date.now();
+  const fake = createFakeIdp({ now: () => new Date(nowMs) });
   const asked = new Map<string, { clientId: string; redirectUri: string; nonce: string; codeChallenge: string }>();
   const idp: IdentityProvider = { ...fake, authorizeUrl: (p) => { asked.set(p.state, p); return fake.authorizeUrl(p); } };
   const c = openFileCredentials(dir, "default");
   c.put("signin", "google-client-id", "123-abc.apps.googleusercontent.com"); c.put("signin", "google-client-secret", "GOCSPX-secretvalue");
-  srv = await startServer({ port: 0, dataDir: dir, serverKeyPath: join(keyDir, "automapal-orcie", "server.key"), publicHost: HOST, publicPort: 0, googleIdp: idp });
+  srv = await startServer({ port: 0, dataDir: dir, serverKeyPath: join(keyDir, "automapal-orcie", "server.key"), publicHost: HOST, publicPort: 0, googleIdp: idp, clock: { now: () => new Date(nowMs) }, sessionIdleMs: 400 * DAY, sessionMaxMs: 400 * DAY });
   const signIn = async (sub: string, email: string, ip = "192.0.2.10") => {
     const st = await pub("GET", "/api/auth/google/start", [["CF-Connecting-IP", ip]]);
     const pre = String([st.headers["set-cookie"]].flat().find((x) => String(x).startsWith("__Host-orcie_pre=")) ?? "").split(";")[0]!;
@@ -62,9 +66,18 @@ async function world() {
     const code = fake.issue({ clientId: a.clientId, redirectUri: a.redirectUri, challenge: a.codeChallenge, nonce: a.nonce, sub, email, verified: true });
     return pub("GET", `/api/auth/google/callback?${new URLSearchParams({ code, state })}`, [["Cookie", pre], ["CF-Connecting-IP", ip]]);
   };
+  const signInLocal = async (sub: string, email: string) => {
+    const st = await fetch(`${srv!.url}/api/auth/google/start`, { redirect: "manual" });
+    const pre = (st.headers.getSetCookie().find((x) => x.startsWith("orcie_pre=")) ?? "").split(";")[0]!;
+    const state = new URL(st.headers.get("location")!, srv!.url).searchParams.get("state")!;
+    const a = asked.get(state)!;
+    const code = fake.issue({ clientId: a.clientId, redirectUri: a.redirectUri, challenge: a.codeChallenge, nonce: a.nonce, sub, email, verified: true });
+    await fetch(`${srv!.url}/api/auth/google/callback?${new URLSearchParams({ code, state })}`, { redirect: "manual", headers: { cookie: pre } });
+  };
   const owner = await ownerLocal();
+  const people = async () => (await (await local(owner, "GET", "/api/people")).json() as any).people as any[];
   const requests = async () => (await (await local(owner, "GET", "/api/people/requests")).json() as any);
-  return { signIn, owner, requests };
+  return { signIn, signInLocal, owner, requests, people };
 }
 const sessionOf = async (cookie: string) => json(await pub("GET", "/api/session", [["Cookie", cookie]]));
 
@@ -155,5 +168,79 @@ describe("asking for access", () => {
       const x = await pub(m, p, [["Cookie", cookie], ["Origin", ORIGIN], ["x-csrf-token", csrf], ["content-type", "application/json"]], m === "POST" ? "{}" : undefined);
       expect([m, p, x.status === 404 || x.status === 403]).toEqual([m, p, true]);
     }
+  });
+
+  it("a viewer approved with canSend true still cannot send", async () => {
+    const { signIn, owner, requests, people } = await world();
+    await signIn("sub-v", "v@example.com");
+    const id = (await requests()).requests[0].id as string;
+    const ok = await local(owner, "POST", `/api/people/${id}/approve`, { role: "viewer", canSend: true });
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as any).canSend).toBe(false);
+    expect((await people()).find((p) => p.id === id).canSend).toBe(false);
+    const m = await local(owner, "POST", `/api/people/${id}/approve`, { role: "member", canSend: true });
+    expect(m.status).toBe(409); // already approved; the member case is covered by the access route tests
+  });
+
+  it("approving a denied person clears the denial", async () => {
+    const { signIn, owner, requests } = await world();
+    const c = cookieOf(await signIn("sub-d", "d@example.com"));
+    const id = (await requests()).requests[0].id as string;
+    await local(owner, "POST", `/api/people/${id}/deny`);
+    expect((await sessionOf(c)).status).toBe("denied");
+    expect((await local(owner, "POST", `/api/people/${id}/approve`, {})).status).toBe(200);
+    const me = await sessionOf(c);
+    expect(me.status).toBe("needs_enrol");
+    expect(me.retryAfter).toBeUndefined();
+    // The denial row itself is gone, so a person who later goes back to pending is not still blocked.
+    await srv!.stop(); srv = undefined;
+    const store = openSqlitePeople(dir, "default", new Date(nowMs));
+    expect(store.denial(id, new Date(nowMs))).toBeUndefined();
+    store.close();
+  });
+});
+
+describe("the sweep of access requests", () => {
+  it("a request is deleted at 14 days and its session ends; one a millisecond younger stays", async () => {
+    const { signIn, requests } = await world();
+    const t0 = nowMs;
+    const a = cookieOf(await signIn("sub-a", "a@example.com", "198.51.100.1"));
+    nowMs = t0 + 2;
+    const b = cookieOf(await signIn("sub-b", "b@example.com", "198.51.100.2"));
+    nowMs = t0 + 14 * DAY - 1; // a is 1 ms short of 14 days: both still wait
+    expect((await requests()).requests).toHaveLength(2);
+    nowMs = t0 + 14 * DAY; // a is 14 days old and goes; b is 2 ms younger and stays
+    const list = await requests();
+    expect(list.requests.map((r: any) => r.email)).toEqual(["b@example.com"]);
+    expect((await pub("GET", "/api/session", [["Cookie", a]])).status).toBe(401);
+    expect((await pub("GET", "/api/session", [["Cookie", b]])).status).toBe(200);
+  });
+
+  it("a denial that has ended is deleted and the same account can ask again", async () => {
+    const { signIn, owner, requests } = await world();
+    const c = cookieOf(await signIn("sub-x", "x@example.com"));
+    const id = (await requests()).requests[0].id as string;
+    await local(owner, "POST", `/api/people/${id}/deny`);
+    nowMs += 7 * DAY - 1;
+    await requests();
+    expect((await sessionOf(c)).status).toBe("denied");
+    nowMs += 1;
+    expect((await requests()).requests).toHaveLength(0);
+    expect((await pub("GET", "/api/session", [["Cookie", c]])).status).toBe(401);
+    const again = await signIn("sub-x", "x@example.com");
+    expect((await sessionOf(cookieOf(again))).status).toBe("pending");
+    expect((await requests()).requests).toHaveLength(1);
+  });
+
+  it("never deletes the owner, an approved person, or a pending person that has no request time", async () => {
+    const { signIn, signInLocal, owner, requests, people } = await world();
+    await signInLocal("sub-local", "local@example.com"); // pending, created on this computer: not a public request
+    await signIn("sub-ok", "ok@example.com");
+    const ok = (await requests()).requests.find((r: any) => r.email === "ok@example.com").id as string;
+    await local(owner, "POST", `/api/people/${ok}/approve`, {});
+    nowMs += 40 * DAY;
+    await requests();
+    const left = (await people()).map((p) => p.email).sort();
+    expect(left).toEqual(["", "local@example.com", "ok@example.com"]);
   });
 });

@@ -611,14 +611,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   });
   // D78: two-step is per person. The owner's is `twofa`; each member has their own secret, recovery codes and attempt counters
   // (a separate row), so one person's wrong codes never lock out another and the owner's secret never accepts a member's code.
-  const memberTwofaStores: Array<ReturnType<typeof openSqliteTwoFactor>> = [];
+  const memberTwofaStores = new Map<string, ReturnType<typeof openSqliteTwoFactor>>();
   const memberTwofa = new Map<string, ReturnType<typeof createTwoFactor>>();
   const twofaOf = (p: Person) => {
     if (p.role === "owner") return twofa;
     let t = memberTwofa.get(p.id);
     if (!t) {
       const st = openSqliteTwoFactor(opts.dataDir, `${workspaceId}:member:${p.id}`);
-      memberTwofaStores.push(st);
+      memberTwofaStores.set(p.id, st);
       const memberAudit: typeof audit = { ...audit, record: (e, at) => audit.record({ ...e, detail: `${p.id}${e.detail ? ` ${e.detail}` : ""}` }, at) };
       t = createTwoFactor({ store: st, clock, audit: memberAudit, alwaysRequired: true, key: serverKey, label: "member" });
       memberTwofa.set(p.id, t);
@@ -631,7 +631,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   /** Deletes requests nobody answered in 14 days and denials that ended; ends their sessions. */
   const sweepAccessRequests = () => {
     const gone = people.sweepRequests(clock.now(), REQUEST_TTL_MS);
-    for (const id of gone) { cutStreams(sessions.deletePerson(id)); memberTwofa.delete(id); }
+    for (const id of gone) { cutStreams(sessions.deletePerson(id)); memberTwofa.delete(id); memberTwofaStores.get(id)?.close(); memberTwofaStores.delete(id); }
     if (gone.length) publishAccess();
   };
   /** P0: a provider the owner has signed in to on this server (fails closed: unknown or not signed in is false). */
@@ -1600,7 +1600,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
               }
               person = people.create({ displayName: claims.name, email: claims.email, googleSub: claims.sub }, clock.now());
               audit.record({ kind: pub ? "access.requested" : "person.signed_up", detail: person.id }, clock.now());
-              if (pub) publishAccess();
+              if (pub) { people.markRequested(person.id, clock.now()); publishAccess(); }
             }
           }
           if (person.state === "disabled") { audit.record({ kind: "google.signin_refused", detail: `${person.id} is disabled` }, clock.now()); return land("/?signin=disabled"); }
@@ -3280,7 +3280,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       sessionStore.close();
       sessions.close();
       twofaStore.close();
-      for (const st of memberTwofaStores) st.close();
+      for (const st of memberTwofaStores.values()) st.close();
       vault?.close();
       external.close();
       people.close();
