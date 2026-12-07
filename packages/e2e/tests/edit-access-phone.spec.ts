@@ -35,6 +35,7 @@ test("the owner can open Edit access for a person on a phone, change it, and see
   await save.click();
   await expect(row.getByTestId("person-saved")).toBeVisible();
   expect(saved).toMatchObject({ role: "member", canSend: true, rooms: [room!.id] });
+  expect(saved).not.toHaveProperty("agents");
 });
 
 test("the header subtitle is cut with an ellipsis on its own text, and the status line around it is not clipped", async ({ page }) => {

@@ -546,8 +546,8 @@ export class Api {
   async approveAccess(personId: string, grants: ApproveBody): Promise<PersonView> {
     return this.call<PersonView>("POST", `/api/people/${Api.id(personId)}/approve`, grants);
   }
-  /** Owner only (two-step): replace a person's role, posting right, rooms and agents. All four are required by the server. */
-  async setAccess(personId: string, a: { role: "member" | "viewer"; canSend: boolean; rooms: readonly string[]; agents: readonly string[] }): Promise<void> {
+  /** Owner only (two-step): replace a person's role, posting right and rooms. D88a: no agent list; without `agents` the server keeps the stored list. */
+  async setAccess(personId: string, a: { role: "member" | "viewer"; canSend: boolean; rooms: readonly string[] }): Promise<void> {
     await this.call<unknown>("PUT", `/api/people/${Api.id(personId)}/access`, a);
   }
   async denyAccess(personId: string): Promise<void> {

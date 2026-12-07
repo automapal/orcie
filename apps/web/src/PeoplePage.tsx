@@ -5,37 +5,29 @@ import { ago, until } from "./relativeTime";
 import { Invites } from "./Invites";
 import { GrantsPicker, useGrants } from "./GrantsPicker";
 
-type RoomOpt = { id: string; title: string; agentIds?: readonly string[] };
-type AgentOpt = { id: string; name: string };
+type RoomOpt = { id: string; title: string };
 
-/** "#General, #Design · 2 agents · can post". Names come from the room and agent lists; an id no longer in them is left out. */
-export function scopeLine(p: PersonView, rooms: readonly RoomOpt[], agents: readonly AgentOpt[]): string {
+/** "#General, #Design · can post". Names come from the room list; an id no longer in it is left out. */
+export function scopeLine(p: PersonView, rooms: readonly RoomOpt[]): string {
   const g = p.grants ?? { rooms: [], agents: [] };
   const rn = g.rooms.map((id) => rooms.find((r) => r.id === id)?.title).filter((t): t is string => !!t);
-  const an = g.agents.filter((id) => agents.some((a) => a.id === id)).length;
-  return [rn.length ? rn.join(", ") : "No rooms", an === 0 ? "no agents" : an === 1 ? "1 agent" : `${an} agents`, p.role === "viewer" || !p.canSend ? "read only" : "can post"].join(" · ");
+  return [rn.length ? rn.join(", ") : "No rooms", p.role === "viewer" || !p.canSend ? "read only" : "can post"].join(" · ");
 }
-/** A room granted with none of its agents: nobody would answer them there. */
-export function silentRooms(p: PersonView, rooms: readonly RoomOpt[]): string[] {
-  const g = p.grants; if (!g) return [];
-  return g.rooms.map((id) => rooms.find((r) => r.id === id)).filter((r): r is RoomOpt => !!r && (r.agentIds ?? []).length > 0 && (r.agentIds ?? []).every((a) => !g.agents.includes(a))).map((r) => r.title);
-}
-
-function EditAccess({ p, api, rooms, agents, onDone, onCancel, onError }: { p: PersonView; api: Api; rooms: readonly RoomOpt[]; agents: readonly AgentOpt[]; onDone: () => void; onCancel: () => void; onError: (e: unknown) => void }) {
-  const grants = useGrants("viewer", { choice: p.role === "member" && p.canSend ? "member" : "viewer", rooms: p.grants?.rooms ?? [], agents: p.grants?.agents ?? [] });
+function EditAccess({ p, api, rooms, onDone, onCancel, onError }: { p: PersonView; api: Api; rooms: readonly RoomOpt[]; onDone: () => void; onCancel: () => void; onError: (e: unknown) => void }) {
+  const grants = useGrants("viewer", { choice: p.role === "member" && p.canSend ? "member" : "viewer", rooms: p.grants?.rooms ?? [] });
   const [saving, setSaving] = useState(false);
   async function save() {
     setSaving(true);
     try {
       const b = grants.body();
       // A member who can read but not post stays a member when the owner leaves them read only.
-      await api.setAccess(p.id, { role: b.role === "member" || p.role === "member" ? "member" : "viewer", canSend: b.canSend === true, rooms: b.rooms ?? [], agents: b.agents ?? [] });
+      await api.setAccess(p.id, { role: b.role === "member" || p.role === "member" ? "member" : "viewer", canSend: b.canSend === true, rooms: b.rooms ?? [] });
       onDone();
     } catch (e) { onError(e); } finally { setSaving(false); }
   }
   return (
     <div className="access-picker" data-testid="edit-access-form">
-      <GrantsPicker name={`edit-${p.id}`} rooms={rooms} agents={agents} state={grants.state} onChange={grants.set} />
+      <GrantsPicker name={`edit-${p.id}`} rooms={rooms} state={grants.state} onChange={grants.set} />
       <div className="req-options">
         <button type="button" className="primary" data-testid="edit-access-save" disabled={saving} onClick={() => void save()}>Save</button>
         <button type="button" data-testid="edit-access-cancel" disabled={saving} onClick={onCancel}>Cancel</button>
@@ -57,7 +49,7 @@ function refusalText(e: unknown): string {
 }
 
 /** Owner only (spec 04 section 1): approve or turn off people, and see and end sign-ins. */
-export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agents }: { api: Api; onSignedOut: () => void; onBack?: (() => void) | undefined; onOpenNeeds?: (() => void) | undefined; rooms?: readonly RoomOpt[]; agents?: readonly AgentOpt[] }) {
+export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms }: { api: Api; onSignedOut: () => void; onBack?: (() => void) | undefined; onOpenNeeds?: (() => void) | undefined; rooms?: readonly RoomOpt[] }) {
   const [people, setPeople] = useState<readonly PersonView[] | undefined>(undefined);
   const [sessions, setSessions] = useState<readonly SessionView[]>([]);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -95,10 +87,9 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
                 <div className={editing === p.id ? "admin-main editing" : "admin-main"}>
                   <span className="admin-name">{p.displayName}{p.role === "owner" ? <span className="admin-tag">Owner</span> : null}</span>
                   <span className="admin-sub">{p.email || "Local sign-in only"} · {p.state === "pending" && p.deniedUntil ? <span data-testid="person-denied">Denied, can ask again {until(p.deniedUntil)}</span> : STATE_WORD[p.state]}{p.lastSeenAt ? ` · seen ${ago(p.lastSeenAt)}` : ""}</span>
-                  {p.role !== "owner" && p.state === "approved" ? <span className="admin-sub" data-testid="person-scope">{scopeLine(p, rooms ?? [], agents ?? [])}</span> : null}
-                  {p.role !== "owner" && p.state === "approved" ? silentRooms(p, rooms ?? []).map((t) => <span key={t} className="admin-sub" data-testid="person-silent-room">{t} is shared, but none of its agents will answer them. Edit access to add one.</span>) : null}
+                  {p.role !== "owner" && p.state === "approved" ? <span className="admin-sub" data-testid="person-scope">{scopeLine(p, rooms ?? [])}</span> : null}
                   {saved === p.id ? <span className="admin-sub" role="status" data-testid="person-saved">Saved</span> : null}
-                  {editing === p.id ? <EditAccess p={p} api={api} rooms={rooms ?? []} agents={agents ?? []} onCancel={() => setEditing(undefined)}
+                  {editing === p.id ? <EditAccess p={p} api={api} rooms={rooms ?? []} onCancel={() => setEditing(undefined)}
                       onError={(e) => { if (e instanceof SignedOutError) onSignedOut(); else setError(refusalText(e)); }}
                       onDone={() => { setEditing(undefined); setSaved(p.id); void load(); }} /> : null}
                 </div>
@@ -117,7 +108,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
               </li>
             ))}
           </ul>
-          <Invites api={api} rooms={rooms ?? []} agents={agents ?? []} onSignedOut={onSignedOut} />
+          <Invites api={api} rooms={rooms ?? []} onSignedOut={onSignedOut} />
           <h2>Sign-ins</h2>
           <p className="admin-sub page-lead">Every browser or device that is signed in right now. End one you don't recognise: it is signed out within seconds.</p>
           <ul className="admin-list">
