@@ -120,6 +120,7 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
   const pairFails = new Map<string, number>(); // D80: wrong first-contact HMACs per code id, from any address
   const relayNext = new Map<string, { at: number; wait: number }>(); // D80: redial backoff for peers behind the relay
   let gateOpenForTest = false;
+  const relaySockets = new WeakSet<TLSSocket>(); // D80: sessions that run through the relay (either direction)
   const addressAcks = new Map<Conn, () => void>(); // D80 point 4: sessions told a new address, waiting for their address_ok
 
   const fingerprint = async (p: PeerRow) => {
@@ -368,6 +369,7 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
     // session looking connected until a ping failed. A peer stream has no half-close, so its end is the session's end.
     sock.once("end", () => t.destroy());
     t.once("end", () => t.destroy()); // the TLS layer takes over the socket's reads, and keeps its half-open setting
+    relaySockets.add(t);
     t.once("secure", () => {
       clearTimeout(timer);
       // A `key.` header opens a stream only for the instance that signed it: the client certificate must hold that same key.
@@ -416,6 +418,7 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
         if (!raw) { finish(undefined); return; }
         if (done) { raw.destroy(); return; }
         go({ socket: raw });
+        relaySockets.add(socket!);
         // The TLS layer over a stream doesn't end the stream: closing the session must close the relay stream too, or the other
         // side would keep a session that is gone.
         socket!.once("close", () => raw.destroy());
@@ -586,7 +589,8 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
       const sig = toBase64Url(sign(null, Buffer.from(peerAddressText(address, at)), d.identity.keyPem));
       await Promise.race([
         // Each peer answers address_ok once it has the frame; only then is the old tunnel safe to close.
-        Promise.all([...sessions.values()].map((c) => new Promise<void>((ok) => {
+        // Only sessions that run through the relay hear it: a direct (LAN) pairing doesn't change with the cloud name.
+        Promise.all([...sessions.values()].filter((c) => relaySockets.has(c.socket)).map((c) => new Promise<void>((ok) => {
           if (c.socket.destroyed) return ok();
           addressAcks.set(c, ok);
           c.socket.once("close", () => { addressAcks.delete(c); ok(); });
@@ -594,7 +598,7 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
         }))),
         new Promise<void>((ok) => setTimeout(ok, 2000).unref()),
       ]);
-      audit("peer.address_announced", `${sessions.size} paired instance(s) told the new address ${address}`);
+      audit("peer.address_announced", `${[...sessions.values()].filter((c) => relaySockets.has(c.socket)).length} paired instance(s) told the new address ${address}`);
     },
     dropSessions() { for (const c of sessions.values()) c.socket.destroy(); sessions.clear(); relayNext.clear(); },
     async stop() {

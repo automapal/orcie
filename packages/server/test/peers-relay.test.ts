@@ -242,6 +242,34 @@ describe("D80: two Orcies pair and talk through the relay", () => {
     expect(r.map((e) => e.kind)).toContain("peer.address_changed");
   }, 40_000);
 
+  it("over the wire: an address frame with a wrong signature changes nothing", async () => {
+    await startRelay();
+    const a = await node("alpha"), b = await node("bravo");
+    const ab = await pair(a, b);
+    await b.srv.peersForTest!.dropSessions();
+    // As Alpha (its key, its certificate), a session into Bravo, then an address frame signed by some other key.
+    const idA = loadPeerIdentity(a.dir), other = loadPeerIdentity(mkdtempSync(join(tmpdir(), "d80-x-")));
+    const at = Date.now(), address = "relay:evil-name";
+    const bad = toBase64Url(sign(null, Buffer.from(peerAddressText(address, at)), other.keyPem));
+    await new Promise<void>((resolve) => {
+      const r = request({ host: "127.0.0.1", port: relayPort, path: PEER_RELAY_PATH, method: "GET", setHost: false, headers: { host: `bravo.${DOMAIN}`, connection: "Upgrade", upgrade: "orcie-peer", "orcie-peer-auth": keyHeader(a, b) } });
+      r.on("upgrade", (_res, sock) => {
+        const t = tls.connect({ socket: sock, key: idA.keyPem, cert: idA.certPem, rejectUnauthorized: false, checkServerIdentity: () => undefined, minVersion: "TLSv1.3" }, () => {
+          const frame = (o: unknown) => { const body = Buffer.from(JSON.stringify(o)); const h = Buffer.alloc(4); h.writeUInt32BE(body.length); return Buffer.concat([h, body]); };
+          t.write(frame({ t: "hello", instanceId: idA.instanceId, seq: 1, ts: Date.now() }));
+          setTimeout(() => t.write(frame({ t: "address", address, at, sig: bad, seq: 2, ts: Date.now() })), 300);
+          setTimeout(() => { t.destroy(); resolve(); }, 1500);
+        });
+        t.on("error", () => resolve());
+      });
+      r.on("response", () => resolve()); r.on("error", () => resolve()); r.end();
+    });
+    const onB = ((await (await api(b, "GET", "/api/peers")).json()) as { peers: { id: string; address: string }[] }).peers;
+    expect(onB.find((p) => p.id === ab.onAcceptor)?.address).toBe("relay:alpha");
+    const x = openSqliteAudit(b.dir, "default"); const r = x.recent(300); x.close();
+    expect(r.some((e) => e.kind === "peer.refused" && /address message/.test(e.detail ?? ""))).toBe(true);
+  }, 40_000);
+
   it("an address message is taken only when signed by the pinned key, for a cloud address, on a cloud pairing, in time", async () => {
     const dir = mkdtempSync(join(tmpdir(), "d80-addr-")), other = mkdtempSync(join(tmpdir(), "d80-addr2-"));
     try {
