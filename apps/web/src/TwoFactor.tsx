@@ -7,6 +7,8 @@ import { QrCode } from "./QrCode";
 
 export function twoFactorErrorText(e: unknown): string {
   if (e instanceof ApiError) {
+    if (e.code === "setup_code_required") return "That setup code didn't work. It works once and only for 10 minutes. On the computer running Orcie, run orcie 2fa setup-code for a new one.";
+    if (e.code === "2fa_setup_required") return "Set up two-step sign-in first. On the computer running Orcie, run orcie 2fa setup-code and enter the code here.";
     if (e.status === 429 || e.code === "too_many_attempts") return "Too many attempts. Try again later.";
     if (e.code === "bad_code" || e.status === 400) return "That code didn't work. Check the code and your phone's clock, then try again.";
     if (e.code === "2fa_key_unavailable" || e.status === 503) return "This server can't check two-factor codes right now: its key is missing or has changed. On the computer running Orcie, run orcie 2fa-reset, then sign in again.";
@@ -15,6 +17,12 @@ export function twoFactorErrorText(e: unknown): string {
   }
   if (e instanceof Error && /invalid (recovery )?code/.test(e.message)) return "Enter the 6-digit code from your authenticator app.";
   return "Something went wrong. Try again.";
+}
+
+/** The server's own wait, in whole minutes (at least 1); 10 when it sent none. */
+export function tooManySetupCodes(retryAfter?: number): string {
+  const m = retryAfter !== undefined ? Math.max(1, Math.ceil(retryAfter / 60)) : 10;
+  return `Too many wrong setup codes. Try again in ${m} minute${m === 1 ? "" : "s"}, or get a new code on the computer running Orcie.`;
 }
 
 const digitsOnly = (s: string) => s.replace(/[^0-9]/g, "").slice(0, 6);
@@ -92,6 +100,8 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const [copied, setCopied] = useState(false);
+  const [setupCode, setSetupCode] = useState("");
+  const needsSetupCode = api.publicAddress; // D85: on the public address first-time setup needs a code from the computer itself
   // QA: the recovery codes are shown once. While they are on screen and the box isn't ticked, closing or reloading the tab asks
   // first (the browser's own prompt; its text can't be set).
   const unsaved = step === "codes" && !saved;
@@ -102,21 +112,31 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
     return () => window.removeEventListener("beforeunload", warn);
   }, [unsaved]);
 
-  async function run<T>(f: () => Promise<T>): Promise<T | undefined> {
+  async function run<T>(f: () => Promise<T>, text: (e: unknown) => string = twoFactorErrorText): Promise<T | undefined> {
     setBusy(true);
     setError(undefined);
     try { return await f(); }
-    catch (err) { if (err instanceof SignedOutError) { onSignedOut(); return undefined; } setError(twoFactorErrorText(err)); return undefined; }
+    catch (err) { if (err instanceof SignedOutError) { onSignedOut(); return undefined; } setError(text(err)); return undefined; }
     finally { setBusy(false); }
   }
   async function start() {
-    const s = await run(() => api.twoFactorEnroll());
+    if (needsSetupCode && setupCode.trim().length === 0) return;
+    const s = await run(() => api.twoFactorEnroll(setupCode), (err) =>
+      err instanceof ApiError && err.status === 429 ? tooManySetupCodes(err.retryAfter) : twoFactorErrorText(err));
+    setSetupCode("");
     if (s) { setSecret({ secret: s.secret, otpauthUri: s.otpauthUri }); setStep("scan"); }
   }
   async function confirm(e?: FormEvent) {
     e?.preventDefault();
     if (code.length !== 6 || busy) return;
-    const body = await run(() => api.twoFactorConfirm(code));
+    // On the public address the server also answers setup_code_required when another session started setup. The code was used up there,
+    // so go back to Start (the setup-code field shows again) and say what to do.
+    let another = false;
+    const body = await run(() => api.twoFactorConfirm(code), (err) => {
+      if (err instanceof ApiError && err.code === "setup_code_required") { another = true; return "Setup was started in another tab or window. Finish it there, or run orcie 2fa setup-code for a new code and start again here."; }
+      return twoFactorErrorText(err);
+    });
+    if (another) { setSecret(undefined); setStep("start"); }
     if (body) { setCodes(body.recoveryCodes.filter((c) => typeof c === "string")); setSecret(undefined); setStep("codes"); onCodes?.(); }
     else setCode("");
   }
@@ -146,8 +166,14 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
           <>
             <p>{required ? "This Orcie needs a second step at sign-in. " : ""}With two-factor, signing in also needs a 6-digit code from your phone. Someone who gets hold of a sign-in link still can't get in without it.</p>
             <p>You need an authenticator app on your phone, such as Google Authenticator, 1Password or Authy. It takes about a minute.</p>
+            {needsSetupCode ? (
+              <>
+                <p>You're on the public address, so first get a setup code. On the computer running Orcie, run <code>orcie 2fa setup-code</code>, then enter it here. It works once and for 10 minutes.</p>
+                <input data-testid="twofa-setup-code" value={setupCode} onChange={(e) => setSetupCode(e.target.value.replace(/\s+/g, "").slice(0, 20))} autoComplete="off" autoCapitalize="characters" spellCheck={false} aria-label="Setup code" />
+              </>
+            ) : null}
             {error ? <p className="error" role="alert" data-testid="twofa-error">{error}</p> : null}
-            <button type="button" data-testid="twofa-start" disabled={busy} onClick={() => void start()}>{busy ? "Starting…" : "Start"}</button>
+            <button type="button" data-testid="twofa-start" disabled={busy || (needsSetupCode && setupCode.length === 0)} onClick={() => void start()}>{busy ? "Starting…" : "Start"}</button>
             {onCancel && !required ? <button type="button" className="link" data-testid="twofa-cancel" onClick={onCancel}>{embedded ? "Cancel" : "Not now"}</button> : null}
           </>
         ) : null}

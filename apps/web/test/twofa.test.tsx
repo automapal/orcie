@@ -128,6 +128,66 @@ describe("VerifyScreen", () => {
   });
 });
 
+describe("EnrollScreen on the public address (D85)", () => {
+  const secret = { secret: "JBSWY3DPEHPK3PXP", otpauthUri: "otpauth://totp/Orcie:owner?secret=JBSWY3DPEHPK3PXP&issuer=Orcie" };
+  it("asks for the setup code first, sends it, and clears it", async () => {
+    const api = { publicAddress: true, twoFactorEnroll: vi.fn(async () => secret) } as unknown as Api;
+    render(<EnrollScreen api={api} required onDone={() => undefined} onSignedOut={() => undefined} />);
+    expect(screen.getByTestId("twofa-start")).toBeDisabled();
+    fireEvent.change(screen.getByTestId("twofa-setup-code"), { target: { value: "ab cd 1234" } });
+    fireEvent.click(screen.getByTestId("twofa-start"));
+    expect(await screen.findByTestId("qr-code")).toBeInTheDocument();
+    expect(api.twoFactorEnroll).toHaveBeenCalledWith("abcd1234");
+  });
+  it("says each refusal in words: wrong code, too many tries", async () => {
+    const enroll = vi.fn()
+      .mockRejectedValueOnce(new ApiError(403, "setup_code_required"))
+      .mockRejectedValueOnce(new ApiError(429, "too_many_attempts", undefined, 180));
+    render(<EnrollScreen api={{ publicAddress: true, twoFactorEnroll: enroll } as unknown as Api} required onDone={() => undefined} onSignedOut={() => undefined} />);
+    fireEvent.change(screen.getByTestId("twofa-setup-code"), { target: { value: "WRONG123" } });
+    fireEvent.click(screen.getByTestId("twofa-start"));
+    expect(await screen.findByTestId("twofa-error")).toHaveTextContent("works once and only for 10 minutes");
+    fireEvent.change(screen.getByTestId("twofa-setup-code"), { target: { value: "WRONG124" } });
+    fireEvent.click(screen.getByTestId("twofa-start"));
+    await waitFor(() => expect(screen.getByTestId("twofa-error")).toHaveTextContent("Try again in 3 minutes"));
+    expect(screen.getByTestId("twofa-setup-code")).toHaveValue(""); // cleared after every try, 429 included
+  });
+  it("a confirm refused because setup began in another session goes back to Start with the setup-code field and says what to do", async () => {
+    const api = { publicAddress: true, twoFactorEnroll: vi.fn(async () => secret), twoFactorConfirm: vi.fn(async () => { throw new ApiError(403, "setup_code_required"); }) } as unknown as Api;
+    render(<EnrollScreen api={api} required onDone={() => undefined} onSignedOut={() => undefined} />);
+    fireEvent.change(screen.getByTestId("twofa-setup-code"), { target: { value: "ABCD1234" } });
+    fireEvent.click(screen.getByTestId("twofa-start"));
+    await screen.findByTestId("qr-code");
+    fireEvent.change(screen.getByTestId("twofa-code"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByTestId("twofa-confirm"));
+    const err = await screen.findByTestId("twofa-error");
+    expect(err).toHaveTextContent("started in another tab or window");
+    expect(err).toHaveTextContent("orcie 2fa setup-code for a new code");
+    expect(screen.getByTestId("twofa-setup-code")).toHaveValue("");
+    expect(screen.getByTestId("twofa-start")).toBeInTheDocument();
+    expect(screen.queryByTestId("qr-code")).toBeNull();
+    expect(screen.queryByTestId("twofa-secret")).toBeNull();
+  });
+  it("the request carries setupCode only on the public address, and nothing else", async () => {
+    const calls: { path: string; body: unknown }[] = [];
+    const mk = (pub: boolean) => {
+      const f = async (path: unknown, init?: RequestInit) => { calls.push({ path: String(path), body: JSON.parse(String(init?.body ?? "null")) }); return new Response(JSON.stringify({ secret: "X", otpauthUri: "otpauth://x" }), { status: 200 }); };
+      const api = new Api({ fetch: f as unknown as typeof fetch });
+      api.publicAddress = pub;
+      (api as unknown as { csrf: string }).csrf = "t";
+      return api;
+    };
+    await mk(true).twoFactorEnroll("abcd1234");
+    await mk(false).twoFactorEnroll("abcd1234");
+    expect(calls.map((c) => c.body)).toEqual([{ setupCode: "abcd1234" }, {}]);
+  });
+  it("on this computer there is no setup code field", () => {
+    render(<EnrollScreen api={{ publicAddress: false } as unknown as Api} required onDone={() => undefined} onSignedOut={() => undefined} />);
+    expect(screen.queryByTestId("twofa-setup-code")).toBeNull();
+    expect(screen.getByTestId("twofa-start")).toBeEnabled();
+  });
+});
+
 describe("EnrollScreen", () => {
   it("starts, shows the QR and the key, confirms, then shows the recovery codes once and needs 'saved' to continue", async () => {
     const api = {
