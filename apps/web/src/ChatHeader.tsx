@@ -59,6 +59,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   if (isRoom || !agent) {
     const n = members?.length ?? 0;
     line = working && workingNames.length > 0 ? `${workingNames.join(", ")} working` : working ? "Working…"
+      : conversation.mirror ? (conversation.mirror.state === "ended" ? `Shared from ${conversation.mirror.hostOrg} (ended)` : conversation.mirror.agents.length > 0 ? `Shared from ${conversation.mirror.hostOrg} · your agents: ${conversation.mirror.agents.map((a) => a.name).join(", ")}` : `Shared from ${conversation.mirror.hostOrg} · none of your agents yet`)
       : isRoom && roster ? (answerLine(roster.agents))
       : isRoom ? (n === 0 ? (isOwner ? "No agents yet" : "No agent in this room for you") : `${n} ${n === 1 ? "member" : "members"}`)
       : isPair && pair.length >= 2 ? `Private chat between ${pair.slice(0, -1).join(", ")} and ${pair[pair.length - 1]}` : "";

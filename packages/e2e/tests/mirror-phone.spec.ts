@@ -37,6 +37,10 @@ test("a mirror has no message box, a tappable Add my agent and Leave, and no sid
   await expect(page.getByTestId("mirror-line")).toContainText("Shared room from Acme");
   await expect(page.getByTestId("mirror-line")).toContainText("don't reply yet");
   await expect(page.getByRole("textbox")).toHaveCount(0);
+  // The host's room controls (+ Add, Share, rename, archive) are not the guest owner's to use.
+  await expect(page.getByTestId("room-agents")).toHaveCount(0);
+  await expect(page.locator(".chat-header")).toContainText("Shared from Acme");
+  await expect(page.getByTestId("empty-conversation")).not.toContainText("Use + Add");
   for (const id of ["mirror-add", "mirror-leave"]) expect((await page.getByTestId(id).boundingBox())!.height).toBeGreaterThanOrEqual(44);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
   await page.getByTestId("mirror-add").click();
