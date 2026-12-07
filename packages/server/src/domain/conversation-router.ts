@@ -48,7 +48,15 @@ export interface RouterDeps {
    * falls back to a normal turn) when its image can't switch its own tools off. `refused` is called once for that refusal, and
    * the batch is then treated as handled, so it is not retried.
    */
-  restricted?: ((conversationId: string) => { readonly tools: readonly string[]; readonly refused?: (reason: string) => void } | undefined) | undefined;
+  restricted?: ((conversationId: string) => { readonly tools: readonly string[]; readonly refused?: (reason: string) => void;
+    /** C4 guest mirror: every turn here is tainted from its first call, whatever the messages say (the floor does not rely on a stored flag). */
+    readonly tainted?: boolean;
+    /**
+     * C4 guest mirror, until the restricted gate is proven on the real CLI: the turn runs as an ordinary provider turn (the provider is
+     * NOT told `restricted`, so it cannot refuse for lack of the gate) but with every platform tool refused by the server. This is
+     * "no tools offered", not "proven tool-less": the CLI's own tools are only as closed as the hook and image are.
+     */
+    readonly gateless?: boolean } | undefined) | undefined;
   audit: AuditLog;
   /** Reminders and promises (U7): open promises go in the memory block; due reminders are delivered by `remind`. */
   reminders?: ReminderStore | undefined;
@@ -267,7 +275,7 @@ export function createRouter(d: RouterDeps): Router {
     const ownerClears = sessionTainted && !batchTainted && unseen.some((m) => m.senderRole === "owner");
     // A retry of a turn that was tainted when it was interrupted is tainted from the start (it counts in taintedInFlight, so the
     // agent's other turns see it too), and its stored session is marked: the provider may have kept part of the killed turn.
-    const tainted = batchTainted || (sessionTainted && !ownerClears) || retry?.tainted === true;
+    const tainted = batchTainted || (sessionTainted && !ownerClears) || retry?.tainted === true || d.restricted?.(conversationId)?.tainted === true;
     if (retry?.tainted) {
       const saved = d.sessions.get(agentId, conversationId);
       if (saved?.ref && !saved.taintFresh) d.sessions.put(agentId, conversationId, saved.ref, true, saved.profileHash);
@@ -452,7 +460,7 @@ export function createRouter(d: RouterDeps): Router {
           if (data) images.push({ ...im, data });
         }
         const turn = found.provider.runTurn({
-          agentId, sessionRef: prior?.ref, prompt, model: agent.model, ...(images.length > 0 ? { images } : {}), signal: abort.signal, ...(system ? { system } : {}), web: rt === undefined && agent.web, browser: rt === undefined && browserNow, ...(rt !== undefined ? { restricted: true } : {}),
+          agentId, sessionRef: prior?.ref, prompt, model: agent.model, ...(images.length > 0 ? { images } : {}), signal: abort.signal, ...(system ? { system } : {}), web: rt === undefined && agent.web, browser: rt === undefined && browserNow, ...(rt !== undefined && rt.gateless !== true ? { restricted: true } : {}),
           // D46: the agent's web setting as it is now, read on each model call, so switching web off mid-turn applies at once.
           webNow: () => rt === undefined && d.store.agent(agentId)?.web === true,
           decide,

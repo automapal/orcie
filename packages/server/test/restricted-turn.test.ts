@@ -13,9 +13,9 @@ let dir = ""; let srv: RunningServer | undefined;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-rt-")); });
 afterEach(async () => { await srv?.stop(); srv = undefined; rmSync(dir, { recursive: true, force: true }); });
 
-async function boot() {
+async function boot(guest = false) {
   const state = { on: true, refused: [] as string[], tools: ["still_working"] as string[] };
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, restricted: (cid) => (state.on && cid === "dm-echo" ? { tools: state.tools, refused: (r) => state.refused.push(r) } : undefined) });
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, restricted: (cid) => (state.on && cid === "dm-echo" ? { tools: guest ? [] : state.tools, refused: (r) => state.refused.push(r), ...(guest ? { tainted: true, gateless: true } : {}) } : undefined) });
   const token = readFileSync(join(dir, "service-token"), "utf8").trim();
   const ctl = (method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { authorization: `Bearer ${token}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
   const cookie = ((await ctl("POST", "/api/test/login", { as: "owner" })).headers.get("set-cookie") ?? "").split(";")[0] ?? "";
@@ -104,5 +104,24 @@ describe("the router's restricted turn", () => {
     const t = await b.turns();
     expect(t).toHaveLength(2);
     expect(t[1].prompt).not.toContain("hello");
+  });
+  it("C4 guest turn: tainted from the start, no platform tool runs, a plain provider turn (not told restricted), no session kept, replies stored tainted", async () => {
+    const b = await boot(true);
+    await b.ctl("POST", "/api/test/script", { replies: [{ text: "done", tools: [
+      { name: "still_working", args: { minutes: 30 } }, { name: "remember", args: { text: "GUEST-NOTE" } }, { name: "read_room", args: { conversationId: "dm-echo" } },
+      { name: "post", args: { text: "hi" } }, { name: "vault_use", args: { service: "x" } }] }] });
+    await b.say("hello from the guest side");
+    await srv!.idle();
+    const t = (await b.turns())[0];
+    expect(t.restricted).toBe(false); // gateless: the provider is not asked for a gate it cannot prove (and so cannot refuse)
+    expect(t.sessionIn).toBeNull();
+    expect(t.web).toBe(false); expect(t.browser).toBe(false); expect(t.images).toBe(0);
+    expect(t.toolResults.length).toBe(5);
+    for (const r of t.toolResults) expect(r.ok, r.name).toBe(false); // every platform tool is refused, still_working included
+    const reply = (await b.messages()).filter((m) => m.senderRole === "agent");
+    expect(reply).toHaveLength(1);
+    expect(reply[0].tainted).toBe(true);
+    await b.say("again"); // no session was kept
+    expect((await b.turns())[1].sessionIn).toBeNull();
   });
 });
