@@ -13,20 +13,21 @@ import { openSqliteMemory } from "../src/adapters/sqlite-memory.js";
 import { openSqliteSessions } from "../src/adapters/sqlite-sessions.js";
 import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
 import { openSqliteDelivery } from "../src/adapters/sqlite-delivery.js";
+import { openSqliteTurns } from "../src/adapters/sqlite-turns.js";
 import type { AuditLog, MemoryStore, SessionStore, Store } from "../src/ports.js";
 
 let dir: string; let n = 0;
 const clock = { now: () => new Date(Date.UTC(2026, 11, 7, 9, 0, n++)) };
-type World = { store: Store; router: Router; fake: FakeProvider; sessions: SessionStore; memory: MemoryStore; audit: AuditLog; close(): void };
+type World = { turns: ReturnType<typeof openSqliteTurns>; delivery: ReturnType<typeof openSqliteDelivery>; store: Store; router: Router; fake: FakeProvider; sessions: SessionStore; memory: MemoryStore; audit: AuditLog; close(): void };
 function world(): World {
   const store = openSqliteStore(dir, clock, "w"), memory = openSqliteMemory(dir, "w"), sessions = openSqliteSessions(dir, "w");
-  const delivery = openSqliteDelivery(dir, "w"), audit = openSqliteAudit(dir, "w");
+  const delivery = openSqliteDelivery(dir, "w"), audit = openSqliteAudit(dir, "w"), turns = openSqliteTurns(dir, "w");
   const fake = new FakeProvider();
   const providers = createProviderRegistry(); providers.register(fake);
   let router!: Router;
   const tools = createToolHandlers(memory, clock, (a, c, t, taint) => router.post(a, c, t, taint));
-  router = createRouter({ store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, onError: () => {} });
-  return { store, router, fake, sessions, memory, audit, close: () => { for (const h of [memory, sessions, delivery, audit] as Array<{ close(): void }>) h.close(); store.close(); } };
+  router = createRouter({ store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, turns, onError: () => {} });
+  return { turns, delivery, store, router, fake, sessions, memory, audit, close: () => { for (const h of [memory, sessions, delivery, audit, turns] as Array<{ close(): void }>) h.close(); store.close(); } };
 }
 let w: World;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-d87-")); n = 0; w = world(); });
@@ -81,5 +82,18 @@ describe("D87 one message, one reply", () => {
     const replies = (w.store.messages(a.dmId, {}) ?? []).filter((m) => m.senderRole === "agent");
     expect(replies).toHaveLength(3);
     expect(w.audit.recent(20).filter((e) => e.kind === "turn.duplicate_dropped")).toHaveLength(0);
+  });
+  it("a pending retry whose batch another server already answered posts nothing and ends its turn row", async () => {
+    const a = w.store.createAgent({ name: "Shopper", providerId: "fake", model: "m" });
+    const r = w.store.append({ conversationId: a.dmId, senderId: "owner", senderName: "Owner", senderRole: "owner", text: "answered elsewhere" });
+    const seq = (r as { message: { seq: number } }).message.seq;
+    // A restart leftover: this server's turn row for the message, which another server has since answered (its cursor moved).
+    w.turns.begin({ turnKey: "leftover1", agentId: a.id, conversationId: a.dmId, upto: seq, attempt: 1, tainted: false, startedAt: new Date(Date.UTC(2026, 11, 7, 9, 0, 0)).toISOString(), chargedTokens: 0, chargedActions: 0 });
+    w.delivery.advance(a.id, a.dmId, seq);
+    expect(w.turns.leftover()).toHaveLength(1);
+    w.router.recover(); await w.router.idle();
+    expect(w.fake.turns).toHaveLength(0);
+    expect((w.store.messages(a.dmId, {}) ?? []).filter((m) => m.senderRole === "agent" || m.senderRole === "system")).toHaveLength(0);
+    expect(w.turns.leftover(), "the row is ended, so no later restart retries it or posts an 'interrupted' notice").toHaveLength(0);
   });
 });
