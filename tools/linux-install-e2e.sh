@@ -109,8 +109,9 @@ docker restart "$cid" >/dev/null
 booted || { echo "FAIL systemd didn't boot after the restart"; exit 1; }
 docker exec "$cid" bash -euo pipefail -c '
   [ "$(loginctl list-sessions --no-legend | wc -l)" = 0 ] || { echo "FAIL someone is logged in"; exit 1; }
-  node=/home/tester/.local/share/automapal-orcie/install/node/bin/node
-  port=$($node -e "console.log(require(\"/home/tester/.local/share/automapal-orcie/default/settings.json\").port)")
+  th=$(getent passwd tester | cut -d: -f6)
+  node=$th/.local/share/automapal-orcie/install/node/bin/node
+  port=$($node -e "console.log(require(process.argv[1]).port)" "$th/.local/share/automapal-orcie/default/settings.json")
   for i in $(seq 1 60); do
     if $node -e "fetch(\"http://127.0.0.1:$port/api/health\").then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"; then
       echo "ok   after a reboot with nobody logged in, Orcie answers on $port (as $(ps -o user= -p $(pgrep -f "orcie.js watch" | head -1)))"; exit 0; fi
