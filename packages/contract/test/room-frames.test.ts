@@ -1,0 +1,142 @@
+import { describe, expect, it } from "vitest";
+import { isRoomFrameType, parseRoomFrame, ROOM_FRAME_TYPES, ROOM_LIMITS } from "../src/room-frames.js";
+
+const base = { seq: 3, ts: 1_700_000_000_000 };
+const good: Record<string, Record<string, unknown>> = {
+  "room.invite": { t: "room.invite", ...base, roomId: "room_ab12", roomName: "Launch plan", agentId: "agent_x", delivery: "all", orgs: ["Acme", "Beta Co"] },
+  "room.invite.answer": { t: "room.invite.answer", ...base, roomId: "room_ab12", agentId: "agent_x", accept: true },
+  "room.msg": { t: "room.msg", ...base, roomId: "room_ab12", roomSeq: 7, sender: { org: "Acme", displayName: "Dana", kind: "person" }, text: "hello\nthere", wake: true },
+  "room.reply": { t: "room.reply", ...base, roomId: "room_ab12", agentId: "agent_x", text: "ok", inReplyTo: 7 },
+  "room.ack": { t: "room.ack", ...base, roomId: "room_ab12", upTo: 7 },
+  "room.orgs": { t: "room.orgs", ...base, roomId: "room_ab12", orgs: ["Acme"] },
+  "room.leave": { t: "room.leave", ...base, roomId: "room_ab12", agentId: "agent_x" },
+};
+
+describe("room frames (C4)", () => {
+  it("accepts exactly the seven frames of the design, each returned unchanged", () => {
+    expect(Object.keys(good).sort()).toEqual([...ROOM_FRAME_TYPES].sort());
+    for (const [t, f] of Object.entries(good)) expect(parseRoomFrame(f), t).toEqual(f);
+    expect(parseRoomFrame({ ...good["room.msg"], parentSeq: 2 })).toMatchObject({ parentSeq: 2 });
+    expect(parseRoomFrame({ ...good["room.reply"], parentSeq: 2 })).toMatchObject({ parentSeq: 2 });
+    expect(isRoomFrameType("room.msg")).toBe(true);
+    expect(isRoomFrameType("ping")).toBe(false);
+  });
+
+  it("refuses an unknown type, a missing or extra field, and a wrong type for any field", () => {
+    expect(parseRoomFrame({ ...good["room.ack"], t: "room.nope" })).toBeUndefined();
+    expect(parseRoomFrame(null)).toBeUndefined();
+    expect(parseRoomFrame([good["room.ack"]])).toBeUndefined();
+    for (const [t, f] of Object.entries(good)) {
+      for (const k of Object.keys(f)) {
+        if (k === "t") continue;
+        const { [k]: _gone, ...without } = f;
+        expect(parseRoomFrame(without), `${t} without ${k}`).toBeUndefined();
+        expect(parseRoomFrame({ ...f, [k]: { x: 1 } }), `${t} ${k} as object`).toBeUndefined();
+      }
+      expect(parseRoomFrame({ ...f, extra: 1 }), `${t} extra`).toBeUndefined();
+      expect(parseRoomFrame({ ...f, __proto__x: 1 }), `${t} extra 2`).toBeUndefined();
+    }
+    expect(parseRoomFrame({ ...good["room.msg"], sender: { ...(good["room.msg"]!["sender"] as object), extra: 1 } })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.msg"], sender: { org: "Acme", displayName: "Dana", kind: "owner" } })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.invite"], delivery: "everything" })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.invite.answer"], accept: "yes" })).toBeUndefined();
+  });
+
+  it("checks seq, ts, ids, counters and the org list", () => {
+    expect(parseRoomFrame({ ...good["room.ack"], seq: 0 })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.ack"], seq: 1.5 })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.ack"], ts: "now" })).toBeUndefined();
+    for (const bad of ["", "has space", "a/b", "../x", "x".repeat(ROOM_LIMITS.idMax + 1), "é"]) expect(parseRoomFrame({ ...good["room.ack"], roomId: bad }), bad).toBeUndefined();
+    for (const bad of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, "7"]) expect(parseRoomFrame({ ...good["room.ack"], upTo: bad }), String(bad)).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.msg"], parentSeq: 0 })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.orgs"], orgs: ["Acme", "Acme"] })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.orgs"], orgs: Array.from({ length: ROOM_LIMITS.orgsMax + 1 }, (_, i) => `Org ${i}`) })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.orgs"], orgs: Array.from({ length: ROOM_LIMITS.orgsMax }, (_, i) => `Org ${i}`) })).toBeDefined();
+    expect(parseRoomFrame({ ...good["room.orgs"], orgs: [""] })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.orgs"], orgs: [" Acme"] })).toBeUndefined();
+  });
+
+  it("refuses control characters, bidi overrides and over-long names and text; text may hold newlines", () => {
+    expect(parseRoomFrame({ ...good["room.msg"], text: "a\u0000b" })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.msg"], text: "a\u001bb" })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.msg"], text: "a\u202eb" })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.msg"], text: "" })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.msg"], text: "x".repeat(ROOM_LIMITS.textMax) })).toBeDefined();
+    expect(parseRoomFrame({ ...good["room.msg"], text: "x".repeat(ROOM_LIMITS.textMax + 1) })).toBeUndefined();
+    const sender = (s: Record<string, unknown>) => ({ ...good["room.msg"], sender: { org: "Acme", displayName: "Dana", kind: "person", ...s } });
+    expect(parseRoomFrame(sender({ displayName: "Da\nna" }))).toBeUndefined();
+    expect(parseRoomFrame(sender({ displayName: "Dana\u202e" }))).toBeUndefined();
+    expect(parseRoomFrame(sender({ displayName: "x".repeat(ROOM_LIMITS.labelMax + 1) }))).toBeUndefined();
+    expect(parseRoomFrame(sender({ org: "" }))).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.invite"], roomName: "Tab\there" })).toBeUndefined();
+  });
+
+  it("the largest valid frame still fits in 32 KiB, so the size check is a backstop for the transport's own limit", () => {
+    expect(ROOM_LIMITS.frameMaxBytes).toBe(32 * 1024);
+    const orgs = Array.from({ length: ROOM_LIMITS.orgsMax }, (_, i) => `${"é".repeat(58)}${String(i).padStart(2, "0")}`);
+    const widest: Array<Record<string, unknown>> = [
+      { ...good["room.msg"], text: "€".repeat(ROOM_LIMITS.textMax), sender: { org: "é".repeat(ROOM_LIMITS.labelMax), displayName: "é".repeat(ROOM_LIMITS.labelMax), kind: "agent" } },
+      { ...good["room.invite"], orgs, roomName: "é".repeat(ROOM_LIMITS.nameMax) },
+      { ...good["room.reply"], text: "€".repeat(ROOM_LIMITS.textMax), parentSeq: 9 },
+    ];
+    for (const f of widest) {
+      expect(new TextEncoder().encode(JSON.stringify(f)).length, String(f["t"])).toBeLessThan(ROOM_LIMITS.frameMaxBytes);
+      expect(parseRoomFrame(f), String(f["t"])).toBeDefined();
+    }
+    // Anything bigger has to come from a field the frame does not have.
+    expect(parseRoomFrame({ ...good["room.msg"], junk: "x".repeat(ROOM_LIMITS.frameMaxBytes) })).toBeUndefined();
+  });
+});
+
+describe("invisible and look-alike characters (QA on 422cf43)", () => {
+  const ch = (...cp: number[]) => String.fromCodePoint(...cp);
+  const msg = (over: Record<string, unknown>) => ({ ...good["room.msg"], ...over });
+  const withSender = (s: Record<string, unknown>) => msg({ sender: { org: "Acme", displayName: "Dana", kind: "person", ...s } });
+  const invisible: Array<[string, string]> = [
+    ["U+200E", ch(0x200e)], ["U+200F", ch(0x200f)], ["U+061C", ch(0x61c)], ["U+200B", ch(0x200b)], ["U+200D", ch(0x200d)],
+    ["U+FEFF", ch(0xfeff)], ["U+2028", ch(0x2028)], ["U+2029", ch(0x2029)], ["U+E0041", ch(0xe0041)], ["U+00AD", ch(0xad)],
+  ];
+
+  it("no label field takes any invisible, format, separator or control character", () => {
+    for (const [name, c] of invisible) {
+      expect(parseRoomFrame(withSender({ org: `Ac${c}me` })), `org ${name}`).toBeUndefined();
+      expect(parseRoomFrame(withSender({ displayName: `Da${c}na` })), `displayName ${name}`).toBeUndefined();
+      expect(parseRoomFrame({ ...good["room.invite"], roomName: `Launch${c}plan` }), `roomName ${name}`).toBeUndefined();
+      expect(parseRoomFrame({ ...good["room.orgs"], orgs: [`Ac${c}me`] }), `orgs ${name}`).toBeUndefined();
+    }
+  });
+
+  it("labels must already be NFC, and two orgs that look alike count as one", () => {
+    const composed = "Caf" + ch(0xe9), decomposed = "Cafe" + ch(0x301);
+    expect(parseRoomFrame({ ...good["room.orgs"], orgs: [composed] })).toBeDefined();
+    expect(parseRoomFrame({ ...good["room.orgs"], orgs: [decomposed] })).toBeUndefined();
+    expect(parseRoomFrame(withSender({ org: decomposed }))).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.orgs"], orgs: ["Acme", "ACME"] })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.orgs"], orgs: [composed, "caf" + ch(0xc9).toLowerCase()] })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.orgs"], orgs: ["Acme", "Acme Inc"] })).toBeDefined();
+  });
+
+  it("text keeps the direction marks and the joiner, and refuses separators, the BOM, tag characters and bidi controls", () => {
+    for (const [name, c] of invisible.filter(([n]) => ["U+200E", "U+200F", "U+200D", "U+061C"].includes(n))) expect(parseRoomFrame(msg({ text: `a${c}b` })), `text ${name}`).toBeDefined();
+    expect(parseRoomFrame(msg({ text: "family " + ch(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467) }))).toBeDefined();
+    for (const [name, c] of invisible.filter(([n]) => ["U+FEFF", "U+2028", "U+2029", "U+E0041"].includes(n))) expect(parseRoomFrame(msg({ text: `a${c}b` })), `text ${name}`).toBeUndefined();
+    for (const cp of [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069]) expect(parseRoomFrame(msg({ text: `a${ch(cp)}b` })), cp.toString(16)).toBeUndefined();
+  });
+});
+
+describe("blank-looking and mark-only labels (QA follow-ups on cc1273c)", () => {
+  const ch = (...cp: number[]) => String.fromCodePoint(...cp);
+  it("refuses the Hangul fillers anywhere in a label, and a label that starts with a combining mark", () => {
+    for (const cp of [0x3164, 0x115f, 0x1160, 0xffa0]) {
+      expect(parseRoomFrame({ ...good["room.orgs"], orgs: [ch(cp)] }), cp.toString(16)).toBeUndefined();
+      expect(parseRoomFrame({ ...good["room.orgs"], orgs: ["Ac" + ch(cp) + "me"] }), cp.toString(16)).toBeUndefined();
+      expect(parseRoomFrame({ ...good["room.invite"], roomName: ch(cp) }), cp.toString(16)).toBeUndefined();
+      expect(parseRoomFrame({ ...good["room.msg"], sender: { org: "Acme", displayName: ch(cp), kind: "person" } }), cp.toString(16)).toBeUndefined();
+    }
+    expect(parseRoomFrame({ ...good["room.orgs"], orgs: [ch(0x301)] })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.orgs"], orgs: [ch(0x301) + "Acme"] })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.orgs"], orgs: ["Cafe" + ch(0x301).normalize("NFC")] })).toBeUndefined(); // not NFC either
+    expect(parseRoomFrame({ ...good["room.orgs"], orgs: ["Caf" + ch(0xe9)] })).toBeDefined(); // a mark after a letter, composed, is fine
+    expect(parseRoomFrame({ ...good["room.msg"], text: ch(0x3164) + " hi" })).toBeDefined(); // text is not a label
+  });
+});
