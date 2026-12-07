@@ -183,15 +183,16 @@ Applies from the release that carries D89. Each step is `pass|fail|skip`, with
 who ran it and the commit. Server-test steps cite a test by hash with QA's run
 and never count as an owner-run `pass`.
 
-1. Default off (screen): after the update, every agent's "may use my private
-   context in shared rooms" switch is off in every room that has members,
+1. Default off (screen): after the update, every agent's "Use my private
+   context in this room" switch is off in every room that has members,
    including rooms that existed before the update.
-2. Switch text (screen): the switch is in the room's member list next to the
-   mode switch, labelled "Use my private context in this room", with this
-   warning always shown under it, on or off: "Everyone in this room may read
-   what this agent knows from your DMs and your rooms without members. It
-   never uses other members' DMs, other shared rooms or your vault."
-   Check at 1280 and 390.
+2. Switch text (screen): in the room's member list, next to the mode switch,
+   each agent has a switch labelled "Use my private context in this room".
+   Under it, whether the switch is on or off, the warning reads: "Everyone in
+   this room may read what this agent knows from your DMs and your rooms
+   without members. It never uses other members' DMs, other shared rooms or
+   your vault." The switch has no confirmation step. Check at 1280 and 390,
+   with the warning fully visible and nothing cut off or scrolling sideways.
 3. Owner-only route (server test): PUT /api/conversations/:id/agents/:agentId/
    owner-context {enabled}. A member or viewer gets 404, so do an agent not in
    the room and a DM or agent-pair id. A bad body gets 400. A call without
