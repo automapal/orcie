@@ -93,7 +93,7 @@ const CLOUD_HOSTS: readonly string[] = ["orcie.automapal.com", "cloud.test.inval
 
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
-  constructor(readonly status: number, readonly code?: string, readonly field?: keyof AgentProfile) { super(`request failed (${status})`); }
+  constructor(readonly status: number, readonly code?: string, readonly field?: keyof AgentProfile, readonly retryAfter?: number) { super(`request failed (${status})`); }
 }
 
 /** The 2FA refusals, which the proto puts in `error` rather than `code`. */
@@ -105,9 +105,9 @@ const TWO_FACTOR_CODES = ["bad_code", "not_enrolled", "already_enrolled", "2fa_k
 
 const PROFILE_FIELDS: readonly (keyof AgentProfile)[] = ["role", "description", "instructions", "skills", "startingMemory"];
 
-async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true }> {
+async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number }> {
   try {
-    const body = (await res.json()) as { code?: unknown; error?: unknown; field?: unknown };
+    const body = (await res.json()) as { code?: unknown; error?: unknown; field?: unknown; retryAfter?: unknown };
     // Most refusals carry the code in `code`; the 2FA ones (proto TwoFactorRefusal, TooManyAttempts) carry it in `error`.
     const word = (v: unknown) => (typeof v === "string" && /^[a-z0-9_]{1,40}$/.test(v) ? v : undefined);
     const fromError = typeof body?.error === "string" && (TWO_FACTOR_CODES as readonly string[]).includes(body.error) ? body.error : undefined;
@@ -116,7 +116,8 @@ async function refusal(res: Response): Promise<{ code?: string; field?: keyof Ag
     // The server's global gate (server.ts, before any route) answers {error: "2fa_required"} or {error: "pending"} with no
     // `code`; a route's own refusal, such as a browser or vault write without 2FA, carries `code` and a sentence in `error`.
     const gate = body?.code === undefined && fromError !== undefined ? { gate: true as const } : {};
-    return { ...(code ? { code } : {}), ...(field ? { field } : {}), ...gate };
+    const retryAfter = typeof body?.retryAfter === "number" && Number.isFinite(body.retryAfter) && body.retryAfter > 0 ? Math.min(body.retryAfter, 86_400) : undefined;
+    return { ...(code ? { code } : {}), ...(field ? { field } : {}), ...(retryAfter !== undefined ? { retryAfter } : {}), ...gate };
   } catch { return {}; }
 }
 
@@ -440,7 +441,7 @@ export class Api {
       // Only the global gate means the session itself needs 2FA (or approval): re-read it. A route's own 2fa_required
       // (browser, vault and provider writes for an owner without 2FA) is shown inline where it happened.
       if (res.status === 403 && r.gate && (r.code === "2fa_required" || r.code === "pending" || r.code === "denied")) for (const cb of [...this.secondFactorListeners]) cb();
-      throw new ApiError(res.status, r.code, r.field);
+      throw new ApiError(res.status, r.code, r.field, r.retryAfter);
     }
     if (res.status === 204) return undefined as T;
     return (await res.json()) as T;
