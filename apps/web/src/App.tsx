@@ -1,6 +1,7 @@
 import { MentionNames } from "./MentionChips";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Api, ApiError, SignedOutError, type AppVersion } from "./api";
+import type { SessionBody } from "./contract";
 import { pageIsStale, WEB_COMMIT } from "./version";
 import { agentRole, formatResources, resourcesOf } from "./agentInfo";
 import { ChatHeader } from "./ChatHeader";
@@ -49,6 +50,8 @@ import type { SigninOutcome, AgentOrg, PersonView, AgentView, ConversationView, 
 export interface AppProps {
   api: Api;
   EventSourceImpl?: new (url: string) => never;
+  /** Every session the page reads again (the 5-second check, and after a refused post), so the parent can follow canSend. */
+  onSession?: (s: SessionBody) => void;
   /** How often to look up which Orcie runs (GET /api/status), to notice an update. 0: only at start. */
   versionPollMs?: number;
   /** How often to recheck the session as a fallback to the stream. 0 turns it off. */
@@ -98,7 +101,7 @@ function reducer(s: StreamState, a: Action): StreamState {
 
 const HIRE_PROMPT = "Please hire an agent named ";
 
-export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor: setUpOutside, onTwoFactorDone, isOwner = true, canSend, signinOutcome }: AppProps) {
+export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPollMs = 60_000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor: setUpOutside, onTwoFactorDone, isOwner = true, canSend, signinOutcome }: AppProps) {
   const [signedOut, setSignedOut] = useState(false);
   const [ready, setReady] = useState(false);
   const [conversations, setConversations] = useState<readonly ConversationView[]>([]);
@@ -215,6 +218,8 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   // U4: a short note on the home screen after a lay-off.
   const [flash, setFlash] = useState<string | undefined>(undefined);
   const outbox = useRef(new Outbox());
+  const onSessionRef = useRef(onSession);
+  onSessionRef.current = onSession;
   const refusedToPost = useRef(false); // the server said this member may not post; cleared by Try again or when the session says canSend again
   useEffect(() => { if (canSend === true || isOwner) refusedToPost.current = false; }, [canSend, isOwner]);
   const goSignedOut = useCallback(() => { outbox.current.freeze(); dispatch({ type: "reset" }); setConversations([]); setSignedOut(true); }, []);
@@ -300,9 +305,16 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
   // Session recheck every few seconds, as a fallback to the stream.
   useEffect(() => {
     if (!ready || pollMs <= 0) return;
-    const t = setInterval(() => { api.session().catch((e) => { if (e instanceof SignedOutError) goSignedOut(); }); }, pollMs);
+    const t = setInterval(() => {
+      api.session().then((s) => { onSessionRef.current?.(s); }).catch((e) => { if (e instanceof SignedOutError) goSignedOut(); });
+      // A member is told nothing when a room is taken away (its events just stop), so look at the list again.
+      if (!isOwner) {
+        api.conversations().then((list) => { setConversations((cur) => (JSON.stringify(cur) === JSON.stringify(list) ? cur : list)); })
+          .catch((e) => { if (e instanceof SignedOutError) goSignedOut(); });
+      }
+    }, pollMs);
     return () => clearInterval(t);
-  }, [api, ready, pollMs, goSignedOut]);
+  }, [api, ready, pollMs, goSignedOut, isOwner]);
 
   // Messages of the open conversation, and again after a resync.
   const loadMessages = useCallback(async (id: string) => {
@@ -663,13 +675,15 @@ export function App({ api, EventSourceImpl, pollMs = 5000, versionPollMs = 60_00
       return got.length;
     } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
-  function retryPending(clientId: string) { void resend(api, outbox.current, clientId).then((why) => { if (why === "cannot_send") refusedToPost.current = true; bump((n) => n + 1); }); }
+  /** After a refused post: ask the server again whether this member may post, so the page follows the owner's change. */
+  function recheckSession() { api.session().then((s) => { onSessionRef.current?.(s); }).catch(() => undefined); }
+  function retryPending(clientId: string) { void resend(api, outbox.current, clientId).then((why) => { if (why === "cannot_send") { refusedToPost.current = true; recheckSession(); } bump((n) => n + 1); }); }
   function discardPending(clientId: string) { outbox.current.discard(clientId); bump((n) => n + 1); }
   async function send(text: string, parentSeq?: number, attachmentIds?: readonly string[]) {
     if (!selectedId) return;
     if (parentSeq === undefined) setPrefill(undefined);
     const why = await sendMessage(api, outbox.current, selectedId, text, parentSeq, attachmentIds);
-    if (why === "cannot_send") refusedToPost.current = true; // this send only: an older failed message does not count
+    if (why === "cannot_send") { refusedToPost.current = true; recheckSession(); } // this send only: an older failed message does not count
     bump((n) => n + 1);
     if (outbox.current.isFrozen()) goSignedOut();
   }
