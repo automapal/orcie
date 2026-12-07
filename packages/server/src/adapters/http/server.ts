@@ -25,6 +25,7 @@ import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { openServerKey } from "../server-key.js";
 import { createTwoFactor, type Refusal as TwoFactorRefusalCode } from "../../domain/twofa.js";
 import type { MemberStatus, ConversationView } from "@orcie/contract";
+import { MEMBER_ROOM_TURNS, ROOM_LIMIT_NOTICE } from "@orcie/contract";
 import { openSqlitePeople, OWNER_ID, type Person } from "../sqlite-people.js";
 import { openSqliteInvites } from "../sqlite-invites.js";
 import { openFileCredentials } from "../file-credentials.js";
@@ -1158,13 +1159,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       sharesAgent: (aid) => people.grants(p.id).rooms.some((r) => { const c = store.conversation(r); return c?.kind === "room" && c.memberIds.includes(aid); }),
     };
   };
-  /** What a member sees of a room: no unread count (the owner's own read state), only the agents granted to them by id, and the people and agents by name. */
+  /**
+   * What a member sees of a room: no unread count (the owner's own read state), and the people and agents by name. D88a: every agent
+   * in the room answers a member who can send, so all of them come with their ids; a read-only member is answered by none.
+   */
   const memberRoomView = (me: Person, c: ConversationView): ConversationView => {
     const base = { ...c, unread: 0 };
     if (c.kind !== "room") return base;
-    const granted = new Set(people.grants(me.id).agents);
+    const answers = canPost(me);
     const agents = c.memberIds.map((id) => ({ id, name: store.agent(id)?.name ?? "" })).filter((a) => a.name !== "")
-      .map((a) => granted.has(a.id) ? { name: a.name, answersYou: true, id: a.id } : { name: a.name, answersYou: false });
+      .map((a) => ({ name: a.name, answersYou: answers, id: a.id }));
     // The names members see never fall back to the email: a person with no usable display name is "Member", "Member 2", ... (the roster
     // block for agents may use the email's local part; other members may not).
     let generic = 0;
@@ -1173,10 +1177,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       return { p, name: name === "Member" ? (++generic === 1 ? "Member" : `Member ${generic}`) : name };
     });
     const folk = [{ name: "Owner" }, ...named.map((n) => n.p.id === me.id ? { name: n.name, you: true as const } : { name: n.name })];
-    return { ...base, memberIds: c.memberIds.filter((id) => granted.has(id)), people: folk, agents };
+    return { ...base, memberIds: [...c.memberIds], people: folk, agents };
   };
-  /** The agents a member may address: granted, and in the room. */
-  const addressableFor = (p: Person, cid: string): string[] => { const c = store.conversation(cid), g = new Set(people.grants(p.id).agents); return c ? c.memberIds.filter((a) => g.has(a)) : []; };
+  /** D88a: whether a person's messages can wake agents at all: an approved member with can-send (never a viewer). */
+  const canPost = (p: Person): boolean => p.role === "member" && p.state === "approved" && p.canSend;
+  /**
+   * D88a: the agents a member may address in a conversation: every agent in that room when they can post there, otherwise none.
+   * Only this room's agents (a room the member can't see, or a DM, gives none), so a post in one room never wakes another room's agent.
+   */
+  const addressableFor = (p: Person, cid: string): string[] => {
+    const c = store.conversation(cid);
+    return c && c.kind === "room" && canPost(p) && canSee(p, cid) ? [...c.memberIds] : [];
+  };
 
   function sse(req: IncomingMessage, res: ServerResponse, sessionKey: string, person: Person) {
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
@@ -1790,18 +1802,20 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const body = await readJson(req);
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
           const strs = (v: unknown): string[] | undefined => (Array.isArray(v) && v.length <= 500 && v.every((x) => typeof x === "string" && x.length > 0 && x.length <= 100) ? [...new Set(v as string[])] : undefined);
-          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).sort().join() !== "agents,canSend,role,rooms"
-            || (b["role"] !== "member" && b["role"] !== "viewer") || typeof b["canSend"] !== "boolean" || !strs(b["rooms"]) || !strs(b["agents"])) {
-            return send(res, 400, { error: "bad_request", detail: "exactly {role: member|viewer, canSend: boolean, rooms: string[], agents: string[]}" });
+          // D88a: `agents` may be left out (the web no longer lists agents); then the stored agent grants stay as they are.
+          const keys = b && typeof b === "object" && !Array.isArray(b) ? Object.keys(b).sort().join() : "";
+          if ((keys !== "agents,canSend,role,rooms" && keys !== "canSend,role,rooms")
+            || (b!["role"] !== "member" && b!["role"] !== "viewer") || typeof b!["canSend"] !== "boolean" || !strs(b!["rooms"]) || (b!["agents"] !== undefined && !strs(b!["agents"]))) {
+            return send(res, 400, { error: "bad_request", detail: "exactly {role: member|viewer, canSend: boolean, rooms: string[], agents?: string[]}" });
           }
           const person = people.get(id!);
           if (!person) return send(res, 404, { error: "not_found" });
           if (person.role === "owner") return send(res, 409, { error: "owner_record" });
-          const rooms = strs(b["rooms"])!, agentIds = strs(b["agents"])!;
+          const rooms = strs(b!["rooms"])!, agentIds = b!["agents"] === undefined ? people.grants(person.id).agents : strs(b!["agents"])!;
           if (!rooms.every((r) => store.conversation(r)?.kind === "room")) return send(res, 400, { error: "bad_request", detail: "rooms must be existing rooms (a DM can never be granted)" });
           const known = new Set(store.agents().map((a) => a.id));
           if (!agentIds.every((a) => known.has(a))) return send(res, 400, { error: "bad_request", detail: "unknown agent" });
-          const role = b["role"] as "member" | "viewer", can = b["canSend"] === true && role === "member"; // a viewer never sends
+          const role = b!["role"] as "member" | "viewer", can = b!["canSend"] === true && role === "member"; // a viewer never sends
           people.setAccess(person.id, { role, canSend: can, rooms, agents: agentIds });
           audit.record({ kind: "person.access", detail: `${person.id}: role ${role}, canSend ${can}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
           const p = people.get(person.id)!;
@@ -2183,10 +2197,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           // G5: an id that is unknown, of another conversation or already attached; nothing was posted.
           if (r.status === "bad-attachment") return send(res, 400, { error: "an attachment is not an unused upload of this conversation", code: "bad_attachment" });
           // A reply in a thread wakes the agents too (owner: "after I reply thread, its not working"); the answer goes in the thread.
-          if (r.status === "created") router.onMessage(id!, { senderId: r.message.senderId, senderRole: isOwner ? "owner" : "member", text: parsed.value.text, ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), ...(isOwner ? {} : { addressable: addressableFor(me, id!) }) });
+          // D88a: a member's agent turns are capped per room (MEMBER_ROOM_TURNS), all or nothing; the owner is never capped.
+          let capped = false;
+          const gate = isOwner ? undefined : (turns: number) => {
+            if (people.takeRoomTurns(me.id, id!, turns, clock.now(), MEMBER_ROOM_TURNS.max, MEMBER_ROOM_TURNS.windowMs)) return true;
+            capped = true;
+            audit.record({ kind: "member.room_limit", detail: `${me.id} in ${id}: ${turns} turn(s) refused` }, clock.now());
+            return false;
+          };
+          if (r.status === "created") router.onMessage(id!, { senderId: r.message.senderId, senderRole: isOwner ? "owner" : "member", text: parsed.value.text, ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), ...(isOwner ? {} : { addressable: addressableFor(me, id!), gate }) });
           if (r.status === "created" && !isOwner) people.addUsage(me.id, utcDay(clock.now()), 1, 0);
           if (r.status === "created" && !isOwner) audit.record({ kind: "member.posted", detail: `${me.id} in ${id}` }, clock.now());
-          return send(res, r.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), r.message), ...(r.thread ? { thread: r.thread } : {}) });
+          return send(res, r.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), r.message), ...(r.thread ? { thread: r.thread } : {}), ...(capped ? { notice: ROOM_LIMIT_NOTICE } : {}) });
         }
         case "GET /api/conversations/:id/hire-plan": {
           const p = hirePlans.latest(id!);
