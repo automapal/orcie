@@ -1121,7 +1121,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const granted = new Set(people.grants(me.id).agents);
     const agents = c.memberIds.map((id) => ({ id, name: store.agent(id)?.name ?? "" })).filter((a) => a.name !== "")
       .map((a) => granted.has(a.id) ? { name: a.name, answersYou: true, id: a.id } : { name: a.name, answersYou: false });
-    const folk = rosterOf(c.id).map((e) => e.id === me.id ? { name: e.name, you: true as const } : { name: e.name });
+    // The names members see never fall back to the email: a person with no usable display name is "Member", "Member 2", ... (the roster
+    // block for agents may use the email's local part; other members may not).
+    let generic = 0;
+    const named = people.list().filter((p) => p.role !== "owner" && canSee(p, c.id)).map((p) => {
+      const name = sanitizeDisplayName(p.displayName, [...store.agents().map((a) => a.name), ...store.conversations().map((x) => x.title), ...people.list().filter((o) => o.id !== p.id).map((o) => o.displayName)]);
+      return { p, name: name === "Member" ? (++generic === 1 ? "Member" : `Member ${generic}`) : name };
+    });
+    const folk = [{ name: "Owner" }, ...named.map((n) => n.p.id === me.id ? { name: n.name, you: true as const } : { name: n.name })];
     return { ...base, memberIds: c.memberIds.filter((id) => granted.has(id)), people: folk, agents };
   };
   /** The agents a member may address: granted, and in the room. */
