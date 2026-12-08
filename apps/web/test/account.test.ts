@@ -37,10 +37,11 @@ describe("D94 access.unusual_device: the nine approved sentences", () => {
     expect(unusualDeviceText({ action: "vault_used", device: d })).toBe("The vault was opened from a new device (Chrome on Android).");
     expect(unusualDeviceText({ action: "room_shared", room: "Ops", device: d })).toBe("Ops was made shareable from a new device (Chrome on Android).");
     expect(unusualDeviceText({ action: "peer_added", room: "Ops", device: d })).toBe("Ops was shared with another Orcie from a new device (Chrome on Android).");
+    expect(unusualDeviceText({ action: "room_trusted", room: "Ops", device: d })).toBe("Trust was turned on for Ops from a new device (Chrome on Android).");
     expect(unusualDeviceText({ action: "something_new", device: d })).toBe("Something sensitive was done from a new device (Chrome on Android).");
   });
   it("a missing room or person uses the fallback, never a blank or a raw value", () => {
-    for (const action of ["room_granted", "can_send_granted", "person_approved", "room_shared", "peer_added"]) {
+    for (const action of ["room_granted", "can_send_granted", "person_approved", "room_shared", "peer_added", "room_trusted"]) {
       const t = unusualDeviceText({ action, device: d });
       expect(t).toBe("Something sensitive was done from a new device (Chrome on Android).");
       expect(t).not.toMatch(/undefined|null|_/);
