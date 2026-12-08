@@ -3743,15 +3743,21 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const name = netRooms.member(r.roomId, r.peerId, r.agentRef)?.name ?? "Remote agent";
       const base = { conversationId: r.roomId, senderId: "remote", senderName: cleanPeerName(name).slice(0, 60), senderRole: "agent" as const,
         senderOrg: cleanPeerName(r.org).slice(0, 60), senderPeer: r.peerId, text: r.text, tainted: true };
-      const res = store.append({ ...base, ...(r.parentSeq !== undefined ? { parentSeq: r.parentSeq } : {}) });
-      if (res.status === "no-parent") store.append(base);
+      // The forwarder below sees this append synchronously: it is from this pairing, so it never goes back to it (no ping-pong), and
+      // it goes on to any other pairing in the room waking nobody there (a remote reply never starts a turn anywhere).
+      appendingFromPeer = r.peerId;
+      try {
+        const res = store.append({ ...base, ...(r.parentSeq !== undefined ? { parentSeq: r.parentSeq } : {}) });
+        if (res.status === "no-parent") store.append(base);
+      } finally { appendingFromPeer = undefined; }
     } },
     guest: { invited: (r) => guestTap.invited(r), msg: (r) => guestTap.msg(r), ended: (r) => guestTap.ended(r), orgs: (r) => guestTap.orgs(r) },
   });
+  let appendingFromPeer: string | undefined; // C4: set only while the host's reply hook stores a pairing's room.reply
   const offRoomEvents = store.onEvent((_id, json) => {
     // A message in a room shared with other Orcies goes to each of them. System notices stay here; a message sent from a tainted turn goes as it is
     // (the other side treats every host text as untrusted).
-    let ev: { type?: string; message?: { conversationId: string; seq: number; senderId: string; senderName: string; senderRole: string; text: string; parentSeq?: number } };
+    let ev: { type?: string; message?: { conversationId: string; seq: number; senderId: string; senderName: string; senderRole: string; text: string; senderOrg?: string; parentSeq?: number } };
     try { ev = JSON.parse(json); } catch { return; }
     const m = ev.type === "message" ? ev.message : undefined;
     if (!m || m.senderRole === "system") return;
@@ -3760,9 +3766,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (mirrors.byConversation(m.conversationId)) { if (m.senderRole === "agent") { const x = m; queueMicrotask(() => roomGuest.agentPosted(x.conversationId, x.senderId, x.text)); } return; }
     const c = store.conversation(m.conversationId);
     if (!c || c.kind !== "room") return;
+    const fromPeer = appendingFromPeer;
     for (const peerId of netRooms.sharedWith(m.conversationId, clock.now())) {
-      const wake = netRooms.members(m.conversationId).filter((x) => x.peerId === peerId).map((x) => x.agentRef);
-      roomLink!.sendMsg(peerId, { roomId: m.conversationId, roomSeq: m.seq, sender: { org: selfOrg, displayName: m.senderName, kind: m.senderRole === "agent" ? "agent" : "person" }, text: m.text, wake, ...(m.parentSeq !== undefined ? { parentSeq: m.parentSeq } : {}) });
+      if (peerId === fromPeer) continue; // never echoed back to the Orcie that sent it
+      const wake = fromPeer !== undefined ? [] : netRooms.members(m.conversationId).filter((x) => x.peerId === peerId).map((x) => x.agentRef);
+      roomLink!.sendMsg(peerId, { roomId: m.conversationId, roomSeq: m.seq, sender: { org: fromPeer !== undefined && m.senderOrg ? m.senderOrg : selfOrg, displayName: m.senderName, kind: m.senderRole === "agent" ? "agent" : "person" }, text: m.text, wake, ...(m.parentSeq !== undefined ? { parentSeq: m.parentSeq } : {}) });
     }
   });
   try { await syncExternal(); } catch (e) { server.closeAllConnections(); await new Promise<void>((ok) => server.close(() => ok())); throw e; }

@@ -29,13 +29,15 @@ afterEach(async () => { for (const s of servers) await s.stop(); for (const d of
 const until = async (f: () => Promise<boolean> | boolean, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return; await new Promise((r) => setTimeout(r, 25)); } throw new Error("timed out"); };
 const peersOf = async (x: I) => (await x.get("/api/peers")).peers as any[];
 async function pair(a: I, b: I) {
+  const known = new Set((await peersOf(a)).map((p) => p.id));
   const code = await j(await a.call("POST", "/api/peers/codes", {}));
   expect((await b.call("POST", "/api/peers/accept", { code: code.code })).status).toBe(200);
-  await until(async () => (await peersOf(a)).length === 1 && (await peersOf(a))[0].connected === true);
-  const pa = (await peersOf(a))[0], pb = (await peersOf(b))[0];
+  const fresh = async () => (await peersOf(a)).find((p) => !known.has(p.id));
+  await until(async () => (await fresh())?.connected === true);
+  const pa = (await fresh())!, pb = (await peersOf(b))[0];
   await a.call("POST", `/api/peers/${pa.id}/confirm`, { fingerprint: pa.fingerprint });
   await b.call("POST", `/api/peers/${pb.id}/confirm`, { fingerprint: pb.fingerprint });
-  await until(async () => (await peersOf(a))[0].state === "active" && (await peersOf(b))[0].state === "active");
+  await until(async () => (await peersOf(a)).find((p) => p.id === pa.id)?.state === "active" && (await peersOf(b))[0].state === "active");
   return { aToB: pa.id as string, bToA: pb.id as string };
 }
 
@@ -80,6 +82,14 @@ describe("C4 guest turns", () => {
     expect(await b.audit("room.reply_sent")).toContain(`mirror ${mirror.id}: agent ${bAgent.id} answered room message ${ownerSeq}`);
     await a.srv.idle();
     expect(await a.audit("room.refused")).toEqual([]);
+    // Delivery on the host: the answer shows in A's room as Beta's agent, tainted, as a peer line; it wakes no agent of A's, and it
+    // is never echoed back to Beta (no copy of its own answer arrives in the mirror, so nothing there can answer it again).
+    await until(async () => (await msgs(a, rid)).some((m) => m.text === "Beta's answer"));
+    const shown = (await msgs(a, rid)).find((m) => m.text === "Beta's answer");
+    expect(shown).toMatchObject({ senderId: "remote", senderRole: "agent", senderName: bAgent.name, senderOrg: "Beta", tainted: true });
+    for (let i = 0; i < 3; i++) { await a.srv.idle(); await b.srv.idle(); await new Promise((r) => setTimeout(r, 100)); }
+    expect((await turnsOf(a)).filter((x) => x.prompt.includes("Beta's answer"))).toEqual([]);
+    expect((await msgs(b, mirror.id)).filter((m) => m.senderId === "remote" && m.text === "Beta's answer")).toEqual([]);
   });
 
   it("nothing stored in a mirror wakes anyone by itself: a guest agent's answer naming another guest agent starts no turn", async () => {
@@ -102,5 +112,27 @@ describe("C4 guest turns", () => {
     expect(hostLines).toBeGreaterThanOrEqual(1);
     expect(turns.length).toBe(hostLines * 2);
     for (const id of [bAgent.id, second.id]) expect(turns.filter((t) => t.agentId === id).length).toBe(hostLines);
+  });
+  it("with three Orcies, a guest's answer reaches the other guest under its own org and wakes nobody there", async () => {
+    const { a, b, rid, bAgent } = await sharedRoom();
+    const c = await instance("Gamma");
+    const { aToB: aToC } = await pair(a, c);
+    expect((await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: aToC })).status).toBe(200);
+    const mirrorC = async () => ((await c.get("/api/conversations")).conversations as any[]).find((x) => x.mirror);
+    await until(async () => !!(await mirrorC()));
+    const mc = await mirrorC();
+    const cAgent = ((await c.get("/api/agents")).agents as any[])[0];
+    expect((await c.call("POST", `/api/conversations/${mc.id}/mirror/agents`, { agentId: cAgent.id })).status).toBe(200);
+    await until(async () => (await a.audit("room.agent_joined")).length === 2);
+    expect((await a.call("POST", `/api/conversations/${rid}/messages`, { text: "for everyone", clientMessageId: "m3" })).status).toBeLessThan(300);
+    await until(async () => (await msgs(c, mc.id)).some((m) => m.senderOrg === "Beta"));
+    for (let i = 0; i < 5; i++) { await a.srv.idle(); await b.srv.idle(); await c.srv.idle(); await new Promise((r) => setTimeout(r, 100)); }
+    const lines = (await msgs(c, mc.id)).filter((m) => m.senderId === "remote");
+    const fromBeta = lines.filter((m) => m.senderOrg === "Beta");
+    expect(fromBeta.length).toBeGreaterThanOrEqual(1);
+    for (const m of fromBeta) expect(m).toMatchObject({ senderName: bAgent.name, tainted: true });
+    // C's agent runs once per line the host itself started (its owner's and its own agent's), never for another guest's answer.
+    const hostLines = lines.filter((m) => m.senderOrg === "Alpha").length;
+    expect((await turnsOf(c)).length).toBe(hostLines);
   });
 });
