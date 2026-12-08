@@ -37,9 +37,6 @@ export interface PeopleStore {
    * L2.4: counts one member post against the person's durable limits (rows survive a restart). Returns undefined when the post is
    * allowed and recorded, or the seconds to wait when a limit is used up; a refused post is not recorded.
    */
-  /** L2.4 budget: turns and tokens a person has used on this UTC day. */
-  dayUsage(id: string, day: string): { turns: number; tokens: number };
-  addUsage(id: string, day: string, turns: number, tokens: number): void;
   takePost(id: string, at: Date, limits: ReadonlyArray<{ max: number; windowMs: number }>): number | undefined;
   /** D78 part (b): the pending requests. A denial blocks the same person until `until`; the row stays so the waiting page can say so. */
   denial(id: string, now: Date): number | undefined;
@@ -75,7 +72,6 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
       workspace_id TEXT NOT NULL, person_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('room','agent')), target_id TEXT NOT NULL,
       PRIMARY KEY (workspace_id, person_id, kind, target_id));
     CREATE TABLE IF NOT EXISTS member_posts (workspace_id TEXT NOT NULL, person_id TEXT NOT NULL, at_ms INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS member_usage (workspace_id TEXT NOT NULL, person_id TEXT NOT NULL, day TEXT NOT NULL, turns INTEGER NOT NULL DEFAULT 0, tokens INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (workspace_id, person_id, day));
     CREATE TABLE IF NOT EXISTS people_denials (workspace_id TEXT NOT NULL, person_id TEXT NOT NULL, until_ms INTEGER NOT NULL, PRIMARY KEY (workspace_id, person_id));
     CREATE TABLE IF NOT EXISTS signups (workspace_id TEXT NOT NULL, client TEXT NOT NULL, at_ms INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS signups_by_client ON signups (workspace_id, client, at_ms);
@@ -107,11 +103,6 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
     setSub(id, sub, email) {
       q("UPDATE people SET google_sub=? WHERE workspace_id=? AND id=?").run(sub, workspaceId, id);
       if (email !== undefined) q("UPDATE people SET email=? WHERE workspace_id=? AND id=?").run(email, workspaceId, id);
-    },
-    dayUsage(id, day) { const r = q("SELECT turns, tokens FROM member_usage WHERE workspace_id=? AND person_id=? AND day=?").get(workspaceId, id, day) as any; return { turns: r?.turns ?? 0, tokens: r?.tokens ?? 0 }; },
-    addUsage(id, day, turns, tokens) {
-      q("INSERT INTO member_usage (workspace_id, person_id, day, turns, tokens) VALUES (?,?,?,?,?) ON CONFLICT(workspace_id, person_id, day) DO UPDATE SET turns=turns+excluded.turns, tokens=tokens+excluded.tokens").run(workspaceId, id, day, turns, tokens);
-      q("DELETE FROM member_usage WHERE workspace_id=? AND person_id=? AND day<?").run(workspaceId, id, day);
     },
     takePost(id, at, limits) {
       const now = at.getTime(), longest = Math.max(...limits.map((l) => l.windowMs));

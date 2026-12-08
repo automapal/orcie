@@ -154,7 +154,6 @@ const server = await startServer({
   ...(env["ORCIE_PUBLIC_HOST"] ? { publicHost: env["ORCIE_PUBLIC_HOST"] } : {}),
   ...(env["ORCIE_PUBLIC_PORT"] ? { publicPort: Number(env["ORCIE_PUBLIC_PORT"]) } : {}),
   // L2.3: member posting is off unless this is 1; each person also needs the owner's can-send grant.
-  memberBudget: { turns: Number(env["ORCIE_MEMBER_TURNS_PER_DAY"]) > 0 ? Number(env["ORCIE_MEMBER_TURNS_PER_DAY"]) : 100, tokens: Number(env["ORCIE_MEMBER_TOKENS_PER_DAY"]) > 0 ? Number(env["ORCIE_MEMBER_TOKENS_PER_DAY"]) : 1_000_000 },
   // Owner 2FA (spec 04 section 2): required once enrolled, or from the start with ORCIE_REQUIRE_2FA=1.
   require2fa: env["ORCIE_REQUIRE_2FA"] === "1",
   // Optional pre-seed for setups without a screen: the first Google sign-in with this verified email becomes the owner (L2.2).
