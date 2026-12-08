@@ -273,9 +273,9 @@ describe("a restricted turn never waits long: idle and total limits (lead's rule
     expect(ms).toBeLessThan(3000); // well before the grandchild's own 6 s
     expect(left).toEqual([]);
   });
-  it("output keeps resetting the idle limit: a CLI that writes every 0.6 x idle and finishes before the total limit ends normally", async () => {
-    const script = `${init([])}; ${text("working")}; sleep 0.3; echo '{"type":"stream_event"}'; sleep 0.3; echo '{"type":"stream_event"}'; sleep 0.3; echo '{"type":"stream_event"}'; sleep 0.3; echo '{"type":"stream_event"}'; ${text("done")}; ${result}`;
-    const { out } = await limited(script, { idleMs: 500, totalMs: 10_000 });
+  it("output keeps resetting the idle limit: a CLI that writes every about 0.6 x idle (0.7 s gaps, 1.2 s limit: the test needs 500 ms of scheduling slack, not 200) and finishes before the total limit ends normally", async () => {
+    const script = `${init([])}; ${text("working")}; sleep 0.7; echo '{"type":"stream_event"}'; sleep 0.7; echo '{"type":"stream_event"}'; sleep 0.7; echo '{"type":"stream_event"}'; sleep 0.7; echo '{"type":"stream_event"}'; ${text("done")}; ${result}`;
+    const { out } = await limited(script, { idleMs: 1200, totalMs: 10_000 });
     expect(texts(out)).toEqual(["working\n\ndone"]);
     expect(texts(out)).not.toContain(RESTRICTED_TIMEOUT_REPLY);
   });
