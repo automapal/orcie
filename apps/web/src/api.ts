@@ -406,10 +406,7 @@ export interface ProviderModels { readonly id: string; readonly name: string; re
 const MODEL_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 const modelList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((m): m is string => typeof m === "string" && MODEL_NAME.test(m)) : []);
 export interface ThreadView { readonly parent: MessageView; readonly replies: readonly MessageView[] }
-/** The notices a post may carry, word for word (D88a's cap). Any other text from the server is not shown, like the refusal reasons. */
-export const POST_NOTICES: ReadonlySet<string> = new Set(["You've reached this room's limit for now. Try again later."]);
-/** `notice` (D88a): set only when a member's message reached the room's cap; it was stored, but no agent turn started. Shown to the sender only. */
-export interface PostResult { readonly message: MessageView; readonly thread?: ThreadSummary; readonly notice?: string }
+export interface PostResult { readonly message: MessageView; readonly thread?: ThreadSummary }
 
 export class Api {
   private readonly doFetch: typeof fetch;
@@ -619,8 +616,7 @@ export class Api {
       closed["attachmentIds"] = [...body.attachmentIds];
     }
     const r = await this.call<PostResult>("POST", `/api/conversations/${Api.id(conversationId)}/messages`, closed);
-    const notice = typeof r.notice === "string" && POST_NOTICES.has(r.notice) ? r.notice : undefined;
-    return { message: normalizeMessage(r.message), ...(r.thread ? { thread: normalizeThread(r.thread) } : {}), ...(notice ? { notice } : {}) };
+    return { message: normalizeMessage(r.message), ...(r.thread ? { thread: normalizeThread(r.thread) } : {}) };
   }
 
   /** Providers the server has registered, and whether each has a working login. */
@@ -727,6 +723,12 @@ export class Api {
   }
   async agents(): Promise<readonly AgentView[]> {
     return (await this.call<{ agents: AgentView[] }>("GET", "/api/agents")).agents.map(normalizeAgent);
+  }
+  /** Owner only: laid-off agents by id and name (GET /api/agents?include=retired), for naming a room member that was laid off. */
+  async retiredAgents(): Promise<readonly { id: string; name: string }[]> {
+    const r = await this.call<{ agents?: unknown }>("GET", "/api/agents?include=retired");
+    const list = Array.isArray(r?.agents) ? r.agents as { id?: unknown; name?: unknown; retired?: unknown }[] : [];
+    return list.filter((a) => a.retired === true && typeof a.id === "string" && isValidId(a.id) && typeof a.name === "string").map((a) => ({ id: a.id as string, name: a.name as string }));
   }
   async createAgent(body: CreateAgentBody): Promise<AgentView> {
     if (!AGENT_NAME_PATTERN.test(body.name)) throw new Error("invalid agent name");

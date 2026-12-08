@@ -107,6 +107,17 @@ const MEMBER_GONE = "The owner no longer shares this room with you.";
 
 /** The message box's hint names the conversation; on a phone it is just "Message" (lead, after commander's check on 28e9f036),
  *  and a long name is cut elsewhere so it stays on one line. */
+/** The owner's agent checklist for a room: every agent, plus any room member the agent list no longer has (laid off), so the
+ * owner can still untick it. Such a member shows by its name with "(laid off)", or by its id if the name is gone. */
+export function roomPickable(room: { memberIds?: readonly string[]; agents?: readonly { id?: string; agentId?: string; name: string }[] } | object, agents: readonly { id: string; name: string; status: string; profile?: { role?: string } }[], retired: Readonly<Record<string, string>> = {}): { id: string; name: string; status: string; role?: string }[] {
+  const r = room as { memberIds?: readonly string[]; agents?: readonly { id?: string; agentId?: string; name: string }[] };
+  const known = new Set(agents.map((a) => a.id));
+  const named = new Map((r.agents ?? []).map((a) => [a.id ?? a.agentId ?? "", a.name]));
+  // Named by the laid-off agent's own name (commander, Dec 8); the id only if the name can't be found.
+  const orphans = (r.memberIds ?? []).filter((id) => !known.has(id)).map((id) => ({ id, name: retired[id] ?? named.get(id) ?? `Laid-off agent (${id})`, status: "stopped", role: "(laid off)" }));
+  return [...agents.map((a) => ({ id: a.id, name: a.name, status: a.status, role: a.profile?.role })), ...orphans];
+}
+
 export function composerPlaceholder(kind: string, title: string, phone = narrowScreen()): string {
   if (phone) return "Message";
   const name = [...title].length > 24 ? `${[...title].slice(0, 23).join("")}…` : title;
@@ -164,6 +175,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const [thread, setThread] = useState<{ seq: number; error?: string } | undefined>(undefined);
   const [agents, setAgents] = useState<readonly AgentView[]>([]);
   const [allAgents, setAllAgents] = useState<readonly AgentView[]>([]);
+  const [retiredNames, setRetiredNames] = useState<Readonly<Record<string, string>>>({});
   const [agentsLoaded, setAgentsLoaded] = useState(false);
   // The People and Settings pages are offered once this server has them (GET /api/people answers).
   const [ownerPages, setOwnerPages] = useState(false);
@@ -441,6 +453,22 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const mentionAll = useMemo(() => ["user", ...new Set([...allAgents.map((a) => a.name),
     ...conversations.flatMap((c) => (c as { agents?: readonly { name: string }[] }).agents ?? []).map((a) => a.name)])], [allAgents, conversations]); // names shown as @mention chips in message text
   const agentNames = useMemo(() => Object.fromEntries(allAgents.map((a) => [a.id, a.name])), [allAgents]);
+  // In a room, only its current agents get a chip: an @name of an agent that left (or never joined) is plain text (owner, Dec 8).
+  // A laid-off agent still in the open room has no row in the agent list: look its name up once, for the owner's checklist.
+  const retiredAsked = useRef(new Set<string>());
+  useEffect(() => {
+    if (!isOwner || !agentsLoaded || !selected || selected.kind !== "room" || selected.mirror) return;
+    const missing = ((selected as { memberIds?: readonly string[] }).memberIds ?? []).filter((id) => !allAgents.some((x) => x.id === id) && !retiredAsked.current.has(id));
+    if (missing.length === 0) return;
+    for (const id of missing) retiredAsked.current.add(id);
+    void (api.retiredAgents?.() ?? Promise.resolve([])).then((l) => setRetiredNames((m) => ({ ...m, ...Object.fromEntries(l.map((x) => [x.id, x.name])) }))).catch(() => undefined);
+  }, [isOwner, agentsLoaded, selected, allAgents, api]);
+  const mentionHere = useMemo(() => {
+    if (!selected || selected.kind !== "room" || selected.mirror) return mentionAll;
+    const ids = (selected as { memberIds?: readonly string[] }).memberIds ?? [];
+    const named = (selected as { agents?: readonly { name: string }[] }).agents ?? [];
+    return ["user", ...new Set([...ids.map((id) => agentNames[id]).filter((n): n is string => !!n), ...named.map((a) => a.name)])];
+  }, [selected, mentionAll, agentNames]);
   // Agents with their live status from the stream, and the conversations where an agent is working.
   // Set during render, not in an effect: an event that arrives after the lists are on screen but before effects have run
   // must already see them, or a just-hired agent's event is taken as known-empty and never refetched (QA, flaky "HR just hired").
@@ -719,15 +747,12 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   }
   /** After a refused post: ask the server again whether this member may post, so the page follows the owner's change. */
   function recheckSession() { api.session().then((s) => { onSessionRef.current?.(s); }).catch(() => undefined); }
-  function retryPending(clientId: string) { const room = selectedId; void resend(api, outbox.current, clientId, (n) => setPostNotice(n && room ? { roomId: room, text: n } : undefined)).then((why) => { if (why === "cannot_send") { refusedToPost.current = true; recheckSession(); } bump((n) => n + 1); }); }
+  function retryPending(clientId: string) { void resend(api, outbox.current, clientId).then((why) => { if (why === "cannot_send") { refusedToPost.current = true; recheckSession(); } bump((n) => n + 1); }); }
   function discardPending(clientId: string) { outbox.current.discard(clientId); bump((n) => n + 1); }
-  // D88a: the server's notice on the sender's own post (the room's cap); never stored or streamed, so it lives here only.
-  const [postNotice, setPostNotice] = useState<{ roomId: string; text: string } | undefined>(undefined);
   async function send(text: string, parentSeq?: number, attachmentIds?: readonly string[]) {
     if (!selectedId) return;
     if (parentSeq === undefined) setPrefill(undefined);
-    const room = selectedId;
-    const why = await sendMessage(api, outbox.current, selectedId, text, parentSeq, attachmentIds, (n) => setPostNotice(n ? { roomId: room, text: n } : undefined));
+    const why = await sendMessage(api, outbox.current, selectedId, text, parentSeq, attachmentIds);
     if (why === "cannot_send") { refusedToPost.current = true; recheckSession(); } // this send only: an older failed message does not count
     bump((n) => n + 1);
     if (outbox.current.isFrozen()) goSignedOut();
@@ -906,7 +931,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   } : undefined;
   return (
     <DetailLoader.Provider value={detailLoader}>
-    <MentionNames.Provider value={mentionAll}>
+    <MentionNames.Provider value={mentionHere}>
     <div className={`app${selected || page !== undefined || panel !== "none" || (homeOnPhone && location.kind === "home") || location.kind === "twofa" || passwordsOpen || orgOpen || auditOpen || remindersOpen || tasksOpen || needsOpen ? " has-selection" : ""}`}>
       <Sidebar agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={isOwner ? onSetUpTwoFactor : undefined} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} memberView={!isOwner} onNewAgent={isOwner && hrDmId ? hire : undefined} onNewRoom={isOwner ? () => void showRoomForm() : undefined} onOpenOrg={isOwner ? openOrg : undefined} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen}
         onOpenNeeds={isOwner && ownerPages && requestsOk ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount + accessCount}
@@ -995,7 +1020,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               browserButton={browserButton}
               roomControls={selected.kind === "room" && isOwner && !selected.mirror ? (
                 <RoomControls title={selected.title} memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []}
-                  agents={agentsLive.map((a) => ({ id: a.id, name: a.name, status: a.status, role: a.profile?.role }))}
+                  agents={roomPickable(selected, agentsLive, retiredNames)}
                   replyMode={(selected as { replyMode?: "parallel" | "sequential" }).replyMode} archived={(selected as { archived?: boolean }).archived === true}
                   onAdd={async (id) => { await api.addRoomMember(selected.id, id); await refreshConversations(); }}
                   onRemove={async (id) => { await api.removeRoomMember(selected.id, id); await refreshConversations(); }}
@@ -1028,7 +1053,6 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               ? <p className="read-only-note" role="status" data-testid="read-only-note">You can read this room. Ask the owner to let you post.{canSend !== false ? <> <button type="button" className="link" data-testid="read-only-retry" onClick={() => { refusedToPost.current = false; bump((n) => n + 1); }}>Try again</button></> : null}</p>
               : <MessageBox onSend={(t, ids) => void send(t, undefined, ids)}
               onUpload={filesOk && isOwner ? (f) => api.uploadFile(selected.id, f, f.name) : undefined} mentionables={mentionables} draftKey={selected.id} disabled={(selected as { archived?: boolean }).archived === true} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={(selected as { archived?: boolean }).archived ? "This room is archived" : composerPlaceholder(selected.kind, selected.title)} />}
-            {postNotice && postNotice.roomId === selected.id && !selected.mirror ? <p className="post-notice" role="status" data-testid="post-notice">{postNotice.text}</p> : null}
           </>
         ) : null}
       </main>
