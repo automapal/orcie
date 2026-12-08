@@ -42,6 +42,7 @@ describe("closed-source package check", () => {
     }
     expect(run().ok).toBe(true);
   });
+  it("fails on our C source (the reaper)", () => { put("packages/agent/reaper/reaper.c", "int main(){}"); expect(run()).toMatchObject({ ok: false, out: expect.stringContaining("C source") }); });
   it("fails on one .map file", () => { put("packages/server/dist/main.js.map", "{}"); expect(run()).toMatchObject({ ok: false, out: expect.stringContaining("source maps") }); });
   it("fails on a sourceMappingURL comment", () => { put("packages/server/dist/main.js", "x\n//# sourceMappingURL=main.js.map\n"); expect(run().ok).toBe(false); });
   it("fails on a src/ folder of ours, even an empty-looking one with JS in it", () => { put("packages/browser/src/pipe.js", "x"); expect(run()).toMatchObject({ ok: false, out: expect.stringContaining("src/ folder") }); });

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Closed-source package check (owner 2026-12-07: anyone can brew install, nobody sees the source; D95):
 #   check-closed-source.sh <package-dir>
-# Fails if the package carries our source: TypeScript (.ts, .tsx, .d.ts, .mts, .cts), source maps, a src/ folder of ours,
+# Fails if the package carries our source: TypeScript (.ts, .tsx, .d.ts, .mts, .cts), C (.c, .h, .cc, .cpp, .hpp), source maps, a src/ folder of ours,
 # a Dockerfile that copies a src/ path, or the Apache licence text in our own LICENSE files. Third-party dependencies
 # under node_modules are exempt (their own licences and typings are theirs), except our own @orcie packages.
 set -u
@@ -18,6 +18,8 @@ ourdirs() { (cd "$pkg" && { find -L . -path ./node_modules -prune -o -type d -na
 list="$(ours)"
 hits="$(grep -E '\.(ts|tsx|mts|cts)$' <<<"$list" | head -5)"
 [ -n "$hits" ] && bad "TypeScript source or typings: $(tr '\n' ' ' <<<"$hits")($(grep -cE '\.(ts|tsx|mts|cts)$' <<<"$list") in all)"
+hits="$(grep -E '\.(c|h|cc|cpp|hpp)$' <<<"$list" | head -5)"
+[ -n "$hits" ] && bad "C source: $(tr '\n' ' ' <<<"$hits")"
 hits="$(grep -E '\.map$' <<<"$list" | head -5)"
 [ -n "$hits" ] && bad "source maps: $(tr '\n' ' ' <<<"$hits")"
 hits="$(grep -E '\.(js|mjs|cjs)$' <<<"$list" | while IFS= read -r f; do tail -c 300 "$pkg/$f" 2>/dev/null | grep -q 'sourceMappingURL=' && echo "$f"; done | head -5)"
