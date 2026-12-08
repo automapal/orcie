@@ -66,4 +66,12 @@ describe("credential store", () => {
     c.put("provider", "claude", "x"); expect(c.list("provider")).toEqual(["claude"]);
     expect((statSync(join(d, "credentials", "default", "provider")).mode & 0o777)).toBe(0o700);
   });
+  it("reads never change modes: list, get and remove leave existing dir modes alone", () => {
+    const d = tmp(); const c = openFileCredentials(d, "default");
+    c.put("provider", "claude", "x");
+    const dirs = [join(d, "credentials"), join(d, "credentials", "default"), join(d, "credentials", "default", "provider")];
+    for (const p of dirs) chmodSync(p, 0o750);
+    expect(c.list("provider")).toEqual(["claude"]); c.get("provider", "claude"); c.remove("provider", "nope");
+    for (const p of dirs) expect(statSync(p).mode & 0o777).toBe(0o750);
+  });
 });
