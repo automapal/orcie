@@ -53,7 +53,10 @@ describe("C0 confirmation page in a real browser", () => {
     expect(names.complete(rid, ...signed({ instance_id: a.instanceId, request_id: rid, nonce: randomBytes(16).toString("base64url"), iat: now })).status).toBe(200);
     const close = () => { server.close(); names.close(); registry.close(); c.store.close(); };
     const signinUrl = `${origin}/signin?${new URLSearchParams({ instance: a.instanceId, purpose: "signin", state: "s".repeat(32), nonce: "n".repeat(32), redirect_uri: CALLBACK })}`;
-    return { g, origin, signinUrl, registry, close };
+    // D99: a rename is what still waits for the owner on /approve?purpose=name.
+    const rename = (name: string) => names.claim(...signed({ instance_id: a.instanceId, name, nonce: randomBytes(16).toString("base64url"), iat: now })).body["request_id"] as string;
+    const pending = (rid: string) => names.pending(rid);
+    return { g, origin, signinUrl, registry, rename, pending, close };
   }
 
   /**
@@ -124,6 +127,20 @@ describe("C0 confirmation page in a real browser", () => {
       const { ctx, page, blocked } = await open(w, `${w.origin}/approve?request=${reg["request_id"]}`, "Approve this Orcie?");
       await page.getByRole("button", { name: "Approve" }).click();
       await page.waitForFunction(() => document.title === "Approved");
+      expect(blocked).toEqual([]);
+      await ctx.close();
+    } finally { w.close(); }
+  });
+  it("/approve?purpose=name: a rename waits, the owner presses Approve, and the new address is approved", async () => {
+    const w = await world();
+    try {
+      const rid = w.rename("beta");
+      expect(w.pending(rid)?.name).toBe("beta"); // D99: unlike the first name, a rename is not approved at once
+      const { ctx, page, blocked } = await open(w, `${w.origin}/approve?request=${rid}&purpose=name`, "Approve this address?");
+      await page.getByRole("button", { name: "Approve" }).click();
+      await page.waitForFunction(() => document.title === "Approved");
+      expect(await page.textContent("body")).toContain("https://beta.user.orcie.automapal.com");
+      expect(w.pending(rid)).toBeUndefined(); // decided
       expect(blocked).toEqual([]);
       await ctx.close();
     } finally { w.close(); }
