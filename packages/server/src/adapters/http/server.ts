@@ -1344,7 +1344,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (!carry) {
       let dev = readCookie(req.headers.cookie, deviceCookieName(isPub(req)));
       if (!dev || !/^[A-Za-z0-9_-]{43}$/.test(dev)) { dev = randomBytes(32).toString("base64url"); devCookie = deviceCookie({ publicMode: isPub(req), value: dev }); }
-      deviceNew = !sessions.knownDevice(hash(dev), now, !isPub(req));
+      deviceNew = !sessions.knownDevice(personId, hash(dev), now, !isPub(req));
       device = deviceLabel(req.headers["user-agent"]);
     }
     sessions.add(hash(sid), { csrf, created: carry?.created ?? now, last: now, passed, personId, publicId: randomBytes(16).toString("base64url"), host: isPub(req) ? publicHost ?? "" : "", device: device ?? "", deviceNew: deviceNew === true }, MAX_SESSIONS);
