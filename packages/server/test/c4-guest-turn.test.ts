@@ -89,6 +89,7 @@ describe("C4 guest turns", () => {
     expect(shown).toMatchObject({ senderId: "remote", senderRole: "agent", senderName: bAgent.name, senderOrg: "Beta", tainted: true });
     for (let i = 0; i < 3; i++) { await a.srv.idle(); await b.srv.idle(); await new Promise((r) => setTimeout(r, 100)); }
     expect((await turnsOf(a)).filter((x) => x.prompt.includes("Beta's answer"))).toEqual([]);
+    expect(await b.audit("room.refused")).toEqual([]); // the host never sent it: a copy would be refused there as own_org
     expect((await msgs(b, mirror.id)).filter((m) => m.senderId === "remote" && m.text === "Beta's answer")).toEqual([]);
   });
 
