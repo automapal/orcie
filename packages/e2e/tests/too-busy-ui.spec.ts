@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { signInAsOwner } from "./helpers";
 
-// PM's find on steven.user…: the public address answers 429 past its per-minute limit, and the page went blank. Now it says
+// PM's find on alpha.user…: the public address answers 429 past its per-minute limit, and the page went blank. Now it says
 // so. Also the sign-in steps give the Homebrew command as well as the folder one. Phone size, as the owner meets it.
 test.use({ viewport: { width: 390, height: 844 } });
 

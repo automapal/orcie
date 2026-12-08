@@ -10,7 +10,7 @@ class FakeES { onmessage = null; onerror = null; onopen = null; constructor(publ
 afterEach(() => { window.history.replaceState({}, "", "/"); });
 
 const base = { id: "room1", kind: "room", title: "General", unread: 0, lastSeq: 0, lastMessageAt: null, memberIds: [] as string[], lastPreview: "" };
-const people = [{ name: "Steven" }, { name: "Mia", you: true as const }, { name: "Member" }];
+const people = [{ name: "Alpha" }, { name: "Mia", you: true as const }, { name: "Member" }];
 const mixed = [{ name: "open1", answersYou: true }, { name: "HR", answersYou: false }];
 
 describe("the roster in a member's room header", () => {

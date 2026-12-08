@@ -146,22 +146,22 @@ describe("C0 and C1 against the real cloud", () => {
     if (!reg.ok) throw new Error(reg.reason);
     await w.browser.approve(reg.approveUrl);
     expect(await reg.finish()).toBe("registered");
-    const pub = "https://steven.user.orcie.automapal.com/api/auth/cloud/callback";
+    const pub = "https://alpha.user.orcie.automapal.com/api/auth/cloud/callback";
     const before = await fetch(w.client.authorizeUrl({ purpose: "signin", state: "s".repeat(32), nonce: "n".repeat(32), redirectUri: pub }), { redirect: "manual" });
     expect(before.status).toBe(400); // no name yet
 
     const first = await w.client.claimName("first1");
     if (!first.ok) throw new Error(first.code);
     expect(await w.client.completeName(first.requestId)).toEqual({ kind: "approved", name: "first1", changed: false });
-    const c = await w.client.claimName("steven");
+    const c = await w.client.claimName("alpha");
     if (!c.ok) throw new Error(c.code);
     expect(await w.client.completeName(c.requestId)).toEqual({ kind: "waiting" });
     await w.browser.approve(c.approveUrl);
-    expect(await w.client.completeName(c.requestId)).toEqual({ kind: "approved", name: "steven", changed: true });
+    expect(await w.client.completeName(c.requestId)).toEqual({ kind: "approved", name: "alpha", changed: true });
 
     const nonce = randomBytes(24).toString("base64url");
     const back = await w.browser.signIn(w.client.authorizeUrl({ purpose: "signin", state: "s".repeat(32), nonce, redirectUri: pub }));
-    expect(back.origin).toBe("https://steven.user.orcie.automapal.com");
+    expect(back.origin).toBe("https://alpha.user.orcie.automapal.com");
     expect((await w.client.exchange({ code: back.searchParams.get("code")!, purpose: "signin", nonce })).ok).toBe(true);
   });
 });
