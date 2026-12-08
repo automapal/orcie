@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import type { AgentView } from "@orcie/contract";
-import { CSRF, ECHO_DM, raw, serviceToken, signInAsOwner } from "./helpers";
+import { CSRF, raw, serviceToken, signInAsOwner } from "./helpers";
 
 // Agent profiles (spec 02.3, lead's rules): set at hire, by the owner's PATCH, never by HR afterwards; framed in the
 // system instructions with no authority; an edit starts a fresh session, an unchanged profile resumes.
@@ -93,7 +93,9 @@ test("an edit starts a fresh session on the next turn; no edit resumes; other ag
   const a = (await (await request.post("/api/agents", { data: { name, providerId: "fake", profile: { role: "First role" } }, headers: { [CSRF]: csrf } })).json()) as Agent;
   await post(request, a.dmId, "one");
   const t1 = await nextTurn(1);
-  await post(request, ECHO_DM, "echo one");
+  // A hired agent, not echo: echo's journal holds other specs' unreviewed lines, which taint its turns since D93.
+  const other = (await (await request.post("/api/agents", { data: { name: `Oth${letters()}`, providerId: "fake" }, headers: { [CSRF]: csrf } })).json()) as Agent;
+  await post(request, other.dmId, "echo one");
   const e1 = await nextTurn(2);
   await post(request, a.dmId, "two");
   const t2 = await nextTurn(3);
@@ -109,7 +111,7 @@ test("an edit starts a fresh session on the next turn; no edit resumes; other ag
   await post(request, a.dmId, "four");
   const t4 = await nextTurn(5);
   expect(t4.sessionIn, "and then resumes that one").toBe(t3.sessionOut);
-  await post(request, ECHO_DM, "echo two");
+  await post(request, other.dmId, "echo two");
   const e2 = await nextTurn(6);
   expect(e2.sessionIn, "another agent keeps its session").toBe(e1.sessionOut);
 });
