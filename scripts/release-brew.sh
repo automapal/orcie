@@ -77,12 +77,14 @@ rc=0; tools/check-pass-lines.sh "$sha" "$work/local-ci.log" >/dev/null || rc=$?
 if [ "$rc" != 0 ] && [ "$rc" != 3 ]; then
   keep="${XDG_CACHE_HOME:-$HOME/.cache}/orcie-release"; mkdir -p "$keep"; cp "$work/local-ci.log" "$keep/$short-local-ci.log"
   echo "$short: local CI did not pass; not releasing. Full log: $keep/$short-local-ci.log"
-  [ -f "$live_keep" ] && [ "$live_rc" != 0 ] && echo "  The live browser check was red too: $live_keep"
+  [ -f "$live_keep" ] && { [ "$live_rc" != 0 ] || ! grep -q "^browser-live (host) passed $sha" "$work/live-host.log"; } && echo "  The live browser check was red too: $live_keep"
   echo "  Failing lines:"; grep -nE '(^| )(FAIL|FAILED|✘|×)( |$)|Test Files .*failed|Tests .*failed|ERR!|error TS|local CI FAILED' "$keep/$short-local-ci.log" | grep -v 'getContext' | head -20 | sed 's/^/  /'
   echo "  Last lines:"; tail -15 "$work/local-ci.log" | sed 's/^/  /'; exit 1
 fi
 if ! tools/check-pass-lines.sh "$sha" "$work/local-ci.log" "$work/docker-ci.log" >/dev/null; then
-  echo "$short: the Docker and Codex jobs did not pass; not releasing. Last lines:"; tail -15 "$work/docker-ci.log" | sed 's/^/  /'; exit 1
+  echo "$short: the Docker and Codex jobs did not pass; not releasing. Last lines:"; tail -15 "$work/docker-ci.log" | sed 's/^/  /'
+  [ -f "$live_keep" ] && { [ "$live_rc" != 0 ] || ! grep -q "^browser-live (host) passed $sha" "$work/live-host.log"; } && echo "  The live browser check was red too: $live_keep"
+  exit 1
 fi
 if [ "$live_rc" != 0 ] || ! grep -q "^browser-live (host) passed $sha" "$work/live-host.log"; then
   echo "$short: the live browser check on this host did not pass; not releasing. Full log: $live_keep"
