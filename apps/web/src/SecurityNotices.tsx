@@ -29,7 +29,9 @@ export function SecurityNotices({ api, changes, rooms, onCount, onOpenConversati
   onSignedOut: () => void;
 }) {
   const [list, setList] = useState<NoticeView[]>([]);
-  const [current, setCurrent] = useState<string | undefined>(undefined);
+  // The id of the session in use: undefined until GET /api/sessions answers, null when it failed. While it isn't known,
+  // no notice offers Sign out, so a failed read can't lead the owner to sign out the device they're using.
+  const [current, setCurrent] = useState<string | null | undefined>(undefined);
   // Shown above the list, so it stays after the signed-out device's notice is gone.
   const [done, setDone] = useState<string | undefined>(undefined);
   const load = useCallback(async () => {
@@ -37,7 +39,7 @@ export function SecurityNotices({ api, changes, rooms, onCount, onOpenConversati
       const n = await api.notices();
       setList(n); onCount(n.length);
       if (n.some((x) => x.deviceId)) {
-        try { setCurrent((await api.sessions()).find((s) => s.current)?.id); } catch { setCurrent(undefined); }
+        try { setCurrent((await api.sessions()).find((s) => s.current)?.id ?? null); } catch { setCurrent(null); }
       }
     } catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return; }
@@ -58,7 +60,7 @@ export function SecurityNotices({ api, changes, rooms, onCount, onOpenConversati
 }
 
 function NoticeCard({ n, api, current, canOpenRoom, onOpenConversation, onSignedOut, reload, onDone }: {
-  n: NoticeView; api: Pick<Api, "dismissNotice" | "revokeSession">; current: string | undefined; canOpenRoom: boolean;
+  n: NoticeView; api: Pick<Api, "dismissNotice" | "revokeSession">; current: string | null | undefined; canOpenRoom: boolean;
   onOpenConversation: (id: string) => void; onSignedOut: () => void; reload: () => Promise<void>; onDone: (text: string | undefined) => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -83,7 +85,7 @@ function NoticeCard({ n, api, current, canOpenRoom, onOpenConversation, onSigned
       <p className="req-meta">{ago(n.createdAt)}</p>
       {isHere ? <p className="req-meta" data-testid="notice-this-device">{NOTICE_TEXT.thisDevice}</p> : null}
       <div className="req-tools">
-        {n.deviceId && !isHere ? <button type="button" className="danger" data-testid="notice-sign-out" disabled={busy} onClick={() => void signOut(n.deviceId!)}>{NOTICE_TEXT.signOut}</button> : null}
+        {n.deviceId && typeof current === "string" && !isHere ? <button type="button" className="danger" data-testid="notice-sign-out" disabled={busy} onClick={() => void signOut(n.deviceId!)}>{NOTICE_TEXT.signOut}</button> : null}
         {canOpenRoom ? <button type="button" className="gs-link" data-testid="notice-room" onClick={() => onOpenConversation(n.roomId!)}>{NOTICE_TEXT.openRoom}</button> : null}
         <button type="button" className="gs-link" data-testid="notice-dismiss" disabled={busy} onClick={() => void dismiss()}>{NOTICE_TEXT.dismiss}</button>
       </div>

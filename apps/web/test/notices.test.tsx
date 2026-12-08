@@ -86,6 +86,14 @@ describe("D94 notices on Needs you", () => {
     expect(await screen.findByTestId("notice-this-device")).toHaveTextContent(NOTICE_TEXT.thisDevice);
     expect(screen.queryByTestId("notice-sign-out")).toBeNull();
   });
+  it("while the session in use is unknown (sessions failed), no notice offers Sign out", async () => {
+    const { api } = mount([granted, vault], { sessions: vi.fn(async () => { throw new ApiError(500); }) });
+    await waitFor(() => expect(api.sessions).toHaveBeenCalled());
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getAllByTestId("notice")).toHaveLength(2);
+    expect(screen.queryByTestId("notice-sign-out")).toBeNull();
+    expect(screen.getAllByTestId("notice-dismiss")).toHaveLength(2);
+  });
   it("a session that already ended counts as signed out", async () => {
     const { api } = mount([granted], { revokeSession: vi.fn(async () => { throw new ApiError(404, "not_found"); }) });
     fireEvent.click(await screen.findByTestId("notice-sign-out"));
