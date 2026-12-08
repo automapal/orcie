@@ -2791,6 +2791,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (key !== "DELETE /api/peers/invites/:id" && (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).length > 0)) return send(res, 400, { error: "bad_body", code: "bad_body" });
           try {
             if (key === "POST /api/peers/invites/:id/accept") {
+              // No await between this read and the accept call: the record moves the invite to `confirming` before its first await,
+              // so of two concurrent presses only the first reads `code` (one pairing_approved row; the route test fires two at once).
               const was = pairing.list().find((x) => x.id === id && x.direction === "in")?.state;
               const v = await pairing.accept(id!);
               if (!v) return ended();

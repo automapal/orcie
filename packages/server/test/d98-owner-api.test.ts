@@ -205,6 +205,24 @@ describe("D98 owner API: invites", () => {
     expect((await call(owner, "POST", "/api/peers/invites/in1/accept", { yes: true })).status).toBe(400);
   });
 
+  it("two Accept presses at once write exactly one pairing_approved row (the record flips to confirming before its first await)", async () => {
+    const { owner, pairing } = await world();
+    pairing.items.push(incoming());
+    // As the record does: the state changes synchronously, then the `confirm` send is awaited.
+    pairing.accept = async (id: string) => {
+      pairing.calls.push(`accept ${id}`);
+      const v = pairing.items.find((x) => x.id === id && x.direction === "in");
+      if (!v) return undefined;
+      v.state = "confirming"; delete v.code;
+      await new Promise((r) => setTimeout(r, 50));
+      return v;
+    };
+    const [a, b] = await Promise.all([call(owner, "POST", "/api/peers/invites/in1/accept", {}), call(owner, "POST", "/api/peers/invites/in1/accept", {})]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect(pairing.calls.filter((c) => c.startsWith("accept"))).toHaveLength(2);
+    expect((await json(await call(owner, "GET", "/api/audit?kind=access.sensitive"))).entries).toHaveLength(1);
+  });
+
   it("decline takes an incoming invite and cancel an outgoing one (204); the other direction or an unknown id is 404 invite_ended", async () => {
     const { owner, pairing } = await world();
     pairing.items.push(incoming(), { id: "out1", direction: "out", name: "gamma", state: "waiting" });
