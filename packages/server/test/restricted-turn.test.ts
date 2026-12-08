@@ -7,15 +7,17 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { RESTRICTED_NOTE } from "../src/domain/turns.js";
+import { GUEST_OWNER_NOTICE, GUEST_ROOM_NOTICE, guestRestricted } from "../src/domain/guest-restricted.js";
 
 const j = (r: Response) => r.json() as Promise<any>;
 let dir = ""; let srv: RunningServer | undefined;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-rt-")); });
 afterEach(async () => { await srv?.stop(); srv = undefined; rmSync(dir, { recursive: true, force: true }); });
 
-async function boot() {
+async function boot(guest?: { say: string[]; owner: string[]; isMirror: boolean }) {
   const state = { on: true, refused: [] as string[], tools: ["still_working"] as string[] };
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, restricted: (cid) => (state.on && cid === "dm-echo" ? { tools: state.tools, refused: (r) => state.refused.push(r) } : undefined) });
+  const hook = guest ? guestRestricted({ mirror: (cid) => (guest.isMirror && cid === "dm-echo" ? { roomName: "Acme room" } : undefined), agentName: () => "echo", say: (_c, t) => guest.say.push(t), tellOwner: (_a, t) => guest.owner.push(t) }) : undefined;
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, restricted: (cid, aid) => (hook ? hook(cid, aid) : state.on && cid === "dm-echo" ? { tools: state.tools, refused: (r) => state.refused.push(r) } : undefined) });
   const token = readFileSync(join(dir, "service-token"), "utf8").trim();
   const ctl = (method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { authorization: `Bearer ${token}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
   const cookie = ((await ctl("POST", "/api/test/login", { as: "owner" })).headers.get("set-cookie") ?? "").split(";")[0] ?? "";
@@ -104,5 +106,49 @@ describe("the router's restricted turn", () => {
     const t = await b.turns();
     expect(t).toHaveLength(2);
     expect(t[1].prompt).not.toContain("hello");
+  });
+});
+
+describe("a guest's turn (the mirror's restricted hook)", () => {
+  const mk = () => ({ say: [] as string[], owner: [] as string[], isMirror: true });
+  it("is tainted, has no tools at all, and keeps no session; the reply is stored tainted", async () => {
+    const g = mk(); const b = await boot(g);
+    await b.ctl("POST", "/api/test/script", { replies: [{ text: "hello there", tools: [
+      { name: "still_working", args: { minutes: 30 } }, { name: "read_room", args: { room: "dm-echo" } }, { name: "recall", args: { query: "x" } }, { name: "send_message", args: { to: "user", text: "x" } }, { name: "remember", args: { text: "x" } }] }] });
+    await b.say("question from the host");
+    const t = (await b.turns())[0];
+    expect(t.restricted).toBe(true);
+    expect(t.sessionIn).toBeNull();
+    expect(t.prompt.startsWith(RESTRICTED_NOTE)).toBe(true);
+    expect(t.prompt).not.toContain("Your notes"); // no memory block
+    expect(t.toolResults.every((r: any) => r.ok === false)).toBe(true);
+    expect(t.toolResults.map((r: any) => r.name).sort()).toEqual(["read_room", "recall", "remember", "send_message", "still_working"]);
+    const reply = (await b.messages()).find((m) => m.senderRole === "agent");
+    expect(reply?.text).toBe("hello there");
+    expect(reply?.tainted).toBe(true);
+    await b.say("next"); // never saved: the next turn also starts blank
+    expect((await b.turns())[1].sessionIn).toBeNull();
+  });
+  it("the hook names no tool at all and is tainted; a non-mirror gets nothing", () => {
+    const h = guestRestricted({ mirror: (c) => (c === "m" ? { roomName: "R" } : undefined), agentName: () => "a", say: () => {}, tellOwner: () => {} });
+    expect(h("m", "a")?.tools).toEqual([]); expect(h("m", "a")?.tainted).toBe(true);
+    expect(h("other", "a")).toBeUndefined();
+  });
+  it("a conversation that is not a mirror gets no guest hook", async () => {
+    const g = { ...mk(), isMirror: false }; const b = await boot(g);
+    await b.say("hi");
+    const t = (await b.turns())[0];
+    expect(t.restricted).toBe(false);
+  });
+  it("an image that can't run it: nothing runs, no fallback, the room and the owner each get their one line", async () => {
+    const g = mk(); const b = await boot(g);
+    await b.ctl("POST", "/api/test/script", { replies: [{ fail: "restricted_unsupported" }] });
+    await b.say("hello");
+    await srv!.idle();
+    expect(await b.turns()).toHaveLength(1); // one attempt: not run again as a normal turn
+    expect((await b.messages()).filter((m) => m.senderRole === "agent")).toHaveLength(0);
+    expect(g.say).toEqual(["echo can't answer here right now. Nothing was run."]);
+    expect(g.owner).toEqual(["echo couldn't answer in Acme room. It can't give chat-only replies on this Orcie yet, so nothing was run."]);
+    expect(GUEST_ROOM_NOTICE("echo")).toBe(g.say[0]); expect(GUEST_OWNER_NOTICE("echo", "Acme room")).toBe(g.owner[0]);
   });
 });
