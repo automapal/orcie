@@ -12,6 +12,7 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS delivery_positions (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, conversation_id TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (workspace_id, agent_id, conversation_id));
+    CREATE TABLE IF NOT EXISTS trusted_rooms (workspace_id TEXT NOT NULL, conversation_id TEXT NOT NULL, trusted_at TEXT NOT NULL, PRIMARY KEY (workspace_id, conversation_id));
     CREATE TABLE IF NOT EXISTS wake_requests (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, due_at_ms INTEGER NOT NULL, PRIMARY KEY (workspace_id, agent_id));
   `);
   const q = (sql: string) => db.prepare(sql);
@@ -34,15 +35,21 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
   const review: ReviewSource = {
     lastOwnerSeq: (c) => (q(`SELECT MAX(seq) AS s FROM messages WHERE workspace_id=? AND conversation_id=? AND ${LOCAL_OWNER}`).get(workspaceId, c) as { s: number | null }).s ?? 0,
     ownerPostsDesc: (c, limit) => q(`SELECT seq, text FROM messages WHERE workspace_id=? AND conversation_id=? AND ${LOCAL_OWNER} ORDER BY seq DESC LIMIT ?`).all(workspaceId, c, Math.max(1, limit)) as Array<{ seq: number; text: string }>,
-    memberLineAfter(c, seq) {
+    memberLineAfter(c, seq, among, webOnly) {
+      if (among && among.length === 0) return false;
+      // A trusted room: its members' lines count as reviewed; an agent line counts unless its taint was only this room's members' lines.
+      const agentsOnly = webOnly ? ` AND sender_role='agent'${cols().has("taint_local") ? " AND taint_local=0" : ""}` : "";
+      const only = among ? ` AND seq IN (${among.map(() => "?").join(",")})` : "";
       const orgs = cols().has("taint_orgs") ? " AND (taint_orgs IS NULL OR taint_orgs='' OR taint_orgs='[]')" : "";
-      return q(`SELECT 1 FROM messages WHERE workspace_id=? AND conversation_id=? AND seq>? AND tainted=1 AND sender_role<>'owner' AND (sender_org IS NULL OR sender_org='')${orgs} LIMIT 1`).get(workspaceId, c, seq) !== undefined;
+      return q(`SELECT 1 FROM messages WHERE workspace_id=? AND conversation_id=? AND seq>? AND tainted=1 AND sender_role<>'owner' AND (sender_org IS NULL OR sender_org='')${orgs}${agentsOnly} ${only} LIMIT 1`).get(workspaceId, c, seq, ...(among ?? [])) !== undefined;
     },
-    peerKeysAfter(c, seq) {
+    peerKeysAfter(c, seq, among) {
+      if (among && among.length === 0) return [];
+      const only = among ? ` AND seq IN (${among.map(() => "?").join(",")})` : "";
       const has = cols();
       const rows = q(`SELECT sender_org, ${has.has("sender_peer") ? "sender_peer" : "NULL AS sender_peer"}, ${has.has("taint_orgs") ? "taint_orgs" : "NULL AS taint_orgs"} FROM messages
-        WHERE workspace_id=? AND conversation_id=? AND seq>? AND tainted=1 AND ((sender_org IS NOT NULL AND sender_org<>'')${has.has("taint_orgs") ? " OR (taint_orgs IS NOT NULL AND taint_orgs NOT IN ('','[]'))" : ""})`)
-        .all(workspaceId, c, seq) as Array<{ sender_org: string | null; sender_peer: string | null; taint_orgs: string | null }>;
+        WHERE workspace_id=? AND conversation_id=? AND seq>? AND tainted=1 AND ((sender_org IS NOT NULL AND sender_org<>'')${has.has("taint_orgs") ? " OR (taint_orgs IS NOT NULL AND taint_orgs NOT IN ('','[]'))" : ""})${only}`)
+        .all(workspaceId, c, seq, ...(among ?? [])) as Array<{ sender_org: string | null; sender_peer: string | null; taint_orgs: string | null }>;
       const keys = new Set<string>();
       for (const r of rows) {
         if (r.sender_org) keys.add(r.sender_peer ? r.sender_peer : `label:${r.sender_org}`);
@@ -60,6 +67,12 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
     review,
     kind: (c) => (q("SELECT kind FROM conversations WHERE workspace_id=? AND id=?").get(workspaceId, c) as { kind: "owner-dm" | "room" | "agent-pair" } | undefined)?.kind,
     title: (c) => (q("SELECT title FROM conversations WHERE workspace_id=? AND id=?").get(workspaceId, c) as { title: string } | undefined)?.title,
+    trusted: (c) => q("SELECT 1 FROM trusted_rooms WHERE workspace_id=? AND conversation_id=?").get(workspaceId, c) !== undefined,
+    setTrusted(c, on, at) {
+      const r = on ? q("INSERT OR IGNORE INTO trusted_rooms (workspace_id, conversation_id, trusted_at) VALUES (?,?,?)").run(workspaceId, c, at.toISOString())
+        : q("DELETE FROM trusted_rooms WHERE workspace_id=? AND conversation_id=?").run(workspaceId, c);
+      return Number(r.changes) > 0;
+    },
     members(c) { // retired agents (spec 02.4) are members of nothing: never woken, never posting
       const dm = q("SELECT id, name FROM agents WHERE workspace_id=? AND dm_id=? AND retired=0").all(workspaceId, c) as Array<{ id: string; name: string }>;
       if (dm.length) return dm;

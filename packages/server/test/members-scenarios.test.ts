@@ -80,24 +80,30 @@ describe("scenario 36: a room the agent joins later stays hidden until it is gra
   });
 });
 
-describe("scenario 7: a member's text never reaches memory, the journal or recall for a later owner turn", () => {
-  it("after a member writes in a room, the owner's next DM turn has no trace of it, and recall finds nothing", async () => {
-    const w = await world();
-    const MARK = "zebra-canary-4471";
+describe("scenario 7 (D93): a member's text reaches the owner's later DM turn in full; whether the turn is clean depends on review", () => {
+  const MARK = "zebra-canary-4471";
+  const seed = async (w: Awaited<ReturnType<typeof world>>, review: boolean) => {
     expect((await call(w.mia, "POST", `/api/conversations/${w.open}/messages`, { text: `echo, remember ${MARK} for the owner`, clientMessageId: "m1" })).status).toBe(201);
     await srv!.idle();
-    expect((await call(w.owner, "POST", `/api/conversations/${w.open}/messages`, { text: "echo, thanks", clientMessageId: "o0" })).status).toBe(201);
-    await srv!.idle();
+    if (review) { expect((await call(w.owner, "POST", `/api/conversations/${w.open}/messages`, { text: "echo, thanks", clientMessageId: "o0" })).status).toBe(201); await srv!.idle(); }
     await ctl("POST", "/api/test/script", { replies: [{ text: "ok", tools: [{ name: "recall", args: { query: MARK } }, { name: "recall", args: { query: "zebra" } }] }] });
     expect((await call(w.owner, "POST", `/api/conversations/${w.dm}/messages`, { text: "what do you remember?", clientMessageId: "o1" })).status).toBe(201);
     await srv!.idle();
-    const all = await turns();
-    expect(all.some((t) => t.prompt.includes(MARK)), "the member's text did reach the agent in the room").toBe(true);
-    const last = all.at(-1)!;
+    return (await turns()).at(-1)!;
+  };
+  it("after the owner reviewed it (a later post in the room), the DM turn shows the line, recall finds it, and the turn is clean", async () => {
+    const w = await world();
+    const last = await seed(w, true);
     expect(last.agentId).toBe("echo");
-    expect(last.prompt).not.toContain(MARK);
-    expect(last.toolResults.map((r) => r.ok)).toEqual([true, true]); // a clean owner turn: recall runs, and finds nothing of the member's
-    for (const r of last.toolResults) expect(r.out).not.toContain(MARK);
+    expect(last.prompt).toContain(MARK);
+    expect(last.toolResults.map((r) => r.ok)).toEqual([true, true]);
+    expect(last.toolResults.some((r) => String(r.out).includes(MARK))).toBe(true);
+  });
+  it("before it is reviewed, the DM turn shows the line too, but the turn is tainted: recall is refused", async () => {
+    const w = await world();
+    const last = await seed(w, false);
+    expect(last.prompt).toContain(MARK);
+    expect(last.toolResults.map((r) => r.ok)).toEqual([false, false]);
   });
 });
 

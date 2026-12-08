@@ -136,3 +136,17 @@ describe("storage: taint_orgs on sessions and turns survive a reopen; older data
     expect(delivery.review!.memberLineAfter("r", 0)).toBe(false);
   });
 });
+
+describe("D93: a taint_orgs value that can't be read still taints (no pairing id to name)", () => {
+  it("garbage in taint_orgs counts as a peer line from an org we can't name: tainting stays true with the label: fallback key (mutation: drop the fallback)", () => {
+    const { ada, id } = room();
+    owner(id, "start");
+    store.append({ conversationId: id, senderId: ada.id, senderName: "Ada", senderRole: "agent", text: "stamped", tainted: true, taintOrgs: ["peer-acme"] });
+    const raw = new DatabaseSync(join(dir, "orcie.db"));
+    raw.exec("UPDATE messages SET taint_orgs='x' WHERE text='stamped'");
+    raw.close();
+    expect(delivery.review!.peerKeysAfter(id, 0)).toEqual(["label:"]);
+    expect(review.tainting(id, ada.id)).toEqual({ tainted: true, orgs: ["label:"] });
+    expect(review.peerPending(id)).toEqual(["another Orcie"]);
+  });
+});

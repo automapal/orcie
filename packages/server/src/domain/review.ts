@@ -20,13 +20,15 @@ export interface ReviewDeps {
   /** Our agents in the room now (the peer marker is pending while any of them hasn't been @mentioned since). */
   members(conversationId: string): readonly Member[];
   isMirror(conversationId: string): boolean;
+  /** Trusted rooms (request #87): when its lines are pulled into another conversation, the members' lines count as reviewed. */
+  trusted?(conversationId: string): boolean;
   /** Our local label for a peer id (kept after the pairing is cut); undefined if we never had one. */
   peerLabel(peerId: string): string | undefined;
 }
 
 export interface Review {
-  /** True if the agent's turn here is tainted by unreviewed lines; `orgs` are the peer ids among them (for `taint_orgs`). */
-  tainting(conversationId: string, agentId: string): { tainted: boolean; orgs: string[] };
+  /** True if the agent's turn here is tainted by unreviewed lines (with `among`, by those of the listed seqs only); `orgs` are the peer ids among them (for `taint_orgs`). */
+  tainting(conversationId: string, agentId: string, among?: readonly number[], pulled?: boolean): { tainted: boolean; orgs: string[] };
   /** Seq of the latest local-owner post that @mentions the agent (0 if none). */
   mentionSeq(conversationId: string, agentId: string): number;
   /** Members' lines after the owner's latest post: the owner can clear them by posting. Always false on a mirror. */
@@ -50,9 +52,13 @@ export function createReview(d: ReviewDeps): Review {
   const labelOf = (key: string) => key.startsWith("label:") ? key.slice(6) || "another Orcie" : d.peerLabel(key) ?? "another Orcie";
   return {
     mentionSeq: (c, a) => mentionSeqs(c, memberOf(a)).get(a) ?? 0,
-    tainting(conversationId, agentId) {
-      const members = d.src.memberLineAfter(conversationId, d.src.lastOwnerSeq(conversationId));
-      const orgs = d.src.peerKeysAfter(conversationId, mentionSeqs(conversationId, memberOf(agentId)).get(agentId) ?? 0);
+    tainting(conversationId, agentId, among, pulled) {
+      // `pulled`: the lines are shown in another conversation. A trusted room's member lines then count as reviewed; web-tainted
+      // agent lines and peer lines (another Orcie's, or carrying taint_orgs) still taint. The room's own turns are never affected.
+      const webOnly = pulled === true && !d.isMirror(conversationId) && d.trusted?.(conversationId) === true;
+      // `among`: only these lines count (the ones a turn is shown from another conversation); the rule for "reviewed" is the same.
+      const members = d.src.memberLineAfter(conversationId, d.src.lastOwnerSeq(conversationId), among, webOnly);
+      const orgs = d.src.peerKeysAfter(conversationId, mentionSeqs(conversationId, memberOf(agentId)).get(agentId) ?? 0, among);
       return { tainted: members || orgs.length > 0, orgs };
     },
     clearable(conversationId) {
