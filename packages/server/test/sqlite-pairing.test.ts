@@ -59,6 +59,25 @@ it("approved moves the receiver from confirming to paired and pins, and writes n
   expect(audit.page({ limit: 10 })).toHaveLength(0);
 });
 
+it("approved refuses a state other than confirming and records nothing", () => {
+  const p = openSqlitePairing(dir, "w"); const audit = openSqliteAudit(dir, "w");
+  p.put(row({ state: "code" }));
+  expect(p.approved("i1", "fp-1", t(1))).toBe(false);
+  expect(p.approved("missing", "fp-1", t(1))).toBe(false);
+  expect(p.get("i1")?.state).toBe("code");
+  expect(p.pinned("alpha")).toBeUndefined();
+  expect(audit.page({ limit: 10 })).toHaveLength(0);
+});
+
+it("approved with a fingerprint that differs from the pin leaves the invite confirming and writes nothing", () => {
+  const p = openSqlitePairing(dir, "w"); const audit = openSqliteAudit(dir, "w");
+  p.pin("alpha", "fp-1", t(0)); p.put(row({ state: "confirming" }));
+  expect(p.approved("i1", "fp-2", t(1))).toBe(false);
+  expect(p.get("i1")?.state).toBe("confirming");
+  expect(p.pinned("alpha")).toBe("fp-1");
+  expect(audit.page({ limit: 10 })).toHaveLength(0);
+});
+
 it("approved refuses the sender's row: only confirming moves to paired", () => {
   const p = openSqlitePairing(dir, "w");
   p.put(row({ id: "o1", direction: "out", state: "code" }));
