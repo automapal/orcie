@@ -401,3 +401,22 @@ describe("D94: widensAccess and the device label", () => {
     expect(unusualDevice({ created: 0, deviceNew: false }, 1)).toBe(false);
   });
 });
+
+describe("D94: every write needs the session's CSRF token (nothing else asks after sign-in, so this check must hold everywhere)", () => {
+  it("each non-GET route an owner session can reach: 403 csrf without the token, and with another session's token", async () => {
+    const { M1_ROUTES } = await import("@orcie/contract");
+    await boot();
+    const owner = await ownerSession(srv!.url, dir, true);
+    const other = await login({ as: "owner" });
+    const exempt = ["/api/test", "/api/local-signin", "/api/fleet", "/api/2fa/reset", "/api/2fa/setup-code"];
+    const writes = M1_ROUTES.filter((r) => r.method !== "GET" && r.access !== "public" && r.access !== "health" && !exempt.some((e) => r.pattern === e || r.pattern.startsWith(`${e}/`)));
+    expect(writes.length).toBeGreaterThan(60);
+    for (const r of writes) {
+      const path = r.pattern.replace(/:[A-Za-z]+/g, "x1");
+      for (const tok of [undefined, other.csrf]) {
+        const res = await fetch(`${srv!.url}${path}`, { method: r.method, headers: { "content-type": "application/json", cookie: owner.cookie, ...(tok ? { "x-csrf-token": tok } : {}) }, body: "{}" });
+        expect([r.method, r.pattern, res.status, (await json(res)).error]).toEqual([r.method, r.pattern, 403, "csrf"]);
+      }
+    }
+  });
+});
