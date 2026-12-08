@@ -5,6 +5,7 @@ import { Avatar, StatusDot } from "./Avatar";
 import { Icon } from "./Icons";
 import { externalPresence, uiStatus } from "./status";
 import { ago } from "./relativeTime";
+import { TRUST_TEXT } from "./RoomControls";
 import type { AgentStatus, ConversationView } from "./contract";
 
 export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string; readonly profile?: { readonly role: string }; readonly web?: boolean }
@@ -83,8 +84,10 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   else line = "Idle";
   // As the earlier Orcie header: "Idle · Backend engineer · opus-5-5" on one line under the name (L2).
   const model = !isRoom && agent && (agent as { kind?: string }).kind !== "external" && dot !== "stopped" && dot !== "unhealthy" && dot !== "browsing" && !working ? agent.model.replace(/^claude-/, "") : "";
+  // D93 Trust: on its own full-width row under the header, so a phone header does not squeeze it beside the buttons.
+  const trustedLine = isRoom && isOwner && (conversation as { trusted?: boolean }).trusted === true;
   return (
-    <header className="chat-header">
+    <header className={trustedLine ? "chat-header has-trusted" : "chat-header"}>
       {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}
       {isRoom ? null : isPair && pair.length >= 2
         ? <span className="pair-avatars" data-testid="pair-avatars" aria-hidden="true"><Avatar name={pair[0]!} /><Avatar name={pair[1]!} /></span>
@@ -161,6 +164,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
       {working && onStop ? (
         <button type="button" className="stop" data-testid="stop" onClick={onStop} disabled={stopping}>{stopping ? "Stopping…" : "Stop"}</button>
       ) : null}
+      {trustedLine ? <p className="chat-status room-trusted" data-testid="room-trusted">{TRUST_TEXT.line}</p> : null}
     </header>
   );
 }
