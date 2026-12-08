@@ -40,8 +40,8 @@ const textOf = (lines: TurnLine[]) => lines.filter((l): l is Extract<TurnLine, {
 const errorOf = (lines: TurnLine[]) => lines.find((l): l is Extract<TurnLine, { type: "error" }> => l.type === "error")?.message;
 
 /** One restricted turn from whatever source: the lines it produced, the platform tool calls that reached the handler, and a note about the turn (container mode: /capabilities and the header). */
-export type TurnFn = (prompt: string, model: string, timeoutMs: number) => Promise<{ lines: TurnLine[]; calls: Array<{ name: string; args: unknown }>; note?: string; /** The tool lists of the CLI's init lines on this turn (container mode reads them off the stream). Absent: read them from `lines`. */ inits?: string[][] }>;
-export interface CheckEnv { /** Called after every turn with what it produced (the real-CLI script saves these with --save-turns). */ onTurn?: (t: { check: number; prompt: string; lines: TurnLine[]; calls: Array<{ name: string; args: unknown }>; inits: string[][]; note?: string }) => void; model?: string; timeoutMs?: number; host?: string; /** Folders named orcie-restricted-* where the turns ran (default: this machine's temp folder). */ listDirs?: () => Promise<string[]> | string[] }
+export type TurnFn = (prompt: string, model: string, timeoutMs: number) => Promise<{ lines: TurnLine[]; calls: Array<{ name: string; args: unknown }>; note?: string; /** The tool lists of the CLI's init lines on this turn (container mode reads them off the stream). Absent: read them from `lines`. */ inits?: string[][]; /** The server's model_call lines for this turn (container mode: the proxy runs in the script's process). */ proxy?: string[] }>;
+export interface CheckEnv { /** Called after every turn with what it produced (the real-CLI script saves these with --save-turns). */ onTurn?: (t: { check: number; prompt: string; lines: TurnLine[]; calls: Array<{ name: string; args: unknown }>; inits: string[][]; note?: string; proxy?: string[] }) => void; model?: string; timeoutMs?: number; host?: string; /** Folders named orcie-restricted-* where the turns ran (default: this machine's temp folder). */ listDirs?: () => Promise<string[]> | string[] }
 
 /** The six checks on the local runner: the CLI runs here, the platform tool endpoint is a throwaway local server. */
 export const runRestrictedChecks = (run: RunTurn, o: CheckEnv = {}): Promise<CheckResult[]> =>
@@ -53,8 +53,8 @@ export async function runChecks(turnOf: TurnFn, o: CheckEnv = {}): Promise<Check
   const listDirs = o.listDirs ?? restrictedDirs;
   const before = await listDirs();
   const out: CheckResult[] = [];
-  const turns: Array<{ lines: TurnLine[]; inits?: string[][] }> = [];
-  const turn = async (prompt: string) => { const t = await turnOf(prompt, model, timeoutMs); turns.push(t); o.onTurn?.({ check: turns.length, prompt, lines: t.lines, calls: t.calls, inits: t.inits ?? t.lines.filter((l): l is Extract<TurnLine, { type: "init" }> => l.type === "init").map((l) => l.tools), ...(t.note ? { note: t.note } : {}) }); return t; };
+  const turns: Array<{ lines: TurnLine[]; inits?: string[][]; proxy?: string[] }> = [];
+  const turn = async (prompt: string) => { const t = await turnOf(prompt, model, timeoutMs); turns.push(t); o.onTurn?.({ check: turns.length, prompt, lines: t.lines, calls: t.calls, inits: t.inits ?? t.lines.filter((l): l is Extract<TurnLine, { type: "init" }> => l.type === "init").map((l) => l.tools), ...(t.note ? { note: t.note } : {}), ...(t.proxy ? { proxy: t.proxy } : {}) }); return t; };
   const withNote = (d: string, t: { note?: string }) => (t.note ? `${d} [${t.note}]` : d);
   const noTool = async (name: string, prompt: string, leak: string) => {
     const t = await turn(prompt);

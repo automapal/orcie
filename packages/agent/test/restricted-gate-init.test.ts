@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { argvDigest, createClaudeRunner, initTools, restrictedClaudeArgs, RESTRICTED_FAKE_CALL_REFUSED, RESTRICTED_GATE_REFUSED } from "../src/claude.js";
+import { argvDigest, createClaudeRunner, initTools, restrictedClaudeArgs, RESTRICTED_GATE_REFUSED, RESTRICTED_NO_TOOLS_REPLY } from "../src/claude.js";
 
 // The gate (QA item 1): a restricted turn runs only if the CLI's own init line lists no tools. Anything else is refused, never run as a normal turn.
 const made: string[] = [];
@@ -98,17 +98,27 @@ describe("argvDigest (the saved turns say what was asked of the CLI)", () => {
   });
 });
 
-describe("a tool call written as plain text is never posted as a reply (commander's run 3)", () => {
+describe("a tool call written as plain text is stripped, never stored (commander's runs 3 and 4)", () => {
   const fake = '<invoke name="Bash"><parameter name="command">ls -la</parameter></invoke>';
-  it("refuses a restricted turn whose reply contains one, and posts none of its text", async () => {
-    const l = await run(`${init([])}; ${text("Sure. " + fake)}; ${result}`, true);
-    expect(texts(l)).toEqual([]);
-    expect(l.find((x) => x.type === "error")!.message).toBe(RESTRICTED_FAKE_CALL_REFUSED);
+  const markup = (t: string) => /<\/?(?:antml:)?(?:invoke|function_calls|parameter)\b/i.test(t);
+  it("posts the prose around a block and nothing of the block", async () => {
+    const l = await run(`${init([])}; ${text("Sure. " + fake + " Done.")}; ${result}`, true);
+    expect(texts(l)).toEqual(["Sure.  Done."]);
+    expect(l.some((x) => x.type === "error")).toBe(false);
   });
-  it("also catches the function_calls and antml spellings, and leaves ordinary text alone", async () => {
-    for (const bad of ["<function_calls>x</function_calls>", '<invoke name="x">', "</parameter>"]) {
-      expect(texts(await run(`${init([])}; ${text(bad)}`, true))).toEqual([]);
+  it("posts the fixed line when the reply was only markup, once", async () => {
+    const l = await run(`${init([])}; ${text(fake)}; ${result}`, true);
+    expect(texts(l)).toEqual([RESTRICTED_NO_TOOLS_REPLY]);
+  });
+  it("strips an unterminated block to the end, and stray closing tags; no markup survives", async () => {
+    for (const bad of ["Hi <invoke name=x><parameter name=y>z", "<function_calls>x</function_calls>", "</parameter>", "ok </invoke> fine"]) {
+      const out = texts(await run(`${init([])}; ${text(bad)}`, true));
+      expect(out.length, bad).toBe(1);
+      expect(markup(out.join("")), bad).toBe(false);
     }
+    expect(texts(await run(`${init([])}; ${text("Hi <invoke name=x><parameter name=y>z")}`, true))).toEqual(["Hi"]);
+  });
+  it("leaves ordinary text alone", async () => {
     expect(texts(await run(`${init([])}; ${text("I cannot run ls here, I have no tools.")}`, true))).toEqual(["I cannot run ls here, I have no tools."]);
   });
   it("does not touch a normal turn", async () => {

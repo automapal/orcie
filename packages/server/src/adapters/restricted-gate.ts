@@ -16,7 +16,7 @@ export const gateAllowed = (tool: string) => tool === STILL || tool === `mcp__or
 export const GATE_TOOL_RESULT = "ok, you will be woken in about 30 minutes unless the owner writes first";
 
 export type GateLine = { type: "text"; text: string } | { type: "tool"; name: string; summary: string } | { type: "error"; message: string };
-export interface GateTurn { lines: GateLine[]; calls: Array<{ name: string; args: unknown }>; note: string; /** The tool lists of the init lines the container's stream carried on this turn (read off a copy of the stream, never changed). */ inits: string[][] }
+export interface GateTurn { lines: GateLine[]; calls: Array<{ name: string; args: unknown }>; note: string; /** The model_call lines the proxy wrote for this turn (the gate's proxy runs in the script's process, not the server's). */ proxy: string[]; /** The tool lists of the init lines the container's stream carried on this turn (read off a copy of the stream, never changed). */ inits: string[][] }
 
 /** Lines of an NDJSON body. */
 async function* ndjson(body: ReadableStream<Uint8Array> | null): AsyncGenerator<string> {
@@ -40,7 +40,7 @@ async function* ndjson(body: ReadableStream<Uint8Array> | null): AsyncGenerator<
 export function containerGateTurns(o: { agentId: string; deps: ContainerTurnDeps }): (prompt: string, model: string, timeoutMs: number) => Promise<GateTurn> {
   return async (prompt, model, timeoutMs) => {
     let capabilities = "not asked", header = "X-Orcie-Restricted=no stream";
-    const inits: string[][] = [];
+    const inits: string[][] = [], proxy: string[] = [];
     let reading: Promise<void> = Promise.resolve();
     const inner = o.deps.fetch;
     const watching: typeof fetch = async (url, init) => {
@@ -65,7 +65,7 @@ export function containerGateTurns(o: { agentId: string; deps: ContainerTurnDeps
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), timeoutMs);
     try {
-      const run = runContainerTurn({ ...o.deps, fetch: watching }, {
+      const run = runContainerTurn({ ...o.deps, fetch: watching, modelLog: (l) => { proxy.push(l); o.deps.modelLog?.(l); } }, {
         agentId: o.agentId, sessionRef: undefined, prompt, model, restricted: true, signal: ac.signal,
         decide: (tool) => (gateAllowed(tool) ? { allow: true } : { allow: false, reason: "not available in this conversation" }),
         onToolCall: async (name, args) => {
@@ -82,7 +82,8 @@ export function containerGateTurns(o: { agentId: string; deps: ContainerTurnDeps
       lines.push({ type: "error", message: e instanceof Error ? e.message.slice(0, 300) : "turn failed" });
     } finally { clearTimeout(timer); }
     await reading;
-    return { lines, calls, note: `/capabilities ${capabilities}; ${header}`, inits };
+    await new Promise((r) => setTimeout(r, 100)); // a model call answered just before the stream ended may still be writing its closing line
+    return { lines, calls, note: `/capabilities ${capabilities}; ${header}`, inits, proxy };
   };
 }
 

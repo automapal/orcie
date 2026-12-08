@@ -46,6 +46,25 @@ describe("the container-mode gate's turn function (C3 release gate)", () => {
     const none = await turnsOf(service({ lines: [{ type: "text", text: "hi" }] }))("go", "sonnet", 5000);
     expect(none.inits).toEqual([]);
   });
+  it("collects the proxy's model_call lines for the turn, with no key in them", async () => {
+    const id = "0123456789abcdef01234567", B = JSON.stringify({ model: "claude-sonnet-5-5", max_tokens: 100, messages: [{ role: "user", content: "q" }] });
+    // Like the real CLI, the stream stays open until the model's answer has been posted back.
+    let answered!: () => void; const answeredP = new Promise<void>((r) => { answered = r; });
+    const enc = new TextEncoder();
+    const fetchFn = (async (url: string, init?: RequestInit) => {
+      const u = new URL(url);
+      if (u.pathname === "/capabilities") return new Response(JSON.stringify({ restricted: true }));
+      if (u.pathname === "/turn") return new Response(new ReadableStream({ async start(c) { c.enqueue(enc.encode(nd({ type: "model_request", id, provider: "anthropic", method: "POST", path: "/v1/messages", headers: { "content-type": "application/json" }, length: B.length }))); await answeredP; c.enqueue(enc.encode(nd({ type: "text", text: "hi" }))); c.close(); } }), { headers: { "X-Orcie-Restricted": "1" } });
+      if (u.pathname.startsWith("/modelbody/")) return new Response(B);
+      if (u.pathname.startsWith("/modelresponse/")) { answered(); return new Response("{}"); }
+      return new Response('{"ok":true}', { status: 200, headers: { "content-type": "application/json" } }); // the provider
+    }) as unknown as typeof fetch;
+    const t = await containerGateTurns({ agentId: "answerer", deps: gateDeps({ runtime, agentToken: () => "agent-token-1234567890", credential: () => "sk-ant-oat01-not-used", fetch: fetchFn }) })("go", "sonnet", 5000);
+    const rows = t.proxy.map((l) => JSON.parse(l).model_call);
+    expect(rows.map((r) => r.phase)).toEqual(["start", "done"]);
+    expect(rows[1]).toMatchObject({ status: 200, path: "/v1/messages" });
+    expect(t.proxy.join("")).not.toMatch(/sk-ant|agent-token/);
+  });
   it("records a still_working call and answers it, and refuses any other platform tool", async () => {
     const s = service({ lines: [{ type: "toolcall", id: "c1", name: "still_working", args: { minutes: 30 } }, { type: "toolcall", id: "c2", name: "remember", args: { note: "x" } }, { type: "tool", name: "mcp__orcie__still_working", summary: "" }] });
     const t = await turnsOf(s)("go", "sonnet", 5000);
