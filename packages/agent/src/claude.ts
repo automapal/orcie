@@ -304,9 +304,9 @@ export const RESTRICTED_GATE_REFUSED = "restricted turn refused: the CLI did not
 export const RESTRICTED_NO_TOOLS_REPLY = "I can't run commands or use tools in this room. I can only answer in words.";
 /** Posted (tainted) when a restricted turn hit its idle or total limit. Any partial text is discarded. */
 export const RESTRICTED_TIMEOUT_REPLY = "I couldn't finish my answer in time. Please ask again.";
-/** True if some token has no underscore and a letter or digit; "_to_user" and "to_user" alone are fragments, not prose. */
+/** True if some token has no underscore and a letter, digit or emoji; "_to_user" and "to_user" alone are fragments, not prose. A lone "👍" is an answer; a lone "…" is not. */
 export function readsAsProse(text: string): boolean {
-  return text.split(/\s+/).some((w) => w !== "" && !w.includes("_") && /[\p{L}\p{N}]/u.test(w));
+  return text.split(/\s+/).some((w) => w !== "" && !w.includes("_") && /[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(w));
 }
 /** The tag names a tool call written as text can use. The strip, the check and the tests all read this one list. */
 export const FAKE_CALL_TAGS = ["invoke", "function_calls", "function_results", "parameter", "tool_use", "tool_call", "tool_result"] as const;

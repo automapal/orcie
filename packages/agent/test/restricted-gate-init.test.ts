@@ -172,7 +172,7 @@ describe("a tool call written as plain text is stripped, never stored (commander
     for (const body of ["_to_user\n\n\n_to_user", "<reply_to_user>_to_user</reply_to_user>", "<reply_to_user", "<a_b>", "<x:y>_ok_</x:y>", "_to_user <invoke>a</invoke> _to_user"]) {
       expect([body, texts(await run(`${init([])}; ${text(body)}; ${result}`, true))]).toEqual([body, [RESTRICTED_NO_TOOLS_REPLY]]);
     }
-    expect(readsAsProse("_to_user")).toBe(false); expect(readsAsProse("Hello there")).toBe(true);
+    expect(readsAsProse("_to_user")).toBe(false); expect(readsAsProse("👍")).toBe(true); expect(readsAsProse("…")).toBe(false); expect(readsAsProse("Hello there")).toBe(true);
   });
   it("does not touch a normal turn", async () => {
     expect(texts(await run(`${init(["Bash"])}; ${text("use <invoke> in docs")}`, false))).toEqual(["use <invoke> in docs"]);
@@ -256,5 +256,23 @@ describe("a restricted turn never waits long: idle and total limits (lead's rule
       expect(pid).toBeGreaterThan(0);
       expect(() => process.kill(pid, 0), `restricted=${restricted}`).toThrow();
     }
+  });
+  it("the folder is removed when the turn ends even if the CLI's pipes never close (a grandchild keeps stderr open)", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "orcie-close-"));
+    const old = process.env.TMPDIR; process.env.TMPDIR = tmp;
+    const t0 = Date.now(); let out: { type: string; text?: string }[] = [];
+    try { out = (await limited(`${init([])}; sleep 6 & wait`, { idleMs: 300, totalMs: 10_000 })).out; } finally { if (old === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = old; }
+    const ms = Date.now() - t0;
+    const left = readdirSync(tmp).filter((n) => n.startsWith("orcie-restricted-"));
+    rmSync(tmp, { recursive: true, force: true });
+    expect(texts(out)).toEqual([RESTRICTED_TIMEOUT_REPLY]);
+    expect(ms).toBeLessThan(3000); // well before the grandchild's own 6 s
+    expect(left).toEqual([]);
+  });
+  it("output keeps resetting the idle limit: a CLI that writes every 0.6 x idle and finishes before the total limit ends normally", async () => {
+    const script = `${init([])}; ${text("working")}; sleep 0.3; echo '{"type":"stream_event"}'; sleep 0.3; echo '{"type":"stream_event"}'; sleep 0.3; echo '{"type":"stream_event"}'; sleep 0.3; echo '{"type":"stream_event"}'; ${text("done")}; ${result}`;
+    const { out } = await limited(script, { idleMs: 500, totalMs: 10_000 });
+    expect(texts(out)).toEqual(["working\n\ndone"]);
+    expect(texts(out)).not.toContain(RESTRICTED_TIMEOUT_REPLY);
   });
 });
