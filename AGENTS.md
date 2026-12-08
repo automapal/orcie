@@ -14,6 +14,11 @@ These apply to every commit to github.com/automapal/orcie, whoever or whatever m
    compiled-test cache) only when `apps/web` or `packages/server` changed. Post `pre-push <sha>: <what ran> passed`.
    A failing test is never "just a timeout": rerun it once alone; if it still fails, fix it or stop and ask. Flaky
    tests get fixed when found, not rerun around. Then `bash tools/check-content.sh origin/main HEAD`.
+   Right-sized gates (owner's token plan, item 6): a docs-only or test-only commit (no file changed outside docs, `test/`,
+   `tests/`, `*.test.*` or `*.spec.*`) skips e2e and gets one QA short check, not a second pass. It still runs the tests it
+   touched, plus `test:browser` when it touches a browser test. A test-only commit that deletes or weakens an assertion on
+   an auth, 2FA, taint/Trust, vault, cloud/relay or pairing path still needs a QA mutation showing the test can fail.
+   E2e runs once per change on its way to main (its pre-push), not on every branch sync; a merge-forward follows rule 4.
    Full CI (`bash tools/local-ci.sh`) runs once, on the release commit, in `release-brew.sh`, which refuses to release if it fails.
    Run tests in your own worktree on your own ports (`ORCIE_PORT` / `ORCIE_EXTERNAL_PORT` / `ORCIE_PEER_PORT`):
    commander 8096/7871/7873, frontend-dev 8099/7801/7803, backend-dev 8110/7810/7812, qa-security 8120/7820/7822,
