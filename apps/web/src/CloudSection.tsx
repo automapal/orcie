@@ -216,9 +216,10 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account }: { api
                 : <code data-testid="cloud-address">{breakAtDots(`https://${s.name}.${NAME_DOMAIN}`)}</code>}
                 {" "}<button type="button" data-testid="cloud-address-copy" onClick={() => void copy(s.address ?? `https://${s.name}.${NAME_DOMAIN}`)}>{copied ? "Copied" : "Copy"}</button></p>
               <p className={s.tunnel === "error" ? "error" : "admin-sub"} role="status" data-testid="cloud-tunnel">{tunnelText(s)}</p>
-              {s.nameState === "pending" && s.pendingName ? (
+              {s.nameState === "pending" ? (
                 <div data-testid="cloud-rename-waiting">
-                  <p>Waiting for approval: <code>{s.pendingName}</code></p>
+                  {/* Lead: a server that doesn't send the new name gets the plain line. */}
+                  <p>{s.pendingName ? <>Waiting for approval: <code>{s.pendingName}</code></> : "Rename waiting for approval."}</p>
                   {s.nameApproveUrl ? <p><a className="google-signin" data-testid="cloud-name-approve" href={s.nameApproveUrl} target="_blank" rel="noopener noreferrer">Approve the name</a></p> : null}
                   <KeyLine prefix={s.keyPrefix} testId="cloud-name-key" />
                 </div>

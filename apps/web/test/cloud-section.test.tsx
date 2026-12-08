@@ -121,6 +121,11 @@ describe("Settings: Automapal cloud", () => {
     expect(screen.getByTestId("cloud-name-approve")).toHaveAttribute("href", NAME_APPROVE);
     expect(screen.queryByTestId("cloud-name-pick")).toBeNull();
     cleanup();
+    // A server that doesn't send the new name: the plain line, and the address still shows.
+    render(<CloudSection api={fake([{ ...base, name: "ann", address: ADDR, nameState: "pending" }])} onSignedOut={() => undefined} pollMs={0} />);
+    expect(await screen.findByTestId("cloud-rename-waiting")).toHaveTextContent(/^Rename waiting for approval\.$/);
+    expect(screen.getByTestId("cloud-address")).toHaveAttribute("href", ADDR);
+    cleanup();
     // Refused rename: the old address stays, and the refusal says why.
     render(<CloudSection api={fake([{ ...base, name: "ann", address: ADDR, nameState: "refused", nameError: "name_taken" }])} onSignedOut={() => undefined} pollMs={0} />);
     expect(await screen.findByTestId("cloud-address")).toHaveAttribute("href", ADDR);
