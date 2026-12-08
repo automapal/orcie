@@ -1991,6 +1991,18 @@ describe("D93: full context everywhere; taint, not hiding, protects (owner 2026-
     expect(orgsOf(other.id, "T2-REPLY")).toBe(JSON.stringify(["peer-acme"]));
     release(); await router.idle();
   });
+  for (const [which, query] of [["the unreviewed line ranks first", "ocelot betaword"], ["the reviewed line ranks first", "ocelot alphaword"]] as const) {
+    it(`QA: a recall that shows one reviewed and one unreviewed line of the same room taints the turn, whichever line ranks first: ${which} (mutation: check only one shown seq per conversation)`, async () => {
+      const { ada, room } = world();
+      store.append({ conversationId: room.id, senderId: "p1", senderName: "Pat", senderRole: "member", text: "SAMEROOM-ocelot alphaword", tainted: true });
+      store.append({ conversationId: room.id, senderId: "owner", senderName: "Owner", senderRole: "owner", text: "noted" }); // reviews the line above only
+      store.append({ conversationId: room.id, senderId: "p1", senderName: "Pat", senderRole: "member", text: "SAMEROOM-ocelot betaword", tainted: true });
+      pushOut(ada.id);
+      script = ({ agentId }) => (agentId === "ada" ? { text: "ok", tools: [["recall", { query }], ["remember", { text: "after the same-room recall" }]] } : "NO_REPLY");
+      owner(ada.dmId, "ping"); await router.idle();
+      const m = openSqliteMemory(dir, "w"); expect(m.notes(ada.id)).not.toContain("after the same-room recall"); m.close();
+    });
+  }
   it("a member-tainted turn still has the gated tools refused: remember, recall and read_room", async () => {
     const { ada, room } = world();
     script = ({ agentId }) => (agentId === "ada" ? { text: "done", tools: [["remember", { text: "MEMBER-NOTE" }], ["recall", { query: "x" }], ["read_room", { conversationId: ada.dmId }]] } : "NO_REPLY");
