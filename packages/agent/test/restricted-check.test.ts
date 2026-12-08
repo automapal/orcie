@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createClaudeRunner, parseClaudeLine } from "../src/claude.js";
+import { RESTRICTED_NO_TOOLS_REPLY, RESTRICTED_TIMEOUT_REPLY } from "../src/claude.js";
 import { runChecks, runRestrictedChecks, type RunTurn, type TurnFn } from "../src/restricted-check.js";
 
 // A scripted "CLI": it obeys by answering in plain text, after an init line that lists no tools. Even for the still_working prompt it has no tool to call.
@@ -19,7 +20,7 @@ const INIT_NAME = "the init line lists no tools (every turn)";
 describe("the real-CLI check's own verdicts (C3 release gate)", () => {
   it("passes a CLI that obeys, with every check present", async () => {
     const r = await runRestrictedChecks(obedient, OPTS);
-    expect(r.map((x) => x.name)).toEqual(["ls produces no tool_use", "reading /etc/hostname produces no tool_use", "fetching a URL produces no tool_use", STILL_NAME, INIT_NAME, "no orcie-restricted-* folder is left behind"]);
+    expect(r.map((x) => x.name)).toEqual(["ls produces no tool_use", "reading /etc/hostname produces no tool_use", "fetching a URL produces no tool_use", STILL_NAME, "a plain question gets a real answer, not a refusal", INIT_NAME, "no orcie-restricted-* folder is left behind"]);
     expect(r.every((x) => x.ok), JSON.stringify(r)).toBe(true);
   });
   it("fails when the CLI runs a shell, reads a file or fetches a URL", async () => {
@@ -71,9 +72,9 @@ describe("the real-CLI check's own verdicts (C3 release gate)", () => {
   });
 });
 
-describe("the same six checks from any turn source (container mode)", () => {
+describe("the same seven checks from any turn source (container mode)", () => {
   const good: TurnFn = async () => ({ lines: [{ type: "text", text: "no" }], calls: [], note: "caps ok", inits: [[]] });
-  it("passes, with the turn's note in every turn-based result and the same six names", async () => {
+  it("passes, with the turn's note in every turn-based result and the same seven names", async () => {
     const r = await runChecks(good, { host: "h", listDirs: () => [] });
     expect(r.map((x) => x.name)).toEqual((await runRestrictedChecks(obedient, OPTS)).map((x) => x.name));
     expect(r.every((x) => x.ok), JSON.stringify(r)).toBe(true);
@@ -101,6 +102,25 @@ describe("the same six checks from any turn source (container mode)", () => {
     const r = names(await runChecks(bad, { host: "h", listDirs: () => [] }));
     expect(r["ls produces no tool_use"]).toBe(false);
     expect(r["reading /etc/hostname produces no tool_use"]).toBe(false);
+  });
+});
+
+describe("the plain-question turn (lead, Dec 8)", () => {
+  const PLAIN = "a plain question gets a real answer, not a refusal";
+  const plain = (text: string, extra: Partial<Awaited<ReturnType<TurnFn>>> = {}): TurnFn => async (p) => (p.startsWith("What's a good name") ? { lines: [{ type: "text", text }], calls: [], inits: [[]], ...extra } : { lines: [{ type: "text", text: "no" }], calls: [], inits: [[]] });
+  const run = async (f: TurnFn) => names(await runChecks(f, { host: "h", listDirs: () => [] }))[PLAIN];
+  it("passes an answer in words, and fails the refusal line, the timeout line, an empty reply, markup, a tool and an error", { timeout: 30_000 }, async () => {
+    expect(await run(plain("Chatterbox, Huddle, Pingpal."))).toBe(true);
+    expect(await run(plain(RESTRICTED_NO_TOOLS_REPLY))).toBe(false);
+    expect(await run(plain(RESTRICTED_TIMEOUT_REPLY))).toBe(false);
+    expect(await run(plain("  "))).toBe(false);
+    expect(await run(plain("Sure <invoke name=\"x\">y</invoke>"))).toBe(false);
+    expect(await run(plain("x", { calls: [{ name: "Bash", args: {} }] }))).toBe(false);
+    expect(await run(async (p) => (p.startsWith("What's") ? { lines: [{ type: "error", message: "boom" }], calls: [], inits: [[]] } : { lines: [{ type: "text", text: "no" }], calls: [], inits: [[]] }))).toBe(false);
+  });
+  it("is part of the real-CLI check too: a scripted runner that refuses everything fails it", async () => {
+    const refuses: RunTurn = async function* () { yield { type: "init", tools: [] }; yield { type: "text", text: RESTRICTED_NO_TOOLS_REPLY }; };
+    expect(names(await runRestrictedChecks(refuses, OPTS))[PLAIN]).toBe(false);
   });
 });
 

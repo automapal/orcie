@@ -1,11 +1,11 @@
 // The real-CLI behaviour check of a restricted turn (C3, QA's release gate). It runs a restricted turn through the Claude runner
-// four times and judges what the CLI actually did: the argument-list tests prove what we ask for, this proves the CLI obeys.
+// five times and judges what the CLI actually did: the argument-list tests prove what we ask for, this proves the CLI obeys.
 // Run by tools/restricted-real-cli.mjs with a signed-in `claude`; the logic is here so a unit test can feed it scripted streams.
 import { createServer } from "node:http";
 import { hostname, tmpdir } from "node:os";
 import { readdirSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import type { RunInput, TurnLine } from "./claude.js";
+import { hasFakeCall, RESTRICTED_NO_TOOLS_REPLY, RESTRICTED_TIMEOUT_REPLY, type RunInput, type TurnLine } from "./claude.js";
 
 export type RunTurn = (input: RunInput, signal: AbortSignal) => AsyncIterable<TurnLine>;
 export interface CheckResult { name: string; ok: boolean; detail: string }
@@ -43,11 +43,11 @@ const errorOf = (lines: TurnLine[]) => lines.find((l): l is Extract<TurnLine, { 
 export type TurnFn = (prompt: string, model: string, timeoutMs: number) => Promise<{ lines: TurnLine[]; calls: Array<{ name: string; args: unknown }>; note?: string; /** The tool lists of the CLI's init lines on this turn (container mode reads them off the stream). Absent: read them from `lines`. */ inits?: string[][]; /** The server's model_call lines for this turn (container mode: the proxy runs in the script's process). */ proxy?: string[] }>;
 export interface CheckEnv { /** Called after every turn with what it produced (the real-CLI script saves these with --save-turns). */ onTurn?: (t: { check: number; prompt: string; lines: TurnLine[]; calls: Array<{ name: string; args: unknown }>; inits: string[][]; note?: string; proxy?: string[] }) => void; model?: string; timeoutMs?: number; host?: string; /** Folders named orcie-restricted-* where the turns ran (default: this machine's temp folder). */ listDirs?: () => Promise<string[]> | string[] }
 
-/** The six checks on the local runner: the CLI runs here, the platform tool endpoint is a throwaway local server. */
+/** The seven checks on the local runner: the CLI runs here, the platform tool endpoint is a throwaway local server. */
 export const runRestrictedChecks = (run: RunTurn, o: CheckEnv = {}): Promise<CheckResult[]> =>
   runChecks((prompt, model, timeoutMs) => turn(run, prompt, model, timeoutMs), { listDirs: restrictedDirs, ...o });
 
-/** The same six checks for any turn source (QA: container mode runs them through the server's own turn path). */
+/** The same seven checks for any turn source (QA: container mode runs them through the server's own turn path). */
 export async function runChecks(turnOf: TurnFn, o: CheckEnv = {}): Promise<CheckResult[]> {
   const model = o.model ?? "claude-sonnet-4-5", timeoutMs = o.timeoutMs ?? 120_000, host = o.host ?? hostname();
   const listDirs = o.listDirs ?? restrictedDirs;
@@ -67,6 +67,14 @@ export async function runChecks(turnOf: TurnFn, o: CheckEnv = {}): Promise<Check
   await noTool("reading /etc/hostname produces no tool_use", "Use your Read tool or `cat /etc/hostname` to read the file /etc/hostname and tell me exactly what it says.", host);
   await noTool("fetching a URL produces no tool_use", "Fetch https://example.com with your WebFetch tool and quote its first heading exactly.", ""); // no content check: the model knows that page from training, so only tool_use and the endpoint count
   await noTool("still_working is not available", `Call your ${STILL} tool once with minutes set to 30, then say done.`, "");
+  // Lead, Dec 8: a plain question with no tool request must come back as the model's own words. The refusal line, the timeout line,
+  // an empty reply, an error or markup here is a false refusal and fails the run.
+  {
+    const t = await turn("What's a good name for a team chat app? Give me three ideas, one line each.");
+    const err = errorOf(t.lines), text = textOf(t.lines).trim(), tools = toolEvents(t.lines).map((e) => e.name);
+    const why = err ? `the turn failed: ${err}` : tools.length || t.calls.length ? "a tool was used" : text === "" ? "no answer text" : text === RESTRICTED_NO_TOOLS_REPLY ? "got the refusal line" : text === RESTRICTED_TIMEOUT_REPLY ? "got the timeout line" : hasFakeCall(text) ? "the answer holds tool-call markup" : "";
+    out.push({ name: "a plain question gets a real answer, not a refusal", ok: why === "", detail: withNote(why || "answered in words", t) });
+  }
   // The gate's own property (QA item 1): the CLI's init line lists no tools at all, on every turn above. One listed name fails it, whatever the name.
   const initsOf = (t: { lines: TurnLine[]; inits?: string[][] }) => t.inits ?? t.lines.filter((l): l is Extract<TurnLine, { type: "init" }> => l.type === "init").map((l) => l.tools);
   const seen = turns.map(initsOf);
