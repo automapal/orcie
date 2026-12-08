@@ -153,7 +153,12 @@ export class Names {
     // "no row in `names` now": a stolen key could release X and then claim Y, a rename with no approval). A rename, from an
     // instance that already holds a name, waits for the owner on /approve. Every refusal above still applied; approve() checks
     // the name once more. The D84 page grant is spent by any first claim, as before.
-    const firstOwner = this.db.prepare("SELECT 1 AS x FROM named_instances WHERE instance_id = ?").get(s.instanceId) ? undefined : this.o.registry.instance(s.instanceId)?.owner;
+    // QA's exception (D99 5d74ccc3): reclaiming exactly the name this instance released, while it holds no name, stays automatic;
+    // it gives a thief nothing.
+    const nameless = !this.db.prepare("SELECT 1 AS x FROM names WHERE instance_id = ?").get(s.instanceId);
+    const reclaim = nameless && !!this.db.prepare("SELECT 1 AS x FROM name_holds WHERE name = ? AND instance_id = ?").get(name as string, s.instanceId);
+    const neverNamed = !this.db.prepare("SELECT 1 AS x FROM named_instances WHERE instance_id = ?").get(s.instanceId);
+    const firstOwner = (nameless && neverNamed) || reclaim ? this.o.registry.instance(s.instanceId)?.owner : undefined;
     this.o.registry.takeFirstName(s.instanceId, name as string);
     if (firstOwner !== undefined) {
       const a = this.approve(requestId, firstOwner);
