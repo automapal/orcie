@@ -2052,8 +2052,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           return send(res, 200, { disconnected: true, cloud: result, ...(result === "pending" && c1DelReason ? { reason: c1DelReason } : {}) });
         }
         case "POST /api/cloud/name": {
-          // D99: claiming a name needs a session that passed the second factor, on this computer too.
-          if (!session!.passed) { req.resume(); return send(res, 403, { error: "2fa_required" }); }
+          // D99 (lead, 2272562e): an owner who has set up the second factor must have passed it, on this computer too; an owner
+          // who hasn't set it up can claim (the same rule as every owner route; the first name is once per registration, and a
+          // rename still needs Google at the cloud).
+          if (!session!.passed && twofa.required()) { req.resume(); return send(res, 403, { error: "2fa_required" }); }
           const body = await readJson(req);
           const b = body.ok ? body.value as Record<string, unknown> : undefined;
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "name" || typeof b["name"] !== "string") return send(res, 400, { error: "bad request", code: "bad_request" });

@@ -226,17 +226,24 @@ describe("C1 on the instance", () => {
     expect(status).toBe(401);
   });
 
-  it("names are refused with a fixed public host (L2.5), and before the cloud is joined", async () => {
+  it("names are refused before the cloud is joined; D99 2FA: none set up claims, set up and passed claims, set up and not passed gets 2fa_required", async () => {
     await boot();
     const l = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token()}` }, body: JSON.stringify({ as: "owner" }) });
     const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0]!;
     const csrf = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
-    const r = await fetch(`${srv!.url}/api/cloud/name`, { method: "POST", headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, body: JSON.stringify({ name: "ann" }) });
-    // D99: claiming needs a session that passed the second factor, before anything else is said.
-    expect([r.status, await r.json()]).toEqual([403, { error: "2fa_required" }]);
+    const post = (h: Record<string, string>) => fetch(`${srv!.url}/api/cloud/name`, { method: "POST", headers: h, body: JSON.stringify({ name: "ann" }) });
+    // D99 (lead): an owner with no second factor set up isn't asked for one; here the answer is about the cloud instead.
+    const r = await post({ "content-type": "application/json", cookie, "x-csrf-token": csrf });
+    expect([r.status, ((await r.json()) as Record<string, unknown>)["code"]]).toEqual([409, "not_registered"]);
+    // Set up and passed: the same.
     const o = await owner(false);
-    const r2 = await fetch(`${srv!.url}/api/cloud/name`, { method: "POST", headers: o.h(), body: JSON.stringify({ name: "ann" }) });
-    expect(r2.status).toBe(409); // passed, but not joined yet
+    expect((await post(o.h())).status).toBe(409);
+    // Set up but not passed (a new sign-in): refused before anything else is said.
+    const l2 = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token()}` }, body: JSON.stringify({ as: "owner" }) });
+    const c2 = (l2.headers.get("set-cookie") ?? "").split(";")[0]!;
+    const s2 = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie: c2 } })).json()) as { csrfToken: string }).csrfToken;
+    const r3 = await post({ "content-type": "application/json", cookie: c2, "x-csrf-token": s2 });
+    expect([r3.status, await r3.json()]).toEqual([403, { error: "2fa_required" }]);
   });
 });
 
@@ -421,7 +428,7 @@ describe("Connect with a name (the name is typed once)", () => {
       const health = () => new Promise<number>((resolve) => {
         const u = new URL(srv!.publicListenUrl!);
         const r = request({ host: u.hostname, port: u.port, path: "/api/health", headers: { host: `ann.${DOMAIN}`, "orcie-client-ip": "192.0.2.1" } }, (res) => { res.resume(); resolve(res.statusCode!); });
-        r.on("error", () => resolve(0)); r.end();
+        r.on("error", () => resolve(0)); r.setTimeout(3000, () => { r.destroy(); resolve(-1); }); r.end();
       });
       expect(await health()).toBe(200); // the public address answers while the name is still believed to be ours
       await until(() => audit().some((l) => l.startsWith("cloud.name_lost")));
@@ -433,7 +440,7 @@ describe("Connect with a name (the name is typed once)", () => {
     expect((await cloudState(o.cookie))["address"]).toBeUndefined();
     expect(relay!.tunnels()).toEqual([]);
     expect(audit().some((l) => l.startsWith("cloud.name_claimed"))).toBe(false);
-  });
+  }, 30_000); // lead: a broken version fails fast instead of stalling the run
 
   it("D99 repair: an Orcie left holding a name the cloud doesn't know claims it once on start; a later start doesn't claim again", async () => {
     const keep = newInProcessCloudKeep();
