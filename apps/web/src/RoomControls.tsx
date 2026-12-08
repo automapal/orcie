@@ -21,7 +21,7 @@ export function roomErrorText(e: unknown): string {
 
 /** D93 Trust (#87): the room menu's words. "Trusted by you: …" is the owner-approved line shown under the room title. */
 export const TRUST_TEXT = {
-  line: "Trusted by you: what's said here won't limit your agents elsewhere",
+  line: "Trusted by you: people's messages here won't limit your agents elsewhere.",
   trust: "Trust this room",
   untrust: "Stop trusting this room",
   ask: "Your agents in other conversations will treat what people write here as checked by you. Web pages and other Orcies still count as unchecked. Adding anyone new to this room, or making it shareable, turns trust off.",

@@ -58,7 +58,7 @@ describe("D93 Trust: the room menu", () => {
 describe("D93 Trust: the line under the room title", () => {
   it("shows the approved line to the owner of a trusted room only", () => {
     const { rerender } = render(<ChatHeader conversation={room({ trusted: true } as never)} working={false} isOwner />);
-    expect(screen.getByTestId("room-trusted")).toHaveTextContent("Trusted by you: what's said here won't limit your agents elsewhere");
+    expect(screen.getByTestId("room-trusted")).toHaveTextContent("Trusted by you: people's messages here won't limit your agents elsewhere.");
     rerender(<ChatHeader conversation={room({ trusted: true } as never)} working={false} />);
     expect(screen.queryByTestId("room-trusted")).toBeNull();
     rerender(<ChatHeader conversation={room()} working={false} isOwner />);
