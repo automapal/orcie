@@ -27,7 +27,6 @@ export function resourcesErrorText(e: unknown): string {
     if (e.code === "no_disk") return "Disk limits are off on this Orcie, so there is no disk size to change.";
     if (e.code === "bad_resources") return "That size or model isn't allowed here. Pick a value inside the range shown.";
     if (e.status === 404) return "That agent was not found. It may have been laid off.";
-    if (e.code === "2fa_required") return "Confirm with your two-factor code first.";
     if (e.status === 403 || e.status === 401) return "You are not allowed to do that.";
   }
   return "Could not save. Try again.";

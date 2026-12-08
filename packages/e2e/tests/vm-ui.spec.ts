@@ -68,12 +68,13 @@ test("Docker VM at 390: sizes, 44 px steppers, confirm with what else stops, the
   expect(sent).toEqual([{ cpus: 5, memGiB: 9, diskGiB: 60, confirm: true }]);
 });
 
-test("Docker VM at 390: the server's 2fa_required gets the page's own words", async ({ page }) => {
+test("Docker VM at 390: a stray 2fa_required gets the page's own words, never a two-step prompt (D94)", async ({ page }) => {
   await openVm(page, () => ({ status: 403, body: { error: "server words", code: "2fa_required" } }));
   await page.getByTestId("vm-cpus-more").click();
   await page.getByTestId("vm-resize").click();
   await page.getByTestId("vm-resize-now").click();
-  await expect(page.getByTestId("vm-note")).toHaveText("Turn on two-step sign-in to resize the VM.");
+  await expect(page.getByTestId("vm-note")).toBeVisible();
+  await expect(page.getByTestId("vm-note")).not.toContainText("two-step");
   await expect(page.getByTestId("vm-note")).not.toContainText("server words");
   await noSideScroll(page);
 });

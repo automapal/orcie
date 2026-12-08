@@ -9,7 +9,6 @@ export function limitsErrorText(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "bad_limits") return "Limits must be whole numbers inside the range shown, or blank for the default.";
     if (e.status === 404) return "That agent was not found. It may have been laid off.";
-    if (e.code === "2fa_required") return "Confirm with your two-factor code first.";
     if (e.status === 403 || e.status === 401) return "You are not allowed to do that.";
   }
   return "Could not save. Try again.";

@@ -19,7 +19,6 @@ export function needsErrorText(e: unknown): string {
     if (e.status === 409) return "That request was already answered or closed.";
     if (e.status === 404) return "That request no longer exists.";
     if (e.status === 501) return "This server can't show requests yet.";
-    if (e.code === "2fa_required") return "Confirm with your two-factor code first.";
     if (e.status === 400) return "That answer wasn't accepted. Check it and try again.";
   }
   return "Something went wrong. Try again.";

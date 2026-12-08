@@ -185,7 +185,8 @@ describe("Settings → AI providers (P1, D49: ChatGPT by device code)", () => {
     fireEvent.click(await screen.findByTestId("provider-signin-openai"));
     await screen.findByTestId("provider-signin-code-openai");
     await vi.advanceTimersByTimeAsync(3100);
-    expect(await screen.findByTestId("provider-signin-error-openai")).toHaveTextContent("needs two-step sign-in");
+    expect(await screen.findByTestId("provider-signin-error-openai")).toBeInTheDocument();
+    expect(screen.getByTestId("provider-signin-error-openai").textContent).not.toMatch(/two-step/i); // D94
     expect(screen.queryByTestId("provider-signin-code-openai")).toBeNull();
   });
   it("cancels with the flow id, and cancels a waiting flow when the page is left", async () => {
@@ -219,7 +220,7 @@ describe("Settings → AI providers (P1, D49: ChatGPT by device code)", () => {
     expect(await screen.findByTestId("provider-signin-error-openai")).toHaveTextContent("another device");
     expect(start).toHaveBeenCalledTimes(1);
   });
-  it.each([["2fa_required", 403, "needs two-step sign-in"], ["device_code_unavailable", 503, "orcie provider signin openai --browser"], ["provider_unreachable", 502, "Couldn't reach OpenAI"]])("shows %s", async (code, status, text) => {
+  it.each([["device_code_unavailable", 503, "orcie provider signin openai --browser"], ["provider_unreachable", 502, "Couldn't reach OpenAI"]])("shows %s", async (code, status, text) => {
     render(<ProvidersSection api={mk({ startProviderSignIn: vi.fn(async () => { throw new ApiError(status, code); }) })} onSignedOut={() => undefined} />);
     fireEvent.click(await screen.findByTestId("provider-signin-openai"));
     expect(await screen.findByTestId("provider-signin-error-openai")).toHaveTextContent(text);

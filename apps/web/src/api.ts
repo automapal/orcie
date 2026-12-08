@@ -1,6 +1,7 @@
 // HTTP client for the platform API. Everything goes through one place so that the rules hold
 // everywhere: ids are validated before they reach a path, writes carry the anti-forgery token
 // (from the session body, never a URL), and a 401 anywhere means signed out.
+import { parseHeld, parseNext, type HeldSession, type Slot } from "./sessions";
 import { isAgentBrowserStatus } from "./browser-status";
 import { isClaudeToken, normalizeClaudeToken, parseRelayAddress } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView, type VaultRefusal } from "./contract";
@@ -90,6 +91,8 @@ export function cloudUrl(v: unknown): string | undefined {
  * instances' names live under user.orcie.automapal.com (owner, 2026-12-06), the cloud stays at orcie.automapal.com.
  */
 const CLOUD_HOSTS: readonly string[] = ["orcie.automapal.com", "cloud.test.invalid"];
+
+export type NameAvailability = { available: true } | { available: false; reason?: "taken" | "held" | "invalid" | "reserved" };
 
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
@@ -595,7 +598,12 @@ export class Api {
   async removeMirrorAgent(conversationId: string, agentId: string): Promise<void> { await this.call("DELETE", `/api/conversations/${encodeURIComponent(conversationId)}/mirror/agents/${encodeURIComponent(agentId)}`); }
   /** C4 guest: leave a mirrored shared room. */
   async leaveMirror(conversationId: string): Promise<void> { await this.call("POST", `/api/conversations/${encodeURIComponent(conversationId)}/mirror/leave`, {}); }
-  async logout(): Promise<void> { await this.call("POST", "/api/session/logout", {}); this.csrf = undefined; }
+  /** Ends only the current session. D94: the answer may name a held session this browser falls back to (reload then). */
+  async logout(): Promise<ReturnType<typeof parseNext>> { const r = await this.call<unknown>("POST", "/api/session/logout", {}); this.csrf = undefined; return parseNext(r); }
+  /** D94 switcher: the sessions this browser holds (owner and/or member slot). */
+  async heldSessions(): Promise<HeldSession[]> { return parseHeld(await this.call<unknown>("GET", "/api/session/held")); }
+  /** D94 switcher: make the held session in `slot` current; reload after. Throws ApiError 404 no_session when it has ended. */
+  async switchSession(slot: Slot): Promise<void> { await this.call("POST", "/api/session/switch", { slot }); }
 
   async conversations(): Promise<readonly ConversationView[]> {
     return (await this.call<{ conversations: ConversationView[] }>("GET", "/api/conversations")).conversations.map(normalizeConversation);
@@ -848,6 +856,14 @@ export class Api {
     catch (e) { if (e instanceof ApiError && e.status === 404) return undefined; throw e; }
   }
   /** Owner only (U8): whether everything is paused. */
+  /** D94: is this name free at the cloud? GET /api/connect/name (30 a minute; the page debounces). Undefined when the answer is unreadable. */
+  async nameAvailability(name: string): Promise<NameAvailability | undefined> {
+    if (checkName(name) !== "ok") return undefined;
+    const r = await this.call<Record<string, unknown>>("GET", `/api/connect/name?name=${encodeURIComponent(name)}`);
+    if (r.name !== name || typeof r.available !== "boolean") return undefined;
+    const reason = (["taken", "held", "invalid", "reserved"] as const).find((x) => x === r.reason);
+    return r.available ? { available: true } : { available: false, ...(reason ? { reason } : {}) };
+  }
   /** C0: whether this Orcie can connect to the Automapal cloud, and how far it is. The approve address is https only. */
   async cloudStatus(): Promise<CloudStatus> {
     const r = await this.call<Record<string, unknown>>("GET", "/api/cloud");

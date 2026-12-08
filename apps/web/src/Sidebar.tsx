@@ -1,3 +1,5 @@
+import { addAccountUrl, heldLabel, type HeldSession, type Slot, type SwitcherProps } from "./sessions";
+import { signedInLine, type AccountView } from "./account";
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { versionText, type AppVersion } from "./api";
 import { Avatar } from "./Avatar";
@@ -83,13 +85,16 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
   return hit ? [hit, ...items.filter((c) => c.id !== id)] : items;
 }
 
-export function Sidebar({ agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), helpAgents = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, onOpenTasks, tasksOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted, memberView = false }: {
+export function Sidebar({ agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), helpAgents = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, onOpenTasks, tasksOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted, memberView = false, me, switcher }: {
+  /** D94: who is signed in, shown at the top of the account menu. */
+  me?: AccountView["me"];
   conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void;
   /** A member, not the owner: the empty sections say nothing about hiring. */
   memberView?: boolean;
   onNewAgent?: () => void; onNewRoom?: () => void; hrDmId?: string | undefined; onSetUpTwoFactor?: (() => void) | undefined;
   /** Owner only: the People and Settings pages. */
   onOpenPage?: ((page: "people" | "settings") => void) | undefined; page?: "people" | "settings" | undefined;
+  switcher?: SwitcherProps | undefined;
   onSignOut?: (() => void) | undefined;
   /** The org chart page (U3). */
   onOpenOrg?: (() => void) | undefined; orgOpen?: boolean;
@@ -205,7 +210,7 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
       </p>
       <div className="sidebar-tools" role="toolbar" aria-label="Workspace tools">
         {pauseControl ?? <span />}
-        <AccountMenu onSignOut={onSignOut} version={version} />
+        <AccountMenu onSignOut={onSignOut} version={version} me={me} switcher={switcher} />
       </div>
     </nav>
   );
@@ -227,8 +232,31 @@ function NavRow({ icon, label, testId, current, onClick, hint, ariaLabel, badge,
 }
 
 /** The account button at the bottom of the sidebar: the sidebar theme and Sign out, as named rows in a menu. */
-function AccountMenu({ onSignOut, version }: { onSignOut?: (() => void) | undefined; version?: AppVersion | undefined }) {
+function AccountMenu({ onSignOut, version, me, switcher }: { onSignOut?: (() => void) | undefined; version?: AppVersion | undefined; me?: AccountView["me"]; switcher?: SwitcherProps | undefined }) {
   const [open, setOpen] = useState(false);
+  const [held, setHeld] = useState<HeldSession[] | undefined>(undefined);
+  const [switchNote, setSwitchNote] = useState<string | undefined>(undefined);
+  const [switching, setSwitching] = useState(false);
+  useEffect(() => {
+    if (!open || !switcher) return;
+    let live = true;
+    setSwitchNote(undefined);
+    switcher.load().then((h) => { if (live) setHeld(h); }, () => { if (live) setHeld(undefined); });
+    return () => { live = false; };
+  }, [open, switcher]);
+  const switchTo = (slot: Slot) => {
+    if (!switcher || switching) return;
+    setSwitching(true); setSwitchNote(undefined);
+    switcher.onSwitch(slot).catch(() => {
+      setSwitchNote("That account's session has ended. Sign in to it again to use it.");
+      // Lead (D94): the ended account leaves the held list at once, even if a reread still names it.
+      setHeld((h) => h?.filter((x) => x.slot !== slot));
+      void switcher.load().then((h) => setHeld(h.filter((x) => x.slot !== slot)), () => undefined);
+    }).finally(() => setSwitching(false));
+  };
+  const others = (held ?? []).filter((h) => !h.current);
+  // Only the owner adds a second (member) account; the member slot is the only one Google can add to.
+  const canAdd = switcher && held !== undefined && me?.role === "owner" && !held.some((h) => h.slot === "member");
   const [current, setCurrent] = useState<ThemeId>(savedTheme);
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -246,6 +274,12 @@ function AccountMenu({ onSignOut, version }: { onSignOut?: (() => void) | undefi
         aria-controls="tools-more-list" aria-expanded={open} onClick={() => setOpen((o) => !o)}><Icon name="person" /><span>Account</span><Icon name="caret" /></button>
       {open ? (
         <div className="more-menu" id="tools-more-list" aria-label="Account" data-testid="tools-more-menu">
+          {me ? <div className="more-who" data-testid="signed-in-as">{signedInLine(me)}</div> : null}
+          {others.map((h) => (
+            <button key={h.slot} type="button" data-testid={`more-switch-${h.slot}`} disabled={switching} onClick={() => switchTo(h.slot)}><Icon name="person" />Switch to {heldLabel(h)}</button>
+          ))}
+          {canAdd ? <a className="more-link" data-testid="more-add-account" href={addAccountUrl("member", switcher.returnPath())}><Icon name="person" />Add another account</a> : null}
+          {switchNote ? <p className="more-note error" role="alert" data-testid="more-switch-note">{switchNote}</p> : null}
           <div className="more-heading" id="theme-heading">Sidebar colours</div>
           <div className="themes-grid" role="group" aria-labelledby="theme-heading" data-testid="more-theme">
             {THEMES.map((t) => (

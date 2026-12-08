@@ -37,7 +37,7 @@ describe("Settings: Automapal cloud", () => {
     const link = await screen.findByTestId("cloud-approve");
     expect(link).toHaveAttribute("href", APPROVE);
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
-    expect(await screen.findByTestId("cloud-connected")).toHaveTextContent("Connected as inst_1. You can sign in with Google from anywhere");
+    expect(await screen.findByTestId("cloud-connected")).toHaveTextContent("Connected. You can sign in with Google from anywhere");
   });
 
   it("says so when the approval lapses without a connection", async () => {
@@ -52,15 +52,13 @@ describe("Settings: Automapal cloud", () => {
     expect(screen.getByTestId("cloud-connect")).toBeEnabled();
   });
 
-  it("turns refusals into words, and offers two-step set-up when that's what's missing", async () => {
-    const need = vi.fn();
+  it("D94: a stray 2fa_required on Connect is not worded as a two-step prompt", async () => {
     const api = fake([{ offered: true, registered: false, signInReady: false }], async () => { throw new ApiError(403, "2fa_required"); });
-    render(<CloudSection api={api} onSignedOut={() => undefined} onNeedTwoFactor={need} pollMs={0} />);
+    render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={0} />);
     await typeName();
     fireEvent.click(await screen.findByTestId("cloud-connect"));
-    expect(await screen.findByTestId("cloud-error")).toHaveTextContent("Turn on two-step sign-in first");
-    fireEvent.click(screen.getByTestId("cloud-2fa"));
-    expect(need).toHaveBeenCalled();
+    expect((await screen.findByTestId("cloud-error")).textContent).not.toMatch(/two-step/i);
+    expect(screen.queryByTestId("cloud-2fa")).toBeNull();
   });
 
   it("Connect asks for the name first: off until it looks right, the early check in words, the address previewed, and the name sent along", async () => {
@@ -205,16 +203,14 @@ describe("Settings: Automapal cloud, Disconnect", () => {
     expect(note).toHaveTextContent("your address no longer reaches it");
     expect(note).toHaveTextContent("clock is more than 5 minutes off");
   });
-  it("without two-step sign-in it says so and offers to set it up; Connect while the cloud is still being told explains the wait", async () => {
+  it("D94: Unlink refused with a stray 2fa_required isn't a two-step prompt; Connect while the cloud is still being told explains the wait", async () => {
     const { ApiError } = await import("../src/api");
     const api = { ...fake([ACTIVE]), cloudDisconnect: vi.fn(async () => { throw new ApiError(403, "2fa_required"); }) };
-    const setUp = vi.fn();
-    const { unmount } = render(<CloudSection api={api} onSignedOut={() => undefined} onNeedTwoFactor={setUp} pollMs={0} />);
+    const { unmount } = render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={0} />);
     fireEvent.click(await screen.findByTestId("cloud-disconnect"));
     fireEvent.click(screen.getByTestId("cloud-disconnect-yes"));
-    expect(await screen.findByTestId("cloud-error")).toHaveTextContent("Turn on two-step sign-in first");
-    fireEvent.click(screen.getByTestId("cloud-2fa"));
-    expect(setUp).toHaveBeenCalled();
+    expect((await screen.findByTestId("cloud-error")).textContent).not.toMatch(/two-step/i);
+    expect(screen.queryByTestId("cloud-2fa")).toBeNull();
     unmount();
     const api2 = fake([{ ...OFF, disconnectPending: true, disconnectReason: "cloud_not_updated" }], async () => { throw new ApiError(409, "disconnect_pending"); });
     render(<CloudSection api={api2} onSignedOut={() => undefined} pollMs={0} />);
@@ -233,6 +229,96 @@ describe("Settings: Automapal cloud, Disconnect", () => {
     const st = await a.cloudStatus();
     expect(st.disconnectPending).toBe(true);
     expect(st).not.toHaveProperty("disconnectReason");
+  });
+});
+
+describe("D94 inline name check (as the name is typed)", () => {
+  const status: CloudStatus = { offered: true, registered: false, signInReady: false };
+  it("a name the cloud says isn't free can't be sent: Connect is off and the reason shows as an error, until the name changes", async () => {
+    const nameAvailability = vi.fn(async (n: string) => (n === "free1" ? { available: true as const } : { available: false as const, reason: "taken" as const }));
+    render(<CloudSection api={{ ...fake([status]), nameAvailability }} onSignedOut={() => undefined} pollMs={0} />);
+    await typeName("taken1");
+    await waitFor(() => expect(screen.getByTestId("cloud-connect-name-hint")).toHaveTextContent("That name is taken."));
+    expect(screen.getByTestId("cloud-connect-name-hint")).toHaveClass("error");
+    expect(screen.getByTestId("cloud-connect")).toBeDisabled();
+    await typeName("free1");
+    await waitFor(() => expect(screen.getByTestId("cloud-connect-name-hint")).toHaveTextContent("That name is free."));
+    expect(screen.getByTestId("cloud-connect-name-hint")).not.toHaveClass("error");
+    expect(screen.getByTestId("cloud-connect")).toBeEnabled();
+  });
+  it("a late 'not free' answer for an earlier name doesn't hold back the name now in the field", async () => {
+    let release: (v: unknown) => void = () => undefined;
+    const nameAvailability = vi.fn((n: string) => (n === "old1" ? new Promise((r) => { release = r; }) : new Promise(() => undefined)) as never);
+    render(<CloudSection api={{ ...fake([status]), nameAvailability }} onSignedOut={() => undefined} pollMs={0} />);
+    await typeName("old1");
+    await waitFor(() => expect(nameAvailability).toHaveBeenCalledWith("old1"));
+    await typeName("new1");
+    await act(async () => { release({ available: false, reason: "taken" }); });
+    expect(screen.getByTestId("cloud-connect")).toBeEnabled();
+    expect(screen.getByTestId("cloud-connect-name-hint")).not.toHaveTextContent("taken");
+  });
+  it("a 'taken' answer that already arrived doesn't keep Connect off once the name is edited and the new answer is slow", async () => {
+    const nameAvailability = vi.fn((n: string) => (n === "taken1" ? Promise.resolve({ available: false, reason: "taken" }) : new Promise(() => undefined)) as never);
+    render(<CloudSection api={{ ...fake([status]), nameAvailability }} onSignedOut={() => undefined} pollMs={0} />);
+    await typeName("taken1");
+    await waitFor(() => expect(screen.getByTestId("cloud-connect")).toBeDisabled());
+    await typeName("new1");
+    expect(screen.getByTestId("cloud-connect")).toBeEnabled();
+    expect(screen.getByTestId("cloud-connect-name-hint")).not.toHaveTextContent("taken");
+  });
+  it("when the check fails or gives no answer, Connect stays on and the server decides", async () => {
+    for (const fails of [async () => { throw new Error("rate_limited"); }, async () => undefined]) {
+      const nameAvailability = vi.fn(fails);
+      const { unmount } = render(<CloudSection api={{ ...fake([status]), nameAvailability }} onSignedOut={() => undefined} pollMs={0} />);
+      await typeName("ann1");
+      await waitFor(() => expect(nameAvailability).toHaveBeenCalledWith("ann1"));
+      await act(async () => { await Promise.resolve(); });
+      expect(screen.getByTestId("cloud-connect")).toBeEnabled();
+      unmount();
+    }
+  });
+  it("the name claim after connecting is held back the same way", async () => {
+    const nameAvailability = vi.fn(async () => ({ available: false as const, reason: "held" as const }));
+    render(<CloudSection api={{ ...fake([{ offered: true, registered: true, signInReady: true, nameState: "none" } as CloudStatus]), nameAvailability }} onSignedOut={() => undefined} pollMs={0} />);
+    await typeName("held1", "cloud-name");
+    await waitFor(() => expect(screen.getByTestId("cloud-name-hint")).toHaveTextContent("held for its owner"));
+    expect(screen.getByTestId("cloud-name-claim")).toBeDisabled();
+  });
+  it("shows each reason in words, and 'free' when it is free, after the typing pause", async () => {
+    const answers: Record<string, unknown> = { taken1: { available: false, reason: "taken" }, held1: { available: false, reason: "held" }, resv1: { available: false, reason: "reserved" }, bad1: { available: false, reason: "invalid" }, free1: { available: true } };
+    const nameAvailability = vi.fn(async (n: string) => answers[n] as never);
+    render(<CloudSection api={{ ...fake([status]), nameAvailability }} onSignedOut={() => undefined} pollMs={0} />);
+    const hint = () => screen.getByTestId("cloud-connect-name-hint");
+    for (const [n, text] of [["taken1", "That name is taken."], ["held1", "That name was released recently and is held for its owner."], ["resv1", "That name is reserved."], ["bad1", "Use lowercase letters, digits and hyphens."], ["free1", "That name is free."]] as const) {
+      await typeName(n);
+      await waitFor(() => expect(hint()).toHaveTextContent(text));
+    }
+  });
+  it("asks once per pause, not on every key, and never for a name that fails the early check", async () => {
+    vi.useFakeTimers();
+    try {
+      const nameAvailability = vi.fn(async () => ({ available: true as const }));
+      render(<CloudSection api={{ ...fake([status]), nameAvailability }} onSignedOut={() => undefined} pollMs={0} />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+      for (const n of ["a", "an", "ann", "anna"]) { fireEvent.change(screen.getByTestId("cloud-connect-name"), { target: { value: n } }); await act(async () => { await vi.advanceTimersByTimeAsync(100); }); }
+      await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+      expect(nameAvailability).toHaveBeenCalledTimes(1);
+      expect(nameAvailability).toHaveBeenCalledWith("anna");
+      fireEvent.change(screen.getByTestId("cloud-connect-name"), { target: { value: "a b" } });
+      await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+      expect(nameAvailability).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+  it("a late answer for an older name is not shown for the new one", async () => {
+    let release: (v: unknown) => void = () => undefined;
+    const nameAvailability = vi.fn((n: string) => (n === "old1" ? new Promise((r) => { release = r; }) : Promise.resolve({ available: true })) as never);
+    render(<CloudSection api={{ ...fake([status]), nameAvailability }} onSignedOut={() => undefined} pollMs={0} />);
+    await typeName("old1");
+    await waitFor(() => expect(nameAvailability).toHaveBeenCalledWith("old1"));
+    await typeName("new1");
+    await waitFor(() => expect(screen.getByTestId("cloud-connect-name-hint")).toHaveTextContent("That name is free."));
+    await act(async () => { release({ available: false, reason: "taken" }); });
+    expect(screen.getByTestId("cloud-connect-name-hint")).not.toHaveTextContent("taken");
   });
 });
 

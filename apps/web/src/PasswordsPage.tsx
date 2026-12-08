@@ -46,14 +46,13 @@ function hostOf(url: string): string {
 
 type Mode = { kind: "list" } | { kind: "add" } | { kind: "addCode" } | { kind: "edit"; id: string; site?: boolean } | { kind: "share"; id: string } | { kind: "remove"; id: string };
 
-export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, onNeedTwoFactor }: {
-  api: Api; agents: readonly VaultAgent[]; agentsUse: boolean; onSignedOut: () => void; onBack?: (() => void) | undefined; onNeedTwoFactor?: (() => void) | undefined;
+export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack }: {
+  api: Api; agents: readonly VaultAgent[]; agentsUse: boolean; onSignedOut: () => void; onBack?: (() => void) | undefined;
 }) {
   const [entries, setEntries] = useState<readonly VaultEntryView[] | undefined>(undefined);
   const [loadError, setLoadError] = useState<string | undefined>(undefined);
   const [mode, setMode] = useState<Mode>({ kind: "list" });
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
-  const [needs2fa, setNeeds2fa] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -66,11 +65,10 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, onN
 
   /** Runs one write; returns true when it went through. Refusals land in the page note, where the owner is looking. */
   async function write(run: () => Promise<string>, service?: string): Promise<boolean> {
-    setBusy(true); setNote(undefined); setNeeds2fa(false);
+    setBusy(true); setNote(undefined);
     try { const ok = await run(); setNote({ ok: true, text: ok }); setMode({ kind: "list" }); return true; }
     catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return false; }
-      if (e instanceof ApiError && e.code === "2fa_required") { setNeeds2fa(true); return false; }
       setNote({ ok: false, text: vaultErrorText(e, service) });
       if (e instanceof ApiError && e.code === "not_found") { setMode({ kind: "list" }); void load(); }
       return false;
@@ -78,7 +76,7 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, onN
   }
 
   const nameOf = (id: string) => agents.find((a) => a.id === id)?.name;
-  const open = (m: Mode) => { setNote(undefined); setNeeds2fa(false); setMode(m); };
+  const open = (m: Mode) => { setNote(undefined); setMode(m); };
   const list = entries ?? [];
 
   return (
@@ -86,13 +84,6 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, onN
       <h1>{onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back">‹</button> : null}Passwords</h1>
       <p className="admin-sub page-lead">Logins your agents may use for you. You choose which agents can use each one. Nobody can read a password back here once it is saved, not even you.</p>
       {!agentsUse ? <p className="admin-note vault-off" role="status" data-testid="vault-off">Agents can't use passwords yet. They will once the vault is switched on. You can still add them and choose who gets each one.</p> : null}
-      {needs2fa ? (
-        <p className="error" role="alert" data-testid="vault-2fa">
-          {onNeedTwoFactor
-            ? <>Changing passwords needs two-step sign-in. <button type="button" className="link" data-testid="vault-2fa-setup" onClick={onNeedTwoFactor}>Turn it on</button>, then come back here.</>
-            : <>Changing passwords needs two-step sign-in for this session. Sign out, then sign in again with your code.</>}
-        </p>
-      ) : null}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="vault-note">{note.text}</p> : null}
       {loadError ? <p className="error" role="alert" data-testid="vault-load-error">{loadError} <button type="button" className="link" onClick={() => void load()}>Try again</button></p> : null}
 

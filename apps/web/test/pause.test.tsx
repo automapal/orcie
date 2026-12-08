@@ -23,17 +23,15 @@ describe("Pause all (U8)", () => {
     expect(await screen.findByTestId("pause-error")).toHaveTextContent("Could not pause. Try again, or stop agents one by one.");
     
   });
-  it("banner: hidden when not paused, Resume when paused, 2FA refusal worded", async () => {
+  it("banner: hidden when not paused, Resume when paused, a refusal worded without a two-step prompt (D94)", async () => {
     const { rerender } = render(<PauseBanner state={{ paused: false }} onResume={async () => undefined} />);
     expect(screen.queryByTestId("pause-banner")).toBeNull();
     const onResume = vi.fn(async () => { throw new ApiError(403, "2fa_required"); });
     rerender(<PauseBanner state={{ paused: true, since: "2026-12-04T10:00:00Z" }} onResume={onResume} />);
     expect(screen.getByTestId("pause-banner")).toHaveTextContent("All agents are paused since");
     fireEvent.click(screen.getByTestId("resume-all"));
-    expect(await screen.findByTestId("pause-error")).toHaveTextContent("two-factor code first, then resume again");
-  });
-  it("words a 2FA refusal for the action that was refused", () => {
-    expect(pauseErrorText(new ApiError(403, "2fa_required"), "pause")).toContain("then pause again");
+    expect(await screen.findByTestId("pause-error")).toHaveTextContent("You are not allowed to do that.");
+    expect(pauseErrorText(new ApiError(403, "2fa_required"), "pause")).not.toMatch(/two-factor/);
   });
   it("words 501 and permissions", () => {
     expect(pauseErrorText(new ApiError(501, "not_implemented"), "pause")).toBe("This server can't do that yet.");

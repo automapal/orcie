@@ -24,7 +24,6 @@ export function pairingErrorText(e: unknown): string {
       case "too_many": return "Too many attempts. Wait a minute and try again.";
       case "fingerprint_mismatch": return "The fingerprint no longer matches. Cut this pairing and start again.";
       case "no_listener": return "This Orcie can't take pairings yet. Connect it to the Automapal cloud in Settings, or set ORCIE_PEER_HOST and ORCIE_PEER_PORT and restart it.";
-      case "2fa_required": return "Pairing needs two-step sign-in. Turn it on in Settings, then try again.";
       case "not_found": return "That pairing or code no longer exists.";
       default: break;
     }

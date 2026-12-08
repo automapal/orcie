@@ -24,7 +24,6 @@ export function providerSignInErrorText(e: unknown, name: string): string {
   if (e instanceof ApiError) {
     if (e.code === "token_invalid") return NOT_A_TOKEN;
     if (e.code === "bad_request") return "That token is too long. Copy it again, then paste.";
-    if (e.code === "2fa_required") return `Signing in to ${name} needs two-step sign-in. Turn it on in Settings, then try again.`;
     if (e.code === "device_code_unavailable") return "OpenAI has switched off sign-in by code. On the computer running Orcie, run orcie provider signin openai --browser.";
     if (e.code === "provider_unreachable") return `Couldn't reach ${name}. Try again.`;
     if (e.code === "sign_in_not_here") return `${name} signs in on the computer running Orcie, with orcie setup.`;
@@ -152,12 +151,9 @@ function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut }: { api: Api; p
   );
 }
 
-/**
- * Claude's pasted-token sign-in (D59 step 1). `onNeedTwoFactor` opens two-step set-up and brings the owner back here; given
- * only while two-step sign-in isn't on, since the server refuses a provider's sign-in without it.
- */
-export function ClaudeTokenSignIn({ api, onSignedIn, onSignedOut, onNeedTwoFactor, startOpen = false, onOpened }: {
-  api: Api; onSignedIn: () => void; onSignedOut: () => void; onNeedTwoFactor?: (() => void) | undefined;
+/** Claude's pasted-token sign-in (D59 step 1). D94: no second-factor step after sign-in. */
+export function ClaudeTokenSignIn({ api, onSignedIn, onSignedOut, startOpen = false, onOpened }: {
+  api: Api; onSignedIn: () => void; onSignedOut: () => void;
   /** Open the card at once (the banner's or the Home step's Sign in); `onOpened` lets the caller drop that wish. */
   startOpen?: boolean; onOpened?: (() => void) | undefined;
 }) {
@@ -167,38 +163,27 @@ export function ClaudeTokenSignIn({ api, onSignedIn, onSignedOut, onNeedTwoFacto
   const [filled, setFilled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
-  const [needs2fa, setNeeds2fa] = useState(false);
   const wipe = useCallback(() => { clearSecret(field); setFilled(false); }, []);
   const close = useCallback(() => { wipe(); setOpen(false); setError(undefined); }, [wipe]);
 
   async function send() {
     const pasted = field.current?.value ?? "";
     wipe(); // cleared on send, whatever the answer
-    setError(undefined); setNeeds2fa(false);
+    setError(undefined);
     if (!isClaudeToken(normalizeClaudeToken(pasted))) { setError(NOT_A_TOKEN); return; }
     setBusy(true);
     try { await api.saveClaudeToken(pasted); setOpen(false); onSignedIn(); }
     catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return; }
-      if (e instanceof ApiError && e.code === "2fa_required") { setNeeds2fa(true); return; }
       setError(providerSignInErrorText(e, "Claude"));
     } finally { setBusy(false); }
   }
 
-  const twoFactorNote = needs2fa ? (
-    <p className="error" role="alert" data-testid="claude-signin-2fa">
-      {onNeedTwoFactor
-        ? <>Signing in to Claude needs two-step sign-in. <button type="button" className="link" data-testid="claude-signin-2fa-setup" onClick={onNeedTwoFactor}>Turn it on</button>, then paste the token again.</>
-        : <>Signing in to Claude needs two-step sign-in for this session. Sign out, sign in again with your code, then paste the token again.</>}
-    </p>
-  ) : null;
-
   if (!open) {
     return (
       <div className="provider-signin claude-signin">
-        <div className="row"><button type="button" className="primary" data-testid="claude-signin-open" onClick={() => { setOpen(true); setError(undefined); setNeeds2fa(false); }}>Sign in to Claude</button></div>
-        {twoFactorNote}
-        <p className="admin-sub" data-testid="provider-hint-claude">Or, on the computer running Orcie, run <code>orcie provider signin claude</code> (works without two-step sign-in).</p>
+        <div className="row"><button type="button" className="primary" data-testid="claude-signin-open" onClick={() => { setOpen(true); setError(undefined); }}>Sign in to Claude</button></div>
+        <p className="admin-sub" data-testid="provider-hint-claude">Or, on the computer running Orcie, run <code>orcie provider signin claude</code>.</p>
       </div>
     );
   }
@@ -214,13 +199,12 @@ export function ClaudeTokenSignIn({ api, onSignedIn, onSignedOut, onNeedTwoFacto
         <button type="button" data-testid="claude-token-cancel" disabled={busy} onClick={close}>Cancel</button>
       </div>
       {error ? <p className="error" role="alert" data-testid="claude-signin-error">{error}</p> : null}
-      {twoFactorNote}
       <p className="admin-sub">Orcie keeps the token on the computer running Orcie; agents and this page never see it again. The token uses your Claude plan.</p>
     </div>
   );
 }
 
-export function ProvidersSection({ api, onSignedOut, onNeedTwoFactor, onChanged, claudeOpen = false, onClaudeOpened }: { api: Api; onSignedOut: () => void; onNeedTwoFactor?: (() => void) | undefined; onChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined }) {
+export function ProvidersSection({ api, onSignedOut, onChanged, claudeOpen = false, onClaudeOpened }: { api: Api; onSignedOut: () => void; onChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined }) {
   const [providers, setProviders] = useState<readonly ProviderInfo[] | undefined>(undefined);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
   const [busy, setBusy] = useState(false);
@@ -269,7 +253,7 @@ export function ProvidersSection({ api, onSignedOut, onNeedTwoFactor, onChanged,
                   </div>
                 </div>
               ) : null}
-              {p.id === "claude" && !p.signedIn ? <ClaudeTokenSignIn api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} onNeedTwoFactor={onNeedTwoFactor} startOpen={claudeOpen} onOpened={onClaudeOpened} /> : null}
+              {p.id === "claude" && !p.signedIn ? <ClaudeTokenSignIn api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} startOpen={claudeOpen} onOpened={onClaudeOpened} /> : null}
               {CHATGPT_PROVIDERS.has(p.id) && !p.signedIn ? <ChatGPTSignIn api={api} provider={p} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} /> : null}
             </li>
           ))}
