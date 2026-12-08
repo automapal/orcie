@@ -9,6 +9,9 @@
 #   [release-lock] a path the release job holds while its local CI runs (a file holding its pid, or a symlink to it);
 #                  ORCIE_RELEASE_LOCK sets it. Missing or stale: no release run is going.
 # On success it holds the run lock and sets E2E_LOCK; the caller removes it on exit (e2e_release).
+# Where release-brew.sh writes its pid while a release runs (the folder it already uses for kept logs). $HOME is expanded at run
+# time, so no path of anyone's is in the repo. ORCIE_RELEASE_LOCK overrides it; an empty value turns the release check off.
+e2e_release_lock_default() { printf '%s' "${ORCIE_RELEASE_LOCK-${XDG_CACHE_HOME:-${HOME:-/nonexistent}/.cache}/orcie-release/release.pid}"; }
 e2e_pid_of() { # prints the pid held by a lock path (symlink target or file content), or nothing
   if [ -L "$1" ]; then readlink "$1" 2>/dev/null || true; elif [ -f "$1" ]; then head -n 1 "$1" 2>/dev/null || true; fi
 }
