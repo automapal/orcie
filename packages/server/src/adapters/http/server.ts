@@ -946,17 +946,21 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const lastBrowser = new Map<string, string>();
   /** Who holds each browser, as last read from its sidecar; the live view lets input through only for "owner". */
   const browserHolder = new Map<string, BrowserHolder>();
-  /**
-   * Controlling or watching a browser (take, release, type, restart, screenshot, live) needs 2FA set up and passed, whether or not
-   * the gate requires it yet (QA on ca26f1b): the browser is signed in to the owner's sites. The one check for routes and upgrade.
-   */
+  /** D94: the owner-only part of GET /api/session: the owner's Google email and the cloud connection. */
+  const accountOf = (): { owner?: { email: string }; cloud: { name: string | null; email: string | null } } => {
+    const o = people.get(OWNER_ID);
+    const active = cloud?.instanceId() ? cloudStore.nameState().active : undefined;
+    return {
+      ...(o?.email ? { owner: { email: o.email } } : {}),
+      cloud: { name: active ? `${active}.${NAME_DOMAIN}` : null, email: cloud?.instanceId() ? cloudStore.accountEmail() ?? null : null },
+    };
+  };
   /** Records the holder; when control leaves the owner, every open view lets go of the keys and buttons it let through. */
   const setHolder = (agentId: string, holder: BrowserHolder) => {
     const was = browserHolder.get(agentId);
     browserHolder.set(agentId, holder);
     if (was === "owner" && holder !== "owner") for (const v of liveViews.values()) if (v.agentId === agentId) v.releaseKeys();
   };
-  const browserTwoFactorOk = (s: { passed?: boolean } | undefined) => !!s && s.passed === true && twofa.enrolled();
   // D75/D79: the VM. Which engine Docker uses is asked at most every 30 s (it shows in every GET /api/session).
   let vmRuntimeAt = 0, vmRuntimeLast: VmRuntime = process.platform === "linux" ? "linux" : "docker-desktop";
   const vmRuntime = async (): Promise<VmRuntime> => {
@@ -984,8 +988,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     return [...[...stacks].map(([name, count]): VmAlsoStops => ({ kind: "orcie-stack", name, count })), ...others];
   };
   const hostDiskFreeGiB = () => { try { const f = statfsSync(opts.dataDir); return Math.floor((f.bavail * f.bsize) / 1024 ** 3); } catch { return 0; } };
-  const BROWSER_2FA = { error: "turn on two-step sign-in to control the browser", code: "2fa_required" } as const;
-  const VAULT_2FA = { error: "turn on two-step sign-in to add or share passwords", code: "2fa_required" } as const;
   const noteBrowserState = (agentId: string, st: BrowserState & { running: boolean }) => {
     const { running, ...state } = st;
     if ((browserRunning.get(agentId) ?? false) !== running) { browserRunning.set(agentId, running); publishBrowserStatus(agentId); }
@@ -1773,8 +1775,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         // email becomes approved with exactly those grants (consume is wired into the Google callback separately).
         case "GET /api/invites": return send(res, 200, { invites: invites.list(clock.now()).map(({ grants: _g, ...i }) => i) });
         case "POST /api/invites": {
-          // An invite approves a stranger in advance, so it needs the owner's two-step like the vault and VM routes.
-          if (!browserTwoFactorOk(session)) { req.resume(); return send(res, 403, { error: "turn on two-step sign-in in Settings before inviting someone", code: "2fa_required" }); }
           const body = await readJson(req);
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !["email", "role", "canSend", "rooms", "agents"].includes(k))) return send(res, 400, { error: "bad_request", code: "bad_grants" });
@@ -1874,7 +1874,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case "DELETE /api/cloud": {
           req.resume();
           // Disconnect (C1). Steps 1 to 3 cut off outside access here and now; step 4 tells the cloud and never undoes them.
-          if (!browserTwoFactorOk(session)) return send(res, 403, { error: "turn on two-step sign-in in Settings first", code: "2fa_required" });
           if (staticPublic) return send(res, 409, { error: "this Orcie has a fixed public address", code: "public_fixed" });
           const id = cloud?.instanceId();
           if (!id && !cloudStore.pendingDelete()) return send(res, 409, { error: "this Orcie is not connected to the cloud", code: "not_registered" });
@@ -1882,7 +1881,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             c1Reset();                                     // 1. the tunnel closes, and nothing reconnects it
             cloudStore.setPendingDelete(id);               // kept first, so a crash after step 2 still tells the cloud
             cloudStore.setRegistration(undefined);         // 2. no instance id: every cloud sign-in token is refused, issued ones too
-            cloudStore.setNameState({});
+            cloudStore.setNameState({}); cloudStore.setAccountEmail(undefined);
             cloudPending = undefined;
             publicHost = undefined;                        // the public listener answers nobody, and no public session matches
             const ended = sessions.deletePublic();         // 3. public sign-ins end, local ones stay
@@ -1894,9 +1893,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           return send(res, 200, { disconnected: true, cloud: result, ...(result === "pending" && c1DelReason ? { reason: c1DelReason } : {}) });
         }
         case "POST /api/cloud/name": {
-          // C1: claim (or change) this instance's name. The owner, past two-step sign-in, as for registering.
           const body = await readJson(req);
-          if (!browserTwoFactorOk(session)) return send(res, 403, { error: "turn on two-step sign-in in Settings first", code: "2fa_required" });
           const b = body.ok ? body.value as Record<string, unknown> : undefined;
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "name" || typeof b["name"] !== "string") return send(res, 400, { error: "bad request", code: "bad_request" });
           const name = b["name"];
@@ -1917,8 +1914,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           // The name typed on the Connect screen comes along and is claimed as soon as the owner has approved (it used to be dropped,
           // so Settings asked for it a second time). Optional: no body, or {}, registers without a name, as before.
           const body = req.headers["content-type"] === undefined && (req.headers["content-length"] ?? "0") === "0" && !req.headers["transfer-encoding"] ? (req.resume(), { ok: true as const, value: {} as unknown }) : await readJson(req);
-          // Binds this instance to a cloud account: the owner, with two-step sign-in set up and passed (as provider sign-in).
-          if (!browserTwoFactorOk(session)) return send(res, 403, { error: "turn on two-step sign-in in Settings before connecting to the cloud", code: "2fa_required" });
           if (!cloud) return send(res, 409, { error: "this Orcie can't connect to the Automapal cloud yet", code: "cloud_unavailable" });
           if (cloud.instanceId()) return send(res, 409, { error: "already connected to the cloud", code: "already_registered" });
           // A disconnect the cloud hasn't confirmed yet: a late retry could delete the new registration, so finish it first.
@@ -1989,19 +1984,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (ceiling.memGiB > r.size.memGiB) warnings.push("overcommit");
           const body: VmStatus = {
             runtime, state: vmState.state, ...(vmState.reason ? { reason: vmState.reason } : {}), warnings, diskFreeGiB,
-            // The sizes and the Mac's hardware only after two-step sign-in; the warnings and free disk go to any owner session.
-            ...(browserTwoFactorOk(session) ? { detail: {
+            // D94: every owner session has passed sign-in (and the owner's code where it applies), so it gets the details too.
+            detail: {
               host: vmHost(),
               vm: { ...r.size, memUsedGiB: r.memUsedGiB ?? 0, diskUsedGiB: r.diskUsedGiB ?? 0 },
               defaults: recommendedVmSize(vmHost()), recommendedMax: maxVmSize(vmHost()),
               agentsCeiling: ceiling, alsoStops: await vmAlsoStops(),
-            } } : {}),
+            },
           };
           return send(res, 200, body);
         }
         case "PUT /api/system/vm": {
-          // Restarts the VM every agent runs in: the owner with two-step sign-in set up and passed (CSRF is checked above).
-          if (!browserTwoFactorOk(session)) { req.resume(); return send(res, 403, { error: "turn on two-step sign-in in Settings before resizing the VM", code: "2fa_required" }); }
+          // Restarts the VM every agent runs in: owner only (the route table); CSRF is checked above.
           // One resize at a time: the slot is taken here, before any await, and given back on every refusal below.
           if (vmClaimed || vmState.state === "restarting") { req.resume(); return send(res, 409, { error: "a resize is already running", code: "busy" }); }
           vmClaimed = true;
@@ -2054,6 +2048,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             features: { requests: true, files: true, browser: browserAvailable && !!opts.containers, vault: VAULT_ENABLED, vm: isOwner && await vmRuntime() === "colima" }, // the same pair the browser routes check
             // The page asks for a lighter live browser stream here (bundle ruling, 2026-12-06).
             publicAddress: isPub(req),
+            // D94: who is signed in, for everyone; who owns this Orcie and how it is connected, for the owner only. A member's or
+            // viewer's body carries no address but their own (the keys are left out, never sent empty).
+            ...(me.email ? { me: { email: me.email, role: me.role } } : {}),
+            ...(isOwner ? accountOf() : {}),
           };
           return send(res, 200, body);
         }
@@ -2224,7 +2222,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           return send(res, 200, { providers: list });
         }
         // D49 (request #7): OpenAI signs in only with a ChatGPT account, by device code, from any browser. Start, poll and cancel
-        // need 2FA set up and passed; a flow belongs to the session that started it (404 for any other). The user code is in the
+        // is open to any owner session (D94: no gate after sign-in); a flow belongs to the session that started it (404 for any other). The user code is in the
         // start response only; polls return the status only; the tokens never leave the server.
         case "POST /api/providers/:id/signin":
         case "DELETE /api/providers/:id/signin":
@@ -2234,8 +2232,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!providers.ids().includes(pid)) return send(res, 404, { error: "provider_unknown", code: "provider_unknown" });
           const signIns = deviceSignIns.get(pid);
           if (!signIns) return send(res, 400, { error: "this provider signs in with orcie setup on the server's machine", code: "sign_in_not_here" });
-          // Whose account receives every agent's conversation: the same check as pairing and browser control (2FA set up and passed).
-          if (!browserTwoFactorOk(session)) return send(res, 403, { error: "turn on two-step sign-in in Settings before changing a provider's sign-in", code: "2fa_required" });
           const sk = hash(cookieToken(req) ?? "");
           if (req.method === "POST") {
             const r = await signIns.start(sk);
@@ -2258,9 +2254,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const keys = opts.providerKeys?.[pid];
           if (!keys) return send(res, 400, { error: "this provider signs in with orcie setup on the server's machine", code: "sign_in_not_here" });
           if (req.method === "PUT" && !keys.paste) return send(res, 400, { error: "OpenAI signs in with a ChatGPT account, not an API key", code: "sign_in_with_chatgpt" });
-          // The key decides whose account receives every agent's conversation: the same check as pairing and browser control,
-          // 2FA set up and passed (QA, lead a3e33cf). Nothing is stored or removed without it; `orcie setup` on the machine stays open.
-          if (!browserTwoFactorOk(session)) { if (req.method === "PUT") req.resume(); return send(res, 403, { error: "turn on two-step sign-in in Settings before changing a provider's key", code: "2fa_required" }); }
           if (req.method === "PUT") {
             // D59 step 1: a token the owner pasted (Claude, from `claude setup-token`). Exactly {token}; the raw body is capped
             // before anything is parsed or cleaned; the token is never returned, logged or audited, and is used on the next turn.
@@ -2796,7 +2789,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const a = store.agent(id ?? "");
           if (!a || a.providerId === EXTERNAL_PROVIDER) return notFound(res);
           if (!browserAvailable || !a.browser || !opts.containers) return send(res, 409, { error: "this agent has no browser on", code: "browser_off" });
-          if (key !== "GET /api/agents/:id/browser" && !browserTwoFactorOk(session)) return send(res, 403, BROWSER_2FA);
           const ctl = (cmd: Record<string, unknown>, ms?: number) => opts.containers!.browserControl(a.id, cmd, ms).catch(() => undefined);
           const busy = () => send(res, 503, { error: "the agent's browser isn't answering", code: "browser_busy" });
           // No answer from the sidecar: browser_busy while its container is running (slow, mid-turn; left alone), else
@@ -3028,7 +3020,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case "DELETE /api/conversations/:id/mirror/agents/:agentId":
         case "POST /api/conversations/:id/mirror/leave": {
           if (session!.person.role !== "owner") { req.resume(); return notFound(res); } // also owner-only in the route table
-          if (!browserTwoFactorOk(session)) { req.resume(); return send(res, 403, { error: "turn on two-step sign-in in Settings before sharing rooms with another Orcie", code: "2fa_required" }); }
           const peerId = hit.params["peerId"], agentId = hit.params["agentId"];
           if ((peerId !== undefined && !isValidId(peerId)) || (agentId !== undefined && !isValidId(agentId))) { req.resume(); return notFound(res); }
           let r: { ok: true } | { ok: false; status: number; code: string };
@@ -3070,9 +3061,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case "GET /api/vault": case "POST /api/vault": case "PATCH /api/vault/:id": case "DELETE /api/vault/:id": case "PUT /api/vault/:id/grants": {
           // Owner only (the route table); no route ever returns a secret or its length. Refusals are {error: code}.
           if (!vault) { req.resume(); return send(res, 503, { error: "vault_unavailable", message: vaultDown ?? "the vault is closed" }); }
-          // D56: adding, changing, removing or sharing a password needs the owner's two-step sign-in (enrolled and passed this
-          // session), the same rule as browser control. Reading the list stays open: it never holds a secret.
-          if (key !== "GET /api/vault" && !browserTwoFactorOk(session)) { req.resume(); return send(res, 403, VAULT_2FA); }
           const v = vault;
           const vid = hit.params["id"] ?? "";
           if (key !== "GET /api/vault" && key !== "POST /api/vault" && !/^v_[A-Za-z0-9_-]{8,32}$/.test(vid)) { req.resume(); return send(res, 404, { error: "not_found" }); }
@@ -3249,7 +3237,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const a = store.agent(m[1]!);
       if (!a || a.providerId === EXTERNAL_PROVIDER) return refuseUpgrade(sock, 404);
       if (!browserAvailable || !a.browser || !opts.containers) return refuseUpgrade(sock, 409);
-      if (!browserTwoFactorOk(session)) return refuseUpgrade(sock, 403);
       const st = browserStateOf(await opts.containers.browserControl(a.id, { cmd: "state" }, 5000).catch(() => undefined));
       if (st) noteBrowserState(a.id, st);
       const pipe = await opts.containers.browserLive(a.id).catch(() => undefined);

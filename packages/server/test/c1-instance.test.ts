@@ -228,7 +228,7 @@ describe("C1 on the instance", () => {
     const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0]!;
     const csrf = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
     const r = await fetch(`${srv!.url}/api/cloud/name`, { method: "POST", headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, body: JSON.stringify({ name: "ann" }) });
-    expect([r.status, ((await r.json()) as { code: string }).code]).toEqual([403, "2fa_required"]);
+    expect(r.status).toBe(409); // not joined yet; D94: never 2fa_required
   });
 });
 
@@ -277,13 +277,14 @@ describe("Disconnect (DELETE /api/cloud)", () => {
     expect(r.headers.getSetCookie().some((c) => c.startsWith("sid="))).toBe(false);
   });
 
-  it("refuses without two-step sign-in, without the CSRF token, and when not connected", async () => {
+  it("refuses without the CSRF token and when not connected; asks for no second factor (D94)", async () => {
     await boot();
     const l = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token()}` }, body: JSON.stringify({ as: "owner" }) });
     const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0]!;
     const csrf = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
+    // D94: no second-factor gate after sign-in; an owner with no code set up reaches the route (here: not connected yet).
     const noTwo = await fetch(`${srv!.url}/api/cloud`, { method: "DELETE", headers: { cookie, "x-csrf-token": csrf } });
-    expect([noTwo.status, ((await noTwo.json()) as { code: string }).code]).toEqual([403, "2fa_required"]);
+    expect([noTwo.status, ((await noTwo.json()) as { code: string }).code]).toEqual([409, "not_registered"]);
     const o = await owner();
     expect((await disconnect(o, { csrf: false })).status).toBe(403);
     expect((await disconnect(o, { cookie: "" })).status).toBe(401);

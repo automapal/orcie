@@ -117,14 +117,12 @@ describe("Claude pasted-token sign-in (D59 step 1)", () => {
     expect(stored(credentials)).toBe(before);
   });
 
-  it("first run: an owner who never set up two-step sign-in gets 403 with code 2fa_required, so the page can send them to set it up", async () => {
-    const { credentials, call } = await boot(true, false);
-    const before = stored(credentials);
-    for (const m of ["PUT", "DELETE"]) {
-      const r = await call(m, "/api/providers/claude", m === "PUT" ? { token: CANARY } : undefined);
-      expect([r.status, ((await r.json()) as { code: string }).code]).toEqual([403, "2fa_required"]);
-    }
-    expect(stored(credentials)).toBe(before);
+  it("D94: first run, an owner who never set up two-step sign-in pastes the token and removes it with no second-factor gate", async () => {
+    const { credentials, call } = await boot(false, false);
+    expect((await call("PUT", "/api/providers/claude", { token: CANARY })).status).toBe(204);
+    expect(stored(credentials)).toBe(CANARY);
+    expect((await call("DELETE", "/api/providers/claude")).status).toBeLessThan(300);
+    expect(stored(credentials)).toBeUndefined();
   });
 
   it("sign-out removes the token and HR shows provider_signed_out at once; a failing provider check never fails a sign-in that worked", async () => {
