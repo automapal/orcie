@@ -4,9 +4,9 @@ import { createTestCloud } from "../src/adapters/test-cloud.js";
 import { createNameStatement } from "../src/adapters/name-statement.js";
 
 const T = 1_800_000_000;
-function setup(over: { tamperName?: string; list?: "none" | "stale"; status?: number } = {}) {
+function setup(over: { keyBytes?: number; tamperName?: string; list?: "none" | "stale"; status?: number } = {}) {
   const tc = createTestCloud(() => T);
-  const key = randomBytes(32).toString("base64url");
+  const key = randomBytes(over.keyBytes ?? 32).toString("base64url");
   const list = tc.keyList({ version: 1 });
   let held: { token: string } | undefined = over.list === "none" ? undefined : over.list === "stale" ? { token: tc.keyList({ version: 1, keys: [{ kid: "old", x: key, exp: T + 1000 }] }).token } : { token: list.token };
   let refreshed = 0, fetched: string[] = [];
@@ -26,6 +26,7 @@ describe("D98 name statement check", () => {
     expect(r?.name).toBe("beta"); expect(r?.instanceId).toBe("inst-b"); expect(Buffer.from(r!.publicKey).toString("base64url")).toBe(s.key);
     expect(s.fetched()).toEqual(["http://127.0.0.1:9/api/v1/names/beta/statement"]);
   });
+  it.each([31, 33])("a %i-byte key in the statement is refused", async (n) => { expect(await setup({ keyBytes: n }).get("beta")).toBeUndefined(); });
   it("a statement for another name is refused", async () => { expect(await setup({ tamperName: "mallory" }).get("beta")).toBeUndefined(); });
   it("an unknown name (404) is undefined", async () => { expect(await setup({ status: 404 }).get("beta")).toBeUndefined(); });
   it("no key list held: refreshes once and then accepts", async () => { const s = setup({ list: "none" }); expect((await s.get("beta"))?.name).toBe("beta"); expect(s.refreshed()).toBe(1); });
