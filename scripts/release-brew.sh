@@ -61,6 +61,12 @@ else
   # Its e2e server stays off the ports a running Orcie uses here (8088 and its listeners), as a busy port fails the run.
   ( cd "$work/check" && ORCIE_CI_E2E=1 ORCIE_PORT=18188 ORCIE_EXTERNAL_PORT=17891 ORCIE_PEER_PORT=17893 tools/local-ci.sh ) > "$work/local-ci.log" 2>&1 || true
 fi
+# D60/D69 (lead): the live browser check on this host's engine (CI's engine can't load the orcie-browser profile), for the
+# release commit. A red line refuses the release. It needs the commit's packages installed and built: a fresh local-ci run
+# did both; after a ledger pass this worktree has neither.
+live_rc=0
+( cd "$work/check" && { [ -d node_modules ] || npm ci --silent >/dev/null 2>&1; } && { [ -f packages/contract/dist/src/index.js ] || npm run build >/dev/null 2>&1; } \
+  && bash tools/browser-live-host.sh ) > "$work/live-host.log" 2>&1 || live_rc=$?   # set -e: a red run must reach the refusal
 git worktree remove --force "$work/check"
 wait "$docker_pid" || true
 # The first check only decides whether to go on: 0, or 3 for a flagged line that still needs the docker line below.
@@ -74,7 +80,13 @@ fi
 if ! tools/check-pass-lines.sh "$sha" "$work/local-ci.log" "$work/docker-ci.log" >/dev/null; then
   echo "$short: the Docker and Codex jobs did not pass; not releasing. Last lines:"; tail -15 "$work/docker-ci.log" | sed 's/^/  /'; exit 1
 fi
+if [ "$live_rc" != 0 ] || ! grep -q "^browser-live (host) passed $sha" "$work/live-host.log"; then
+  keep="${XDG_CACHE_HOME:-$HOME/.cache}/orcie-release"; mkdir -p "$keep"; cp "$work/live-host.log" "$keep/$short-live-host.log"
+  echo "$short: the live browser check on this host did not pass; not releasing. Full log: $keep/$short-live-host.log"
+  echo "  Last lines:"; tail -8 "$work/live-host.log" | sed 's/^/  /'; exit 1
+fi
 echo "$short: $(tail -1 "$work/local-ci.log") [local: $local_src]; $(tail -1 "$work/docker-ci.log")"
+grep "^browser-live (host) passed" "$work/live-host.log"
 # Both passed in full (the hook test included), so the commit counts as fully green for the vault gate below.
 strict="$sha"
 
