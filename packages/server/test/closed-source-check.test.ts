@@ -103,6 +103,23 @@ describe("closed-source package check", () => {
     put("THIRD_PARTY_NOTICES", "somelib 1.0.0 MIT\n@orcie/contract 0.0.1\n");
     expect(run()).toMatchObject({ ok: false, out: expect.stringContaining("THIRD_PARTY_NOTICES") });
   });
+  it("fails on a link to the private source repo, in the package or in the cask (lead)", () => {
+    put("apps/web/dist/assets/about-1.js", `${MIN}a="https://github.com/automapal/orcie-downloads";`);
+    put("THIRD_PARTY_NOTICES", "see https://github.com/automapal/orcie-downloads.git\n");
+    expect(run().ok).toBe(true);
+    put("apps/web/dist/assets/about-1.js", `${MIN}a="https://github.com/automapal/orcie/issues";`);
+    expect(run()).toMatchObject({ ok: false, out: expect.stringContaining("private repo") });
+    put("apps/web/dist/assets/about-1.js", MIN);
+    put("Casks/orcie.rb", 'cask "orcie" do\n  homepage "https://github.com/automapal/orcie-downloads"\nend\n');
+    const links = (): boolean => { try { execFileSync("bash", [script, "--links", join(pkg, "Casks/orcie.rb")], { stdio: "pipe" }); return true; } catch { return false; } };
+    expect(links()).toBe(true);
+    put("Casks/orcie.rb", 'cask "orcie" do\n  homepage "https://github.com/automapal/orcie"\nend\n');
+    expect(links()).toBe(false);
+  });
+  it("release-brew.sh checks the cask's links before updating the tap", () => {
+    const rb = readFileSync(join(root, "scripts", "release-brew.sh"), "utf8");
+    expect(rb).toMatch(/check-closed-source\.sh" --links Casks\/orcie\.rb \|\|[^\n]*false; \}; \} \\\n  && git commit/);
+  });
   it("check-release-package.sh runs it", async () => {
     const { readFileSync } = await import("node:fs");
     expect(readFileSync(join(dirname(script), "check-release-package.sh"), "utf8")).toMatch(/check-closed-source\.sh" "\$pkg"[^\n]*\|\| fail=1/);

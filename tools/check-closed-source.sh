@@ -10,9 +10,18 @@
 #     continuation lines);
 #   - a LICENSE that isn't exactly scripts/package-LICENSE.txt;
 #   - an email address in our files that isn't allowed in tools/closed-source-emails.txt;
-#   - a THIRD_PARTY_NOTICES that lists one of our own @orcie/* packages.
+#   - a THIRD_PARTY_NOTICES that lists one of our own @orcie/* packages;
+#   - a link to github.com/automapal/orcie (or any repo of ours but orcie-downloads), here or in the cask (--links).
 # Third-party code under node_modules (except @orcie) is exempt; symlinks are followed.
 set -u
+# Private-repo links (lead): only github.com/automapal/orcie-downloads may appear (homebrew-orcie never matches this).
+# `check-closed-source.sh --links <file>...` checks just that, for files outside the package such as the generated cask.
+private_links() { grep -IohE 'github\.com/automapal/orcie[A-Za-z0-9_.-]*' "$@" 2>/dev/null | grep -vxE 'github\.com/automapal/orcie-downloads(\.git)?' | sort -u | head -3 | tr '\n' ' '; }
+if [ "${1:-}" = "--links" ]; then
+  shift; hits="$(private_links "$@")"
+  if [ -n "$hits" ]; then echo "closed-source check: a link to a private repo: $hits(in $*)" >&2; exit 1; fi
+  echo "closed-source check passed (links): $*"; exit 0
+fi
 pkg=${1:?package dir}
 [ -d "$pkg" ] || { echo "not a directory: $pkg" >&2; exit 2; }
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -86,6 +95,10 @@ mails="$(globs "$allow_mail")"
 hits="$(while IFS= read -r f; do [ -n "$f" ] && [ "$f" != THIRD_PARTY_NOTICES ] && grep -IohE '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}' "$pkg/$f" 2>/dev/null; done <<<"$list" \
   | sort -u | while IFS= read -r m; do matches "$(tr 'A-Z' 'a-z' <<<"$m")" <<<"$mails" || echo "$m"; done | some)"
 [ -n "$hits" ] && bad "an email address that isn't allowed (tools/closed-source-emails.txt): $hits"
+
+# No link to a private repo anywhere in the package.
+hits="$(cd "$pkg" && while IFS= read -r f; do [ -n "$f" ] && private_links "$f" | grep -q . && echo "$f: $(private_links "$f")"; done <<<"$list" | some)"
+[ -n "$hits" ] && bad "a link to a private repo: $hits"
 
 # THIRD_PARTY_NOTICES lists third parties only.
 if [ -f "$pkg/THIRD_PARTY_NOTICES" ] && grep -q '@orcie/' "$pkg/THIRD_PARTY_NOTICES"; then bad "THIRD_PARTY_NOTICES lists one of our own @orcie packages"; fi
