@@ -55,6 +55,9 @@ export interface RouterDeps {
    * stored there, including our own agents' replies, wakes nobody here, so two guest agents can't start a local chain.
    */
   wakesFromPeerOnly?: ((conversationId: string) => boolean) | undefined;
+  /** C4 guest mirror: a turn there starts and ends (the room link lets one host wake allow only the answers of the turn it started). */
+  turnStarted?: ((agentId: string, conversationId: string) => void) | undefined;
+  turnEnded?: ((agentId: string, conversationId: string) => void) | undefined;
   restricted?: ((conversationId: string, agentId: string) => { readonly tools: readonly string[]; readonly tainted?: boolean; readonly refused?: (reason: string) => void } | undefined) | undefined;
   audit: AuditLog;
   /** Reminders and promises (U7): open promises go in the memory block; due reminders are delivered by `remind`. */
@@ -312,7 +315,9 @@ export function createRouter(d: RouterDeps): Router {
     try {
       // Trust: the turn's taint is "local" only if this room's own unreviewed member lines are all of it.
       const localOnly = tainted && batchTainted && (rv?.orgs.length ?? 0) === 0 && !(sessionTainted && !ownerClears) && retry?.tainted !== true;
-      await turnBody(agent, agentId, conversationId, kind, asked, unseen, tainted, ownerClears, retry, startPos, orgs, localOnly);
+      d.turnStarted?.(agentId, conversationId);
+      try { await turnBody(agent, agentId, conversationId, kind, asked, unseen, tainted, ownerClears, retry, startPos, orgs, localOnly); }
+      finally { d.turnEnded?.(agentId, conversationId); }
     } finally {
       if (tainted) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
       const m = orgsInFlight.get(agentId);
@@ -774,6 +779,7 @@ export function createRouter(d: RouterDeps): Router {
     },
     resumeAll() {
       for (const c of d.store.conversations()) {
+        if (d.wakesFromPeerOnly?.(c.id) === true) continue; // a mirror: only the host's room.msg wakes anyone there (QA on dea83fdb)
         for (const m of d.delivery.members(c.id)) if (d.delivery.unseen(m.id, c.id, 1).length > 0) scheduler.wake(m.id, c.id, c.kind === "owner-dm");
       }
     },
@@ -814,6 +820,7 @@ export function createRouter(d: RouterDeps): Router {
           notice(r.conversationId, `${agent.name}'s turn was interrupted by a restart ${r.attempt} times and was not retried again. Send the request again if it is still needed.`);
           continue;
         }
+        if (d.wakesFromPeerOnly?.(r.conversationId) === true) { d.turns.end(r.turnKey); continue; } // a mirror turn isn't retried: the host's wake died with the process
         const k = pkey(r.agentId, r.conversationId);
         pending.set(k, [...(pending.get(k) ?? []), r]);
         d.audit.record({ kind: "turn.retry", agentId: r.agentId, conversationId: r.conversationId, detail: `turn ${r.turnKey}: attempt ${r.attempt + 1}` }, d.clock.now());
@@ -832,6 +839,7 @@ export function createRouter(d: RouterDeps): Router {
       if (b === "tokens" || b === "actions") { overBudget.add(agentId); return; }
       overBudget.delete(agentId);
       for (const c of d.store.conversations()) {
+        if (d.wakesFromPeerOnly?.(c.id) === true) continue; // a mirror: only the host's room.msg wakes anyone there (QA on dea83fdb)
         if (d.delivery.members(c.id).some((m) => m.id === agentId) && d.delivery.unseen(agentId, c.id, 1).length > 0) scheduler.wake(agentId, c.id, c.kind === "owner-dm");
       }
     },
@@ -869,6 +877,7 @@ export function createRouter(d: RouterDeps): Router {
     release(agentId) {
       if (!held.delete(agentId)) return;
       for (const c of d.store.conversations()) {
+        if (d.wakesFromPeerOnly?.(c.id) === true) continue; // a mirror: only the host's room.msg wakes anyone there (QA on dea83fdb)
         if (d.delivery.members(c.id).some((m) => m.id === agentId) && d.delivery.unseen(agentId, c.id, 1).length > 0) scheduler.wake(agentId, c.id, c.kind === "owner-dm");
       }
     },
