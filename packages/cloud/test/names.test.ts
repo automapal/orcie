@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import { generateKeyPairSync, sign, randomBytes, type KeyObject } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -42,17 +43,29 @@ const poll = (w: ReturnType<typeof world>, i: Inst, rid: string, extra: Record<s
 const rid = (r: { body: Record<string, unknown> }) => r.body["request_id"] as string;
 const lookup = (w: ReturnType<typeof world>, name: string, iat = clock.s, key = relay.privateKey, label = SIGN_LOOKUP) =>
   w.names.lookup(name, String(iat), sign(null, Buffer.from(`${label}${name}\n${iat}`), key).toString("base64url"));
+let firstN = 0;
+/**
+ * D99: an instance's first claim is approved at once. This gives `i` a throwaway first name (checked active, one
+ * `claim.auto_approved` audit row), so its next claim is a rename and waits for the owner on /approve.
+ */
+function giveFirstName(w: ReturnType<typeof world>, i: Inst, name = `first${++firstN}`): string {
+  const c = claim(w, i, name);
+  expect(poll(w, i, rid(c))).toEqual({ status: 200, body: { name, name_changed: false } });
+  return name;
+}
+/** An enrolled instance that already holds a (throwaway) first name: its claims are renames, pending until approved. */
+const enrollNamedFirst = (w: ReturnType<typeof world>, owner: string) => { const i = w.enroll(owner); giveFirstName(w, i); return i; };
 
 describe("name claims", () => {
   it("claims, waits for approval, completes, and the relay can look it up", () => {
-    const w = world(); const i = w.enroll("o1");
+    const w = world(); const i = enrollNamedFirst(w, "o1"); // D99: a first name is approved at once, so claim a rename
     const c = claim(w, i, "alice");
     expect(c.status).toBe(200);
     expect(c.body["approve_url"]).toContain(`request=${rid(c)}`);
     expect(poll(w, i, rid(c))).toMatchObject({ status: 202 });
     expect(lookup(w, "alice").status).toBe(404); // not approved yet
     expect(w.names.approve(rid(c), "o1")).toEqual({ ok: true, name: "alice" });
-    expect(poll(w, i, rid(c))).toEqual({ status: 200, body: { name: "alice", name_changed: false } });
+    expect(poll(w, i, rid(c))).toEqual({ status: 200, body: { name: "alice", name_changed: true } }); // replaced the first name
     expect(lookup(w, "alice")).toEqual({ status: 200, body: { name: "alice", instance_id: i.id, public_key: i.x, revoked: false } });
   });
 
@@ -88,7 +101,7 @@ describe("name claims", () => {
   });
 
   it("first come first served; a second instance gets name_taken, at claim and at approval", () => {
-    const w = world(); const i = w.enroll("o1"), j = w.enroll("o2");
+    const w = world(); const i = enrollNamedFirst(w, "o1"), j = enrollNamedFirst(w, "o2");
     const a = claim(w, i, "alice"), b = claim(w, j, "alice");
     expect(a.status).toBe(200); expect(b.status).toBe(200); // both pending, none taken yet
     expect(w.names.approve(rid(a), "o1").ok).toBe(true);
@@ -98,7 +111,7 @@ describe("name claims", () => {
   });
 
   it("only the owner of the instance can approve; denied means 403; expired means 410", () => {
-    const w = world(); const i = w.enroll("o1");
+    const w = world(); const i = enrollNamedFirst(w, "o1");
     const c = claim(w, i, "alice");
     expect(w.names.approve(rid(c), "someone-else")).toEqual({ ok: false, code: "not_owner" });
     expect(w.names.approve("A".repeat(22), "o1")).toEqual({ ok: false, code: "unknown" });
@@ -136,9 +149,10 @@ describe("name claims", () => {
 
   it("release puts the name on hold; approval re-checks a hold that began after the claim", () => {
     clock.s = TEST_NOW;
-    const w = world(); const i = w.enroll("o1"), j = w.enroll("o2");
-    const a = claim(w, i, "alice"); w.names.approve(rid(a), "o1");
+    const w = world(); const i = w.enroll("o1"), j = enrollNamedFirst(w, "o2"); // j's claim below is a rename: pending
+    const a = claim(w, i, "alice"); expect(poll(w, i, rid(a)).status).toBe(200); // i's first name: approved at once (D99)
     const pending = claim(w, j, "bobby");
+    expect(poll(w, j, rid(pending)).status).toBe(202);
     const k = claim(w, i, "carol"); w.names.approve(rid(k), "o1"); // alice now held for i
     const late = claim(w, j, "alice");
     expect(late).toEqual({ status: 409, body: { error: "name_held" } });
@@ -149,7 +163,7 @@ describe("name claims", () => {
   });
 
   it("caps pending claims per instance", () => {
-    const w = world(); const i = w.enroll("o1");
+    const w = world(); const i = enrollNamedFirst(w, "o1"); // renames stay pending; a first claim would be approved at once
     for (const n of ["aaa", "bbb", "ccc"]) expect(claim(w, i, n).status).toBe(200);
     expect(claim(w, i, "ddd")).toEqual({ status: 429, body: { error: "rate_limited" } });
   });
@@ -380,8 +394,8 @@ describe("Disconnect: the instance's own signed delete", () => {
   });
 });
 
-describe("the first name, approved with the registration (D84 fix 2, QA's four conditions)", () => {
-  /** Registered with `name` shown on the approve page, approved now. */
+describe("D99: the first name is approved at once; a rename waits for the owner", () => {
+  /** Registered with `name` shown on the approve page (D84), approved now. */
   const enrollNamed = (w: ReturnType<typeof world>, owner: string, name: string) => {
     const k = generateKeyPairSync("ed25519");
     const s = w.registry.start(rawX(k.publicKey), "c", name);
@@ -391,63 +405,144 @@ describe("the first name, approved with the registration (D84 fix 2, QA's four c
     if (!a.ok) throw new Error("approve");
     return { id: a.instanceId, priv: k.privateKey, x: rawX(k.publicKey) };
   };
+  const auto = (i: Inst, name: string) => ({ at: clock.s, kind: "claim.auto_approved", instanceId: i.id, name });
 
   it("the name the owner approved on the register page is active at once, with one audit line", () => {
     const w = world(); const i = enrollNamed(w, "o1", "alice");
     const c = claim(w, i, "alice");
     expect(c.status).toBe(200);
     expect(poll(w, i, rid(c))).toEqual({ status: 200, body: { name: "alice", name_changed: false } });
-    expect(w.names.audit()).toEqual([{ at: clock.s, kind: "claim.auto_approved", instanceId: i.id, name: "alice" }]);
+    expect(w.names.audit()).toEqual([auto(i, "alice")]);
   });
 
-  it("1: a different name than the one on the page waits for the normal approval", () => {
+  it("a first claim for any name, not only the page's, is active at once, with one audit line", () => {
     const w = world(); const i = enrollNamed(w, "o1", "alice");
-    expect(poll(w, i, rid(claim(w, i, "bobby")))).toMatchObject({ status: 202 });
-    expect(w.names.audit()).toEqual([]);
+    const c = claim(w, i, "bobby");
+    expect(poll(w, i, rid(c))).toEqual({ status: 200, body: { name: "bobby", name_changed: false } });
+    expect(w.names.activeName(i.id)).toBe("bobby");
+    expect(lookup(w, "bobby")).toMatchObject({ status: 200, body: { name: "bobby", instance_id: i.id } });
+    expect(w.names.audit()).toEqual([auto(i, "bobby")]);
   });
 
-  it("1: a registration with no name on its page grants nothing", () => {
+  it("a registration with no name on its page: the first claim is active at once too", () => {
     const w = world(); const i = w.enroll("o1");
-    expect(poll(w, i, rid(claim(w, i, "alice")))).toMatchObject({ status: 202 });
+    expect(poll(w, i, rid(claim(w, i, "alice")))).toEqual({ status: 200, body: { name: "alice", name_changed: false } });
+    expect(w.names.audit()).toEqual([auto(i, "alice")]);
   });
 
-  it("2: only the first claim: after a different first claim, the page's name waits too", () => {
-    const w = world(); const i = enrollNamed(w, "o1", "alice");
-    claim(w, i, "bobby");
-    expect(poll(w, i, rid(claim(w, i, "alice")))).toMatchObject({ status: 202 });
+  it("at any time: 31 minutes after the registration, and days later, the first claim is still active at once", () => {
+    try {
+      const w = world(); const i = enrollNamed(w, "o1", "alice"), j = w.enroll("o2");
+      clock.s += 31 * 60; // past the old FIRST_NAME_S
+      expect(poll(w, i, rid(claim(w, i, "alice")))).toEqual({ status: 200, body: { name: "alice", name_changed: false } });
+      const first = auto(i, "alice");
+      expect(w.names.audit()).toEqual([first]);
+      clock.s += 5 * 24 * 3600;
+      expect(poll(w, j, rid(claim(w, j, "bobby")))).toEqual({ status: 200, body: { name: "bobby", name_changed: false } });
+      expect(w.names.audit()).toEqual([auto(j, "bobby"), first]);
+    } finally { clock.s = TEST_NOW; }
   });
 
-  it("2: only once: a rename later, even back to the same name, waits", () => {
+  it("a rename waits: an instance that holds a name and claims another gets 202, and no new audit line", () => {
     const w = world(); const i = enrollNamed(w, "o1", "alice");
     expect(poll(w, i, rid(claim(w, i, "alice")))).toMatchObject({ status: 200 });
     const r = claim(w, i, "bobby");
-    expect(poll(w, i, rid(r))).toMatchObject({ status: 202 });
-    expect(w.names.audit()).toHaveLength(1);
+    expect(r.status).toBe(200);
+    expect(poll(w, i, rid(r))).toEqual({ status: 202, body: { status: "waiting" } });
+    expect(w.names.activeName(i.id)).toBe("alice");
+    expect(w.names.pending(rid(r))).toMatchObject({ name: "bobby", instanceId: i.id });
+    expect(w.names.audit()).toEqual([auto(i, "alice")]);
+    // Also when the first name was not the page's, and also back to the page's name.
+    const j = enrollNamed(w, "o2", "carol");
+    expect(poll(w, j, rid(claim(w, j, "dave1")))).toMatchObject({ status: 200 });
+    expect(poll(w, j, rid(claim(w, j, "carol")))).toEqual({ status: 202, body: { status: "waiting" } });
+    expect(w.names.audit()).toEqual([auto(j, "dave1"), auto(i, "alice")]);
   });
 
-  it("2: only soon: 30 minutes after the approval it waits; at exactly 30 it doesn't", () => {
-    const w = world(); const i = enrollNamed(w, "o1", "alice"), j = enrollNamed(w, "o2", "bobby");
-    clock.s += 30 * 60;
-    expect(poll(w, j, rid(claim(w, j, "bobby")))).toMatchObject({ status: 200 });
-    clock.s += 1;
-    expect(poll(w, i, rid(claim(w, i, "alice")))).toMatchObject({ status: 202 });
+  it("a revoked registration is not approved: its claim is the bare 404 and nothing is named or audited", () => {
+    const w = world(); const i = enrollNamed(w, "o1", "alice");
+    w.registry.revoke(i.id);
+    expect(w.registry.instance(i.id)).toBeUndefined();
+    expect(claim(w, i, "alice")).toEqual({ status: 404, body: { error: "not_found" } });
+    expect(w.names.activeName(i.id)).toBeUndefined();
+    expect(lookup(w, "alice").status).toBe(404);
+    expect(w.names.audit()).toEqual([]);
   });
 
-  it("3: a taken or held name is still refused, and the pending-claim limit still applies", () => {
+  it("taken, held, reserved and invalid names are still refused, and the pending-claim limit still applies, with no audit line", () => {
     const w = world(); const other = w.enroll("o2");
-    w.names.approve(rid(claim(w, other, "alice")), "o2");
+    expect(poll(w, other, rid(claim(w, other, "alice")))).toMatchObject({ status: 200 });
+    const before = w.names.audit();
+    expect(before).toEqual([auto(other, "alice")]);
     const i = enrollNamed(w, "o1", "alice");
     expect(claim(w, i, "alice")).toEqual({ status: 409, body: { error: "name_taken" } });
-    expect(w.names.audit()).toEqual([]);
+    expect(claim(w, i, "admin")).toEqual({ status: 400, body: { error: "name_reserved" } });
+    expect(claim(w, i, "Bad_Name")).toEqual({ status: 400, body: { error: "name_invalid" } });
+    expect(w.names.activeName(i.id)).toBeUndefined();
     // held: released by its old instance
-    w.names.release(other.id);
+    expect(w.names.release(other.id)).toBe("alice");
     const k = enrollNamed(w, "o3", "alice");
     expect(claim(w, k, "alice")).toEqual({ status: 409, body: { error: "name_held" } });
-    // the limit on pending claims per instance, then the grant is never reached
-    const m = enrollNamed(w, "o4", "zelda");
-    for (const n of ["aaaa1", "aaaa2", "aaaa3"]) expect(claim(w, m, n).status).toBe(200);
-    expect(claim(w, m, "zelda").status).toBe(429);
-    expect(w.names.audit()).toEqual([]);
+    expect(w.names.audit()).toEqual(before);
+    // The limit on pending claims per instance: three pending renames, then the name is released, so the instance has no
+    // row in `names` and its next claim would be a first name; the limit refuses it before auto-approval is reached.
+    const m = w.enroll("o4"); const first = giveFirstName(w, m);
+    const withFirst = w.names.audit();
+    expect(withFirst).toEqual([auto(m, first), ...before]);
+    for (const n of ["aaaa1", "aaaa2", "aaaa3"]) expect(poll(w, m, rid(claim(w, m, n)))).toMatchObject({ status: 202 });
+    expect(w.names.release(m.id)).toBe(first);
+    expect(claim(w, m, "zelda")).toEqual({ status: 429, body: { error: "rate_limited" } });
+    expect(w.names.activeName(m.id)).toBeUndefined();
+    expect(w.names.audit()).toEqual(withFirst);
+  });
+
+  it("after a release the hold rules still apply: another instance's first claim is refused; the same instance's claim waits", () => {
+    try {
+      const w = world(); const i = w.enroll("o1"), j = w.enroll("o2");
+      expect(poll(w, i, rid(claim(w, i, "alice")))).toMatchObject({ status: 200 });
+      expect(w.names.release(i.id)).toBe("alice");
+      expect(w.names.activeName(i.id)).toBeUndefined();
+      expect(claim(w, j, "alice")).toEqual({ status: 409, body: { error: "name_held" } });
+      clock.s += HOLD_S - 5;
+      expect(claim(w, j, "alice")).toEqual({ status: 409, body: { error: "name_held" } });
+      expect(w.names.audit()).toEqual([{ ...auto(i, "alice"), at: TEST_NOW }]);
+      // i once held a name: even its own released name is not a first name again (QA). Its hold doesn't refuse it; it waits.
+      const back = claim(w, i, "alice");
+      expect(poll(w, i, rid(back))).toMatchObject({ status: 202 });
+      expect(w.names.audit()).toEqual([{ ...auto(i, "alice"), at: TEST_NOW }]);
+      // Once the hold has run out, another instance's first claim is active at once.
+      clock.s += 15;
+      expect(poll(w, j, rid(claim(w, j, "alice")))).toEqual({ status: 200, body: { name: "alice", name_changed: false } });
+      expect(w.names.audit()[0]).toEqual(auto(j, "alice"));
+    } finally { clock.s = TEST_NOW; }
+  });
+
+  it("a registration that ever held a name gets no automatic name again: claim X, release X, claim Y waits (QA)", () => {
+    const w = world(); const i = w.enroll("o1");
+    expect(poll(w, i, rid(claim(w, i, "alice")))).toMatchObject({ status: 200 });
+    expect(w.names.release(i.id)).toBe("alice");
+    const y = claim(w, i, "bobby");
+    expect(poll(w, i, rid(y))).toMatchObject({ status: 202 });
+    expect(w.names.activeName(i.id)).toBeUndefined();
+    expect(w.names.audit().map((a) => a.name)).toEqual(["alice"]); // no claim.auto_approved for bobby
+    // The owner can still approve it on /approve.
+    expect(w.names.approve(rid(y), "o1")).toEqual({ ok: true, name: "bobby" });
+  });
+
+  it("a cloud upgraded with names already approved counts those registrations as named (no new automatic name)", () => {
+    const w = world(); const i = w.enroll("o1");
+    expect(poll(w, i, rid(claim(w, i, "alice")))).toMatchObject({ status: 200 });
+    // As before the table existed: the record is gone, the `names` row stays; a restart seeds it again from `names`.
+    const db = new DatabaseSync(join(w.dir, "n.db")); db.exec("DELETE FROM named_instances"); db.close();
+    w.names.close();
+    const again = new Names({ dbPath: join(w.dir, "n.db"), registry: w.registry, relayPublic: relay.publicKey, nowMs: () => clock.s * 1000 });
+    try {
+      again.release(i.id);
+      const s = signed(i, claimBody(i, "bobby"));
+      const c = again.claim(s.raw, s.sig);
+      const p = signed(i, { instance_id: i.id, request_id: c.body["request_id"], nonce: nonce(), iat: clock.s });
+      expect(again.complete(c.body["request_id"] as string, p.raw, p.sig)).toMatchObject({ status: 202 });
+    } finally { again.close(); }
   });
 
   it("3: a reserved or invalid name can't even be put on the register page", () => {
@@ -462,8 +557,11 @@ describe("the first name, approved with the registration (D84 fix 2, QA's four c
     const mine = claim(w, i, "alice");
     const theirs = claim(w, j, "alice");
     expect(theirs).toEqual({ status: 409, body: { error: "name_taken" } }); // granted to i at once
-    const k = w.enroll("o3");
+    giveFirstName(w, j);
+    const k = enrollNamedFirst(w, "o3"); // both hold a name, so their claims below are renames
     const p1 = claim(w, k, "bobby"), p2 = claim(w, j, "bobby"); // both merely pending
+    expect(poll(w, k, rid(p1))).toMatchObject({ status: 202 });
+    expect(poll(w, j, rid(p2))).toMatchObject({ status: 202 });
     expect(rid(p2)).not.toBe(rid(p1));
     expect(p2.body["approve_url"]).not.toBe(p1.body["approve_url"]);
     expect(poll(w, j, rid(p1))).toEqual({ status: 404, body: { error: "not_found" } }); // not even pollable by j
@@ -478,7 +576,8 @@ describe("the first name, approved with the registration (D84 fix 2, QA's four c
 });
 
 describe("D94: name availability for the Connect screen", () => {
-  const own = (w: ReturnType<typeof world>, i: Inst, name: string) => { const c = claim(w, i, name); expect(w.names.approve(rid(c), "o1")).toMatchObject({ ok: true }); };
+  // D99: the instance's first name, approved at once.
+  const own = (w: ReturnType<typeof world>, i: Inst, name: string) => { const c = claim(w, i, name); expect(poll(w, i, rid(c))).toEqual({ status: 200, body: { name, name_changed: false } }); };
   it("free, taken, held, reserved and invalid; an instance's own name and hold count as free for its own key only", () => {
     const w = world(); const i = w.enroll("o1"), j = w.enroll("o2");
     expect(w.names.availability("alice")).toEqual({ available: true });

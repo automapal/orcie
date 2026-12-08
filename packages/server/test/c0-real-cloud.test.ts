@@ -132,7 +132,7 @@ describe("C0 and C1 against the real cloud", () => {
     w.istore.setRegistration({ instanceId: out.instanceId, registeredAt: new Date().toISOString() });
     // What the relay asks: nothing yet. This is the state a live Connect was left in before the instance claimed (name_unknown).
     expect(w.names.activeName(out.instanceId)).toBeUndefined();
-    // The instance claims exactly that name: approved with no second page (the D84 first-name grant).
+    // The instance claims exactly that name: approved with no second page (D99: a registration never named).
     const claim = await w.client.claimName("newcomer");
     if (!claim.ok) throw new Error(claim.code);
     expect(await w.client.completeName(claim.requestId)).toEqual({ kind: "approved", name: "newcomer", changed: false });
@@ -140,7 +140,7 @@ describe("C0 and C1 against the real cloud", () => {
     expect(w.names.audit().map((a) => a.kind)).toEqual(["claim.auto_approved"]);
   });
 
-  it("C1: claims a name, the owner approves it on /approve, the instance completes; then its public address is a valid sign-in return", async () => {
+  it("C1: a first name is approved at once (D99); a rename waits for the owner on /approve; then its public address is a valid sign-in return", async () => {
     const w = await world();
     const reg = await w.client.register();
     if (!reg.ok) throw new Error(reg.reason);
@@ -150,11 +150,14 @@ describe("C0 and C1 against the real cloud", () => {
     const before = await fetch(w.client.authorizeUrl({ purpose: "signin", state: "s".repeat(32), nonce: "n".repeat(32), redirectUri: pub }), { redirect: "manual" });
     expect(before.status).toBe(400); // no name yet
 
+    const first = await w.client.claimName("first1");
+    if (!first.ok) throw new Error(first.code);
+    expect(await w.client.completeName(first.requestId)).toEqual({ kind: "approved", name: "first1", changed: false });
     const c = await w.client.claimName("steven");
     if (!c.ok) throw new Error(c.code);
     expect(await w.client.completeName(c.requestId)).toEqual({ kind: "waiting" });
     await w.browser.approve(c.approveUrl);
-    expect(await w.client.completeName(c.requestId)).toEqual({ kind: "approved", name: "steven", changed: false });
+    expect(await w.client.completeName(c.requestId)).toEqual({ kind: "approved", name: "steven", changed: true });
 
     const nonce = randomBytes(24).toString("base64url");
     const back = await w.browser.signIn(w.client.authorizeUrl({ purpose: "signin", state: "s".repeat(32), nonce, redirectUri: pub }));

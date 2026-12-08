@@ -1430,3 +1430,7 @@ select:disabled { opacity: .55; cursor: default; }
 /* Below 480 px the owner's avatar stack goes (lead): "n members" under the title says it. A member's roster button stays, it is
    their only way to see who answers them. */
 @media (max-width: 480px) { .chat-header details.members > summary.member-stack:not(.roster-btn) { display: none; } .chat-header details.members:has(> summary.member-stack:not(.roster-btn)) { display: none; } }
+
+/* D93 Trust: the owner's trusted line runs full width under the header row (commander's 390 check found it squeezed into the title column). */
+.chat-header.has-trusted { flex-wrap: wrap; row-gap: 2px; }
+.chat-header > .room-trusted { flex: 1 0 100%; order: 99; margin: 0; }

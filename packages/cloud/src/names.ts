@@ -55,7 +55,11 @@ export class Names {
       );
       CREATE TABLE IF NOT EXISTS name_nonces (instance_id TEXT NOT NULL, nonce TEXT NOT NULL, t INTEGER NOT NULL, PRIMARY KEY (instance_id, nonce));
       CREATE TABLE IF NOT EXISTS name_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, kind TEXT NOT NULL, instance_id TEXT NOT NULL, name TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS named_instances (instance_id TEXT PRIMARY KEY);
     `);
+    // D99 (QA): every registration that has ever held an approved name. Seeded from today's names on first start; a name
+    // released before this table existed is not known, and that registration would get one more automatic first name.
+    this.db.exec("INSERT OR IGNORE INTO named_instances (instance_id) SELECT instance_id FROM names");
   }
 
   close(): void { this.db.close(); }
@@ -144,10 +148,14 @@ export class Names {
     if (mine >= MAX_PENDING_PER_INSTANCE || all >= MAX_PENDING_TOTAL) return reply(429, { error: "rate_limited" });
     const requestId = token(16);
     this.db.prepare("INSERT INTO name_claims (request_id, instance_id, name, created) VALUES (?, ?, ?, ?)").run(requestId, s.instanceId, name as string, now);
-    // The first claim, for exactly the name the owner saw and approved on the register page a moment ago, needs no second
-    // approval (QA's four conditions, D84 fix 2). Every refusal above still applied; approve() checks the name once more.
-    const firstOwner = this.db.prepare("SELECT 1 AS x FROM names WHERE instance_id = ?").get(s.instanceId) ? undefined : this.o.registry.instance(s.instanceId)?.owner;
-    if (this.o.registry.takeFirstName(s.instanceId, name as string) && firstOwner !== undefined) {
+    // D99 (QA): an instance's first name needs no second approval, at any time: the registration is approved and not revoked
+    // (instance() skips revoked ones), the signature matched its key above, and it has never held an approved name (not just
+    // "no row in `names` now": a stolen key could release X and then claim Y, a rename with no approval). A rename, from an
+    // instance that already holds a name, waits for the owner on /approve. Every refusal above still applied; approve() checks
+    // the name once more. The D84 page grant is spent by any first claim, as before.
+    const firstOwner = this.db.prepare("SELECT 1 AS x FROM named_instances WHERE instance_id = ?").get(s.instanceId) ? undefined : this.o.registry.instance(s.instanceId)?.owner;
+    this.o.registry.takeFirstName(s.instanceId, name as string);
+    if (firstOwner !== undefined) {
       const a = this.approve(requestId, firstOwner);
       if (a.ok) this.db.prepare("INSERT INTO name_audit (at, kind, instance_id, name) VALUES (?, 'claim.auto_approved', ?, ?)").run(now, s.instanceId, a.name);
     }
@@ -221,6 +229,7 @@ export class Names {
         this.db.prepare("DELETE FROM names WHERE instance_id = ?").run(r.instance_id);
       }
       if (!prev || prev.name !== r.name) this.db.prepare("INSERT INTO names (name, instance_id, approved) VALUES (?, ?, ?)").run(r.name, r.instance_id, now);
+      this.db.prepare("INSERT OR IGNORE INTO named_instances (instance_id) VALUES (?)").run(r.instance_id);
       this.db.prepare("DELETE FROM name_holds WHERE name = ? AND instance_id = ?").run(r.name, r.instance_id);
       this.db.prepare("UPDATE name_claims SET state = 'approved', changed = ? WHERE request_id = ?").run(changed ? 1 : 0, requestId);
       this.db.exec("COMMIT");
