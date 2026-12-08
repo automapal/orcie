@@ -16,6 +16,7 @@ const agents = raw.prepare("SELECT id, name, dm_id FROM agents WHERE workspace_i
 const delivery = openSqliteDelivery(dir, ws);
 const names = new Map(agents.map((a) => [a.id, a.name]));
 const review = createReview({ src: delivery.review, agentName: (id) => names.get(id), members: (c) => delivery.members(c), isMirror: () => false, peerLabel: () => undefined });
+const ownerTurns = raw.prepare("SELECT COUNT(*) AS n FROM messages WHERE workspace_id=? AND conversation_id IN (SELECT dm_id FROM agents WHERE workspace_id=?) AND sender_role='owner' AND (sender_org IS NULL OR sender_org='')").get(ws, ws).n;
 const BLOCK_CONVS = 33; // 25 "meanwhile" + 8 "related" at most
 const lastAt = raw.prepare("SELECT MAX(seq) AS s FROM messages WHERE workspace_id=? AND conversation_id=?");
 let own = 0, pulledOnly = 0, clean = 0, convTainted = 0, convTotal = 0;
@@ -35,6 +36,7 @@ const q = (xs, p) => xs.length ? [...xs].sort((a, b) => a - b)[Math.min(xs.lengt
 const f = (n) => n.toFixed(2);
 console.log(JSON.stringify({
   agents: agents.length,
+  ownerPostsInOwnerDms: ownerTurns, // past owner turns held in the journal, for proportion
   nextOwnerDmTurn: { taintedByOwnDm: own, taintedOnlyByPulledConversations: pulledOnly, clean },
   shareTainted: agents.length ? Number(((own + pulledOnly) / agents.length).toFixed(3)) : 0,
   conversationsChecked: convTotal, conversationsWithUnreviewedLines: convTainted,
