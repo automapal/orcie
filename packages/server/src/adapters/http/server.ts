@@ -560,7 +560,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const mirror = roomGuest.view(c.id);
     if (mirror) return { ...c, mirror };
     const h = roomHost.view(c.id);
-    return h.sharedWith.length || h.remoteMembers.length ? { ...c, sharedWith: h.sharedWith, remoteMembers: h.remoteMembers } : c;
+    const t = delivery.trusted(c.id) ? { trusted: true as const } : {};
+    return h.sharedWith.length || h.remoteMembers.length ? { ...c, ...t, sharedWith: h.sharedWith, remoteMembers: h.remoteMembers } : { ...c, ...t };
   };
   let roomLink: RoomLink | undefined; // C4: set right after the peer link is built; a cut can only come after that
   let externalApi: ExternalApi | undefined;
@@ -740,9 +741,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const room = what.roomId !== undefined ? noticeName(roomTitle(what.roomId)) : undefined;
     const person = what.person !== undefined ? noticeName(what.person) : undefined;
     audit.record({ kind: "access.sensitive", detail: `${action}${room ? ` room ${room}` : ""}${person ? ` person ${person}` : ""}${unusual ? " (new device)" : ""}` }, clock.now());
+    // Trust: a new voice in a room (a person given the room or allowed to post, a paired Orcie, a shared room) ends the owner's trust of it.
+    if (what.roomId !== undefined && TRUST_ENDERS.has(action)) clearTrust(what.roomId, action);
     if (!unusual) return;
     notices.add({ type: "access.unusual_device", action, ...(room !== undefined ? { room, roomId: what.roomId! } : {}), ...(person !== undefined ? { person } : {}), device: s.device || "unknown device", ...(s.publicId ? { deviceId: s.publicId } : {}) }, clock.now());
     store.publishEvent({ type: "notices", open: notices.open().length });
+  };
+  /** Trust (request #87): any new voice in a trusted room ends the trust; the owner can press Trust again. Audited. */
+  const TRUST_ENDERS: ReadonlySet<SensitiveAction> = new Set<SensitiveAction>(["room_granted", "can_send_granted", "room_shared", "peer_added"]);
+  const clearTrust = (roomId: string, why: string) => {
+    if (delivery.setTrusted(roomId, false, clock.now())) audit.record({ kind: "room.trust_ended", detail: `${roomId}: ${why}` }, clock.now());
   };
   /** The room's title for a notice (never its id when it has a name). */
   const roomTitle = (id: string) => store.conversation(id)?.title ?? id;
@@ -983,7 +991,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // D91 clear rule: per-agent taint for the router; `clearable` and `peerPending` for the owner's marker (false / [] on a mirror).
   const review = createReview({
     src: delivery.review!, agentName: (id) => store.agent(id)?.name, members: (c) => delivery.members(c),
-    isMirror: (c) => roomGuest.view(c) !== undefined, peerLabel: (id) => peerStore.peer(id)?.name,
+    isMirror: (c) => roomGuest.view(c) !== undefined, trusted: (c) => delivery.trusted(c), peerLabel: (id) => peerStore.peer(id)?.name,
   });
   const restrictedFor = (cid: string, aid: string) => opts.restricted?.(cid, aid) ?? guestHook(cid, aid); // the one hook the router is given
   const router = createRouter({ review, restricted: restrictedFor, codeHost: (ctx, host) => codeHost.credential(ctx, host), roster: (cid) => rosterOf(cid), imageData, egress, store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
@@ -1801,6 +1809,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
                 people.setState(person.id, "approved", clock.now());
                 people.setAccess(person.id, invite);
                 audit.record({ kind: "invite.used", detail: person.id }, clock.now());
+                for (const r of invite.rooms) clearTrust(r, "invite_accepted"); // a new voice in those rooms ends the owner's trust of them
               } else {
               // A stranger on the public address asks for access (D78 part b): a pending person with no grants, within the limits.
               // Locally the owner's own sign-in still creates the person as before.
@@ -3182,6 +3191,21 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             roomLine(id!, `${store.agent(parsed.value.agentId)?.name ?? parsed.value.agentId} joined the room.`);
           }
           return send(res, 200, store.conversation(id!));
+        }
+        // Trust (owner's request #87, option C). Owner only, CSRF (every non-GET). A DM, an agent chat, a mirror or an unknown id is a 404.
+        case "PUT /api/rooms/:id/trust":
+        case "DELETE /api/rooms/:id/trust": {
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          if (typeof body.value !== "object" || body.value === null || Array.isArray(body.value) || Object.keys(body.value).length > 0) return send(res, 400, { error: "the body must be {}" });
+          const c = store.conversation(id!);
+          if (!c || c.kind !== "room" || roomGuest.view(id!) !== undefined) return notFound(res);
+          const on = method === "PUT";
+          if (delivery.setTrusted(id!, on, clock.now())) {
+            audit.record({ kind: on ? "room.trusted" : "room.untrusted", detail: id! }, clock.now());
+            if (on) recordSensitive(session!, "room_trusted", { roomId: id! });
+          }
+          return send(res, 200, { trusted: delivery.trusted(id!) });
         }
         case "PATCH /api/rooms/:id": {
           const body = await readJson(req);

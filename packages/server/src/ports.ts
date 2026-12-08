@@ -30,6 +30,12 @@ export interface NewMessage {
    * on tainted agent posts. A line with any is a peer line for the clear rule (only the owner's @mention of an agent clears it).
    */
   readonly taintOrgs?: readonly string[];
+  /**
+   * Trust (request #87): set by the router on a tainted agent post whose taint came only from the unreviewed member lines of this
+   * conversation (no peer, web, tool-fetched or pulled-in text, and no other tainted turn of the agent). In a trusted room such a
+   * line counts as reviewed when it is shown elsewhere. Absent on every other line, and on rows stored before this existed.
+   */
+  readonly taintLocal?: boolean;
 }
 
 export type AppendResult =
@@ -495,6 +501,10 @@ export interface DeliveryStore {
   title(conversationId: string): string | undefined;
   /** Agent members in member order: a room's members (none while it is archived), or the one agent of an owner DM. */
   members(conversationId: string): Array<{ id: string; name: string }>;
+  /** Trust (owner's request #87, option C): the owner trusts a room, so its member lines count as reviewed when they show up in another conversation. */
+  trusted(conversationId: string): boolean;
+  /** Sets or clears the trust of a room. Returns whether it changed. */
+  setTrusted(conversationId: string, on: boolean, at: Date): boolean;
   /** "sequential" only for a room set so (U2); everything else answers in parallel. */
   replyMode(conversationId: string): ReplyMode;
   /** Last message number the agent has seen in the conversation (0 if none). */
@@ -606,7 +616,8 @@ export interface ReviewSource {
   /** Local-owner messages, newest first, at most `limit`. */
   ownerPostsDesc(conversationId: string, limit: number): Array<{ seq: number; text: string }>;
   /** A tainted line after `seq` that is not a peer line (a member's, or an agent's with no `taint_orgs`). */
-  memberLineAfter(conversationId: string, seq: number, among?: readonly number[]): boolean;
+  /** `webOnly` (a trusted room, Trust 2026-12-09): only agent lines tainted by the web count, not the members'. */
+  memberLineAfter(conversationId: string, seq: number, among?: readonly number[], webOnly?: boolean): boolean;
   /** Distinct peer keys of tainted peer lines after `seq`: a `senderPeer` or `taint_orgs` id, or `label:<senderOrg>` for a line stored before peer ids. */
   peerKeysAfter(conversationId: string, seq: number, among?: readonly number[]): string[];
 }

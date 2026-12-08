@@ -2003,6 +2003,85 @@ describe("D93: full context everywhere; taint, not hiding, protects (owner 2026-
       const m = openSqliteMemory(dir, "w"); expect(m.notes(ada.id)).not.toContain("after the same-room recall"); m.close();
     });
   }
+  // ---- Trust (owner's request #87, option C) ----
+  const trust = (roomId: string, on = true) => { const d = openSqliteDelivery(dir, "w"); d.setTrusted(roomId, on, new Date()); d.close(); };
+  const noteOf = (agentId: string) => { const m = openSqliteMemory(dir, "w"); try { return m.notes(agentId); } finally { m.close(); } };
+  /** An owner-DM turn that reads `room` through read_room, then tries remember. Clean turn <=> the note is saved. */
+  const readThenRemember = async (ada: { id: string; dmId: string }, room: { id: string }, tag: string) => {
+    script = ({ agentId }) => (agentId === "ada" ? { text: "ok", tools: [["read_room", { conversationId: room.id }], ["remember", { text: tag }]] } : "NO_REPLY");
+    owner(ada.dmId, `read it then note ${tag.slice(0, 3)}`); await router.idle();
+    return noteOf(ada.id).includes(tag);
+  };
+  it("Trust: a trusted room's member line no longer taints an owner DM, through read_room and through the memory block (mutation: ignore the trusted flag)", async () => {
+    const { ada, room } = world();
+    store.append({ conversationId: room.id, senderId: "p1", senderName: "Pat", senderRole: "member", text: "TRUSTED-MEMBER-ocelot plan", tainted: true });
+    expect(await readThenRemember(ada, room, "before trust")).toBe(false); // untrusted: unreviewed, the turn is tainted
+    trust(room.id);
+    expect(await readThenRemember(ada, room, "after trust")).toBe(true);
+    // Through the block: the line is in the digest, shown in full, and the DM turn is clean.
+    store.append({ conversationId: room.id, senderId: "p1", senderName: "Pat", senderRole: "member", text: "BLOCKTRUST-ocelot fresh", tainted: true });
+    seen(ada.id, room.id);
+    script = ({ agentId }) => (agentId === "ada" ? { text: "ok", tools: [["remember", { text: "block note" }]] } : "NO_REPLY");
+    calls.length = 0; owner(ada.dmId, "anything new?"); await router.idle();
+    expect(calls.find((c) => c.agentId === "ada")!.prompt).toContain("BLOCKTRUST-ocelot");
+    expect(noteOf(ada.id)).toContain("block note");
+  });
+  it("Trust: the room's own turn is not affected: the same member line still taints a turn in that room", async () => {
+    const { ada, room } = world();
+    store.append({ conversationId: room.id, senderId: "p1", senderName: "Pat", senderRole: "member", text: "OWNROOM-ocelot", tainted: true });
+    trust(room.id);
+    script = ({ agentId }) => (agentId === "ada" ? { text: "ok", tools: [["remember", { text: "own room note" }]] } : "NO_REPLY");
+    store.append({ conversationId: room.id, senderId: "bo", senderName: "Bo", senderRole: "agent", text: "Ada, status?" });
+    router.onMessage(room.id, { senderId: "bo", senderRole: "agent", text: "Ada, status?" }); await router.idle();
+    expect(noteOf(ada.id)).not.toContain("own room note");
+  });
+  it("Trust: a peer line in a trusted room still taints, through read_room and the block (mutation: trust covers peer lines)", async () => {
+    const { ada, room } = world();
+    peerLine(room.id, "TRUSTPEER-ocelot plan");
+    trust(room.id);
+    expect(await readThenRemember(ada, room, "peer trusted note")).toBe(false);
+  });
+  it("Trust: a web-tainted or peer-tainted agent line in a trusted room still taints, but an agent reply to the room's own members is trusted with it (mutation: trust clears tainted for every agent line)", async () => {
+    const { ada, bo, room } = world();
+    trust(room.id);
+    // A reply Ada wrote while handling only this room's member line: local, so trusted.
+    store.append({ conversationId: room.id, senderId: "p1", senderName: "Pat", senderRole: "member", text: "LOCAL-ocelot ask", tainted: true });
+    store.append({ conversationId: room.id, senderId: ada.id, senderName: "Ada", senderRole: "agent", text: "LOCALREPLY-ocelot", tainted: true, taintLocal: true });
+    expect(await readThenRemember(ada, room, "local reply note")).toBe(true);
+    // A tainted agent line that is not local (web, a pulled-in line, another turn's taint): still taints.
+    store.append({ conversationId: room.id, senderId: bo.id, senderName: "Bo", senderRole: "agent", text: "WEBLINE-ocelot from a web page", tainted: true });
+    expect(await readThenRemember(ada, room, "web line note")).toBe(false);
+  });
+  it("Trust: untrust takes effect on the next turn: the same pull-in taints again (mutation: keep the trust)", async () => {
+    const { ada, room } = world();
+    store.append({ conversationId: room.id, senderId: "p1", senderName: "Pat", senderRole: "member", text: "UNTRUST-ocelot", tainted: true });
+    trust(room.id);
+    expect(await readThenRemember(ada, room, "while trusted")).toBe(true);
+    trust(room.id, false);
+    expect(await readThenRemember(ada, room, "after untrust")).toBe(false);
+  });
+  it("Trust: an agent reply written while handling the room's own member lines is stored local; one with a web or pulled-in taint is not", async () => {
+    const { ada, room } = world();
+    script = ({ agentId }) => (agentId === "ada" ? "LOCALREPLY-D93 fine" : "NO_REPLY");
+    member(room.id, "Ada, please plan"); await router.idle();
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { DatabaseSync } = require("node:sqlite") as typeof import("node:sqlite");
+    const db = new DatabaseSync(join(dir, "orcie.db"));
+    try {
+      const r = db.prepare("SELECT tainted, taint_local FROM messages WHERE conversation_id=? AND text=?").get(room.id, "LOCALREPLY-D93 fine") as { tainted: number; taint_local: number } | undefined;
+      expect(r).toEqual({ tainted: 1, taint_local: 1 });
+    } finally { db.close(); }
+    // The same room, but the turn reads another room's unreviewed line first (a pulled-in taint): not local.
+    const other = store.createRoom({ title: "Other", agentIds: [ada.id] }); if (other === "no-agent") throw new Error("room");
+    store.append({ conversationId: other.id, senderId: "p2", senderName: "Quinn", senderRole: "member", text: "ELSEWHERE-ocelot", tainted: true });
+    script = ({ agentId }) => (agentId === "ada" ? { text: "PULLEDREPLY-D93 fine", tools: [["read_room", { conversationId: other.id }]] } : "NO_REPLY");
+    member(room.id, "Ada, plan again"); await router.idle();
+    const db2 = new DatabaseSync(join(dir, "orcie.db"));
+    try {
+      const r = db2.prepare("SELECT tainted, taint_local FROM messages WHERE conversation_id=? AND text=?").get(room.id, "PULLEDREPLY-D93 fine") as { tainted: number; taint_local: number } | undefined;
+      expect(r).toEqual({ tainted: 1, taint_local: 0 });
+    } finally { db2.close(); }
+  });
   it("a member-tainted turn still has the gated tools refused: remember, recall and read_room", async () => {
     const { ada, room } = world();
     script = ({ agentId }) => (agentId === "ada" ? { text: "done", tools: [["remember", { text: "MEMBER-NOTE" }], ["recall", { query: "x" }], ["read_room", { conversationId: ada.dmId }]] } : "NO_REPLY");
