@@ -1036,6 +1036,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                   onAdd={async (id) => { await api.addRoomMember(selected.id, id); await refreshConversations(); }}
                   onRemove={async (id) => { await api.removeRoomMember(selected.id, id); await refreshConversations(); }}
                   onUpdate={async (c) => { await api.updateRoom(selected.id, c); await refreshConversations(); }}
+                  trusted={(selected as { trusted?: boolean }).trusted === true}
+                  onTrust={async (on) => { await api.setRoomTrust(selected.id, on); await refreshConversations(); }}
                   sharing={<RoomSharing {...sharingOf(selected)} loadPaired={loadPaired}
                     onShare={async (peerId) => { await api.shareRoom(selected.id, peerId); await refreshConversations(); }}
                     onUnshare={async (peerId) => { await api.unshareRoom(selected.id, peerId); await refreshConversations(); }}
