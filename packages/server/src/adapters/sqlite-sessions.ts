@@ -32,17 +32,25 @@ export function openSqliteSessions(dataDir: string, workspaceId: string): Sessio
       db.exec("COMMIT");
     } catch (e) { db.exec("ROLLBACK"); throw e; }
   }
+  // D91: the peer ids whose text a tainted session holds (JSON array); only the owner's @mention of the agent clears them.
+  if (!(db.prepare("PRAGMA table_info(sessions)").all() as Array<{ name: string }>).some((c) => c.name === "taint_orgs")) db.exec("ALTER TABLE sessions ADD COLUMN taint_orgs TEXT");
+  const orgsOf = (v: string | null): string[] => {
+    if (!v) return [];
+    try { const l = JSON.parse(v) as unknown; return Array.isArray(l) ? l.filter((x): x is string => typeof x === "string" && x !== "") : ["label:"]; } catch { return ["label:"]; }
+  };
   return {
     get(agentId, conversationId) {
-      const r = db.prepare("SELECT provider_id, session_ref, taint_fresh, profile_hash FROM sessions WHERE workspace_id=? AND agent_id=? AND conversation_id=?")
-        .get(workspaceId, agentId, conversationId) as { provider_id: string; session_ref: string; taint_fresh: number; profile_hash: string } | undefined;
+      const r = db.prepare("SELECT provider_id, session_ref, taint_fresh, profile_hash, taint_orgs FROM sessions WHERE workspace_id=? AND agent_id=? AND conversation_id=?")
+        .get(workspaceId, agentId, conversationId) as { provider_id: string; session_ref: string; taint_fresh: number; profile_hash: string; taint_orgs: string | null } | undefined;
+      const orgs = r && r.taint_fresh === 1 ? orgsOf(r.taint_orgs) : [];
       // An ended session that had held tainted text keeps its row with no ref: nothing resumes, the taint stays (04.5).
-      return r && { ...(r.session_ref ? { ref: { providerId: r.provider_id, value: r.session_ref } } : {}), taintFresh: r.taint_fresh === 1, profileHash: r.profile_hash };
+      return r && { ...(r.session_ref ? { ref: { providerId: r.provider_id, value: r.session_ref } } : {}), taintFresh: r.taint_fresh === 1, profileHash: r.profile_hash, ...(orgs.length > 0 ? { taintOrgs: orgs } : {}) };
     },
-    put(agentId, conversationId, ref, taintFresh, profileHash = "") {
-      db.prepare(`INSERT INTO sessions (workspace_id, agent_id, conversation_id, provider_id, session_ref, taint_fresh, profile_hash) VALUES (?,?,?,?,?,?,?)
-        ON CONFLICT (workspace_id, agent_id, conversation_id) DO UPDATE SET provider_id=excluded.provider_id, session_ref=excluded.session_ref, taint_fresh=excluded.taint_fresh, profile_hash=excluded.profile_hash`)
-        .run(workspaceId, agentId, conversationId, ref.providerId, ref.value, taintFresh ? 1 : 0, profileHash);
+    put(agentId, conversationId, ref, taintFresh, profileHash = "", taintOrgs) {
+      const orgs = taintFresh && taintOrgs && taintOrgs.length > 0 ? JSON.stringify([...new Set(taintOrgs)].sort()) : null;
+      db.prepare(`INSERT INTO sessions (workspace_id, agent_id, conversation_id, provider_id, session_ref, taint_fresh, profile_hash, taint_orgs) VALUES (?,?,?,?,?,?,?,?)
+        ON CONFLICT (workspace_id, agent_id, conversation_id) DO UPDATE SET provider_id=excluded.provider_id, session_ref=excluded.session_ref, taint_fresh=excluded.taint_fresh, profile_hash=excluded.profile_hash, taint_orgs=excluded.taint_orgs`)
+        .run(workspaceId, agentId, conversationId, ref.providerId, ref.value, taintFresh ? 1 : 0, profileHash, orgs);
     },
     // Ending a session never ends its taint (04.5: only the owner does): a tainted row loses its ref but keeps the flag.
     end(agentId, conversationId) {
