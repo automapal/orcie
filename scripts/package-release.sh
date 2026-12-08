@@ -13,7 +13,9 @@ npm run --silent build -w @orcie/server
 npm run --silent build -w @orcie/web
 
 rm -rf "$out"; mkdir -p "$out"
-cp orcie LICENSE tsconfig.base.json "$out/"
+cp orcie tsconfig.base.json "$out/"
+# D95: the package is licensed under the owner's proprietary licence, not the source repo's Apache-2.0.
+cp scripts/package-LICENSE.txt "$out/LICENSE"
 cp .dockerignore "$out/" 2>/dev/null || true
 printf '%s\n' "$version" > "$out/RELEASE"
 

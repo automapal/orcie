@@ -1,0 +1,24 @@
+Orcie Software Licence
+Copyright (c) 2026 Automapal Inc. All rights reserved.
+
+1. Grant. Automapal Inc ("Automapal") grants you a free, non-exclusive, non-transferable licence to install and use
+   this software (Orcie) on computers you own or control, for any lawful purpose, including commercial use.
+
+2. Restrictions. You may not:
+   (a) copy, redistribute, sell, sublicense, rent or publish the software, except for copies made by installing it;
+   (b) reverse engineer, decompile, disassemble or de-minify it, or try to recover its source code, except to the
+       extent applicable law expressly permits this despite this restriction;
+   (c) modify it or make works based on it;
+   (d) remove or change any notice in it.
+
+3. Third-party components. Third-party components included in Orcie are licensed under their own terms, listed in
+   THIRD_PARTY_NOTICES. Nothing in this licence limits your rights under those terms.
+
+4. No warranty. The software is provided "as is", without warranty of any kind, express or implied, including
+   merchantability, fitness for a particular purpose and non-infringement.
+
+5. Limitation of liability. To the extent permitted by law, Automapal is not liable for any claim, damages or other
+   liability arising from the software or its use.
+
+6. Termination. This licence ends automatically if you break it. You must then stop using the software and delete
+   all copies.
