@@ -8,5 +8,14 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # Inside the checkout, not a predictable /tmp name another user on the machine could create first (QA, 2026-12-08).
 export PWTEST_CACHE_DIR="${PWTEST_CACHE_DIR:-$root/node_modules/.cache/orcie-pw}"
 export PLAYWRIGHT_TRANSFORM_CACHE_DIR="${PLAYWRIGHT_TRANSFORM_CACHE_DIR:-$PWTEST_CACHE_DIR}"
+# One run per checkout, and none while a release's local CI holds the machine (tools/e2e-guard.sh). ORCIE_RELEASE_LOCK names
+# the release job's lock; ORCIE_E2E_NO_GUARD=1 skips the check for a run you know is alone.
+if [ "${ORCIE_E2E_NO_GUARD:-}" != 1 ]; then
+  # shellcheck source=tools/e2e-guard.sh
+  . "$root/tools/e2e-guard.sh"
+  e2e_guard "$(git -C "$root" rev-parse --absolute-git-dir)" "${ORCIE_RELEASE_LOCK:-}" || exit 1
+  trap 'e2e_release' EXIT
+  trap 'exit 130' INT TERM
+fi
 cd "$root/packages/e2e"
-exec npx playwright test "$@"
+npx playwright test "$@"
