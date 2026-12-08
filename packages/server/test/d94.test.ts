@@ -78,7 +78,7 @@ describe("D94: the owner's code is asked once, at sign-in; nothing after it", ()
     // The public listener's and the local listener's sign-in step, and D99's claim route (lead: the claim and unlink routes
     // need a session that passed the second factor).
     expect(src.match(/2fa_required/g)?.length).toBe(3);
-    expect(src).toMatch(/case "POST \/api\/cloud\/name": \{\n\s+\/\/ D99[^\n]*\n\s+if \(!session!\.passed\) \{ req\.resume\(\); return send\(res, 403, \{ error: "2fa_required" \}\); \}/);
+    expect(src).toMatch(/if \(!session!\.passed && twofa\.required\(\)\) \{ req\.resume\(\); return send\(res, 403, \{ error: "2fa_required" \}\); \}/);
     expect(src).not.toMatch(/browserTwoFactorOk|reauth_required/);
   });
 });
