@@ -81,6 +81,11 @@ describe("D98 pairing state machine", () => {
     await b.p.accept(id);
     expect(b.out.filter((f) => f.kind === "confirm")).toHaveLength(1);
   });
+  it("two concurrent Accepts send exactly one confirm", async () => {
+    const { b, id } = await toCode();
+    await Promise.all([b.p.accept(id), b.p.accept(id)]);
+    expect(b.out.filter((f) => f.kind === "confirm")).toHaveLength(1);
+  });
   it("accept before the code exists is refused", async () => {
     const { w, a, b } = setup();
     const v = await a.p.start("beta");
