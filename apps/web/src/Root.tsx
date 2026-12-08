@@ -1,3 +1,4 @@
+import { reloadInto } from "./sessions";
 import { Component, lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import type { AppProps } from "./App";
@@ -108,7 +109,7 @@ export function Root(props: AppProps) {
     case "loading": return loading;
     case "signedOut": return <SignedOut api={api} outcome={outcome} />;
     case "busy": return <TooBusy kind="limit" onRetry={() => void check()} />;
-    case "waiting": return <WaitingScreen state={screen.state} onRecheck={() => void check()} onSignOut={() => { api.logout().catch(() => undefined).finally(() => { setGeneration((g) => g + 1); setScreen({ kind: "signedOut" }); }); }} />;
+    case "waiting": return <WaitingScreen state={screen.state} onRecheck={() => void check()} onSignOut={() => { void api.logout().catch(() => null).then((next) => { if (next) { reloadInto(); return; } setGeneration((g) => g + 1); setScreen({ kind: "signedOut" }); }); }} />;
     case "verify": return <VerifyScreen api={api} onPassed={restart} onSignedOut={toSignedOut} />;
     case "enroll": return <EnrollScreen api={api} required={screen.required} onDone={restart} onCancel={() => void check()} onSignedOut={toSignedOut} />;
     case "app":
