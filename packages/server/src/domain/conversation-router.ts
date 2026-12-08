@@ -79,6 +79,8 @@ export interface RouterDeps {
 }
 
 export interface Router {
+  /** What the router itself would restrict this conversation's turn with: the very hook it was given, so a test can prove the wiring. */
+  restrictedFor(conversationId: string, agentId: string): ReturnType<NonNullable<RouterDeps["restricted"]>>;
   /**
    * Start-up (G4, 02.7, 09.4): finds the turns the last process left in flight. Each is retried through the normal scheduler
    * (pause and limits still apply), at most twice; a turn interrupted on its third attempt is given up with a notice.
@@ -719,6 +721,7 @@ export function createRouter(d: RouterDeps): Router {
   }
 
   return {
+    restrictedFor: (conversationId, agentId) => d.restricted?.(conversationId, agentId),
     stop(agentId: string) {
       scheduler.cancel(agentId);
       const live = [...(aborts.get(agentId) ?? [])];

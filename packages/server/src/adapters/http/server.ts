@@ -3508,7 +3508,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       share: (roomId: string, peerId: string, ttlMs = 365 * 86_400_000) => netRooms.addInvite({ roomId, peerId, agentRef: ORG_REF, delivery: "all", createdAt: clock.now().toISOString(), expiresAt: new Date(clock.now().getTime() + ttlMs).toISOString() }),
       shareExpiry: (roomId: string, peerId: string) => netRooms.invite(roomId, peerId, ORG_REF, clock.now())?.expiresAt,
       members: (roomId: string) => netRooms.members(roomId).map((m) => ({ peerId: m.peerId, agentRef: m.agentRef, name: m.name })),
-      link: () => roomLink!, guest: guestTap, restricted: restrictedFor } } : {}),
+      link: () => roomLink!, guest: guestTap, restricted: (cid: string, aid: string) => router.restrictedFor(cid, aid) } } : {}),
     ...(opts.testLogin ? { peersForTest: { reconnectNow: () => peers!.reconnectNow(), dropSessions: async () => peers!.dropSessions(), openGate: async () => peers!.openGateForTest(), markCutInStore: (id: string) => { peerStore.update(id, { state: "cut" }); } } } : {}),
     get peers() { return peers!; },
     store,
